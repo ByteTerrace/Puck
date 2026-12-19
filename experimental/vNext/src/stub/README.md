@@ -60,7 +60,8 @@ save. A failed write may leave an unused object because it could also have repai
 
 A failed lock acquisition refuses a change of the install record, and the player can still run an existing release from a read-only
 store. Programs and objects are renamed into place. `Cas` waits up to half a second for a program that holds one without sharing, then
-refuses. See [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`.
+refuses. A failed size query or incomplete record read also stops launch, even if the other copy is whole.
+See [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`.
 The selector passes the chosen digest with `--selected`. A `--trial` launch requires that digest to match
 the marked trial before it records the start or runs the paired release. `tried` alone can also
 describe a rolled-back release.
@@ -88,7 +89,7 @@ the bound; a row without one rests on the code named.
 | the network | a response's head | 16,384 bytes | `Http.more` asks for what is left; a head over 8,192 is `CHN07` |
 | | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, the view of it, and `Code.large` when that is shorter |
 | | a manifest, a certificate | 1 MiB, read where it lies | `Release` takes it as a view, so each access is proved inside it; keys, hashes and signatures have their length checked before `unhex` |
-| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `give_worlds` a family the record has no place for (`stub/record-worlds-full`) |
+| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes. On update `give_worlds` checks room even for replayed families (`stub/copies-record`). |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
 | | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan, and each block inside the arena |
 | | a plan's arena and entry block | the arena's pages | `Plan.check` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |

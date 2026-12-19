@@ -18,6 +18,53 @@ public static partial class StubLaws {
         var mine = new InstallRecord.World(Cave("slice", '1'), Named("an old checkpoint"));
         var theirs = mine with { Newer = Named("the newer checkpoint"), Older = mine.Newer };
         await using (var channel = new TestChannel()) {
+            var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+            channel.Release(1, a.Bytes, worlds: [("cave000", plan)]);
+            var store = StoreAt("copies-full", channel, a);
+            var full = Enumerable.Range(0, 120).Select(i => new InstallRecord.World(Cave($"cave{i:D3}", '1'))).ToArray();
+            (InstallRecord.Of(store) with { Worlds = full }).Write(store);
+            channel.Release(2, a.Bytes, worlds: [("slice", plan)]);
+            var tape = new Recording(mine.Of, new[] { TickInput.Empty(1) }).Encode();
+            var name = Digest.Of(tape).ToString();
+            File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(store, "saves")).FullName, name), tape);
+            var replay = Run("run", store, "--play", "slice", name);
+            var next = Select(store);
+            Assert.True(replay.Output.Contains("REL33", StringComparison.Ordinal) && next.Exit == 0 && InstallRecord.Of(store).Sequence == 1,
+                $"a replay cannot install a release with no room for its world: {replay.Output}next launch: {next.Output}");
+        }
+        await using (var channel = new TestChannel()) {
+            var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+            channel.Release(1, a.Bytes, worlds: [("slice", plan)]);
+            var store = StoreAt("copies-long", channel, a);
+            var files = InstallRecord.Files(store);
+            File.AppendAllText(files[1], "x");
+            Says(Run("run", store), 0, "release 1\n", "making a world beside an overlong copy");
+            File.Delete(files[0]); // lose the second write, leaving only the copy flushed first
+            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "the first write repaired the overlong copy");
+        }
+        await using (var channel = new TestChannel()) {
+            var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+            channel.Release(1, a.Bytes, Teller, worlds: [("slice", plan)]);
+            var store = StoreAt("copies-held", channel, a);
+            var old = InstallRecord.Of(store) with { Server = "", Worlds = new[] { mine } };
+            old.Write(store);
+            var file = InstallRecord.Files(store)[1];
+            var other = old with { Worlds = new[] { theirs } };
+            File.WriteAllBytes(file, other.Encode());
+            var split = Run("run", store);
+            Assert.True(split.Exit == 1 && split.Output.Contains("REL17", StringComparison.Ordinal),
+                $"two different records with the same number give no winner, got {split.Exit}: {split.Output}");
+            File.WriteAllBytes(file, (other with { Number = old.Number + 1 }).Encode());
+            if (OperatingSystem.IsWindows()) {
+                using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+                held.Lock(16, 1);
+                var ran = Run("run", store);
+                Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read the install record", StringComparison.Ordinal),
+                    $"a lock inside the newer copy must not start the older checkpoint, got {ran.Exit}: {ran.Output}");
+            }
+            Says(Run("run", store), 0, $"11111111 {Hex(theirs.Newer)[..8]}\n", "the readable newer copy wins");
+        }
+        await using (var channel = new TestChannel()) {
             channel.Release(1, a.Bytes);
             var store = StoreAt("copies-update", channel, a);
             (InstallRecord.Of(store) with { Worlds = new[] { mine } }).Write(store);
@@ -29,13 +76,14 @@ public static partial class StubLaws {
             var now = InstallRecord.Of(store);
             Assert.Equal((2ul, second.Name, theirs), (now.Sequence, now.Manifest, now.Worlds.Single()), "the release this copy installed, and the checkpoint the other kept");
         }
-        await using (var channel = new TestChannel()) {
+        foreach (var advance in new[] { 1ul, 0ul }) { // another change, or a backup with the same number
+            await using var channel = new TestChannel();
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, worlds: [("slice", plan)]);
-            var store = StoreAt("copies-world", channel, a);
+            var store = StoreAt($"copies-world-{advance}", channel, a);
             File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));       // so this copy asks for it, between reading the record and making its world
             channel.Requested = path => {
-                if (path.StartsWith("/o/", StringComparison.Ordinal) && InstallRecord.Of(store) is var r) (r with { Number = r.Number + 1, Worlds = new[] { theirs } }).Write(store);
+                if (path.StartsWith("/o/", StringComparison.Ordinal) && InstallRecord.Of(store) is var r) (r with { Number = r.Number + advance, Worlds = new[] { theirs } }).Write(store);
             };
             Says(await Task.Run(() => Run("run", store)), 0, "release 1\n", "the first launch");
             Assert.Equal(theirs, InstallRecord.Of(store).Worlds.Single(), "the world the other copy made, and its checkpoint");
