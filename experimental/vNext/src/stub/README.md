@@ -91,9 +91,9 @@ the bound; a row without one rests on the code named.
 | | a manifest, a certificate | 1 MiB, read where it lies | `Release` takes it as a view, so each access is proved inside it; keys, hashes and signatures have their length checked before `unhex` |
 | | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes. On update `give_worlds` checks room even for replayed families (`stub/copies-record`). |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
-| | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan, and each block inside the arena |
-| | a plan's arena and entry block | the arena's pages | `Plan.check` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
-| | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
+| | a plan | the object's bytes | `Plan.read` walks the code, the blocks, the targets and the pools as views, so each access is proved inside the plan, and refuses a block outside the arena |
+| | a plan's arena and entry block | the arena's pages | `Plan.read` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
+| | an image | its extent in the code pool | `Pkm.read` takes it apart into views before any is used; `Map` refuses slots that do not pair with its imports |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; `Identities.is_checkpoint` takes 288 bytes exactly |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
 | | a Windows file path | 1,024 UTF-16 units | `path_units` rejects invalid or oversized text and converts separators for extended paths |

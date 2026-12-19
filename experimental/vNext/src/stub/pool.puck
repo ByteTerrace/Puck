@@ -1,105 +1,91 @@
-// The image pool (spec/image.md §5 and §7, spec/budget.md §5): one region the stub reserves at node start, the node
-// plan's declared code pool, from which every mapped binding takes its pages and to which unmapping returns them,
-// decommitted. Pages are tracked one bit each, first fit, under a lock, since threads reclaim while another maps.
+/// The pages that mapped code lies in: one region for as long as the launcher runs, as large as the first node's plan
+/// says (`spec/image.md` §5, `spec/budget.md` §5). Bare addresses, for they are pages of the system's.
 module Pool
 import Os
 
-// state: 0 the region (ptr), 8 its pages (u64), 16 the lock (u32), 24 the page bitmap (ptr).
-cell state
+struct Region {
+  at: ptr
+  used: ptr            // a byte for each page
+  pages: u32
+  lock: u32            // threads give pages back while another maps
+}
+cell region
 
-// Reserves the region (address space only); false if the OS refused. A second init keeps the first region.
+fn pages(bytes: u32) -> u64 { return (u64(bytes) + 4095) / 4096 }
+
+/// Reserves the region, or keeps the one there is; false if the system gave none.
 export fn init(bytes: u64) -> bool {
-  if u64(load(ptr, address(state))) != 0 { return true }
-  let pages = min(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1048576)
-  let region = Os.reserve_space(bytes = max(pages, 1) * 4096)
-  let bitmap = Os.reserve(bytes = pages / 8 + 8)
-  if u64(region) == 0 or u64(bitmap) == 0 { return false }
-  store(ptr, address(state) + 24, bitmap)
-  store(u64, address(state) + 8, pages)
-  exchange(u64, address(state), u64(region))
+  let r = &Region(address(region))
+  if u64(r.at) != 0 { return true }
+  let count = (min(bytes, 4294967296) + 4095) / 4096
+  let at = Os.reserve_space(bytes = count * 4096)
+  let used = Os.reserve(bytes = count)
+  if u64(at) == 0 or u64(used) == 0 { return false }
+  r.used = used
+  r.pages = u32(min(count, 1048576))
+  r.at = at
   return true
 }
 
-fn lock() {
-  while swap_if(u32, at = address(state) + 16, expected = 0, value = 1) != 0 bound 4294967295 {
+fn lock(r: &Region) {
+  while swap_if(u32, at = address(r.lock), expected = 0, value = 1) != 0 bound 4294967295 {
     Os.sleep_ms(milliseconds = 0)
   }
 }
 
-fn unlock() { exchange(u32, address(state) + 16, 0) }
+fn unlock(r: &Region) { exchange(u32, address(r.lock), 0) }
 
-fn used(page: u64) -> bool {
-  let bitmap = load(ptr, address(state) + 24)
-  return (load(u8, bitmap + page / 8) >> u8(page % 8)) & 1 != 0
-}
-
-fn mark(page: u64, on: bool) {
-  let byte = load(ptr, address(state) + 24) + page / 8
-  let bit = u8(1) << u8(page % 8)
-  store(u8, byte, if on then load(u8, byte) | bit else load(u8, byte) & ~bit)
-}
-
-// Committed, read-write, zeroed pages for bytes from the region, or null when it has no run that long.
-export fn take(bytes: u64) -> ptr {
-  let region = load(ptr, address(state))
-  if u64(region) == 0 { return null }
-  let pages = load(u64, address(state) + 8)
-  let want = max(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1)
-  lock()
+/// Zeroed pages to write to for `bytes`; null when the region has no run as long.
+export fn take(bytes: u32) -> ptr {
+  let r = &Region(address(region))
+  let want = clamp(pages(bytes = bytes), 1, 1048576)
+  lock(r = &r)
+  let used = claim(&[u8], r.used, r.pages)
   var run: u64 = 0
-  var start: u64 = 0
-  var found = false
-  for page in 0..pages bound 1048576 {
-    if used(page = page) {
-      run = 0
-    } else {
-      if run == 0 { start = page }
-      run = wrap(run + 1)
-      if run == want {
-        found = true
-        break
+  var found = null
+  for page in 0..length(used) bound 1048576 {
+    run = if used[page] == 0 then sat(run + 1) else 0
+    if run == want {
+      let first = wrap(page + 1 - want)
+      for p in first..page + 1 bound 1048576 {
+        used[p] = 1 else { break }
       }
+      found = r.at + min(first, 1048576) * 4096
+      break
     }
   }
-  if found {
-    for p in 0..want bound 1048576 {
-      mark(page = wrap(start + p), on = true)
-    }
-  }
-  unlock()
-  if not found { return null }
-  let at = region + min(start, 1048576) * 4096
-  if not Os.commit_pages(at = at, bytes = want * 4096) {
-    give(at = at, bytes = want * 4096)
+  unlock(r = &r)
+  if u64(found) != 0 and not Os.commit_pages(at = found, bytes = want * 4096) {
+    give(at = found, bytes = bytes)
     return null
   }
-  return at
+  return found
 }
 
-// The region's size and the bytes taken from it now, for the refusal's numbers.
-export fn size() -> u64 { return min(load(u64, address(state) + 8), 1048576) * 4096 }
+/// The bytes of the region.
+export fn size() -> u64 { return u64(Region(address(region)).pages) * 4096 }
 
+/// The bytes of it that are taken now.
 export fn in_use() -> u64 {
-  let pages = load(u64, address(state) + 8)
+  let r = &Region(address(region))
   var n: u64 = 0
-  lock()
-  for page in 0..pages bound 1048576 {
-    if used(page = page) { n = wrap(n + 1) }
-  }
-  unlock()
+  lock(r = &r)
+  let used = claim(&[u8], r.used, r.pages)
+  for page in 0..length(used) bound 1048576 { n = wrap(n + u64(used[page])) }
+  unlock(r = &r)
   return min(n, 1048576) * 4096
 }
 
-// Returns pages take gave: decommitted (their contents gone) and free for the next binding.
-export fn give(at: ptr, bytes: u64) {
-  let region = load(ptr, address(state))
-  if u64(at) < u64(region) { return }
-  let want = max(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1)
+/// Gives back what `take` gave for `bytes`; what it held is gone.
+export fn give(at: ptr, bytes: u32) {
+  let r = &Region(address(region))
+  let want = clamp(pages(bytes = bytes), 1, 1048576)
   Os.decommit_pages(at = at, bytes = want * 4096)
-  let first = wrap(u64(at) - u64(region)) / 4096
-  lock()
-  for p in 0..want bound 1048576 {
-    mark(page = wrap(first + p), on = false)
+  let first = wrap(u64(at) - u64(r.at)) / 4096
+  lock(r = &r)
+  let used = claim(&[u8], r.used, r.pages)
+  for p in first..sat(first + want) bound 1048576 {
+    used[p] = 0 else { break }
   }
-  unlock()
+  unlock(r = &r)
 }

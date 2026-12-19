@@ -35,7 +35,7 @@ cell run
 // writing: 0 the lock a thread holds while it writes a line of the log (u32).
 cell writing
 
-// pools: 0 the running node plan's bytes (ptr), 8 the pools reserved (u64, a bit each),
+// pools: 8 the pools reserved (u64, a bit each),
 // 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32), 24 the promotion
 // (u32: 0 none to make, 1 the promoter's, 2 settle's, once the node ends), 28 the install record's lock (u32: 0 free).
 cell pools
@@ -124,17 +124,23 @@ export fn open(root: ptr, digest: ptr, to: &Texts.Cursor) -> Http.Code {
   return Http.open(server = server, root = root, name = claim([u8], digest, 32), most = Http.object_most, to = &to)
 }
 
-// The plan's code mapped (Map.map); an image that is missing or damaged (20) is fetched again first, when the channel has it.
-export fn map_code(root: ptr, plan: ptr, out: ptr) -> u32 {
-  let refusal = Map.map(root = root, plan = plan, out = out)
-  if refusal != 20 { return refusal }
+// The plan's code mapped (Map.map); an image that is missing or damaged is fetched again first, when the channel has it.
+export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Refusal {
+  let refused = Map.map(root = root, file = file, plan = &plan, out = out)
+  if refused != Map.Refusal.unverified { return refused }
+  let codes = stack(Texts.Cursor)
+  codes.rest = plan.code
+  let code = stack(Plan.Code)
   let bytes = stack(Texts.Cursor)
-  for i in 0..Plan.code_count(plan = plan) bound 4096 {
-    let name = Plan.image_of(plan = plan, entry = Plan.entry_at(plan = plan, index = i))
-    if u64(name) == 0 or open(root = root, digest = name, to = &bytes) != Http.Code.got { return 20 }
+  for i in 0..plan.codes bound 4096 {
+    if not Plan.next_code(r = &codes, code = &code)
+        or length(code.image) != 32
+        or open(root = root, digest = address(code.image), to = &bytes) != Http.Code.got {
+      return refused
+    }
     Cas.drop(view = address(bytes.rest))
   }
-  return Map.map(root = root, plan = plan, out = out)
+  return Map.map(root = root, file = file, plan = &plan, out = out)
 }
 
 // 0 log: one line to the node's log, here standard output, and its newline. One thread writes at a time, so a line is whole beside every
@@ -206,20 +212,13 @@ fn release(view: ptr) { Cas.drop(view = view) }
 fn map(plan: ptr, handle: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
   if open(root = store_root(), digest = plan, to = &opened) != Http.Code.got { return 20 }
-  let bytes = address(opened.rest)
-  if Plan.check(plan = bytes, length = length(opened.rest), platform = Os.platform()) != 0 {
-    Cas.drop(view = bytes)
-    return 21
+  let read = stack(Plan.Plan)
+  var refused = Map.Refusal.slot
+  if Plan.read(file = opened.rest, platform = Os.platform(), plan = &read) == Plan.Read.good {
+    refused = map_code(root = store_root(), file = opened.rest, plan = &read, out = handle)
   }
-  let mapping = stack(8)
-  let refusal = map_code(root = store_root(), plan = bytes, out = mapping)
-  if refusal != 0 {
-    Cas.drop(view = bytes)
-    return refusal
-  }
-  Map.own(mapping = load(ptr, mapping), view = bytes)
-  store(u64, handle, u64(load(ptr, mapping)))
-  return 0
+  if refused != Map.Refusal.none { Cas.drop(view = address(opened.rest)) }
+  return u32(refused)
 }
 
 // 8 unmap: retires a mapped plan and returns at once; the stub unmaps it once every stub thread has been quiescent since
@@ -303,12 +302,10 @@ fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
 // already, and for the code pool, which the stub reserved for the image pool before it mapped the plan.
 fn reserve(pool: u32, bytes: u64) -> ptr {
   if load(u32, address(state) + 8) != 0 { return null }
-  let plan = load(ptr, address(pools))
-  if u64(plan) == 0 or pool >= min(Plan.pool_count(plan = plan), 64) { return null }
-  if pool == Plan.pool_named(plan = plan, name = "code", count = 4)
-      or bytes > Plan.pool_bytes(plan = plan, index = pool) {
-    return null
-  }
+  if u64(load(ptr, address(run))) == 0 { return null }
+  let running = claim(&[Map.Mapping], load(ptr, address(run)), 1)
+  let most = Plan.pool_bytes(plan = &running[0].plan, index = pool) else { return null }
+  if bytes > most { return null }
   let bit = u64(1) << u64(pool & 63)
   if load(u64, address(pools) + 8) & bit != 0 { return null }
   store(u64, address(pools) + 8, load(u64, address(pools) + 8) | bit)
@@ -357,7 +354,7 @@ fn worker_loop(record: ptr) -> u32 {
     let generation = add(u32, address(run) + 20, 0)
     let target = Map.export_address(
       mapping = load(ptr, address(run)),
-      index = load(u32, address(run) + 16),
+      code = load(u32, address(run) + 16),
       ordinal = load(u32, record),
     )
     if u64(target) == 0 {
@@ -386,9 +383,8 @@ fn worker_loop(record: ptr) -> u32 {
   return 0
 }
 
-// The plan that runs first: its bytes, mapping, entry code and entry block.
-export fn begin(plan: ptr, mapping: ptr, code: u32, block: ptr) {
-  store(ptr, address(pools), plan)
+// The plan that runs first: its mapping, entry code and entry block.
+export fn begin(mapping: ptr, code: u32, block: ptr) {
   store(ptr, address(run), mapping)
   store(ptr, address(run) + 8, block)
   store(u32, address(run) + 16, code)
@@ -407,8 +403,8 @@ export fn swap_begin() {
 
 // The new plan is mapped: it becomes the one that runs, every gate waits closed for the new node's registrations, and
 // the parked workers go on in it.
-export fn swap_end(plan: ptr, mapping: ptr, code: u32, block: ptr) {
-  begin(plan = plan, mapping = mapping, code = code, block = block)
+export fn swap_end(mapping: ptr, code: u32, block: ptr) {
+  begin(mapping = mapping, code = code, block = block)
   Gates.reset()
   add(u32, address(run) + 20, 1)
   Os.wake(at = address(run) + 20, count = 0xFFFFFFFF)
