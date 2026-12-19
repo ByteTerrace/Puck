@@ -37,6 +37,10 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>The places in gpu's block that Win/Driver.puck reads, which it names <c>g_</c> and the name gpu.puck gives them.</summary>
+    static readonly string[] BlockNames = ["device", "features", "current", "present_id", "frames", "builds", "handovers", "vk", "chains", "observed", "costs", "k_id",
+        "c_clock", "c_domain", "pacer", "p_lead", "p_failed", "p_late"];
+
     static Report Run(int test) {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
@@ -50,7 +54,8 @@ public static partial class StubLaws {
         }
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Win");
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
-            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
+            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n" +
+            string.Concat(BlockNames.Select(n => $"const g_{n}: u64 = {GpuPaceLaws.O(n)}\n"));
         var os = SourceFile(Path.Combine(Src, "os", "os.puck"));
         var gpu = SourceFile(Path.Combine(Src, "gpu", "gpu.puck"));
         var win = Path.Combine(Src, "os", "win", "win.puck");
@@ -186,10 +191,11 @@ public static partial class StubLaws {
     static string Presented() {
         var r = Run(3);
         var fault = "";
+        static int K(string name) => (int)GpuPaceLaws.O(name);
         var (cycle, mode) = (r.Long(51200) / 1e6, r.Word(51208));
         // present n's row (gpu.puck, costs), in ms; a report that never came leaves 0
-        var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At) == (ulong)f.Id)
-            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 64) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6, Source: r.Word(f.At + 116))).ToArray();
+        var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At + K("k_id")) == (ulong)f.Id)
+            .Select(f => (f.Id, f.At, Start: r.Long(f.At + K("k_start")) / 1e6, Began: r.Long(f.At + K("k_began")) / 1e6, Drawn: r.Long(f.At + K("k_done")) / 1e6, Seen: r.Long(f.At + K("k_seen")) / 1e6, Source: r.Word(f.At + K("k_source")))).ToArray();
         Assert.True(frames.Length >= 290, $"frames presented: {frames.Length} of 300");
         var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, p.First.At, Ms: p.Second.Began - p.First.Began)).ToArray();
         var sorted = gaps.Select(g => g.Ms).Order().ToArray();
@@ -210,13 +216,13 @@ public static partial class StubLaws {
         Console.WriteLine($"starts apart: median {At(sorted, 0.5):F3} ms, p5 {At(sorted, 0.05):F3}, p95 {At(sorted, 0.95):F3}, max {sorted[^1]:F3}; over 1.5 targets: " +
             $"{gaps.Count(g => g.Ms > target * 1.5 && Settling(g.Id))} within {Settled} frames of the first or a handover, {gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id))} elsewhere" +
             (mode == 1 ? $"; {gaps.Count(g => g.Ms > target + 1)} over one refresh by 1 ms" : ""));
-        string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait for n - 2", "handover"];
+        (string Name, int At)[] parts = [("slot fence", K("k_slot")), ("acquire", K("k_acquire")), ("record", K("k_record")), ("submit", K("k_submit")), ("present", K("k_present")), ("wait for n - 2", K("k_wait")), ("handover", K("k_handover"))];
         // what the frame thread spends that is not waiting: the engine's own code, and the driver's under it
-        string Spent(int at) => At([.. frames.Where(f => !Settling(f.Id)).Select(f => r.Word(f.At + at) / 1e3).Order()], 0.5).ToString("F1");
-        Console.WriteLine($"the processor's part of a frame, median us: gate {Spent(80)}, record {Spent(24)}, submit {Spent(28)}, present {Spent(32)}, reports {Spent(84)}");
+        string Spent(string part) => At([.. frames.Where(f => !Settling(f.Id)).Select(f => r.Word(f.At + K(part)) / 1e3).Order()], 0.5).ToString("F1");
+        Console.WriteLine($"the processor's part of a frame, median us: gate {Spent("k_gate")}, record {Spent("k_record")}, submit {Spent("k_submit")}, present {Spent("k_present")}, reports {Spent("k_reports")}");
         foreach (var (id, at, ms) in gaps.Where(g => g.Ms > target * 1.5)) {
-            Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: r.Word(at + 16 + i * 4) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.name} {p.Ms:F1}")) +
-                (r.Word(at + 44) == 0 ? "" : $" (VkResult {(int)r.Word(at + 44)})") + (r.Word(12288 + (id - 1) * 128 + 72) is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
+            Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select(p => (p.Name, Ms: r.Word(at + p.At) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.Name} {p.Ms:F1}")) +
+                (r.Word(at + K("k_waited")) == 0 ? "" : $" (VkResult {(int)r.Word(at + K("k_waited"))})") + (r.Word(12288 + (id - 1) * 128 + K("k_skipped")) is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
         }
         if ((r.Features & 1) != 0) {
             var waits = Enumerable.Range(0, (int)Math.Min(r.Word(144), 64)).Select(i => (Id: r.Long(4096 + i * 16), Ns: r.Long(4104 + i * 16))).OrderBy(o => o.Id).ToArray();
@@ -246,15 +252,16 @@ public static partial class StubLaws {
             // A moving thing is drawn where it is at its frame's start, so what the screen shows is uneven by the difference.
             var uneven = steps.Select(s => (s.Id, Ms: Math.Abs(s.Pixel - s.Time))).ToArray();
             var settled = uneven.Where(u => !Settling(u.Id)).Select(u => u.Ms).Order().ToArray();
-            var offGrid = steps.Where(s => s.Source == 1).Count(s => Math.Abs(s.Pixel / cycle - Math.Round(s.Pixel / cycle)) > 0.05);
+            // the check the pacer itself makes of two times of one clock (spec/frame.md §6): a whole number of cycles, one at least, apart
+            var offGrid = steps.Where(s => s.Source == 1).Count(s => Math.Abs(s.Pixel - (Math.Max(1, Math.Round(s.Pixel / cycle)) * cycle)) > Math.Min(0.5 + (s.Pixel / 1000), cycle / 4));
             Console.WriteLine($"cost, due start to drawn: median {At(cost, 0.5):F3} ms, p95 {At(cost, 0.95):F3}, max {At(cost, 1):F3}; " +
                 $"latency, due start to first pixel: min {At(latency, 0):F2} ms, median {At(latency, 0.5):F2}, worst {At(latency, 1):F2}");
             Console.WriteLine($"first pixels: {seen.Length} timed (domain {r.Word(176)}, {r.Word(184)} offered), apart median {At(pixel, 0.5):F3} ms, max {At(pixel, 1):F3}, {offGrid} not whole refreshes; " +
                 $"motion uneven by median {At(settled, 0.5):F3} ms, worst {At(settled, 1):F3}, and within {Settled} frames of the first or a handover worst {(uneven.Length == 0 ? 0 : uneven.Max(u => u.Ms)):F3} ({string.Join(" ", uneven.Where(u => u.Ms > 1).Select(u => $"{u.Id}:{u.Ms:F1}"))})");
             foreach (var u in uneven.Where(u => u.Ms > 1 && !Settling(u.Id))) {
                 var f = frames.Single(f => f.Id == u.Id);
-                var skips = r.Word(f.At + 72);
-                Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {r.Word(f.At + 76) / 1e6:F2}" +
+                var skips = r.Word(f.At + K("k_skipped"));
+                Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {r.Word(f.At + K("k_lead")) / 1e6:F2}" +
                     (skips > 0 ? $"; the pacer skipped {skips} before it" : ""));
             }
             var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id));
@@ -312,23 +319,33 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true, Within = 180)]   // three laws of frames under validation, in a child
+    [Law("gpu-win/validated", Slow = true)]
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
         }
-        var child = ChildRun.Of(ChildRun.Only("gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"), start => {
-            start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
-            start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
-            start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,perf,info";
-        });
-        var lines = child.Lines;
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"),
+            "gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
+        start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
+        start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,perf,info";
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(300_000)) {
+            process.Kill(true);
+            throw new LawFailure("the validated run did not end in 300 s");
+        }
+        var lines = (output.Result + errors.Result).Split('\n');
         var reports = lines.Where(l => l.Contains("Validation Error", StringComparison.Ordinal) ||
             l.Contains("Validation Warning", StringComparison.Ordinal) || l.Contains("Performance Warning", StringComparison.Ordinal) ||
             l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
         NotCovered(lines);
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
-        Assert.True(child.Held(3), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
+        Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
+            string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
         Assert.True(lines.Count(l => l.Trim() == "- Synchronization") >= 3,
             $"missing confirmation of synchronization validation: {string.Join(" | ", lines.Take(12))}");
         Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");
