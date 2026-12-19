@@ -193,7 +193,9 @@ shortcut that carries no launch options starts the game; `selector setup <dir> <
 player's whole install: it places the selector in `<dir>` and runs the first install there, the record naming the server.
 
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
-checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
+checks the SHA-256 of the stub it launches against the record. One that is missing or damaged it places again from the store's object
+of that name, fetched from the channel when the object is missing or damaged too; where neither gives the active stub it says so and
+launches `previous`, and with no stub whole it refuses (law `stub/damaged-stub`). With a trial and `attempts 0`, it writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
 (`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`, `manifest` and `sequence` from the `tried` line, which
 goes): healthy is the node's judgment, given by

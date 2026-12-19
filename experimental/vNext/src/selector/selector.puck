@@ -108,6 +108,56 @@ fn is_named(path: ptr, hex: ptr) -> bool {
   return Bytes.unhex(named, hex, 32) and Bytes.equal(digest, named, 32)
 }
 
+// Writes the count bytes at bytes as the program <store>/stubs/<hex>/puck(.exe).
+fn place(root: ptr, hex: ptr, bytes: ptr, count: u64) -> bool {
+  let kept = stack(256)
+  Bytes.copy(kept, "stubs/", 6)
+  Bytes.copy(kept + 6, hex, 64)
+  store(u8, kept + 70, 0)
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 512)), "/stubs")
+  Os.make_dir(path)
+  Bytes.append(path, u32(min(n, 512)), "/")
+  Bytes.append(path, u32(min(n, 512)) + 1, kept)
+  Os.make_dir(path)
+  Bytes.append(kept, 70, "/")
+  Bytes.append(kept, 71, stub_name())
+  if not Cas.write_record(root, kept, bytes, count) { return false }
+  stub_path(root, hex, path)
+  Os.make_executable(path)
+  return true
+}
+
+// Whether the stub hex names is at path, its bytes its name. One that is missing or damaged (a disk, or a first install killed before it
+// placed it) is placed again from the store's object, which comes from the channel when it is missing or damaged itself.
+fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: ptr) -> bool {
+  stub_path(root, hex, path)
+  if is_named(path, hex) { return true }
+  let digest = stack(32)
+  if not Bytes.unhex(digest, hex, 32) { return false }
+  var from = server
+  let own = stack(80)
+  let named = value_of(record, count, "server ")
+  if u64(from) == 0 and u64(named) != 0 {
+    var n: u64 = 0
+    while n < 64 and load(u8, named + n) != 10 bound 64 { n = n + 1 }
+    Bytes.copy(own, named, n)
+    store(u8, own + min(n, 64), 0)
+    from = own
+  }
+  let view = stack(8)
+  let length = stack(8)
+  if Http.open(from, root, digest, program_most, view, length) != 0 { return false }
+  let placed = place(root, hex, load(ptr, view), load(u64, length))
+  Cas.drop(load(ptr, view))
+  if not placed or not is_named(path, hex) { return false }
+  say("placed the stub ")
+  Os.out(hex, 64)
+  say(" again\n")
+  return true
+}
+
 // Runs the stub at path: run <store> [<server>] [--trial].
 fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool) -> u32 {
   let arguments = stack(2048)
@@ -242,8 +292,7 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attemp
   if marked == 1 { return kept_record() }
   if marked == 2 { return again }
   let path = stack(1024)
-  stub_path(root, staged, path)
-  if is_named(path, staged) {
+  if ready_stub(root, server, record, count, staged, path) {
     store(u32, code, run_stub(path, root, server, true))
     let after = Cas.read_install(root, record)
     let now = if after == 18446744073709551615 then null else value_of(record, after, "active ")
@@ -299,10 +348,16 @@ fn launch(root: ptr, server: ptr) -> u32 {
       if next == ended { return load(u32, code) }
       if next == again { continue }
     }
-    stub_path(root, named, path)
-    if not is_named(path, named) {
-      say("refused: the active stub's bytes are not its name\n")
-      return 1
+    if not ready_stub(root, server, record, count, named, path) {
+      let before = value_of(record, count, "previous ")
+      let older = stack(80)
+      if u64(before) != 0 { Bytes.copy(older, before, 64) }
+      let other = u64(before) != 0 and not Bytes.equal(before, address(zeros), 64) and ready_stub(root, server, record, count, older, path)
+      say(if other then "the active stub " else "refused: the active stub ")
+      Os.out(named, 64)
+      say(" is missing or damaged, and the channel does not give it")
+      say(if other then "; running the previous one\n" else "\n")
+      if not other { return 1 }
     }
     let code = run_stub(path, root, server, false)
     if code != 2 { return code }
@@ -356,26 +411,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say("refused: the first install's head was not accepted\n")
     return 1
   }
-  let kept = stack(256)
-  let k = Bytes.append(kept, 0, "stubs/")
-  Bytes.copy(kept + min(k, 8), digest_text, 64)
-  store(u8, kept + min(k, 8) + 64, 0)
-  let dir = stack(1024)
-  let p = Bytes.append(dir, 0, root)
-  Bytes.append(dir, u32(min(p, 512)), "/stubs")
-  Os.make_dir(dir)
-  let q = Bytes.append(dir, u32(min(p, 512) + 6), "/")
-  Bytes.copy(dir + min(q, 600), digest_text, 64)
-  store(u8, dir + min(q, 600) + 64, 0)
-  Os.make_dir(dir)
-  Bytes.append(kept, u32(min(k, 8) + 64), "/")
-  Bytes.append(kept, u32(min(k, 8) + 65), stub_name())
-  if not Cas.write_record(root, kept, load(ptr, view), load(u64, length)) { return refused("refused: the stub could not be kept") }
-  let target = stack(1024)
-  let r = Bytes.append(target, 0, root)
-  Bytes.append(target, u32(min(r, 512)), "/")
-  Bytes.append(target, u32(min(r, 512) + 1), kept)
-  Os.make_executable(target)
+  if not place(root, digest_text, load(ptr, view), load(u64, length)) { return refused("refused: the stub could not be kept") }
   Os.remove(full)
   say("installed stub ")
   Os.out(digest_text, 64)

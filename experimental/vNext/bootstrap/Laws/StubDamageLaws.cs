@@ -87,4 +87,56 @@ public static partial class StubLaws {
             Assert.Equal(before + 1, channel.Requests.Count, "only the head is asked for");
         }
     }
+
+    /// <summary>
+    /// The active stub missing or damaged under stubs/, as a first install killed before it placed it leaves it, or a disk: the selector
+    /// places it again from the store's object, or from the channel when that is damaged too; with neither it runs the previous stub, and
+    /// only with none of them refuses. A staged stub is placed again the same way before its trial.
+    /// </summary>
+    [Law("stub/damaged-stub", Slow = true)]
+    public static void DamagedStub() => DamagedStubAsync().GetAwaiter().GetResult();
+
+    static async Task DamagedStubAsync() {
+        var (a, b) = (StubA, StubB);
+        await using var channel = new HostileChannel();
+        channel.Release(1, b.Bytes, ReadyThen(1));
+        var store = StoreAt("damaged-stub", channel, b);
+        PutStub(store, a);
+        var install = Path.Combine(store, "install");
+        var zero = new string('0', 64);
+        File.WriteAllText(install, File.ReadAllText(install).Replace($"previous {zero}", $"previous {a.Hex}", StringComparison.Ordinal));
+        var (placed, kept) = (StubFile(store, b.Hex), Path.Combine(store, "objects", b.Hex));
+        void Flip(string file) {
+            var bytes = File.ReadAllBytes(file);
+            bytes[bytes.Length / 2] ^= 1;
+            File.WriteAllBytes(file, bytes);
+        }
+        var again = $"placed the stub {b.Hex} again\n";
+        foreach (var (what, harm) in new (string, Action)[] {
+            ("a changed byte", () => Flip(placed)), ("gone, as a kill in the first install leaves it", () => Directory.Delete(Path.Combine(store, "stubs", b.Hex), true)),
+            ("its object damaged too", () => { Flip(placed); Flip(kept); }), ("its object gone too", () => { File.Delete(placed); File.Delete(kept); }),
+        }) {
+            harm();
+            Says(await Task.Run(() => Select(store)), 0, $"{again}release 1\n", what);
+            Assert.Bytes(b.Bytes, File.ReadAllBytes(placed), $"{what}: the stub placed again");
+            Says(await Task.Run(() => Select(store)), 0, "release 1\n", $"{what}: the launch after it");
+        }
+        // A trial whose staged stub was damaged before its launch.
+        var record = File.ReadAllText(install);
+        File.WriteAllText(install, record.Replace($"active {b.Hex}", $"active {a.Hex}", StringComparison.Ordinal).Replace($"previous {a.Hex}", $"previous {zero}", StringComparison.Ordinal).Replace($"trial {zero}", $"trial {b.Hex}", StringComparison.Ordinal));
+        Flip(placed);
+        Says(Promoted(await Task.Run(() => Select(store)), b.Hex), 0, $"{again}release 1\n", "a staged stub");
+        Assert.Equal(record, File.ReadAllText(install), "the staged stub is active, the other previous");
+        // Nothing to place it from.
+        channel.Answer = async (_, stream, _) => { await HostileChannel.Respond(stream, 404, []); return true; };
+        foreach (var file in new[] { placed, kept }) {
+            File.Delete(file);
+        }
+        var ran = await Task.Run(() => Select(store));
+        Assert.True(ran.Exit == 0 && ran.Output.StartsWith($"the active stub {b.Hex} is missing or damaged, and the channel does not give it; running the previous one\n", StringComparison.Ordinal) && ran.Output.EndsWith("release 1\n", StringComparison.Ordinal), $"the previous stub: exit {ran.Exit}: {ran.Output}");
+        Assert.Equal(record, File.ReadAllText(install), "the record still names the active stub, for a launch that can place it");
+        File.Delete(StubFile(store, a.Hex));
+        File.Delete(Path.Combine(store, "objects", a.Hex));
+        Says(await Task.Run(() => Select(store)), 1, $"refused: the active stub {b.Hex} is missing or damaged, and the channel does not give it\n", "no stub at all");
+    }
 }
