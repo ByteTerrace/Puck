@@ -78,15 +78,20 @@ public sealed class Session {
         var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);  // and nodes: each has a plan and a head by its name
         var interfaces = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var trees = new List<Tree>();
+        var unparsed = new HashSet<Source>();
+        var flawed = new HashSet<string>(StringComparer.Ordinal);
         var live = sources.Select(s => (s.Path, s.Text)).ToHashSet();
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
         }
         foreach (var s in sources.OrderBy(s => s.Path, StringComparer.Ordinal)) {
-            if (errors.Full) {
+            if (errors.Full && rewritten is null) {
                 break;
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
+            if (found.Count > 0) {
+                unparsed.Add(s);
+            }
             errors.AddRange(found);
             trees.Add(tree);
             foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Node or SyntaxKind.Interface)) {
@@ -97,11 +102,15 @@ public sealed class Session {
                 var name = n.TextOf(token);
                 if (n.Kind == SyntaxKind.Interface) {
                     if (modules.ContainsKey(name) || !interfaces.TryAdd(name, n)) {
+                        flawed.Add(name);
                         errors.Add("N002", tree.Source, token.Span, $"another module or interface is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
                     }
                     continue;
                 }
                 if ((n.Kind == SyntaxKind.Module && interfaces.ContainsKey(name)) || !(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
+                    if (n.Kind == SyntaxKind.Module) {
+                        flawed.Add(name);
+                    }
                     errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
                 }
             }
@@ -112,21 +121,21 @@ public sealed class Session {
                 declared.Add(name, i);
             }
         }
-        var broken = errors.Any;
         most = Math.Max(MostBuilt, 2 * modules.Count);
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
-        string[] names = [.. modules.Keys, .. declared.Keys];
-        foreach (var name in Order(modules, errors)) {
-            if (errors.Full) {
+        string[] names = [.. modules.Keys, .. interfaces.Keys];
+        foreach (var name in Order(modules, errors, flawed)) {
+            if (errors.Full && rewritten is null) {
                 break;
             }
             var d = new Diagnostics { Rewritten = rewritten };
-            string[] failed = [.. modules.Keys.Where(m => !products.ContainsKey(m))];
+            string[] failed = [.. modules.Keys.Where(m => faces[m] is null), .. interfaces.Keys.Where(k => !declared.ContainsKey(k))];
+            var brokenHere = unparsed.Contains(modules[name].Tree.Source) || flawed.Contains(name);
             // What such a module exports is unknown here, so one that imports it is checked, for mistakes of its own, and not built.
-            var unbuilt = broken || Checker.ImportsOf(modules[name]).Any(i => failed.Contains(i.Name));
-            if (Module(modules[name], name, worlds, products, declared, d, stages, unbuilt, rebuilt, failed, names) is { } p) {
+            var unbuilt = rewritten is not null || brokenHere || Checker.ImportsOf(modules[name]).Any(i => !products.ContainsKey(i.Name) && !declared.ContainsKey(i.Name));
+            if (Module(modules[name], name, worlds, products, faces, declared, d, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             } else if (!checking && !unbuilt && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
@@ -144,7 +153,7 @@ public sealed class Session {
         });
         var planned = new List<WorldProduct>();
         foreach (var (name, syntax) in worlds) {
-            if (errors.Full) {
+            if (errors.Full && rewritten is null) {
                 break;
             }
             var d = new Diagnostics();
@@ -171,7 +180,7 @@ public sealed class Session {
     }
 
     /// <summary>Modules after the modules they import; an import that closes a cycle is refused.</summary>
-    static List<string> Order(Dictionary<string, Syntax> modules, Diagnostics errors) {
+    static List<string> Order(Dictionary<string, Syntax> modules, Diagnostics errors, HashSet<string> flawed) {
         var order = new List<string>();
         var state = new Dictionary<string, int>(StringComparer.Ordinal);
         void Visit(string name) {
@@ -183,6 +192,8 @@ public sealed class Session {
                 if (state.GetValueOrDefault(import) == 1) {
                     var node = modules[name].All(SyntaxKind.Import).First(i => Checker.NameOf(i, 1) == import);
                     errors.Add("N013", modules[name].Tree.Source, span, $"'{name}' and '{import}' import each other; move what both use into a third module", new Edit(node.Span, ""));
+                    flawed.Add(name);
+                    flawed.Add(import);
                 } else if (state.GetValueOrDefault(import) == 0) {
                     Visit(import);
                 }
@@ -198,11 +209,11 @@ public sealed class Session {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool broken, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
         var source = syntax.Tree.Source;
         // An import names a module, or a declared interface, whose hash any implementation shares.
-        var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name) || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
-            .ToDictionary(i => i, i => declared.TryGetValue(i, out var face) ? face.Face : products[i].Interface, StringComparer.Ordinal);
+        var imports = Checker.ImportsOf(syntax).Where(i => faces.GetValueOrDefault(i.Name) is not null || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
+            .ToDictionary(i => i, i => declared.TryGetValue(i, out var face) ? face.Face : faces[i]!, StringComparer.Ordinal);
         var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
         var implemented = syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } it && declared.TryGetValue(syntax.TextOf(it), out var di) ? di : null;
         if (implemented is not null) {
@@ -219,18 +230,30 @@ public sealed class Session {
         }
         // Only a completed switch permits the exact same source to stand with its spent migrate.
         // For any other predecessor the old offsets are part of the build key, even on a retry.
-        if (previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
+        if (!unbuilt && previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
             return Placed(built[kept]);
         }
         var full = previous is null ? key : Builder.Key(compiler, syntax, name, ordered, previous);
-        if (built.TryGetValue(full, out var known)) {
+        if (!unbuilt && built.TryGetValue(full, out var known)) {
             return Placed(known);
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
-        if (d.Any || broken) {
+        if (rewritten is not null) {
+            faces[name] = Builder.FaceOf(symbol, implemented);
             return null;
         }
-        if (symbol.Migrate is not null && previous is null) {
+        if (d.Any || brokenHere) {
+            return null;
+        }
+        if (unbuilt || symbol.Migrate is not null && previous is null) {
+            if (checking && Checker.ImportsOf(syntax).All(i => !failed.Contains(i.Name))) {
+                try {
+                    var draft = Builder.FaceOf(symbol);
+                    faces[name] = implemented is null ? draft : InterfaceChecker.Conform(draft, implemented);
+                } catch (Refusal r) {
+                    d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
+                }
+            }
             return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
         }
         try {
