@@ -106,6 +106,9 @@ public static unsafe partial class NodeLaws {
                 File.WriteAllText(Install, new InstallRecord("test", Digest.Of("the active stub"u8), default, default, 0, Release, 1,
                     worlds.Select((w, i) => new InstalledWorld("slice", new string((char)('0' + i), 32), w)).ToArray()).Text);
             }
+            if (run == 0) {
+                SmallPool();
+            }
             var start = started = File.ReadAllText(Install);
             records = [start];
             for (var w = 0; w < 2; w++) {
@@ -134,6 +137,27 @@ public static unsafe partial class NodeLaws {
                     Replay();
                 }
             }
+        }
+
+        // One arena fits the save pool, the other does not. Both play and the smaller one must still save.
+        void SmallPool() {
+            var budget = Product.Plan.Budget;
+            var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 8192 } : p).ToArray();
+            var node = Product with { Plan = Product.Plan with { Budget = budget with { Pools = pools } } };
+            using var n = new NodeHost(node, MappedModules.Node.Value.Products.Concat(Slices.First.Products));
+            var install = Path.Combine(n.Store.Path, "install");
+            File.Copy(Install, install);
+            var big = n.Store.Put((slice.Plan with { ArenaSize = 8192 }).Encode());
+            n.Between = () => {
+                if (n.Now > Minute + 2 * Second) {
+                    n.Quit();
+                    Assert.True(n.Number("worlds[1]/tick") > 0 && InstallRecord.Parse(File.ReadAllText(install)).Checkpoints.SingleOrDefault()?.World == worlds[0], "a large arena stops the smaller world from saving");
+                } else if (n.Now == Second && n.Number("worlds[1]/tick") > 0) {
+                    n.Delay(Minute);
+                }
+            };
+            n.Start(Boot(new BootWorld("slice", slice.Plan.Hash, worlds[0], default), new BootWorld("slice", big, worlds[1], default)) with { NodePlan = node.Plan.Hash });
+            Assert.Equal(0u, n.Finish(), "both worlds run");
         }
 
         /// <summary>Damages a checkpoint, or its snapshot where no other has the same: the quits of two worlds at rest may have one.</summary>
