@@ -30,7 +30,7 @@ export fn open(ring: &Ring) { ring.capacity = 1024 }
 /// Takes every event from the ring into the pads, and says whether the window asked to close.
 export fn take(ring: &Ring, state: &Pads) -> bool {
   var closing = false
-  while ring.read != ring.written bound 1024 {
+  while ring.read != ring.written bound 1024 else { return closing } {
     let event = &ring.events[ring.read & 1023]
     if event.kind == Kind.window and event.code == 2 { closing = true }
     if event.kind == Kind.axis or event.kind == Kind.button { turn(state = &state, event = &event) }
@@ -71,7 +71,7 @@ const stick: [u8; 32] = [
 /// Whether a device can reach every seat of a plan.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   let seats = p.seats
-  for i in 0..length(seats) bound 65535 {
+  for i in 0..length(seats) bound 4294967295 {
     if not Views.equal(a = Plans.name(p = &p, at = seats[i].layout), b = stick) { return Refusals.Why.seat }
   }
   return Refusals.Why.none

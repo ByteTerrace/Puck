@@ -27,14 +27,19 @@ public static partial class Programs {
 public sealed partial class ReferencePages {
     /// <summary>A name that some module declares: its path from the module on, and where.</summary>
     readonly record struct Named(Page Page, string[] Path, Syntax Item) {
-        public string Text => string.Join('.', Path);
+        public string Text => string.Join('.', Path.Where(p => p.Length > 0));
+        /// <summary>Whether a path ends as this one does. A field of the state may go without that word.</summary>
+        public bool Ends(string[] path) => new[] { Path.Where(p => p.Length > 0), Path.Where(p => p is not ("" or "state")) }.Any(all => all.TakeLast(path.Length).SequenceEqual(path));
     }
 
-    IEnumerable<Named> Names() {
+    IEnumerable<Named> Names(bool parameters = false) {
         foreach (var p in pages.Values) {
             yield return new(p, [p.Name], p.Syntax);
             foreach (var item in p.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n])) {
                 if (item.Kind != SyntaxKind.Import && item.Declared is { } d) yield return new(p, [p.Name, item.TextOf(d)], item);
+                if (parameters && item.Declared is { } g) {
+                    foreach (var x in item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) yield return new(p, [p.Name, item.TextOf(g), "", Checker.NameOf(x, 0)!], x);
+                }
                 var of = item.Kind == SyntaxKind.State ? "state" : item.Declared is { } t ? item.TextOf(t) : "";
                 foreach (var m in item.Kind is SyntaxKind.State or SyntaxKind.Struct or SyntaxKind.Enum ? item.Nodes : []) {
                     if (m.Kind is SyntaxKind.Field or SyntaxKind.Member or SyntaxKind.EnumValue && Checker.NameOf(m, 0) is { } name) yield return new(p, [p.Name, of, name], m);
@@ -48,7 +53,7 @@ public sealed partial class ReferencePages {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
         var (all, path) = (made.Names().ToList(), asked.Split('.'));
-        var found = all.Where(n => n.Path.Length >= path.Length && n.Path[^path.Length..].SequenceEqual(path)).ToList();
+        var found = all.Where(n => n.Ends(path)).ToList();
         if (found.Count == 0) {
             say($"nothing is named '{asked}'" + (Nearest.To(asked, all.Select(n => string.Join('.', n.Path[^Math.Min(path.Length, n.Path.Length)..])).Distinct()) is { } near ? $"; did you mean '{near}'?" : ""));
         }
@@ -65,7 +70,7 @@ public sealed partial class ReferencePages {
                 var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
                 if (calls.Count > 0) say($"  It calls {string.Join(", ", calls)}.");
             }
-            var uses = n.Page.In.Where(u => (name is null ? u.From != n.Page : u.Name.Name == name) && (n.Path.Length < 3 || u.Name.Member == n.Path[2])).ToList();
+            var uses = n.Page.In.Where(u => (name is not null || u.From != n.Page) && Is(n, u.Name)).ToList();
             say(uses.Count == 0 ? "  Nothing in these programs uses it." : $"  {uses.Count} uses, by line:");
             foreach (var by in uses.GroupBy(u => u.Name.Use).OrderBy(g => g.Key)) {
                 say($"  {by.Key.ToString().ToLowerInvariant()}");

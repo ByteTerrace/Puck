@@ -59,7 +59,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   let all = types[0..count] else { return Refusals.Why.layout_cut }
   v.types = all
   v.text = text
-  for i in 0..count bound 1048576 {
+  for i in 0..count bound 4294967295 {
     let why = measured(v = &v, r = &r, i = i)
     if r.cut { return Refusals.Why.layout_cut }
     if why != Refusals.Why.none { return why }
@@ -69,7 +69,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   if whole.bytes != v.bytes or whole.align != v.align { return Refusals.Why.type_size }
   v.image = r.rest
   var end: u64 = 0
-  for i in 0..v.runs bound 1048576 {
+  for i in 0..v.runs bound 4294967295 {
     let offset = u64(Reader.word(r = &r))
     let bytes = u64(Reader.word(r = &r))
     Reader.skip(r = &r, count = bytes)
@@ -128,7 +128,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     one.of = Reader.word(r = &r)
     let form = Reader.word(r = &r)
     for list in 0..2 {
-      for k in 0..Reader.entries(r = &r) bound 1048576 {
+      for k in 0..Reader.entries(r = &r) bound 4294967295 {
         Reader.string(r = &r)
         Reader.long(r = &r)
         pass_names(r = &r)
@@ -153,7 +153,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   one.of = wrap(u32(length(v.text) - length(r.rest)))
   var end: u64 = 0
   var align: u32 = 1
-  for k in 0..one.count bound 1048576 {
+  for k in 0..one.count bound 4294967295 {
     let part = field(r = &r)
     if r.cut or part.type >= i { return Refusals.Why.type_index }
     let of = &types[part.type] else { return Refusals.Why.type_index }
@@ -197,7 +197,7 @@ fn enter(w: &Walk, type: u32, at: u32) {
 // Goes on to the next part, and says whether there is one.
 fn advance(w: &Walk) -> bool {
   let types = w.types
-  while true bound 4294967295 {
+  while true bound 4294967295 else { return false } {
     let level = &w.levels[w.depth] else { return false }
     if level.left == 0 {
       if w.depth == 0 { return false }
@@ -232,7 +232,7 @@ fn advance(w: &Walk) -> bool {
 export fn defaults(v: &Layout, block: &[u8], world: [u8], instance: [u8]) -> bool {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = v.image)
-  for i in 0..v.runs bound 1048576 {
+  for i in 0..v.runs bound 4294967295 {
     let to = block[Reader.word(r = &r)..] else { return false }
     Views.copy(to = to, from = Reader.skip(r = &r, count = u64(Reader.word(r = &r))))
   }

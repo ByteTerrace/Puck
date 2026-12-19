@@ -84,7 +84,8 @@ State reaches both graphics stages as the bytes it has in memory, in one storage
 binding 0. A prepared program owns the buffer, in memory of the machine's that the processor writes and that needs no
 flush, with room for each frame in flight. Under the pin the frame thread copies a present slot's two halves into this
 frame's room (`layout.md` §10), and the shaders take the words apart: a `u8`, `i8`, `u16` or `i16` from its word, a
-`fixed64` from two as `(i32(high) × 65536 + low >> 16) + (low & 65535) / 65536`, whose first sum is exact below 2²⁴. Fixed fields lie between the halves. What an index chose is the newest half's: an
+`fixed64` from two as `(i32(high) × 65536 + low >> 16) + (low & 65535) / 65536`, whose first sum is exact below 2²⁴, and a `unit64` as
+`(i32(high) + (low >> 31)) / 2³⁰ + i32(low) / 2⁶²`, so that a small negative one keeps its bits. Fixed fields lie between the halves. What an index chose is the newest half's: an
 array may be a ring, whose slot held something else a tick ago.
 
 Every pipeline has one layout: that set, and 20 pushed bytes {u32 now, u32 before, float32 between, float32 width, float32 height}, the last two the picture's pixels. `now` and `before`

@@ -4,7 +4,7 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | format | ask | reference | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc check | convert | format | ask | rename | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
@@ -13,6 +13,9 @@ public static class Program {
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   say what a name is, what is said of it, what it calls and what uses it, by line: Bytes.copy, copy, a type, a
                                                   field, a module; over all of src and worlds where no path is given
+        puckc rename <name> <new> [<path>... [--and <path>...]...]
+                                                  give a module, a function, a type, a field, a constant or a parameter (Bytes.copy.count) another name, or a
+                                                  local (File.puck:12:7), wherever it stands; nothing is written where the machine code would change
         puckc reference <path>... [--and <path>...]... [--out <dir>] [--all]
                                                   write a page for each module of these programs: what it exports, what is said of it and what uses it;
                                                   with --all the file and line of each use
@@ -29,7 +32,7 @@ public static class Program {
 
     public static int Main(string[] args) {
         var paths = new List<string>();
-        var programs = new List<IReadOnlyList<string>> { paths };
+        var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 1; i < args.Length; i++) {
@@ -39,7 +42,7 @@ public static class Program {
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
-                case "--and" when args[0] is "reference" or "ask": programs.Add(paths = []); break;
+                case "--and" when args[0] is "reference" or "ask" or "rename": programs.Add(paths = []); break;
                 case "--all" when args[0] == "reference": fix = true; break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--json" when args[0] == "check": json = true; break;
@@ -49,15 +52,15 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        var asked = args is ["ask", ..] && paths.Count > 0 ? programs[0][0] : "";
-        if (asked.Length > 0) {
-            ((List<string>)programs[0]).RemoveAt(0);
+        var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename", ..] && programs[0].Count > 1 ? programs[0][..(args[0] == "ask" ? 1 : 2)] : [];
+        if (asked.Count > 0) {
+            programs[0].RemoveRange(0, asked.Count);
             if (programs[0].Count == 0 && Programs.Home() is { } home) {
-                programs = Programs.All(home);
+                programs = [.. Programs.All(home).Select(p => p.ToList())];
                 paths = [.. programs[0]];
             }
         }
-        if (args.Length == 0 || args[0] is not ("ask" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("ask" or "rename" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -75,7 +78,10 @@ public static class Program {
         }
         try {
             if (args[0] == "ask") {
-                return Report(ReferencePages.Ask(programs, asked, Console.WriteLine), false);
+                return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
+            }
+            if (args[0] == "rename") {
+                return ReferencePages.Rename(programs, asked[0], asked[1], Console.WriteLine);
             }
             if (args[0] == "reference") {
                 return Report(ReferencePages.Write(programs, output, fix, p => Console.WriteLine($"wrote {p}")), false);

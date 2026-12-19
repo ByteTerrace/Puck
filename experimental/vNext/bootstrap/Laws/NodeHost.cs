@@ -52,7 +52,7 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "set_boot", "Pool.init", "Os.release"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release"]);
     readonly Native code;
     readonly nint directory;
     // The HostTable as the stub makes it, read-only, over a store directory.
@@ -255,7 +255,7 @@ public sealed unsafe class NodeHost : IDisposable {
         var record = boot.Encode();
         var at = Marshal.AllocHGlobal(record.Length + 8);
         Marshal.Copy(record, 0, at, record.Length);
-        stub.Call("set_boot", at);
+        stub.Call("Saves.set_boot", at);
         live = 1;
         main = new Thread(() => {
             Guard(() => result = (uint)Enter.Puck(Export(plan.RunOrdinal), table, Block, at));
