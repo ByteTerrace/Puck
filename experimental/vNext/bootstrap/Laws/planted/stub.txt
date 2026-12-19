@@ -220,10 +220,23 @@ in: src/std/sha256.puck
 + let zeros = if used < 55 then 55 - used else 119 - used
 laws: std/
 
+bug: a snapshot goes before its checkpoint
+in: src/stub/host.puck
+- if not Cas.remove_object(store_root(), name) { continue }
+-       store(u32, record, 3)
+-     }
+-     if load(u8, record + 5) == 0 or Cas.remove_object(store_root(), record + 72) { store(u32, record, 0) }
++ if load(u8, record + 5) != 0 and not Cas.remove_object(store_root(), record + 72) { continue }
++       store(u32, record, 3)
++     }
++     if Cas.remove_object(store_root(), name) { store(u32, record, 0) }
+laws: node/save-life
+
 bug: a save removes what the record still names
 in: src/stub/host.puck
-- if not on and unmake(
-+ if unmake(
+- if stage == 1 and not Bytes.equal(name, older, 32) { continue }
+-     if Bytes.equal(name, names, 32) or Bytes.equal(name, names + 32, 32) or Bytes.equal(name, names + 64, 32) { continue }
++ if stage == 0 { continue }
 laws: node/save
 
 bug: a save removes an object it found in the store
@@ -240,11 +253,8 @@ laws: node/save
 
 bug: saves that the record left stay for ever
 in: src/stub/host.puck
--   if code == 0 { forget(world) }
--   unlock_record()
--   store(u32, address(saves) + 8
-+   unlock_record()
-+   store(u32, address(saves) + 8
+- if replaced == 0 { forget(world, had + 32, names) }
++ if replaced == 4 { forget(world, had + 32, names) }
 laws: node/save
 
 bug: a save nobody wants any more is kept
@@ -261,9 +271,8 @@ laws: node/save
 
 bug: a run takes the line of a world it did not go on from
 in: src/stub/host.puck
--           // The run went on from the older one, for the newer one was refused: that one is set aside.
--           continues = Bytes.equal(had + 32, from, 32)
-+           continues = true
+- continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or boot_head(world, had))
++ continues = true
 laws: node/save stub/checkpoint
 
 bug: an object counts as kept before its name is on the disk
@@ -281,8 +290,7 @@ laws: node/save
 bug: a save refused by the disk is said each minute
 in: src/stub/host.puck
 - store(u32, address(saves) + 8, 1)
--     if load(u32, made) == 0
-+ if load(u32, made) == 0
++ store(u32, address(saves) + 8, 0)
 laws: node/save
 
 bug: a trial that could not start is given up

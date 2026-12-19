@@ -82,7 +82,7 @@ public sealed unsafe class StubCode : IDisposable {
     /// <summary>The stub's modules but its entry, for a law that enters one of them alone.</summary>
     internal static IReadOnlyList<Pir.Module> AllModules => Modules.Value;
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "set_boot", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
     readonly Native code;
     readonly nint directory;
 
@@ -424,6 +424,7 @@ public sealed unsafe class NodeHost : IDisposable {
         var record = boot.Encode();
         var at = Marshal.AllocHGlobal(record.Length + 8);
         Marshal.Copy(record, 0, at, record.Length);
+        stub.Call("set_boot", at);
         live = 1;
         main = new Thread(() => {
             Guard(() => result = (uint)Enter.Puck(Export(plan.RunOrdinal), table, Block, at));
@@ -444,6 +445,15 @@ public sealed unsafe class NodeHost : IDisposable {
             Assert.True(t.Join(TimeSpan.FromSeconds(seconds)), $"the node ends within {seconds} s; its log:\n{string.Join('\n', Log)}");
         }
         Check();
+        // Map.seal reserves a page-rounded 64 bytes per import. Only data imports have writable cells (abi §7).
+        int entry = (int)plan.Blocks[(int)plan.EntryBlock].Code;
+        var slots = plan.Code[entry].Slots;
+        var cells = *(byte**)(mapping + 64UL * (ulong)(1 + entry) + 40);
+        for (var i = 0; i < Measure.Round(slots.Count, 64); i++) {
+            if (i >= slots.Count || slots[i] != CodeSlot.DataCell) {
+                Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"the node wrote outside its data cells at slot {i} of {slots.Count}");
+            }
+        }
         return result;
     }
 
@@ -484,6 +494,13 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     public ulong Now => real ? 1_000_000_000 + (ulong)watch.Elapsed.TotalNanoseconds : clock;
+
+    internal bool OnTickThread => Thread.CurrentThread == main;
+
+    internal void Sleep(ulong duration) {
+        uint word = 0;
+        Wait((nint)(&word), 0, duration);
+    }
 
     uint Wait(nint address, uint expected, ulong timeout) {
         lock (gate) {

@@ -6,9 +6,9 @@ import Os
 import Cas
 import Map
 import Plan
-import Sha256
 import Cpu
 import Bytes
+import Boots
 import Http
 import Gates
 
@@ -16,7 +16,7 @@ import Gates
 const interface: [u8; 32] = (35, 178, 160, 81, 211, 24, 15, 225, 194, 146, 188, 209, 107, 53, 165, 245, 156, 87, 229, 213, 188, 128, 101, 27, 68, 26, 55, 88, 105, 51, 32, 85)
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
-// node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
+// node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none), 40 the boot during run (ptr).
 cell state
 
 // run: 0 the mapping running (ptr), 8 its entry block in the arena (ptr), 16 its entry code index (u32), 20 the generation
@@ -38,8 +38,8 @@ cell pools
 cell trying
 cell trying_head
 
-// saves: 0 what this process has saved as it played and may remove (ptr, saves_most records of 104 bytes: 0 whether it is one (u32), 4 whether this
-// process made the checkpoint's object and 5 the snapshot's (u8 each), 8 the WorldId, 40 the checkpoint, 72 the snapshot), 8 whether the log
+// saves: 0 this process's saves (ptr, saves_most records of 104 bytes: 0 stage (u32: 0 free, 1 kept, 2 removing checkpoint, 3 removing snapshot),
+// 5 owns the snapshot (u8), 8 the WorldId, 40 the checkpoint, 72 the snapshot), 8 whether the log
 // has said that a save failed, and none has succeeded since (u32).
 cell saves
 
@@ -183,9 +183,7 @@ fn fetch(digest: ptr) -> u32 {
 
 // 5 store: the bytes under their SHA-256, written durably; 0 ok, 1 failed.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
-  Sha256.hash(bytes, count, digest)
-  if Cas.put(store_root(), digest, bytes, count) != 0 { return 1 }
-  return 0
+  return if Cas.put_own(store_root(), bytes, count, digest, stack(4)) then 0 else 1
 }
 
 // 6 release: ends a view object gave.
@@ -583,21 +581,37 @@ fn promote_once() -> u32 {
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
 fn quit() -> ptr { return Os.quit_cell() }
 
+// Only a publisher may read this pointer: run waits for it. A cancelled save can outlive run.
+export fn set_boot(boot: ptr) { store(ptr, address(state) + 40, boot) }
+
+// A run can set aside only the head it was given. A new child of the same parent belongs to another copy.
+fn boot_head(world: ptr, head: ptr) -> bool {
+  let boot = load(ptr, address(state) + 40)
+  if boot == null { return true }
+  for i in 0..Boots.worlds(&Boots.Boot(boot)) bound 4294967295 {
+    if Bytes.equal(address(Boots.Entry(Boots.world(boot, i)).world), world, 32) { return Bytes.equal(Boots.checkpoint(boot, i), head, 32) }
+  }
+  return true    // a bare plan can run without boot worlds
+}
+
 // 29 checkpoint: digest, the checkpoint of an installed world whose run resumed after from (zeros: at its genesis), into the world's line of
 // the install record (spec/release.md §4), and the record replaced atomically; 0 ok, 1 no record or it could not be written, 2 no world line
 // has that WorldId (a replay's world keeps none), 3 the line has a checkpoint that this run did not continue, and stays.
 fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   stop_promoter()      // the node checkpoints as it ends
   lock_record()
-  var code: u32 = 4
-  for attempt in 0..tries {
-    code = keep_checkpoint(world, from, digest, Keeping.said)
-    if code != 4 { break }
-  }
-  if code == 4 { refused_record("the world's last checkpoint line stays") }
-  if code == 0 { forget(world) }
+  let code = publish(world, from, digest, Keeping.said)
   unlock_record()
-  return if code == 4 then 1 else code
+  return code
+}
+
+fn publish(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
+  for attempt in 0..tries {
+    let code = keep_checkpoint(world, from, digest, how)
+    if code != 4 { return code }
+  }
+  if how == Keeping.said { refused_record("the world's last checkpoint line stays") }
+  return 1
 }
 
 // Three for each world the node plays, at the least: a save being written and the two its line names.
@@ -613,56 +627,36 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
   if load(ptr, address(saves)) == null { store(ptr, address(saves), Os.reserve(4096)) }
   if load(ptr, address(saves)) == null { return 1 }
   let told = load(u32, address(saves) + 8) != 0
-  // A record that will not take it costs no write of the snapshot.
+  // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
+  let made = stack(8)
   var code = keep_checkpoint(world, from, world, Keeping.asked)
+  if code == 0 and (not Cas.put_own(store_root(), snapshot, count, body + 143, made + 4) or not Cas.put_own(store_root(), body, 175, name, made)) { code = 1 }
   if code != 0 {
     if code == 1 and not told { refused_save() }
     store(u32, address(saves) + 8, 1)
     return code
   }
-  let made = stack(8)
-  store(u64, made, 0)
-  if not Cas.put_own(store_root(), snapshot, count, body + 143, made + 4) or not Cas.put_own(store_root(), body, 175, name, made) {
-    if not told { refused_save() }
-    store(u32, address(saves) + 8, 1)
-    if load(u32, made) == 0 or Cas.remove_object(store_root(), name) {
-      if load(u32, made + 4) != 0 { let gone = Cas.remove_object(store_root(), body + 143) }
-    }
-    return 1
-  }
   if swap_if(u32, wanted, 1, 2) != 1 {
-    unmake(name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
+    discard(world, name, body + 143, made)
     return 5
   }
   lock_record()
-  code = 4
-  for attempt in 0..tries {
-    code = keep_checkpoint(world, from, name, if told then Keeping.quiet else Keeping.said)
-    if code != 4 { break }
-  }
-  if code == 4 {
-    if not told { refused_record("the world's last checkpoint line stays") }
-    code = 1
-  }
-  // A record whose directory could not be synced may have its line already.
-  let there = if code == 0 then Named.yes else named(world, name)
-  if there == Named.no {
-    unmake(name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
-  } else {
-    note_save(world, name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
-  }
-  if code == 0 { forget(world) }
+  code = publish(world, from, name, if told then Keeping.quiet else Keeping.said)
+  // A replacement whose directory sync failed can already be the visible record.
+  if code != 0 and discard(world, name, body + 143, made) { code = 0 }
+  if code == 0 { note_save(world, name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0) }
   unlock_record()
   store(u32, address(saves) + 8, if code == 0 then 0 else 1)
-  return if there == Named.yes then 0 else code
+  return code
 }
 
-// Removes a checkpoint this process made, then its snapshot if it made that too, so that no checkpoint is ever there without one; false where
-// one is still there. A checkpoint that was there before may be someone else's, and so then is what it names.
-fn unmake(name: ptr, own: bool, snapshot: ptr, snapshot_own: bool) -> bool {
-  if not own { return true }
-  if not Cas.remove_object(store_root(), name) { return false }
-  return not snapshot_own or Cas.remove_object(store_root(), snapshot)
+// Give back a cancelled or refused pair only when the record rules it out. True if it is the current checkpoint.
+fn discard(world: ptr, name: ptr, snapshot: ptr, made: ptr) -> bool {
+  let found = keep_checkpoint(world, world, name, Keeping.lookup)
+  if found == 2 and load(u32, made) != 0 and Cas.remove_object(store_root(), name) and load(u32, made + 4) != 0 {
+    let gone = Cas.remove_object(store_root(), snapshot)
+  }
+  return found == 0
 }
 
 // With no place left it is not noted, and so stays in the store.
@@ -681,48 +675,22 @@ fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool
   }
 }
 
-enum Named: u32 { no = 0 yes = 1 unknown = 2 }
-
-// Whether the world's line of the record names the checkpoint.
-fn named(world: ptr, name: ptr) -> Named {
-  let names = stack(96)
-  if not line_names(world, names) { return Named.unknown }
-  for k in 0..3 { if Bytes.equal(names + u64(k) * 32, name, 32) { return Named.yes } }
-  return Named.no
-}
-
-// The three names of the world's line, zeros where it has none; false when the record cannot be read.
-fn line_names(world: ptr, names: ptr) -> bool {
-  Bytes.fill(names, 0, 96)
-  let record = stack(65536)
-  let count = Cas.read_install(store_root(), record)
-  if count == 18446744073709551615 { return false }
-  let id = stack(65)
-  Bytes.hex(id, world, 32)
-  var at: u64 = 0
-  while at < count bound Cas.lines_most {
-    var end = at
-    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
-    let line = record + at
-    let size = min(wrap(end - at), Cas.line_most - 1)
-    if size >= 140 and Bytes.equal(line, "checkpoint ", 11) and Bytes.equal(line + 11, id, 64) { return Cas.checkpoint_line(line, size, names) }
-    at = wrap(end + 1)
-  }
-  return true
-}
-
-// Removes what this process saved of the world as it played and its line, which is on the disk, no longer names. One that another program
-// holds is tried again at the next.
-fn forget(world: ptr) {
+// A synced replacement displaces the old second name. Retry a held file from the step that failed.
+fn forget(world: ptr, older: ptr, names: ptr) {
   if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
-  let names = stack(96)
-  if not line_names(world, names) { return }
   for i in 0..saves_most {
     let record = saved_at(i)
-    if load(u32, record) == 0 or not Bytes.equal(record + 8, world, 32) { continue }
-    var on = false
-    for k in 0..3 { if Bytes.equal(names + u64(k) * 32, record + 40, 32) { on = true } }
-    if not on and unmake(record + 40, true, record + 72, load(u8, record + 5) != 0) { store(u32, record, 0) }
+    let stage = load(u32, record)
+    if stage == 0 or not Bytes.equal(record + 8, world, 32) { continue }
+    let name = record + 40
+    if stage == 1 and not Bytes.equal(name, older, 32) { continue }
+    if Bytes.equal(name, names, 32) or Bytes.equal(name, names + 32, 32) or Bytes.equal(name, names + 64, 32) { continue }
+    if stage != 3 {
+      store(u32, record, 2)
+      if not Cas.remove_object(store_root(), name) { continue }
+      store(u32, record, 3)
+    }
+    if load(u8, record + 5) == 0 or Cas.remove_object(store_root(), record + 72) { store(u32, record, 0) }
   }
 }
 
@@ -734,8 +702,9 @@ fn refused_save() {
   Os.out(line, min(n, 4095))
 }
 
-// What keep_checkpoint does: replaces the record and says what went wrong, replaces it quietly, or only tells whether it would.
-enum Keeping: u32 { said = 0 quiet = 1 asked = 2 }
+// Replace loudly or quietly, check whether the record would take it, or look for the digest.
+// Lookup: 0 current, 1 unreadable, 2 absent, 3 older or aside.
+enum Keeping: u32 { said = 0 quiet = 1 asked = 2 lookup = 3 }
 
 // One try: checkpoint's codes, or 4 when another copy of the game replaced the record meanwhile.
 fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
@@ -754,6 +723,8 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
   let dropped = stack(32)
   Bytes.fill(dropped, 0, 32)
   var installed = false
+  let had = stack(96)
+  Bytes.fill(had, 0, 96)
   var continues = Bytes.blank(from, 32)
   var placed = false
   var at: u64 = 0
@@ -766,19 +737,21 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
     let kept = size >= 140 and Bytes.equal(line, "checkpoint ", 11)
     let order = if kept then Bytes.order(line + 11, 64, id, 64) else 0
     if kept and order == 0 {
-      let had = stack(96)
       continues = Cas.checkpoint_line(line, size, had) and not Bytes.blank(from, 32)
+      if how == Keeping.lookup {
+        if Bytes.equal(had, digest, 32) { return 0 }
+        return if Bytes.equal(had + 32, digest, 32) or Bytes.equal(had + 64, digest, 32) then 3 else 2
+      }
       if continues {
         Bytes.copy(names + 32, from, 32)
         Bytes.copy(names + 64, had + 64, 32)
-        if Bytes.equal(had, digest, 32) and not Bytes.equal(had, from, 32) {
-          // The run went on from the older one and came to the very checkpoint that was refused, which the store has mended.
-          continues = Bytes.equal(had + 32, from, 32)
-        } else if not Bytes.equal(had, from, 32) {
-          // The run went on from the older one, for the newer one was refused: that one is set aside.
-          continues = Bytes.equal(had + 32, from, 32)
-          Bytes.copy(dropped, had + 64, 32)
-          Bytes.copy(names + 64, had, 32)
+        if not Bytes.equal(had, from, 32) {
+          continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or boot_head(world, had))
+          // Coming to the very same checkpoint mends it in place.
+          if not Bytes.equal(had, digest, 32) {
+            Bytes.copy(dropped, had + 64, 32)
+            Bytes.copy(names + 64, had, 32)
+          }
         }
       }
     }
@@ -793,7 +766,7 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
     }
     at = wrap(end + 1)
   }
-  if not installed { return 2 }
+  if not installed or how == Keeping.lookup { return 2 }
   if not continues {
     if how == Keeping.said { say_checkpoint("refused REL34: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ", digest, world, " is in the store alone\n") }
     return 3
@@ -803,6 +776,7 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
   let whole = not Bytes.blank(dropped, 32) and whole_checkpoint(dropped, world)
   let replaced = Cas.replace_install(store_root(), record, count, out, length)
   if replaced == 1 and how == Keeping.said { refused_record("the world's last checkpoint line stays") }
+  if replaced == 0 { forget(world, had + 32, names) }
   if replaced == 0 and not Bytes.blank(dropped, 32) {
     say_checkpoint("checkpoint ", dropped, world, if whole then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n" else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n")
   }

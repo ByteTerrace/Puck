@@ -385,16 +385,14 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
     if existing == 0 {
       drop(load(ptr, view))
       Os.remove(temporary)
-      return 0
-    }
-    // With no object there, the file system may know no rename that refuses to replace (renameat2's EINVAL on NFS, on WSL's view of a
-    // Windows disk and on some of FUSE's). These bytes are the object's, so a rename that replaces is as right.
-    if (existing != 1 and existing != 2) or not Os.rename(temporary, path, true) {
+    } else if (existing != 1 and existing != 2) or not Os.rename(temporary, path, true) {
+      // A replacing rename also works where the file system lacks RENAME_NOREPLACE.
       if existing == 1 or existing == 2 { note(if existing == 2 then "replace" else "rename to", path) } else { let said = noted("rename to", path, refused) }
       Os.remove(temporary)
       return 3
     }
   }
+  // Even a duplicate may have been renamed by a writer killed before the directory sync.
   return if sync_move(root, path) then 0 else 3
 }
 
@@ -423,29 +421,25 @@ export fn abandon(writer: ptr) {
   Os.remove(writer + 128)
 }
 
-// Stores count bytes at bytes under name, if they hash to it (finish's codes).
-export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
-  let writer = stack(1024)
-  if not begin(root, writer) { return 3 }
-  if not part(writer, bytes, count) {
-    abandon(writer)
-    return 3
-  }
-  return finish(writer, root, name)
+fn wrote(root: ptr, writer: ptr, bytes: ptr, count: u64) -> bool {
+  if not begin(root, writer) { return false }
+  if part(writer, bytes, count) { return true }
+  abandon(writer)
+  return false
 }
 
-// Stores count bytes at bytes under their own SHA-256, which goes to name; true when they are kept, and made says whether this call made the object.
+// Stores count bytes under the supplied name if they hash to it (finish's codes).
+export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
+  let writer = stack(1024)
+  return if wrote(root, writer, bytes, count) then finish(writer, root, name) else 3
+}
+
+// Stores count bytes under their own name. On success made says whether the object was new.
 export fn put_own(root: ptr, bytes: ptr, count: u64, name: ptr, made: ptr) -> bool {
   let writer = stack(1024)
-  store(u32, made, 0)
-  if not begin(root, writer) { return false }
-  if not part(writer, bytes, count) {
-    abandon(writer)
-    return false
-  }
-  let code = keep(writer, root, name)
+  if not wrote(root, writer, bytes, count) or keep(writer, root, name) != 0 { return false }
   store(u32, made, load(u32, writer + 1020))
-  return code == 0
+  return true
 }
 
 // Removes the object of that name; true when there is none of it after.

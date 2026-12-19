@@ -117,7 +117,7 @@ fn prepare(host: Host, a: &Area) {
   exchange(u32, address(a.spare_free), 0)
   let length = stack(16)
   let bytes = host.object(address(a.digest), length)
-  if bytes != null and Drawing.prepare(host, &a.gpu.device, &a.gpu.drawing, into, bytes, load(u64, length), a.present, address(a.schema)) == Drawing.Outcome.ready {
+  if Drawing.prepare(host, &a.gpu.device, &a.gpu.drawing, into, bytes, load(u64, length), a.present, address(a.schema)) == Drawing.Outcome.ready {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {
