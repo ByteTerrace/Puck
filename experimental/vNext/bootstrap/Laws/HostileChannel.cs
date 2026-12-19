@@ -21,6 +21,9 @@ sealed class HostileChannel : IAsyncDisposable {
 
     public ConcurrentQueue<string> Requests { get; } = new();
 
+    /// <summary>When each of them came (Stopwatch's clock).</summary>
+    public ConcurrentQueue<long> Times { get; } = new();
+
     /// <summary>Takes a request's path and the stream to answer on, and says whether it did; else the server answers honestly.</summary>
     public Func<string, NetworkStream, CancellationToken, Task<bool>>? Answer { get; set; }
 
@@ -82,6 +85,7 @@ sealed class HostileChannel : IAsyncDisposable {
                     head.Append((char)one[0]);
                 }
                 var path = head.ToString().Split(' ')[1];
+                Times.Enqueue(System.Diagnostics.Stopwatch.GetTimestamp());
                 Requests.Enqueue(path);
                 if (Answer is { } answer && await answer(path, stream, ended.Token)) {
                     return;
