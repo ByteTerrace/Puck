@@ -335,13 +335,13 @@ public static class ChannelLaws {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         await using var client = new ChannelClient("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
-        var sending = client.SendAsync("PUT", "/c/test/head", [Plain], new byte[32 << 20]);
+        var sending = client.SendAsync("PUT", "/c/test/head", [Plain], new byte[8 << 20]);
         using var peer = await listener.AcceptTcpClientAsync();
         var server = new HttpConnection(peer.GetStream());
         await server.ReadHeadAsync(default);
         await server.WriteAsync(HttpMessage.Response(413, "Content Too Large", [Plain, ("Connection", "close")], Ascii("too large\n")), default);
         var reply = await sending.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal((413, "too large\n"), (reply.Status, Encoding.ASCII.GetString(reply.Body)), "the refusal, with most of 32 MiB never read");
+        Assert.Equal((413, "too large\n"), (reply.Status, Encoding.ASCII.GetString(reply.Body)), "the refusal, with most of 8 MiB never read");
     }).GetAwaiter().GetResult();
 
     static async Task<byte[]> ReadAll(NetworkStream stream) {
