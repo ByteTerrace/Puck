@@ -120,11 +120,15 @@ public static class X64Programs {
         /// <summary>
         /// What code is mostly made of, and random operations seldom make: an address of a base, a scaled count and a constant; the same
         /// thing computed again; a word of memory that one operation takes, with a write in between that may be of the same place, and
-        /// the result put back; constants that are powers of two or all ones; a loop that walks.
+        /// the result put back; constants that are powers of two or all ones; a loop that walks; two arms that read alike and their condition asked
+        /// again; and an arm that must never run, with memory that nothing may reach.
         /// </summary>
         void Shape() {
-            switch (rng.Next(9)) {
+            switch (rng.Next(12)) {
                 case 0 or 1: Address(); break;
+                case 9: Twins(); break;
+                case 10 when memory && depth < 4: Guarded(); break;
+                case 11 when depth < 3: Walk(); break;
                 case 2 when written.Count > 0: {
                     var (type, text) = written[rng.Next(written.Count)];
                     var w = text.Split(' ');
@@ -281,22 +285,78 @@ public static class X64Programs {
             }
         }
 
+        /// <summary>A loop's bound: few, or where no loop is around it at times enough that it is taken two turns at once.</summary>
+        int Turns(int least, int past) => depth == 0 && rng.Next(5) == 0 ? rng.Next(15, 33) : rng.Next(least, past);
+
+        /// <summary>An <c>if</c> whose arms have the same text, and often another that asks the same, with something between that may read and write.</summary>
+        void Twins() {
+            var (c, give) = (Value("bool"), Value("u32"));
+            var arm = rng.Next(3) != 0 && Place("u32") is { } at ? $"store %{Value("u32")}, %{at.Name} + {at.At}" : null;
+            var result = rng.Next(2) == 0 ? Fresh() : null;
+            void Arm() => Nested(() => {
+                if (arm is not null) {
+                    Line(arm);
+                }
+                Line(result is null ? "yield" : $"yield %{give}");
+            });
+            Line(result is null ? $"if %{c} {{" : $"%{result} = if %{c} -> (u32) {{");
+            Arm();
+            Line("} else {");
+            Arm();
+            Line("}");
+            if (result is not null) {
+                scope.Add((result, "u32"));
+            }
+            if (rng.Next(2) == 0) {
+                Taken();
+            }
+            if (depth < 4 && rng.Next(4) != 0) {
+                If(c);
+            }
+        }
+
+        /// <summary>An arm whose condition never holds, though the compiler cannot know, and whose memory is a page that nothing may reach (<see cref="Untouched"/>).</summary>
+        void Guarded() {
+            var never = Def("bool", $"eq %far, %{Def("i64", "const i64 0")}");
+            if (rng.Next(3) == 0) {
+                never = Def("bool", rng.Next(2) == 0 ? $"and %{never}, %{Value("bool")}" : $"and %{Value("bool")}, %{never}");
+            }
+            var (otherwise, result) = (Value("u64"), Fresh());
+            Line($"%{result} = if %{never} -> (u64) {{");
+            Nested(() => {
+                Def("stack64", "index %self, %far, 1");
+                for (var n = rng.Next(1, 4); n > 0; n--) {
+                    Taken();
+                }
+                Line($"yield %{Def("u64", $"load u64, %{scope.Last(v => v.Type == "stack64").Name} + {8 * rng.Next(8)}")}");
+            });
+            Line("} else {");
+            Nested(() => Line($"yield %{otherwise}"));
+            Line("}");
+            scope.Add((result, "u64"));
+        }
+
         /// <summary>A loop that reaches memory by its counter: the index, or a value it carries and steps.</summary>
         void Walk() {
-            var (bound, name, result) = (rng.Next(1, 9), Fresh(), Fresh());
-            var type = Pick("u32", "u64", "i64");
+            var (bound, name, result) = (Turns(1, 9), Fresh(), Fresh());
+            var type = Pick("u32", "u64", "i64", "u32", "u64", "i64", "u8", "i16");
             var (carries, step, start) = (rng.Next(2) == 0, rng.Next(1, 3), rng.Next(0, 3));
+            // How far before zero it begins: an unsigned one then passes the end of its type.
+            var back = carries && rng.Next(3) == 0 ? rng.Next(1, 5) : 0;
             if (carries) {
-                var first = Def(type, $"const {type} {start}");
+                var first = Def(type, $"const {type} {(back > 0 ? type[0] == 'i' ? -back : Int.MaxOf(Enum.Parse<IntType>(type, true)) - back + 1 : start)}");
                 Line($"%{result} = loop bound {bound} carry(%{name}: {type} = %{first}) -> ({type}) {{");
             } else {
                 (type, step, start) = ("u32", 1, 0);
                 Line($"loop %{name} bound {bound} {{");
             }
             Nested(() => {
-                var most = start + (bound - 1) * step;
                 scope.Add((name, type));
-                counters.Add((name, type, most));
+                if (back > 0) {
+                    counters.Add((Def(type, $"add.wrap %{name}, %{Def(type, $"const {type} {back}")}"), type, (bound - 1) * step));
+                } else {
+                    counters.Add((name, type, start + ((bound - 1) * step)));
+                }
                 for (var n = rng.Next(1, 5); n > 0 && budget > 0; n--) {
                     if (rng.Next(3) != 0) {
                         Address();
@@ -306,7 +366,7 @@ public static class X64Programs {
                 }
                 var go = rng.Next(3) == 0 ? $" while %{Value("bool")}" : "";
                 if (carries) {
-                    var next = Def(type, $"{Pick("add", "add.wrap")} %{name}, %{Def(type, $"const {type} {step}")}");
+                    var next = Def(type, $"{(back > 0 ? "add.wrap" : Pick("add", "add.wrap"))} %{name}, %{Def(type, $"const {type} {step}")}");
                     if (rng.Next(3) == 0) {
                         go = $" while %{Def("bool", $"lt %{next}, %{Def(type, $"const {type} {rng.Next(1, 12)}")}")}";
                     }
@@ -583,7 +643,7 @@ public static class X64Programs {
             var types = Types(5);
             var inits = types.Select(Value).ToArray();
             var (names, inner) = (types.Select(_ => Fresh()).ToArray(), types.Select(_ => Fresh()).ToArray());
-            var (index, bound) = (rng.Next(2) == 0 ? Fresh() : null, rng.Next(1, 7));
+            var (index, bound) = (rng.Next(2) == 0 ? Fresh() : null, Turns(1, 7));
             var head = names.Length == 0 ? "" : string.Join(", ", names.Select(n => "%" + n)) + " = ";
             var carry = names.Length == 0 ? "" : $" carry({string.Join(", ", inner.Select((n, i) => $"%{n}: {types[i]} = %{inits[i]}"))}) -> ({string.Join(", ", types)})";
             Line($"{head}loop {(index is null ? "" : $"%{index} ")}bound {bound}{carry} {{");
@@ -631,7 +691,7 @@ public static class X64Programs {
             }
             used.Clear();
             var names = ps.Select(_ => Fresh()).ToArray();
-            sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {Spelled(ps[i])}"))}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
+            sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {Spelled(ps[i])}"))}{(memory ? ", %far: i64" : "")}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
             scope.AddRange(names.Zip(ps));
             Block(40);
             Line(End("return", rs));
@@ -657,6 +717,9 @@ public static class X64Programs {
     /// How the machine's run differs from the interpreter's, or null. A <paramref name="whole"/> program must run; one cut
     /// down may be refused, and then does not differ.
     /// </summary>
+    /// <summary>What no program may reach: each is given the distance to it, and reaches for it only in arms that never run.</summary>
+    static readonly Lazy<Untouched> Far = new(() => new Untouched());
+
     static unsafe string? Differs(string text, int seed, bool whole) {
         Module module;
         try {
@@ -665,7 +728,7 @@ public static class X64Programs {
         } catch (Refusal r) {
             return whole ? $"it is no program, so it proves nothing: {r.Message}" : null;
         }
-        if (module.Functions.All(f => f.Name != "main" || f.Params.Count != 4)) {
+        if (module.Functions.All(f => f.Name != "main" || f.Params.Count != 5)) {
             return null;
         }
         using var native = Native.Load(module, ["main"]);
@@ -679,7 +742,7 @@ public static class X64Programs {
             var args = new[] { rng.NextInt64(-5, 5), rng.Next(), rng.NextInt64(-(1L << 40), 1L << 40) };
             long want, got;
             try {
-                want = (long)new Interpreter(module, memory).Call("main", [0], [args[0]], [args[1]], [args[2]])[0][0];
+                want = (long)new Interpreter(module, memory).Call("main", [0], [args[0]], [args[1]], [args[2]], [1])[0][0];
             } catch (Refusal r) {
                 return whole ? $"the interpreter refuses it, so it proves nothing: {r.Message}" : null;
             }
@@ -687,7 +750,7 @@ public static class X64Programs {
             var second = (byte[])before.Clone();
             try {
                 fixed (byte* m = second) {
-                    if (watched.CallWatched((long)m, args[0], args[1], args[2]) is var again && again != want) {
+                    if (watched.CallWatched((long)m, args[0], args[1], args[2], Far.Value.At - (nint)m) is var again && again != want) {
                         return $"main({string.Join(", ", args)}) is {want}, and the watched code gives {again}";
                     }
                 }
@@ -697,7 +760,11 @@ public static class X64Programs {
             foreach (var (code, how) in new[] { (native, "the code"), (inlined, "the inlined code") }) {
                 before.CopyTo(machine, 0);
                 fixed (byte* m = machine) {
-                    got = code.Call("main", (long)m, args[0], args[1], args[2]);
+                    got = code.Call("main", (long)m, args[0], args[1], args[2], Far.Value.At - (nint)m);
+                }
+                if (Far.Value.IsReached) {
+                    Far.Value.Renew();
+                    return $"main({string.Join(", ", args)}), as {how}, reaches memory in an arm that does not run";
                 }
                 if (want != got) {
                     return $"main({string.Join(", ", args)}) is {want}, and {how} gives {got}";
