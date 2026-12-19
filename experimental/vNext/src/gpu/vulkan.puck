@@ -46,9 +46,9 @@ export set ImageUsageFlags: u32 { none = 0 color_attachment = 0x10 }
 
 export enum ImageViewType: i32 { type_1d = 0 type_2d = 1 }
 
-export enum PipelineBindPoint: i32 { graphics = 0 }
-
 export set MemoryPropertyFlags: u32 { none = 0 device_local = 1 host_visible = 2 host_coherent = 4 }
+
+export enum PipelineBindPoint: i32 { graphics = 0 }
 
 export set PipelineCreateFlags: u32 { none = 0 capture_statistics_khr = 0x40 }
 
@@ -73,16 +73,14 @@ export set ShaderStageFlags: u32 { none = 0 vertex = 1 fragment = 0x10 }
 
 export enum StructureType: i32 {
   application_info = 0 instance_create_info = 1 device_queue_create_info = 2 device_create_info = 3
-  memory_allocate_info = 5
-  fence_create_info = 8 semaphore_create_info = 9 buffer_create_info = 12 image_view_create_info = 15
-  shader_module_create_info = 16
-  pipeline_shader_stage_create_info = 18 pipeline_vertex_input_state_create_info = 19
-  pipeline_input_assembly_state_create_info = 20 pipeline_viewport_state_create_info = 22
-  pipeline_rasterization_state_create_info = 23 pipeline_multisample_state_create_info = 24
-  pipeline_color_blend_state_create_info = 26 pipeline_dynamic_state_create_info = 27 graphics_pipeline_create_info = 28
-  pipeline_layout_create_info = 30 descriptor_set_layout_create_info = 32 descriptor_pool_create_info = 33
-  descriptor_set_allocate_info = 34 write_descriptor_set = 35 command_pool_create_info = 39
-  command_buffer_allocate_info = 40
+  memory_allocate_info = 5 fence_create_info = 8 semaphore_create_info = 9 buffer_create_info = 12
+  image_view_create_info = 15 shader_module_create_info = 16 pipeline_shader_stage_create_info = 18
+  pipeline_vertex_input_state_create_info = 19 pipeline_input_assembly_state_create_info = 20
+  pipeline_viewport_state_create_info = 22 pipeline_rasterization_state_create_info = 23
+  pipeline_multisample_state_create_info = 24 pipeline_color_blend_state_create_info = 26
+  pipeline_dynamic_state_create_info = 27 graphics_pipeline_create_info = 28 pipeline_layout_create_info = 30
+  descriptor_set_layout_create_info = 32 descriptor_pool_create_info = 33 descriptor_set_allocate_info = 34
+  write_descriptor_set = 35 command_pool_create_info = 39 command_buffer_allocate_info = 40
   command_buffer_begin_info = 42 physical_device_vulkan_1_3_features = 53 swapchain_create_info_khr = 1000001000
   present_info_khr = 1000001001 rendering_info = 1000044000 rendering_attachment_info = 1000044001
   pipeline_rendering_create_info = 1000044002 physical_device_surface_info_2_khr = 1000119000
@@ -209,8 +207,6 @@ export struct ImageViewCreateInfo {
   subresourceRange: ImageSubresourceRange
 }
 
-export struct ShaderModuleCreateInfo { sType: StructureType pNext: ptr flags: u32 codeSize: u64 pCode: ptr }
-
 export struct DescriptorSetLayoutBinding {
   binding: u32 descriptorType: DescriptorType descriptorCount: u32 stageFlags: ShaderStageFlags pImmutableSamplers: ptr
 }
@@ -219,9 +215,7 @@ export struct DescriptorSetLayoutCreateInfo {
   sType: StructureType pNext: ptr flags: u32 bindingCount: u32 pBindings: ptr
 }
 
-export struct DescriptorPoolSize {
-  type: DescriptorType descriptorCount: u32
-}
+export struct DescriptorPoolSize { type: DescriptorType descriptorCount: u32 }
 
 export struct DescriptorPoolCreateInfo {
   sType: StructureType pNext: ptr flags: u32 maxSets: u32 poolSizeCount: u32 pPoolSizes: ptr
@@ -231,35 +225,30 @@ export struct DescriptorSetAllocateInfo {
   sType: StructureType pNext: ptr descriptorPool: u64 descriptorSetCount: u32 pSetLayouts: ptr
 }
 
-export struct DescriptorBufferInfo {
-  buffer: u64 offset: u64 range: u64
-}
+export struct DescriptorBufferInfo { buffer: u64 offset: u64 range: u64 }
 
 export struct WriteDescriptorSet {
   sType: StructureType pNext: ptr dstSet: u64 dstBinding: u32 dstArrayElement: u32 descriptorCount: u32
   descriptorType: DescriptorType pImageInfo: ptr pBufferInfo: ptr pTexelBufferView: ptr
 }
 
-export struct MemoryType {
-  propertyFlags: MemoryPropertyFlags heapIndex: u32
-}
+export struct MemoryType { propertyFlags: MemoryPropertyFlags heapIndex: u32 }
 
+// memoryHeaps is a VkMemoryHeap.
 export struct PhysicalDeviceMemoryProperties {
-  memoryTypeCount: u32 memoryTypes: [MemoryType; 32] memoryHeapCount: u32 memoryHeaps: [[u64; 2]; 16]
+  memoryTypeCount: u32 memoryTypes: [MemoryType; 32] memoryHeapCount: u32 memoryHeaps: [u64; 32]
 }
 
-export struct MemoryRequirements {
-  size: u64 alignment: u64 memoryTypeBits: u32
-}
+export struct MemoryRequirements { size: u64 alignment: u64 memoryTypeBits: u32 }
 
-export struct MemoryAllocateInfo {
-  sType: StructureType pNext: ptr allocationSize: u64 memoryTypeIndex: u32
-}
+export struct MemoryAllocateInfo { sType: StructureType pNext: ptr allocationSize: u64 memoryTypeIndex: u32 }
 
 export struct BufferCreateInfo {
   sType: StructureType pNext: ptr flags: u32 size: u64 usage: BufferUsageFlags sharingMode: i32
   queueFamilyIndexCount: u32 pQueueFamilyIndices: ptr
 }
+
+export struct ShaderModuleCreateInfo { sType: StructureType pNext: ptr flags: u32 codeSize: u64 pCode: ptr }
 
 export struct PushConstantRange { stageFlags: ShaderStageFlags offset: u32 size: u32 }
 
@@ -455,10 +444,6 @@ export fn startImageViewCreateInfo(s: &ImageViewCreateInfo) {
   clear(p = &s, bytes = size(ImageViewCreateInfo))
   s.sType = StructureType.image_view_create_info
 }
-export fn startShaderModuleCreateInfo(s: &ShaderModuleCreateInfo) {
-  clear(p = &s, bytes = size(ShaderModuleCreateInfo))
-  s.sType = StructureType.shader_module_create_info
-}
 export fn startDescriptorSetLayoutCreateInfo(s: &DescriptorSetLayoutCreateInfo) {
   clear(p = &s, bytes = size(DescriptorSetLayoutCreateInfo))
   s.sType = StructureType.descriptor_set_layout_create_info
@@ -482,6 +467,10 @@ export fn startMemoryAllocateInfo(s: &MemoryAllocateInfo) {
 export fn startBufferCreateInfo(s: &BufferCreateInfo) {
   clear(p = &s, bytes = size(BufferCreateInfo))
   s.sType = StructureType.buffer_create_info
+}
+export fn startShaderModuleCreateInfo(s: &ShaderModuleCreateInfo) {
+  clear(p = &s, bytes = size(ShaderModuleCreateInfo))
+  s.sType = StructureType.shader_module_create_info
 }
 export fn startPipelineLayoutCreateInfo(s: &PipelineLayoutCreateInfo) {
   clear(p = &s, bytes = size(PipelineLayoutCreateInfo))
@@ -948,17 +937,17 @@ export fn destroySurfaceKHR(i: &Instance, surface: u64) {
 /// A device and the addresses of its commands, which loadDevice looks up once.
 export struct Device {
   handle: ptr createSwapchainKHR: ptr destroySwapchainKHR: ptr getSwapchainImagesKHR: ptr createImageView: ptr
-  destroyImageView: ptr createSemaphore: ptr destroySemaphore: ptr createFence: ptr destroyFence: ptr
-  waitForFences: ptr resetFences: ptr acquireNextImageKHR: ptr queuePresentKHR: ptr
-  waitForPresent2KHR: ptr queueSubmit2: ptr cmdPipelineBarrier2: ptr cmdBeginRendering: ptr cmdEndRendering: ptr
-  beginCommandBuffer: ptr endCommandBuffer: ptr resetCommandBuffer: ptr createCommandPool: ptr destroyCommandPool: ptr
-  allocateCommandBuffers: ptr cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr
-  cmdDraw: ptr createShaderModule: ptr destroyShaderModule: ptr createPipelineLayout: ptr destroyPipelineLayout: ptr
-  createGraphicsPipelines: ptr destroyPipeline: ptr getPipelineExecutablePropertiesKHR: ptr
-  getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr queueWaitIdle: ptr getDeviceQueue: ptr createBuffer: ptr
-  destroyBuffer: ptr getBufferMemoryRequirements: ptr allocateMemory: ptr freeMemory: ptr bindBufferMemory: ptr
-  mapMemory: ptr createDescriptorSetLayout: ptr destroyDescriptorSetLayout: ptr createDescriptorPool: ptr
-  destroyDescriptorPool: ptr allocateDescriptorSets: ptr updateDescriptorSets: ptr cmdBindDescriptorSets: ptr
+  destroyImageView: ptr createSemaphore: ptr destroySemaphore: ptr createFence: ptr destroyFence: ptr waitForFences: ptr
+  resetFences: ptr acquireNextImageKHR: ptr queuePresentKHR: ptr waitForPresent2KHR: ptr queueSubmit2: ptr
+  cmdPipelineBarrier2: ptr cmdBeginRendering: ptr cmdEndRendering: ptr beginCommandBuffer: ptr endCommandBuffer: ptr
+  resetCommandBuffer: ptr createCommandPool: ptr destroyCommandPool: ptr allocateCommandBuffers: ptr
+  cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr cmdDraw: ptr createShaderModule: ptr
+  destroyShaderModule: ptr createPipelineLayout: ptr destroyPipelineLayout: ptr createGraphicsPipelines: ptr
+  destroyPipeline: ptr getPipelineExecutablePropertiesKHR: ptr getPipelineExecutableStatisticsKHR: ptr
+  deviceWaitIdle: ptr queueWaitIdle: ptr getDeviceQueue: ptr createBuffer: ptr destroyBuffer: ptr
+  getBufferMemoryRequirements: ptr allocateMemory: ptr freeMemory: ptr bindBufferMemory: ptr mapMemory: ptr
+  createDescriptorSetLayout: ptr destroyDescriptorSetLayout: ptr createDescriptorPool: ptr destroyDescriptorPool: ptr
+  allocateDescriptorSets: ptr updateDescriptorSets: ptr cmdBindDescriptorSets: ptr
 }
 
 export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
