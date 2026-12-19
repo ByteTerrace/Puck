@@ -241,7 +241,7 @@ public static partial class StubLaws {
         };
         start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
         start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
-        start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,info";
+        start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,perf,info";
         using var process = System.Diagnostics.Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
@@ -250,8 +250,9 @@ public static partial class StubLaws {
             throw new LawFailure("the validated run did not end in 180 s");
         }
         var lines = (output.Result + errors.Result).Split('\n');
-        var reports = lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) ||
-            l.StartsWith("Validation Warning", StringComparison.Ordinal) || l.StartsWith("Validation Performance Warning", StringComparison.Ordinal)).ToList();
+        var reports = lines.Where(l => l.Contains("Validation Error", StringComparison.Ordinal) ||
+            l.Contains("Validation Warning", StringComparison.Ordinal) || l.Contains("Performance Warning", StringComparison.Ordinal) ||
+            l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
         Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
             string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
