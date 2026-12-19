@@ -211,19 +211,25 @@ public sealed partial class Checker {
     /// <summary>Whether two bare whole numbers hold a negative one, so that they need a signed type (spec/lang.md §4).</summary>
     bool EitherNegative(Syntax a, Syntax b) => new[] { a, b }.Any(s => Quietly(s, Ty.I128) is Literal { Range.High.Sign: < 0 });
 
-    Expr Quietly(Syntax s, Ty? want) {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
+    Expr Quietly(Syntax s, Ty? want) => Quiet().Bind(s, want);
+
+    /// <summary>A checker that knows what this one does and reports to no one.</summary>
+    Checker Quiet() {
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken, known) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
-        foreach (var (k, v) in records) { quiet.records[k] = v; }
+        foreach (var (k, v) in types) { quiet.types[k] = v; }
+        foreach (var (k, v) in module.Declarations) { quiet.module.Declarations[k] = v; }
+        quiet.making.UnionWith(making);
         foreach (var (k, v) in constants) { quiet.constants[k] = v; }
         foreach (var (k, v) in constantValues) { quiet.constantValues[k] = v; }
         foreach (var (k, v) in tables) { quiet.tables[k] = v; }
+        foreach (var (k, v) in tableTypes) { quiet.tableTypes[k] = v; }
         foreach (var (k, v) in functions) { quiet.functions[k] = v; }
         foreach (var (k, v) in externals) { quiet.externals[k] = v; }
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
-        return quiet.Bind(s, want);
+        return quiet;
     }
 
     static Expr Vector(Ty.Plain type, List<Expr> parts) {
@@ -340,7 +346,7 @@ public sealed partial class Checker {
     int passBodyAt;
 
     /// <summary>The type a state value has once shown: fixed numbers become f32, i32 and u32 stay.</summary>
-    static Ty? Presented(Ty type) => type.Pir is not { } t ? null : t.IsFixed ? new Ty.Plain(t with { Kind = Kind.F32 })
+    static Ty? Presented(Ty type) => type.Held is not { } t ? null : t.IsFixed ? new Ty.Plain(t with { Kind = Kind.F32 })
         : t.Kind is Kind.I32 or Kind.U32 ? type : null;
 
     Expr Selected(Syntax s) {
@@ -351,8 +357,51 @@ public sealed partial class Checker {
         if (s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "old" } && where == Where.Migrate) {
             return Old(name, member.Span);
         }
+        if (making.Count > 0 && s.Nodes[0].Text is var own && making.Contains(own) && module.Declarations[own].Kind == SyntaxKind.Enum) {
+            return Bad("N006", s.Span, $"'{own}' takes a number from itself; state the number", Stand(s.Span, "0"));
+        }
+        if (TypeNamed(s.Nodes[0]) is { } type) {
+            return ValueOf(type, name, member.Span, s.Span);
+        }
+        if (ModuleNamed(s.Nodes[0])) {
+            return Imported(s.Nodes[0].Text, s.Nodes[0].Span, Stand(s.Span, "0")) is { } face ? Exported(face, name, member.Span, s.Span) : UnknownValue;
+        }
         var from = Bind(s.Nodes[0], null);
         return Member(from, name, member.Span, s.Span);
+    }
+
+    /// <summary>The type an expression names, such as <c>Seat</c> or <c>Vk.SubmitInfo2</c>; null where it names none.</summary>
+    Ty? TypeNamed(Syntax s) => s.Kind switch {
+        SyntaxKind.Name => Own(s.Text, s.Span),
+        SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && imports.TryGetValue(module.Text, out var face) => face.Type(s.TextOf(n)),
+        _ => null,
+    };
+
+    /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
+    bool ModuleNamed(Syntax s) => s.Kind == SyntaxKind.Name && s.Text is var name && (imports.ContainsKey(name) || (known.Contains(name) && name != module.Name && (!declared.TryGetValue(name, out var what) || what.What == "an import")));
+
+    /// <summary>The value of an enum or a set that a name stands for.</summary>
+    Expr ValueOf(Ty type, string name, Span span, Span all) {
+        if (type is not Ty.Enum e) {
+            return type.IsUnknown ? UnknownValue : Bad("N008", all, $"{type} is a struct, and its members belong to a value of it; {type}(p) is the one at an address", Stand(all, "0"));
+        }
+        if (e.Find(name) is { } value) {
+            return new Literal(e, new[] { Literals.Bits(e.Whole, value.Number) }) { Range = Range.Exactly(value.Number) };
+        }
+        var near = Nearest.To(name, e.Values.Select(v => v.Name));
+        return Bad("N010", span, $"{e} has no '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(all, Zero(e)) : Replace(span, near));
+    }
+
+    /// <summary>A constant another module exports: its value, as if it stood here.</summary>
+    Expr Exported(ModuleInterface face, string name, Span span, Span all) {
+        if (face.Constant(name) is { } c) {
+            return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", Insert(all.End, "[0]"))
+                : new Literal(c.Type, c.Values) is var value && c.Type.Held is { IsFloat: false } t ? value with { Range = c.Values.Select(v => Range.Exactly(Literals.Value(t.Element, v))).Aggregate((a, b) => a.Join(b)) } : value;
+        }
+        if (face.Exports.FirstOrDefault(e => e.Name == name && name != "tick") is { } f) {
+            return Bad("N008", all, $"'{face.Module}.{name}' is a function, not a value", f.Parameters.Count == 0 ? Insert(all.End, "()") : Stand(all, "0"));
+        }
+        return face.Type(name) is { } type ? Bad("N008", all, $"'{type}' is a type, not a value", Stand(all, Zero(type))) : NotExported(face, name, span, "constant", Stand(all, "0"));
     }
 
     Expr Old(string name, Span span) {
@@ -370,6 +419,9 @@ public sealed partial class Checker {
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
     }
 
+    // A reference to a large shared block may be used hundreds of times. Lay out each record once per check.
+    readonly Dictionary<Ty.Record, Dictionary<string, (Ty Type, int Offset)>> placements = new(ReferenceEqualityComparer.Instance);
+
     Expr Member(Expr from, string name, Span span, Span all) {
         if (from.Type.IsUnknown) {
             return from;
@@ -377,6 +429,15 @@ public sealed partial class Checker {
         if (from.Type is Ty.Record r) {
             if (r == Ty.Stick && name == "dir") {
                 return new Build(Ty.Vec2, new[] { Member(from, "x", span, all), Member(from, "y", span, all) });
+            }
+            if (from is MemoryRead place) {
+                if (!placements.TryGetValue(r, out var members)) {
+                    var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
+                    placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
+                }
+                if (members.TryGetValue(name, out var member)) {
+                    return Remembered(member.Type, Past(place.At, member.Offset), span);
+                }
             }
             var i = r.Find(name);
             if (i < 0) {
@@ -390,10 +451,6 @@ public sealed partial class Checker {
             }
             var leaf = r.Members.Take(i).Sum(m => m.Type.Leaves.Count());
             var type = r.Members[i].Type;
-            if (from is MemoryRead place) {
-                var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
-                return Remembered(type, Past(place.At, offsets[i]), span);
-            }
             return Part(from, type, leaf, type.Leaves.Count(), -1);
         }
         if (from.Type.Pir is { IsVector: true } v) {
@@ -428,7 +485,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
-        if (ResolveTable(name, s.Nodes[0].Span) is not { } table) {
+        if ((ResolveTable(name, s.Nodes[0].Span) ?? ImportedTable(s.Nodes[0])) is not { } table) {
             var from = Bind(s.Nodes[0], null);
             if (from is MemoryRead { Type: Ty.Array array } place) {
                 return Indexed(s, place, array);
@@ -440,12 +497,12 @@ public sealed partial class Checker {
             return at;
         }
         if (at.Type.Scalar is not { IsInt: true } t) {
-            return Bad("T001", s.Nodes[1].Span, $"a table is read by a whole number, and this is {at.Type}", Stand(s.Nodes[1].Span, "0"));
+            return Bad("T001", s.Nodes[1].Span, $"a table is read by a whole number, and this is {at.Type}", at.Type is Ty.Enum e ? Convert(s.Nodes[1].Span, e, e.Number, s.Nodes[1].Text) : Stand(s.Nodes[1].Span, "0"));
         }
         var last = table.Values.Count - 1;
         if (!at.Range.Within(new Range(0, last))) {
             var text = s.Nodes[1].Text;
-            return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{name}' has elements 0 to {last}",
+            return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{table.Name}' has elements 0 to {last}",
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
         if (where is Where.Shader or Where.Push) {
@@ -455,8 +512,8 @@ public sealed partial class Checker {
             Node(s.Span, "it reads the HostTable interface hash");
         }
         current.OutsideGpu ??= (s.Span, "a table");
-        var ty = new Ty.Plain(table.Element);
-        var read = new TableRead(ty, name, at);
+        Ty ty = tableTypes.TryGetValue(table.Name, out var named) ? named : new Ty.Plain(table.Element);
+        var read = new TableRead(ty, table.Name, at);
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
@@ -467,7 +524,7 @@ public sealed partial class Checker {
             return at;
         }
         if (at.Type.Scalar is not { IsInt: true } t) {
-            return Bad("T001", s.Nodes[1].Span, $"an array is read by a whole number, and this is {at.Type}", Stand(s.Nodes[1].Span, "0"));
+            return Bad("T001", s.Nodes[1].Span, $"an array is read by a whole number, and this is {at.Type}", at.Type is Ty.Enum e ? Convert(s.Nodes[1].Span, e, e.Number, s.Nodes[1].Text) : Stand(s.Nodes[1].Span, "0"));
         }
         var last = array.Count - 1;
         if (!at.Range.Within(new Range(0, last))) {
@@ -486,9 +543,12 @@ public sealed partial class Checker {
             root = root.Nodes[0];
         }
         var place = root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref
-            : root.Kind == SyntaxKind.Invoke && root.Nodes[0].Kind == SyntaxKind.Name && records.ContainsKey(root.Nodes[0].Text);
+            : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
         return place && Unwrapped(() => Bind(s, null)) is MemoryRead m ? m : null;
     }
+
+    /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
+    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => Bind(s, null)).Type.IsUnknown;
 
     T Unwrapped<T>(Func<T> bind) {
         var saved = wrapping;
@@ -513,7 +573,7 @@ public sealed partial class Checker {
             if (PlaceOf(inner) is { Type: Ty.Record target } place) {
                 return new Retyped(new Ty.Ref(target), place.At);
             }
-            return diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
+            return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
@@ -521,6 +581,9 @@ public sealed partial class Checker {
         var a = Bind(inner, want);
         if (a.Type.IsUnknown) {
             return a;
+        }
+        if (op.Kind == TokenKind.Tilde && a.Type is Ty.Enum { Set: true } bits) {
+            return a is Literal known ? Bits(bits, (UInt128)Range.Of(bits.Whole with { Kind = Unsigned(bits.Whole.Kind) }).High ^ known.Lanes[0]) : new Apply(a.Type, UnaryOp.Not, a);
         }
         if (op.Kind == TokenKind.Tilde) {
             return a.Type.Pir is { IsInt: true } ? new Apply(a.Type, UnaryOp.Not, a)
@@ -537,6 +600,11 @@ public sealed partial class Checker {
         }
         return new Apply(a.Type, UnaryOp.Neg, a) { Range = t.IsFixed ? new Range(-a.Range.High, -a.Range.Low, a.Range.NotZero) : default };
     }
+
+    static Kind Unsigned(Kind k) => k switch { Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64, _ => k };
+
+    /// <summary>A set's constant from its bits.</summary>
+    static Literal Bits(Ty.Enum type, UInt128 bits) => new(type, new[] { bits }) { Range = Range.Exactly(Literals.Value(type.Whole, bits)) };
 
     static Literal Fixeds(Ty type, IEnumerable<long> raw) {
         var t = type.Pir!;
@@ -604,6 +672,12 @@ public sealed partial class Checker {
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
+        if (a.Type is Ty.Enum e) {
+            if (cmp is not (Cmp.Eq or Cmp.Ne)) {
+                return Bad("T007", s.Operator!.Value.Span, $"{e} has no order; compare with == or !=, or compare the numbers, {e.Whole}(...)", Replace(s.Operator!.Value.Span, "=="));
+            }
+            return a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
+        }
         if (a.Type.Pir is not { IsVector: false } t) {
             return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
         }
@@ -624,7 +698,8 @@ public sealed partial class Checker {
 
     /// <summary>Two types that must be one: the fix converts the side that converts without loss.</summary>
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
-        if (Narrower(a, b)) {
+        // A number gives way to an enum, so the fix writes the name it has there.
+        if (a is Ty.Enum || b is Ty.Enum ? a is not Ty.Enum : Narrower(a, b)) {
             return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, $"this is {a} and the other side is {b}", Convert(l.Span, a, b, l.Text));
         }
         return Bad(b.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", r.Span, $"this is {b} and the other side is {a}", Convert(r.Span, b, a, r.Text));
@@ -638,10 +713,28 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
-    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && made.Contains(text, StringComparison.Ordinal) ? Replace(span, made) : Stand(span, made);
+    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && (made.Contains(text, StringComparison.Ordinal) || Named(to, text) is not null) ? Replace(span, made) : Stand(span, made);
+
+    /// <summary>What stands for a bare number where an enum is needed: the name it has there.</summary>
+    static string? Named(Ty to, string text) {
+        if (to is not Ty.Enum e) {
+            return null;
+        }
+        var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        return BigInteger.TryParse(hex ? "0" + text[2..] : text, hex ? NumberStyles.HexNumber : NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) && Range.Exactly(n).Within(Range.Of(e.Whole)) ? e.Spelled(n) : null;
+    }
 
     /// <summary>A conversion as the source writes it; where none exists, a value of the wanted type.</summary>
     static string ConvertText(Ty from, Ty to, string text) {
+        if (to is Ty.Enum e) {
+            return Named(e, text) ?? (from == e.Number ? $"{e}({text})" : from.Scalar is { IsInt: true } ? $"{e}({e.Whole}({text}))" : Zero(to));
+        }
+        if (from is Ty.Enum && to.Scalar is { IsInt: true }) {
+            return $"{to}({text})";
+        }
+        if (from == Ty.Ptr && to is Ty.Ref r) {
+            return $"&{r.Target}({text})";  // a type is said of an address, never found there
+        }
         if (from.Pir is not { } a || to.Pir is not { } b) {
             return Zero(to);
         }
@@ -672,8 +765,20 @@ public sealed partial class Checker {
             Node(all, "it computes an address");
             return new Advance(a, b);
         }
+        if ((a.Type as Ty.Enum ?? b.Type as Ty.Enum) is { Set: true } set && op is Arith.And or Arith.Or or Arith.Xor) {
+            foreach (var (e, span) in new[] { (a, left), (b, right) }) {
+                if (e.Type != set) {
+                    return Bad("T001", span, $"this is {e.Type} and the other side is {set}", Convert(span, e.Type, set, Text(span)));
+                }
+            }
+            return a is Literal x && b is Literal y ? Bits(set, op switch { Arith.And => x.Lanes[0] & y.Lanes[0], Arith.Or => x.Lanes[0] | y.Lanes[0], _ => x.Lanes[0] ^ y.Lanes[0] }) : new Operate(set, op, Mode.Proved, a, b);
+        }
         foreach (var (e, span) in new[] { (a, left), (b, right) }) {
             if (e.Type.Pir is not { IsNumeric: true } p) {
+                if (e.Type is Ty.Enum named) {
+                    return Bad("T006", span, $"arithmetic takes numbers, and this is {named}" + (named.Set && op == Arith.Add ? "; '|' joins a set's names" : ""),
+                        named.Set && op == Arith.Add && a.Type == b.Type ? Replace(new Span(left.End, right.Start), " | ") : Convert(span, named, named.Number, Text(span)));
+                }
                 var word = e.Type == Ty.Bool && op is Arith.And or Arith.Or ? op == Arith.And ? "and" : "or" : null;
                 return Bad("T006", span, $"arithmetic takes numbers, and this is {e.Type}" + (word is null ? "" : $"; '{word}' joins bools"),
                     word is null ? Convert(span, e.Type, Ty.I32, Text(span)) : Replace(all, $"{Text(left)} {word} {Text(right)}"));
@@ -838,8 +943,12 @@ public sealed partial class Checker {
 
     // ---- fitting a value to its place
 
-    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Record x && b is Ty.Record y && (x.Name == "old" || y.Name == "old")
-        && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)));
+    /// <summary>Whether two types are one, a predecessor's being the shape it has: its members, or the numbers its names had.</summary>
+    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
+        && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)))
+        || (a is Ty.Enum e && b is Ty.Enum f && Old(e.Name, e.Home) && e.Whole == f.Whole && e.Set == f.Set
+            && e.Values.All(v => f.Successor(v.Name) is not { } w || w.Number == v.Number));
+    static bool Old(string name, string? home) => name == "old" && home is null;
 
     Expr Coerce(Expr e, Ty want, Span span) {
         if (e.Type.IsUnknown || want.IsUnknown) {

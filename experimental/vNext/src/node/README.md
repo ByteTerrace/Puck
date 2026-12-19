@@ -47,6 +47,8 @@ of `spec/vectors/chain/slice-trace.txt`.
 
 ## World and candidate states
 
+Each is an enum in `scheduler.puck` (`WorldState`, `CandidateState`), and memory holds the numbers below.
+
 | `world.state` | Set by | Then |
 |---|---|---|
 | 1 preparing | `run`, from the boot record | the worker makes the first plan and sets tick 0, or empties the place |
@@ -136,6 +138,8 @@ is said with its refusal, and the world starts at its plan's genesis.
 ## Refusals
 
 A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`, `INP`, `BUD`, `PKM`), or one of these.
+`Refusal` in `scheduler.puck` names every code this module gives or has words for, and `said` is a `match` over it, so a new one
+without words does not compile. The readers give their spec's other codes as numbers.
 
 | Code | Meaning |
 |---|---|

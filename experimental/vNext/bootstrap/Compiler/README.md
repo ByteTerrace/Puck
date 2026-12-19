@@ -26,7 +26,7 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 | Stage | Where | Method |
 |---|---|---|
 | lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
-| check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs`, `Interfaces.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
+| check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs`, `Interfaces.cs` | a module's types made as each is first named, then one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
 | lower | `Lower/Lowering.cs` | structured SSA made directly (Braun et al.); an early exit is a flag, since PIR has none; unused values removed |
 | inline | `Lower/Inliner.cs` | callees first (Scheifler); the model below; constants then folded by the reference interpreter's arithmetic |
 | x86-64 | `X64/` | selection to operations on virtual registers; linear scan (Poletto and Sarkar) over dataflow liveness; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table; a 128-bit integer is two registers (`Wide.cs`), and its division a routine (`Routines.cs`) |
@@ -66,10 +66,21 @@ For a divisor made by `sat(u8(x))`, guard the result or prove `x` positive. A ne
 across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the
 current module count if larger). The managed heap stops at 512 MiB.
 
+**Types between modules** (`spec/lang.md` §10). A struct, enum or set is its home module, its name and its shape (`Front/Types.cs`,
+`Ty.Record` and `Ty.Enum`), so the checker tells two modules' apart and PIR never hears of them: a reference is a `ptr`, an enum its
+number, and the PIR text of a module is what the same offsets and numbers written by hand give. `Products/Interface.cs` writes
+what importers check against: every type the exports rest on, once, then the constants' values. A table taken from another module is
+a copy in the importer's image, named `Module.table`, and a program that links both has one.
+
+**A `match`** tries up to 16 names in the order of its arms, as ifs. Past that it finds the number by halving and then the arm by its place,
+so its time and its nesting grow with the logarithm.
+
 ## Laws
 
 `front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, references
-and arrays at their descriptor's offsets, proofs put to the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic
+and arrays at their descriptor's offsets, proofs put to the interpreter), `types/` (what modules export: types over three modules, what
+rebuilds what, images that disagree, a running node whose shared struct changes), `enums/` (numbers with and without names, `match`, sets, and
+each way an edit changes the names of what runs), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic
 vectors, random operands and random programs against the reference evaluator and interpreter, every call watched for a lost
 register, buffers of every size to 256 bytes, vectors of four words with every choice of lanes, the SHA extensions against the SDM's definitions, 128-bit integers against .NET's, rotates, byte order and bit counts against `BitOperations` and `BinaryPrimitives` (on the GPU too, `gpu/bits-readback`), a four-word product against the instructions one
 would write by hand, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
