@@ -1289,6 +1289,17 @@ public static partial class StubLaws {
         Says(Run("run", store, "--play", "slice", Hex(Digest.Of(switched))), 1, "refused INP21: the recording holds a switch; a recording holds commands only, so name the switch with --switch\n", "a recording holding a switch");
         Says(Run("run", store, "--play", "zone", absent), 1, "refused: the manifest names no world plan for the played family\n", "a family the manifest has no plan for");
         Assert.Equal(2, Run("run", store, "--switch", "5", plan).Exit, "--switch without --play is a usage error");
+        Assert.Equal(2, Run("run", store, "--from", plan).Exit, "--from without --play is a usage error");
+        var checkpoint = new Checkpoint(world, 0, 1, default, Digest.Of(worldPlan), default, Digest.Of("absent snapshot"u8));
+        void RefuseFrom(byte[] bytes, string message) {
+            Put(store, bytes);
+            Says(Run("run", store, "--play", "slice", absent, "--from", Hex(Digest.Of(bytes))), 1, message + "\n", "refused before run");
+        }
+        Says(Run("run", store, "--play", "slice", absent, "--from", plan), 1, $"refused: the checkpoint {plan} is not in the store, verified\n", "missing checkpoint");
+        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1");
+        RefuseFrom((checkpoint with { World = Slice.World }).Encode(), "refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world");
+        RefuseFrom((checkpoint with { Plan = Plans.Constant.Hash }).Encode(), $"refused: the checkpoint's plan {plan} is not in the store");
+        RefuseFrom(checkpoint.Encode(), $"refused: the checkpoint's snapshot {checkpoint.Snapshot} is not in the store");
         Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched by every refusal");
     }
 

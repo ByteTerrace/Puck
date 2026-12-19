@@ -93,19 +93,24 @@ public static partial class StubLaws {
 
     // The selector waits on its child. Only signal the stub installed in this law's private directory.
     static void QuitSelected(string exe) {
-        int? pid = null;
+        var found = false;
         foreach (var p in Process.GetProcessesByName("puck")) {
             using (p) {
                 try {
-                    if (string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase)) {
-                        pid = p.Id;
+                    if (!string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase)) {
+                        continue;
                     }
                 } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) {
                     // A different checkout's stub may exit or be inaccessible.
+                    continue;
                 }
+                found = true;
+                RequestQuit(p.Id);
+                Assert.True(p.WaitForExit(20_000), $"the selected {exe} exits");
+                Assert.Equal(0, p.ExitCode, $"the selected {exe} exits cleanly even if it never became ready");
             }
         }
-        RequestQuit(pid ?? throw new LawFailure($"the selector is running {exe}"));
+        Assert.True(found, $"the selector is running {exe}");
     }
 
     /// <summary>The real selector, trial and node. Withhold the plan from the trial to prevent even the first tick,

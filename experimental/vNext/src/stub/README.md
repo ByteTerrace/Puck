@@ -21,9 +21,15 @@ update and a launch. On Linux SIGTERM, SIGINT and SIGHUP set it (`sigaction`, a 
 calls `futex`). On Windows the stub is a GUI program with no console, so a launcher or a law sets the manual-reset event
 `Local\puck-quit-<pid>`, which a thread of the stub waits on (the window's `WM_ENDSESSION` does not set it yet); a console's Ctrl+C, close, logoff and
 shutdown set it too where there is a console, and that handler holds the process until the node has returned. Setting the
-word rings the bell the node gave, so the node ends at once, checkpointing its worlds, and the stub exits 0. A kill
-(SIGKILL, `TerminateProcess`) checkpoints nothing. Laws `stub/quit-resume`, `stub/quit-installed` and
-`stub/kill-restart`. The selector and stub read the same install record through `Cas.read_install`. Its bound covers
+word rings the bell the node gave, so the node finishes the tick in hand, checkpoints its worlds and exits 0.
+`stub/quit-switch` replays across the cut and quits again with nothing due. `stub/quit-trial-win` checks that only a
+trial that reached `ready` stays active.
+
+A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the last atomic replacement of
+`install` decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`,
+`stub/kill-restart` and `stub/kill-write-win` cover these launches.
+
+The selector and stub read the same install record through `Cas.read_install`. Its bound covers
 the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
 the current release. Law `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches.
 

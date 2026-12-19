@@ -97,7 +97,7 @@ runs: each world switches only when its authority commits the switch (`spec/inpu
 ## 4. The install record and the selector
 
 The OS launches a minimal **selector**, written in the language like the stub and installed by the trusted install. It
-reads one record, replaced atomically (written to a temporary file, flushed, then `MoveFileExW(MOVEFILE_REPLACE_EXISTING
+reads one record, replaced atomically (written to a temporary file, flushed, then `MoveFileExA(MOVEFILE_REPLACE_EXISTING
 | MOVEFILE_WRITE_THROUGH)` on Windows or `rename(2)` and an `fsync` of the directory on Linux):
 
 ```
@@ -119,8 +119,10 @@ checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's wo
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
 (`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
 gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
-boot world (`spec/abi.md` §1) and the world resumes after its tick. A kill leaves the line as it was, so the launch after
-it resumes from the last checkpoint kept, or, with none, at genesis with the same WorldId. To start a world of a family for the first time, the stub draws
+boot world (`spec/abi.md` §1) and the world resumes after its tick. A kill leaves the last whole record in place. If it
+interrupts a quit before the atomic replacement, the previous line stands. After replacement the new line stands. The
+next launch resumes from the last checkpoint kept or, with none, at genesis with the same WorldId.
+To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
 update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
 recording or a checkpoint has no line: that record carries its WorldId. The selector keeps the lines as it finds them.
