@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace Puck.Compiler;
 
 public enum TokenKind : byte {
@@ -9,18 +12,27 @@ public enum TokenKind : byte {
 }
 
 /// <summary>A token with the trivia (spaces, line ends, comments) before it, so the tokens' texts are the whole file.</summary>
-public readonly record struct Token(TokenKind Kind, int Start, int Length, int Trivia) {
+public readonly record struct Token(TokenKind Kind, int Start, int Length, int Trivia, string? Value = null) {
     public int End => Start + Length;
     public Span Span => new(Start, End);
 }
 
 /// <summary>
-/// The lexer: one pass, no tables, every character in exactly one token or its trivia. <c>//</c> starts a comment that
+/// Every character belongs to one token or its trivia. <c>//</c> starts a comment that
 /// runs to the end of the line.
 /// </summary>
 public static class Lexer {
     public static Token[] Scan(Source source, Diagnostics diagnostics) {
         var s = source.Text;
+        for (var at = 0; at < s.Length && !diagnostics.Full; at++) {
+            if (char.IsSurrogatePair(s, at)) {
+                at++;
+            } else if (char.IsSurrogate(s[at])) {
+                diagnostics.Add("L007", source, new Span(at, at + 1), "a lone surrogate cannot be written in UTF-8");
+            } else if (s[at] is '\u061C' or '\u200E' or '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069') {
+                diagnostics.Add("L005", source, new Span(at, at + 1), $"write the direction mark U+{(int)s[at]:X4} as \\u{{{(int)s[at]:X}}} in a quoted text");
+            }
+        }
         var tokens = new List<Token>(s.Length / 4 + 1);
         var i = 0;
         while (true) {
@@ -37,9 +49,83 @@ public static class Lexer {
                 tokens.Add(new Token(TokenKind.End, i, 0, i - trivia));
                 return [.. tokens];
             }
-            var kind = One(source, s, ref i, diagnostics);
-            tokens.Add(new Token(kind, start, i - start, start - trivia));
+            var value = s[i] == '"' ? Text(source, ref i, diagnostics) : null;
+            var kind = value is null ? One(source, s, ref i, diagnostics) : TokenKind.String;
+            tokens.Add(new Token(kind, start, i - start, start - trivia, value));
         }
+    }
+
+    internal const string Quotes = "\"\"\"";
+
+    static string Text(Source source, ref int i, Diagnostics diagnostics) {
+        var s = source.Text;
+        var start = i;
+        if (s.AsSpan(i).StartsWith(Quotes, StringComparison.Ordinal)) {
+            i += 3;
+            return Lines(source, ref i, diagnostics);
+        }
+        var text = new StringBuilder();
+        i++;
+        while (i < s.Length && s[i] is not ('"' or '\n' or '\r')) {
+            var c = s[i++];
+            if (c != '\\' || i == s.Length || s[i] is '\n' or '\r') {
+                text.Append(c);
+                continue;
+            }
+            var slash = i - 1;
+            c = s[i++];
+            if (c == 'u' && i < s.Length && s[i] == '{') {
+                var digits = ++i;
+                while (i < s.Length && char.IsAsciiHexDigit(s[i])) { i++; }
+                if (i < s.Length && s[i] == '}' && int.TryParse(s.AsSpan(digits, i - digits), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var n) && Rune.IsValid(n)) {
+                    text.Append(new Rune(n).ToString());
+                    i++;
+                    continue;
+                }
+            }
+            if (c is not ('n' or 'r' or 't' or '0' or '"' or '\\')) {
+                diagnostics.Add("L004", source, new Span(slash, i), c == 'u' ? "write a Unicode scalar in hex, as in \\u{1F41F}" : $"unknown escape '\\{c}'", new Edit(Span.At(slash), "\\"));
+            }
+            text.Append(c switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', _ => c });
+        }
+        if (i < s.Length && s[i] == '"') {
+            i++;
+        } else {
+            diagnostics.Add("L003", source, new Span(start, i), "the string has no closing quote on its line", new Edit(Span.At(i), "\""));
+        }
+        return text.ToString();
+    }
+
+    // Look ahead without taking the body until the closing margin is known.
+    static string Lines(Source source, ref int i, Diagnostics diagnostics) {
+        var s = source.Text;
+        var first = s.IndexOf('\n', i) + 1;
+        if (first > 0 && s.AsSpan(i, first - i - 1).TrimEnd('\r').TrimEnd(' ').IsEmpty) {
+            for (var line = first; line > 0; line = s.IndexOf('\n', line) + 1) {
+                var at = line;
+                while (at < s.Length && s[at] is ' ' or '\t') { at++; }
+                if (!s.AsSpan(at).StartsWith(Quotes, StringComparison.Ordinal)) { continue; }
+                var margin = at - line;
+                var text = new StringBuilder();
+                for (var from = first; from <= line;) {
+                    var end = from == line ? at : s.IndexOf('\n', from);
+                    var part = s.AsSpan(from, end - from);
+                    if (part.EndsWith('\r')) { part = part[..^1]; }
+                    var left = part[..Math.Min(margin, part.Length)];
+                    if (left.IndexOfAnyExcept(' ') is >= 0 and var bad) {
+                        diagnostics.Add("L006", source, new Span(from + bad, from + bad + 1), $"start the line with {margin} spaces or leave it empty");
+                    }
+                    if (from == line) { break; }
+                    if (from != first) { text.Append('\n'); }
+                    text.Append(part[left.Length..]);
+                    from = end + 1;
+                }
+                i = at + 3;
+                return text.ToString();
+            }
+        }
+        diagnostics.Add("L003", source, new Span(i - 3, i), $"open with {Quotes} at the end of a line and close with {Quotes} at the start of another");
+        return "";
     }
 
     static TokenKind One(Source source, string s, ref int i, Diagnostics diagnostics) {
@@ -53,23 +139,6 @@ public static class Lexer {
         if (char.IsAsciiDigit(c)) {
             Number(source, s, ref i, start, diagnostics);
             return TokenKind.Number;
-        }
-        if (c == '"') {
-            while (i < s.Length && s[i] is not ('"' or '\n' or '\r')) {
-                if (s[i] == '\\' && Next(1, i) is var next and not ('\0' or '\n' or '\r')) {
-                    if (next is not ('n' or 'r' or 't' or '0' or '"' or '\\')) {
-                        diagnostics.Add("L004", source, new Span(i, i + 2), $"'\\{next}' stands for nothing; a backslash itself is '\\\\'", new Edit(Span.At(i), "\\"));
-                    }
-                    i++;
-                }
-                i++;
-            }
-            if (i < s.Length && s[i] == '"') {
-                i++;
-            } else {
-                diagnostics.Add("L003", source, new Span(start, i), "the string has no closing quote on its line", new Edit(Span.At(i), "\""));
-            }
-            return TokenKind.String;
         }
         TokenKind Two(char second, TokenKind both, TokenKind one, ref int at) {
             if (Next(0, at) != second) {

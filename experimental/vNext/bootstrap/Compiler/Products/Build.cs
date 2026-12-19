@@ -93,7 +93,7 @@ public static class Builder {
             newline = false;
             told.Append(tree.Source.Text, t.Start, t.Length);
         }
-        return told.Append('\n').ToString();
+        return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
     public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null, IReadOnlyList<Module>? reached = null) {

@@ -518,7 +518,7 @@ public sealed partial class Checker {
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
             case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
-                : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
+                : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
         }
     }

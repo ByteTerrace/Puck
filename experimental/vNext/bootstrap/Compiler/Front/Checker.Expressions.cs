@@ -221,18 +221,20 @@ public sealed partial class Checker {
     static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
 
     Expr String(Syntax s, Ty? want) {
-        var text = Unquote(s.Text);
-        if (!strings.TryGetValue(text, out var name)) {
-            name = $"text_{strings.Count}";
+        var text = s.Tree.TokenAt(s.First).Value!;
+        if (want == Ty.Ptr) { text += "\0"; }
+        if (text.Length > 0 && !strings.ContainsKey(text)) {
+            var name = $"text_{strings.Count}";
             strings.Add(text, name);
-            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (UInt128)b).ToArray()));
+            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text).Select(b => (UInt128)b).ToArray()));
         }
-        if (want is Ty.View { Element: var element } && element == Byte) {
+        Expr address = text.Length == 0 ? Constant(Ty.Ptr, 0) : new SymbolAddress(strings[text]);
+        if (want != Ty.Ptr) {
             current.Effect |= Effect.Sim;
-            return View(new Ty.View(Byte, false), new SymbolAddress(name), Number(System.Text.Encoding.UTF8.GetByteCount(text)));  // without the zero that ends it
+            return View(new Ty.View(Byte, false), address, Number(System.Text.Encoding.UTF8.GetByteCount(text)));
         }
         Node(s.Span, "it takes the address of text");
-        return new SymbolAddress(name);
+        return address;
     }
 
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>

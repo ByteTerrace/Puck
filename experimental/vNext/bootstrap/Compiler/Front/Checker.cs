@@ -540,7 +540,7 @@ public sealed partial class Checker {
         if (conventionToken is { } bad && text is not ("win64" or "sysv" or "c" or "puck")) {
             Error("N005", bad.Span, $"'{text}' is not a calling convention; they are c, win64, sysv and puck", Replace(bad.Span, Nearest.To(text, ["win64", "sysv", "c", "puck"]) ?? "win64"));
         }
-        var library = s.Token(TokenKind.String) is { } l ? Unquote(s.TextOf(l)) : null;
+        var library = s.Token(TokenKind.String)?.Value;
         if (!reachesOs && convention is Convention.SysV or Convention.Win64 && conventionToken is { } ct2) {
             Error("E009", ct2.Span, $"only a program or an os module (one that implements a platform interface) declares the fixed convention {text}; call C APIs through pointers with foreign c", Replace(ct2.Span, "c"));
         }
@@ -579,8 +579,8 @@ public sealed partial class Checker {
             var renamed = f.Has("as");
             var first = f.Token(TokenKind.String);
             var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
-            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed && first is { } a ? Unquote(f.TextOf(a)) : symbol.Name,
-                versioned is { } v ? Unquote(f.TextOf(v)) : null, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
+            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? first?.Value ?? symbol.Name : symbol.Name,
+                versioned?.Value, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
                 variadic is not null, Effect.Node, n.Span) { Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
         }
     }
@@ -593,20 +593,6 @@ public sealed partial class Checker {
             }
         }
         return Replace(ResultNode(owner)?.Span ?? name, type);
-    }
-
-    static string Unquote(string text) {
-        var sb = new System.Text.StringBuilder();
-        var end = text.Length > 1 && text[^1] == '"' ? text.Length - 1 : text.Length;
-        for (var i = 1; i < end; i++) {
-            if (text[i] != '\\' || i + 1 == end) {
-                sb.Append(text[i]);
-                continue;
-            }
-            i++;
-            sb.Append(text[i] switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', var c => c });
-        }
-        return sb.ToString();
     }
 
     /// <summary>The type a value has in a signature (spec/abi.md §4), or null when it has none.</summary>

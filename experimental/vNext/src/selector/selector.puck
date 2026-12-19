@@ -238,7 +238,7 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     at = wrap(at + got)
   }
   Os.close(file = file)
-  let after = if Os.platform() == 2 then "/selector" else "/selector.exe"
+  let after: ptr = if Os.platform() == 2 then "/selector" else "/selector.exe"
   let program = claim([u8], bytes, min(size, program_most))
   if at != size or not Cas.write_program(root = dir, after = Bytes.given(p = after), program = program) {
     return refused(text = "refused: the selector could not be placed")

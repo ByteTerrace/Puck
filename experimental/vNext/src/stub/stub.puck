@@ -266,7 +266,11 @@ fn began(root: ptr, selected: ptr) {
 
 fn usage() -> u32 {
   say(
-    text = "puck run <store> [<server>] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n",
+    text = """
+    puck run <store> [<server>] [--record]
+      [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+
+    """,
   )
   return 2
 }
