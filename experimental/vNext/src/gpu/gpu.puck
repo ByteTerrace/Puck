@@ -91,7 +91,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
 
 struct Commands { buffers: [ptr; 2] }
 
-/// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence) and the present fences.
+// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence) and the present fences.
 fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
   let info = stack(size(Vk.CommandPoolCreateInfo))
   Vk.startCommandPoolCreateInfo(s = &Vk.CommandPoolCreateInfo(info))
@@ -215,7 +215,7 @@ fn drained(g: &Block) -> bool {
 
 // ---- a frame: pace, begin_frame, Drawing.execute into g.view, present
 
-/// Ends a part of the frame being timed: what it took, which the frame's record keeps.
+// Ends a part of the frame being timed: what it took, which the frame's record keeps.
 fn spent(host: Host, g: &Block) -> u32 {
   let now = host.now_ns()
   let took = u32(min(wrap(now - g.part_began), 0xFFFFFFFF))
@@ -245,15 +245,15 @@ export fn pace(host: Host, g: &Block) -> u64 {
   return at
 }
 
-/// Whether the oldest present not known to have taken effect has, after so long at most.
+// Whether the oldest present not known to have taken effect has, after so long at most.
 fn seen_next(host: Host, g: &Block, ns: u64) -> bool {
   return g.pacer.waits
       and g.pacer.seen < g.pacer.presented
       and wait_seen(host = host, g = &g, id = wrap(g.pacer.seen + 1), ns = ns) == Vk.Result.success
 }
 
-/// Waits so long at most for a present of the current swapchain to take effect (vkWaitForPresent2KHR), and tells the
-/// pacer.
+// Waits so long at most for a present of the current swapchain to take effect (vkWaitForPresent2KHR), and tells the
+// pacer.
 fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
   let info = stack(size(Vk.PresentWait2InfoKHR))
   Vk.startPresentWait2InfoKHR(s = &Vk.PresentWait2InfoKHR(info))
@@ -365,7 +365,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   return begin_view(g = &g, c = &g.swapchains.chains[k], s = &s)
 }
 
-/// The acquired image as a view being recorded.
+// The acquired image as a view being recorded.
 fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   if g.state == SlotState.acquired {
     if Vk.resetFences(d = &g.device.vk, fenceCount = 1, pFences = address(s.done)) != Vk.Result.success { return false }
@@ -388,8 +388,8 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   return true
 }
 
-/// Polls the present fences in flight: one that is signalled is free again, and its swapchain has one present fewer to
-/// wait for.
+// Polls the present fences in flight: one that is signalled is free again, and its swapchain has one present fewer to
+// wait for.
 fn collect_fences(g: &Block, d: &Device.Block) {
   var kept: u32 = 0
   for i in 0..min(g.fenced_count, most_fences) bound 32 {
@@ -472,7 +472,7 @@ struct Submission {
   signal: Vk.SemaphoreSubmitInfo
 }
 
-/// Submits the frame's commands: after its acquire, before its present.
+// Submits the frame's commands: after its acquire, before its present.
 fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, a: &Submission) -> bool {
   let output = Vk.PipelineStageFlags2.color_attachment_output
   semaphore_at(i = &a.wait, semaphore = s.acquired, stages = output)
@@ -510,7 +510,7 @@ struct Presentation {
   index: u32
 }
 
-/// Presents the image, with its id and a fence where supported. Whether it was presented.
+// Presents the image, with its id and a fence where supported. Whether it was presented.
 fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, a: &Presentation) -> bool {
   Vk.startPresentInfoKHR(s = &a.info)
   var tail = address(a.info)
@@ -553,7 +553,7 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   return shown
 }
 
-/// Counts a present and what the driver said of it. Whether the image is presented.
+// Counts a present and what the driver said of it. Whether the image is presented.
 fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
   g.frames = wrap(g.frames + 1)
   let shown = said == Vk.Result.success or said == Vk.Result.suboptimal_khr
@@ -574,6 +574,6 @@ fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
 }
 
 /// What one frame can wait for, pace to the end of present, in ns: pace's wait for the start (four timeouts at most), a
-/// destroy under way (enter_frame, 100 ms), the slot's fence, the acquire and the wait for an earlier present (one
-/// timeout each) and a handover (ten). Frames.finish's bound.
+/// destroy under way (`Swapchains.enter_frame`, 100 ms), the slot's fence, the acquire and the wait for an earlier
+/// present (one timeout each) and a handover (ten). Frames.finish's bound.
 export fn frame_bound_ns() -> u64 { return 100000000 + 17 * Pacer.timeout }
