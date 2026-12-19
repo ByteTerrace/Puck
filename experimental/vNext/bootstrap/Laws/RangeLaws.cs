@@ -114,4 +114,50 @@ public static class RangeLaws {
             }
         }
     }
+
+    /// <summary>
+    /// What a condition proves, put to every value: two names of small ranges, under every comparison of them or with a number, alone and under
+    /// "not", "and" and "or", in an arm and in the other, in an if, a conditional and a while. Each name is read where the condition holds, so a
+    /// belief one value too narrow is refused at that value, and the ends are all reached since every value is run.
+    /// </summary>
+    [Law("front/conditions-narrow")]
+    public static void Conditions() {
+        string[] signs = ["<", "<=", ">", ">=", "==", "!="];
+        var text = new System.Text.StringBuilder("module N\n");
+        var conditions = signs.SelectMany(s => new[] { $"x {s} y", $"y {s} x", $"x {s} 2", $"2 {s} x", $"x {s} -3", $"x {s} 4", $"i64(x) {s} i64(y)" })
+            .SelectMany(c => new[] { c, $"not ({c})" })
+            .Concat(from a in signs from b in signs select $"x {a} y and y {b} 1").Concat(from a in signs from b in signs select $"x {a} y or y {b} 1").ToList();
+        for (var i = 0; i < conditions.Count; i++) {
+            // x from -3 to 4 and y from -2 to 5, which the clamps prove; the sums read each name where the condition is known.
+            text.Append($$"""
+                export fn f{{i}}(a: i32, b: i32) -> i32 {
+                  let x = clamp(a, -3, 4)
+                  let y = clamp(b, -2, 5)
+                  var s: i32 = if {{conditions[i]}} then x * 100 + y else y * 100 - x
+                  if {{conditions[i]}} { s = wrap(s + x + y) } else { s = wrap(s - x - y) }
+                  while {{conditions[i]}} bound 1 { s = wrap(s + x * 3 + y) }
+                  return s
+                }
+
+                """.ReplaceLineEndings("\n"));
+        }
+        var c = FrontLaws.Compile(text.ToString());
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var (believed, beliefs) = Lowering.Believed(c.Modules["N"].Symbol!);
+        var (plain, checkedOne) = (new Interpreter(c.Modules["N"].Pir!, []), new Interpreter(believed, []));
+        for (var i = 0; i < conditions.Count; i++) {
+            for (var a = -3; a <= 4; a++) {
+                for (var b = -2; b <= 5; b++) {
+                    BigInteger sum;
+                    try {
+                        sum = checkedOne.Call($"f{i}", [a], [b])[0][0];
+                    } catch (Refusal r) {
+                        throw new LawFailure($"if {conditions[i]}, with x {a} and y {b}: {r.Message}");
+                    }
+                    Assert.Equal(sum, plain.Call($"f{i}", [a], [b])[0][0], $"{conditions[i]}, with x {a} and y {b}: with each belief checked and without");
+                }
+            }
+        }
+        Console.WriteLine($"front/conditions-narrow: {conditions.Count} conditions over 64 pairs, {beliefs.Count} beliefs");
+    }
 }
