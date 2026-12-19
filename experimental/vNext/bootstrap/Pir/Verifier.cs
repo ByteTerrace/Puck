@@ -46,7 +46,7 @@ public static class Verifier {
         // What a GPU function calls keeps within the GPU's types and instructions too. Each is checked once, however many paths reach it.
         var seen = new HashSet<string>(StringComparer.Ordinal);
         void AsGpu(Function caller) {
-            foreach (var helper in Calls(caller.Body).Select(name => functions[name]).Where(h => h.Effect != Effect.Gpu && seen.Add(h.Name))) {
+            foreach (var helper in Calls(caller.Body).Where(functions.ContainsKey).Select(name => functions[name]).Where(h => h.Effect != Effect.Gpu && seen.Add(h.Name))) {
                 new FunctionCheck(helper with { Effect = Effect.Gpu }, functions, pushes, externals, symbols, tables).Run();
                 AsGpu(helper);
             }
@@ -316,8 +316,8 @@ public static class Verifier {
         }
 
         void Effects(Instr instr) {
-            var memory = instr is Load or Store or Offset or Indexed or Atomic;
-            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or Stack or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
+            var memory = instr is Load or Store or Offset or Indexed or Atomic or Stack;
+            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:
@@ -339,7 +339,7 @@ public static class Verifier {
                 Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"{Where}: push block '{p.Block}' has no member '{p.Member}' of type {p.Result.Type}; read a declared member with its type");
             }
             if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
-                Require.That(f.Effect != Effect.Gpu && f.Effect.HasFlag(e.Effect), "PIR09", $"{Where} ({Named(f.Effect)}) calls external @{e.Name} ({Named(e.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Require.That(f.Effect.HasFlag(e.Effect) && (f.Effect != Effect.Gpu || e.Convention == Convention.Puck), "PIR09", $"{Where} ({Named(f.Effect)}) calls external @{e.Name} ({Named(e.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
                 Matches(x.Args.Take(e.Params.Count), e.Params, $"@{e.Name}'s arguments");
                 Require.That(x.Args.Count == e.Params.Count || e.Variadic, "PIR06", $"{Where}: @{e.Name}'s arguments are {e.Params.Count} values but {x.Args.Count} are given; give one per parameter");
                 Matches(x.Results, e.Results, $"@{e.Name}'s results");

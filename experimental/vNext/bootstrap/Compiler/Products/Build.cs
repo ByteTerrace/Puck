@@ -91,7 +91,7 @@ public static class Builder {
         return told.Append('\n').ToString();
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null) {
+    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null, IReadOnlyList<Module>? reached = null) {
         var pir = stages.Run("lower", () => Lowering.Lower(symbol));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -109,8 +109,9 @@ public static class Builder {
         if (implemented is not null) {
             face = InterfaceChecker.Conform(face, implemented);
         }
-        // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined.
-        var shaders = symbol.Pass is null ? (Vertex: [], Fragment: []) : stages.Run("spir-v", () => (Vertex: SpirV.Backend.Compile(pir, symbol.Pass.Vertex!.Name), Fragment: SpirV.Backend.Compile(pir, symbol.Pass.Fragment!.Name)));
+        // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined, an import's too: no plan binds a shader.
+        var whole = symbol.Pass is null || reached is null or [] ? pir : Inliner.Reached(Linker.Merge([pir, .. reached], true), [symbol.Pass.Vertex!.Name, symbol.Pass.Fragment!.Name]) with { PushBlocks = pir.PushBlocks };
+        var shaders = symbol.Pass is null ? (Vertex: [], Fragment: []) : stages.Run("spir-v", () => (Vertex: SpirV.Backend.Compile(whole, symbol.Pass.Vertex!.Name), Fragment: SpirV.Backend.Compile(whole, symbol.Pass.Fragment!.Name)));
         return stages.Run("image", () => {
             var bytes = new Dictionary<Digest, byte[]>();
             Digest Add(byte[] b) {

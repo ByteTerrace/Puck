@@ -31,6 +31,7 @@ public static class Rewrite {
             Xcr0 x => x with { Result = define(x.Result) },
             Offset x => x with { Address = use(x.Address), Result = define(x.Result) },
             PushLoad x => x with { Result = define(x.Result) },
+            ShownLoad x => x with { Result = define(x.Result), Index = use(x.Index) },
             Lookup x => x with { Index = use(x.Index), Result = define(x.Result) },
             AddressOf x => x with { Result = define(x.Result) },
             Stack x => x with { Result = define(x.Result) },

@@ -22,7 +22,8 @@ options     = ""   (v1)
   each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
 - **Imports** pair names in source order with resolved interface hashes. Sorting hashes would hide swapped bindings.
   Append `implements <Interface>` (or `implements platform <Interface>` for an OS implementation) with the declared interface hash, then `old` with the
-  predecessor's layout hash when compiling against old state.
+  predecessor's layout hash when compiling against old state. A module with a pass appends `code <Module>` with the build key of
+  each module that its imports reach, before `old`: its shaders have their functions' code in them.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
 - **Interfaces** (`PUCKIFC` version 6) hash the module name followed by a byte for raw status. Zero means ordinary,
