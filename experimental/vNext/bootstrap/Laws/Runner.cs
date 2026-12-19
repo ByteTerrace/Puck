@@ -52,6 +52,7 @@ public static class Runner {
     /// <c>--law name</c> selects the law of exactly that name, beside what the filters select.
     /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
+    /// <c>--memory</c> also prints what each law and fixture took and kept, beside its bounds.
     /// <c>--list</c> prints the names only.
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
@@ -80,6 +81,7 @@ public static class Runner {
         meter ??= Meter.Own;
         var fast = false;
         var list = false;
+        var figures = false;
         var filters = new List<string>();
         var named = new List<string>();
         var required = new List<string>();
@@ -89,6 +91,8 @@ public static class Runner {
                 fast = true;
             } else if (arg == "--list") {
                 list = true;
+            } else if (arg == "--memory") {
+                figures = true;
             } else if (arg == "--require") {
                 if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal)) {
                     output.WriteLine("FAIL --require needs a law name prefix, for example --require gpu/");
@@ -102,7 +106,7 @@ public static class Runner {
                 }
                 named.Add(args[i]);
             } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --law name, --require prefix or --write-vectors alone");
+                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --memory, --law name, --require prefix or --write-vectors alone");
                 return 1;
             } else {
                 filters.Add(arg);
@@ -212,6 +216,10 @@ public static class Runner {
                 var failure = e is LawFailure ? e.Message : $"{e.GetType().Name}: {e.Message}";
                 output.WriteLine($"FAIL {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {failure.ReplaceLineEndings(" | ")}{around.Said()}");
             }
+            // A law that did not run took nothing that says anything of its bound.
+            if (figures && thrown is not LawFailure { NotRun: true }) {
+                output.WriteLine($"memory of {law.Name}: took {MiB(took)} of {law.Most}, keeps {MiB(left)} of {law.Keeps}");
+            }
         }
         Current = outer;
         // The process's own bound follows from the others: what it began with, what all may keep, the largest law, and a fixture made while it holds that.
@@ -219,6 +227,11 @@ public static class Runner {
         output.WriteLine($"memory: {MiB(Math.Max(start, meter.Highest))} MiB at most of {MiB(whole)}; began with {MiB(start)}, keeps {MiB(floor - start)} of {Kept}; the largest law took {MiB(largest.Took)} of {largest.Most} ({largest.Name})");
         if (meter.Fixtures.Count > 0) {
             output.WriteLine($"fixtures, as MiB taken and kept: {string.Join(", ", meter.Fixtures.OrderByDescending(f => f.Took).Select(f => $"{f.Name} {MiB(f.Took)} and {MiB(f.Kept)}"))}");
+        }
+        if (figures) {
+            foreach (var f in meter.Fixtures) {
+                output.WriteLine($"memory of the fixture '{f.Name}': took {MiB(f.Took)} of {f.Most}, keeps {MiB(f.Kept)} of {f.Keeps}");
+            }
         }
         var passed = laws.Count - failed - notRun - skipped;
         output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {notRun} not run, {skipped} skipped ({total.Elapsed.TotalMilliseconds:0} ms)");
