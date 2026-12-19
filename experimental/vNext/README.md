@@ -30,7 +30,7 @@ vNext has its own build: `Directory.Build.props` and `.targets` here import noth
 any package reference, any project reference and any source file outside `experimental/vNext`.
 
 The same sources give products of the same names on every OS (`spec/plan.md` §1, law `products/names`). Open: the compiler's
-own DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every `build_key`, so one
+own DLLs differ between Windows and Linux, and with them its identity (`CompilerIdentity`) and every `build_key`, so one
 OS cannot fetch what the other built. Their code and metadata are equal. Their PDBs are not, and a DLL holds its PDB's checksum:
 the .NET SDK's reference assemblies for the two OSes have other module ids, and MSBuild, the regex generator and the C#
 compiler's default manifest (which an executable embeds) write the OS's line ending.

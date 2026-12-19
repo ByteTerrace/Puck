@@ -15,9 +15,9 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// by build key, so a compile rebuilds the modules whose source or whose imports' interfaces changed and no other, and
 /// the plans that run, which the next ones migrate from.
 /// </summary>
-/// <param name="compiler">The compiler's identity in its build keys: <see cref="Builder.CompilerId"/>, unless a law stands another in.</param>
+/// <param name="compiler">The compiler's identity in its build keys: <see cref="CompilerIdentity.Own"/>, unless a law stands another in.</param>
 public sealed class Session(Digest? compiler = null) {
-    readonly Digest compiler = compiler ?? Builder.CompilerId;
+    readonly Digest compiler = compiler ?? CompilerIdentity.Own;
 
     /// <summary>
     /// How many modules' products a session holds, or twice what its sources have when that is more: a resident one meets a

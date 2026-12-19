@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text;
 using Puck.Compiler.X64;
 using Puck.Executables;
@@ -61,26 +60,6 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 
 /// <summary>Compiles one checked module to its products.</summary>
 public static class Builder {
-    /// <summary>
-    /// The compiler's identity (spec/plan.md §1): the SHA-256 of its deterministic Release build, which is puckc and the
-    /// vNext libraries it runs on, each as its file name and bytes, in name order.
-    /// </summary>
-    public static Digest CompilerId { get; } = Identify();
-
-    static Digest Identify() {
-        var own = typeof(Builder).Assembly;
-        var names = own.GetReferencedAssemblies().Select(a => a.Name!).Where(n => n.StartsWith("Puck.", StringComparison.Ordinal)).Append(own.GetName().Name!).Order(StringComparer.Ordinal);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var name in names) {
-            var path = Path.Combine(AppContext.BaseDirectory, name + ".dll");
-            if (File.Exists(path)) {
-                hash.AppendData(Encoding.ASCII.GetBytes(name + "\n"));
-                hash.AppendData(File.ReadAllBytes(path));
-            }
-        }
-        return new Digest(hash.GetHashAndReset());
-    }
-
     /// <summary>
     /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
     /// image depends on it, so its key does (spec/plan.md §1).
