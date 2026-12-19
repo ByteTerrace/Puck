@@ -14,6 +14,8 @@ namespace Puck.Compiler;
 public sealed class Inliner {
     /// <summary>What a call costs in operations: its frame, its moves, and the registers it makes its caller save. A body no larger always goes in.</summary>
     public const int Always = 8;
+    /// <summary>The largest leaf body worth copying into an innermost loop.</summary>
+    public const int InLoop = 48;
     /// <summary>The operations a larger function's calls may add to the image: its size, for each call but the one that takes its place.</summary>
     public const int Growth = 16;
     /// <summary>The largest body that goes in at all.</summary>
@@ -93,7 +95,7 @@ public sealed class Inliner {
     static int Size(Region r) => Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? 1 : (int)Cost.Own(i));
 
     /// <summary>Whether a call of a function in a caller of this size goes in, by the model the README states.</summary>
-    bool Goes(string callee, int caller) {
+    bool Goes(string callee, int caller, bool innermost) {
         if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
             return false;  // An import, or a frame's buffer: that one keeps a frame of its own, so no caller holds it longer.
         }
@@ -103,7 +105,8 @@ public sealed class Inliner {
         }
         // A function the image is entered by stays whatever its calls do, so each of them adds a copy.
         var added = sites.GetValueOrDefault(callee) - (kept.Contains(callee) ? 0 : 1);
-        return size <= Always || (size <= Largest && size * added <= Growth && caller + size <= Whole);
+        return size <= Always || caller + size <= Whole && (size <= Largest && size * added <= Growth
+            || innermost && size <= InLoop && !Rewrite.All(f.Body).Any(i => i is Loop or Call or CallPointer));
     }
 
     /// <summary>One function rewritten: what stands for each value that is gone, and what each constant is.</summary>
@@ -114,6 +117,7 @@ public sealed class Inliner {
         List<Instr> made = [];
         int size = Size(f.Body);
         int copies;
+        bool innermost;
 
         public Function Run() => Optimizer.Clean(f with { Body = Region(f.Body) });
 
@@ -133,7 +137,7 @@ public sealed class Inliner {
 
         void Add(Instr i) {
             switch (i) {
-                case Call c when owner.Goes(c.Callee, size):
+                case Call c when owner.Goes(c.Callee, size, innermost):
                     Inline(c);
                     return;
                 case If x when Known(Of(x.Cond)) is { } truth:
@@ -152,7 +156,12 @@ public sealed class Inliner {
                     known[c.Result.Name] = [.. c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l))];
                     break;
             }
+            var outside = innermost;
+            if (i is Loop loop) {
+                innermost = !Rewrite.All(loop.Body).Any(x => x is Loop);
+            }
             var next = Rewrite.Map(i, Of, v => v, Region);
+            innermost = outside;
             if (Folded(next) is { } values) {
                 foreach (var (result, value) in next.Defines.Zip(values)) {
                     Constant(result, value);

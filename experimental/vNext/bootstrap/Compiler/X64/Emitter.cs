@@ -131,15 +131,15 @@ public static class ParallelMove {
     /// <summary>
     /// Moves that happen at once, in an order that never reads what it already wrote; a cycle goes through r10 (or
     /// xmm15), and memory to memory through whichever of rax and r11 the moves leave alone: a call's results come in rax,
-    /// and its target goes in r11. Moves only: the flags survive.
+    /// and its target goes in r11. A zero can use xor only where the caller knows the flags are dead.
     /// </summary>
-    public static void Emit(Assembler a, IEnumerable<(Spot To, Spot From)> moves) {
+    public static void Emit(Assembler a, IEnumerable<(Spot To, Spot From)> moves, bool flagsDead = false) {
         var pending = moves.Where(m => m.To != m.From).ToList();
         var through = pending.Any(m => m.To == Spot.Of(Gpr.Rax) || m.From == Spot.Of(Gpr.Rax)) ? Gpr.R11 : Gpr.Rax;
         while (pending.Count > 0) {
             var ready = pending.FindIndex(m => pending.All(o => o.From != m.To));
             if (ready >= 0) {
-                One(a, pending[ready].To, pending[ready].From, through);
+                One(a, pending[ready].To, pending[ready].From, through, flagsDead);
                 pending.RemoveAt(ready);
                 continue;
             }
@@ -154,10 +154,11 @@ public static class ParallelMove {
         }
     }
 
-    static void One(Assembler a, Spot to, Spot from, Gpr through) {
+    static void One(Assembler a, Spot to, Spot from, Gpr through, bool flagsDead = false) {
         switch (to.Kind, from.Kind) {
             case (0, 0): a.Move(to.Gpr, from.Gpr); break;
             case (0, 2): a.Load(to.Gpr, from.Memory); break;
+            case (0, 3) when flagsDead && from.Constant == 0: a.Zero(to.Gpr); break;
             case (0, 3): a.Move(to.Gpr, from.Constant); break;
             case (0, 1): a.Move(to.Gpr, from.Xmm); break;
             case (0, 5): a.Address(to.Gpr, from.Memory); break;
@@ -287,9 +288,9 @@ public sealed partial class Emitter {
     /// <summary>Whether an operation is made of no instruction: a label, or moves between registers that became one.</summary>
     bool Nothing(Operation o) => o.Code == Code.Label || o.Code == Code.Moves && o.Defines.Zip(o.Uses).All(m => m.Second.IsRegister && homes.Homes[m.First] == HomeOf(m.Second));
 
-    /// <summary>The operation after one that is not a label, and where nothing but such lies between.</summary>
+    /// <summary>The next operation that emits code. Reached has already redirected jumps past empty moves.</summary>
     int Next(int i) {
-        for (i++; f.Operations[i].Code == Code.Label; i++) { }
+        for (i++; Nothing(f.Operations[i]); i++) { }
         return i;
     }
 
@@ -523,13 +524,13 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Moves:
-                ParallelMove.Emit(a, o.Defines.Zip(o.Uses, (d, u) => (SpotOf(d), SpotOf(u))));
+                ParallelMove.Emit(a, o.Defines.Zip(o.Uses, (d, u) => (SpotOf(d), SpotOf(u))), flagsDead: !o.KeepCarry);
                 break;
             case Code.Parameters:
                 ParallelMove.Emit(a, o.Defines.Zip(o.Call!.Arguments, (d, p) => (SpotOf(d), SpotOf(p, true))));
                 break;
             case Code.Return:
-                ParallelMove.Emit(a, o.Uses.Zip(o.Call!.Results, (u, p) => (SpotOf(p, true), SpotOf(u))));
+                ParallelMove.Emit(a, o.Uses.Zip(o.Call!.Results, (u, p) => (SpotOf(p, true), SpotOf(u))), flagsDead: true);
                 Epilogue();
                 break;
             case Code.Call:
@@ -680,7 +681,7 @@ public sealed partial class Emitter {
         if (o.Uses.Length > call.Arguments.Length) {
             moves.Add((Spot.Of(R11), SpotOf(o.Uses[^1])));
         }
-        ParallelMove.Emit(a, moves);
+        ParallelMove.Emit(a, moves, flagsDead: true);
         if (a.Wide) {
             a.ClearUppers();
         }
@@ -860,6 +861,10 @@ public sealed partial class Emitter {
     /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
     void Divide(Operation o) {
         var (signed, wide) = (Selector.Signed(o.Kind), o.Kind.Size == 8);
+        if (wide && o.Arith == Arith.Div && o.Uses[1] is { IsConstant: true, Constant: > 0 } c) {
+            DivideConstant(o, c.Constant, signed);
+            return;
+        }
         var by = Read(o.Uses[1], R10);
         Into(Rax, o.Uses[0]);
         if (signed) {
@@ -873,6 +878,45 @@ public sealed partial class Emitter {
             a.Extend(from, from, 4, true);
         }
         Write(o.Defines[0], from);
+    }
+
+    /// <summary>Granlund and Montgomery (1994). Scale the reciprocal up until the error in x/d is below 1/d.</summary>
+    void DivideConstant(Operation o, ulong by, bool signed) {
+        var negative = signed && (long)by < 0;
+        var d = negative ? 0UL - by : by;
+        var x = Read(o.Uses[0], R10);
+        if (d == 1) {
+            a.Move(Rdx, x);
+        } else {
+            var shift = System.Numerics.BitOperations.Log2(d - 1);
+            var scale = UInt128.One << (64 + shift);
+            var m = scale / d + 1;
+            // Unsigned x needs one more bit if m*d - scale > 2^shift. The new multiplier is 2*m - 1.
+            var extra = !signed && m * d - scale > 1UL << shift;
+            a.Move(Rax, (ulong)(extra ? 2 * m - 1 : m));
+            a.MultiplyWide(x, signed);
+            if (signed) {
+                // m has its top bit set. Restore the missing x, then correct negative quotients toward zero.
+                a.Arith(Alu.Add, Rdx, x);
+                a.Move(Rax, Rdx);
+                a.Shifted(Shift.Right, Rax, 63);
+                a.Shifted(Shift.ArithmeticRight, Rdx, shift);
+                a.Arith(Alu.Add, Rdx, Rax);
+            } else {
+                if (extra) {
+                    // The high bit contributes x. Average x and the high word without overflowing.
+                    a.Move(Rax, x);
+                    a.Arith(Alu.Sub, Rax, Rdx);
+                    a.Shifted(Shift.Right, Rax, 1);
+                    a.Arith(Alu.Add, Rdx, Rax);
+                }
+                a.Shifted(Shift.Right, Rdx, shift);
+            }
+        }
+        if (negative) {
+            a.Negate(Rdx);
+        }
+        Write(o.Defines[0], Rdx);
     }
 
     static (long Low, ulong High) Limits(Kind k) => k switch {
@@ -999,6 +1043,9 @@ public sealed partial class Emitter {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         var narrow = o.Kind == Kind.Fixed32;
         switch (o.Arith) {
+            case Arith.Add or Arith.Sub when o.Fits == Operation.FixedFit.Result:
+                IntegerArith(o);
+                return;
             case Arith.Add or Arith.Sub:
                 Into(Rax, x);
                 With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, Rax, y);
@@ -1026,14 +1073,21 @@ public sealed partial class Emitter {
                     });
                 }
                 break;
-            case Arith.Mul when narrow:
-                Into(Rax, x);
-                a.Multiply(Rax, Read(y, R10));
-                RoundHalfToEven();
-                a.Arith(Alu.Add, Rax, R10);
-                a.Shifted(Shift.ArithmeticRight, Rax, 16);
-                Limit(Rax, -int.MaxValue, int.MaxValue, true);
-                break;
+            case Arith.Mul when narrow || o.Fits == Operation.FixedFit.Product: {
+                var d = Target(o.Defines[0], Rax);
+                if (!y.IsConstant || !ByConstant(o, d, x, y.Constant, true)) {
+                    d = Rax;
+                    Into(d, x);
+                    a.Multiply(d, Read(y, R10));
+                }
+                RoundHalfToEven(d);
+                a.Shifted(Shift.ArithmeticRight, d, 16);
+                if (o.Fits == Operation.FixedFit.Check) {
+                    Limit(d, -int.MaxValue, int.MaxValue, true);
+                }
+                Write(o.Defines[0], d);
+                return;
+            }
             case Arith.Mul: {
                 Into(Rax, x);                                          // rdx:rax = the exact product
                 if (y.IsMemory) {
@@ -1041,11 +1095,17 @@ public sealed partial class Emitter {
                 } else {
                     a.MultiplyWide(Read(y, R11), true);
                 }
-                RoundHalfToEven();
-                a.Arith(Alu.Add, Rax, R10);
+                RoundHalfToEven(Rax);
                 a.Arith(Alu.Adc, Rdx, 0);
+                var high = o.Fits == Operation.FixedFit.Check ? R11 : Rdx;
+                a.Move(high, Rdx);
+                a.Shifted(Shift.Left, high, 48);
+                a.Shifted(Shift.Right, Rax, 16);
+                a.Arith(Alu.Or, Rax, high);
+                if (o.Fits == Operation.FixedFit.Result) {
+                    break;
+                }
                 a.Move(R10, Rdx);
-                a.ShiftRightDouble(Rax, Rdx, 16);
                 a.Shifted(Shift.ArithmeticRight, R10, 63);
                 a.Shifted(Shift.ArithmeticRight, Rdx, 15);             // bits 79 to 127 of the product are all its sign,
                 var (over, done) = (a.NewLabel(), a.NewLabel());
@@ -1064,15 +1124,10 @@ public sealed partial class Emitter {
         Write(o.Defines[0], Rax);
     }
 
-    /// <summary>
-    /// r10 = what to add to rax before dropping its low 16 bits: 0x7FFF, and one more when the kept part is odd. That
-    /// carries exactly when the dropped part is over half, or is half and the kept part odd.
-    /// </summary>
-    void RoundHalfToEven() {
-        a.Move(R10, Rax);
-        a.Shifted(Shift.Right, R10, 16);
-        a.And32(R10, 1);
-        a.Arith(Alu.Add, R10, 0x7FFF);
+    /// <summary>Add half less one, and one more when the kept part is odd. Carry goes into the high word.</summary>
+    void RoundHalfToEven(Gpr low) {
+        a.BitTest(low, 16);
+        a.Arith(Alu.Adc, low, 0x7FFF);
     }
 
     /// <summary>

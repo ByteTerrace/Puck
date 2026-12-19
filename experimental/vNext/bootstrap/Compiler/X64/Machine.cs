@@ -61,6 +61,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
+    public enum FixedFit { Check, Result, Product }
+    public FixedFit Fits { get; init; }
     public UnaryOp UnaryOp { get; init; }
     public Cmp Cmp { get; init; }
     public ConvertOp ConvertOp { get; init; }
@@ -68,6 +70,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public PackedOp PackedOp { get; init; }
     /// <summary>A <see cref="Code.Carry"/> whose carry in is the flag an earlier one left (<see cref="Flags"/>).</summary>
     public bool ByFlag { get; init; }
+    public bool KeepCarry { get; set; }
     /// <summary>A label that a loop with no other inside it jumps back to.</summary>
     public bool Loops { get; init; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>
@@ -79,7 +82,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
 
     /// <summary>The same operation on other uses, its condition turned or made a test of bits of this kind.</summary>
     public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null) => new(Code, Defines, uses) {
-        Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = Arith, Mode = Mode, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
+        Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
         AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null,
     };
 }
@@ -167,6 +170,7 @@ public sealed partial class Selector {
     /// <summary>Conditions that only a jump or a choice takes, which are its flags and never a value.</summary>
     readonly Dictionary<string, Instr> deferred = new(StringComparer.Ordinal);
     readonly HashSet<string> conditions = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Range> ranges = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
     readonly Function function;
     /// <summary>The value the newest load or unary operation made, and how many operations there were then: what a movbe is made of.</summary>
@@ -220,6 +224,24 @@ public sealed partial class Selector {
                 CountUses(n);
             }
         }
+    }
+
+    Operation.FixedFit FixedRange(Binary b) {
+        if (!b.Result.Type.IsFixed || b.Op is not (Arith.Add or Arith.Sub or Arith.Mul)) {
+            return Operation.FixedFit.Check;
+        }
+        Range Of(Value v) => constants.TryGetValue(v.Name, out var lanes) ? new(lanes.Min(), lanes.Max())
+            : ranges.TryGetValue(v.Name, out var range) ? range : Range.Of(v.Type);
+        var raw = Range.Arith(b.Op, Of(b.A), Of(b.B));
+        var limit = (BigInteger)Fixed.Max(b.Result.Type.Kind);
+        if (b.Op == Arith.Mul) {
+            // MAX is odd, so exactly half a unit past it already rounds out of range.
+            limit = limit * Fixed.One + Fixed.One / 2 - 1;
+            if (b.Result.Type.Kind == Kind.Fixed64 && raw.Low >= long.MinValue && raw.High <= long.MaxValue - Fixed.One / 2) {
+                return Operation.FixedFit.Product;
+            }
+        }
+        return raw.Low >= -limit && raw.High <= limit ? Operation.FixedFit.Result : Operation.FixedFit.Check;
     }
 
     // ---- helpers
@@ -452,6 +474,9 @@ public sealed partial class Selector {
                 values[c.Result.Name] = Wide(c.Result.Type.Kind) ? [.. c.Lanes.SelectMany(WideSelector.Constant)] : [.. c.Lanes.Select(l => Operand.Const(Extended(c.Result.Type.Element, l)))];
                 break;
             case Prove p:
+                if (p.Result.Type.IsFixed) {
+                    ranges[p.Result.Name] = new(p.Low, p.High);
+                }
                 values[p.Result.Name] = Of(p.A);
                 break;
             case Binary b when Wide(b.Result.Type.Kind):
@@ -493,7 +518,8 @@ public sealed partial class Selector {
             }
             case Binary b: {
                 var (x, y, d) = (Of(b.A), Of(b.B), Define(b.Result));
-                Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Kind = b.Result.Type.Kind });
+                var fits = FixedRange(b);
+                Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Fits = fits, Kind = b.Result.Type.Kind });
                 break;
             }
             case Unary { Op: UnaryOp.Bswap } u when u.A.Type.Kind != Kind.U16 && useCounts[u.A.Name] == 1 && last == (u.A.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Load } l:
@@ -736,8 +762,9 @@ public sealed partial class Selector {
         var once = l.Bound == 1;
         var inits = l.Inits.SelectMany(Of).ToList();
         // A value the loop steps by a constant from a constant counts the turns itself, and the count is it.
-        var (stepped, last) = counted || once ? default : Counted(l);
-        var own = counted || !once && stepped is null;
+        var ends = l.Ends && !counted;
+        var (stepped, last) = counted || once || ends ? default : Counted(l);
+        var own = counted || !once && !ends && stepped is null;
         Moves([.. own ? [counter] : Array.Empty<Operand>(), .. carried], [.. own ? [Operand.Const(counted ? 0 : (ulong)l.Bound)] : Array.Empty<Operand>(), .. inits]);
         var (head, turn, end) = (Label(), Label(), Label());
         var results = l.Results.SelectMany(Define).ToList();
@@ -769,7 +796,7 @@ public sealed partial class Selector {
             }
             turns.Add((made.Operations.Count, given));
             Add(new Operation(Code.Moves, [], []));
-            Jump(turn);
+            Jump(ends ? head : turn);
         });
         // What begins as a constant and is that again on every way round is not carried: it is the constant, here and after.
         var moving = Enumerable.Range(0, carried.Count).Where(k => !inits[k].IsConstant || turns.Exists(t => t.Given[k] != inits[k])).ToList();
@@ -777,7 +804,7 @@ public sealed partial class Selector {
             var moved = moving.Where(k => carried[k] != given[k]).ToList();
             made.Operations[at] = new Operation(Code.Moves, [.. moved.Select(k => carried[k].Register)], [.. moved.Select(k => given[k])]);
         }
-        if (!once) {
+        if (!once && !ends) {
             Mark(turn);
             if (stepped is not null) {
                 Add(new Operation(Code.JumpUnless, [], [One(stepped), Operand.Const(last)]) { Cmp = Cmp.Eq, Kind = stepped.Type.Kind, Number = head });

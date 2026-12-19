@@ -413,9 +413,10 @@ public static class X64Programs {
             var (carries, step, start) = (rng.Next(2) == 0, rng.Next(1, 3), rng.Next(0, 3));
             // How far before zero it begins: an unsigned one then passes the end of its type.
             var back = carries && rng.Next(3) == 0 ? rng.Next(1, 5) : 0;
+            var ends = carries && back == 0 && rng.Next(2) == 0;
             if (carries) {
                 var first = Def(type, $"const {type} {(back > 0 ? type[0] == 'i' ? -back : Int.MaxOf(Kinds.Named(type)!.Value) - back + 1 : start)}");
-                Line($"%{result} = loop bound {bound} carry(%{name}: {type} = %{first}) -> ({type}) {{");
+                Line($"%{result} = loop bound {bound}{(ends ? " ends" : "")} carry(%{name}: {type} = %{first}) -> ({type}) {{");
             } else {
                 (type, step, start) = ("u32", 1, 0);
                 Line($"loop %{name} bound {bound} {{");
@@ -436,7 +437,10 @@ public static class X64Programs {
                 var go = rng.Next(3) == 0 ? $" while %{Value("bool")}" : "";
                 if (carries) {
                     var next = Def(type, $"{(back > 0 ? "add.wrap" : Pick("add", "add.wrap"))} %{name}, %{Def(type, $"const {type} {step}")}");
-                    if (rng.Next(3) == 0) go = $" while %{Def("bool", $"lt %{next}, %{Def(type, $"const {type} {rng.Next(1, 12)}")}")}";
+                    if (ends || rng.Next(3) == 0) {
+                        var limit = ends ? start + step * rng.Next(1, bound + 1) : rng.Next(1, 12);
+                        go = $" while %{Def("bool", $"lt %{next}, %{Def(type, $"const {type} {limit}")}")}";
+                    }
                     Line($"next %{next}{go}");
                 } else {
                     Line($"next{go}");
@@ -785,6 +789,28 @@ public static class X64Programs {
             sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {Spelled(ps[i])}"))}{(memory ? ", %far: i64" : "")}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
             scope.AddRange(names.Zip(ps));
             Block(40);
+            if (self) {
+                // Both signs, at the limits of the biased product and of the rounded result.
+                var by = new long[] { 1, 2, 32768, 65535, 65536, 65537 }[rng.Next(6)];
+                var limit = by <= 2 ? (BigInteger)long.MaxValue - 32768 : (BigInteger)long.MaxValue * Fixed.One + 32767;
+                var edge = (long)BigInteger.Min(long.MaxValue, limit / by + rng.Next(-1, 2));
+                string Real(long x) => Fixed.Shortest(Kind.Fixed64, x);
+                var sign = Def("bool", $"lt %{names[0]}, %{Def("i64", "const i64 0")}");
+                var x = Def("fixed64", $"select %{sign}, %{Def("fixed64", $"const fixed64 {Real(-edge)}")}, %{Def("fixed64", $"const fixed64 {Real(edge)}")}");
+                var proved = Def("fixed64", $"prove %{x}, {Real(-edge)}, {Real(edge)}");
+                var product = Def("fixed64", $"mul %{proved}, %{Def("fixed64", $"const fixed64 {Real(by)}")}");
+                Line($"store %{product}, %self + 496");
+
+                // Exercise ordinary and 65-bit reciprocals, both signs and the ends of a word.
+                var t = Pick("i64", "u64");
+                var d = t == "u64" ? Pick("1", "7", "10", "4294967296", "9223372036854775809", "18446744073709551615", ((ulong)rng.NextInt64(1, long.MaxValue) * 2 + 1).ToString())
+                    : Pick("2", "3", "-7", "-8", "-9223372036854775808", "9223372036854775807", rng.NextInt64(2, long.MaxValue).ToString());
+                var divisor = Def(t, $"const {t} {d}");
+                var extreme = t == "u64" ? "18446744073709551615" : "-9223372036854775808";
+                var dividend = Def(t, $"select %{sign}, %{Def(t, $"const {t} {extreme}")}, %{Def(t, $"load {t}, %self + 480")}");
+                Line($"store %{Def(t, $"div %{dividend}, %{divisor}")}, %self + 480");
+                Line($"store %{Def(t, $"rem %{dividend}, %{divisor}")}, %self + 488");
+            }
             Line(End("return", rs));
             sb.Append("}\n");
         }

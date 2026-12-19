@@ -229,7 +229,7 @@ public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Els
 /// iteration index (when <see cref="Index"/> is set) then the carried values; <see cref="Next"/> ends it, and the
 /// loop's results are the values the last <c>next</c> gave.
 /// </summary>
-public sealed record Loop(Seq<Value> Results, bool Index, long Bound, Seq<Value> Inits, Region Body) : Instr {
+public sealed record Loop(Seq<Value> Results, bool Index, long Bound, Seq<Value> Inits, Region Body, bool Ends = false) : Instr {
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => Inits;
     public override IEnumerable<Region> Regions => [Body];

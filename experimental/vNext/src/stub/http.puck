@@ -1,21 +1,28 @@
-// The stub's channel client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request per connection.
-// Integrity comes from hashes: an object is streamed into the store while it is
-// hashed and kept only if it hashes to its name (Cas).
-//
-// Each function gives 0 when it did what it says, an HTTP status (100 to 599) when the response is well formed but is
-// not that, or one of:
-//   1 to 7   CHN01 to CHN07, the message reader's refusals
-//   8        no request went out (the address is not a.b.c.d:port, what was asked for is too long, or connect or send failed)
-//   9        the object's bytes do not hash to its name, so nothing was kept
-//   11       the store refused (the OS)
-//   12       the body is larger than the buffer given, or the object than the most the caller takes
+/// The channel's client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request a connection. A server's word
+/// counts for nothing: an object is kept only if it hashes to its name.
 module Http
 import Os
 import Bytes
 import Cas
 import Texts
 
-export struct Response { status: u32 length: u64 sized: bool coded: bool }
+/// What became of a request. A number without a name is the HTTP status that the server gave.
+export enum Code: u32 {
+  got = 0
+  /// The answer ended too soon, or was none that this reader takes (CHN01, CHN02, CHN03, CHN04 and CHN07).
+  ended = 1 no_status = 2 no_header = 3 no_length = 4 long_head = 7
+  /// No request went out: the address is none, or nobody answers there.
+  unsent = 8
+  /// The bytes do not hash to the name, so nothing was kept.
+  wrong = 9
+  /// The store could not keep or read it, and `Cas.failure` says why.
+  store = 11
+  /// It is more than the caller takes.
+  large = 12
+  unchanged = 304 absent = 404
+}
+
+struct Response { status: u32 length: u64 sized: bool coded: bool }
 
 // The server's word is nothing, its silence included: a launch asks the channel before it runs, so no server may hold it. A
 // request waits for silence in all, and each byte that comes gives back the time a byte takes at 4 KiB/s, up to silence again. So
@@ -25,11 +32,6 @@ const silence: u64 = 10000000000
 // A connection: filled bytes of its buffer have come, and at of those were taken; patience is the nanoseconds left to wait.
 struct Connection { socket: u64 filled: u64 at: u64 patience: u64 buffer: [u8; 16384] }
 
-// The callers' texts end with a zero, and one that is not there is null: both become views here.
-fn given(p: ptr) -> [u8] {
-  return if u64(p) == 0 then "" else claim([u8], p, min(Bytes.length(text = p, limit = 4096), 4096))
-}
-
 // Ends a request's first line and names the host.
 fn host(w: &Texts.Writer, server: [u8]) {
   Texts.put(w = &w, text = " HTTP/1.1\r\nHost: ")
@@ -38,8 +40,8 @@ fn host(w: &Texts.Writer, server: [u8]) {
 }
 
 fn request(c: &Connection, server: [u8], w: &Texts.Writer) -> bool {
-  let to = stack(Cas.Endpoint)
-  if not Cas.endpoint(server = server, to = &to) { return false }
+  let to = stack(Endpoint)
+  if not endpoint(server = server, to = &to) { return false }
   Texts.put(w = &w, text = "\r\n")
   let all = Texts.written(w = &w) else { return false }
   c.patience = silence
@@ -55,11 +57,11 @@ fn request(c: &Connection, server: [u8], w: &Texts.Writer) -> bool {
   return true
 }
 
-fn ask(c: &Connection, server: [u8], name: ptr) -> bool {
+fn ask(c: &Connection, server: [u8], name: [u8; 32]) -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
   Texts.put(w = &w, text = "GET /o/")
-  Texts.put_hex(w = &w, bytes = claim([u8], name, 32))
+  Texts.put_hex(w = &w, bytes = name)
   host(w = &w, server = server)
   return request(c = &c, server = server, w = &w)
 }
@@ -111,58 +113,58 @@ fn trimmed(text: [u8]) -> [u8] {
   return rest
 }
 
-// A whole head into the response; 0, or a CHN number.
-fn parse(data: [u8], to: &Response) -> u32 {
+// A whole head into the response.
+fn parse(data: [u8], to: &Response) -> Code {
   let r = stack(Texts.Cursor)
   r.rest = data
   // The status line: HTTP/1.1, a space, three digits, then a space or the line's end.
-  if not Texts.follows(r = &r, start = "HTTP/1.1 ") { return 2 }
+  if not Texts.follows(r = &r, start = "HTTP/1.1 ") { return Code.no_status }
   let s = r.rest
-  if length(s) < 5 { return 2 }
+  if length(s) < 5 { return Code.no_status }
   let a = s[0]
   let b = s[1]
   let d = s[2]
-  if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (s[3] != 32 and s[3] != 13) { return 2 }
+  if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (s[3] != 32 and s[3] != 13) { return Code.no_status }
   to.status = u32(a - 48) * 100 + u32(b - 48) * 10 + u32(d - 48)
-  let reason = Texts.until(r = &r, stop = 10) else { return 2 }
+  let reason = Texts.until(r = &r, stop = 10) else { return Code.no_status }
   // Header lines up to the blank line.
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
-    field.rest = Texts.until(r = &r, stop = 13) else { return 3 }
-    let name = Texts.until(r = &field, stop = 58) else { return 3 }
-    if length(name) == 0 { return 3 }
+    field.rest = Texts.until(r = &r, stop = 13) else { return Code.no_header }
+    let name = Texts.until(r = &field, stop = 58) else { return Code.no_header }
+    if length(name) == 0 { return Code.no_header }
     let value = trimmed(text = field.rest)
     if named(text = name, name = "content-length") {
       let n = stack(Texts.Cursor)
       n.rest = value
-      let count = digits(r = &n) else { return 4 }
-      if length(n.rest) != 0 { return 4 }
+      let count = digits(r = &n) else { return Code.no_length }
+      if length(n.rest) != 0 { return Code.no_length }
       to.length = count
       to.sized = true
     }
     if named(text = name, name = "transfer-encoding") { to.coded = true }
     let rest = r.rest
-    r.rest = rest[1..] else { return 3 }
+    r.rest = rest[1..] else { return Code.no_header }
   }
   let bodiless = to.status == 204 or to.status == 304 or to.status < 200
-  if not bodiless and (to.coded or not to.sized) { return 4 }
-  return 0
+  if not bodiless and (to.coded or not to.sized) { return Code.no_length }
+  return if to.status == 200 then Code.got else Code(to.status)
 }
 
-// Reads and parses the response head into a response that says nothing yet; 0, or a CHN number.
-fn head(c: &Connection, to: &Response) -> u32 {
+// Reads the response's head. Where it is one, its status is the answer, with got for 200.
+fn response(c: &Connection, to: &Response) -> Code {
   for turn in 0..16384 {
     let come = c.buffer[0..min(c.filled, 16384)]
     let data = whole(data = come) else {
-      if length(come) >= 8192 { return 7 }
-      if not more(c = &c) { return 1 }
+      if length(come) >= 8192 { return Code.long_head }
+      if not more(c = &c) { return Code.ended }
       continue
     }
-    if length(data) > 8192 { return 7 }
+    if length(data) > 8192 { return Code.long_head }
     c.at = length(data)
     return parse(data = data, to = &to)
   }
-  return 1
+  return Code.ended
 }
 
 // The next bytes of the body, at most this many, which the next call may overwrite; none when the connection ends.
@@ -178,114 +180,156 @@ fn next(c: &Connection, most: u64) -> [u8]? {
   return part
 }
 
-// Reads the body's count bytes, at most most, into a store writer; 0, 1 when the connection ends inside it, 11 when the store refused,
-// or 12 when they are more.
-fn store_body(c: &Connection, count: u64, most: u64, writer: ptr) -> u32 {
-  if count > most { return 12 }
+// Reads the body's count bytes, at most most, into a store's writer.
+fn store_body(c: &Connection, count: u64, most: u64, writer: ptr) -> Code {
+  if count > most { return Code.large }
   var left = count
   while left > 0 bound 4294967295 {
-    let part = next(c = &c, most = left) else { return 1 }
-    if not Cas.part(writer = writer, bytes = address(part), count = length(part)) { return 11 }
+    let part = next(c = &c, most = left) else { return Code.ended }
+    if not Cas.part(writer = writer, bytes = address(part), count = length(part)) { return Code.store }
     left = sat(left - length(part))
   }
-  return 0
+  return Code.got
 }
 
-// Reads the body's count bytes into a buffer; 0, 1 when the connection ends inside it, or 12 when it does not fit.
-fn read_body(c: &Connection, count: u64, into: ptr, capacity: u64) -> u32 {
-  if count > capacity { return 12 }
-  var rest = claim(&[u8], into, count) else { return 12 }
+// Fills to with the body.
+fn read_body(c: &Connection, to: &[u8]) -> Code {
+  var rest = &to
   while length(rest) > 0 bound 4294967295 {
-    let part = next(c = &c, most = length(rest)) else { return 1 }
-    if length(part) > length(rest) { return 12 }
+    let part = next(c = &c, most = length(rest)) else { return Code.ended }
+    if length(part) > length(rest) { return Code.ended }
     for i in 0..length(part) bound 16384 { rest[i] = part[i] }
     rest = rest[length(part)..]
   }
-  return 0
+  return Code.got
 }
 
-// The most bytes an object no text sizes may have: what Cas.open_object reads.
-export fn object_most() -> u64 { return 0x100000000 }
+/// The most bytes of an object whose size nobody says, which is what the store reads.
+export const object_most: u64 = 0xFFFFFFFF
 
-// And a manifest or a certificate.
-export fn text_most() -> u64 { return 1048576 }
+/// The most bytes of a manifest or a certificate.
+export const text_most: u64 = 1048576
 
-// GET /o/<name> into the store under root, kept only if it hashes to name. The server's word for its length counts for nothing:
-// one of more than most bytes is refused before any is written.
-export fn object(server: ptr, root: ptr, name: ptr, most: u64) -> u32 {
-  if most > object_most() { return 12 }
-  let c = stack(Connection)
+/// Gets an object into the store at `root`, if its bytes hash to `name`. One of more than `most` bytes is refused
+/// before any is written.
+export fn object(server: [u8], root: ptr, name: [u8; 32], most: u64) -> Code {
+  if most > object_most { return Code.large }
   let writer = stack(1024)
-  if not Cas.begin(root = root, writer = writer) { return 11 }
-  if not ask(c = &c, server = given(p = server), name = name) { return abandon(writer = writer, code = 8) }
+  if not Cas.begin(root = root, writer = writer) { return Code.store }
+  let code = download(server = server, name = name, most = most, writer = writer)
+  if code != Code.got {
+    Cas.abandon(writer = writer)
+    return code
+  }
+  let kept = Cas.finish(writer = writer, root = root, name = address(name))
+  if kept == 2 { return Code.wrong }
+  return if kept == 0 then Code.got else Code.store
+}
+
+fn download(server: [u8], name: [u8; 32], most: u64, writer: ptr) -> Code {
+  let c = stack(Connection)
+  if not ask(c = &c, server = server, name = name) { return Code.unsent }
   let info = stack(Response)
-  let refusal = head(c = &c, to = &info)
-  if refusal != 0 { return done(c = &c, writer = writer, code = refusal) }
-  if info.status != 200 { return done(c = &c, writer = writer, code = info.status) }
-  let read = store_body(c = &c, count = info.length, most = most, writer = writer)
+  var code = response(c = &c, to = &info)
+  if code == Code.got { code = store_body(c = &c, count = info.length, most = most, writer = writer) }
   Os.close_socket(s = c.socket)
-  if read != 0 { return abandon(writer = writer, code = read) }
-  let kept = Cas.finish(writer = writer, root = root, name = name)
-  if kept == 2 { return 9 }
-  if kept != 0 { return 11 }
-  return 0
-}
-
-fn done(c: &Connection, writer: ptr, code: u32) -> u32 {
-  Os.close_socket(s = c.socket)
-  return abandon(writer = writer, code = code)
-}
-
-fn abandon(writer: ptr, code: u32) -> u32 {
-  Cas.abandon(writer = writer)
   return code
 }
 
-// GET /c/<channel>/head, conditional on the known manifest's name when given.
-// 0 for a 200 with the body in the buffer, 304 when the head is still known, else as above.
-export fn head_of(server: ptr, channel: ptr, known: ptr, into: ptr, capacity: u64, info: &Response) -> u32 {
-  let place = given(p = channel)
-  if length(place) > 32 { return 5 }
+/// Gets the channel's head into the start of `room`, and `head` is then that part of it. With `known`, the name of a
+/// manifest or nothing, the answer is `Code.unchanged` where that is the head still.
+export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
   Texts.put(w = &w, text = "GET /c/")
-  Texts.put(w = &w, text = place)
+  Texts.put(w = &w, text = channel)
   Texts.put(w = &w, text = "/head")
-  host(w = &w, server = given(p = server))
-  if u64(known) != 0 {
-    let name = given(p = known)
-    if length(name) != 64 or not Bytes.unhex(to = stack(32), from = known, count = 32) { return 3 }
+  host(w = &w, server = server)
+  if length(known) != 0 {
     Texts.put(w = &w, text = "If-None-Match: \"")
-    Texts.put(w = &w, text = name)
+    Texts.put_hex(w = &w, bytes = known)
     Texts.put(w = &w, text = "\"\r\n")
   }
   let c = stack(Connection)
-  if not request(c = &c, server = given(p = server), w = &w) { return 8 }
-  let refusal = head(c = &c, to = &info)
-  let read = if refusal == 0 and info.status == 200
-      then read_body(c = &c, count = info.length, into = into, capacity = capacity)
-      else refusal
+  if not request(c = &c, server = server, w = &w) { return Code.unsent }
+  let info = stack(Response)
+  var code = response(c = &c, to = &info)
+  if code == Code.got {
+    let n = info.length
+    if n <= length(room) {
+      let body = room[0..n]
+      code = read_body(c = &c, to = &body)
+      head.rest = body
+    } else {
+      code = Code.large
+    }
+  }
   Os.close_socket(s = c.socket)
-  if read != 0 { return read }
-  return if info.status == 200 then 0 else info.status
+  return code
 }
 
-// The object named name, opened as Cas.open_object does. One the store lacks, or whose bytes are no longer its name (a failing disk,
-// another program), is fetched from server first, when there is one, and replaces what was there. 0, or object's code: 404 when neither has
-// it, 9 when the store's is damaged and there is no other, 11 when the store has it and cannot read it now.
-export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: ptr) -> u32 {
-  let held = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = view, count = count)
-  if held == 0 {
-    if load(u64, count) <= most { return 0 }
-    Cas.drop(view = load(ptr, view))
-    return 12
+/// Opens an object of the store. One that the store lacks, or has with other bytes, is got from `server` first, where
+/// that is not empty. `Cas.drop` ends what `to` then has.
+export fn open(server: [u8], root: ptr, name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
+  let held = opened(root = root, name = name, to = &to)
+  if held == Code.got {
+    if length(to.rest) <= most { return Code.got }
+    Cas.drop(view = address(to.rest))
+    return Code.large
   }
-  if held == 3 { return 11 }
-  if u64(server) == 0 { return if held == 1 then 404 else 9 }
+  if held == Code.store or length(server) == 0 { return held }
   let code = object(server = server, root = root, name = name, most = most)
-  if code == 404 and held == 2 { return 9 }
-  if code != 0 { return code }
-  return if Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = view, count = count) == 0
-      then 0
-      else 11
+  if code == Code.absent and held == Code.wrong { return Code.wrong }
+  if code != Code.got { return code }
+  return if opened(root = root, name = name, to = &to) == Code.got then Code.got else Code.store
+}
+
+fn opened(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Code {
+  let view = stack(8)
+  let count = stack(8)
+  let code = Cas.open_object(root = root, folder = Cas.Folder.objects, name = address(name), view = view, count = count)
+  if code == 1 { return Code.absent }
+  if code == 2 { return Code.wrong }
+  if code != 0 { return Code.store }
+  to.rest = claim([u8], load(ptr, view), load(u64, count)) else {
+    Cas.drop(view = load(ptr, view))
+    return Code.store
+  }
+  return Code.got
+}
+
+/// Whether the text names a channel: 1 to 32 of a-z, 0-9 and - (REL05).
+export fn is_channel(text: [u8]) -> bool {
+  if length(text) == 0 or length(text) > 32 { return false }
+  for i in 0..length(text) bound 32 {
+    let c = text[i]
+    if not ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) { return false }
+  }
+  return true
+}
+
+struct Endpoint { ipv4: u32 port: u32 }
+
+fn endpoint(server: [u8], to: &Endpoint) -> bool {
+  if length(server) > 21 { return false }
+  let r = stack(Texts.Cursor)
+  r.rest = server
+  var ip: u32 = 0
+  for i in 0..4 {
+    let octet = Texts.until(r = &r, stop = if i < 3 then 46 else 58) else { return false }
+    let n = Texts.number(text = octet) else { return false }
+    if n > 255 { return false }
+    ip = (ip << 8) | u32(n)
+  }
+  let port = Texts.number(text = r.rest) else { return false }
+  if port == 0 or port > 65535 { return false }
+  to.ipv4 = ip
+  to.port = u32(port)
+  return true
+}
+
+/// Whether the text is a server's address, a.b.c.d:port, in the one way to write it.
+export fn is_server(text: [u8]) -> bool {
+  let to = stack(Endpoint)
+  return endpoint(server = text, to = &to)
 }
