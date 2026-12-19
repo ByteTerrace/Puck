@@ -29,6 +29,10 @@ vNext has its own build: `Directory.Build.props` and `.targets` here import noth
 `net11.0`, treat warnings as errors, build deterministically on each OS, and take **no NuGet packages at all**: the targets refuse
 any package reference, any project reference and any source file outside `experimental/vNext`.
 
+Open: the build is not reproducible across OSes. MSBuild writes its generated sources with the OS's line ending, so
+the compiler's DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every
+product's name.
+
 ```
 dotnet build experimental/vNext/vNext.slnx -c Release
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- --fast
@@ -39,13 +43,14 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vec
 ```
 
 Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
-The runner prints one line per law. Everything a run makes (programs, stores, files) lives in `out/laws/<run>` of the
-checkout running it, ignored by git and removed when the run ends, so an exclusion of Puck's source from Windows Defender
-covers it and nothing goes to the machine's temporary directory (law `runner/writes-in-one-place`).
+The runner prints one line per law. Everything a run writes (programs, stores, files) lives in `out/laws/<run>` of the
+checkout running it, ignored by git and removed when the run ends. It is the run's temporary directory too, including
+for programs it starts, so an exclusion of Puck's source from Windows Defender covers it and nothing goes to the
+machine's temporary directory (law `runner/writes-in-one-place`). Ask `Scratch.Fresh("name")` for a directory. On Linux
+run the laws from a disk of its own: WSL's view of a Windows disk refuses some of what the stub's store asks of a file
+system.
 
-Open: the build is not reproducible across OSes. MSBuild writes its generated sources with the OS's line ending, so
-the compiler's DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every
-product's name. For a missing prerequisite, throw `new LawFailure("not run: reason")`.
+For a missing prerequisite, throw `new LawFailure("not run: reason")`.
 The summary counts these separately from passes and failures. A repeated `--require prefix` can name several
 groups. It leaves selection unchanged and makes a missing group or a selected law that cannot run under that
 prefix a failure. The example selects GPU and SPIR-V laws and requires GPU laws. Any failure or empty selection
@@ -59,10 +64,6 @@ A required prefix overrides the skip. A selection left empty by skipping slow la
 Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
-
-Everything a run writes, programs and stores among it, goes to `out/laws/<run>` in the checkout that runs it, which git ignores and which
-is removed when the run ends. It is the run's temporary directory too, for the programs it starts as well. Ask `Scratch.Fresh("name")` for a
-directory. On Linux run the laws from a disk of its own: WSL's view of a Windows disk refuses some of what the stub's store asks of a file system.
 
 Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
 charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.

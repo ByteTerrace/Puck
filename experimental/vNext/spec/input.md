@@ -108,7 +108,7 @@ Changing the encoding would change the previous lease's hash or a record's bytes
   then either finds its own `(chain_t, state_t)` equal to the checkpoint's or fetches the snapshot and the inputs since;
   only then does it sequence `t + 1`. Replicas accept a stream only from the current lease's holder.
 - **Resume** (one node, across its own restart): a node that ends seals nothing after the tick in hand `t` and persists each
-  world's checkpoint at `t` with its snapshot. Booted with it (`spec/abi.md` §1), it maps the checkpoint's plan, restores the
+  world's checkpoint at `t` with its snapshot (what a failure leaves: `spec/release.md` §4). Booted with it (`spec/abi.md` §1), it maps the checkpoint's plan, restores the
   snapshot as the arena, checks it (`spec/layout.md` §8, `LAY10`) and that it gives the checkpoint's state hash, takes the
   chain and epoch, and sequences `t + 1` next: every tick from there is the one an uninterrupted run seals, for the same
   inputs. A checkpoint that is not whole or is another world's (`NOD16`), whose snapshot gives another state (`NOD17`) or
@@ -179,8 +179,7 @@ Rules, all deterministic because each acts only on hashed state and recorded inp
 - **Acknowledge:** after the receiver's tick commits, its authority sends its `floor` to the sender's authority, which
   records `ack {port, floor}`; applying it zeroes the entries `acked + 1 … floor` and sets `acked = floor`. A recorded
   floor is `> acked` and `< next seq` (`INP09`).
-- **Route:** a route record sets an event port's world; an inbound port's floor resets to 0 when its source changes.
-  Crossing (`std.cross`, choice 3) rebinds ports this way, and only the source aborts a crossing.
+- **Route:** a route record sets an event port's world; crossing (`std.cross`, choice 3) rebinds ports this way, and only the source aborts a crossing.
 
 ## 6. Prepare, switch and report
 
@@ -194,6 +193,8 @@ prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] �
                u32 status (1 ready, 2 refused) ‖ str reason ('' when ready)
 prepare      = prepare body ‖ signature             ecdsa-p384-sha384 by the node's key over the body (as in §4)
 ```
+
+Open: `src/node/scheduler.puck` stores unsigned prepare and report bodies locally with node zero and posts neither.
 
 **Commit:** the authority writes `switch B` into `TickInput_T` only after every replica in the set acknowledged ready for
 `(A, B)`. A replica that has not acknowledged by the authority's prepare deadline (in the authority's ticks) leaves the
@@ -257,6 +258,10 @@ platform drops the event.
 | 5 wheel | 1 vertical, 2 horizontal | signed wheel delta |
 | 6 pointer button | left 1, right 2, middle 3, X1 4, X2 5 | 1 down, 0 up |
 | 7 window | 1 size; 2 close | size: width × 2¹⁶ + height; close: 0 |
+
+Open: `src/os/linux/linux.puck` emits window size and close (dropped on a full ring), four stick axes (`0, 1, 3, 4`)
+and buttons `0x130`–`0x13f` from one evdev pad (preferring Steam Input `28de:11ff`), omitting triggers, D-pad, keyboard,
+text, pointer, wheel, multiple pads, hotplug and unplug releases.
 
 Whatever goes down comes up: a window that loses the keyboard or the pointer, and a pad that is unplugged, first let go of what
 they held. Pads are read while a window is dragged or minimized.

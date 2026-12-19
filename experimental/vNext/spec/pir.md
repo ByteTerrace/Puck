@@ -77,7 +77,7 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | a `u32` or `u64` turned by a count of its type, modulo the width: no proof is asked |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical not |
 | `%x = bswap %a`, `popcount %a`, `lzcnt %a`, `tzcnt %a` | `Unary` | a word's bytes in the other order (`u16` too, and a CPU `vec4<u32>` by lane), and its counts, in the word's type (spec/arithmetic.md §3) |
-| `%c = eq %a, %b` (also `ne lt le gt ge`) | `Compare` | a `bool`, of two scalars of one type |
+| `%c = eq %a, %b` (also `ne lt le gt ge`) | `Compare` | a `bool`, of two scalars of one type (excluding `ptr`) |
 | `%x = select %c, %a, %b` | `Select` | `%a` if `%c`, else `%b` |
 | `%x = clamp %v, %lo, %hi` | `Clamp` | `min(max(v, lo), hi)`, per lane |
 | `%x = convert T, %a` | `Conversion` | the defined conversion: integer widening, `fixed32 → fixed`, `snorm16 → fixed`, integer → fixed (saturating), anything numeric → float |
@@ -123,7 +123,7 @@ after the push blocks, before the functions, in this order:
 | `%p = stack 64` | `Stack` | `node` | that many zeroed bytes in the function's frame, 16-aligned; zeroed each time it runs |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | an address as the number it is, and back |
 | `%w = atomic.exchange u64, %p + 0, %x` (also `add`), `atomic.swap_if u64, %p + 0, %e, %x` | `Atomic` | `node` | a word read and written as one step (§3.4) |
-| `%r = callptr win64 %f(%a) -> (u32)` | `CallPointer` | `node` | a call through an address, by a convention (`puck` for a HostTable entry); `callptr sysv variadic %f(…)` for a variadic one |
+| `%r = callptr win64 %f(%a) -> (u32)` | `CallPointer` | `node` | a call through an address, by a convention (`puck` for a HostTable entry, or `c`); `callptr sysv variadic %f(…)` for a variadic one |
 
 ### 3.3 Proved facts
 
@@ -158,7 +158,7 @@ consistent**: all of them, with the plain loads of the words they write, have on
 C++'s `memory_order_seq_cst` gives (ISO C++ [atomics.order]).
 
 Node code's plain `load` and `store` of 1, 2, 4 or 8 bytes at a multiple of their size are whole, and keep x86-64's
-order (Intel SDM vol. 3 §9.2; Sewell et al., *x86-TSO*, CACM 2010): loads stay in order, stores stay in order, and no
+order (Intel SDM vol. 3, "Memory Ordering" (§9.2); Sewell et al., *x86-TSO*, CACM 2010): loads stay in order, stores stay in order, and no
 store is seen before an earlier load. So a `store` releases and a `load` acquires. Only a load may be seen before an
 earlier store to another place, and never across an atomic. The front end and back end keep the order of the source,
 and drop a load only when nothing uses it. An image for ISA 2 gives node code the same with `ldar` and `stlr`, or
@@ -209,8 +209,8 @@ allows:
 
 | Effect | Types | Memory | May call |
 |---|---|---|---|
-| `sim` | no floats | `load store offset` on its `ptr` parameters | `sim`, `pure` (a pure function that uses floats is refused, `PIR08`) |
-| `present` | all | `load store offset` | `present`, `pure` |
+| `sim` | no floats | `load store offset index lookup` on its `ptr` parameters | `sim`, `pure` (a pure function that uses floats is refused, `PIR08`) |
+| `present` | all | `load store offset index lookup` | `present`, `pure` |
 | `gpu` | `bool i32 u32 f32 f16` and their vectors | none; push blocks in stage entries | `gpu`, `pure` |
 | `node` | all | all | anything but `gpu` |
 | `pure` | all | none but `lookup` | `pure` |
@@ -306,10 +306,7 @@ twice-inlined helper. Each arm yields both the amount to add and the next step. 
 results in the colour attachment after validation with `spirv-val`. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 
-Laws: `pir/shape`, `pir/control`, `pir/node` (parse, verify, print, and the printed text equals the fixture with its comment lines
-removed; printing is stable), `pir/literals`, `pir/push-matches-layout`, `pir/refuse-*`, and `pir/tick-runs` (the
-reference interpreter of `bootstrap/Pir/Interpreter.cs` runs `@tick` and agrees with the reference evaluator's slice
-tick over a stick trace).
+Laws: see the [index](vectors/README.md#pir) (including `pir/tick-runs`, which runs `@tick` in `bootstrap/Pir/Interpreter.cs` against the reference evaluator over a stick trace).
 
 ## Refusals
 

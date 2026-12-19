@@ -1,6 +1,6 @@
 # stub
 
-The one program the OS starts (`spec/executables.md`, `spec/release.md` §4 and §5), in the language, linked by
+The stub, launched by the [selector](../selector/selector.puck) (the two OS-started programs; `spec/executables.md`, `spec/release.md` §4 and §5), in the language, linked by
 `puckc link` with this directory, `std`, one root module and one os module (`win` or `linux`). The laws are
 `bootstrap/Laws/StubLaws.cs`.
 

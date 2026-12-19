@@ -2,7 +2,7 @@
 
 PKM is the container for every module's code (choice 12): the header, sections, imports by interface hash and ordinal,
 exports, binding pages, alignment, the two-phase map (assign bases, then seal bindings), what the stub refuses, unwind
-registration and deletion, and retirement. PE32+ and ELF64 are only for the stub, which the OS must start. One image
+registration and deletion, and retirement. PE32+ and ELF64 are only for the selector and stub, which the OS starts. One image
 serves Windows and Linux, because the Puck ABI is the same on both (`spec/abi.md`). The reader and writer are
 `bootstrap/Formats/Pkm.cs`.
 
@@ -162,5 +162,5 @@ New CPU code (a changed tick) needs a new executable. v1 builds none of this.
 
 ## Vectors
 
-[`image/`](vectors/README.md#image): real x86-64 images a mapper can run, with and without unwind rows, and a refusal for each rule of §3. Law `image/bindings` seals
+[`image/`](vectors/README.md#image): real x86-64 images a mapper can run, with and without unwind rows, and refusals for §2 and §3 (`PKM01`–`PKM12`; `PKM13` in `image/refuse-platform-import`). Law `image/bindings` seals
 `plan/two-bindings` against its images and refuses a wrong ordinal (`PKM21`), interface (`PKM22`) and signature (`PKM23`).

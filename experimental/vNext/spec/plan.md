@@ -13,7 +13,7 @@ source_hash = SHA-256(tag("puck.source.v1") ‖ u32 n ‖ (str path ‖ u64 leng
                  the module's files sorted by path (bytewise on UTF-8), paths unique, relative, '/'-separated,
                  no empty, '.' or '..' segments (PLN99)
 compiler_id = SHA-256 of the compiler's product: in the bootstrap, the bytes of its deterministic Release build
-              (vNext's build maps every path and drops every commit stamp, so equal sources give equal bytes)
+              (per OS; cross-OS reproducibility is open, README.md)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
                       u32 n ‖ (str import name ‖ interface hash)*n)
                  the imports in source order, as the module names them, each with the interface hash its lock resolves
@@ -36,7 +36,8 @@ keys, and an edit to a world rebuilds no module.
 
 A module that migrates (`lang.md` §2) reads its predecessor's state, so its image depends on that layout: its
 `build_key` has one more import, last, named `old`, whose hash is the predecessor's layout hash. `old` is a word of the
-language, so no module has the name.
+language, so no module has the name. A module implementing a declared interface adds `implements <Interface>` to its
+`build_key`.
 
 An image's header holds `code_key`, not `build_key`: the source also holds the pass, so a `build_key` in the image would
 give a colour edit a new image, a new `sim_plan` (§2) and new state hashes.
@@ -250,5 +251,5 @@ At the switch tick, a migration's data-dependent refusal uses `PLN20`: `the swit
 
 ## Vectors
 
-[`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals but `PLN10`, which `PlanLaws` checks in code; each accepted one gives its plan hash, `sim_plan`, present schema and arena
+[`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals (`PLN10` and `PLN20` are checked in `PlanLaws`; `PLN12`–`PLN15` are not yet emitted); each accepted one gives its plan hash, `sim_plan`, present schema and arena
 digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small file sets, including the swapped-imports case.

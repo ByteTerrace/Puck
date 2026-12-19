@@ -57,7 +57,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 | 4 | `TickInput` names the plan by hash; the chain and its genesis; the state hash excludes authority metadata | input.md §2, §3; layout.md §9 |
 | 5 | Module → image + interface; `build_key` with ordered imports; one image for every OS; node plan per platform; two-phase map; separate mapped bindings | plan.md §1–§3; image.md §1–§5 |
 | 6 | Compiler-defined layout, pools with occupancy bits, pool-qualified handles, identity with lineage, the 4 KiB-block state hash | layout.md §2–§9 |
-| 7 | Saturating `fixed` and `fixed32`, exact result then ties to even; proved integers; one reference evaluator | arithmetic.md; `Formats/Fixed.cs` |
+| 7 | Saturating `fixed` and `fixed32`, exact result then ties to even; proved integers; one reference evaluator | arithmetic.md; `bootstrap/Formats/Fixed.cs` |
 | 8 | Tick rule: derived order, `prev`, cycles refused, outbox order, PCG32 streams | plan.md §4; input.md §5; arithmetic.md §4 |
 | 9 | Triple-buffered present blocks tagged by generation, tick and schema, pinned and rechecked | layout.md §10; frame.md §4 (push sources) |
 | 10 | Prepare, then commit by `switch`; a deterministic refusal at T; per-release reports; rollback forward | input.md §6; plan.md §6; budget.md §5; channel.md §6 |
@@ -67,7 +67,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 | 14 | SHA-256 names, canonical P-384 signatures, a scheme on each signed record, a root compiled into the stub, per-machine certificates and the last verified head persisted | release.md §0–§3 |
 | 15 | HTTP/1.1; head long-poll; objects with ranges; compare-and-swap; build associations; reports | channel.md |
 | 16 | Budgets proved by the composer, node pools reserved at boot, commit at prepare, the driver's real requirements, outside memory measured | budget.md |
-| 17 | GPU safety: inlined calls, no signed remainder, disjoint writes, derived barriers, `spirv-val`, register statistics at prepare | frame.md §2, §4; pir.md §4 |
+| 17 | GPU safety: inlined calls, no signed remainder, disjoint writes, derived barriers, `spirv-val`, spill and scratch statistics at prepare | frame.md §2, §4; pir.md §4 |
 | 18 | Vulkan 1.3, dynamic rendering, synchronization2, present timing by `present_id2`/`present_wait2` and `VK_EXT_present_timing`, a platform thread | frame.md §1, §5, §6 |
 | 19 | A resident compiler, caches by interface hash, PIR as in the core design | pir.md; plan.md §1 |
 | 20 | Effects inferred from blocks; floats only to presentation; references as parameters; no heap; fixes as data; form A | pir.md §4 (effects); layout.md §5 (names carry identity); `lang.md` |

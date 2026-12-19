@@ -37,7 +37,7 @@ uses a different clear colour. Do not compare a compiler's hashes for this sourc
 
 `probe/switch-spin` in [Spin.cs](Spin.cs) starts with [state/slice-tick1](../../spec/vectors/state/slice-tick1.hex)
 and branches from the 600-tick trace. All offsets below are decimal. Ranges are half-open. The epoch is 0.
-The edit adds `spin: fixed = 0` and updates it by `stick.x * 0.01` after the motion rule (design/claude/core.md §9).
+The edit adds `spin: fixed = 0` and updates it by `stick.x * 0.01` after the motion rule (`spec/pir.md` §7).
 
 1. Prepare [plan/slice-spin](../../spec/vectors/plan/slice-spin.hex) against plan/slice. Its 565 bytes are
    32 header, 371 sim, 60 present and 102 budget. The shape descriptor grows from 32 to 40 bytes.

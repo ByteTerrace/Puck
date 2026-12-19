@@ -5,6 +5,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | Module | What |
 |---|---|
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
+| `Cpu` | CPU feature check: `features` (SHA extensions via CPUID leaf 7, EBX bit 29) |
 | `Sha256` | SHA-256 (FIPS 180-4), streaming: `begin`, `update`, `finish`, `hash` |
 | `Sha384` | SHA-384 (FIPS 180-4 §6.5), the same shape |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `check_signature`, `check_point`, `on_curve`, `verify` |

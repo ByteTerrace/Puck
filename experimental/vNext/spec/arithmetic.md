@@ -145,7 +145,7 @@ This is the PCG reference's `pcg32_srandom_r` with those two numbers, so a strea
 | `FIX03` | `literal {text} is outside {type}'s range ±{max}; write a smaller literal or use 'fixed'` |
 | `FIX04` | `clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds` |
 | `FIX06` | `{op} on {type} overflows: the exact result {n} is outside [{min}, {max}]; prove the range, or write {op}.wrap or {op}.sat` |
-| `FIX07` | `{type} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN, or use div.sat` |
+| `FIX07` | `{type} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN, or use div.sat` (open: `div.sat` is not an operation) |
 | `FIX08` | `shift count {n} is outside [0, {w - 1}] for {type}; mask the count or prove its range` |
 
 ## Vectors

@@ -91,14 +91,15 @@ only if, in order:
    resumes with nothing to do; any other `H.sequence ≤ last` is refused (`REL16`).
 4. Every closure object is fetched and its SHA-256 and size equal its line before anything is mapped (`PKM20`).
 
-Then the node records `H`'s name and sequence atomically (`host.install`). The head is what is published, not what
+Then the node records `H`'s name and sequence atomically (`host.install`; open: the stub answers failure today and updates the record itself before launch). The head is what is published, not what
 runs: each world switches only when its authority commits the switch (`spec/input.md` §6).
 
 ## 4. The install record and the selector
 
 The OS launches a minimal **selector**, written in the language like the stub and installed by the trusted install. It
-reads one record, replaced atomically (written to a temporary file, flushed, then `MoveFileExA(MOVEFILE_REPLACE_EXISTING
-| MOVEFILE_WRITE_THROUGH)` on Windows or `rename(2)` and an `fsync` of the directory on Linux):
+reads one record, replaced atomically (written to a temporary file, flushed, then renamed with `FileRenameInfoEx`
+and POSIX semantics followed by a flush, falling back to `MoveFileExA(MOVEFILE_REPLACE_EXISTING |
+MOVEFILE_WRITE_THROUGH)` on Windows, or `rename(2)` and an `fsync` of the directory on Linux):
 
 ```
 puck-install 1
@@ -122,8 +123,9 @@ bytes and ending in a newline. The stub and the selector refuse a larger or ill-
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
 (`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
 gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
-boot world (`spec/abi.md` §1) and the world resumes after its tick. A kill leaves the last whole record in place. If it
-interrupts a quit before the atomic replacement, the previous line stands. After replacement the new line stands. The
+boot world (`spec/abi.md` §1) and the world resumes after its tick. If storing fails the node logs `NOD18`; if replacing
+the record fails the stub logs `REL23`, the node notes it without `NOD18`, and the previous line stands. A kill leaves
+the last whole record in place (the previous line before replacement, or the new one after). The
 next launch resumes from the last checkpoint kept or, with none, at genesis with the same WorldId.
 To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
@@ -192,7 +194,8 @@ machine without a launchable stub (the attack on C 11's two renames).
 ## 5. The stub's own update
 
 A node that accepts a head whose `stub <platform>` differs from its own: fetches and verifies the new stub; calls
-`host.stage_stub`, which writes `stubs/<hash>/` and the record's trial; persists its worlds' checkpoints; and returns 2
+`host.stage_stub`, which writes `stubs/<hash>/` and the record's trial (open: `host.stage_stub` answers failure today;
+the stub stages and exits before launching the node); persists its worlds' checkpoints; and returns 2
 from `run`. The stub exits, the selector starts the trial, and the trial joins through the join path (checkpoint and the
 inputs since, `spec/input.md` §4): a stub update is a restart, the one update that is not hot, and the old stub stays
 `previous` for recovery. The stub's PE32+ is written by P3's PE writer and its ELF64 by P2's ELF writer
@@ -200,7 +203,7 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
 The stub and the selector of a release are linked with the release's identity (`spec/executables.md` §3): its product and
-company, and a version, `puckc link --subsystem gui --product Puck --company ByteTerrace --version 0.0.0.0`.
+company, and a version, `puckc link --platform windows --subsystem gui --product Puck --company ByteTerrace --version 0.0.0.0`.
 
 Nobody types a release's version: `puck-channel release` stamps it into the Windows stub. It is `0.0.{sequence >> 16}.{sequence &
 65535}`, which keeps every sequence to 4294967295 apart and in order, and its text is `sequence {n}, parent {16 hex}`, the
@@ -223,8 +226,8 @@ so the tool checks and stamps none; one that carries a selector will hold it to 
 `puck-channel release` stamps the stub, signs the stamped file, asks Windows whether it trusts the result, and only then
 composes the manifest, for the manifest names the stub by the hash of its signed bytes. A new head that changes the stamp
 is signed again. A release with a Windows stub says either `signing={settings file}` or `unsigned`; the second is for a channel
-no player uses, and is refused where the parent's stub is signed (`REL30`). The selector, which no release carries, is signed in
-place by `puck-channel sign program {settings file} {program}`.
+no player uses, and is refused when the stub changed and the parent's is signed (`REL30`). The selector, which no release carries, is signed in
+place by `puck-channel sign program {settings file} {program}...`.
 
 The settings name SignTool and one signer (`bootstrap/Channel/signing/` has an example). The signer is
 [Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/overview), through the call
@@ -251,7 +254,7 @@ the parent's is unsigned or Windows no longer trusts it.
 |---|---|---|
 | `puck-channel` | after it signs, and before it keeps a parent's signed stub | trusted, the chain's revocation included (`REL27`) |
 | The stub | before it stages a new stub (above) | the rule below |
-| The selector | at the first install, before it runs the stub it fetched (§4) | the rule below |
+| The selector | at the first install, before it runs the stub it fetched (§2) | the rule below |
 
 **The rule:** a program with no signature asks nothing of the next. A signed one asks that Windows trust the next, or say of it exactly
 what it says of the running one. So the policy is what was shipped and not a setting, a development build needs no certificate, and a Windows
