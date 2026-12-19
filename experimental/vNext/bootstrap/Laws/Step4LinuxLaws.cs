@@ -99,8 +99,7 @@ public static partial class Step4LinuxLaws {
         var zero = new string('0', 64);
         var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode linux {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {slice.Hash} {slice.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
         File.WriteAllText(Path.Combine(store.Path, "install"), $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n");
-        using var pad = new OsLinuxLaws.Pad("puck step4 Steam Virtual Gamepad", 0x28DE, 0x11FF, 0, 255);
-        OsLinuxLaws.Await(pad.Name);
+        using var pad = OsLinuxLaws.Pad.Steam("puck step4 Steam Virtual Gamepad");
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
         using var turn = Desktop.Turn();
         using var p = StubLaws.Start("run", store.Path);
@@ -128,7 +127,7 @@ public static partial class Step4LinuxLaws {
             Assert.True(Wait(() => lines.Any(l => l.EndsWith(": accepted 0", StringComparison.Ordinal)), 20_000), $"the node accepts the slice; its log: {string.Join(" | ", lines)}");
             Assert.True(Wait(() => reports.Count >= 1, 20_000), $"the frame thread reports 300 frames presented; the log: {string.Join(" | ", lines)}");
             var still = reports[^1];
-            pad.Emit(3, 0, 255);          // the stick full right, held
+            pad.Emit(3, 0, pad.Full);     // the stick full right, held
             pad.Emit(0, 0, 0);
             Assert.True(Wait(() => reports.Count >= 3, 20_000), $"two more reports; the log: {string.Join(" | ", lines)}");
             var moved = reports[^1];
