@@ -53,6 +53,18 @@ fn say_refusal(prefix: ptr, code: u32) {
   say("\n")
 }
 
+// A store refusal with the store's noted failure: the operation, the path and the OS's error.
+fn say_store(text: ptr) {
+  say(text)
+  let why = Cas.failure()
+  if load(u8, why) != 0 {
+    say(" (")
+    say(why)
+    say(")")
+  }
+  say("\n")
+}
+
 fn say_http(code: u32) {
   if code >= 1 and code <= 7 {
     say_refusal("CHN", code)
@@ -61,7 +73,7 @@ fn say_http(code: u32) {
   if code == 8 { say("refused: no connection to the server\n") }
   if code == 9 { say("refused PKM20: the bytes do not hash to their name, so nothing was kept\n") }
   if code == 10 { say("refused: the 206's Content-Range is not the range asked for\n") }
-  if code == 11 { say("refused: the store's write failed\n") }
+  if code == 11 { say_store("refused: the store's write failed") }
   if code == 12 { say("refused: the body is larger than the buffer\n") }
   if code >= 100 {
     say("status ")
@@ -129,7 +141,7 @@ fn put(root: ptr, path: ptr) -> u32 {
   let writer = stack(1024)
   if not Cas.begin(root, writer) {
     Os.close(file)
-    say("refused: the store's write failed\n")
+    say_store("refused: the store's write failed")
     return 1
   }
   let part = Os.reserve(1048576)
@@ -139,7 +151,7 @@ fn put(root: ptr, path: ptr) -> u32 {
     if got == 18446744073709551615 or (got > 0 and not Cas.part(writer, part, got)) {
       Os.close(file)
       Cas.abandon(writer)
-      say("refused: the store's write failed\n")
+      say_store("refused: the store's write failed")
       return 1
     }
     if got == 0 { break }
@@ -149,7 +161,7 @@ fn put(root: ptr, path: ptr) -> u32 {
   Os.release(part)
   let digest = stack(32)
   if Cas.keep(writer, root, digest) != 0 {
-    say("refused: the store's write failed\n")
+    say_store("refused: the store's write failed")
     return 1
   }
   say("put ")
@@ -177,7 +189,7 @@ fn get(root: ptr, text: ptr) -> u32 {
     return 1
   }
   if code != 0 {
-    say("refused: the store's read failed\n")
+    say_store("refused: the store's read failed")
     return 1
   }
   say("object ")
@@ -722,7 +734,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   if Cas.put(root, accepted_name, latest, size) != 0 {
-    say("refused: the store could not keep the head; running the installed release\n")
+    say_store("refused: the store could not keep the head; running the installed release")
     return 0
   }
   // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
@@ -746,7 +758,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     let view = stack(8)
     let length = stack(8)
     if Cas.open_object(root, m + 240, view, length) != 0 or not Cas.write_record(root, relative, load(ptr, view), load(u64, length)) {
-      say("refused: the stub could not be staged; running the installed release\n")
+      say_store("refused: the stub could not be staged; running the installed release")
       return 0
     }
     let full = stack(1024)
@@ -757,7 +769,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let length = record_with(record, count, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
   if not Cas.write_record(root, "install", out, length) {
-    say("refused: the install record could not be written; running the installed release\n")
+    say_store("refused: the install record could not be written; running the installed release")
     return 0
   }
   say("accepted head ")
@@ -803,7 +815,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   if Cas.put(root, accepted_name, latest, size) != 0 {
-    say("refused: the store could not keep the head\n")
+    say_store("refused: the store could not keep the head")
     return 1
   }
   let out = stack(1024)
@@ -819,7 +831,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   n = wrap(min(n, 980) + Bytes.decimal(out + min(n, 980), load(u64, m + 16)))
   n = Bytes.append(out, u32(min(n, 1010)), "\n")
   if not Cas.write_record(root, "install", out, n) {
-    say("refused: the install record could not be written\n")
+    say_store("refused: the install record could not be written")
     return 1
   }
   say("installed head ")
@@ -946,7 +958,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
   if kept > had {
     sort_lines(lines, kept)
     if not rewrite(root, record, count, lines, kept) {
-      say("refused: the install record could not be written\n")
+      say_store("refused: the install record could not be written")
       return 1
     }
   }

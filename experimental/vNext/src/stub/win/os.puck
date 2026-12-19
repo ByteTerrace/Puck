@@ -370,6 +370,9 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
   return at + n + 2
 }
 
+// The OS's error for the call that just failed (GetLastError).
+export fn last_error() -> u32 { return GetLastError() }
+
 // A staged stub is executable as written on Windows.
 export fn make_executable(path: ptr) -> bool { return true }
 

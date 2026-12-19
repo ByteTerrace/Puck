@@ -167,6 +167,9 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   return (s >> 8) & 255
 }
 
+// The OS's error for the call that just failed (errno).
+export fn last_error() -> u32 { return u32(load(i32, sys_errno()) & 0x7FFFFFFF) }
+
 // Makes a staged stub executable (mode 0755).
 export fn make_executable(path: ptr) -> bool { return sys_chmod(path, 493) == 0 }
 

@@ -17,6 +17,15 @@ const zeros: [u8; 64] = (48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
 
 fn say(text: ptr) { Os.out(text, Bytes.length(text, 65536)) }
 
+// A refusal of the store's, with what it noted: the operation, the path and the OS's error.
+fn refused(text: ptr) -> u32 {
+  say(text)
+  say(" (")
+  say(Cas.failure())
+  say(")\n")
+  return 1
+}
+
 fn stub_name() -> ptr { return if Os.platform() == 2 then "puck" else "puck.exe" }
 
 // The value after "key " on a line of the record, 64 bytes of it, or null.
@@ -154,7 +163,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
     if not Bytes.equal(trial, address(zeros), 64) {
       if load(u8, attempts) == 48 {
         // The trial's one attempt: attempts 1 first, so a crash cannot loop.
-        if not rewrite(root, record, count, true) { return 1 }
+        if not rewrite(root, record, count, true) { return refused("refused: the install record could not be written") }
         stub_path(root, staged, path)
         var promoted = false
         var code: u32 = 1
@@ -171,13 +180,13 @@ fn launch(root: ptr, server: ptr) -> u32 {
           Os.out(staged, 64)
           say("\n")
           let after = Cas.read_record(root, "install", record, 4095)
-          if after == 18446744073709551615 or not rewrite(root, record, after, false) { return 1 }
+          if after == 18446744073709551615 or not rewrite(root, record, after, false) { return refused("refused: the install record could not be written") }
         }
       } else {
         say("rolled back the trial stub ")
         Os.out(staged, 64)
         say("\n")
-        if not rewrite(root, record, count, false) { return 1 }
+        if not rewrite(root, record, count, false) { return refused("refused: the install record could not be written") }
       }
     } else {
       let named = stack(80)
@@ -221,7 +230,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   Bytes.copy(trying + min(t, 8), digest_text, 64)
   store(u8, trying + min(t, 8) + 64, 0)
   Bytes.append(trying, u32(min(t, 8) + 64), if Os.platform() == 2 then "" else ".exe")
-  if not Cas.write_record(root, trying, load(ptr, view), load(u64, length)) { return 1 }
+  if not Cas.write_record(root, trying, load(ptr, view), load(u64, length)) { return refused("refused: the stub could not be written") }
   let full = stack(1024)
   let f = Bytes.append(full, 0, root)
   Bytes.append(full, u32(min(f, 512)), "/")
@@ -253,7 +262,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   Os.make_dir(dir)
   Bytes.append(kept, u32(min(k, 8) + 64), "/")
   Bytes.append(kept, u32(min(k, 8) + 65), stub_name())
-  if not Cas.write_record(root, kept, load(ptr, view), load(u64, length)) { return 1 }
+  if not Cas.write_record(root, kept, load(ptr, view), load(u64, length)) { return refused("refused: the stub could not be kept") }
   let target = stack(1024)
   let r = Bytes.append(target, 0, root)
   Bytes.append(target, u32(min(r, 512)), "/")

@@ -92,8 +92,26 @@ public static partial class StubLaws {
         return (p.ExitCode, output.GetAwaiter().GetResult());
     }
 
+    /// <summary>
+    /// The laws' stores and programs live under the machine's own temporary directory, not the checkout: a store tests the
+    /// stub, not the checkout's filesystem (WSL's drvfs, say). The directory goes when the runner exits.
+    /// </summary>
+    static readonly string Scratch = MakeScratch();
+
+    static string MakeScratch() {
+        var root = Path.Combine(Path.GetTempPath(), $"puck-stub-laws-{Environment.ProcessId}");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => {
+            try {
+                Directory.Delete(root, recursive: true);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // A stub still holding a file leaves it for the OS's own cleaning.
+            }
+        };
+        return root;
+    }
+
     internal static string Fresh(string name) {
-        var dir = Path.Combine(AppContext.BaseDirectory, "stub", name);
+        var dir = Path.Combine(Scratch, name);
         if (Directory.Exists(dir)) {
             Directory.Delete(dir, recursive: true);
         }
@@ -1100,6 +1118,114 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>A node plan of one image whose pools are code and scratch (the rest 0), as M3 declares them.</summary>
+    static byte[] PooledPlan(byte[] image, ulong code, ulong scratch) {
+        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty) {
+            MaxWorlds = 16,
+            MaxRetiring = 2,
+            Pools = new NodePool[] { new("code", code), new("gpu", 0), new("scratch", scratch), new("staging", 0), new("worlds", 0) },
+        };
+        return (NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0) with { Budget = budget }).Encode();
+    }
+
+    /// <summary>The stub's committed bytes from outside, sampled until it exits: private commit on Windows, private resident on Linux.</summary>
+    static List<long> Sampled(params string[] args) {
+        using var p = Start(args);
+        var output = p.StandardOutput.ReadToEndAsync();
+        var samples = new List<long>();
+        while (!p.WaitForExit(5)) {
+            try {
+                p.Refresh();
+                samples.Add(OperatingSystem.IsWindows() ? p.PrivateMemorySize64 : PrivateResident(p.Id));
+            } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) {
+                break;
+            }
+        }
+        Assert.Equal(0, p.ExitCode, $"the measured run's exit code: {output.GetAwaiter().GetResult()}");
+        return samples;
+    }
+
+    static long PrivateResident(int pid) {
+        long kb = 0;
+        foreach (var line in File.ReadLines($"/proc/{pid}/smaps_rollup")) {
+            if (line.StartsWith("Private_Clean:", StringComparison.Ordinal) || line.StartsWith("Private_Dirty:", StringComparison.Ordinal)) {
+                kb += long.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+        return kb * 1024;
+    }
+
+    /// <summary>
+    /// M3 for the stub: a long run's whole-process committed bytes stay inside the plan's declared pools plus the stub's
+    /// own fixed overhead. The overhead is a node that reserves nothing and waits; the long run commits its whole scratch
+    /// pool, keeps a worker calling quiescent, and maps, calls and unmaps a world plan 2,000 times. Its peak stays within
+    /// the overhead and the declared pools, and its last quarter is no higher than its first: nothing grows.
+    /// </summary>
+    [Law("stub/committed", Slow = true)]
+    public static void Committed() {
+        const ulong CodePool = 2 << 20, ScratchPool = 4 << 20;
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var idle = ImageOf(Compile("""
+            module Idle
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              host.seal()
+              host.wait(arena + 8, 0, 1500000000)
+              return 0
+            }
+            """), "Idle");
+        var busy = ImageOf(Compile($$"""
+            module Busy
+            foreign puck { fn probe() -> u32 }
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let scratch = host.reserve(2, 4194304)
+              if u64(scratch) == 0 or host.commit(scratch, 4194304) != 0 { return 9 }
+              for i in 0..1024 {
+                store(u64, scratch + u64(i) * 4096, u64(i))
+              }
+              host.seal()
+              if host.thread(1, 0, 65536) == 0 { return 8 }
+              let handle = stack(8)
+              for round in 0..2000 {
+                if host.map(address(world), handle) != 0 { return 7 }
+                if probe(host.export(load(u64, handle), 2, 0)) != 7 { return 6 }
+                host.unmap(load(u64, handle))
+                host.quiescent()
+                if round % 50 == 0 { host.wait(arena + 8, 0, 2000000) }
+              }
+              exchange(u32, arena + 16, 1)
+              host.wait(arena + 8, 0, 50000000)
+              return 0
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              for i in 0..100000 {
+                if add(u32, arena + 16, 0) == 1 { break }
+                host.quiescent()
+                host.wait(arena + 8, 0, 1000000)
+              }
+              return 0
+            }
+            """), "Busy");
+        var store = Path.Combine(Fresh("committed"), "store");
+        var (idlePlan, busyPlan) = (PooledPlan(idle, CodePool, ScratchPool), PooledPlan(busy, CodePool, ScratchPool));
+        foreach (var x in new[] { imageA, imageB, world, idle, busy, idlePlan, busyPlan, Empty.Encode() }) {
+            Put(store, x);
+        }
+        var overhead = Sampled("plan", store, Hex(Digest.Of(idlePlan))).Max();
+        var run = Sampled("plan", store, Hex(Digest.Of(busyPlan)));
+        Assert.True(run.Count >= 8, $"the long run was sampled {run.Count} times");
+        var peak = run.Max();
+        var quarter = run.Count / 4;
+        var (early, late) = (run.Skip(quarter / 2).Take(quarter).Max(), run.Skip(run.Count - quarter).Max());
+        const long Declared = (long)(CodePool + ScratchPool);
+        Console.WriteLine($"stub/committed: fixed overhead {overhead / 1024} KiB; long run peak {peak / 1024} KiB over {run.Count} samples; declared pools {Declared / 1024} KiB (code {CodePool / 1024}, scratch {ScratchPool / 1024}); first quarter {early / 1024} KiB, last {late / 1024} KiB");
+        Assert.True(peak <= overhead + Declared, $"the peak {peak} is within the overhead {overhead} and the declared pools {Declared}");
+        Assert.True(late <= early + (64 << 10), $"nothing grows: the last quarter's {late} against the first's {early}");
+    }
+
     /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
     /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
@@ -1165,6 +1291,14 @@ public static partial class StubLaws {
         Says(Run("get", store, name), 1, $"refused PKM20: the bytes of {name} do not hash to it\n", "bytes changed on disk");
         File.Delete(path);
         Says(Run("get", store, name), 1, "absent\n", "an object the store lacks");
+
+        // A store whose tmp is a file cannot write: the refusal names the operation, the path and the OS's error.
+        var broken = Path.Combine(dir, "broken");
+        Directory.CreateDirectory(Path.Combine(broken, "objects"));
+        File.WriteAllText(Path.Combine(broken, "tmp"), "not a directory");
+        var refused = Run("put", broken, file);
+        Assert.Equal(1, refused.Exit, "a put into a broken store");
+        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
 
         var big = Path.Combine(dir, "big");
         string bigName;
