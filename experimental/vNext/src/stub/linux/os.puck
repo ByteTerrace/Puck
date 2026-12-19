@@ -136,14 +136,25 @@ export fn absent() -> bool {
   return code == 2 or code == 20
 }
 
+// 1 when the last directory sync_dir was asked for is of a file system that has no such operation.
+cell unsyncable
+
 // fsync of the directory itself, after a rename into it (spec/channel.md §4).
 export fn sync_dir(path: ptr) -> bool {
+  store(u32, address(unsyncable), 0)
   let directory = sys_open(path, 0x90000)
   if directory < 0 { return false }
   let synced = sys_fsync(directory) == 0
+  let code = load(i32, sys_errno())
   sys_close(directory)
-  return synced
+  if synced { return true }
+  if code == 22 { store(u32, address(unsyncable), 1) }
+  store(i32, sys_errno(), code)
+  return false
 }
+
+// Whether sync_dir just failed because the file system has no fsync for a directory, which it says with EINVAL.
+export fn cannot_sync_dir() -> bool { return load(u32, address(unsyncable)) != 0 }
 
 export fn remove(path: ptr) -> bool { return sys_unlink(path) == 0 }
 

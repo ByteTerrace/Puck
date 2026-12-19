@@ -76,12 +76,23 @@ The next launch alone in the store removes temporary files left by killed writer
 Other names stay (law `stub/sweep-owns-files`). The cleaner holds `<store>/open` exclusively for the sweep. Each writer must
 then hold a shared lock for the process lifetime. A process unable to join within half a second only reads until it can: each write tries to join again (law `stub/open-held`). Laws
 `stub/fault-update` and `stub/fault-install` kill, or refuse by a seam in the os module, every write in turn.
+An install makes the store's directory before it enters, so it too is in the store from its first write (law `stub/install-beside`).
 
-The stub sets execute permission before publishing a program. It flushes each temporary file before installing an object or named
+An object is renamed into place without replacing one that is there. A file system that knows no such rename (NFS, WSL's view of a
+Windows disk, some of FUSE's) gets a plain one where no whole object stands, whose bytes are the same by their name (law
+`stub/plain-rename`).
+
+The stub sets execute permission before publishing a program, so on Linux one that is there by its name and bytes is one that starts,
+wherever its writer was stopped. A launch still sets the mode of the stub it runs, which a copy of the store may have lost (law
+`stub/not-executable`). The stub flushes each temporary file before installing an object or named
 record. On Linux it syncs `tmp` and the destination directory up through the store root (law `stub/staging-sync` traces the calls
 to the OS module). The bootstrap store on Linux calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
-the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law
+the move, and on the parent of each new directory. A failed directory flush fails the write, but for one answer to the stub's:
+`EINVAL`, with which a file system says that it has no such operation. That counts as done, and the log says so once in each program that
+meets it. Failing would make nothing safer and leave no store possible there; what a power cut can then undo is a rename, which
+leaves the older record, whole, or an object missing or short, which its hash shows. Every other answer fails the write, and so does
+`EINVAL` for a file's own flush (law `stub/directory-sync`). The Linux law
 `channel/linux-directory-sync` uses `strace -y` on a child writer to check file and directory descriptors in order.
 
 ## 5. Build associations: `/d/<build_key>`

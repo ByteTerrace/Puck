@@ -132,6 +132,65 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// A stub whose bytes are its name's but which Linux may not execute, as a kill between its name and its mode once left it, or a copy of
+    /// the store on a disk that keeps no modes: the launch makes it executable and runs it, and does not end 127 without a word each time.
+    /// </summary>
+    [Law("stub/not-executable", Slow = true)]
+    public static void NotExecutable() => NotExecutableAsync().GetAwaiter().GetResult();
+
+    static async Task NotExecutableAsync() {
+        if (OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: Windows programs have no mode that says they may be executed");
+        }
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var store = StoreAt("not-executable", channel, a);
+        File.SetUnixFileMode(StubFile(store, a.Hex), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Says(Select(store), 0, "release 1\n", "the launch");
+        // What Linux will not start at all, here for its bytes and elsewhere for a disk mounted noexec, is said.
+        var other = Encoding.ASCII.GetBytes("no program");
+        var hex = Hex(Digest.Of(other));
+        PutStub(store, (hex, other));
+        var install = Path.Combine(store, "install");
+        File.WriteAllText(install, File.ReadAllText(install).Replace($"active {a.Hex}", $"active {hex}", StringComparison.Ordinal));
+        Says(Select(store), 255, $"could not start stub {StubFile(store, hex)}; its disk may be mounted noexec, or keep no program's mode\n", "a stub that is no program");
+    }
+
+    /// <summary>
+    /// A first install into a directory that is not there yet is in the store from its first write: another copy started meanwhile does not
+    /// take what it is writing for what a killed writer left.
+    /// </summary>
+    [Law("stub/install-beside", Slow = true)]
+    public static void InstallBeside() => InstallBesideAsync().GetAwaiter().GetResult();
+
+    static async Task InstallBesideAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var (half, rest) = (new TaskCompletionSource(), new TaskCompletionSource());
+        channel.Answer = async (path, stream, end) => {
+            if (path != "/o/" + a.Hex || half.Task.IsCompleted) {
+                return false;
+            }
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {a.Bytes.Length}\r\n\r\n"), end);
+            await stream.WriteAsync(a.Bytes.AsMemory(0, a.Bytes.Length / 2), end);
+            half.SetResult();
+            await rest.Task;
+            await stream.WriteAsync(a.Bytes.AsMemory(a.Bytes.Length / 2), end);
+            return true;
+        };
+        var store = Path.Combine(Fresh("install-beside"), "store");
+        var install = Task.Run(() => Select("install", store, channel.At, "test", a.Hex));
+        await half.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Says(await Task.Run(() => Select(store)), 1, "refused: there is no install record in the store\n", "a copy started beside the install");
+        rest.SetResult();
+        var ran = await install;
+        Assert.True(ran.Exit == 0, $"the install goes on; exit {ran.Exit}: {ran.Output}");
+        Says(Select(store), 0, "release 1\n", "the launch after it");
+    }
+
+    /// <summary>
     /// The active stub missing or damaged under stubs/, as a first install killed before it placed it leaves it, or a disk: the selector
     /// places it again from the store's object, or from the channel when that is damaged too; with neither it runs the previous stub, and
     /// only with none of them refuses. A staged stub is placed again the same way before its trial.

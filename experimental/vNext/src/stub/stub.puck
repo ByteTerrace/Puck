@@ -816,11 +816,13 @@ fn rewrite(root: ptr, original: ptr, original_count: u64, record: ptr, count: u6
 }
 
 // Opens an object of at most most bytes (Http.open), fetched unless the store has it whole: 0 with its bytes at view and their
-// count at length, 120 for bytes that do not hash to its name or are more (PKM20), 200 when the channel gave none.
+// count at length, 120 for bytes that do not hash to its name or are more (PKM20), 200 when the channel gave none, 211 when the store
+// could not keep or read them, as on a full disk (Cas.failure says why).
 fn present(root: ptr, server: ptr, accepted_name: ptr, most: u64, view: ptr, length: ptr) -> u32 {
   let code = Http.open(server, root, accepted_name, most, view, length)
   if code == 0 { return 0 }
   if code == 9 or code == 12 { return 120 }
+  if code == 11 { return 211 }
   return 200
 }
 
@@ -850,7 +852,7 @@ fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
 
 // spec/release.md §3 for the head of channel, its size bytes at latest, against the last verified manifest (last, last_sequence): 0 to
 // accept it, 255 when it is that manifest (nothing to do), a REL number, 120 for a closure object that is not its line
-// (PKM20) or 200 when the channel gave an object the walk or the closure needs no bytes.
+// (PKM20), or 200 or 211 when the channel or the store did not give an object the walk or the closure needs (present).
 fn accept(root: ptr, server: ptr, channel: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr, pinned: ptr) -> u32 {
   let lines = Os.reserve(1048576)
   if u64(lines) == 0 { return 200 }
@@ -1033,6 +1035,10 @@ fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, w
   }
   let verdict = accept(root, server, channel, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
+  if verdict == 211 {
+    say_store("refused: the store could not keep an object the head needs; running the installed release")
+    return 0
+  }
   if verdict != 0 {
     if verdict == 120 { say("refused PKM20") }
     if verdict == 200 { say("refused: the channel gave no bytes for an object the head needs") }
@@ -1151,6 +1157,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
     if verdict == 230 { say("refused: the head's stub for this platform is not the pinned digest\n") }
     if verdict == 120 { say("refused PKM20\n") }
     if verdict == 200 { say("refused: the channel gave no bytes for an object the head needs\n") }
+    if verdict == 211 { say_store("refused: the store could not keep an object the head needs") }
     if verdict < 100 { say_refusal("REL", verdict) }
     return 1
   }

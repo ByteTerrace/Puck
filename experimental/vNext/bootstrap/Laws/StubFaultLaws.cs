@@ -17,6 +17,7 @@ public static partial class StubLaws {
         ("export fn open_new(path: ptr) -> u64 {", "create", "0"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false"),
         ("export fn sync(file: u64) -> bool {", "sync", "false"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false"),
         ("export fn remove(path: ptr) -> bool {", "remove", "false"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false"),
+        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false"),
     ];
 
     /// <summary>This machine's os module with a step before each of those calls. The process called <paramref name="who"/> obeys PUCK_FAULT=&lt;who&gt;&lt;mode&gt;&lt;step&gt;, and every one who *.</summary>
@@ -94,10 +95,10 @@ public static partial class StubLaws {
             """.ReplaceLineEndings("\n");
     }
 
-    static string FaultyProgram(string name, string module, char who, IEnumerable<string> files, string rootSource = "") {
+    static string FaultyProgram(string name, string module, char who, IEnumerable<string> files, string rootSource = "", string? system = null) {
         var os = Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck");
         var sources = files.Where(f => Path.GetFullPath(f) != Path.GetFullPath(os) && (rootSource.Length == 0 || Path.GetFileName(f) != "root.puck"))
-            .Select(f => new Source(Path.GetRelativePath(Src, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/os.puck", FaultyOs(who)));
+            .Select(f => new Source(Path.GetRelativePath(Src, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/os.puck", system ?? FaultyOs(who)));
         if (rootSource.Length != 0) {
             sources = sources.Append(new Source("stub/root.puck", rootSource));
         }

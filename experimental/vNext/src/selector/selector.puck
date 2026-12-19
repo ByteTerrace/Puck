@@ -93,7 +93,11 @@ fn is_named(path: ptr, hex: ptr) -> bool {
 // placed it) is placed again from the store's object, which comes from the channel when it is missing or damaged itself.
 fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: ptr) -> bool {
   stub_path(root, hex, path)
-  if is_named(path, hex) { return true }
+  if is_named(path, hex) {
+    // Its bytes do not say that it may be executed: a copy of the store may have lost that, or a selector from before write_program left it so.
+    Os.make_executable(path)
+    return true
+  }
   let digest = stack(32)
   if not Bytes.unhex(digest, hex, 32) { return false }
   var from = server
@@ -141,7 +145,7 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool, selected: ptr) -> u6
   if code == 0x100000000 {
     say("could not start stub ")
     say(path)
-    say("\n")
+    say(if Os.platform() == 2 then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n")
   }
   return code
 }
@@ -370,6 +374,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say("refused: the channel's bytes for the pinned digest do not hash to it\n")
     return 1
   }
+  if code == 11 { return refused("refused: the store could not keep the stub of the pinned digest") }
   if code != 0 {
     say("refused: the channel gave no stub for the pinned digest\n")
     return 1

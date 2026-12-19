@@ -202,6 +202,7 @@ export fn absent() -> bool {
 
 // After a rename the directory is durable already on Windows (see rename); Linux syncs it.
 export fn sync_dir(path: ptr) -> bool { return true }
+export fn cannot_sync_dir() -> bool { return false }
 
 export fn remove(path: ptr) -> bool { return DeleteFileA(path) != 0 }
 
