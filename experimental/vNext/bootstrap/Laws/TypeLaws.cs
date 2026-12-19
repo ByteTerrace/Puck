@@ -78,6 +78,27 @@ public static unsafe class TypeLaws {
         "module t\n\nfn @call(%f: ptr, %a: ptr, %b: u32) -> (u64) effect node {\n  %r = callptr puck %f(%a, %b) -> (u64)\n  return %r\n}\n", ["call"]));
     static long Enter(nint f, nint a, long b = 0) => Door.Value.Call("call", f, a, b);
 
+    /// <summary>Doubling a shared block and the code filling it must not build four times as many layouts.</summary>
+    [Law("types/shared-block")]
+    public static void SharedBlock() {
+        static long Checked(int count) {
+            var names = Enumerable.Range(0, count).Select(i => $"f{i}").ToArray();
+            var block = Good($"module Shared\nexport struct Block {{ {string.Join(' ', names.Select(n => n + ": u64"))} }}");
+            var imports = new Dictionary<string, ModuleInterface> { ["Shared"] = block.Modules["Shared"].Interface };
+            var source = new Source("fill.puck", $"module Draw\nimport Shared\nexport fn fill(p: &Shared.Block) {{\n{string.Concat(names.Select(n => $"p.{n} = 1\n"))}}}");
+            var d = new Diagnostics();
+            var module = Compiler.Parser.Parse(source, d).Root.Nodes.Single();
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            Checker.Check(module, d, imports);
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            Assert.True(!d.Any, string.Join("\n", d.All));
+            return bytes;
+        }
+        Checked(4);
+        var (half, full) = (Checked(100), Checked(200));
+        Assert.True(full < 3 * half, $"checking 100 members allocated {half} bytes, 200 took {full}");
+    }
+
     /// <summary>A type is the checker's: another module's costs what one written here does, and a member what its offset does.</summary>
     [Law("types/cost-nothing")]
     public static void CostNothing() {
@@ -185,10 +206,11 @@ public static unsafe class TypeLaws {
     // ---- images that disagree (spec/image.md §5)
 
     /// <summary>Binds one compile's image to another's, by the stub's own map and by its C# model: what the stub says, 0 or the number of a PKM code.</summary>
-    static uint Bound(StubCode stub, StoreDirectory store, Compiled importer, string from, Compiled target, string to) {
+    static uint Bound(StubCode stub, StoreDirectory store, Compiled importer, string from, Pkm target) {
         var slots = importer.Modules[from].Code!.Imports.Select(i => new CodeSlot(1, i.Ordinal)).ToArray();
-        var plan = Plans.Slice with { Code = new CodeEntry[] { new(importer.Modules[from].Image, slots), new(target.Modules[to].Image, Seq<CodeSlot>.Empty) } };
-        store.Put(importer.Products.Concat(target.Products));
+        var name = store.Put(target.Encode());
+        var plan = Plans.Slice with { Code = new CodeEntry[] { new(importer.Modules[from].Image, slots), new(name, Seq<CodeSlot>.Empty) } };
+        store.Put(importer.Products);
         var bytes = plan.Encode();
         (uint Refusal, nint Mapping) said;
         fixed (byte* p = bytes) {
@@ -197,14 +219,14 @@ public static unsafe class TypeLaws {
         if (said.Refusal == 0) {
             stub.Unmap(said.Mapping);
         }
-        var objects = ProductLaws.Objects(importer, target);
+        var objects = ProductLaws.Objects(importer);
         var model = 0u;
         try {
-            Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
+            Formats.Binding.Check(plan, d => d == name ? target : Pkm.Decode(objects(d)));
         } catch (Refusal r) {
             model = uint.Parse(r.Code[3..], System.Globalization.CultureInfo.InvariantCulture);
         }
-        Assert.Equal(model, said.Refusal, $"the stub's map and its model on {from} bound to {to}");
+        Assert.Equal(model, said.Refusal, $"the stub's map and its model on {from} bound to {name}");
         return said.Refusal;
     }
 
@@ -216,13 +238,18 @@ public static unsafe class TypeLaws {
     public static void OldInterface() {
         using var store = new StoreDirectory();
         using var stub = new StubCode(store.Path, 16 << 20);
-        uint Binds(Compiled importer, string from, Compiled target, string to) => Bound(stub, store, importer, from, target, to);
+        uint Binds(Compiled importer, string from, Compiled target, string to) => Bound(stub, store, importer, from, target.Modules[to].Code!);
         var grown = Vk.Replace("flags: u32 waits", "flags: u64 more: u64 waits", StringComparison.Ordinal);
         var (old, next) = (Good(Vk, Queue, Drawing), Good(grown, Queue, Drawing));
         Assert.Equal((0u, 0u), (Binds(old, "Drawing", old, "Queue"), Binds(next, "Drawing", next, "Queue")), "images of one build");
         Assert.Equal(old.Modules["Queue"].Code!.Exports[0].Signature, next.Modules["Queue"].Code!.Exports[0].Signature, "the signature alone cannot tell");
         Assert.Equal(22u, Binds(old, "Drawing", next, "Queue"), "an importer built before the struct grew");
         Assert.Equal(22u, Binds(next, "Drawing", old, "Queue"), "an importer built after it");
+        var queue = old.Modules["Queue"].Code!;
+        var wrong = queue with { Exports = new[] { queue.Exports[0] with { Signature = Signature.Puck(AbiType.U64).Hash } } };
+        Assert.Equal(23u, Bound(stub, store, old, "Drawing", wrong), "same interface but the wrong ABI signature");
+        var privateEdit = Good(Vk.Replace("secret: u32 = 7", "secret: u32 = 9", StringComparison.Ordinal), Queue, Drawing);
+        Assert.Equal(0u, Binds(old, "Drawing", privateEdit, "Queue"), "a private edit leaves the binding intact");
         // A struct inside the struct, of a module that neither image calls, and a name of an enum as well.
         const string top = "module Top\nimport Vk\nexport struct Box { one: Vk.Semaphore }\n", keeps = "module Keeps\nimport Top\nexport fn keep(b: &Top.Box) { b.one.value = 1 }\n", uses = "module Uses\nimport Top\nimport Keeps\nexport fn use(b: &Top.Box) { Keeps.keep(&b) }\n";
         var (one, two) = (Good(Vk, top, keeps, uses), Good(Vk.Replace("value: u64 stages", "value: u32 stages", StringComparison.Ordinal), top, keeps, uses));

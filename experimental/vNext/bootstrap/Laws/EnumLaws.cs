@@ -89,14 +89,21 @@ public static unsafe class EnumLaws {
               return n
             }
             export fn back(p: ptr) -> i32 { return i32(load(Result, p)) }
-            export fn asked(f: ptr, x: i32) -> bool { return ask(f, x) == Result.lost }
+            export fn asked(f: ptr, x: i32) -> i32 {
+              let result = ask(f, x)
+              match result {
+                success, not_ready, lost { return 3 }
+                else { return i32(result) }
+              }
+            }
             """);
-        using var native = Native.Load(c.Modules["Codes"].Pir!, ["kind", "back"]);
+        using var native = Native.Load(c.Modules["Codes"].Pir!, ["kind", "back", "asked"]);
         using var word = new Room(new byte[8]);
         foreach (var (n, want) in new[] { (0, 1L), (1, 2L), (-4, 3L), (2, 0L), (-1000257000, 0L), (int.MinValue, 0L) }) {
             BinaryPrimitives.WriteInt32LittleEndian(word.Span, n);
             Assert.Equal(want, native.Call("kind", (long)word), $"the arm {n} takes");
             Assert.Equal(n, (int)native.Call("back", (long)word), "the number comes back out as it was");
+            Assert.Equal(want == 0 ? n : 3, (int)native.Call("asked", (nint)(delegate* unmanaged<int, int>)&Answer, n), $"foreign result {n}");
         }
         foreach (var (text, code) in new[] {
             ("module M\nenum E: u32 { a = 0 b = 1 }\nconst t: [u32; 2] = (5, 6)\nexport fn f(p: ptr) -> u32 { return t[u32(load(E, p))] }\n", "R005"),
@@ -105,6 +112,9 @@ public static unsafe class EnumLaws {
             Assert.Equal(code, string.Join(' ', FrontLaws.Compile(text).Diagnostics.Select(d => d.Code)), $"the names prove nothing of what memory holds: {text}");
         }
     }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly]
+    static int Answer(int result) => result;
 
     /// <summary>The words that begin an item or a lineage are names like any other where a name stands.</summary>
     [Law("enums/words-as-names")]
