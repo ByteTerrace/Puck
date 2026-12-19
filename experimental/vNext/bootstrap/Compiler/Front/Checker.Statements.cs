@@ -383,7 +383,7 @@ public sealed partial class Checker {
         return new Store(p, value);
     }
 
-    // Only the root on the left is writable. Its indices and every view still only read.
+    // The state name being assigned or borrowed for writing.
     Span? writing;
 
     Statement? Assign(Syntax s) {
@@ -397,7 +397,7 @@ public sealed partial class Checker {
             var targetState = Storing(s.Span, () => Unwrapped(() => BindPlace(left, null)));
             writing = null;
             Turned(left, Uses.Writes);
-            return targetState is MemoryRead field ? Remember(field, left, right, state: true) : null;
+            return targetState is MemoryRead field ? Remember(field, left, right) : null;
         }
         if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
             Turned(left, Uses.Writes);
@@ -433,7 +433,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>An assignment to a place in memory, through a reference or a struct over an address.</summary>
-    Statement? Remember(MemoryRead place, Syntax left, Syntax right, bool state = false) {
+    Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
         if (place.Only) {
             Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
@@ -442,7 +442,7 @@ public sealed partial class Checker {
             Error("T011", left.Span, $"{place.Type} lives in place; draw with next or assign individual members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (!state && !place.Viewed) Node(left.Span, "it writes memory");
+        if (!place.Viewed) Node(left.Span, "it writes memory");
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
         if (value.Type.IsUnknown) {
             return null;
@@ -800,7 +800,7 @@ public sealed partial class Checker {
             }
             var args = ArgumentsOf(call);
             var type = MemoryType(args[0].Value);
-            var at = Storing(call.Span, () => Bind(args[1].Value, Ty.Ptr));
+            var at = Storing(call.Span, () => Bind(args[1].Value, where == Where.Tick ? new Ty.View(Byte, true) : Ty.Ptr));
             if (type is not null && See(at) is { } bytes) {
                 if (!bytes.Type.Writes) {
                     Error("N011", args[1].Value.Span, $"{bytes.Type} only reads; take &[u8] to write", Stand(call.Span, ""));

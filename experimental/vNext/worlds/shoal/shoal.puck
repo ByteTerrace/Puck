@@ -7,6 +7,13 @@ state {
   leader: fixed64x2 = (0, 0)
 }
 fn front(school: [Fish; 8]) -> fixed64x2 { return school[0].pos }
+
+fn mark(grid: &[[u8; 16]; 16], pos: fixed64x2) {
+  let x = clamp(floor((pos.x + 1) * 8), 0, 15)
+  let y = clamp(floor((pos.y + 1) * 8), 0, 15)
+  grid[y][x] = sat(grid[y][x] + 1)
+}
+
 tick {
   for i in 0..8 {
     if fish[i].speed.x == 0 {
@@ -16,9 +23,7 @@ tick {
     fish[i].pos = fish[i].pos + fish[i].speed
     if abs(fish[i].pos.x) > 1 { fish[i].speed.x = -fish[i].speed.x }
     if abs(fish[i].pos.y) > 1 { fish[i].speed.y = -fish[i].speed.y }
-    let x = clamp(floor((fish[i].pos.x + 1) * 8), 0, 15)
-    let y = clamp(floor((fish[i].pos.y + 1) * 8), 0, 15)
-    depth[y][x] = sat(depth[y][x] + 1)
+    mark(grid = depth[..], pos = fish[i].pos)
   }
   leader = front(school = fish[..])
 }

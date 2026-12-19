@@ -129,8 +129,16 @@ public sealed partial class Checker {
     }
 
     /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
-    Expr BindPlace(Syntax s, Ty? want) {
+    Expr BindPlace(Syntax s, Ty? want, bool writable = false) {
+        // Only the state root can acquire write access. Indices and other arguments have their own contexts.
+        var saved = writing;
+        if (where == Where.Tick && (writable || want is Ty.View { Writes: true }) && RootOf(s) is { Kind: SyntaxKind.Name } root
+            && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
+            writing = root.Span;
+        }
         var value = Expression(s, want);
+        if (writing != saved) Turned(s, Uses.Writes);
+        writing = saved;
         if (value.Type == Ty.Ptr) {
             NeedsRaw(s.Span);
         }
@@ -669,7 +677,7 @@ public sealed partial class Checker {
     /// <summary>The name or expression before all the indices and members.</summary>
     static Syntax RootOf(Syntax s) {
         var root = s;
-        while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
+        while (root.Kind is SyntaxKind.Select or SyntaxKind.Element or SyntaxKind.Part && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
         return root;
@@ -703,7 +711,7 @@ public sealed partial class Checker {
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
         if (op.Kind == TokenKind.Ampersand) {
-            if (inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) && BindPlace(inner, null) is var passed && See(passed) is { } seen) {
+            if (inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) && BindPlace(inner, null, writable: true) is var passed && See(passed) is { } seen) {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }

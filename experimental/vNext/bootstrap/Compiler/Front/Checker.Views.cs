@@ -409,7 +409,6 @@ public sealed partial class Checker {
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }
-        // Only typed, pointer-free arrays provide writable scratch in simulation.
         long count = 1;
         var element = (Ty?)named;
         if (named is null) {
@@ -424,7 +423,8 @@ public sealed partial class Checker {
         if (element!.IsBroken) {
             return UnknownValue;
         }
-        if (named is null && element is Ty.Plain { Type.Kind: not Kind.Ptr } && where != Where.Shader) {
+        // As in state, check every member, even inside nested arrays.
+        if (named is null && where != Where.Shader && element.Parts.All(p => !p.IsFloat && p.Kind != Kind.Ptr)) {
             current.Effect |= Effect.Sim;
         } else {
             Node(s.Span, "it takes the address of a buffer");
