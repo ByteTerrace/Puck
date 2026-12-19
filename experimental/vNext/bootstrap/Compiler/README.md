@@ -6,11 +6,12 @@ laws are its callers.
 
 ```
 puckc check <path>... [--fix] [--json]    puckc build <path>... [--out dir]     puckc compose <path>... [--out dir]
-puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|windows [--out file]
+puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|windows [--subsystem gui|console] [--out file]
 ```
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
+A Windows program is a console one unless `--subsystem gui` says otherwise, as the stub does (`spec/release.md` §5).
 An OS import alias belongs to its source module. Calls to the same library and symbol share an import
 slot. ELF also distinguishes symbol versions, and PE compares DLL names without regard to case.
 
