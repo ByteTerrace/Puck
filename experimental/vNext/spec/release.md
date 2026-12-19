@@ -122,6 +122,9 @@ checkpoint <WorldId> <newer> [<older> [<aside>]]
 record <hash>                     the last line: the SHA-256 of every byte before it
 ```
 
+Every line is one of these, in this order, and each key but `world` and `checkpoint` stands once; two worlds have two WorldIds. A reader that meets any
+other line refuses the record and does not pass over it, since it may be the one that says where a world's saves are (`stub/record-resealed`).
+
 A record is at most 53,312 bytes before its last line: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 270
 bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
 

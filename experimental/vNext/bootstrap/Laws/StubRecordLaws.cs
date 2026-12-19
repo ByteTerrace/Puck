@@ -307,20 +307,34 @@ public static partial class StubLaws {
             entry(start: ptr) -> u32 {
               let record = stack(65536)
               let count = Cas.read_install("{{root.Replace('\\', '/')}}", record)
-              if count != 18446744073709551615 and Cas.replace_install("{{root.Replace('\\', '/')}}", record, count, record, if count == 4 then 60000 else count) == 0 { return 0 }
+              if count != 18446744073709551615 and Cas.replace_install("{{root.Replace('\\', '/')}}", record, count, record, if count < 1000 then 60000 else count) == 0 { return 0 }
               Os.out(Cas.failure(), Bytes.length(Cas.failure(), 4096))
               return 1
             }
             """, Path.Combine(Src, "stub", "cas.puck"));
         var install = Path.Combine(root, "install");
-        var line = new string('x', 270) + "\n";
+        // The largest record there can be: each header line, 120 worlds with the longest family and their checkpoints of three names.
+        static Digest Name(string what, int i) => Digest.Of(Encoding.UTF8.GetBytes($"{what} {i}"));
+        var small = new InstallRecord(new string('c', 32), Name("stub", 1), Name("stub", 0), Name("stub", 2), 1, Name("manifest", 1), 1_000_000_000_000_000_000, Seq<InstalledWorld>.Empty) {
+            Server = "255.255.255.255:65535", Tried = (Name("manifest", 2), 1_000_000_000_000_000_001),
+        };
+        var full = small with {
+            Worlds = Enumerable.Range(0, 120).Select(i => new InstalledWorld($"{i:D64}", new string('0', 32), Name("world", i))).ToArray(),
+            Checkpoints = Enumerable.Range(0, 120).Select(i => new InstalledCheckpoint(Name("world", i), Name("new", i)) { Older = Name("old", i), Aside = Name("aside", i) })
+                .OrderBy(c => c.World.ToString(), StringComparer.Ordinal).ToArray(),
+        };
+        static string Lines(InstallRecord r) => r.Text[..^72];  // its last line apart
+        Assert.Equal(250, Lines(full).Count(c => c == '\n'), "the lines of the largest record");
+        Assert.Equal(270, Lines(full).Split('\n').Max(l => l.Length), "its longest line");
+        Assert.Equal(full.Text, InstallRecord.Parse(full.Text).Text, "the largest record as Formats reads it");
         foreach (var (what, text, says) in new[] {
-            ("250 lines", string.Concat(Enumerable.Repeat("x\n", 250)), ""), ("the longest line", line, ""),
-            ("251 lines", string.Concat(Enumerable.Repeat("x\n", 251)), "/install: its lines are not an install record's"),
-            ("a line too long", "x" + line, "/install: its lines are not an install record's"), ("a last line with no end", "x\nx", "/install: it is damaged: its last line is not 'record' and the SHA-256 of the lines before it"),
-            ("the most bytes", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 195) + "\n", ""),
-            ("one byte more", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 196) + "\n", "/install: it is larger than an install record may be"),
-            ("a write too large", "abc\n", "write install: it would be larger than an install record may be"),
+            ("the largest record", Lines(full), ""),
+            ("251 lines", Lines(full with { Server = null }) + "server 1.2.3.4:5\nx\n", "/install: its lines are not an install record's"),
+            ("a line too long", Lines(full).Replace("channel ", "channel " + new string('x', 270), StringComparison.Ordinal), "/install: its lines are not an install record's"),
+            ("a last line with no end", "x\nx", "/install: it is damaged: its last line is not 'record' and the SHA-256 of the lines before it"),
+            ("the most bytes", new string('x', 53_311) + "\n", "/install: its lines are not an install record's"),
+            ("one byte more", new string('x', 53_312) + "\n", "/install: it is larger than an install record may be"),
+            ("a write too large", Lines(small), "write install: it would be larger than an install record may be"),
         }) {
             File.WriteAllText(install, InstallRecord.Sealed(text));
             var (exit, output) = RunProgram(program);

@@ -267,7 +267,7 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
                     $"'{server}' is not an IPv4 address and port, a.b.c.d:port; write the channel server as the stub reaches it");
             }
             var r = new InstallRecord(channel, Lines.Hash(c.Take("active", 1)[0]), Lines.Hash(c.Take("previous", 1)[0]), Lines.Hash(c.Take("trial", 1)[0]),
-                (int)Lines.Number(c.Take("attempts", 1)[0]), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
+                (int)Math.Min(Lines.Number(c.Take("attempts", 1)[0]), 3), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
             if (c.PeekKey == "tried") {
                 var f = c.Take("tried", 2);
                 r = r with { Tried = (Lines.Hash(f[0]), Lines.Number(f[1])) };
@@ -276,8 +276,10 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
             while (c.PeekKey == "world") {
                 var f = c.Take("world", 3);
                 Require.That(f[1].Length == 32 && Hex.IsLower(f[1]), "REL03", $"'{f[1]}' is not 32 lowercase hex digits; write the world's 16-byte nonce as 32 characters 0-9a-f");
+                Require.That(f[0].All(x => x > ' ') && System.Text.Encoding.UTF8.GetByteCount(f[0]) is >= 1 and <= BootWorld.MostFamily, "REL17", $"the family '{f[0]}' is not 1 to {BootWorld.MostFamily} bytes without a space; write it as the plan names it");
                 worlds.Add(new InstalledWorld(f[0], f[1], Lines.Hash(f[2])));
             }
+            Require.That(worlds.Count <= 120 && worlds.DistinctBy(w => w.World).Count() == worlds.Count, "REL17", $"the {worlds.Count} world lines are more than 120, or two name one world; each has a WorldId of its own");
             Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
             var checkpoints = new List<InstalledCheckpoint>();
             while (c.PeekKey == "checkpoint") {

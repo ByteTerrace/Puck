@@ -630,19 +630,56 @@ export fn value(text: ptr, count: u64, key: ptr) -> ptr {
   return null
 }
 
-// Check field widths before anyone copies a hash, changes attempts or takes a sequence from tried.
-fn fits_line(line: ptr, n: u64) -> bool {
+// The kind of an install record's line, 1 to 12 in the order spec/release.md §4 lists them, or 0 where it is none of them. A record
+// with a line of no kind is refused: one passed over may be the one that says where a world's saves are.
+fn kind(line: ptr, n: u64) -> u32 {
   let hash = stack(32)
-  if n >= 7 and Bytes.equal(line, "active ", 7) { return n == 71 and Bytes.unhex(hash, line + 7, 32) }
-  if n >= 6 and Bytes.equal(line, "trial ", 6) { return n == 70 and Bytes.unhex(hash, line + 6, 32) }
-  if n >= 9 and (Bytes.equal(line, "previous ", 9) or Bytes.equal(line, "manifest ", 9)) { return n == 73 and Bytes.unhex(hash, line + 9, 32) }
-  if n >= 9 and Bytes.equal(line, "attempts ", 9) { return n == 10 and load(u8, line + 9) >= 48 and load(u8, line + 9) <= 50 }
-  if n >= 9 and Bytes.equal(line, "sequence ", 9) { return Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 }
-  if n >= 6 and Bytes.equal(line, "tried ", 6) {
-    return n > 71 and Bytes.unhex(hash, line + 6, 32) and load(u8, line + 70) == 32 and Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615
+  if n == 14 and Bytes.equal(line, "puck-install 1", 14) { return 1 }
+  if n > 8 and n <= 40 and Bytes.equal(line, "channel ", 8) { return 2 }
+  if n > 7 and n <= 28 and Bytes.equal(line, "server ", 7) { return 3 }
+  if n == 71 and Bytes.equal(line, "active ", 7) and Bytes.unhex(hash, line + 7, 32) and not Bytes.blank(hash, 32) { return 4 }
+  if n == 73 and Bytes.equal(line, "previous ", 9) and Bytes.unhex(hash, line + 9, 32) { return 5 }
+  if n == 70 and Bytes.equal(line, "trial ", 6) and Bytes.unhex(hash, line + 6, 32) { return 6 }
+  if n == 10 and Bytes.equal(line, "attempts ", 9) and load(u8, line + 9) >= 48 and load(u8, line + 9) <= 50 { return 7 }
+  if n == 73 and Bytes.equal(line, "manifest ", 9) and Bytes.unhex(hash, line + 9, 32) { return 8 }
+  if n > 9 and Bytes.equal(line, "sequence ", 9) and Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 { return 9 }
+  if n > 71 and Bytes.equal(line, "tried ", 6) and Bytes.unhex(hash, line + 6, 32) and load(u8, line + 70) == 32 and
+    Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615 { return 10 }
+  if n > 104 and n < world_line_most and Bytes.equal(line, "world ", 6) and world_line(line, n) { return 11 }
+  if n == 140 or n == 205 or n == 270 {
+    let names = stack(96)
+    if checkpoint_line(line, n, names) { return 12 }
   }
-  if n >= 8 and Bytes.equal(line, "channel ", 8) { return n > 8 and n <= 40 }
-  if n >= 7 and Bytes.equal(line, "server ", 7) { return n > 7 and n <= 28 }
+  return 0
+}
+
+fn all_zeros(digits: ptr) -> bool {
+  for i in 0..64 { if load(u8, digits + i) != 48 { return false } }
+  return true
+}
+
+// "world <family> <nonce> <WorldId>": a family of 1 to 64 bytes without a space, 32 digits and 64.
+fn world_line(line: ptr, n: u64) -> bool {
+  let hash = stack(32)
+  let family = wrap(n - 104)
+  for i in 0..min(family, 64) { if load(u8, line + 6 + i) <= 32 { return false } }
+  let nonce = line + wrap(n - 97)
+  return load(u8, line + wrap(n - 98)) == 32 and Bytes.unhex(hash, nonce, 16) and load(u8, nonce + 32) == 32 and Bytes.unhex(hash, nonce + 33, 32)
+}
+
+// Whether a line may stand where it does: after a line of an earlier kind, or among worlds sorted by family and nonce, or checkpoints sorted by
+// their world. Equal ones are no order, so none stands twice.
+fn stands(k: u32, line: ptr, n: u64, last: u32, before: ptr, before_n: u64) -> bool {
+  if k != last { return k > last }
+  if k == 11 { return Bytes.order(before + 6, wrap(before_n - 71), line + 6, wrap(n - 71)) < 0 }
+  return k == 12 and Bytes.order(before + 11, 64, line + 11, 64) < 0
+}
+
+// Adds a world line's 64 digits to the known ones; false where another line has them already, or there are as many as may be.
+fn new_world(world: ptr, worlds: ptr, count: u32) -> bool {
+  if count >= worlds_most { return false }
+  for i in 0..count bound worlds_most { if Bytes.equal(load(ptr, worlds + u64(i) * 8), world, 64) { return false } }
+  store(ptr, worlds + u64(count) * 8, world)
   return true
 }
 
@@ -752,20 +789,37 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let size = wrap(whole - seal_bytes)
   let worlds = stack(960)      // 120 of them, worlds_most
   var known: u32 = 0
+  var last: u32 = 0
+  var seen: u32 = 0
+  var before: ptr = null
+  var before_n: u64 = 0
+  var tries = false            // a trial that is none has no attempts
   at = 0
   for i in 0..lines_most {
     if at == size { break }
+    let line = buffer + at
     let start = at
     while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most { at = wrap(at + 1) }
-    if at >= size or wrap(at - start) >= line_most or not fits_line(buffer + start, wrap(at - start)) { break }
     let n = wrap(at - start)
-    if n > 70 and known < worlds_most and Bytes.equal(buffer + start, "world ", 6) {
-      store(ptr, worlds + u64(known) * 8, buffer + start + wrap(n - 64))
-      known = known + 1
+    at = start                 // until the line is found good
+    if wrap(start + n) >= size or n >= line_most { break }
+    let k = min(kind(line, n), 12)
+    if k == 0 or not stands(k, line, n, last, before, before_n) { break }
+    if k == 6 { tries = not all_zeros(line + 6) }
+    if k == 7 and load(u8, line + 9) != 48 and not tries { break }
+    if k == 11 {
+      if not new_world(line + wrap(n - 64), worlds, known) { break }
+      known = min(sat(known + 1), worlds_most)
     }
-    if n >= 10 and Bytes.equal(buffer + start, "checkpoint", 10) and not its_checkpoint(buffer + start, n, worlds, known) { break }
-    at = wrap(at + 1)
+    if k == 12 and not its_checkpoint(line, n, worlds, known) { break }
+    last = k
+    seen = seen | (1 << k)
+    before = line
+    before_n = n
+    at = wrap(start + n + 1)
   }
+  // Every line but the server's, the tried release's, the worlds' and the checkpoints' has to be there.
+  if seen & 1014 != 1014 { at = wrap(size + 1) }
   if at != size {
     note_why("read", path, ": its lines are not an install record's")
     return 18446744073709551615

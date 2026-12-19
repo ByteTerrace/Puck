@@ -6,7 +6,11 @@ namespace Puck.Laws;
 
 /// <summary>An install record that is not as it was written starts nothing (spec/release.md §4).</summary>
 public static partial class StubLaws {
-    /// <summary>A program can make a correct last line for a record that no writer should have made.</summary>
+    /// <summary>
+    /// A program can make a correct last line for a record that no writer should have made, and a reader that passes over a line it does not know
+    /// begins a world again. Each such record is refused by the stub, the selector and Formats, and stays as it is. A channel's name and a server's
+    /// address are not here: the launchers take what Formats refuses, find no head with it, and play on.
+    /// </summary>
     [Law("stub/record-resealed", Slow = true)]
     public static void RecordResealed() => RecordResealedAsync().GetAwaiter().GetResult();
 
@@ -39,8 +43,6 @@ public static partial class StubLaws {
             ("long family", head + (world with { Family = new string('a', 65) }).Line + save),
             ("extra sequence", head + "sequence 2\n" + line + save),
             ("no trial", head.Replace("attempts 0", "attempts 1") + line + save),
-            ("bad channel", head.Replace("channel test", "channel TEST") + line + save),
-            ("bad server", head.Replace("channel test", "channel test\nserver 256.0.0.1:1") + line + save),
             ("overflowing attempts", head.Replace("attempts 0", "attempts 4294967296") + line + save),
         }) {
             var text = InstallRecord.Sealed(body);
