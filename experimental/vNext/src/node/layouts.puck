@@ -1,13 +1,14 @@
 // A layout descriptor (spec/layout.md §4), read into memory the caller gives: its default image, and the check that bytes
-// from outside are values of its type (§8). Pools, handles and streams are refused (6002): the language makes none yet.
+// from outside are values of its type (§8). Pools and handles are refused (6002): the language makes none yet.
 module Layouts
 import Bytes
 import Reader
+import Migrations
 
 struct View { from: ptr types: u32 bytes: u32 align: u32 runs: u32 run: ptr }
-struct Type { record: ptr bytes: u32 align: u32 depth: u32 zero: u32 }
+struct Type { record: ptr bytes: u32 align: u32 depth: u32 streams: u32 }
 // A struct or array being walked: what is left of it, and where its next part is.
-struct Level { next: ptr left: u32 at: u32 step: u32 element: u32 }
+struct Level { next: ptr key: ptr left: u32 at: u32 step: u32 element: u32 }
 
 const widths: [u8; 15] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 2, 4]
 const deepest: u32 = 16
@@ -62,8 +63,15 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
   let one = type_at(v = &v, i = i)
   Type(one).record = Reader.place(r = r)
   Type(one).depth = 0
+  Type(one).streams = 0
   let kind = Reader.word(r = r)
   if Reader.stopped(r = r) { return 2001 }
+  if kind == 21 {
+    Type(one).bytes = 16
+    Type(one).align = 8
+    Type(one).streams = 1
+    return 0
+  }
   if scalar(kind = kind) {
     if kind == 13 or kind == 14 { return 2004 }
     Type(one).bytes = width(kind = kind)
@@ -79,6 +87,7 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     if (kind == 16 and (count < 2 or count > 4 or not scalar(kind = load(u32, Type(of).record)))) or count == 0 {
       return 2005
     }
+    if Type(of).streams != 0 { return 2014 }
     let total = wrap(u64(count) * rounded(n = u64(Type(of).bytes), align = Type(of).align))
     if total > 0x7fffffff { return 2005 }
     Type(one).bytes = u32(total & 0x7fffffff)
@@ -108,7 +117,7 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     Type(one).align = Type(of).align
     return 0
   }
-  if kind != 18 { return if kind >= 19 and kind <= 21 then 6002 else 2003 }
+  if kind != 18 { return if kind >= 19 and kind <= 20 then 6002 else 2003 }
   var end: u64 = 0
   var align: u32 = 1
   for f in 0..Reader.entries(r = r) bound 1048576 {
@@ -120,6 +129,7 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     if Reader.stopped(r = r) { return 2001 }
     if field >= i { return 2003 }
     let of = type_at(v = &v, i = field)
+    Type(one).streams = Type(one).streams | Type(of).streams
     end = rounded(n = end, align = Type(of).align)
     if u64(offset) != end { return 2005 }
     end = wrap(end + u64(Type(of).bytes))
@@ -138,18 +148,25 @@ export fn extent(v: &View) -> u32 { return v.bytes }
 export fn bytes_of(v: &View) -> ptr { return v.from }
 
 // Writes the default image over a block of zeros.
-export fn defaults(v: &View, block: ptr) {
+export fn defaults(v: &View, block: ptr, world: ptr, instance: ptr) -> bool {
   var run = v.run
   for i in 0..v.runs bound 1048576 {
     let count = u64(load(u32, run + 4))
     Bytes.copy(to = block + load(u32, run), from = run + 8, count = count)
     run = run + 8 + count
   }
+  if Type(type_at(v = &v, i = wrap(v.types - 1))).streams == 0 { return true }
+  return walk(v = &v, block = block, world = world, instance = instance)
 }
 
 // Whether a block's bytes are values of this type: no bool but 0 and 1, no fixed MIN, no axis of -32768, zero padding. An
 // enum's may be any number, since one without a name is a value too.
 export fn holds(v: &View, block: ptr) -> bool {
+  return walk(v = &v, block = block, world = null, instance = null)
+}
+
+// Genesis has the world and instance. An edit starts at zero and its migration copies or seeds each stream.
+fn walk(v: &View, block: ptr, world: ptr, instance: ptr) -> bool {
   let levels = stack(17 * size(Level))
   var depth: u32 = 1
   var covered: u64 = 0
@@ -167,6 +184,7 @@ export fn holds(v: &View, block: ptr) -> bool {
       Level(level).at = wrap(at + Level(level).step)
     } else {
       // A field: its key, its name, its type, its offset and its earlier names.
+      Level(level).key = Level(level).next
       let field = passed(text = passed(text = Level(level).next))
       element = load(u32, field)
       at = wrap(at + load(u32, field + 4))
@@ -177,7 +195,7 @@ export fn holds(v: &View, block: ptr) -> bool {
     let one = type_at(v = &v, i = element)
     let kind = load(u32, Type(one).record)
     let named = kind == 24
-    if not scalar(kind = kind) and kind != 16 and not named {
+    if not scalar(kind = kind) and kind != 16 and not named and kind != 21 {
       if depth > deepest { return false }
       enter(v = &v, i = element, at = at, level = &Level(level + size(Level)))
       depth = depth + 1
@@ -185,6 +203,15 @@ export fn holds(v: &View, block: ptr) -> bool {
     }
     if not Bytes.blank(from = block + covered, count = sat(u64(at) - covered)) { return false }
     covered = u64(at) + u64(Type(one).bytes)
+    if kind == 21 {
+      if instance == null {
+        if (load(u64, block + at + 8) & 1) == 0 { return false }
+      } else {
+        if not Bytes.blank(from = block + at, count = 16) { return false }
+        if world != null and not seeded(out = block + at, world = world, instance = instance, levels = levels, depth = depth) { return false }
+      }
+      continue
+    }
     let vector = kind == 16
     let of = if vector or named then load(u32, Type(type_at(v = &v, i = load(u32, Type(one).record + 4))).record)
         else kind
@@ -217,5 +244,25 @@ fn allowed(kind: u32, at: ptr) -> bool {
   if kind == 10 { return load(u64, at) != 0x8000000000000000 }
   if kind == 11 { return load(u32, at) != 0x80000000 }
   if kind == 12 { return load(u16, at) != 0x8000 }
+  return true
+}
+
+// Each key has at most 64 bytes and only structs can stand above a stream.
+fn seeded(out: ptr, world: ptr, instance: ptr, levels: ptr, depth: u32) -> bool {
+  let path = stack(2 + 16 * 65)
+  var n: u32 = 0
+  for i in 0..depth bound 16 {
+    let key = Level(levels + u64(i) * size(Level)).key
+    let count = u32(load(u16, key))
+    if count > 64 { return false }
+    if i != 0 {
+      store(u8, path + 2 + n, 47)
+      n = wrap(n + 1)
+    }
+    Bytes.copy(to = path + 2 + n, from = key + 2, count = u64(count))
+    n = wrap(n + count)
+  }
+  store(u16, path, wrap(u16(n)))
+  Migrations.seed(out = out, world = world, instance = instance, path = path)
   return true
 }

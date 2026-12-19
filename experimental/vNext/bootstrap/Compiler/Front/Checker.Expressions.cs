@@ -337,7 +337,7 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (v.Kind == VariableKind.State && v.Type.HoldsArray && (where == Where.Tick || writing == span)) {
+        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span);
         }
@@ -496,7 +496,7 @@ public sealed partial class Checker {
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
-        if (v.Type.HoldsArray) {
+        if (v.Type.InPlace) {
             return Through(v.Type, new StateAddress(v), true);
         }
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));

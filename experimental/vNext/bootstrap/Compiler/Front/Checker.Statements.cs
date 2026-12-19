@@ -53,7 +53,7 @@ public sealed partial class Checker {
         }
         Code(f, b, Where.Migrate);
         // What type an unknown one has was refused elsewhere, and its assignment with it.
-        var missing = module.Fields.Where(x => !x.Variable.Type.HoldsArray && !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
+        var missing = module.Fields.Where(x => !x.Variable.Type.InPlace && !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
             Error("A002", s.Operator!.Value.Span, $"a migrate assigns each field without arrays once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
@@ -104,9 +104,9 @@ public sealed partial class Checker {
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
         var lines = symbol.Fields.Select(f => {
-            if (!f.Variable.Type.HoldsArray) return $"  {f.Variable.Name} = {Carried(f, symbol, previous)}";
+            if (!f.Variable.Type.InPlace) return $"  {f.Variable.Name} = {Carried(f, symbol, previous)}";
             var old = previous.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
-            return f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.HoldsArray && Same(Ty.FromLayout(b.Element), a.Element)
+            return f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.InPlace && Same(Ty.FromLayout(b.Element), a.Element)
                 ? $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = old.{old.Key}[i] }}"
                 : $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
         });
@@ -317,7 +317,7 @@ public sealed partial class Checker {
         if (type is Ty.Table) {
             Error("T011", typed!.Value.Span, "a table is a constant; declare it with const", Replace(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
-        } else if (type is { HoldsArray: true }) {
+        } else if (type is { InPlace: true }) {
             Error("T011", typed!.Value.Span, $"{type} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
@@ -332,7 +332,7 @@ public sealed partial class Checker {
         if (type is null && value is null) {
             Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
         }
-        if (value is { Type: { HoldsArray: true } whole }) {
+        if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, $"{whole} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
@@ -392,7 +392,7 @@ public sealed partial class Checker {
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         if (where is Where.Tick or Where.Migrate && RootOf(left) is { Kind: SyntaxKind.Name } root
-            && Find(root.Text) is { Kind: VariableKind.State, Type.HoldsArray: true }) {
+            && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
             writing = root.Span;
             var targetState = Storing(s.Span, () => Unwrapped(() => BindPlace(left, null)));
             writing = null;
@@ -438,7 +438,7 @@ public sealed partial class Checker {
             Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (place.Type.HoldsArray) {
+        if (place.Type.InPlace) {
             Error("T011", left.Span, $"{place.Type} holds an array, so it is not assigned whole; assign its members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }

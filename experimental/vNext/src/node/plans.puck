@@ -492,6 +492,8 @@ export fn codes(p: &Plan) -> u32 { return p.codes }
 export fn image_of(p: &Plan, i: u32) -> ptr { return Code(code_at(p = &p, i = i)).image }
 
 export fn blocks(p: &Plan) -> u32 { return p.blocks }
+/// Gives the length-prefixed key that identifies this instance.
+export fn key_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).key }
 export fn layout_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).layout }
 export fn offset_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).offset }
 export fn extent_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).bytes }
