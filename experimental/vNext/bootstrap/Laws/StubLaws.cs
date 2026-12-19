@@ -22,11 +22,16 @@ public static class StubLaws {
     static PlanOs Os => Windows ? PlanOs.Windows : PlanOs.Linux;
     static string Src => Path.Combine(Paths.Root, "src");
 
-    static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
+    /// <summary>A release stub's sources: std, the stub, its OS's os module and src/stub/root.puck, the owner's root.</summary>
+    static IEnumerable<string> ReleaseFiles(ExecutablePlatform platform) =>
         Directory.GetFiles(Path.Combine(Src, "std"), "*.puck")
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub"), "*.puck"))
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub", platform == ExecutablePlatform.Windows ? "win" : "linux"), "*.puck"))
             .Order(StringComparer.Ordinal);
+
+    /// <summary>The laws' stub: a release stub's sources with the public test root.</summary>
+    static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
+        ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(Src, "stub", "test-root", "root.puck"));
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
     static readonly Lazy<string> Linked = new(() => {
@@ -119,6 +124,28 @@ public static class StubLaws {
         var objects = Path.Combine(store, "objects");
         Directory.CreateDirectory(objects);
         File.WriteAllBytes(Path.Combine(objects, Hex(Digest.Of(bytes))), bytes);
+    }
+
+    /// <summary>
+    /// The root is a link-time module choice (spec/release.md §0): the test root lives outside a release stub's sources, so
+    /// a release link without the owner's src/stub/root.puck is refused (no module Root), and that file, once the owner
+    /// makes it, never holds the test root.
+    /// </summary>
+    [Law("stub/release-root")]
+    public static void ReleaseRoot() {
+        var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
+        var release = Path.Combine(Src, "stub", "root.puck");
+        var test = File.ReadAllText(Path.Combine(Src, "stub", "test-root", "root.puck"));
+        var key = Convert.FromHexString(Releases.Root);
+        Assert.True(test.Contains(string.Join(", ", key), StringComparison.Ordinal), "the test root module holds the public test root");
+        Assert.True(!ReleaseFiles(platform).Any(f => f.Contains("test-root", StringComparison.Ordinal)), "a release link's sources leave the test root out");
+        if (File.Exists(release)) {
+            Assert.True(!File.ReadAllText(release).Contains(string.Join(", ", key), StringComparison.Ordinal), "src/stub/root.puck is the owner's root, never the test root");
+            return;
+        }
+        var root = Src;
+        var c = new Session().Compile([.. ReleaseFiles(platform).Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
+        Assert.True(!c.Succeeded && c.Diagnostics.Any(d => d.Code == "N004" && d.ToString().Contains("Root", StringComparison.Ordinal)), "without the owner's root a release link is refused: no module is named 'Root'");
     }
 
     /// <summary>The stub's HostTable interface hash is Formats' (spec/abi.md §5), so a node built against it accepts the table (ABI01).</summary>
@@ -311,7 +338,7 @@ public static class StubLaws {
         Says(Run("run", store), 1, "refused: there is no install record in the store\n", "no install record");
         File.WriteAllText(Path.Combine(store, "install"), "puck-install 2\n");
         Says(Run("run", store), 1, "refused REL17: install record line 1 must be 'puck-install 1'\n", "a record of another version");
-        var head = $"puck-install 1\nchannel test\nactive {zero}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\n";
+        var head = $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\n";
         var put = new List<byte[]> { n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest };
 
         // A world the record keeps: its WorldId goes into the boot record as it is, and nothing is drawn.
@@ -336,11 +363,12 @@ public static class StubLaws {
         File.WriteAllText(Path.Combine(store, "install"), head);
         Says(Run("run", store), 0, Ran2, "puck run, at genesis");
         var record = File.ReadAllText(Path.Combine(store, "install"));
-        var line = Regex.Match(record, @"^world slice ([0-9a-f]{32}) ([0-9a-f]{64})\n\z", RegexOptions.Multiline);
-        Assert.True(record.StartsWith(head, StringComparison.Ordinal) && line.Success, $"the record gains the world's line: {record}");
+        var parsed = InstallRecord.Parse(record);
+        Assert.Equal(record, parsed.Text, "the rewritten record is canonical as Formats writes it");
+        Assert.True(record.StartsWith(head, StringComparison.Ordinal) && parsed.Worlds.Count == 1 && parsed.Worlds[0].Family == "slice", $"the record gains the world's line: {record}");
         var owner = Digest.Of(Convert.FromHexString(Releases.Root));
-        var genesis = Formats.Hash.Tagged("puck.world.v1", new ByteWriter().D(owner).Str("slice").Bytes(Convert.FromHexString(line.Groups[1].Value)).ToArray());
-        Assert.Equal(Hex(genesis), line.Groups[2].Value, "WorldId = SHA-256(tag(puck.world.v1) ‖ owner ‖ family ‖ nonce), owner the stub's root");
+        var genesis = WorldId.Make(owner, "slice", Convert.FromHexString(parsed.Worlds[0].Nonce));
+        Assert.Equal(genesis, parsed.Worlds[0].World, "WorldId = SHA-256(tag(puck.world.v1) ‖ owner ‖ family ‖ nonce), owner the stub's root (Formats' WorldId)");
         var born = Kept(store, put).Single(b => b.NodePlan == n.FirstName);
         Assert.Equal(BootReason.Fresh, born.Reason, "the first node of this install");
         Assert.Equal(genesis, born.Worlds.Single().World, "the boot record carries the new WorldId");
