@@ -415,6 +415,17 @@ Of [release.md](../release.md): a table of changes to signed vectors, and outsid
 
 Laws beside one for each file: `p384/another-key`, `p384/build-byte`, `p384/certificate-byte`, `p384/full-signing-input`, `p384/high-s`, `p384/lease-byte`, `p384/long-point`, `p384/long-signature`, `p384/manifest-byte`, `p384/normalization`, `p384/off-curve`, `p384/off-curve-root`, `p384/prepare-byte`, `p384/prepare-high-s`, `p384/prepare-s-zero`, `p384/prepare-short`, `p384/r-order`, `p384/r-over`, `p384/r-zero`, `p384/report-byte`, `p384/report-long`, `p384/report-r-order`, `p384/s-order`, `p384/s-over`, `p384/s-zero`, `p384/short-point`, `p384/short-signature`, `p384/wire`, `p384/wrong-root-role`, `p384/wrong-signer-role`, `p384/wrong-tag`.
 
+### xxh3-128
+
+Of [layout.md](../layout.md): outside references: the values xxHash publishes.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `provenance.txt` |  | Outside references for XXH3's 128-bit form (laws xxh3/reference and std/xxh3), retrieved 2026-12-19. |
+| `values.txt` | every line | XXH3's 128-bit values that xxHash publishes for its own tests, for seed 0 and the default secret, at the lengths where the function changes and around them. |
+
+Laws beside one for each file: `xxh3/reference`.
+
 ### channel
 
 Of [channel.md](../channel.md): bytes, since HTTP's lines end in CRLF.
@@ -503,4 +514,4 @@ Laws beside one for each file: `pir/control-runs`, `pir/literals`, `pir/push-mat
 
 Of [release.md](../release.md): laws alone: std's hashes and signatures against .NET's and the outside references above.
 
-Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`.
+Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.

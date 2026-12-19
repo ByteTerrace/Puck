@@ -224,7 +224,7 @@ public static unsafe class CodeQuality {
     static string N((double Median, double Low, double High) t) => string.Create(CultureInfo.InvariantCulture, $"{t.Median:0.00} us ({t.Low:0.00} to {t.High:0.00})");
 
     /// <summary>
-    /// std's SHA-256 over one 4 KiB block and its P-384 verification, as a program links them, beside .NET's (the platform's
+    /// std's SHA-256 and XXH3 over 4 KiB and its P-384 verification, as a program links them, the standard ones beside .NET's (the platform's
     /// own, with the processor's SHA instructions): a record of scale, not a bar. Both sides must agree.
     /// </summary>
     [Law("measure/std", Slow = true)]
@@ -246,6 +246,18 @@ public static unsafe class CodeQuality {
                 if (Sha256Laws.Supported) {
                     var byInstruction = (delegate* unmanaged<nint, nint, ulong, void>)native.Entry("by_instruction");
                     Console.WriteLine($"  its 64 blocks by the SHA extensions: {N(Each(500, () => byInstruction(words, at, 64)))}");
+                }
+            }
+            using (var native = Native.Enter([std["Xxh3"]], ["hash"])) {
+                var hash = (delegate* unmanaged<nint, ulong, nint, void>)native.Entry("hash");
+                foreach (var (size, calls) in new[] { (64, 5000), (4096, 2000), (4 << 20, 2) }) {
+                    var large = new byte[size];
+                    new Random(size).NextBytes(large);
+                    fixed (byte* l = large) {
+                        var from = (nint)l;
+                        Console.WriteLine($"  XXH3 of {(size < 1024 ? $"{size} bytes" : $"{size >> 10} KiB")}: {N(Each(calls, () => hash(from, (ulong)size, to)))}");
+                        Assert.Equal(Xxh3.Of(large), Fingerprint.Read(ours.AsSpan(0, 16)), "the C# reference gives the same");
+                    }
                 }
             }
             var cert = Certificate.Parse(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "certificate.txt")));
