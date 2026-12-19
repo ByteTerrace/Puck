@@ -260,6 +260,10 @@ public sealed partial class Checker {
         if (left.Kind != SyntaxKind.Name && PlaceOf(left) is { } memory) {
             return Remember(memory, left, right);
         }
+        if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
+            Bind(right, null);
+            return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
+        }
         var target = Target(left, s);
         var value = Bind(right, target?.Type);
         if (target is not { } p) {

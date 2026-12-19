@@ -130,8 +130,8 @@ a law runs: `dotnet-coverage collect -f cobertura -o out.xml "dotnet Puck.Laws.d
 | `x86/forms` | every form an instruction has in CPU code (operation, mode, kind, lanes, broadcast, conversion), found by asking the verifier, with and without a constant, at the ends of its types | all 3,768 forms, 10,099 with their constants |
 | `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address; and the shapes the passes look for: things computed again, arms that read alike, loops of 16 turns and more, counts that pass their type's end, words widened before use, arms that must never reach memory, and addresses that are a buffer on one way and in a register on the other, with steps past 2^30 and to 2^31 | all of `Unroll.cs` and `Allocator.cs`, 99% of `Values.cs` and `Joins.cs`, 98% of `Exits.cs` and `Machine.cs`, 96% of `Emitter.cs`, 95% of `Wide.cs`, 87% of `Packed.cs`. With the other laws of `x86/` and `front/`: all of `Wide.cs` and `Packed.cs` and all of `Emitter.cs` but one line. The coverage run predates the displacement laws. It missed, beside refusals, an address 2 GiB past its base, and a constant that breaks a proof in code that never runs |
 | `front/ranges-*` | the checker's range arithmetic over every pair of small intervals and every value in them | every operation; most bounds are the least possible |
-| `front/flow` | trees of `if`, `for`, `while`, `match`, `break`, `continue`, `return`, `and`, `or` and calls, against a reading of `spec/lang.md` of its own, since the interpreter and the code both start from what the lowering made | each step's trace in memory |
-| `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language | all 52 ways the checker narrows a range, each with a value at both of its ends |
+| `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language: two modules, the one with the other's enum, set, struct, constants and functions | all 52 ways the checker narrows a range, each with a value at both of its ends; each `match` is asked again with `==` |
+| `front/flow` | trees of `if`, `for`, `while`, `match`, `break`, `continue`, `return`, `and`, `or` and calls, against C# that walks the same tree by a reading of `spec/lang.md` of its own, since the interpreter and the code both start from what the lowering made | which statement runs, how often and in which order, for every kind of statement and each way out of it |
 | `spirv/forms`, `spirv/values` | the GPU subset (`spec/pir.md` §6) | all 740 forms, every line of `SpirV/Lower.cs` but its refusals |
 
 The two-arm addresses showed two miscompiles that the law had run past, so they are counted: 1,000 programs of `x86/programs` hold 842 such addresses, in 414 of them. In 95 of the 1,000 the
@@ -145,7 +145,8 @@ compares the spills and inspects the displacements and unwind rows of frames too
 `spirv/values-shown` asks which definitions would give a different observable answer if changed. An input that never reaches
 the definition cannot tell, since execution is identical up to its first visit. Only reaching inputs replay it. Each replay
 reuses an integer calculation only if the same instruction sees identical inputs in every lane. Unreached definitions still
-count in the total. Seed 5 over four batches shows 14,241 of 26,207, the same as replaying every case.
+count in the total. The law judges one batch of seed 5, where 3,628 of 6,509 show. Four batches showed 14,241 of 26,207, the
+same as replaying every case.
 
 In `front/proofs-hold` a wrong range is caught at the value that leaves it and not only where it spoils a result: `Lowering.Believed` makes PIR with a `prove` on every value an
 expression gives, by the range the checker believed, and the interpreter refuses the first that is false. The law prints how often a value came to

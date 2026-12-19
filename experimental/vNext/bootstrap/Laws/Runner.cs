@@ -92,6 +92,7 @@ public static class Runner {
         var filters = new List<string>();
         var named = new List<string>();
         var required = new List<string>();
+        var without = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             var arg = args[i];
             if (arg == "--fast") {
@@ -106,6 +107,8 @@ public static class Runner {
                     return 1;
                 }
                 required.Add(args[i]);
+            } else if (arg == "--without" && i + 1 < args.Length) {
+                without.Add(args[++i]);
             } else if (arg == "--law") {
                 if (++i == args.Length || !discovered.Any(l => l.Name == args[i])) {
                     output.WriteLine($"FAIL --law needs a law's whole name{(i < args.Length ? $", and none is '{args[i]}'" : "")}; run with --list to see the names");
@@ -113,7 +116,7 @@ public static class Runner {
                 }
                 named.Add(args[i]);
             } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --first-failure, --law name, --require prefix or --write-vectors alone");
+                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --first-failure, --law name, --without prefix, --require prefix or --write-vectors alone");
                 return 1;
             } else {
                 filters.Add(arg);
@@ -121,6 +124,7 @@ public static class Runner {
         }
         var laws = discovered
             .Where(l => (filters.Count == 0 && named.Count == 0) || named.Contains(l.Name) || filters.Any(f => l.Name.Contains(f, StringComparison.Ordinal)))
+            .Where(l => !without.Any(w => l.Name.StartsWith(w, StringComparison.Ordinal)))
             .OrderBy(l => l.Name, StringComparer.Ordinal)
             .ToList();
         var duplicate = laws.GroupBy(l => l.Name).FirstOrDefault(g => g.Count() > 1);

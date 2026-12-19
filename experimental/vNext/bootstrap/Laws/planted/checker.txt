@@ -270,3 +270,10 @@ in: bootstrap/Formats/Migration.cs
 - if (retired || !authored) {
 + if (retired) {
 laws: enums/ layout/ migration/
+harmless: it is refused all the same (LAY08), as a type that changes and not as a number that does
+
+bug: a name of an enum takes another number and keeps the old one's memory
+in: bootstrap/Formats/Migration.cs
+- if (old.Number == now.Number) {
++ if (old.Number == now.Number || !retired) {
+laws: enums/ layout/ migration/
