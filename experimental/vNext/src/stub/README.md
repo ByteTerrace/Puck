@@ -75,7 +75,6 @@ the bound; a row without one rests on the code named.
 | | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` refuses more as usage |
 | | a server | a request's `Host`, 4,096 bytes with the rest | `Http.endpoint` takes `a.b.c.d:port` alone, 34 bytes at most, before the text is made |
 | | a channel (`first`, `head`) | a path of 128 bytes | `Release.channel_ok`: 32 characters at most, or `REL05` (`stub/channel-bounds`) |
-| | a known name (`head`) | headers of 256 bytes | `name`: refused as usage (`stub/head-arguments`) |
 | the selector | the stub's arguments | 2,048 bytes | a root of 512, then arguments of 1,023: each place lies past the last (`stub/selector-long-server`) |
 | the install record | the file | 65,536 bytes | `Cas.read_install`: the record's bounds, `spec/release.md` §4 (`stub/record-bounds`) |
 | | its names, sequence, channel, server | 80, 20 digits, 32, 64 | each copy's own count; a name is read as hex before it is used |
@@ -92,7 +91,7 @@ the bound; a row without one rests on the code named.
 | | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; a checkpoint is 175 bytes |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
-| | a signature's path (Windows) | 1,024 UTF-16 units | `MultiByteToWideChar` is told so, and fails |
+| | a signature's path (Windows) | 1,024 UTF-16 units | `wide` is told so, and gives none |
 | the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |
 
 Cut or unasked, and no memory is at risk:
