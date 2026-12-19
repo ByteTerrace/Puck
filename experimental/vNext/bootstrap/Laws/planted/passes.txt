@@ -75,8 +75,8 @@ laws: x86/
 
 bug: what a condition proves is read before it is asked
 in: bootstrap/Compiler/Front/Bound.cs
-- MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false; }
-+ MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => true; }
+- MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false;
++ MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => true;
 laws: x86/ front/
 
 bug: a sum that wraps counts the turns

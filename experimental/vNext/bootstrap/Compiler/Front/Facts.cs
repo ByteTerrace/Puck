@@ -12,9 +12,6 @@ readonly record struct Term(Variable Root, int Leaf, BigInteger Times) {
 /// graph). A question is answered by a chain of these, and the ranges are facts against zero. There is no solver, so every compiler answers alike.
 /// </summary>
 sealed partial class Flow {
-    /// <summary>A name some times over that is past any address, which no chain needs.</summary>
-    static readonly BigInteger Widest = BigInteger.One << 64;
-
     readonly Dictionary<(Term A, Term B), BigInteger> facts = [];
     /// <summary>The facts by the name they begin with, made when one is asked and gone when one changes.</summary>
     Dictionary<(Variable, int), List<(Term A, Term B, BigInteger By)>>? leading;
@@ -75,10 +72,12 @@ sealed partial class Flow {
         }
         leading ??= facts.GroupBy(f => (f.Key.A.Root, f.Key.A.Leaf)).ToDictionary(g => g.Key, g => g.Select(f => (f.Key.A, f.Key.B, f.Value)).ToList());
         var names = facts.Keys.SelectMany(f => new[] { f.A, f.B }).Concat(b is { } goal ? [goal] : Array.Empty<Term>()).Distinct().ToList();
+        // A name is taken no more times over than some fact or the question takes one: or a circle of facts would take it ever more.
+        var most = names.Append(a ?? new Term(null!, 0, 1)).Max(t => t.Times);
         for (var round = 0; round <= names.Count + 2; round++) {
             var (bettered, found) = (false, false);
             void Reach(Term t, BigInteger sum) {
-                if (t.Times > Widest) {
+                if (t.Times > most) {
                     return;
                 }
                 if (!best.TryGetValue(t, out var had)) {
