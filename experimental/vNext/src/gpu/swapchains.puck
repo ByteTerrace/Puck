@@ -105,7 +105,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   )
   if made == Vk.Result.error_surface_lost_khr { lose_surface(d = &d, s = &s) }
   if made == Vk.Result.error_native_window_in_use_khr and before != none { detach(d = &d, s = &s) }
-  if made != Vk.Result.success { return none }
+  if Device.observed(d = &d, result = made) != Vk.Result.success { return none }
   s.replacing = false
   s.chains[k & 3].state = State.live
   exchange(u32, address(s.builds), wrap(s.builds + 1))
@@ -115,7 +115,8 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
 /// No further acquire is possible, even on a new surface if the window is still associated with an old swapchain. Only
 /// under go, so even after a handover timeout no frame can use the queue.
 fn detach(d: &Device.Block, s: &Block) {
-  if Vk.queueWaitIdle(d = &d.vk, queue = d.queue) != Vk.Result.success { return }
+  let idle = Vk.queueWaitIdle(d = &d.vk, queue = d.queue)
+  if Device.observed(d = &d, result = idle) != Vk.Result.success { return }
   s.replacing = true
   s.detached = true
 }
@@ -138,7 +139,10 @@ fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
   }
   if oldest == none { return none }
   // No later acquire can settle this one. A failed drain leaves even its rendering in doubt.
-  if s.chains[oldest & 3].released == 0 and Vk.deviceWaitIdle(d = &d.vk) != Vk.Result.success { return none }
+  if s.chains[oldest & 3].released == 0 {
+    let idle = Vk.deviceWaitIdle(d = &d.vk)
+    if Device.observed(d = &d, result = idle) != Vk.Result.success { return none }
+  }
   destroy(d = &d, s = &s, c = &s.chains[oldest & 3])
   s.retired = wrap(s.retired + 1)
   return oldest

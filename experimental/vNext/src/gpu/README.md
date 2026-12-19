@@ -30,9 +30,11 @@ of a program it did take, the frame thread releases the previous slot.
 The caller of `Drawing.prepare` keeps the program bytes until the slot is reused or closed. The node releases each
 store view then, or immediately on refusal. The shader bytes can go as soon as Vulkan returns from shader module creation.
 
-**Failed frames.** The frame thread retries recording into the same acquired image until submission consumes the semaphore.
+**Failed frames.** On recoverable failures the frame thread retries recording into the same acquired image until submission consumes the semaphore.
 There is no second acquire, fence wait or handover in between. A failed attempt does not advance the node's count of frames in flight.
-At close, a wait-only submission consumes any outstanding acquire. The platform drains the device before destroying the chains, semaphores and views. A failed wait leaves them intact for retry unless the device is lost.
+At close, a wait-only submission consumes any outstanding acquire. A submit reporting device loss may already have
+consumed it, so the node stops without resubmitting. The platform drains the device before destroying the chains,
+semaphores and views. A failed idle wait leaves them intact for retry unless the device is lost.
 
 **Byte operations.** The driver or host writes output handles, shader sizes and counters through pointers. Vulkan names are C strings.
 The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,

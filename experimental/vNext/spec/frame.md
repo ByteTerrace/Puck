@@ -103,11 +103,16 @@ At prepare it checks only that it never reads outside the program: its bytes com
 The platform thread owns the window. The frame thread waits for its start, then for a frame slot and acquisition
 (100 ms each). Skip on timeout. Record passes using the prepared program and
 the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
-On recording or submission failure keep the acquired image and signalled semaphore for retry. Only a successful
+On recording or submission allocation failure keep the acquired image and signalled semaphore for retry. Only a successful
 submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
 again. Never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
 (§6, 100 ms) and hand over on resize. Background work,
 swapchain and pipeline creation stay off this thread.
+
+On [device loss](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
+the node stops and checkpoints. A submit returning device loss counts as submitted for resource lifetime. Never
+reset that command buffer or wait on its acquire again. This applies to the wait-only submission at close too.
+Drain before destruction even then. Device loss from the idle wait itself counts as completion.
 
 **The frame's record** (`Record` in `src/gpu/pacer.puck`, which says what each word is) is kept for the last 64 presents, present `n` at `n mod 64`.
 Every 300 presents `src/node/frames.puck` writes one `frames:` line to the node's log: the interval between starts, how many refreshes there
