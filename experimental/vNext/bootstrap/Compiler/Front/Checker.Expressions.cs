@@ -537,14 +537,15 @@ public sealed partial class Checker {
     }
 
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
-    MemoryRead? PlaceOf(Syntax s) {
+    MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => Bind(s, null)) is MemoryRead m ? m : null;
+
+    /// <summary>Whether an expression begins at a reference or a struct over an address, so what it names lies in memory, or would.</summary>
+    bool InMemory(Syntax s) {
         var root = s;
         while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
-        var place = root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref
-            : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
-        return place && Unwrapped(() => Bind(s, null)) is MemoryRead m ? m : null;
+        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
     }
 
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
