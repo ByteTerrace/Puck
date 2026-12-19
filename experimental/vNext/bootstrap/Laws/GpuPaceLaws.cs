@@ -270,4 +270,52 @@ public static unsafe class GpuPaceLaws {
         Assert.Equal(0u, b.Completed(1, 41, refresh + Cycle + 50_000), "the new swapchain's first return is used");
         Assert.Equal(refresh + Cycle + 50_000, b.Anchor, "and places the refreshes");
     }
+    /// <summary>
+    /// A new swapchain from its first frame on a display that says nothing (KWin's XWayland: no present timing): a FIFO queue
+    /// that flips one present a refresh, present n - 2 waited on (its return the pacer's clock once it waited), frames that
+    /// cost 1 to 4 ms. The pacer never starts frames faster than the best cycle it knows, from frame 1: the display mode's
+    /// (Os) where it is given, else a provisional one from the first two returns, so the queue never fills before the first
+    /// target and no start is skipped to drain it. Both ways, over 300 frames: no two starts more than 1.5 refreshes apart
+    /// after the first two, and never more than one present waiting behind the one on screen.
+    /// </summary>
+    [Law("gpu/startup-paced")]
+    public static void StartupPaced() {
+        const ulong Refresh = 16_684_000;      // this Steam Machine's HDMI at 59.94 Hz, as present_wait2 measures it
+        foreach (var mode in new ulong[] { 16_683_350, 0 }) {
+            var random = new Random(17);
+            using var b = new Block(0, 0, timing: false);
+            if (mode != 0) {
+                b.ModeCycle(mode);
+            }
+            ulong phase = Base + 7_300_000;    // the first refresh after now: an arbitrary phase
+            ulong now = Base;
+            var flips = new Dictionary<ulong, ulong>();
+            ulong lastFlip = 0;
+            int most = 0;
+            var starts = new List<ulong>();
+            for (var id = 1UL; id <= 300; id++) {
+                var at = b.Start(now);
+                starts.Add(at);
+                now = at;
+                b.Present(id, at);
+                now += (ulong)random.Next(1_000_000, 4_000_000);
+                // FIFO: the present flips at the first refresh after it is queued and after the one before it flipped
+                var earliest = Math.Max(now, lastFlip + 1);
+                var flip = phase + (earliest > phase ? (earliest - phase + Refresh - 1) / Refresh * Refresh : 0);
+                flips[id] = flip;
+                lastFlip = flip;
+                most = Math.Max(most, flips.Count(f => f.Key < id && f.Value > now) );
+                // present_wait2 for n - 2: the frame thread waits until it flipped; that return is the clock when it waited
+                if (id > 2 && flips[id - 2] > now) {
+                    now = flips[id - 2] + (ulong)random.Next(50_000, 400_000);
+                    b.Completed(0, id - 2, now);
+                }
+            }
+            var gaps = starts.Zip(starts.Skip(1)).Select(p => p.Second - p.First).ToList();
+            var worst = gaps.Skip(2).Select((g, i) => (g, i: i + 4)).OrderByDescending(x => x.g).First();
+            Console.WriteLine($"startup-paced ({(mode == 0 ? "no mode cycle, provisional from the first returns" : $"mode cycle {mode / 1e6:F3} ms")}): starts {gaps.Skip(2).Min() / 1e6:F3} to {worst.g / 1e6:F3} ms apart (the longest before frame {worst.i}), at most {most} waiting behind the screen, paced cycle {b.Cycle / 1e6:F3} ms, clock {b.Clock}");
+            Assert.True(worst.g < Refresh * 3 / 2, $"{(mode == 0 ? "no mode cycle" : "with the mode's cycle")}: no start skipped to drain a queue: {worst.g / 1e6:F3} ms before frame {worst.i}");
+            Assert.True(most <= 1, $"{(mode == 0 ? "no mode cycle" : "with the mode's cycle")}: at most one present waits behind the one on screen ({most})");
+        }
+    }
 }
