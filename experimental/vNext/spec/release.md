@@ -211,7 +211,16 @@ sources. The publishing tool, `puck-channel release`, takes puckc's products (th
 plans), computes the closure from the plans (`bootstrap/Formats/Closure.cs`), signs the manifest with the publisher's key
 and publishes it; it refuses a stub that carries the test root's key (the Vectors' key below), whatever files its link
 was given (`REL22`), and a Windows stub with no identity (`REL24`), before anything is signed. A release carries no selector (below),
-so the tool checks and stamps none.
+so the tool checks and stamps none; one that carries a selector will hold it to the same rules.
+
+**Door:** signing the Windows stub. The order is fixed now, and nothing signs yet: `puck-channel release` stamps the stub, the
+signer signs the stamped file, and only then is the manifest composed, for the manifest names the stub by the hash of its
+signed bytes. A new head that changes the stamp needs a new signature. A signature adds the attribute certificate table
+after the last section and its entry, directory 4, whose address is a place in the file
+([PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)), and a signer may
+write the header's `CheckSum`. The identity reader and the comparison with the parent release's stub will therefore skip those three,
+and nothing else; today the reader refuses a file with bytes after its last section, so a signed one. Two signatures of one file can differ, so an unchanged stub is
+the parent's signed file, never signed again.
 
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles
 it: a selector update staged as a trial selector that the old selector launches once and that rewrites a second record.
