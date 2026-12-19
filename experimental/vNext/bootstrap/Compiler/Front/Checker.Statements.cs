@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -395,7 +396,7 @@ public sealed partial class Checker {
             Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", Insert(parts[1].Span.End, " bound 1024"));
             return null;
         } else {
-            bound = (long)Int128.Max(1, trips);
+            bound = (long)BigInteger.Max(1, trips);
         }
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
@@ -404,7 +405,7 @@ public sealed partial class Checker {
         flow = before.Clone();
         flow.Assign(counter);
         // It steps by one from its first value, and PIR's loop stops at the bound whatever the end says (spec/pir.md §3.1).
-        var span = new Range(first.Range.Low, Int128.Min(end.Range.High, first.Range.High + bound) - 1);
+        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
         var statements = Loop(body, result);
         flow = before;

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Compiler;
 using Puck.Formats;
 using Puck.Pir;
@@ -130,7 +131,7 @@ public static unsafe class AtomicLaws {
                 Assert.Equal(want, (ulong)Code.Value.Call(name, args), $"{name} of {x} on {was}: the word that was there");
                 Assert.Equal((theirs[0], theirs[1]), (ours[0], ours[1]), $"{name} of {x} on {was}: the words it leaves");
                 if (i < 2_000) {
-                    Int128[][] lanes = [[0], .. args.Skip(1).Select(a => new Int128[] { wide ? (ulong)a : (uint)a })];
+                    BigInteger[][] lanes = [[0], .. args.Skip(1).Select(a => new BigInteger[] { wide ? (ulong)a : (uint)a })];
                     Assert.Equal(want, (ulong)new Interpreter(Lowered.Value, memory).Call(name, lanes)[0][0], $"{name}: the interpreter's answer");
                     Assert.Equal((theirs[0], theirs[1]), (BitConverter.ToUInt64(memory), BitConverter.ToUInt64(memory, 8)), $"{name}: the words the interpreter leaves");
                 }

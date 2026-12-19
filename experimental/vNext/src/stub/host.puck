@@ -20,8 +20,13 @@ cell state
 
 // run: 0 the mapping running (ptr), 8 its entry block in the arena (ptr), 16 its entry code index (u32), 20 the generation
 // (u32: one more per swap), 24 the workers (ptr, 64 records of 32 bytes: 0 ordinal u32, 4 state u32 (0 starting,
-// 1 running, 2 parked, 3 ended), 8 argument u64), 32 the worker count (u32), 40 the HostTable (ptr).
+// 1 running, 2 parked, 3 ended, 4 waiting), 8 argument u64, 16 the epoch it last saw (u64), 24 its OS thread id (u64)),
+// 32 the worker count (u32), 40 the HostTable (ptr), 48 the epoch (u64: one more per unmap), 56 the retired plans (ptr,
+// 256 slots of 16 bytes: the mapping, 0 for a free slot and 1 for one being filled or freed, then its epoch).
 cell run
+
+// pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each).
+cell pools
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
@@ -71,8 +76,11 @@ export fn table(directory: ptr) -> ptr {
   let gates = Os.reserve(4096)
   let workers = Os.reserve(4096)
   if u64(gates) == 0 or u64(workers) == 0 { return null }
+  let retired = Os.reserve(4096)
+  if u64(retired) == 0 { return null }
   Gates.init(gates)
   store(ptr, address(run) + 24, workers)
+  store(ptr, address(run) + 56, retired)
   store(ptr, address(run) + 40, t)
   if not Os.protect(t, 4096, false) { return null }
   return t
@@ -125,8 +133,8 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 // 6 release: ends a view object gave.
 fn release(view: ptr) { Cas.drop(view) }
 
-// 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5); 0 with
-// the handle, else the refusal's PKM number.
+// 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5), its pages
+// from the image pool; 0 with the handle, else the refusal's PKM number, or 101 when the code pool has no room.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
@@ -148,9 +156,65 @@ fn map(plan: ptr, handle: ptr) -> u32 {
   return 0
 }
 
-// 8 unmap: retires a mapped plan; v1 unmaps it at once (the node calls it only after its last use).
+// 8 unmap: retires a mapped plan and returns at once; the stub unmaps it once every stub thread has been quiescent since
+// (spec/abi.md §6): returned to the stub, called quiescent, or blocked in wait.
 fn unmap(handle: u64) {
-  if handle != 0 { Map.unmap(ptr(handle)) }
+  if handle < 2 { return }
+  let epoch = wrap(add(u64, address(run) + 48, 1) + 1)
+  let list = load(ptr, address(run) + 56)
+  for attempt in 0..100000 bound 100000 {
+    for i in 0..256 {
+      let entry = list + u64(i) * 16
+      if swap_if(u64, entry, 0, 1) == 0 {
+        store(u64, entry + 8, epoch)
+        exchange(u64, entry, handle)
+        reclaim()
+        return
+      }
+    }
+    reclaim()
+    Os.sleep_ms(1)
+  }
+}
+
+// Unmaps each retired plan that every running stub thread has seen the epoch of; parked, ended and waiting threads hold
+// no reference into retired code.
+fn reclaim() {
+  let list = load(ptr, address(run) + 56)
+  let n = min(add(u32, address(run) + 32, 0), 64)
+  for i in 0..256 {
+    let entry = list + u64(i) * 16
+    let handle = add(u64, entry, 0)
+    if handle > 1 {
+      let epoch = load(u64, entry + 8)
+      var quiet = true
+      for w in 0..n bound 64 {
+        let record = worker_at(w)
+        let phase = add(u32, record + 4, 0)
+        if phase < 2 and add(u64, record + 16, 0) < epoch { quiet = false }
+      }
+      if quiet and swap_if(u64, entry, handle, 1) == handle {
+        Map.unmap(ptr(handle))
+        exchange(u64, entry, 0)
+      }
+    }
+  }
+}
+
+// The calling stub thread's record, or null for the thread that runs run.
+fn me() -> ptr {
+  let id = Os.thread_id()
+  let n = min(add(u32, address(run) + 32, 0), 64)
+  for w in 0..n bound 64 {
+    let record = worker_at(w)
+    if add(u64, record + 24, 0) == id { return record }
+  }
+  return null
+}
+
+// Records that a stub thread has seen the epoch: it holds no reference into code retired before now.
+fn seen(record: ptr) {
+  if u64(record) != 0 { exchange(u64, record + 16, add(u64, address(run) + 48, 0)) }
 }
 
 // 9 export: the address of an instance's export in its mapped binding (the code entry its block names), or null.
@@ -159,9 +223,17 @@ fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   return Map.export_instance(ptr(handle), instance, ordinal)
 }
 
-// 10 reserve: a pool's address space during node start only (null after seal); the node commits pages inside it.
+// 10 reserve: pool's address space, during node start only (spec/budget.md §5): pool is an index into the node plan's
+// pools, sorted by name; null after seal, for a pool the plan lacks, for more bytes than it declares, for a pool reserved
+// already, and for the code pool, which the stub reserved for the image pool before it mapped the plan.
 fn reserve(pool: u32, bytes: u64) -> ptr {
   if load(u32, address(state) + 8) != 0 { return null }
+  let plan = load(ptr, address(pools))
+  if u64(plan) == 0 or pool >= min(Plan.pool_count(plan), 64) { return null }
+  if pool == Plan.pool_named(plan, "code", 4) or bytes > Plan.pool_bytes(plan, pool) { return null }
+  let bit = u64(1) << u64(pool & 63)
+  if load(u64, address(pools) + 8) & bit != 0 { return null }
+  store(u64, address(pools) + 8, load(u64, address(pools) + 8) | bit)
   return Os.reserve_space(bytes)
 }
 
@@ -187,6 +259,8 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   let record = worker_at(n)
   store(u32, record, ordinal)
   store(u64, record + 8, argument)
+  exchange(u64, record + 16, add(u64, address(run) + 48, 0))
+  exchange(u64, record + 24, 0)
   exchange(u32, record + 4, 0)
   if not Os.thread(address(worker_loop), record, max(bytes, 65536)) {
     exchange(u32, record + 4, 3)
@@ -199,7 +273,9 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
 // with no return address into the node's code, until a swap ends, then calls the same ordinal in the new node; on 0, or
 // when the node has no such export, the thread ends.
 fn worker_loop(record: ptr) -> u32 {
+  exchange(u64, record + 24, Os.thread_id())
   for round in 0..4294967295 bound 4294967295 {
+    seen(record)
     let generation = add(u32, address(run) + 20, 0)
     let target = Map.export_address(load(ptr, address(run)), load(u32, address(run) + 16), load(u32, record))
     if u64(target) == 0 {
@@ -208,18 +284,22 @@ fn worker_loop(record: ptr) -> u32 {
     }
     exchange(u32, record + 4, 1)
     let parked = worker(target, load(ptr, address(run) + 40), load(ptr, address(run) + 8), load(u64, record + 8))
+    seen(record)
     if parked != 1 {
       exchange(u32, record + 4, 3)
+      reclaim()
       return 0
     }
     exchange(u32, record + 4, 2)
+    reclaim()
     while add(u32, address(run) + 20, 0) == generation bound 4294967295 { Os.wait_u32(address(run) + 20, generation, 18446744073709551615) }
   }
   return 0
 }
 
-// The plan that runs first: its mapping, entry code and entry block.
-export fn begin(mapping: ptr, code: u32, block: ptr) {
+// The plan that runs first: its bytes (null for a bare image), mapping, entry code and entry block.
+export fn begin(plan: ptr, mapping: ptr, code: u32, block: ptr) {
+  store(ptr, address(pools), plan)
   store(ptr, address(run), mapping)
   store(ptr, address(run) + 8, block)
   store(u32, address(run) + 16, code)
@@ -238,21 +318,32 @@ export fn swap_begin() {
 
 // The new plan is mapped: it becomes the one that runs, every gate waits closed for the new node's registrations, and
 // the parked workers go on in it.
-export fn swap_end(mapping: ptr, code: u32, block: ptr) {
-  begin(mapping, code, block)
+export fn swap_end(plan: ptr, mapping: ptr, code: u32, block: ptr) {
+  begin(plan, mapping, code, block)
   Gates.reset()
   add(u32, address(run) + 20, 1)
   Os.wake(address(run) + 20, 0xFFFFFFFF)
 }
 
-// 15 wait: 0 woken, 1 the value differed, 2 timed out; a waiting thread is quiescent.
-fn wait(at: ptr, expected: u32, timeout: u64) -> u32 { return Os.wait_u32(at, expected, timeout) }
+// 15 wait: 0 woken, 1 the value differed, 2 timed out; a waiting thread is quiescent, so it never holds up reclamation.
+fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
+  let record = me()
+  seen(record)
+  if u64(record) != 0 { exchange(u32, record + 4, 4) }
+  reclaim()
+  let result = Os.wait_u32(at, expected, timeout)
+  if u64(record) != 0 { exchange(u32, record + 4, 1) }
+  return result
+}
 
 // 16 wake: wakes count waiters on the address.
 fn wake(at: ptr, count: u32) { Os.wake(at, count) }
 
-// 17 quiescent: the stub unmaps a plan only once every worker has parked (swap_begin), so there is nothing to record.
-fn quiescent() { }
+// 17 quiescent: the calling thread holds no reference into retired code or arenas (a tick boundary).
+fn quiescent() {
+  seen(me())
+  reclaim()
+}
 
 // 18 gate: registers gate index (spec/abi.md §6) and gives the address to hand the OS, or null for an index outside
 // 0..63 (ABI05) or a class of more than six arguments (ABI04).

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -108,15 +109,15 @@ public sealed partial class Checker {
             }
         }
         if (type.IsFloat) {
-            return new Literal(ty, new[] { (ulong)(uint)BitConverter.SingleToInt32Bits(float.Parse(text, CultureInfo.InvariantCulture)) });
+            return new Literal(ty, new UInt128[] { (uint)BitConverter.SingleToInt32Bits(float.Parse(text, CultureInfo.InvariantCulture)) });
         }
         if (!whole) {
             var rounded = Math.Round(decimal.TryParse(text, CultureInfo.InvariantCulture, out var d) ? d : 0).ToString(CultureInfo.InvariantCulture);
             return Bad("T003", s.Span, $"{text} is not a whole number, and {ty} holds whole numbers", Stand(s.Span, rounded.TrimStart('-')));
         }
         var range = Range.Of(type);
-        if (text.Length > 30 || !Int128.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
-            var limit = Int128.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
+        if (text.Length > 64 || !BigInteger.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
+            var limit = BigInteger.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
             return Bad("T002", s.Span, $"{text} is outside {ty}'s range, {range.Low} to {range.High}", Stand(s.Span, limit));
         }
         return Constant(ty, n);
@@ -128,19 +129,14 @@ public sealed partial class Checker {
     }
 
     /// <summary>A scalar constant from its value (an integer, a fixed's raw value, a bool's 0 or 1).</summary>
-    static Literal Constant(Ty type, Int128 value) {
-        var bits = type.Scalar!.Kind switch {
-            Kind.Bool => 1, Kind.I8 or Kind.U8 => 8, Kind.I16 or Kind.U16 or Kind.Snorm16 => 16, Kind.I32 or Kind.U32 or Kind.Fixed32 => 32, _ => 64,
-        };
-        return new Literal(type, new[] { (ulong)(value & (((Int128)1 << bits) - 1)) }) { Range = Range.Exactly(value) };
-    }
+    static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
 
     Expr String(Syntax s) {
         var text = Unquote(s.Text);
         if (!strings.TryGetValue(text, out var name)) {
             name = $"text_{strings.Count}";
             strings.Add(text, name);
-            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (ulong)b).ToArray()));
+            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (UInt128)b).ToArray()));
         }
         Node(s.Span, "it takes the address of text");
         return new SymbolAddress(name);
@@ -407,13 +403,7 @@ public sealed partial class Checker {
         return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
     }
 
-    static Range Known(Ty type, ulong bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(ValueOf(t, bits)) : default;
-
-    /// <summary>A scalar's value from PIR's bits.</summary>
-    internal static Int128 ValueOf(PType t, ulong bits) => t.Kind switch {
-        Kind.I8 => (sbyte)bits, Kind.I16 or Kind.Snorm16 => (short)bits, Kind.I32 or Kind.Fixed32 => (int)bits, Kind.I64 or Kind.Fixed => (long)bits,
-        Kind.U8 => (byte)bits, Kind.U16 => (ushort)bits, Kind.U32 => (uint)bits, _ => bits,
-    };
+    static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
 
     Expr Element(Syntax s) {
         if (s.Nodes.Count < 2) {
@@ -446,7 +436,7 @@ public sealed partial class Checker {
         current.OutsideGpu ??= (s.Span, "a table");
         var ty = new Ty.Plain(table.Element);
         var read = new TableRead(ty, name, at);
-        return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(ValueOf(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
+        return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
     T Unwrapped<T>(Func<T> bind) {
@@ -466,7 +456,7 @@ public sealed partial class Checker {
         var inner = s.Nodes[0];
         if (s.Has("not")) {
             var b = Coerce(Bind(inner, Ty.Bool), Ty.Bool, inner.Span);
-            return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (Int128)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
+            return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
@@ -486,7 +476,7 @@ public sealed partial class Checker {
             return Arithmetic(Arith.Sub, Constant(new Ty.Plain(t.Element), 0), a, inner.Span, inner.Span, s.Span, Mode.Proved);
         }
         if (a is Literal c && t.IsFixed) {
-            return Fixeds(a.Type, c.Lanes.Select(x => -(long)ValueOf(t.Element, x)));
+            return Fixeds(a.Type, c.Lanes.Select(x => -(long)Literals.Value(t.Element, x)));
         }
         return new Apply(a.Type, UnaryOp.Neg, a) { Range = t.IsFixed ? new Range(-a.Range.High, -a.Range.Low, a.Range.NotZero) : default };
     }
@@ -494,7 +484,7 @@ public sealed partial class Checker {
     static Literal Fixeds(Ty type, IEnumerable<long> raw) {
         var t = type.Pir!;
         var values = raw.ToList();
-        return new Literal(type, values.Select(v => t.Kind == Kind.Fixed32 ? (uint)(int)v : (ulong)v).ToArray()) {
+        return new Literal(type, values.Select(v => Literals.Bits(t, v)).ToArray()) {
             Range = values.Select(v => Range.Exactly(v)).Aggregate((a, b) => a.Join(b)),
         };
     }
@@ -567,7 +557,7 @@ public sealed partial class Checker {
             (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
         }
         if (a is Literal x && b is Literal y && !t.IsFloat) {
-            var (p, q) = (ValueOf(t, x.Lanes[0]), ValueOf(t, y.Lanes[0]));
+            var (p, q) = (Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
             return Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
         }
         return new Comparison(cmp, a, b);
@@ -585,7 +575,7 @@ public sealed partial class Checker {
 
     static bool Narrower(Ty a, Ty b) {
         static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
-            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.Fixed32 => 10, Kind.Fixed => 11, Kind.F32 => 12, _ => 13,
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Fixed => 13, Kind.F32 => 14, _ => 15,
         };
         return Rank(a) < Rank(b);
     }
@@ -665,7 +655,7 @@ public sealed partial class Checker {
         if (a is Literal x && b is Literal y) {
             var t = type.Type.Element;
             return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => {
-                var (p, q) = ((long)ValueOf(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), (long)ValueOf(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
+                var (p, q) = ((long)Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), (long)Literals.Value(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
                 return op switch { Arith.Add => Formats.Fixed.Add(ft, p, q), Arith.Sub => Formats.Fixed.Sub(ft, p, q), Arith.Mul => Formats.Fixed.Mul(ft, p, q), _ => Formats.Fixed.Div(ft, p, q) };
             }));
         }
@@ -694,12 +684,12 @@ public sealed partial class Checker {
         if (exact.Within(full)) {
             mode = Mode.Proved;  // nothing to wrap or saturate
         }
-        var range = exact.Within(full) ? exact : mode == Mode.Sat ? new Range(Int128.Clamp(exact.Low, full.Low, full.High), Int128.Clamp(exact.High, full.Low, full.High)) : full;
+        var range = exact.Within(full) ? exact : mode == Mode.Sat ? new Range(BigInteger.Clamp(exact.Low, full.Low, full.High), BigInteger.Clamp(exact.High, full.Low, full.High)) : full;
         if (a is Literal x && b is Literal y) {
             var it = Range.IntOf(t);
             var form = mode switch { Mode.Wrap => ".wrap", Mode.Sat => ".sat", _ => "" };
             var values = Enumerable.Range(0, type.Type.Lanes).Select(i => {
-                var (p, q) = (ValueOf(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), ValueOf(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
+                var (p, q) = (Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), Literals.Value(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
                 return op switch {
                     Arith.Add => Int.Arith(it, "add" + form, p, q), Arith.Sub => Int.Arith(it, "sub" + form, p, q), Arith.Mul => Int.Arith(it, "mul" + form, p, q),
                     Arith.Div => Int.Div(it, p, q), Arith.Rem => Int.Rem(it, p, q), Arith.And => p & q, Arith.Or => p | q, Arith.Xor => p ^ q,
@@ -759,7 +749,7 @@ public sealed partial class Checker {
             case Comparison c when c.A.Type.Scalar is { IsFloat: false }: {
                 var op = truth ? c.Op : c.Op switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
                 var (a, b) = (c.A.Range, c.B.Range);
-                var (low, high) = (Int128.MinValue, Int128.MaxValue);
+                var (low, high) = (Range.Any.Low, Range.Any.High);
                 switch (op) {
                     case Cmp.Lt: Refine(c.A, new(low, b.High - 1)); Refine(c.B, new(a.Low + 1, high)); break;
                     case Cmp.Le: Refine(c.A, new(low, b.High)); Refine(c.B, new(a.Low, high)); break;

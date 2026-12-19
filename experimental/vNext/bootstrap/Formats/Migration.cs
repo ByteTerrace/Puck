@@ -57,7 +57,7 @@ public abstract record MigrationOp {
             var op = program[i];
             var ok = op switch {
                 CopyBytes c => (ulong)c.To + c.Length <= plan.ArenaSize,
-                Extend e => e.FromSize is 1 or 2 or 4 && e.ToSize is 2 or 4 or 8 && e.FromSize < e.ToSize && (ulong)e.To + (ulong)e.Count * e.ToSize <= plan.ArenaSize,
+                Extend e => e.FromSize is 1 or 2 or 4 or 8 && e.ToSize is 2 or 4 or 8 or 16 && e.FromSize < e.ToSize && (ulong)e.To + (ulong)e.Count * e.ToSize <= plan.ArenaSize,
                 Shrink s => s.NewCapacity < s.OldCapacity,
                 NullHandles n => n.Stride >= 8 && (ulong)n.First + (n.Count == 0 ? 0 : (ulong)(n.Count - 1) * n.Stride + 8) <= plan.ArenaSize,
                 Seed s => (ulong)s.To + 16 <= plan.ArenaSize,
@@ -155,13 +155,9 @@ public static class Arena {
                 case MigrationOp.Extend e:
                     for (var i = 0; i < e.Count; i++) {
                         var src = old.Slice((int)(e.From + i * e.FromSize), e.FromSize);
-                        long v = e.FromSize switch {
-                            1 => e.Signed ? (sbyte)src[0] : src[0],
-                            2 => e.Signed ? BinaryPrimitives.ReadInt16LittleEndian(src) : BinaryPrimitives.ReadUInt16LittleEndian(src),
-                            _ => e.Signed ? BinaryPrimitives.ReadInt32LittleEndian(src) : BinaryPrimitives.ReadUInt32LittleEndian(src),
-                        };
                         var dst = arena.AsSpan((int)(e.To + i * e.ToSize), e.ToSize);
-                        BitConverter.GetBytes(v).AsSpan(0, e.ToSize).CopyTo(dst);  // little-endian on x86-64
+                        src.CopyTo(dst);
+                        dst[e.FromSize..].Fill(e.Signed && src[^1] >= 0x80 ? (byte)0xFF : (byte)0);  // little-endian: the sign is in the last byte
                     }
                     break;
                 case MigrationOp.Shrink s:
@@ -391,9 +387,9 @@ public static class Derive {
 
         static (bool Signed, byte From, byte To)? Widening(Scalar from, Scalar to) {
             static int Rank(Scalar s) => s switch {
-                Scalar.I8 or Scalar.U8 => 1, Scalar.I16 or Scalar.U16 => 2, Scalar.I32 or Scalar.U32 => 4, Scalar.I64 or Scalar.U64 => 8, _ => 0,
+                Scalar.I8 or Scalar.U8 => 1, Scalar.I16 or Scalar.U16 => 2, Scalar.I32 or Scalar.U32 => 4, Scalar.I64 or Scalar.U64 => 8, Scalar.I128 or Scalar.U128 => 16, _ => 0,
             };
-            static bool IsSigned(Scalar s) => s is Scalar.I8 or Scalar.I16 or Scalar.I32 or Scalar.I64;
+            static bool IsSigned(Scalar s) => s is Scalar.I8 or Scalar.I16 or Scalar.I32 or Scalar.I64 or Scalar.I128;
             if (from == Scalar.Fixed32 && to == Scalar.Fixed) {
                 return (true, 4, 8);
             }

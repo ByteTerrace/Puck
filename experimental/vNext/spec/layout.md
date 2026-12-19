@@ -27,6 +27,7 @@ All multi-byte values are little-endian. Scalars have their natural size and ali
 | `u16 i16 snorm16 f16` | 2 | `snorm16` is Vulkan's SNORM (`value = max(v / 32767, -1)`, `spec/arithmetic.md` §2) |
 | `u32 i32 fixed32 f32` | 4 | `fixed32` is Q16.16 |
 | `u64 i64 fixed` | 8 | `fixed` is Q48.16 |
+| `u128 i128` | 16 | the low word first |
 
 Composites, where `s` and `a` are the element's size and alignment and `round(x, a)` rounds up to a multiple of `a`:
 
@@ -38,7 +39,7 @@ Composites, where `s` and `a` are the element's size and alignment and `round(x,
 | `vec4<T>`, rule `gpu` | `4s` | `4a` |
 | `[T; N]`, N ≥ 1 | `N × round(s, a)` (the stride) | `a` |
 | struct | fields in declaration order, each at `round(end of previous, its alignment)`; size `round(end, alignment)` | the largest field alignment (1 if empty) |
-| `pool<T, N>` (state only) | §3 | 8 |
+| `pool<T, N>` (state only) | §3 | `max(8, a)` |
 | `handle<pool>` (state only) | 8: `u32 index`, `u32 generation` | 4 |
 | `stream` (state only; never inside an array or pool, whose elements would share one seed: `LAY14`) | 16: `u64 state`, `u64 inc` (`spec/arithmetic.md` §4) | 8 |
 
@@ -56,7 +57,7 @@ endianness but little).
 | 0 | `occupancy: [u64; W]`: bit `i % 64` of word `i / 64` is 1 while slot `i` is live; bits `≥ N` are zero |
 | `8W` | `generation: [u32; N]` |
 | `round(8W + 4N, a)` | `slot: [T; N]` |
-| | size `round(slots + N × stride, 8)` |
+| | size `round(slots + N × stride, max(8, a))` |
 
 - **Insert** takes the lowest index `i` with its occupancy bit clear and `generation[i] ≠ 0xFFFFFFFF`, sets the bit,
   increments `generation[i]` and gives the handle `(i, generation[i])`. A full pool gives none, and the language makes
@@ -99,6 +100,7 @@ A type record is `u8 kind`, three zero bytes, then by kind:
 | 19 | `pool<T, N>` | `u32 element`, `u32 N` |
 | 20 | `handle` | `str pool`: the field path of its pool in this block |
 | 21 | `stream` | none |
+| 22, 23 | `u128`, `i128` | none |
 
 A default run is `u32 offset, u32 length, bytes[length]`. The runs are the block's **default image**: the bytes a new
 block holds before anything runs. Bytes outside every run are zero; each run is a maximal stretch of non-zero bytes, and

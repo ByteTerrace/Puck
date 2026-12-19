@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -7,7 +8,7 @@ namespace Puck.Compiler;
 public abstract record Ty {
     public static readonly Ty Bool = new Plain(PType.Bool), Fixed = new Plain(PType.Fixed), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
         Float = new Plain(PType.F32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
-        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), Vec2 = new Plain(PType.Vec(Kind.Fixed, 2));
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed, 2));
     /// <summary>No value: what a function without a result gives.</summary>
     public static readonly Ty None = new Special("nothing");
     /// <summary>Already reported, or unknown without the predecessor's layout: fits everything, so one error is told once.</summary>
@@ -28,6 +29,10 @@ public abstract record Ty {
     public static readonly Record Stick = new("Stick", new (string, Ty)[] {
         ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
     });
+
+    /// <summary>What one step of a long sum gives, and of a long difference (spec/lang.md §4): the word, and whether it carries on.</summary>
+    public static readonly Record AddCarry = new("AddCarry", new (string, Ty)[] { ("sum", U64), ("carry", Bool) });
+    public static readonly Record SubBorrow = new("SubBorrow", new (string, Ty)[] { ("difference", U64), ("borrow", Bool) });
 
     public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
     public PType? Pir => this is Plain p ? p.Type : this == Host ? PType.Ptr : null;
@@ -65,10 +70,12 @@ public abstract record Ty {
 
 /// <summary>
 /// What is proved of an integer's value, or a fixed value's raw value: an interval, and whether zero is excluded
-/// (choice 20: ranges come from loops and comparisons). Interval arithmetic is Moore's (1966), exact in 128 bits.
+/// (choice 20: ranges come from loops and comparisons). Interval arithmetic is Moore's (1966), exact: a product of two u128 takes 256 bits.
 /// </summary>
-public readonly record struct Range(Int128 Low, Int128 High, bool NotZero = false) {
-    public static Range Exactly(Int128 v) => new(v, v, v != 0);
+public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZero = false) {
+    public static Range Exactly(BigInteger v) => new(v, v, v != 0);
+    /// <summary>Nothing proved: past the exact result of every operation, on both sides.</summary>
+    public static readonly Range Any = new(-(BigInteger.One << 256), BigInteger.One << 256);
 
     /// <summary>Everything a scalar of the type can hold.</summary>
     public static Range Of(PType t) => t.Kind switch {
@@ -78,7 +85,7 @@ public readonly record struct Range(Int128 Low, Int128 High, bool NotZero = fals
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
         _ when t.IsInt => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
-        _ => new(Int128.MinValue, Int128.MaxValue),
+        _ => Any,
     };
 
     public static IntType IntOf(PType t) => Enum.Parse<IntType>(t.Kind.ToString());
@@ -87,50 +94,38 @@ public readonly record struct Range(Int128 Low, Int128 High, bool NotZero = fals
     public bool Within(Range r) => Low >= r.Low && High <= r.High;
     public bool IsEmpty => Low > High;
 
-    public Range Join(Range o) => new(Int128.Min(Low, o.Low), Int128.Max(High, o.High), ExcludesZero && o.ExcludesZero);
-    public Range Meet(Range o) => new(Int128.Max(Low, o.Low), Int128.Min(High, o.High), NotZero || o.NotZero);
+    public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
+    public Range Meet(Range o) => new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero);
 
     /// <summary>The range with a zero at either end cut off, once zero is excluded.</summary>
     public Range Without0() => Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true };
 
-    static Range Corners(Range a, Range b, Func<Int128, Int128, Int128> f) {
+    static Range Corners(Range a, Range b, Func<BigInteger, BigInteger, BigInteger> f) {
         var (w, x, y, z) = (f(a.Low, b.Low), f(a.Low, b.High), f(a.High, b.Low), f(a.High, b.High));
-        return new(Int128.Min(Int128.Min(w, x), Int128.Min(y, z)), Int128.Max(Int128.Max(w, x), Int128.Max(y, z)));
+        return new(BigInteger.Min(BigInteger.Min(w, x), BigInteger.Min(y, z)), BigInteger.Max(BigInteger.Max(w, x), BigInteger.Max(y, z)));
     }
 
     /// <summary>The exact results of an integer operation, before any wrap or saturation.</summary>
     public static Range Arith(Arith op, Range a, Range b) => op switch {
         Pir.Arith.Add => new(a.Low + b.Low, a.High + b.High),
         Pir.Arith.Sub => new(a.Low - b.High, a.High - b.Low),
-        Pir.Arith.Mul => Corners(a, b, Times) with { NotZero = a.ExcludesZero && b.ExcludesZero },
-        Pir.Arith.Min => new(Int128.Min(a.Low, b.Low), Int128.Min(a.High, b.High)),
-        Pir.Arith.Max => new(Int128.Max(a.Low, b.Low), Int128.Max(a.High, b.High)),
+        Pir.Arith.Mul => Corners(a, b, (x, y) => x * y) with { NotZero = a.ExcludesZero && b.ExcludesZero },
+        Pir.Arith.Min => new(BigInteger.Min(a.Low, b.Low), BigInteger.Min(a.High, b.High)),
+        Pir.Arith.Max => new(BigInteger.Max(a.Low, b.Low), BigInteger.Max(a.High, b.High)),
         Pir.Arith.Div => Quotients(a, b),
         Pir.Arith.Rem => Remainders(a, b),
-        Pir.Arith.And when a.Low >= 0 || b.Low >= 0 => new(0, a.Low >= 0 && b.Low >= 0 ? Int128.Min(a.High, b.High) : a.Low >= 0 ? a.High : b.High),
-        Pir.Arith.Or or Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(Int128.Max(a.High, b.High))),
-        Pir.Arith.Shr when b.Low >= 0 && b.High < 64 => Corners(a, b, (x, n) => x >> (int)n),
-        Pir.Arith.Shl when a.Low >= 0 && b.Low >= 0 && b.High < 64 => new(Times(a.Low, (Int128)1 << (int)b.Low), Times(a.High, (Int128)1 << (int)b.High)),
-        _ => new(Int128.MinValue, Int128.MaxValue),
+        Pir.Arith.And when a.Low >= 0 || b.Low >= 0 => new(0, a.Low >= 0 && b.Low >= 0 ? BigInteger.Min(a.High, b.High) : a.Low >= 0 ? a.High : b.High),
+        Pir.Arith.Or or Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(BigInteger.Max(a.High, b.High))),
+        Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
+        Pir.Arith.Shl when a.Low >= 0 && b.Low >= 0 && b.High < 128 => new(a.Low << (int)b.Low, a.High << (int)b.High),
+        _ => Any,
     };
 
-    /// <summary>x × y, held at the ends of 128 bits: two u64 values can pass 2^127.</summary>
-    static Int128 Times(Int128 x, Int128 y) {
-        if (x == 0 || y == 0) {
-            return 0;
-        }
-        var m = Int128.MaxValue / Int128.Abs(y);
-        return x > m || x < -m ? ((x < 0) == (y < 0) ? Int128.MaxValue : -Int128.MaxValue) : x * y;
-    }
-
-    static Int128 Ones(Int128 v) {
-        Int128 m = 0;
-        while (m < v) { m = m * 2 + 1; }
-        return m;
-    }
+    /// <summary>The least run of ones at or above a value.</summary>
+    static BigInteger Ones(BigInteger v) => (BigInteger.One << (int)v.GetBitLength()) - 1;
 
     static Range Quotients(Range a, Range b) {
-        var m = Int128.Max(Int128.Abs(a.Low), Int128.Abs(a.High));
+        var m = BigInteger.Max(BigInteger.Abs(a.Low), BigInteger.Abs(a.High));
         if (b.Low > 0 || b.High < 0) {
             return Corners(a, b, (x, y) => x / y);
         }
@@ -138,8 +133,8 @@ public readonly record struct Range(Int128 Low, Int128 High, bool NotZero = fals
     }
 
     static Range Remainders(Range a, Range b) {
-        var d = Int128.Max(Int128.Abs(b.Low), Int128.Abs(b.High)) - 1;
-        var m = Int128.Max(0, Int128.Min(d, Int128.Max(Int128.Abs(a.Low), Int128.Abs(a.High))));
+        var d = BigInteger.Max(BigInteger.Abs(b.Low), BigInteger.Abs(b.High)) - 1;
+        var m = BigInteger.Max(0, BigInteger.Min(d, BigInteger.Max(BigInteger.Abs(a.Low), BigInteger.Abs(a.High))));
         return new(a.Low < 0 ? -m : 0, a.High > 0 ? m : 0);
     }
 

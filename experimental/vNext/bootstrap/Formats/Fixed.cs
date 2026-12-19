@@ -81,7 +81,7 @@ public static class Fixed {
         return Math.Min(Math.Max(x, lo), hi);
     }
 
-    public static long FromInt(FixedType t, Int128 i) => Saturate(t, i * One);
+    public static long FromInt(FixedType t, BigInteger i) => (long)BigInteger.Clamp(i * One, -Max(t), Max(t));
     public static long ToFixed32(long fixedRaw) => Saturate(FixedType.Fixed32, Check(FixedType.Fixed, fixedRaw));
     public static long ToFixed(long fixed32Raw) => Check(FixedType.Fixed32, fixed32Raw);
     public static long RoundToInt(FixedType t, long a) => (long)RoundDiv(Check(t, a), One);
@@ -189,40 +189,41 @@ public static class Fixed {
 }
 
 /// <summary>The integer types of spec/arithmetic.md §3.</summary>
-public enum IntType { I8, I16, I32, I64, U8, U16, U32, U64 }
+public enum IntType { I8, I16, I32, I64, I128, U8, U16, U32, U64, U128 }
 
-/// <summary>The reference evaluator for integers (spec/arithmetic.md §3). Values travel as <see cref="Int128"/>.</summary>
+/// <summary>The reference evaluator for integers (spec/arithmetic.md §3). Values travel as <see cref="BigInteger"/>.</summary>
 public static class Int {
     public static int Width(IntType t) => t switch {
         IntType.I8 or IntType.U8 => 8,
         IntType.I16 or IntType.U16 => 16,
         IntType.I32 or IntType.U32 => 32,
-        _ => 64,
+        IntType.I64 or IntType.U64 => 64,
+        _ => 128,
     };
 
-    public static bool Signed(IntType t) => t <= IntType.I64;
+    public static bool Signed(IntType t) => t <= IntType.I128;
     public static string Name(IntType t) => t.ToString().ToLowerInvariant();
-    public static Int128 MinOf(IntType t) => Signed(t) ? -((Int128)1 << (Width(t) - 1)) : 0;
-    public static Int128 MaxOf(IntType t) => Signed(t) ? ((Int128)1 << (Width(t) - 1)) - 1 : ((Int128)1 << Width(t)) - 1;
+    public static BigInteger MinOf(IntType t) => Signed(t) ? -((BigInteger)1 << (Width(t) - 1)) : 0;
+    public static BigInteger MaxOf(IntType t) => Signed(t) ? ((BigInteger)1 << (Width(t) - 1)) - 1 : ((BigInteger)1 << Width(t)) - 1;
 
-    static Int128 In(IntType t, Int128 v) {
+    static BigInteger In(IntType t, BigInteger v) {
         if (v < MinOf(t) || v > MaxOf(t)) {
             throw new ArgumentOutOfRangeException(nameof(v), $"{v} is not an {Name(t)}");
         }
         return v;
     }
 
-    public static Int128 Wrap(IntType t, Int128 n) {
+    public static BigInteger Wrap(IntType t, BigInteger n) {
         var w = Width(t);
-        var mask = ((Int128)1 << w) - 1;
+        var mask = ((BigInteger)1 << w) - 1;
         var low = n & mask;
-        return Signed(t) && low > MaxOf(t) ? low - ((Int128)1 << w) : low;
+        return Signed(t) && low > MaxOf(t) ? low - ((BigInteger)1 << w) : low;
     }
 
-    public static Int128 Sat(IntType t, Int128 n) => n < MinOf(t) ? MinOf(t) : n > MaxOf(t) ? MaxOf(t) : n;
+    public static BigInteger Sat(IntType t, BigInteger n) => n < MinOf(t) ? MinOf(t) : n > MaxOf(t) ? MaxOf(t) : n;
 
     /// <summary>A plain (proved) result: refused if it is not in range (FIX06).</summary>
-    public static Int128 Proved(IntType t, string op, Int128 n) {
+    public static BigInteger Proved(IntType t, string op, BigInteger n) {
         if (n < MinOf(t) || n > MaxOf(t)) {
             throw new Refusal("FIX06", $"{op} on {Name(t)} overflows: the exact result {n} is outside [{MinOf(t)}, {MaxOf(t)}]; prove the range, or write {op}.wrap or {op}.sat");
         }
@@ -230,13 +231,13 @@ public static class Int {
     }
 
     /// <summary>Applies <paramref name="op"/> (<c>add sub mul</c>, each with <c>.wrap</c> or <c>.sat</c> or plain).</summary>
-    public static Int128 Arith(IntType t, string op, Int128 a, Int128 b) {
+    public static BigInteger Arith(IntType t, string op, BigInteger a, BigInteger b) {
         In(t, a);
         In(t, b);
         var dot = op.IndexOf('.');
         var basic = dot < 0 ? op : op[..dot];
         var form = dot < 0 ? "" : op[(dot + 1)..];
-        Int128 exact = basic switch {
+        BigInteger exact = basic switch {
             "add" => a + b,
             "sub" => a - b,
             "mul" => a * b,
@@ -250,21 +251,21 @@ public static class Int {
         };
     }
 
-    public static Int128 Div(IntType t, Int128 a, Int128 b) {
+    public static BigInteger Div(IntType t, BigInteger a, BigInteger b) {
         In(t, a);
         In(t, b);
         Divisible(t, a, b);
-        return a / b;  // Int128 division truncates toward zero
+        return a / b;  // BigInteger division truncates toward zero
     }
 
-    public static Int128 Rem(IntType t, Int128 a, Int128 b) {
+    public static BigInteger Rem(IntType t, BigInteger a, BigInteger b) {
         In(t, a);
         In(t, b);
         Divisible(t, a, b);
         return a - a / b * b;
     }
 
-    static void Divisible(IntType t, Int128 a, Int128 b) {
+    static void Divisible(IntType t, BigInteger a, BigInteger b) {
         if (b == 0) {
             throw new Refusal("FIX02", "division by zero: the divisor of div must be proved non-zero; guard it with 'if b != 0' or divide by a constant");
         }
@@ -273,16 +274,16 @@ public static class Int {
         }
     }
 
-    public static Int128 Shl(IntType t, Int128 a, int n) {
+    public static BigInteger Shl(IntType t, BigInteger a, int n) {
         In(t, a);
         Count(t, n);
         return Wrap(t, a << n);
     }
 
-    public static Int128 Shr(IntType t, Int128 a, int n) {
+    public static BigInteger Shr(IntType t, BigInteger a, int n) {
         In(t, a);
         Count(t, n);
-        return a >> n;  // arithmetic on Int128 equals the type's own: logical for an unsigned (non-negative) value
+        return a >> n;  // an exact arithmetic shift equals the type's own: logical for an unsigned (non-negative) value
     }
 
     static void Count(IntType t, int n) {
