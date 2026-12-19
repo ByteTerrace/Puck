@@ -37,7 +37,8 @@ fn state(index: u32, out: ptr) -> u32 {
   if step == 3 { return 1167 }
   store(u32, out, step)
   if step != 0 {
-    store(u16, out + 4, if step == 1 then 0x1000 else 0)
+    store(u16, out + 4, if step == 1 then 0x1001 else 0)
+    store(u8, out + 6, if step == 1 then 255 else 0)
     store(i16, out + 8, 32767)
     store(i16, out + 10, -32768)
     store(i16, out + 12, -1234)
@@ -135,6 +136,7 @@ fn device_events(host: Host, gpu: ptr, window: ptr) -> bool {
   Desktop.post(host, window, 0x101, 0x77, 0xC0000001)
   Desktop.post(host, window, 0x201, 1, 0x00050003)
   Desktop.post(host, window, 0x202, 0, 0x00050003)
+  Desktop.post(host, window, 0x20A, 0xFF880000, 0)
   for i in 0..4 {
     store(u32, address(pad) + 24, if i > 0 then i else 1)
     Os.pump(host, gpu + os, q)

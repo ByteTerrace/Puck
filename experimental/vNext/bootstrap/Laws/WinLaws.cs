@@ -130,13 +130,14 @@ public static partial class StubLaws {
         for (var i = 0; i < (int)r.Long(64); i++) {
             var p = 128 + i * 16;
             var kind = r.Word(p) & 65535;
-            if (kind == 5) { continue; } // real mouse motion
+            if (r.Word(p) == 5) { continue; } // real mouse motion
             Assert.True(last <= r.Word(p + 12), "event time never went backwards");
             last = r.Word(p + 12);
             events.Add($"{kind}:{r.Word(p) >> 16}@{r.Word(p + 4)}={unchecked((int)r.Word(p + 8))}");
         }
-        Assert.Equal("3:119@0=1 4:2@0=43459 4:4@0=-2103861264 3:119@0=0 6:1@0=1 6:1@0=0 " +
-            "1:0@2=32767 1:1@2=32767 1:3@2=-1234 2:304@2=1 2:304@2=0 1:0@2=0 1:1@2=0 1:3@2=0",
+        Assert.Equal("3:119@0=1 4:2@0=43459 4:4@0=-2103861264 3:119@0=0 6:1@0=1 6:1@0=0 5:1@0=-120 " +
+            "1:0@2=32767 1:1@2=32767 1:3@2=-1234 1:2@2=32767 2:544@2=1 2:304@2=1 " +
+            "1:2@2=0 2:544@2=0 2:304@2=0 1:0@2=0 1:1@2=0 1:3@2=0",
             string.Join(" ", events), "key, UTF-8, pointer, XInput changes and disconnect");
         Console.WriteLine($"input: {events.Count} ordered events across ring wrap, last at {last} ms");
     }
