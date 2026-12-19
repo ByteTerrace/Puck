@@ -101,7 +101,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     public Range Saturate(Range limits) => new(
         BigInteger.Clamp(Low, limits.Low, limits.High),
         BigInteger.Clamp(High, limits.Low, limits.High),
-        NotZero && limits.Low < 0 && limits.High > 0);
+        NotZero && (Low >= 0 || limits.Low < 0));
 
     /// <summary>The range with a zero at either end cut off, once zero is excluded.</summary>
     public Range Without0() => Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true };
