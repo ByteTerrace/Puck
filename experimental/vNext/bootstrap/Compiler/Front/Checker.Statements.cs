@@ -25,7 +25,7 @@ public sealed partial class Checker {
     }
 
     void Entry(Syntax s) {
-        var f = new FunctionSymbol("entry", s) { Effect = Effect.Node, Node = (s.Span, "it is the program's entry") };
+        var f = new FunctionSymbol("entry", s) { Node = "it is the program's entry" };
         Header(f);
         functions.Remove("entry");
         module.Functions.Remove(f);
@@ -117,7 +117,7 @@ public sealed partial class Checker {
             Introduce(p);
         }
         f.Body = Statements(block, f.Result);
-        if (f.Reads || f.Body.Count > 0 && said.Count > 0) {
+        if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
             Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, problem, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
         }
         said.Clear();
@@ -139,13 +139,8 @@ public sealed partial class Checker {
         if (Declare(v.Name, v.Kind == VariableKind.Push ? "a push member" : v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
             locals.Add(v.Name, v);
         }
-        Touch(v.Type, v.Span, current);
-        if (where == Where.Shader && v.Type.Leaves.FirstOrDefault(l => l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32)) is { } bad) {
-            Error("E003", v.Span, $"'{v.Name}' is {Ty.Spell(bad)}, and shaders have bool, i32, u32 and f32 only", Replace(declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End), bad.IsVector ? $": f32x{bad.Lanes}" : ": f32"));
-        }
-        if (where is Where.Tick or Where.Migrate && v.Type.Leaves.Any(l => l.IsFloat)) {
-            Floats(v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End), $": {FixedFor(v.Type)}");
-        }
+        Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
+            leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": f32x{leaf.Lanes}" : ": f32");
     }
 
     void Retire(Variable v) {
@@ -707,7 +702,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
-                current.Node ??= (call.Span, "it writes memory");
+                current.Node ??= "it writes memory";
                 return Start(type, bytes, args[1].Value, args[0].Value) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);
@@ -716,7 +711,7 @@ public sealed partial class Checker {
                 Error(where == Where.Shader ? "E003" : "E002", call.Span, $"store writes memory, which {(where == Where.Shader ? "shaders" : "simulation")} cannot reach; assign a state field", Stand(call.Span, ""));
                 return null;
             }
-            current.Node ??= (call.Span, "it writes memory");
+            current.Node ??= "it writes memory";
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         var bound = Bind(call, null);

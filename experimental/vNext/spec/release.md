@@ -10,7 +10,7 @@ The reader and writer are `bootstrap/Formats/Release.cs`.
 The root, publishers and nodes have separate keys and one scheme, `ecdsa-p384-sha384`.
 [.NET ECDsa](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dsasignatureformat)
 signs the entire signing input with P-384 and SHA-384 ([FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final)).
-The provider supplies key generation, randomness and curve operations. See [local timings](../design/probes-p3/pq-sign/RESULTS.md).
+The provider supplies key generation, randomness and curve operations.
 
 - A public key is the 97-byte [SEC1 uncompressed point](https://www.rfc-editor.org/rfc/rfc5480#section-2.2)
   `04 ‖ X ‖ Y` on P-384. The private file holds the 48-byte scalar. Keep it local.
@@ -119,10 +119,24 @@ world <family> <nonce> <hash>     zero or more: a world this machine created, wi
 checkpoint <WorldId> <newer> [<older> [<aside>]]
                                   zero or more: the checkpoint a world line's world resumes after (spec/input.md §4), the one
                                   it continued, and one set aside (below); sorted by WorldId, each once
+record <hash>                     the last line: the SHA-256 of every byte before it
 ```
 
-A record is at most 53,312 bytes: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 270
+Every line is one of these, in this order, and each key but `world` and `checkpoint` stands once; two worlds have two WorldIds. A reader that meets any
+other line refuses the record and does not pass over it, since it may be the one that says where a world's saves are (`stub/record-resealed`).
+
+A record is at most 53,312 bytes before its last line: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 270
 bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
+
+**The record knows when it is not itself.** Whoever writes it adds its last line, and the stub, the selector and the C# reference check that line before they use a
+word of the rest. A record that does not match is refused (`REL17`): nothing starts and nothing is written. Without it a damaged byte in a world's or a
+checkpoint's line, or a line gone missing, would be a world that has no checkpoint, and it would begin again. The checkpoints themselves are still in the
+store then, so a copy of the file `install` put back is all that is needed. Law `stub/record-every-byte`: each byte of a record changed, lost or doubled, and the record
+cut after each. This also refuses records made before the last line was introduced. An open or read error reports the operation and OS
+error, so the player can release the file and retry. Only an absent file permits a fresh install. A launch alone never creates it.
+With the file gone, installing again creates new identities beside the old saves. Restore a known good copy before reinstalling
+to keep playing those worlds (`stub/record-open`).
+
 It gives no world up, so a release with a new family for a record that has 120 is refused (`REL33`): as an update, and the installed one runs on;
 and as the installed one, which then does not run.
 
@@ -136,7 +150,7 @@ next launch resumes from the last checkpoint kept or, with none, at genesis with
 
 **A world's checkpoints.** A world's three names are on one line because they change together, so no reader sees one without the others. A name
 it does not have is 64 zeros, left out at the line's end; a line of one name is a whole one, as records had before there were more. A
-line of any other form is refused (`REL17`), and so is the launch, since a world whose checkpoint is not known must not begin at genesis.
+line of any other form, one of a world that no world line has, or a second one of a world is refused (`REL17`), and so is the launch, since a world whose checkpoint is not known must not begin at genesis.
 
 A checkpoint leaves the line only for one that continues it. `host.checkpoint` is given the checkpoint its run resumed from, and the stub holds
 the rule, whatever the node does:
@@ -375,7 +389,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} key {key}; it was altered or signed by another key, so fetch it again` |
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
-| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, and for a record past its bounds `the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows` |
+| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, for a record that is not as it was written `the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it`, with what to do, and for one past its bounds `the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or a line that is none of a record's; write the record as spec/release.md §4 shows` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |
@@ -402,4 +416,4 @@ it: a selector update staged as a trial selector that the old selector launches 
 Regeneration keeps a valid signature when its input is unchanged so names stay stable.
 
 The `p384/` laws run the [refusal table](vectors/README.md#ecdsa-p384-sha384) against the signed files, checking the original before each change, and the `std/`
-[laws](vectors/README.md#std) check the language's own SHA-384 and verifier. The CLI and the [independent verifier](../design/probes-p3/README.md) use the same wire format.
+[laws](vectors/README.md#std) check the language's own SHA-384 and verifier. The CLI uses the same wire format.

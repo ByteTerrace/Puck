@@ -39,7 +39,12 @@ public sealed record Binding(string Builtin, int Location = -1) {
     public override string ToString() => Location >= 0 ? $"@location({Location})" : "@" + Builtin;
 }
 
-public enum Effect { Pure, Sim, Present, Gpu, Node }
+/// <summary>
+/// What a function does, as a set, and one may call another whose effect its own holds (spec/pir.md §4): <c>Sim</c> reaches memory
+/// through its parameters, <c>Floats</c> computes in floats, <c>Present</c> does both and <c>Node</c> everything a CPU does.
+/// </summary>
+[Flags]
+public enum Effect { Pure = 0, Sim = 1, Floats = 2, Present = Sim | Floats, Node = 4 | Present, Gpu = 8 | Floats }
 public enum Stage { None, Vertex, Fragment, Compute }
 
 /// <summary>A region: a block with parameters, ending in its terminator (spec/pir.md §2).</summary>
@@ -72,8 +77,8 @@ public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B)
     public override IEnumerable<Value> Uses => [A, B];
 }
 
-/// <summary>The whole product of two 64-bit integers: u64 × u64 is a u128, and i64 × i64 an i128 (spec/pir.md §3.5).</summary>
-public sealed record MultiplyWide(Value Result, Value A, Value B) : Instr {
+/// <summary>The whole product of two 64-bit integers: u64 × u64 is a u128, and i64 × i64 an i128; or the u128 of two u64 multiplied without carries (spec/pir.md §3.5).</summary>
+public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
 }
@@ -189,6 +194,11 @@ public sealed record Sha256Step(Value Result, Sha256Op Op, Seq<Value> Words) : I
 public sealed record CpuId(Value Result, Value Leaf, Value Subleaf) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Leaf, Subleaf];
+}
+
+/// <summary>Node code only: the state enabled by the OS (XGETBV with ECX = 0). Requires CPUID.1:ECX.OSXSAVE.</summary>
+public sealed record Xcr0(Value Result) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
 }
 
 /// <summary>An address a constant number of bytes past another.</summary>

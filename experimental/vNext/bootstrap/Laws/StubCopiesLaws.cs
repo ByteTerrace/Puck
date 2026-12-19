@@ -25,7 +25,7 @@ public static partial class StubLaws {
             var second = channel.Release(2, a.Bytes);
             channel.Answer = (path, _, _) => {
                 if (path == $"/o/{second.Objects[0].Hash}") {
-                    File.WriteAllText(install, File.ReadAllText(install).Replace(old.ToString(), newer.ToString(), StringComparison.Ordinal));
+                    File.WriteAllText(install, InstallRecord.Sealed(File.ReadAllText(install).Replace(old.ToString(), newer.ToString(), StringComparison.Ordinal)));
                 }
                 return Task.FromResult(false);
             };
@@ -41,7 +41,7 @@ public static partial class StubLaws {
             File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));       // so this copy asks for it, between reading the record and making its world
             channel.Answer = (path, _, _) => {
                 if (path.StartsWith("/o/", StringComparison.Ordinal)) {
-                    File.AppendAllText(install, $"{line}checkpoint {world} {newer}\n");
+                    File.WriteAllText(install, (RecordOf(store) with { Worlds = new[] { new InstalledWorld("slice", new string('1', 32), world) }, Checkpoints = new[] { new InstalledCheckpoint(world, newer) } }).Text);
                 }
                 return Task.FromResult(false);
             };
@@ -59,8 +59,8 @@ public static partial class StubLaws {
         var worlds = new[] { Named("world one"), Named("world two") };
         var zero = new string('0', 64);
         Directory.CreateDirectory(store);
-        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {Named("a stub")}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {zero}\nsequence 1\n"
-            + string.Concat(worlds.Select((w, i) => $"world slice {new string((char)('1' + i), 32)} {w}\n")));
+        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Named("a stub")}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {zero}\nsequence 1\n"
+            + string.Concat(worlds.Select((w, i) => $"world slice {new string((char)('1' + i), 32)} {w}\n"))));
         var plans = worlds.Select((w, k) => {
             var image = ImageOf(Compile($$"""
                 module Copy{{k}}

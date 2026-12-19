@@ -107,7 +107,7 @@ and state, the commits since the first leg's base, what the next CLI's
 environment needs (`AgentCli.BatonHint`) and an optional note. A plan
 (`AgentRelayRequest.Then`, `Cycle`, `MaxLegs`) writes each leg's own request
 for the following `AgentLegSpec` before the leg starts. Only a successful leg reporting `PUCK converged` with current evidence for every id ends a plan as `converged`.
-`AgentMission` reads the checkout's working terms at each delivery. `AgentChecks` rejects a dirty hand-off and checks committed changes through `puck gate --fast`. Failed checks return their tail to the session for up to three attempts in total. Full status shows the ordered
+`AgentMission` reads the checkout's working terms at each delivery. `AgentChecks` rejects a dirty hand-off and checks committed changes through `puck gate --fast`, except where they lie in `experimental/vNext` alone, whose laws the leg runs itself. Failed checks return their tail to the session for up to three attempts in total. Full status shows the ordered
 `relay.legs` with per-leg commit counts, any pending `relay.next`, the hold and
 `relay.converged`.
 

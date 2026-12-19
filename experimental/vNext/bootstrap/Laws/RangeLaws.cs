@@ -69,6 +69,27 @@ public static class RangeLaws {
         Console.WriteLine($"front/ranges-hold: {all.Count} intervals by {all.Count}; the share of low and high bounds that some value reaches: {tally}");
     }
 
+    [Law("front/clmul-ranges")]
+    public static void Carryless() {
+        // Check whole small intervals (with and without zero), the top bit transition and the largest words.
+        var top = BigInteger.One << 63;
+        var all = Intervals(0, 7).Concat([new Range(top - 2, top + 2), new Range(ulong.MaxValue - 3, ulong.MaxValue)]).ToArray();
+        foreach (var a in all) {
+            foreach (var b in all) {
+                var made = Range.Carryless(a, b);
+                foreach (var x in Members(a)) {
+                    foreach (var y in Members(b)) {
+                        if (!Holds(made, Int.Carryless(x, y))) {
+                            throw new LawFailure($"clmul({x}, {y}) outside {made} for {a} and {b}");
+                        }
+                    }
+                }
+            }
+        }
+        var word = new Range(0, ulong.MaxValue);
+        Assert.Equal(new Range(0, (BigInteger.One << 127) - 1), Range.Carryless(word, word), "the top bit stays clear");
+    }
+
     [Law("front/ranges-join")]
     public static void Joins() {
         var all = Intervals(Least, Most).ToList();

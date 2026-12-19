@@ -6561,7 +6561,7 @@ The latest turn has one of seven states (`AgentRunState`).
 - **`lost`** means there is no end record and no remaining evidence of a
   live turn or launch.
 
-The supervisor queues a CLI at 90% observed commit charge and reports the wait in activity. It checks changed Puck revisions with `puck gate --fast --merge-base <starting-commit> --suite-jobs 1` once 10 GiB is free. A dirty tree or failed gate sends feedback to the session for up to three attempts in all.
+The supervisor queues a CLI at 90% observed commit charge and reports the wait in activity. It checks changed Puck revisions with `puck gate --fast --merge-base <starting-commit> --suite-jobs 1` once 10 GiB is free, unless only `experimental/vNext` changed. A dirty tree or failed gate sends feedback to the session for up to three attempts in all.
 
 ### `puck agents probe`—live machine and CLI report
 

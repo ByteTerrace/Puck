@@ -167,6 +167,38 @@ public static unsafe class BitLaws {
         }
     }
 
+    /// <summary>The product without carries in the language: a constant, what its range proves, a tick that calls it, and the refusals.</summary>
+    [Law("front/clmul")]
+    public static void Carryless() {
+        var m = Lowered("""
+            module Clear
+            const nine: u128 = clmul(3, 7)
+            const primes: [u8; 8] = (2, 3, 5, 7, 11, 13, 17, 19)
+            export fn spread(x: u64) -> u64 { return wrap(u64(clmul(x, 18446744073709551615))) }
+            export fn proved(x: u64, y: u64) -> u64 { return u64(primes[clmul(x & 3, y & 3)]) + u64(nine) }
+            export fn divided(x: u64) -> u64 { return 100 / u64(clmul(max(x & 7, 4), 8)) }
+            """);
+        using var native = Native.Load(m, ["spread", "proved", "divided"]);
+        // Each bit comes out as how many ones lie at or under it, odd or even: the prefix of ones that a quote begins and ends.
+        foreach (var x in Words(64, 50)) {
+            var want = 0UL;
+            for (var i = 0; i < 64; i++) {
+                want |= (ulong)(BitOperations.PopCount(x << (63 - i)) & 1) << i;
+            }
+            Assert.Equal(want, (ulong)native.Call("spread", (long)x), $"spread({x})");
+        }
+        Assert.Equal((13L + 9, 3L), (native.Call("proved", 3, 3), native.Call("divided", 0)), "3 times 3 is 5, below eight; and 4 times 8 is never zero");
+        foreach (var (body, code, mended) in new[] {
+            ("fn f(x: i64, y: u64) -> u128 { return clmul(x, y) }", "T001", "clmul(u64(x), y)"), ("fn f(x: u32, y: u64) -> u128 { return clmul(y, x) }", "T001", "clmul(y, u64(x))"),
+            ("fn f(x: u64) -> u128 { return clmul(x) }", "T018", "clmul(x, 0)"), ("fn f(x: u64) -> u64 { return clmul(x, 3) }", "T001", "u64(clmul(x, 3))"),
+            ("const t: [u8; 4] = (1, 2, 3, 4)\nfn f(x: u64) -> u8 { return t[clmul(x & 3, 3)] }", "R005", "min(clmul(x & 3, 3), 3)"),
+        }) {
+            var c = FrontLaws.Compile($"module M\n{body}\n");
+            Assert.Equal(code, c.Diagnostics[0].Code, $"{body}: {string.Join("\n", c.Diagnostics)}");
+            Assert.True(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics).Contains(mended, StringComparison.Ordinal), $"{body} mends to {mended}:\n{Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics)}");
+        }
+    }
+
     /// <summary>A word read or written in big-endian order is one movbe. One that is also read as it lay keeps its load.</summary>
     [Law("x86/big-endian-is-movbe")]
     public static void BigEndian() {
@@ -207,7 +239,7 @@ public static unsafe class BitLaws {
     const string Pixels = """
         module bits
 
-        fn @whole(%at: f32) -> (u32) effect pure {
+        fn @whole(%at: f32) -> (u32) effect floats {
           %zero = const u32 0
           %one = const u32 1
           %n = loop bound 64 carry(%k: u32 = %zero) -> (u32) {

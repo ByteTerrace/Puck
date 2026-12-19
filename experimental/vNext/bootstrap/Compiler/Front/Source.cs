@@ -9,7 +9,7 @@ public readonly record struct Span(int Start, int End) {
 
 /// <summary>A source file: its path as the module names it (relative, <c>/</c>-separated) and its text.</summary>
 public sealed class Source {
-    /// <summary>The longest source, in characters (design/claude/core.md §10): every stage's memory follows from it.</summary>
+    /// <summary>The longest source, in characters: every stage's memory follows from it.</summary>
     public const int MostCharacters = 1 << 20;
 
     readonly int[] lines;

@@ -89,7 +89,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case MultiplyWide m:
-                Set(m.Result, [V(m.A)[0] * V(m.B)[0]]);
+                Set(m.Result, [m.Carryless ? Int.Carryless(V(m.A)[0], V(m.B)[0]) : V(m.A)[0] * V(m.B)[0]]);
                 break;
             case Carry c: {
                 var exact = c.Borrow ? V(c.A)[0] - V(c.B)[0] - V(c.In)[0] : V(c.A)[0] + V(c.B)[0] + V(c.In)[0];
@@ -196,6 +196,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case CpuId c:
                 // This machine claims nothing past the ISA's floor, so code that asks takes its portable path.
                 Set(c.Result, [0, 0, 0, 0]);
+                break;
+            case Xcr0 c:
+                Set(c.Result, [0]);
                 break;
             case Stack s: {
                 if (!buffers.TryGetValue(s.Result.Name, out var at)) {

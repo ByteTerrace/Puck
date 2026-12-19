@@ -14,7 +14,7 @@ public sealed class Beliefs {
     public static readonly string[] Rules = [
         "name", "field or counter narrowed", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "rotl", "rotr", "not", "min", "max", "add.wrap", "sub.wrap", "mul.wrap", "add.sat", "sub.sat", "mul.sat",
         "fixed add", "fixed sub", "fixed mul", "fixed div", "fixed min", "fixed max", "fixed neg", "fixed abs", "fixed clamp", "abs", "popcount", "lzcnt", "tzcnt", "bswap", "clamp", "if",
-        "widened", "wrapped, fits", "wrapped", "saturated", "whole to fixed", "fixed32 to fixed", "fixed to fixed32", "round", "floor", "table", "mul_wide", "number to enum", "enum to number",
+        "widened", "wrapped, fits", "wrapped", "saturated", "whole to fixed", "fixed32 to fixed", "fixed to fixed32", "round", "floor", "table", "mul_wide", "clmul", "number to enum", "enum to number",
     ];
 
     readonly Dictionary<string, (long Tried, long Low, long High)> rules = new(StringComparer.Ordinal);
@@ -34,7 +34,7 @@ public sealed class Beliefs {
             Cast { Op: ConvertOp.Narrow } => "saturated",
             Cast c => c.A.Range.Within(Range.Of(c.Type.Pir!)) ? "wrapped, fits" : "wrapped",
             TableRead => "table",
-            WideProduct => "mul_wide",
+            WideProduct p => p.Carryless ? "clmul" : "mul_wide",
             Retyped r => r.Type is Ty.Enum ? "number to enum" : "enum to number",
             _ => "name",
         };

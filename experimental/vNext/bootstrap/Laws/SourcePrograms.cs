@@ -164,7 +164,7 @@ public static class SourcePrograms {
                     0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
                     7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed")})", 8 when type == "u32" => $"primes[{V("u32")}]",
-                    8 when type == "u128" => $"mul_wide({V("u64")}, {V("u64")})", 8 when type == "i128" => $"mul_wide({V("i64")}, {V("i64")})",
+                    8 when type == "u128" => $"{Pick("mul_wide", "clmul")}({V("u64")}, {V("u64")})", 8 when type == "i128" => $"mul_wide({V("i64")}, {V("i64")})",
                     8 when type == "u64" => $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed")}))",
                     9 or 10 => Pick([.. Whole.Where(w => w != type)]) is var from ? Pick($"{type}({V(from)})", $"wrap({type}({V(from)}))", $"sat({type}({V(from)}))") : "",
                     11 => $"clamp({V(type)}, 1, 100)", 12 => $"clamp({V(type)}, {V(type)}, {V(type)})", 13 => type[0] == 'i' ? Pick($"abs({V(type)})", $"(-{V(type)})") : $"(~{V(type)})",

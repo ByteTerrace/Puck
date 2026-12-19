@@ -77,6 +77,10 @@ fn write_all(descriptor: i32, bytes: ptr, count: u64) -> bool {
 // Writes count bytes to standard output; false if the OS refused.
 export fn out(bytes: ptr, count: u64) -> bool { return write_all(1, bytes, count) }
 
+export fn report(text: ptr, count: u64) {
+  if not out(text, count) { write_all(2, text, count) }
+}
+
 // Opens an existing file for reading.
 export fn open_read(path: ptr) -> u64 { return handle(sys_open(path, 0x80000)) }
 

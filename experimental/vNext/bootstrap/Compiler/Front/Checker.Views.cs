@@ -313,7 +313,7 @@ public sealed partial class Checker {
             Error("E003", current.Syntax.Span, "a shader has no views; its buffers are indexed, and a value is pushed", Stand(current.Syntax.Span, ""));
             return UnknownValue;
         }
-        current.Reads = true;
+        current.Effect |= Effect.Sim;
         var read = new MemoryRead(type, at) { Only = only, Viewed = true };
         return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
     }
@@ -372,7 +372,7 @@ public sealed partial class Checker {
             return null;
         }
         Ty element = tableTypes.TryGetValue(table.Name, out var named) ? named : new Ty.Plain(table.Element);
-        current.Reads = true;
+        current.Effect |= Effect.Sim;
         return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(table.Values.Count), null);
     }
 
@@ -428,7 +428,7 @@ public sealed partial class Checker {
                 return where is Where.Tick or Where.Migrate ? Bad("E002", s.Span, $"whether bytes lie where a {element} may differs from machine to machine; read them by load, which takes any address", Stand(s.Span, "0"))
                     : Bad("R011", s.Span, $"{element} lies at multiples of {align}, and nothing says that these bytes do; give the let or the assignment an else, or read by load, which takes any address", Stand(s.Span, "0"));
             }
-            current.Node ??= (s.Span, $"it asks whether bytes lie where a {element} may, which differs from machine to machine");
+            current.Node ??= $"it asks whether bytes lie where a {element} may, which differs from machine to machine";
             Fail(new Comparison(Cmp.Eq, new Operate(Ty.U64, Arith.And, Mode.Proved, new Cast(Ty.U64, ConvertOp.Convert, v.At), Number(align - 1)), Number(0)));
         }
         return View(type, Vouch(v.At), length);

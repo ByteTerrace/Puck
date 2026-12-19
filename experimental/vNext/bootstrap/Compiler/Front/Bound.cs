@@ -75,11 +75,13 @@ public sealed record Advance(Expr From, Expr By, int Stride = 1) : Expr(Ty.Ptr) 
 public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
 /// <summary>The whole product of two words.</summary>
-public sealed record WideProduct(Ty Type, Expr A, Expr B) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
-/// <summary>a + b + in, or a - b - in, on u64: the word and what it carries out, as a record of the two.</summary>
+public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
 /// <summary>One of the processor's SHA-256 steps, and what it says of itself: node code's, since not every processor gives the same.</summary>
 public sealed record ShaStep(Sha256Op Op, Seq<Expr> Words) : Expr(Ty.Words) { public override bool Eager => false; }
 public sealed record ProcessorQuery(Expr Leaf, Expr Subleaf) : Expr(Ty.Words) { public override bool Eager => false; }
+/// <summary>Only after the OSXSAVE test succeeds.</summary>
+public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => false; }
+/// <summary>a + b + in, or a - b - in, on u64: the word and what it carries out, as a record of the two.</summary>
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
 /// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.F32, 2))) { public override bool Eager => At.Eager; }
@@ -123,17 +125,14 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public bool Exported { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
-    /// <summary>Why it is node code, when its own body says so.</summary>
-    public (Span Span, string What)? Node { get; set; }
-    /// <summary>Where its body or signature uses a float, when it does.</summary>
-    public Span? Float { get; set; }
-    /// <summary>Whether it reads memory through views, which a tick may: the same bytes lie there on every machine.</summary>
-    public bool Reads { get; set; }
+    /// <summary>Why it is node code, when it is.</summary>
+    public string? Node { get; set; }
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
     public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
-    public Effect Effect { get; set; } = Effect.Pure;
+    /// <summary>What its signature, its body and what it calls do.</summary>
+    public Effect Effect { get => Node is null ? field : Effect.Node; set; }
 }
 
 /// <summary>A function this module calls and does not define: an import's export, or a foreign one.</summary>

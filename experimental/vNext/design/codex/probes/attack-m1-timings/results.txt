@@ -1,8 +1,0 @@
-OS: Microsoft Windows 10.0.26300 X64 .NET 10.0.16
-
-[Cold dotnet CLI startup (11 runs)] min/median/max: 36.80 / 37.58 / 38.85 ms
-[RSA-3072 SHA256 Sign (4 KiB)]   min/median/max: 1.269 / 1.276 / 1.334 ms
-[RSA-3072 SHA256 Verify (4 KiB)] min/median/max: 0.028 / 0.028 / 0.030 ms
-[BigInteger.ModPow(3072b,65537)]  min/median/max: 0.197 / 0.201 / 0.255 ms
-[Pure 48-limb ModPow65537 (C#)]   min/median/max: 6.178 / 6.360 / 65.253 ms
-[512 B Create+Write+Flush(disk)]  min/median/max: 0.347 / 0.471 / 3.363 ms

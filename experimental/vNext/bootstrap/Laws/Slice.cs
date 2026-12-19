@@ -3,7 +3,7 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// The slice as models: the layouts, plan and inputs a compiler would produce for design/claude/core.md §9's world
+/// The slice as models: the layouts, plan and inputs a compiler would produce for worlds/slice
 /// (one shape steered by a stick). The vectors are made from these, so every piece checks against the same slice.
 /// </summary>
 public static class Slice {

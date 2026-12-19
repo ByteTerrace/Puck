@@ -14,6 +14,12 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
 | `Root` | the compiled-in root: for a release `root.puck`, the owner's public key as `puck-channel root` prints it, which the owner generates and the repository does not hold; for the laws `test-root/root.puck` |
 
+## Processor check
+
+The selector and stub call `Cpu.lacks` before reading arguments. On failure they report the missing feature to standard
+output and exit 1. If the write fails, a Windows GUI launch shows a message box and Linux tries standard error.
+Laws `std/processor-probe`, `x86/processor-baseline` and `stub/processor-refusal` exercise the checks and the report.
+
 ## Quit
 
 The stub owns one quit word (HostTable entry 28, in the os module's cell) and listens for it once per process, before an
@@ -29,7 +35,9 @@ A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a qu
 `install` decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`,
 `stub/kill-restart` and `stub/kill-write-win` cover these launches.
 
-The selector and stub read the same install record through `Cas.read_install`. Its bound covers
+The selector and stub read the same install record through `Cas.read_install`, which checks the record's last line, the SHA-256 of
+all before it, and gives the lines without it; `write_install` adds it. A record that does not match is refused (`REL17`), starts nothing and is left as it lies
+(`stub/record-every-byte`). Its bound covers
 the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
 the current release; `Cas.replace_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
 `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.

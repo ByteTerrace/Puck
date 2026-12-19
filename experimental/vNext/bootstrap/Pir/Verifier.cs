@@ -43,19 +43,17 @@ public static class Verifier {
             new FunctionCheck(f, functions, pushes, externals, symbols, tables).Run();
         }
         Acyclic(m, functions);
-        // Pure helpers still have to be legal at each inlining site. Check once per target
-        // effect even when many paths through the call graph reach the same helper.
-        var seen = new HashSet<(string, Effect)>();
-        void CheckHelpers(Function caller, Effect effect) {
-            foreach (var name in Calls(caller.Body)) {
-                // Another module's export was checked there, against the effect its interface states.
-                if (!functions.TryGetValue(name, out var helper) || helper.Effect != Effect.Pure || !seen.Add((name, effect))) continue;
-                new FunctionCheck(helper with { Effect = effect }, functions, pushes, externals, symbols, tables).Run();
-                CheckHelpers(helper, effect);
+        // What a GPU function calls keeps within the GPU's types and instructions too. Each is checked once, however many paths reach it.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void AsGpu(Function caller) {
+            foreach (var helper in Calls(caller.Body).Select(name => functions[name]).Where(h => h.Effect != Effect.Gpu && seen.Add(h.Name))) {
+                new FunctionCheck(helper with { Effect = Effect.Gpu }, functions, pushes, externals, symbols, tables).Run();
+                AsGpu(helper);
             }
         }
-        foreach (var f in m.Functions.Where(f => f.Effect is Effect.Sim or Effect.Gpu))
-            CheckHelpers(f, f.Effect);
+        foreach (var f in m.Functions.Where(f => f.Effect == Effect.Gpu)) {
+            AsGpu(f);
+        }
     }
 
     static void CheckPushLayout(PushBlock p) {
@@ -193,14 +191,8 @@ public static class Verifier {
         }
 
         void TypeAllowed(PType t, string what) {
-            switch (f.Effect) {
-                case Effect.Sim:
-                    Require.That(!t.IsFloat, "PIR08", $"{Where}: {what} is {t}, and sim code may not use floats: simulation must give the same bits on every machine; use fixed, or move this into present code");
-                    break;
-                case Effect.Gpu:
-                    Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16, "PIR11", $"{Where}: {what} is {t}, outside the GPU subset (bool, i32, u32, f32, f16 and their vectors); convert it on the CPU before pushing it");
-                    break;
-            }
+            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"{Where}: {what} is {t}, and a {Named(f.Effect)} function uses no floats, whose bits differ between machines; use fixed, or give the function an effect with floats");
+            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16, "PIR11", $"{Where}: {what} is {t}, outside the GPU subset (bool, i32, u32, f32, f16 and their vectors); convert it on the CPU before pushing it");
         }
 
         void Define(Value v) {
@@ -323,7 +315,7 @@ public static class Verifier {
 
         void Effects(Instr instr) {
             var memory = instr is Load or Store or Offset or Indexed or Atomic;
-            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect == Effect.Sim && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or Stack or CallPointer or Atomic or Sha256Step or CpuId or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
+            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or Stack or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:
@@ -332,7 +324,7 @@ public static class Verifier {
                         Require.That(!b.A.Type.IsSigned, "PIR11", $"{Where}: a signed rem is outside the GPU subset (NVIDIA answers it wrongly for negative operands); prove the operands non-negative and use u32");
                     }
                     break;
-                case Effect.Pure:
+                case Effect.Pure or Effect.Floats:
                     Require.That(!memory && instr is not PushLoad, "PIR08", $"{Where}: {Name(instr)} reads or writes memory, and a pure function touches none; pass the values as parameters, or give the function an effect");
                     break;
                 default:
@@ -345,8 +337,7 @@ public static class Verifier {
                 Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"{Where}: push block '{p.Block}' has no member '{p.Member}' of type {p.Result.Type}; read a declared member with its type");
             }
             if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
-                var may = e.Convention != Convention.Puck ? f.Effect == Effect.Node : MayCall(e.Effect);
-                Require.That(may, "PIR09", $"{Where} ({f.Effect.ToString().ToLowerInvariant()}) calls external @{e.Name} ({e.Effect.ToString().ToLowerInvariant()}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Require.That(f.Effect != Effect.Gpu && f.Effect.HasFlag(e.Effect), "PIR09", $"{Where} ({Named(f.Effect)}) calls external @{e.Name} ({Named(e.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
                 Matches(x.Args.Take(e.Params.Count), e.Params, $"@{e.Name}'s arguments");
                 Require.That(x.Args.Count == e.Params.Count || e.Variadic, "PIR06", $"{Where}: @{e.Name}'s arguments are {e.Params.Count} values but {x.Args.Count} are given; give one per parameter");
                 Matches(x.Results, e.Results, $"@{e.Name}'s results");
@@ -354,19 +345,13 @@ public static class Verifier {
                 Require.That(functions.TryGetValue(c.Callee, out var g), "PIR09", $"{Where}: calls @{c.Callee}, which this module does not define; define it or call another");
                 Require.That(g!.Stage == Stage.None, "PIR09", $"{Where}: calls @{g.Name}, a stage entry; entries are called by the pipeline, not by code");
                 Require.That(g.Inbound == Convention.Puck, "PIR09", $"{Where}: calls @{g.Name}, which foreign code enters; take its address for the OS, or call a Puck function");
-                Require.That(MayCall(g.Effect), "PIR09", $"{Where} ({f.Effect.ToString().ToLowerInvariant()}) calls @{g.Name} ({g.Effect.ToString().ToLowerInvariant()}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Require.That(f.Effect.HasFlag(g.Effect), "PIR09", $"{Where} ({Named(f.Effect)}) calls @{g.Name} ({Named(g.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
                 Matches(c.Args, g.Params.Select(p => p.Type), $"@{g.Name}'s arguments");
                 Matches(c.Results, g.Results, $"@{g.Name}'s results");
             }
         }
 
-        bool MayCall(Effect callee) => f.Effect switch {
-            Effect.Pure => callee == Effect.Pure,
-            Effect.Sim => callee is Effect.Sim or Effect.Pure,
-            Effect.Present => callee is Effect.Present or Effect.Pure,
-            Effect.Gpu => callee is Effect.Gpu or Effect.Pure,
-            _ => callee != Effect.Gpu,
-        };
+        static string Named(Effect effect) => effect.ToString().ToLowerInvariant();
 
         void Typecheck(Instr instr) {
             void Is(bool ok, string why) => Require.That(ok, "PIR04", $"{Where}: {Name(instr)} {why}");
@@ -389,6 +374,7 @@ public static class Verifier {
                     break;
                 }
                 case MultiplyWide m:
+                    Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "takes two u64 to a u128");
                     Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"takes two u64 to a u128, or two i64 to an i128, not {m.A.Type} and {m.B.Type} to {m.Result.Type}");
                     break;
                 case Carry c:
@@ -404,6 +390,9 @@ public static class Verifier {
                     break;
                 case Sha256Step h:
                     Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"takes {Sha256Step.Takes(h.Op)} vec4<u32> and gives one");
+                    break;
+                case Xcr0 x:
+                    Is(x.Result.Type == PType.Of(Kind.U64), "gives a u64");
                     break;
                 case CpuId c:
                     Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "takes a leaf and a subleaf, each a u32, and gives a vec4<u32>");

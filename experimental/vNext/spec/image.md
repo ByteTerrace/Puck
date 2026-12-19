@@ -24,7 +24,7 @@ off  size  field
 0    8     magic 50 55 43 4B 50 4B 4D 01 ("PUCKPKM", version 1)
 8    4     header size = 96
 12   4     flags = 0
-16   4     isa = 1: x86-64-v3 with the Puck ABI (spec/abi.md §1); an image is per instruction set, never per OS
+16   4     isa = 1: x86-64-v3 and PCLMULQDQ with the Puck ABI (spec/abi.md §1); an image is per instruction set, never per OS
 20   4     page = 4096
 24   32    interface hash of the module's interface product
 56   4     text size, bytes (text is at RVA 0)

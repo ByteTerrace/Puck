@@ -35,7 +35,6 @@ The refusal table names a fixture, field, replacement and code per law. `n` is t
 `max` is 48 bytes of FF, and `short` and `long` change length by one byte. The `signed-by` rows sign the same
 input with a different test key. The `byte` rows change one byte of the signed input, keeping the signature.
 The `release/signatures` and `input/signed-files` laws verify the original files.
-Run `node design/probes-p3/verify.mjs` from vNext to check these records independently with Node 26 and OpenSSL 3.5.
 
 The [independent probes](../../design/probes-spec/README.md) compare decoded PKM and TickInput fields and
 refusals and follow `input/slice-spin` through migration, tick, chain, state and present bytes.
@@ -53,7 +52,7 @@ Of [arithmetic.md](../arithmetic.md): tables.
 | Vector | Expect | Shows |
 |---|---|---|
 | `add.txt` | every line | fixed add, sub, neg, abs, min, max, clamp: `<op> <type> <raw operands...> = <raw result>` (spec/arithmetic.md §2). |
-| `bits.txt` | every line | A word's bits (spec/arithmetic.md §3): `rotl\|rotr <type> <a> <n> = <result>`, `bswap\|popcount\|lzcnt\|tzcnt <type> <a> = <result>`. |
+| `bits.txt` | every line | A word's bits (spec/arithmetic.md §3): `rotl\|rotr <type> <a> <n> = <result>`, `bswap\|popcount\|lzcnt\|tzcnt <type> <a> = <result>`, `clmul u64 <a> <b> = <result>`, made by the plain loop of its definition. |
 | `convert.txt` | every line | Conversions (spec/arithmetic.md §2): `<op> <operand> = <result>`. |
 | `div.txt` | every line | fixed div: `div <type> <raw a> <raw b> = <raw result>`; result = RNE(a·65536 / b), saturated (spec/arithmetic.md §2). |
 | `int.txt` | every line | Integers (spec/arithmetic.md §3): `<op> <type> <a> [<b>] = <result>`; operations add sub mul, each plain (proved), .wrap or .sat; div rem (truncating); shl shr. |
@@ -418,6 +417,7 @@ Of [release.md](../release.md): text.
 | `refuse-family` | refuse REL01 | a world whose family is 65 bytes |
 | `refuse-header` | refuse REL01 | the first line names version 2 |
 | `refuse-hex` | refuse REL03 | the signer hash in upper case |
+| `refuse-install-damaged` | refuse REL17 | one digit of a world's checkpoint line changed, so that the last line is another record's |
 | `refuse-install` | refuse REL17 | attempts 3 |
 | `refuse-missing` | refuse REL02 | the signature line is missing |
 | `refuse-nonce` | refuse REL03 | a nonce of one byte |
@@ -431,7 +431,7 @@ Of [release.md](../release.md): text.
 | `refuse-world-order` | refuse REL06 | the worlds out of nonce order |
 | `refuse-worlds` | refuse REL32 | 49 worlds, and a launch takes 48 |
 
-Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signature`, `release/signatures`, `release/signed`, `release/signing-settings`, `release/tool`.
+Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/install-utf8`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signature`, `release/signatures`, `release/signed`, `release/signing-settings`, `release/tool`.
 
 ### ecdsa-p384-sha384
 
@@ -506,29 +506,19 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `control` | accept | Structured control flow for the back ends to lower: an if with merged results, a bounded loop with an index and carried values, a loop that exits early by 'while', and a pure function called from both sim and gpu code. |
 | `node` | accept | What only CPU code has (spec/pir.md §3.2), and only the node mostly: a read-only table, a data cell, externals of both kinds, a frame buffer, strided addresses, words threads share, calls through an address, and a function the OS enters. |
 | `refuse/atomic-operand` | refuse PIR04 |  |
-| `refuse/atomic-sim` | refuse PIR08 |  |
 | `refuse/atomic-type` | refuse PIR04 |  |
 | `refuse/bound` | refuse PIR07 | A loop whose bound is 0: every loop has a static bound of at least 1. |
 | `refuse/builtin-twice` | refuse PIR10 |  |
 | `refuse/divisor` | refuse PIR13 |  |
 | `refuse/duplicate` | refuse PIR12 | Two functions named @f. |
 | `refuse/escaped-fact` | refuse PIR03 |  |
-| `refuse/float-sim` | refuse PIR08 | A sim function that computes in f32. |
-| `refuse/foreign-sim` | refuse PIR09 |  |
-| `refuse/gpu-type` | refuse PIR11 | A fixed value in gpu code: fixed is converted on the CPU before it is pushed. |
 | `refuse/least` | refuse PIR13 |  |
 | `refuse/lookup` | refuse PIR13 |  |
 | `refuse/nonbool-if` | refuse PIR04 |  |
 | `refuse/parse` | refuse PIR01 | A missing comma between operands. |
-| `refuse/pointer-number` | refuse PIR08 |  |
-| `refuse/pure-float` | refuse PIR08 | A sim function calling a pure function that uses floats. |
-| `refuse/pure-gpu-type` | refuse PIR11 |  |
-| `refuse/pure-rem` | refuse PIR11 |  |
 | `refuse/push-layout` | refuse PIR10 | A push block that puts a vec4&lt;f32> at 8, where std430 puts it at 16. |
 | `refuse/recursion` | refuse PIR09 | @f calls itself. |
 | `refuse/shift` | refuse PIR13 |  |
-| `refuse/srem` | refuse PIR11 | A signed remainder in gpu code. |
-| `refuse/stack-pure` | refuse PIR08 |  |
 | `refuse/stage` | refuse PIR10 | A vertex entry without its @position result. |
 | `refuse/table` | refuse PIR04 |  |
 | `refuse/terminator` | refuse PIR05 | The function body does not end with return. |
@@ -536,13 +526,13 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `refuse/types` | refuse PIR04 | add of an i32 and a u32. |
 | `refuse/undefined` | refuse PIR03 | %y is defined inside the if region and used after it: no definition reaches the use. |
 | `refuse/yield` | refuse PIR06 | The then region yields an f32 where the if declares i32. |
-| `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2 (design/claude/core.md §9 is its dated first form). |
+| `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2. |
 | `stripes` | accept | A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours. |
 
-Laws beside one for each file: `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`.
+Laws beside one for each file: `pir/clmul`, `pir/control-runs`, `pir/effects`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`, `pir/xcr0`.
 
 ### std
 
 Of [release.md](../release.md): laws alone: std's hashes and signatures against .NET's and the outside references above.
 
-Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.
+Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/processor-floor`, `std/processor-probe`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.

@@ -174,7 +174,7 @@ public static class Routines {
         }
 
         # One rounding: the top 39 bits or more as a word, its last bit standing for every bit below, then a power of two.
-        fn @f32_u128(%a: u128) -> (f32) effect pure {
+        fn @f32_u128(%a: u128) -> (f32) effect floats {
           %word = const u128 64
           %zero = const u64 0
           %one = const u64 1
@@ -215,7 +215,7 @@ public static class Routines {
           return %r
         }
 
-        fn @f32_i128(%a: i128) -> (f32) effect pure {
+        fn @f32_i128(%a: i128) -> (f32) effect floats {
           %zero = const i128 0
           %an = lt %a, %zero
           %am = sub.wrap %zero, %a

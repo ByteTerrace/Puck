@@ -147,8 +147,8 @@ laws: stub/ release/
 
 bug: a world goes on from the checkpoint before its newest
 in: src/stub/stub.puck
-- if good { Bytes.copy(address(out), names, size(Boots.Kept)) }
-+ if good { Bytes.copy(address(out), names + 32, size(Boots.Kept)) }
+- if Cas.checkpoint_line(record + at, wrap(end - at), names) { Bytes.copy(address(out), names, size(Boots.Kept)) }
++ if Cas.checkpoint_line(record + at, wrap(end - at), names) { Bytes.copy(address(out), names + 32, size(Boots.Kept)) }
 laws: stub/ node/
 
 bug: worlds of one family are sorted by nothing

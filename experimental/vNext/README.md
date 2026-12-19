@@ -3,10 +3,8 @@
 The next Puck, rewritten from the ground up. The rest of the repository is the old Puck: read it for knowledge, never
 build or port it from here.
 
-- `design/choice.md`: the core as chosen, each decision with its source. `design/claude/`, `design/codex/`,
-  `design/agy/`: the three designs it drew on, each with its attack and probes. `design/syntax/`: the syntax test
-  (form A chosen). `design/shokado/report.md`: Shokado evaluated as the GPU back end (our own emitter kept, its ideas
-  taken).
+- `design/choice.md`: the core as chosen, each decision with its source. The experiments it rests on are finished and stand in
+  history: `git show c9f1f55a3e:experimental/vNext/design/<path>`.
 - `spec/`: the normative interfaces the slice's pieces build to, byte-exact where bytes cross a boundary, with golden
   vectors in `spec/vectors/`. Start at `spec/README.md`, which traces every decision of `choice.md` to its section.
 - `bootstrap/`: the C# bootstrap libraries and tools. `Formats` reads and writes every format of the spec and holds the

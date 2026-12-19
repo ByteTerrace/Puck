@@ -77,7 +77,13 @@ public sealed partial class Checker {
     bool wrapping;
 
     /// <summary>A value. Where an else stands after it, what it reads or calls is settled here, in order.</summary>
-    Expr Bind(Syntax s, Ty? want) => Settled(BindPlace(s, want), s.Span);
+    Expr Bind(Syntax s, Ty? want) {
+        var e = BindPlace(s, want);
+        if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
+            Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
+        }
+        return Settled(e, s.Span);
+    }
 
     /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
     Expr BindPlace(Syntax s, Ty? want) {
@@ -159,7 +165,7 @@ public sealed partial class Checker {
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (UInt128)b).ToArray()));
         }
         if (want is Ty.View { Element: var element } && element == Byte) {
-            current.Reads = true;
+            current.Effect |= Effect.Sim;
             return View(new Ty.View(Byte, false), new SymbolAddress(name), Number(System.Text.Encoding.UTF8.GetByteCount(text)));  // without the zero that ends it
         }
         Node(s.Span, "it takes the address of text");
@@ -173,16 +179,29 @@ public sealed partial class Checker {
         } else if (where is Where.Shader or Where.Push) {
             Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Stand(span, "0"));
         }
-        current.Node ??= (span, what);
+        current.Node ??= what;
     }
 
-    /// <summary>A float: in a tick it may reach only presentation, and v1's ticks have no presentation output.</summary>
-    void Floats(Span span, Span fixSpan, string fix) {
-        if (where is Where.Tick or Where.Migrate or Where.Constant) {
-            Error("E001", span, "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed, or compute it in the pass", Replace(fixSpan, fix));
+    /// <summary>
+    /// What the type of a value says of the code that holds it, which every name and every expression passes: simulation has no floats, and a
+    /// shader no type that a GPU has not. What is made from a value already refused is not refused again, and a bare number, which has nowhere
+    /// to be mended, has its type from what stands beside it.
+    /// </summary>
+    void Held(Ty type, Span span, Span? mend, Func<PType, string> fix) {
+        Touch(type, span, current);
+        var shader = where == Where.Shader;
+        if (mend is not { } at || !shader && where is not (Where.Tick or Where.Migrate) || span.Start <= refused.Start && refused.End <= span.End
+            || type.Leaves.FirstOrDefault(l => shader ? l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32) : l.IsFloat) is not { } leaf) {
+            return;
         }
-        current.Float ??= span;
+        refused = span;
+        Error(shader ? "E003" : "E001", span, shader ? $"this is {Ty.Spell(leaf)}, and shaders have bool, i32, u32 and f32 only" : Floating, Replace(at, fix(leaf)));
     }
+
+    const string Floating = "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed, or compute it in the pass";
+
+    /// <summary>The last value that Held refused.</summary>
+    Span refused = Span.At(-1);
 
     static bool Flexible(Syntax s) => s.Kind switch {
         SyntaxKind.Number => true,

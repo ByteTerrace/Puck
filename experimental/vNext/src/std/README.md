@@ -8,7 +8,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |
 | `Boots` | the boot record's shapes (`spec/abi.md` §1): the stub writes it and the node reads it, whole and in order or not at all |
-| `Cpu` | CPU feature check: `features` (SHA extensions via CPUID leaf 7, EBX bit 29) |
+| `Cpu` | `lacks` names the first missing ISA 1 feature, including OS support for AVX, or returns null. `missing` checks the CPUID words alone. `features` reports the optional SHA extensions via CPUID leaf 7, EBX bit 29 |
 | `Sha256` | SHA-256 (FIPS 180-4), streaming: `begin`, `update`, `finish`, `hash` |
 | `Sha384` | SHA-384 (FIPS 180-4 §6.5), the same shape |
 | `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape over a 408-byte context: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |

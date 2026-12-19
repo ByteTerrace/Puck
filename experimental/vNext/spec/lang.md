@@ -1,7 +1,7 @@
 # The language: one page
 
-The surface of vNext's language for the slice, normative for the compiler's parser (P1). Chosen by the syntax test
-(`../design/syntax/results.md`, form A); its semantics are `../design/choice.md` decision 20, field identity is
+The surface of vNext's language for the slice, normative for the compiler's parser (P1). Chosen by a syntax test
+(form A); its semantics are `../design/choice.md` decision 20, field identity is
 `layout.md` §5 (names, with `from` lineage), and every number's exact meaning is `arithmetic.md`. It grows with the
 language, one construct at a time, each with its diagnostic. A diagnostic has a code (one letter, three digits), the
 problem in one sentence and a fix the tools can apply.
@@ -134,6 +134,10 @@ tick {
   `add_carry(a, b, carry)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a, b, borrow)` gives
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
   cost nothing to take.
+- **A product without carries.** `clmul(a, b)` takes two `u64` and returns a `u128`. Each argument gives a bare integer literal
+  the type `u64`. For every set bit in `b`, the result includes `a` shifted left by that bit's index, combined by `^`. `clmul(x, 0xFFFFFFFFFFFFFFFF)`
+  has at each bit whether the ones of `x` up to there are odd: what lies between two quotes, sixty-four characters at a time. It is the product of checksums and of hashes
+  over fields of two.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
   entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;
   `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has
@@ -185,8 +189,8 @@ product of two words has room for one word more, which the range proof knows.
 
 ### 5 · The node and the stub
 
-Code that reaches memory, the host or the OS. The effect is inferred, as everywhere: a tick or a shader that calls it is
-refused.
+Code that reaches memory, the host or the OS. The effect is inferred, as everywhere, through every function and module on the way:
+a tick or a shader that reaches it is refused (law `front/effects`).
 
 ```puck
 module Hello
@@ -229,6 +233,8 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   `sha256_msg1(a, b)` and `sha256_msg2(a, b)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
   `cpuid(leaf, subleaf)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
   none of these, so its answer never rests on the processor.
+- In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
+  (bit 27 of `cpuid(1, 0).z`). See `abi.md` §1 for the AVX test.
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
   and references to structs. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
@@ -368,7 +374,8 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host) }
 ```
 
 - Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
-- A function's effect is `node` unless it says `pure`; `cost` bounds every function's proved operations and stack.
+- A function is node code unless it says `pure`. A pure one may read what it is given, and uses floats only where its signature has one.
+- `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds; its interface is then the declared one, hash for hash.
 - Only a program (a module with `entry`), an os module (one that implements a `platform` interface) or a module that

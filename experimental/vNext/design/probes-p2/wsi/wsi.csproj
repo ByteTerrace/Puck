@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-
-    <!-- Probe, not product: a window through libxcb alone and a Vulkan swapchain on it, measured (RESULTS.md). -->
-    <PropertyGroup>
-        <OutputType>Exe</OutputType>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
-
-</Project>

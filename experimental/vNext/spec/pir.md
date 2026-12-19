@@ -73,6 +73,7 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 | `%x = const T lit` | `Const` | a literal (its bits per lane). The one address it writes is `const ptr null` |
 | `%x = add %a, %b` (also `sub mul div rem min max and or xor shl shr`) | `Binary` | by type: fixed and integer rules of spec/arithmetic.md, IEEE for floats; a vector and its scalar broadcast; integer `add sub mul` take `.wrap` or `.sat`, plain meaning proved in range |
 | `%x = mul.wide %a, %b` | `MultiplyWide` | the whole product of two `u64`, a `u128`, or of two `i64`, an `i128` (§3.5) |
+| `%x = clmul %a, %b` | `MultiplyWide` | the product of two `u64` without carries, a `u128` (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `%d, %o = sub.borrow %a, %b, %c` | `Carry` | one word of a longer sum or difference: `u64` operands, a `bool` in and a `bool` out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | a `u32` or `u64` turned by a count of its type, modulo the width: no proof is asked |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical not |
@@ -171,7 +172,7 @@ and in the store-buffer litmus: plain stores are shown being passed on the machi
 
 ### 3.5 Integers of 128 bits, and longer ones
 
-`mul.wide`, `add.carry` and `sub.borrow` are pure, so every effect but `gpu`, which has no 64-bit integers, may hold them. A long
+`mul.wide`, `clmul`, `add.carry` and `sub.borrow` are pure, so every effect but `gpu`, which has no 64-bit integers, may hold them. A long
 multiplication is products of words summed in columns, and each sum is a chain: the `bool` one step gives is the next
 step's operand.
 
@@ -182,6 +183,9 @@ is the constant `false`) and each after it `adc`, as long as only loads, stores,
 between, for they leave the flags alone (`mulx` was made for this: Ozturk et al., *New Instructions Supporting Large Integer
 Arithmetic*, Intel, 2012). Elsewhere the carry is an ordinary `bool`. A division is a call of a routine in the image that uses
 the processor's 128-by-64 division once or twice.
+
+`clmul` is the product of polynomials whose coefficients are bits. ISA 1 has it as `pclmulqdq`, which is in no level of x86-64 by the letter and in every processor of
+its third that we know of, so `abi.md` §1 names it beside the level.
 
 The laws `x86/wide-integers` and `x86/wide-floats` run every operation against .NET's `Int128`, `UInt128` and
 `Math.BigMul`. `x86/long-multiply` holds a product of four words by four to the instructions one would write by hand.
@@ -196,6 +200,7 @@ Node code only (`PIR08` elsewhere): simulation may not rest on which processor r
 | `%x = sha256.msg1 %a, %b` | `Sha256Step` | each word of `%a` plus σ0 of the one after it, the last one's being `%b`'s first |
 | `%x = sha256.msg2 %a, %b` | `Sha256Step` | `%a`'s words plus σ1 of the two last of `%b`, and then of the two first just made |
 | `%x = cpuid %leaf, %subleaf` | `CpuId` | a `vec4<u32>`: what the processor says of itself, `(eax, ebx, ecx, edx)` |
+| `%x = xcr0` | `Xcr0` | a `u64` from XGETBV with ECX zero. Node code must check OSXSAVE first. The interpreter returns zero |
 
 The first three are the Intel SDM's `SHA256RNDS2`, `SHA256MSG1` and `SHA256MSG2` (volume 2), and the reference is
 `bootstrap/Formats/Sha256Words.cs`. A processor without the SHA extensions (CPUID leaf 7, `ebx` bit 29) faults on them, so the code around
@@ -204,18 +209,21 @@ Law `x86/sha256-steps` makes FIPS 180-4's digest from the reference and runs the
 
 ## 4. Effects and the verifier
 
-The effect is written on each function (the front end infers it from the block it came from, choice 20). What each
-allows:
+The effect is written on each function: the front end infers it from the block it came from, the function's own code and
+whatever that calls (choice 20). It is the set of what the function does, and **a function may call one whose effect its own
+holds**. An export's effect is in its module's interface, so what stands behind an import is held to the same rule.
 
-| Effect | Types | Memory | May call |
+| Effect | Holds | Types | Memory |
 |---|---|---|---|
-| `sim` | no floats | `load store offset index lookup` on its `ptr` parameters | `sim`, `pure` (a pure function that uses floats is refused, `PIR08`) |
-| `present` | all | `load store offset index lookup` | `present`, `pure` |
-| `gpu` | `bool i32 u32 f32 f16` and their vectors | none; push blocks in stage entries | `gpu`, `pure` |
-| `node` | all | all | anything but `gpu` |
-| `pure` | all | none but `lookup` | `pure` |
+| `pure` | nothing | no floats | none but `lookup` |
+| `sim` | memory | no floats | `load store offset index lookup` on its `ptr` parameters |
+| `floats` | floats | all | none but `lookup` |
+| `present` | memory and floats | all | as `sim` |
+| `node` | all that a CPU does | all | all |
+| `gpu` | floats, and what only a GPU does | `bool i32 u32 f32 f16` and their vectors | none; push blocks in stage entries |
 
-A foreign external is callable from `node` only; a Puck external carries its export's effect and follows the table.
+A foreign external's effect is `node`. A `gpu` function's calls are inlined, so it calls nothing outside its module, and what it
+reaches keeps to its row at every depth. Law `pir/effects` asks every effect about every instruction and every other effect.
 
 `Verifier.Verify` checks, and refuses with:
 
@@ -228,10 +236,10 @@ A foreign external is callable from `node` only; a Puck external carries its exp
 | `PIR05` | each region ends in its one terminator of the right kind, and nothing follows it |
 | `PIR06` | `yield`, `next`, `return` and calls give the right number and types of values |
 | `PIR07` | every loop has a static bound, between 1 and 2^32 − 1 |
-| `PIR08` | the effect allows each type and memory access, and a `sim` function calls no `pure` function that uses floats |
-| `PIR09` | calls name a defined, non-entry function of an effect the caller's allows (§4's table), and nothing recurses |
+| `PIR08` | the effect allows each type and memory access |
+| `PIR09` | calls name a defined, non-entry function of an effect that the caller's holds, and nothing recurses |
 | `PIR10` | stage entries: effect `gpu`, every parameter and result bound as §5 allows, the push block declared and read by its members' names and types, its offsets those of the gpu layout rule |
-| `PIR11` | the GPU subset, including every transitively called `pure` helper: no signed `rem`, no type outside it |
+| `PIR11` | the GPU subset, including every function it reaches: no signed `rem`, no type outside it |
 | `PIR12` | names of functions and push blocks are unique in the module |
 | `PIR13` | each divisor, shift count and table index is a constant or proved in range (§3.3) |
 
@@ -260,8 +268,7 @@ descriptor is the one the frame program names (spec/frame.md §3), so the CPU wr
 
 ## 6. Lowering to SPIR-V
 
-P2 lowers the GPU subset directly to SPIR-V 1.6, checked by `spirv-val` and the GPU rules (frame.md §2). Why our own
-emitter and not Shokado's IR is in the [evaluation](../design/shokado/report.md).
+P2 lowers the GPU subset directly to SPIR-V 1.6, checked by `spirv-val` and the GPU rules (frame.md §2).
 
 Target 1 emits `bool`, `i32`, `u32`, `f32` and their vectors. Only the numeric types cross an entry interface
 or occupy a push block. Lowering refuses `f16` and saturating integer arithmetic (`PIR11`). For integer division,

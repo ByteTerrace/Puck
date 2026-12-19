@@ -5,8 +5,10 @@ namespace Puck.Cli.Agents;
 
 internal static class AgentChecks {
     private const string Unchanged = "Unchanged since the gate failed at ";
+    // vNext has a build and laws of its own. A leg there runs the groups it touched and the lead runs the whole at a landing.
+    private const string Next = "experimental/vNext";
 
-    /// <summary>Checks a turn's hand-off: a clean tree, and the fast gate when the leg changed Puck. A retry whose commit
+    /// <summary>Checks a turn's hand-off: a clean tree, and the fast gate when the leg changed Puck outside vNext. A retry whose commit
     /// the gate already failed (<paramref name="previous"/>) keeps that verdict rather than running it again.</summary>
     internal static async Task<AgentEndRecord> FinishAsync(AgentRunStore store, AgentRunRecord run, AgentEndRecord end, AgentTurnReading reading, AgentEndRecord? previous,
         Action<string> activity, Func<long?> available, TimeProvider clock, CancellationToken cancellationToken) {
@@ -20,7 +22,10 @@ internal static class AgentChecks {
         if (dirty != 0) { return Failed(detail: $"Uncommitted paths at hand-off: {dirty}. Check git status and preserve unrelated work.", end: end); }
         var changed = (head != run.BaseCommit);
 
-        if (changed && File.Exists(path: Path.Combine(path1: run.Worktree, path2: "Puck.slnx"))) {
+        var gated = (changed && File.Exists(path: Path.Combine(path1: run.Worktree, path2: "Puck.slnx")) &&
+            (await AgentGit.ChangesOutsideAsync(cancellationToken: cancellationToken, folder: Next, from: run.BaseCommit, to: head, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false) is not false));
+
+        if (gated) {
             if ((previous is { Reason: AgentEndReason.ChecksFailed, Check: { } failed, Detail: { } output }) && (failed == GateFailed(head: head))) {
                 activity(obj: $"gate not run again: nothing changed since it failed at {head}");
                 return Failed(check: failed, end: end, detail: $"{Unchanged}{head}; it was not run again.\n{(output.StartsWith(comparisonType: StringComparison.Ordinal, value: Unchanged) ? output[(output.IndexOf(value: '\n') + 1)..] : output)}");
@@ -52,7 +57,7 @@ internal static class AgentChecks {
             }
         }
         return end with {
-            Check = (end.Check ?? (changed ? "outside Puck" : "unchanged")),
+            Check = (end.Check ?? (changed ? "no gate: outside Puck, or vNext alone" : "unchanged")),
             Converged = AgentMission.Read(run: run, store: store).Converged(clean: true, reading: reading, revision: head),
         };
     }

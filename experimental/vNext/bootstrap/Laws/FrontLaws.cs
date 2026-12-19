@@ -18,7 +18,7 @@ public static partial class FrontLaws {
         Assert.True(c.Succeeded, $"{what} checks:\n{Told(c)}");
     }
 
-    static string FormA(string task) => File.ReadAllText(Path.Combine(Paths.Root, "design", "syntax", "reference", "a", task, "slice.puck"));
+    static string FormA(string task) => File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "form-a", task, "slice.puck"));
 
     /// <summary>The slice, its edits, the language page's own programs and the syntax test's, all without a diagnostic.</summary>
     [LawSource]
@@ -29,13 +29,6 @@ public static partial class FrontLaws {
         foreach (var t in Enumerable.Range(1, 6).Select(i => $"T{i}")) {
             yield return new Law($"front/form-a-{t}", () => Clean(FormA(t), $"the form A reference {t}"));
         }
-        yield return new Law("front/form-a-trials", () => {
-            var files = Directory.GetDirectories(Path.Combine(Paths.Root, "design", "syntax", "trials"), "vnext-syntax-2-a-*").SelectMany(d => Directory.GetFiles(d, "slice.puck", SearchOption.AllDirectories)).ToList();
-            Assert.Equal(24, files.Count, "form A's trial snapshots");
-            foreach (var f in files) {
-                Clean(File.ReadAllText(f), Path.GetRelativePath(Paths.Root, f));
-            }
-        });
         // The page is the language's definition, so every program on it must pass: §1 whole, §2 as its edit says, §3 in place of the world.
         yield return new Law("front/language-page", () => {
             var blocks = LanguageExamples();
@@ -261,8 +254,8 @@ public static partial class FrontLaws {
         ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T014", Desk, "export fn run", "tick { }\nexport fn run"), ("A003", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3]"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
         ("T026", Desk, "raise(&desk.seats[min(at, 2)]", "raise(&both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
         ("T001", Desk, "raise(&desk.seats[min(at, 2)]", "raise(desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
-        ("E001", Lift, "offset: fixed", "offset: f32"), ("E001", Lift, "let step =", "let step: f32 ="), ("E001", Lift, "height + step", "shown(height) + step"), ("E001", Lift, "height = clamp", "half(0.5) height = clamp"),
-        ("E002", Lift, "height = clamp", "let b = stack(16) height = clamp"), ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "let t = twice(1)\n    (corner(i) + at2, 0, 1)"), ("E004", Lift, "return x * 2", "return twice(x)"),
+        ("E001", Lift, "offset: fixed", "offset: f32"), ("E001", Lift, "let step =", "let step: f32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
+        ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
@@ -275,7 +268,7 @@ public static partial class FrontLaws {
     ];
 
     /// <summary>Applies fixes until nothing is refused: what <c>puckc check --fix</c> does.</summary>
-    static (string Text, Compiled Last, int Rounds) Fixed(string text) {
+    internal static (string Text, Compiled Last, int Rounds) Fixed(string text) {
         var c = Compile(text);
         var rounds = 0;
         for (; rounds < 12 && !c.Succeeded; rounds++) {
@@ -330,7 +323,7 @@ public static partial class FrontLaws {
     public static void EveryCode() {
         var compiler = Path.Combine(Paths.Root, "bootstrap", "Compiler");
         var given = new[] { "Front", "Products" }.SelectMany(d => Directory.GetFiles(Path.Combine(compiler, d), "*.cs")).SelectMany(f => DiagnosticCode().Matches(File.ReadAllText(f))).Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
-        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "S009", "W008", "A009", "E009", "E010", "N014", "N015", "R010", "T025", "W012"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module; interfaces/refuse-* and interfaces/os-only-*
+        var shown = Planted.Select(p => p.Code).Concat(["E003", "F004", "F005", "S009", "W008", "A009", "E009", "E010", "N014", "N015", "R010", "T025", "W012"]).ToHashSet();  // front/effects, products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module; interfaces/refuse-* and interfaces/os-only-*
         var page = File.ReadAllText(Path.Combine(Paths.Spec, "lang.md"));
         Assert.Equal("", string.Join(' ', given.Where(c => !shown.Contains(c))), "codes without a planted error");
         Assert.Equal("", string.Join(' ', shown.Where(c => !given.Contains(c)).Order(StringComparer.Ordinal)), "planted codes nothing gives");

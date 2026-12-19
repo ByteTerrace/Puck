@@ -12,10 +12,10 @@ static partial class Lines {
     [GeneratedRegex("^[a-z0-9-]{1,32}$")]
     public static partial Regex Channel();
 
-    public static List<string> Split(string text, string kind) {
+    public static List<string> Split(string text, string kind, bool utf8 = false) {
         for (var i = 0; i < text.Length; i++) {
             var c = text[i];
-            if (c is '\r' or '\t' || c > 0x7E || (c < 0x20 && c != '\n')) {
+            if (c is '\r' or '\t' or '\x7F' || (!utf8 && c > 0x7E) || (c < 0x20 && c != '\n')) {
                 throw new Refusal("REL09", $"the text has a CR, a tab, trailing space or non-ASCII byte at line {text[..i].Count(x => x == '\n') + 1}; write LF-terminated ASCII");
             }
         }
@@ -237,15 +237,26 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
     /// <summary>The installed worlds' checkpoints, sorted by WorldId, each naming a world line's.</summary>
     public Seq<InstalledCheckpoint> Checkpoints { get; init; } = Seq<InstalledCheckpoint>.Empty;
 
-    public string Text => $"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n{(Tried is { } t ? $"tried {t.Manifest} {t.Sequence}\n" : "")}"
-        + string.Concat(Worlds.Select(w => w.Line)) + string.Concat(Checkpoints.Select(c => c.Line));
+    public string Text => Sealed($"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n{(Tried is { } t ? $"tried {t.Manifest} {t.Sequence}\n" : "")}"
+        + string.Concat(Worlds.Select(w => w.Line)) + string.Concat(Checkpoints.Select(c => c.Line)));
+
+    /// <summary>
+    /// The lines of a record with the one after them that says what they hash to; where they have one already, it is made anew. A byte changed, lost or
+    /// added anywhere shows there, before a word of the record is used.
+    /// </summary>
+    public static string Sealed(string lines) {
+        var end = lines.EndsWith('\n') ? lines[..^1].LastIndexOf('\n') + 1 : lines.Length;
+        var own = lines[end..].StartsWith("record ", StringComparison.Ordinal) ? lines[..end] : lines;
+        return $"{own}record {Digest.Of(System.Text.Encoding.UTF8.GetBytes(own))}\n";
+    }
 
     [System.Text.RegularExpressions.GeneratedRegex("^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}:([1-9][0-9]{0,4})$")]
     private static partial System.Text.RegularExpressions.Regex Address();
 
     public static InstallRecord Parse(string text) {
         try {
-            var c = new Lines.Cursor(Lines.Split(text, "install record"), "install record");
+            Require.That(text == Sealed(text), "REL17", "the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it; put back a copy of it");
+            var c = new Lines.Cursor(Lines.Split(text[..^72], "install record", utf8: true), "install record");
             c.Exact("puck-install 1");
             var channel = c.Take("channel", 1)[0];
             Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
@@ -256,7 +267,7 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
                     $"'{server}' is not an IPv4 address and port, a.b.c.d:port; write the channel server as the stub reaches it");
             }
             var r = new InstallRecord(channel, Lines.Hash(c.Take("active", 1)[0]), Lines.Hash(c.Take("previous", 1)[0]), Lines.Hash(c.Take("trial", 1)[0]),
-                (int)Lines.Number(c.Take("attempts", 1)[0]), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
+                (int)Math.Min(Lines.Number(c.Take("attempts", 1)[0]), 3), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
             if (c.PeekKey == "tried") {
                 var f = c.Take("tried", 2);
                 r = r with { Tried = (Lines.Hash(f[0]), Lines.Number(f[1])) };
@@ -265,9 +276,16 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
             while (c.PeekKey == "world") {
                 var f = c.Take("world", 3);
                 Require.That(f[1].Length == 32 && Hex.IsLower(f[1]), "REL03", $"'{f[1]}' is not 32 lowercase hex digits; write the world's 16-byte nonce as 32 characters 0-9a-f");
+                Require.That(f[0].All(x => x > ' ') && System.Text.Encoding.UTF8.GetByteCount(f[0]) is >= 1 and <= BootWorld.MostFamily, "REL17", $"the family '{f[0]}' is not 1 to {BootWorld.MostFamily} bytes without a space; write it as the plan names it");
                 worlds.Add(new InstalledWorld(f[0], f[1], Lines.Hash(f[2])));
             }
-            Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
+            Require.That(worlds.Count <= 120 && worlds.DistinctBy(w => w.World).Count() == worlds.Count, "REL17", $"the {worlds.Count} world lines are more than 120, or two name one world; each has a WorldId of its own");
+            byte[]? prevWorld = null;
+            foreach (var w in worlds) {
+                var key = Encoding.UTF8.GetBytes($"{w.Family} {w.Nonce}");
+                Require.That(prevWorld is null || prevWorld.AsSpan().SequenceCompareTo(key) < 0, "REL06", $"world lines are not sorted or repeat '{w.Family} {w.Nonce}'; sort them and list each once");
+                prevWorld = key;
+            }
             var checkpoints = new List<InstalledCheckpoint>();
             while (c.PeekKey == "checkpoint") {
                 var f = c.Take("checkpoint", 2, 4);
