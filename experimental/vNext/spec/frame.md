@@ -9,32 +9,49 @@ Open: other executors, code targets and native Wayland surfaces.
 - **Core and extensions:** Vulkan 1.3 with `dynamicRendering` and `synchronization2` enabled, using no render passes or
   framebuffers; instance extensions `VK_KHR_surface` with `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`, and device
   extension `VK_KHR_swapchain`. Use the first presenting graphics device meeting the version requirement.
-  Use `VK_EXT_surface_maintenance1` with `VK_KHR_get_surface_capabilities2` to query optional surface features.
-  Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when device and surface support both. A retired swapchain may not be waited on.
-  Use `VK_EXT_swapchain_maintenance1` for fences and `VK_KHR_pipeline_executable_properties` for statistics.
+  Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when device and surface support both
+  (`VK_KHR_get_surface_capabilities2` asks the surface). A retired swapchain may not be waited on.
+  Use `VK_KHR_pipeline_executable_properties` for statistics.
   Load calls via `vkGetInstanceProcAddr` and `vkGetDeviceProcAddr`. `bootstrap/Vulkan` generates `src/gpu/vulkan.puck`.
 - **Swapchain and semaphores:** `FIFO`, `SRGB_NONLINEAR`, usage `COLOR_ATTACHMENT`, format `B8G8R8A8_SRGB`, else
   `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`, requesting `minImageCount + 1` images capped at 8 and any nonzero `maxImageCount`. Each
-  swapchain image owns one present-wait semaphore, reused only after that image's present fence signals or after that
+  swapchain image owns one present-wait semaphore, reused only after that
   same image is re-acquired and waited on. Acquiring any other image says nothing about its completion.
-- **Swapchain replacement:** always runs on a worker thread, never on the frame thread, and never calls
-  `vkDeviceWaitIdle`. A platform size event rebuilds only when the surface's current extent differs from the
-  swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
-  on `VK_ERROR_OUT_OF_DATE_KHR`. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
-  even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
+- **Swapchain replacement:** the worker checks the current surface extent on a size event and rebuilds if it differs
+  from the swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
+  on `VK_ERROR_OUT_OF_DATE_KHR`. Act on these results and surface loss from acquire, present or
+  [the pacing wait](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresent2KHR.html).
+  Hand over after a submitted frame or with no image held. Suspend acquisition until the worker answers,
+  even if the ten 100 ms waits expire. [Creation retires the old chain even on failure](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html),
+  so retry without a predecessor.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
-  last chain is destroyed. A never-submitted chain is released at handover. Otherwise wait for its last submission's
-  slot fence and every present fence. Without present fences, follow [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html).
-  Wait until a submission has reacquired a previously presented image on a later chain on the same queue,
-  waited for its acquire semaphore and signalled its slot fence. Only then destroy the old chains, views and semaphores.
-  Hold the frame gate from `begin_frame` through present and exclusively for destruction
-  (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+  last chain is destroyed.
 
-If the native window is still in use after a surface loss, or all places hold unfenced chains that cannot acquire
-again, the worker drains the queue during handover. The frame releases all chains, still subject to their present
-fences. The worker destroys them under the gate before retrying. On shutdown wait for any unconsumed acquire,
-the pending present fences and device idle. In both cases, without present fences
-[Vulkan gives no final presentation guarantee for queue or device idle](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+**Retirement.** Follow [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html).
+A submission waits for the acquired image's semaphore. Its slot records that image's previous successful present id,
+or zero on first use. Once the slot fence signals, that earlier present has finished using its semaphore.
+[Present requests on the same queue run in order](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html),
+so this also covers the last presents of earlier chains. A chain records its last attempt even on failure.
+Out-of-date and surface-loss errors still enqueue the wait. Allocation failure can leave the image acquired.
+In either case block further acquisition and present waits on that chain.
+
+Release covered chains as soon as the slot fence wait succeeds, even when the next acquire fails. Release an
+unused chain at handover. The worker destroys released chains, views and semaphores before building during handover.
+Outside handover, destruction requires the frame gate, which the frame holds from `begin_frame` through present
+(100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+
+**Progress.** Retry after a failed extent query, zero extent or four occupied places. A resize cannot downgrade
+a forced rebuild. A fourth chain which never supplied an image can give back its own place. Otherwise keep presenting
+while possible. Reaching the last size assumes a compatible surface with a stable nonzero extent and a driver that
+eventually allows acquisition and submission or reports the chain unusable. A timeout alone says neither.
+
+**Drains.** With four occupied places and no further presentation possible, the worker waits for device idle to
+free the oldest retired chain. If the native window is still in use, it waits for queue idle during handover and
+the frame releases all chains. On shutdown consume any outstanding acquire and wait for device idle. If a drain
+fails, keep the resources and retry, except on device loss (§5).
+In these three cases there may never be a later acquire. We trust the driver to have taken its own references
+and finished using the wait semaphores by queue or device idle.
+[Vulkan does not guarantee this](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 An image may still be on screen after the implementation takes its own reference to it.
 
 ## 2. The GPU subset
@@ -95,19 +112,26 @@ Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`.
 With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
 `FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size. The executor (`drawing.puck`)
 has room for 64 sources a pass and 1024 present bytes.
-Open: check `FRM03`, `FRM07` and `FRM99` at runtime prepare.
+At prepare the executor checks the header, each pass and its source table against the remaining bytes,
+then the entire constants table. Each constant source must fit that table. Compute `from + 4 × count`
+in 64 bits before limiting the copy to the push block. The program stays pinned as long as the slot uses it.
+The executor trusts the composer for the other field rules. Program bytes come by hash from a signed release.
 
 ## 5. The frame thread
 
 The platform thread owns the window. The frame thread waits for its start, then for a frame slot and acquisition
-(100 ms each). Skip on timeout or when all present fences are busy. Record passes using the prepared program and
+(100 ms each). Skip on timeout. Record passes using the prepared program and
 the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
-On recording or submission failure keep the acquired image and signalled semaphore for retry. Only a successful
+On recording or submission allocation failure keep the acquired image and signalled semaphore for retry. Only a successful
 submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
-again. Count its fence on `OUT_OF_DATE` or `SURFACE_LOST` (the waits are enqueued), return it unused on allocation
-failure, and never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
+again. Never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
 (§6, 100 ms) and hand over on resize. Background work,
 swapchain and pipeline creation stay off this thread.
+
+On [device loss](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
+the node stops and checkpoints. A submit returning device loss counts as submitted for resource lifetime. Never
+reset that command buffer or wait on its acquire again. This applies to the wait-only submission at close too.
+Drain before destruction even then. Device loss from the idle wait itself counts as completion.
 
 **The frame's record** (`Record` in `src/gpu/pacer.puck`, which says what each word is) is kept for the last 64 presents, present `n` at `n mod 64`.
 Every 300 presents `src/node/frames.puck` writes one `frames:` line to the node's log: the interval between starts, how many refreshes there
@@ -147,8 +171,9 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
   cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it. Where a
   return comes more than half a cycle after its refresh each of the four costs one, at the start and after a resize; with the last swapchain's lag
   kept instead, one whose own lag differs could queue a frame until the next resize.
-- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the frame thread
-  tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
+- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). At zero
+  extent the first swapchain can wait until restore. A timed-out acquire also serves a pending resize. Without an image
+  the frame thread tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
 
 **What it cannot see.** A return that comes before its refresh says that a present was handed over and not that it was seen, so nothing follows from
 it: DWM's were all so on an RTX 2060, and KWin's XWayland's are for some frames on end after a swapchain is replaced. While that lasts a queue stands until a late frame
@@ -159,8 +184,8 @@ start less one tick and 3 ms, by when the slot of every tick due is published un
 `execute` takes that time in ticks × 2¹⁶, reads the slot it falls in, the newest or the one before (`spec/layout.md` §10), and forms alpha from
 that slot's tick.
 
-**The figure** is the refreshes the system counted less the frames presented: each is one that showed an image again. It rests on no cycle the pacer
-keeps. `played/run` counts them by the kernel's own number and `gpu-win/present` by the kernel's blank event, and once settled there may be none.
+**The figure** is the refreshes the system counted less the frames presented. Each extra refresh showed an image
+again. `played/run` uses the kernel's count or, on Windows, its vertical blank event, independently of the pacer.
 
 ## Refusals
 

@@ -95,6 +95,7 @@ The platform wakes the tick thread after publishing device events. A window clos
 the same ring. The platform keeps pumping while the frame finishes its last presentation and the swapchain
 worker stops. It closes the GPU before destroying the window. The tick thread waits for both the platform
 and the worker to finish before returning to the stub.
+If Vulkan reports device loss during play, the frame thread logs it and requests the same checkpointed stop.
 
 On Linux a window that another client destroys, or whose X connection is lost (the server ended it, or died), even while it opens,
 is a window close too: the log says so in one line, the worlds keep their checkpoints and `run` returns 0.
