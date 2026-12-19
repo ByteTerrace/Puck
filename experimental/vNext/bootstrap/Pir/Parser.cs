@@ -172,7 +172,7 @@ public sealed class Parser {
         var name = Take(T.Func, "a table's name, @name").Text[1..];
         var element = Type();
         Expect("[");
-        var values = new List<ulong>();
+        var values = new List<UInt128>();
         while (!Accept("]")) {
             if (values.Count > 0) { Expect(","); }
             values.Add(Literal(element));
@@ -391,7 +391,7 @@ public sealed class Parser {
         switch (op.Text) {
             case "const": {
                 var type = Type();
-                var lanes = new List<ulong>();
+                var lanes = new List<UInt128>();
                 if (type.IsVector) {
                     Expect("(");
                     for (var i = 0; i < type.Lanes; i++) {
@@ -664,7 +664,7 @@ public sealed class Parser {
         return vs.ToArray();
     }
 
-    ulong Literal(PType type) {
+    UInt128 Literal(PType type) {
         var t = Peek;
         if (t.Kind is not (T.Number or T.Word)) {
             throw Expected($"a {type} literal");

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 using Binding = Puck.Pir.Binding;
@@ -133,7 +134,7 @@ public sealed class Lowering {
         readonly FunctionSymbol function;
         readonly List<Value> parameters = [];
         readonly Dictionary<string, int> names = new(StringComparer.Ordinal);
-        readonly Stack<(List<Instr> Instrs, Dictionary<(PType, Seq<ulong>), Value> Constants)> regions = [];
+        readonly Stack<(List<Instr> Instrs, Dictionary<(PType, Seq<UInt128>), Value> Constants)> regions = [];
         Dictionary<Variable, Value[]> now = [];
         /// <summary>Whether, and how, the code has left what encloses it: one of the three above, or 0.</summary>
         readonly Variable left = new("left", Ty.U32, VariableKind.Local, default);
@@ -179,8 +180,8 @@ public sealed class Lowering {
             return v;
         }
 
-        public Value Constant(PType type, params ulong[] lanes) {
-            var key = (type, new Seq<ulong>(lanes.Length == type.Lanes ? lanes : Enumerable.Repeat(lanes[0], type.Lanes)));
+        public Value Constant(PType type, params UInt128[] lanes) {
+            var key = (type, new Seq<UInt128>(lanes.Length == type.Lanes ? lanes : Enumerable.Repeat(lanes[0], type.Lanes)));
             foreach (var r in regions) {
                 if (r.Constants.TryGetValue(key, out var known)) {
                     return known;
@@ -396,7 +397,7 @@ public sealed class Lowering {
         /// <summary>for i in a..b: a constant count is the loop's own bound; otherwise the end is tested each time.</summary>
         void Counted(Count c) {
             var type = c.First.Type.Pir!;
-            var (first, last) = (c.First is Literal a ? a.Range.Low : (Int128?)null, c.Last is Literal b ? b.Range.Low : (Int128?)null);
+            var (first, last) = (c.First is Literal a ? a.Range.Low : (BigInteger?)null, c.Last is Literal b ? b.Range.Low : (BigInteger?)null);
             var merged = Merged(c.Body);
             var leaves = c.Body.Any(MayLeaveLoop);
             if (first is { } f && last is { } l) {
@@ -404,7 +405,7 @@ public sealed class Lowering {
                     return;
                 }
                 var start = One(c.First);
-                Loop(merged, (long)Int128.Min(l - f, c.Bound), index => {
+                Loop(merged, (long)BigInteger.Min(l - f, c.Bound), index => {
                     var step = type == PType.U32 ? index : Emit(v => new Conversion(v, Widens(type) ? ConvertOp.Convert : ConvertOp.Wrap, index), "step", type);
                     now[c.Counter] = [f == 0 ? step : Emit(v => new Binary(v, Arith.Add, Mode.Proved, start, step), c.Counter.Name, type)];
                 }, () => Run(c.Body), leaves, null);

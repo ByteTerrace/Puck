@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Compiler;
 using Puck.Formats;
 using Puck.Pir;
@@ -13,7 +14,7 @@ public static class ControlLaws {
         var pir = c.Modules.Values.Single().Pir!;
         var (reference, machine) = (new byte[size], new byte[size]);
         var types = pir.Functions.First(f => f.Name == function).Params.Skip(1).Select(p => p.Type).ToList();
-        var results = new Interpreter(pir, reference).Call(function, [[0], .. rest.Select((x, i) => new[] { types[i].IsSigned ? x : (Int128)(ulong)x })]);
+        var results = new Interpreter(pir, reference).Call(function, [[0], .. rest.Select((x, i) => new[] { types[i].IsSigned ? x : (BigInteger)(ulong)x })]);
         using var native = Native.Load(pir, [function]);
         long result;
         fixed (byte* m = machine) {

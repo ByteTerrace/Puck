@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -185,10 +186,7 @@ public sealed class Selector {
     }
 
     /// <summary>A constant's bits as its register holds it: extended to 64 by its type (spec/abi.md §1).</summary>
-    static ulong Extended(PType t, ulong bits) => t.Kind switch {
-        Kind.F32 => (uint)bits,
-        _ => (ulong)(Int128.Parse(Literals.Value(t, bits).ToString()) & ulong.MaxValue),
-    };
+    static ulong Extended(PType t, UInt128 bits) => t.IsFloat ? (ulong)bits : (ulong)(Literals.Value(t, bits) & ulong.MaxValue);
 
     // ---- instructions
 

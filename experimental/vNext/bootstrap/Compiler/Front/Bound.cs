@@ -34,7 +34,7 @@ public abstract record Expr(Ty Type) {
 }
 
 /// <summary>A constant, one entry per lane, as PIR holds its bits.</summary>
-public sealed record Literal(Ty Type, Seq<ulong> Lanes) : Expr(Type);
+public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
 public sealed record Read(Place Place) : Expr(Place.Type);
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
@@ -114,7 +114,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
 /// <summary>A function this module calls and does not define: an import's export, or a foreign one.</summary>
 public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span);
 
-public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<ulong>[] Default, Span Name, Span Type, Span All);
+public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All);
 public sealed record PushMemberSymbol(Variable Variable, Expr Value, Span Span);
 
 public sealed class PassSymbol(string name) {

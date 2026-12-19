@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using Puck.Formats;
 using Puck.Pir;
@@ -41,7 +42,7 @@ public static class X64Programs {
                 "bool" => rng.Next(2) == 0 ? "true" : "false",
                 "fixed" => Fixed.Shortest(FixedType.Fixed, rng.Next(4) == 0 ? Fixed.Max(FixedType.Fixed) - rng.Next(3) : rng.NextInt64(-(1L << rng.Next(1, 62)), 1L << rng.Next(1, 62))),
                 "fixed32" => Fixed.Shortest(FixedType.Fixed32, rng.NextInt64(-(1L << rng.Next(1, 31)) + 1, 1L << rng.Next(1, 31))),
-                _ => Enum.Parse<IntType>(type, true) is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : Int128.Clamp(rng.Next(-300, 300), Int.MinOf(Enum.Parse<IntType>(type, true)), Int.MaxOf(Enum.Parse<IntType>(type, true))).ToString(),
+                _ => Enum.Parse<IntType>(type, true) is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Enum.Parse<IntType>(type, true)), Int.MaxOf(Enum.Parse<IntType>(type, true))).ToString(),
             };
         }
 
