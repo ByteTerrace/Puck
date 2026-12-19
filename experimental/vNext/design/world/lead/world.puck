@@ -1,0 +1,222 @@
+// The terrarium, the lead's idea, written before either of the others was seen. It does not compile: it uses what the language lacks.
+// Sand and water fall, mites live in it: they follow scent, dig, carry, breed and die. You hold a lamp that pours water and that they flee.
+
+// What lies in a cell: shared by the falling, the mites and the picture.
+module Ground
+export const cells: u32 = 32768                     // 256 wide, 128 high, 8 blocks of 4 KiB
+export const patches: u32 = 2048                    // of scent, 4 cells a side
+export enum Cell: u8 { air = 0 water = 1 sand = 2 seed = 3 rock = 4 }
+const weight: [u8; 8] = (0, 1, 2, 2, 255, 255, 255, 255)
+
+export fn at(x: u32, y: u32) -> u32 { return (y & 127) * 256 + (x & 255) }
+export fn cell_of(p: vec2) -> u32 { return at(u32(floor(clamp(p.x, 0, 255))), u32(floor(clamp(p.y, 0, 127)))) }
+export fn patch_of(p: vec2) -> u32 { return (u32(floor(clamp(p.y, 0, 127))) >> 2) * 64 + (u32(floor(clamp(p.x, 0, 255))) >> 2) }
+// Whether the first sinks through the second. Rock does neither.
+export fn sinks(upper: Cell, lower: Cell) -> bool {
+  let w = weight[u8(upper) & 7]
+  return w != 255 and w > weight[u8(lower) & 7]
+}
+
+module Terrarium
+import Ground
+input lever: Stick
+
+enum Mood: u8 { wander = 0 follow = 1 carry = 2 flee = 3 rest = 4 }
+struct Mite {
+  at: vec2                                          // in cells
+  way: vec2                                         // where it heads, one long
+  mood: Mood
+  load: Ground.Cell                                 // what it carries, air when nothing
+  food: u16
+  age: u16
+  mother: handle<mites>
+}
+state {
+  ground: [Ground.Cell; Ground.cells] = 0
+  scent: [u16; Ground.patches] = 0
+  mites: pool<Mite, 256> = 0
+  lamp: vec2 = (128, 96)
+  dice: stream
+  beat: u32 = 0
+}
+const turns: [vec2; 3] = ((1, 0), (0.92388, 0.38268), (0.92388, -0.38268))  // ahead, and an eighth of a half turn either way
+
+fn trade(ground: &[Ground.Cell; Ground.cells], a: u32 < Ground.cells, b: u32 < Ground.cells) {
+  let was = ground[a]
+  ground[a] = ground[b]
+  ground[b] = was
+}
+
+// One beat of all that falls, in squares of two by two cells that shift by one each beat. What happens in one square touches no
+// other, so they may go in any order, or thirty-two at a time, and nothing is ever lost or made.
+fn fall(ground: &[Ground.Cell; Ground.cells], odd: u32, dice: &stream) {
+  for row in 0..64 {
+    var coins: u32 = 0
+    for column in 0..128 {
+      if column & 31 == 0 { coins = next(dice) }
+      let x = column * 2 + odd
+      let y = row * 2 + odd
+      let (low_left, low_right) = (Ground.at(x, y), Ground.at(x + 1, y))
+      let (top_left, top_right) = (Ground.at(x, y + 1), Ground.at(x + 1, y + 1))
+      if Ground.sinks(ground[top_left], ground[low_left]) { trade(&ground, top_left, low_left) }
+      if Ground.sinks(ground[top_right], ground[low_right]) { trade(&ground, top_right, low_right) }
+      // What could not fall straight slides, to the side the coin names.
+      let (from, to) = if coins & 1 == 0 then (top_left, low_right) else (top_right, low_left)
+      if Ground.sinks(ground[from], ground[to]) { trade(&ground, from, to) }
+      // Water finds its level.
+      if coins & 1 == 1 and (ground[low_left] == Ground.Cell.water) != (ground[low_right] == Ground.Cell.water) {
+        if ground[low_left] == Ground.Cell.air or ground[low_right] == Ground.Cell.air { trade(&ground, low_left, low_right) }
+      }
+      coins = coins >> 1
+    }
+  }
+}
+
+// Scent spreads to its four neighbours and fades: each patch from what all were last tick.
+fn spread(scent: &[u16; Ground.patches], was: [u16; Ground.patches]) {
+  for y in 0..32 {
+    for x in 0..64 {
+      let i = y * 64 + x
+      let around = u32(was[y * 64 + (x + 1 & 63)]) + u32(was[y * 64 + (x + 63 & 63)]) + u32(was[(y + 1 & 31) * 64 + x]) + u32(was[(y + 31 & 31) * 64 + x])
+      let next = (u32(was[i]) * 4 + around) / 8
+      scent[i] = u16(next - min(next, 1 + next / 256))
+    }
+  }
+}
+
+// The way with the most scent two patches on, of ahead, left and right; as it was where there is none.
+fn sniff(scent: [u16; Ground.patches], mite: Mite) -> vec2 {
+  var (best, most) = (mite.way, u16(0))
+  for turn in turns {
+    let way = vec2(mite.way.x * turn.x - mite.way.y * turn.y, mite.way.x * turn.y + mite.way.y * turn.x)
+    let there = scent[Ground.patch_of(mite.at + way * 8)]
+    if there > most { (best, most) = (way, there) }
+  }
+  return best
+}
+
+tick {
+  lamp = clamp(lamp + lever.dir, (1, 8), (254, 126))
+  if beat == 0 {
+    for x in 0..256 { ground[Ground.at(x, 0)] = Ground.Cell.rock }
+  }
+  // The first ten seconds it rains sand, and a mite or a seed now and then: the world makes itself while you watch.
+  if beat < 600 {
+    for k in 0..24 {
+      let x = next(dice) & 255
+      let what = if k == 0 and beat & 15 == 0 then Ground.Cell.seed else Ground.Cell.sand
+      if ground[Ground.at(x, 127)] == Ground.Cell.air { ground[Ground.at(x, 127)] = what }
+    }
+    if beat & 15 == 0 {
+      let born = mites.add(Mite(at = (fixed(next(dice) & 255), 120), way = (0, -1), food = 600)) else { }
+    }
+  }
+  if beat & 3 == 0 and ground[Ground.cell_of(lamp)] == Ground.Cell.air { ground[Ground.cell_of(lamp)] = Ground.Cell.water }
+
+  fall(&ground, beat & 1, &dice)
+  spread(&scent, prev scent)
+
+  var crowd: [u8; Ground.patches] = 0
+  for m in mites { crowd[Ground.patch_of(mites[m].at)] = sat(crowd[Ground.patch_of(mites[m].at)] + 1) }
+
+  for m in mites {                                  // those alive as the loop begins, the lowest slot first
+    let mite = &mites[m]
+    let here = Ground.cell_of(mite.at)
+    let home = Ground.patch_of(mite.at)
+    mite.age = sat(mite.age + 1)
+    mite.food = sat(mite.food - 1)
+    if mite.food == 0 or mite.age > 18000 {
+      if ground[here] == Ground.Cell.air { ground[here] = if mite.load == Ground.Cell.air then Ground.Cell.seed else mite.load }
+      mites.remove(m)
+      continue
+    }
+
+    let from_lamp = mite.at - lamp
+    if length(from_lamp) < 14 { mite.mood = Mood.flee }
+    match mite.mood {
+      wander {
+        mite.way = normalize(mite.way + vec2(fixed(i32(next(dice) & 255) - 128) / 512, fixed(i32(next(dice) & 255) - 128) / 512))
+        if scent[home] > 40 { mite.mood = Mood.follow }
+      }
+      follow {
+        mite.way = sniff(scent, mite)
+        if scent[home] <= 40 or crowd[home] > 6 { mite.mood = Mood.wander }
+      }
+      carry {
+        scent[home] = sat(scent[home] + 900)        // a trail for the others
+        if mite.age & 127 == 0 and ground[here] == Ground.Cell.air {
+          (ground[here], mite.load, mite.mood) = (mite.load, Ground.Cell.air, Mood.rest)
+        }
+      }
+      flee {
+        mite.way = if length(from_lamp) == 0 then vec2(0, 1) else normalize(from_lamp)
+        if length(from_lamp) >= 20 { mite.mood = Mood.wander }
+      }
+      rest { if mite.age & 63 == 0 { mite.mood = Mood.wander } }
+    }
+
+    if mite.mood != Mood.rest {
+      let to = clamp(mite.at + mite.way * 0.5, (1, 1), (254, 126))
+      let there = Ground.cell_of(to)
+      match ground[there] {
+        air, water { mite.at = to }
+        sand {                                      // it digs, and goes where it dug
+          if mite.load == Ground.Cell.air { (mite.load, ground[there], mite.mood) = (Ground.Cell.sand, Ground.Cell.air, Mood.carry) }
+          else { mite.way = -mite.way }
+        }
+        seed {
+          mite.food = sat(mite.food + 400)
+          ground[there] = Ground.Cell.air
+          scent[home] = sat(scent[home] + 20000)
+        }
+        rock { mite.way = -mite.way }
+      }
+    }
+    if mite.food > 900 {
+      mite.food = mite.food / 2
+      let child = mites.add(Mite(at = mite.at, way = -mite.way, food = mite.food, mother = m)) else { continue }
+    }
+  }
+  beat = wrap(beat + 1)
+}
+
+pass show: graphics(screen, clear = (0.02, 0.03, 0.05, 1)) {
+  read ground, mites, scent
+  push { eye: f32x2 = shown(lamp) }
+  draw earth 3 {
+    vertex(i: vertex_index) -> (position, place: f32x2) { let c = corner(i)  ((c, 0, 1), (c + 1) * 0.5 * (256, 128)) }
+    fragment(place) -> color0 {
+      let cell = ground[Ground.at(u32(place.x), u32(place.y))]
+      let glow = 1 / (1 + dot(place - eye, place - eye) / 200)
+      let smell = f32(scent[(u32(place.y) >> 2 & 31) * 64 + (u32(place.x) >> 2 & 63)]) / 65535
+      let base = match cell {
+        air { (0.03 + smell * 0.5, 0.04, 0.07) }
+        water { (0.10, 0.30, 0.75) }
+        sand { (0.76, 0.62, 0.36) }
+        seed { (0.35, 0.75, 0.25) }
+        rock { (0.22, 0.22, 0.25) }
+        else { (1, 0, 1) }
+      }
+      (base * (0.35 + glow), 1)
+    }
+  }
+  draw swarm 6 by 256 {
+    vertex(i: vertex_index, n: instance_index) -> (position, local: f32x2, mood: flat u32) {
+      let mite = mites[n]
+      let side = if mites.live(n) then 0.9 else 0     // a slot that is empty draws nothing
+      let q = quad(i)
+      (((shown(mite.at) + q * side) / (128, 64) - 1, 0, 1), q, u32(mite.mood))
+    }
+    fragment(local, mood) -> color0 {
+      if dot(local, local) > 1 { discard }
+      (if mood == 3 then (1, 0.4, 0.3) else (0.95, 0.9, 0.8), 1)
+    }
+  }
+}
+
+world terrarium {
+  rate 60
+  seat pad: Stick
+  Terrarium(lever = pad)
+  budget { cpu 256 KiB, gpu 4 MiB, tick 200 us @ deck, frame 1 ms @ deck, bake 0 }
+}
