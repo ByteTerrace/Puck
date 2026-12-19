@@ -33,6 +33,11 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
 (`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
 
+**Range proofs** (`spec/lang.md` §4). A counted loop stops at the earlier of its exclusive end and its first value
+plus the bound. For a signed range with literal endpoints, spell the counter type, as in
+`for i: i8 in -128..127 bound 200`. The counter reaches 71 even though the last step from the start is 199.
+For a divisor made by `sat(u8(x))`, guard the result or prove `x` positive. A negative `x` becomes zero.
+
 **Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
 across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the
 current module count if larger). The managed heap stops at 512 MiB.
