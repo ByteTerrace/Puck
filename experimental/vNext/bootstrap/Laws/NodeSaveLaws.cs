@@ -58,6 +58,9 @@ public static unsafe partial class NodeLaws {
             };
             host.Start(Boot(new BootWorld(of, first.Plan.Hash, default) { Checkpoint = saved }));
             Assert.Equal(0u, host.Finish(), "shoal quits cleanly");
+            if (!saved.IsZero) {
+                Assert.True(host.Log.Any(l => l.EndsWith($"resumes after tick {played} from checkpoint {saved}", StringComparison.Ordinal)), "shoal resumed its saved tick");
+            }
             var c = Checkpoint.Decode(store.Get(InstallRecord.Of(store.Path).Worlds.Single().Newer));
             Assert.Equal(saved.IsZero ? first.Plan.Hash : back.Plan.Hash, c.Plan, $"shoal runs the edits: {string.Join('\n', host.Log)}");
             Assert.True(c.Tick >= stop, "shoal saved after play");
@@ -68,6 +71,8 @@ public static unsafe partial class NodeLaws {
             var arena = PlaySnapshot.Arena(c, store.Get(c.Snapshot));
             Assert.Equal(c.State, StateHash.Compute(of.World, c.Tick, running.Plan.SimPlan, arena), "shoal checkpoint hash");
             Assert.True(arena.Slice((int)block.Offset, model.Length).SequenceEqual(model), "shoal resumed with every fish and mark");
+            var grid = first.Layouts[block.Layout].Locate("depth").Offset;
+            Assert.Equal(8 * (int)played, model.Skip(grid).Take(256).Sum(b => (int)b), "each fish marked one cell per tick");
             Console.WriteLine($"shoal: tick {played}, {running.Plan.Budget.TickOps} operations, state {c.State}");
         }
     }

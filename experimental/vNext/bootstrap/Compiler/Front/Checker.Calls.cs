@@ -415,7 +415,7 @@ public sealed partial class Checker {
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
-            case "size" when first.Kind is not SyntaxKind.Name || locals.ContainsKey(first.Text): {
+            case "size" when first.Kind is not SyntaxKind.Name || Find(first.Text) is not null: {
                 if (Lengths(first) is { } of) {
                     return After(of.First, Scaled(of.Length, of.Type.Stride));
                 }

@@ -443,7 +443,7 @@ public sealed partial class Checker {
         if (TableView(s) is { } table) {
             return table;
         }
-        if (s.Kind is SyntaxKind.Name && !locals.ContainsKey(s.Text) || s.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType || TypeNamed(s) is not null) {
+        if (s.Kind is SyntaxKind.Name && Find(s.Text) is null || s.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType || TypeNamed(s) is not null) {
             return null;
         }
         return Quiet().BindPlace(s, null).Type is Ty.View or Ty.Array or Ty.Maybe { Of: Ty.View } ? See(Bind(s, null)) : null;
