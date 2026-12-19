@@ -131,18 +131,17 @@ fn digest_equal(a: ptr, b: ptr) -> bool {
 
 /// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
-  let room = sat(511 - n)
-  let count = Bytes.length(text, min(room, 256))
-  Bytes.copy(line + n, text, count)
-  return n + count
+  let at = min(n, 511)
+  let count = min(Bytes.length(text, 256), 511 - at)
+  Bytes.copy(line + at, text, count)
+  return at + count
 }
 
 /// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
-  let count = min(Bytes.decimal(digits, v), sat(511 - n))
-  Bytes.copy(line + n, digits, count)
-  return n + count
+  Bytes.decimal(digits, v)
+  return put(line, n, digits)
 }
 
 // ---- our terms as Vulkan's (spec/frame.md §4.1)
