@@ -1,6 +1,6 @@
 # Vectors by name
 
-The owner's decision: an author names the vector; an operation without a quick form is refused; AVX-512 waits. "Auto vectorization later when it makes
+The owner's decision: an author names the vector; an operation without a quick form is refused, for a position in a tick as for a list; AVX-512 waits. "Auto vectorization later when it makes
 sense": no loop becomes vectors in silence. The first design, its sketches and its C probe stand in history at `47776839fd`.
 
 XXH3's lanes, for the 30 lines of `Xxh3.accumulate`:
@@ -52,7 +52,7 @@ never state, exports or foreign calls. `fixed64x4` is one type, for a place in a
 | `store(fixed64x4, &list[i..], v)` | a node; a tick into its own state, once ticks have arrays | |
 
 **The quick products.** One factor proved from 0 to 32,767, and the product to fit: 10 instructions. Or both within ±32,767: 7. Each was exact on some two million random pairs, ties
-among them. `fixed64x2` and `x3` keep the same rule, or one word would mean two things. It refuses nothing in the slice. In the second world, by reading, it refuses `disk`'s
+among them. `fixed64x2` and `x3` keep the same rule, or one word would mean two things, and to allow more later breaks nothing. It refuses nothing in the slice. In the second world, by reading, it refuses `disk`'s
 division, `snap`'s `p * 256` and `Ocean`'s `* strength`, until a `clamp` proves more or the lanes are written.
 
 ## The rules
