@@ -20,7 +20,7 @@ public static partial class Step4LinuxLaws {
     [GeneratedRegex(@"; display \w+ \d+ us, target (\d+) us, ")]
     private static partial Regex PaceTarget();
 
-    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
+    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds, int TargetUs);
 
     /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
     /// name and asks for a size.</summary>
@@ -130,7 +130,7 @@ public static partial class Step4LinuxLaws {
                     var m = FrameReport().Match(l);
                     if (m.Success && !reports.Any(r => r.Tick == ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))) {
                         int I(int g) => int.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture);
-                        reports.Add(new Report(I(1), I(2), I(3), I(4), I(5), ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[7].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[8].Value, CultureInfo.InvariantCulture), I(9), I(10), I(11)));
+                        reports.Add(new Report(I(1), I(2), I(3), I(4), I(5), ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[7].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[8].Value, CultureInfo.InvariantCulture), I(9), I(10), I(11), PaceTarget().Match(l) is { Success: true } t ? int.Parse(t.Groups[1].Value, CultureInfo.InvariantCulture) : 0));
                     }
                 }
                 if (done()) {
@@ -161,7 +161,8 @@ public static partial class Step4LinuxLaws {
             Assert.True(resized.Tick > moved.Tick, "the world ticks on through the resize");
             Assert.True(moved.Tick > still.Tick, $"the world ticks on while frames present (tick {still.Tick}, then {moved.Tick})");
             Assert.True(moved.X > still.X, $"the shape moves right with the stick: pos x {still.X / 65536.0:F3}, then {moved.X / 65536.0:F3}");
-            Assert.True(reports.All(r => r.MeanUs is > 15_000 and < 18_500), $"frames come at the display's rate: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
+            OfTheDisplay([.. reports.Select(r => r.TargetUs)]);
+            Assert.True(reports.All(r => r.MeanUs > r.TargetUs * 0.9 && r.MeanUs < r.TargetUs * 1.11), $"frames come at the display's rate, {reports[0].TargetUs} us: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
             Assert.True(reports.All(r => r.LongestUs < 50_000), $"no frame stalls past three refreshes: longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");
             Assert.True(!p.HasExited, "the node runs on");
         } finally {
@@ -172,11 +173,17 @@ public static partial class Step4LinuxLaws {
         }
     }
 
+    /// <summary>The pacer's targets are RandR's current mode, where it gives one.</summary>
+    static void OfTheDisplay(List<int> targets) {
+        var mode = OsLinuxLaws.Mode();
+        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's target is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
+    }
+
     /// <summary>step4/linux nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
     [Law("step4/gamescope", Slow = true)]
     public static void Gamescope() => Nested("step4/linux", "step4:");
 
-    /// <summary>A step4 law run nested in gamescope (1280 x 720 at 60 Hz); its lines that start with prefix are echoed.</summary>
+    /// <summary>A step4 law run nested in gamescope (1280 x 720 at OsLinuxLaws.NestedRate); its lines that start with prefix are echoed.</summary>
     static void Nested(string law, string prefix) {
         if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
             throw new LawFailure("not run: gamescope is not installed");
@@ -184,7 +191,7 @@ public static partial class Step4LinuxLaws {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))) {
             throw new LawFailure($"not run: already under gamescope ({law} is its check here)");
         }
-        var start = new ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", "60", "--", "dotnet", Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), law]) {
+        var start = new ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", OsLinuxLaws.NestedRate(), "--", "dotnet", Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), law]) {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
         using var p = Process.Start(start)!;
@@ -309,8 +316,9 @@ public static partial class Step4LinuxLaws {
         var said = lines.Where(l => FrameReport().IsMatch(l)).ToList();
         Assert.True(said.All(l => PaceTarget().IsMatch(l)), $"each frame report says the pacer's target where this law reads it: {said.FirstOrDefault(l => !PaceTarget().IsMatch(l))}");
         var targets = said.Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).Where(t => t > 0).ToList();
-        var mode = windows ? null : OsLinuxLaws.Mode();
-        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's target is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
+        if (!windows) {
+            OfTheDisplay(targets);
+        }
         if (targets.Count == 0) {
             Console.WriteLine("replay: the display says nothing, so the pacer had no target; the frames are judged by their own rate");
             Assert.True(reports.All(r => r.MeanUs is > 1_000 and < 50_000 && r.LongestUs < 150_000), $"frames keep coming while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us, longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");

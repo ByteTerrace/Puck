@@ -738,6 +738,10 @@ public static unsafe class OsLinuxLaws {
         return Number(lines[at], @"([0-9.]+)MHz") * 1e6 / (Number(lines[at + 1], @"total\s+(\d+)") * Number(lines[at + 2], @"total\s+(\d+)"));
     }
 
+    /// <summary>The rate a nested gamescope is asked for: this display's, since on a 90 Hz one a nested 60 Hz gives 45 (2026-12-19, the
+    /// Deck: frames 22.2 ms apart); 60 where it is not known.</summary>
+    internal static string NestedRate() => Math.Round(Mode() ?? 60).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     static string? Run(string tool, params string[] args) {
         try {
             var start = new System.Diagnostics.ProcessStartInfo(tool) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

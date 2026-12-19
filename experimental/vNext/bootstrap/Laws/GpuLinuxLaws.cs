@@ -402,7 +402,7 @@ public static unsafe class GpuLinuxLaws {
             throw new LawFailure("not run: no session for gamescope to nest in");
         }
         var runner = Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll");
-        var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", "60", "--", "dotnet", runner, "gpu-linux/present", "gpu-linux/shape", "os-linux/"]) {
+        var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", OsLinuxLaws.NestedRate(), "--", "dotnet", runner, "gpu-linux/present", "gpu-linux/shape", "os-linux/"]) {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
         using var p = System.Diagnostics.Process.Start(start)!;
