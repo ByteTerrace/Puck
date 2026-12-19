@@ -282,9 +282,9 @@ public static unsafe class GpuPaceLaws {
     /// wait for the oldest present (observe), frames that cost 1 to 3 ms. The pacer never starts frames faster than the best cycle it knows, from frame 1: the display mode's
     /// (Os) where it is given, else a provisional one from the first two returns, so the queue never fills before the first
     /// target and no start is skipped to drain it; once a clock places the refreshes, the first start on their grid may come
-    /// early. Both ways, over 300 frames: no two starts more than 1.5 refreshes apart after the first two, from the first flip
-    /// on every refresh shows a new frame (none twice, which a player sees as a hitch), and never more than one present waits
-    /// behind the one on screen.
+    /// early. Both ways, over 300 frames: from the first flip on every refresh shows a new frame (none twice, which a player sees
+    /// as a hitch) and never more than one present waits behind the one on screen; and no two starts are more than 1.5
+    /// refreshes apart, after the first two with the mode's cycle, and from the settled cycle with none.
     /// </summary>
     [Law("gpu/startup-paced")]
     public static void StartupPaced() {
@@ -301,6 +301,7 @@ public static unsafe class GpuPaceLaws {
             ulong lastFlip = 0;
             ulong done = 0;
             int most = 0;
+            var settled = mode != 0 ? 2 : -1;          // the start from which the start-gap criterion holds
             var starts = new List<ulong>();
             for (var id = 1UL; id <= 300; id++) {
                 var at = b.Start(now);
@@ -320,6 +321,9 @@ public static unsafe class GpuPaceLaws {
                     done = next;
                 }
                 starts.Add(at);
+                if (settled < 0 && b.Cycle != 0) {
+                    settled = starts.Count;              // the first start the settled cycle placed, and the gaps after it
+                }
                 now = at;
                 b.Present(id, at);
                 // 1 to 3 ms: within the 4 ms margin, all a pacer can plan for where the surface reports no QUEUE_OPERATIONS_END
@@ -343,9 +347,11 @@ public static unsafe class GpuPaceLaws {
             var gaps = starts.Zip(starts.Skip(1)).Select(p => p.Second - p.First).ToList();
             var shown = flips.OrderBy(f => f.Key).Select(f => f.Value).ToList();
             var held = shown.Zip(shown.Skip(1)).Select((p, i) => (Refreshes: (p.Second - p.First) / Refresh, Frame: i + 2)).Where(x => x.Refreshes > 1).ToList();
-            var name = mode == 0 ? "no mode cycle, provisional from the first returns" : $"mode cycle {mode / 1e6:F3} ms";
+            var name = mode == 0 ? "no cycle known, n - 1 until it settles" : $"mode cycle {mode / 1e6:F3} ms";
             Console.WriteLine($"startup-paced ({name}): first starts apart {string.Join(" ", gaps.Take(6).Select(g => $"{g / 1e6:F2}"))} ms; {held.Count} refreshes repeated a frame{(held.Count == 0 ? "" : $" (before frame {held[0].Frame}, {held[0].Refreshes} refreshes)")}; starts then {gaps.Skip(4).Min() / 1e6:F3} to {gaps.Skip(4).Max() / 1e6:F3} ms apart, at most {most} waiting behind the screen, paced cycle {b.Cycle / 1e6:F3} ms, clock {b.Clock}");
-            var worst = gaps.Skip(2).Select((g, i) => (g, i: i + 4)).OrderByDescending(x => x.g).First();
+            Assert.True(settled > 0, $"{name}: the cycle settles ({b.Cycle} ns at the end)");
+            var worst = gaps.Skip(settled).Select((g, i) => (g, i: i + settled + 2)).OrderByDescending(x => x.g).First();
+            Console.WriteLine($"startup-paced ({name}): the start-gap criterion from frame {settled + 1}; the longest gap after it {worst.g / 1e6:F3} ms, before frame {worst.i}");
             Assert.True(worst.g < Refresh * 3 / 2, $"{name}: no start skipped to drain a queue: {worst.g / 1e6:F3} ms before frame {worst.i}");
             Assert.True(held.Count == 0, $"{name}: no refresh shows a frame twice; before frame {(held.Count == 0 ? 0 : held[0].Frame)} one was shown for {(held.Count == 0 ? 0 : held[0].Refreshes)} refreshes");
             Assert.True(most <= 1, $"{name}: at most one present waits behind the one on screen ({most})");

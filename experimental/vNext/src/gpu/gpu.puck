@@ -1340,17 +1340,15 @@ fn in_range(cycle: u64) -> u64 { return if cycle < cycle_least or cycle > cycle_
 fn shown_mode(gpu: ptr) -> u32 { return if in_range(display_cycle(gpu)) == 0 then 0 else display_mode(gpu) }
 
 /// The cycle the pacer keeps to, the best it knows: the display's (its shortest where it is variable); else present_wait2's
-/// measure once eight intervals are in, while its returns pass the check; else the display mode's (Os); else the provisional
-/// measure of fewer intervals, while the returns pass. A measure of returns that failed the check is no one's cycle. 0 when
-/// none is known; each only where it is a cycle a display can have.
+/// measure once eight intervals are in, while its returns pass the check; else the display mode's (Os). A measure of fewer
+/// intervals is no cycle (two intervals' jitter makes it faster or slower than the display, which fills the queue or repeats a
+/// frame), nor is a measure of returns that failed the check. 0 when none is known, and then present n - 1 holds the queue one
+/// deep until a cycle is (present_frame); each only where it is a cycle a display can have.
 export fn paced_cycle(gpu: ptr) -> u64 {
   if shown_mode(gpu) != 0 { return display_cycle(gpu) }
   let p = gpu + pacer
-  let trusted = clock_source(gpu) == 2
-  let measured = if trusted then in_range(load(u64, p + p_measured)) else 0
-  if measured != 0 and load(u32, p + p_gapped) >= 8 { return measured }
-  let mode = in_range(load(u64, p + p_mode))
-  return if mode != 0 then mode else measured
+  let measured = if clock_source(gpu) == 2 and load(u32, p + p_gapped) >= 8 then in_range(load(u64, p + p_measured)) else 0
+  return if measured != 0 then measured else in_range(load(u64, p + p_mode))
 }
 
 /// Whether the cycle is known well enough to judge a frame late by it: the display's, the Os mode's, or present_wait2's measure
@@ -1377,6 +1375,7 @@ export fn mode_cycle(gpu: ptr, cycle: u64) { let was = exchange(u64, gpu + pacer
 /// waits two targets and the starts it skips, and no longer.
 export fn next_start(gpu: ptr, now: u64) -> u64 {
   let p = gpu + pacer
+  let was_locked = load(u32, p + p_locked) != 0
   let cycle = paced_cycle(gpu)
   let mode = shown_mode(gpu)
   let fixed = refreshes(gpu)
@@ -1402,6 +1401,14 @@ export fn next_start(gpu: ptr, now: u64) -> u64 {
     // the phase is first locked from a free start the interval may be short, so the lock costs no refresh (gpu/startup-paced)
     let anchor = if clock_source(gpu) == 0 then 0 else load(u64, p + p_anchor)
     store(u32, p + p_locked, if anchor == 0 then 0 else 1)
+    // The first start on the grid keeps the phase the free starts had: its lead is how long the last start was before the
+    // refresh it shows at (the first on the grid a millisecond after it), and lead_step brings that to the goal, so locking
+    // moves no start by more than a step (gpu/startup-paced: no two starts more than 1.5 refreshes apart from settlement).
+    if anchor != 0 and not was_locked and last != 0 {
+      let after = wrap(last + 1000000)
+      let shows = if after >= anchor then wrap(anchor + (after - anchor + cycle - 1) / max(cycle, 1) * cycle) else wrap(anchor - (anchor - after) / max(cycle, 1) * cycle)
+      store(u64, p + p_lead, min(max(sat(shows - last), load(u64, p + p_goal)), cycle))
+    }
     at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2))
     let start = wrap(anchor - load(u64, p + p_lead))     // one start; the others are whole cycles from it
     if anchor != 0 and start <= at { at = wrap(at + (cycle - 1 - wrap(at - start + cycle - 1) % max(cycle, 1))) }
