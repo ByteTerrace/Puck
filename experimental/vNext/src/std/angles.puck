@@ -41,8 +41,9 @@ example {
 export fn cos(turns: unit64) -> unit64 { return wave(phase = wrap((raw(turns) << 1) + 2305843009213693952)) }
 
 example {
-  cos(turns = 1.5) == -1
-  cos(turns = 0.25) == 0
+  let phase: unit64 = 1.5
+  cos(turns = phase) == -1
+  cos(turns = wrap(phase + 0.75)) == 0
 }
 
 /// The sine and cosine of an angle in turns, in that order.

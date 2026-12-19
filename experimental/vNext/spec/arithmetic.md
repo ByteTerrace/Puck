@@ -8,29 +8,31 @@ is IEEE 754 `roundTiesToEven` on exact rationals; streams are O'Neill's PCG32-XS
 
 ## 1. Notation
 
-- `raw(x)` is the stored two's-complement integer; `value(x) = raw(x) / 2^16` for both fixed types.
+- `raw(x)` is the stored two's-complement integer; `value(x) = raw(x) / S` with `S = 2^62` for `unit64` and `2^16` for `fixed64` and `fixed32`.
 - `RNE(n / d)` rounds the exact quotient to the nearest integer. For negative divisors negate both operands first.
   Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
-- `S_k(n)` saturates an exact integer to `[-2^k + 1, 2^k - 1]`.
+- `S_k(n)` saturates to `[-2^k + 1, 2^k - 1]` for the metre types. `unit64` includes the additional negative endpoint.
 
-## 2. `fixed64` (Q48.16) and `fixed32` (Q16.16)
+## 2. Fixed point
 
 | Type | Storage | Raw range | Value range | One ulp |
 |---|---|---|---|---|
 | `fixed64` | `i64` | `[-(2^63 - 1), 2^63 - 1]` | about ±1.4 × 10^14 | 2^-16 = 0.0000152587890625 |
 | `fixed32` | `i32` | `[-(2^31 - 1), 2^31 - 1]` | about ±32768 | 2^-16 |
+| `unit64` | `i64` | `[-2^63, 2^63 - 1]` | `[−2, 2)` | 2^-62 |
 
-The range is symmetric: `i64.MinValue` (`i32.MinValue` for `fixed32`) is excluded (`FIX01`, and `LAY10` on restore in
-`spec/layout.md` §8), so `neg` and `abs` are exact and total. Every operation takes the exact result on operand values,
-rounds once with `RNE` when not a multiple of 2^-16, then saturates (`k = 63` for `fixed64`, `31` for `fixed32`):
+The two metre types exclude MIN (`FIX01`, `LAY10`). In the table below use `k = 63` or `31` respectively.
+For `unit64`, `S_k` instead clamps to the full signed 64-bit range, including −2. Round once before saturation.
 
 | Operation | Exact result, as a raw value |
 |---|---|
 | `add a b`, `sub a b` | `S_k(raw a + raw b)`, `S_k(raw a - raw b)` |
-| `sqrt a` | For `raw(a) ≥ 0`, let `n = raw(a) × 65536`, `r = isqrt(n)` in unbounded integers. Return `r + 1` iff `n > r × (r + 1)`, else `r`. The half-step square ends in ¼ so ties are impossible. |
-| `neg a`, `abs a` | `-raw a`, `abs(raw a)` |
-| `mul a b` | `S_k(RNE(raw a × raw b / 2^16))` |
-| `div a b` | `S_k(RNE(raw a × 2^16 / raw b))`; `b = 0` is refused (`FIX02`) |
+| `sqrt a` | For `raw(a) ≥ 0`, let `n = raw(a) × S`, `r = isqrt(n)` in unbounded integers. Return `r + 1` iff `n > r × (r + 1)`, else `r`. The half-step square ends in ¼ so ties are impossible. |
+| `neg a`, `abs a` | `S_k(-raw a)`, `S_k(abs(raw a))` |
+| `mul a b` | `S_k(RNE(raw a × raw b / S))` |
+| `div a b` | `S_k(RNE(raw a × S / raw b))`; `b = 0` is refused (`FIX02`) |
+| `unit64 × fixed64` in either order | `fixed64` with raw `S_63(RNE(raw a × raw b / 2^62))` |
+| `wrap(a + b)`, `wrap(a - b)` on `unit64` | Keep the low 64 bits of the raw sum or difference. Crossing ±2 changes the value by four whole turns. |
 | `min a b`, `max a b` | the smaller, the larger |
 | `clamp x lo hi` | `min(max(x, lo), hi)`; `lo > hi` is refused (`FIX04`) |
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
@@ -44,58 +46,63 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 | From → to | Result |
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
+| `raw` / `unit_raw` | `unit64` ↔ `i64` unchanged |
+| `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
+| integer `i` → `unit64` | Clamp `i × 2^62` to signed 64 bits |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
-| `fixed64` or `fixed32` → integer `T`, `round` / `floor` | `RNE(raw / 2^16)` / `floor(raw / 2^16)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
+| fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
-| decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → `fixed64` / `fixed32` | `RNE(d × 2^16)` on the exact decimal; out of range is refused (`FIX03`) |
-| `fixed64`, `fixed32`, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
+| decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
+| fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 Device axes are quantized to `snorm16` in `[-32767, 32767]` at the tick boundary: `-32768` is never recorded (`INP14`)
 or restored (`LAY10`).
 
 ### Turns
 
-A turn is one revolution. Take the low 16 raw bits of a `fixed64` angle as `p`, even for a
-negative angle. `Angles.sin` returns the nearest integer to `65536 sin(2πp/65536)` as raw
-`fixed64`. `Angles.cos` uses the same rule with phase `(p + 16384) mod 65536`.
-The implementation reflects one quarter wave and evaluates the degree-17 Taylor
-polynomial with 48 fractional bits. Every phase rounds to the same integer as the real sine.
-The nearest half-step is more than 0.000005 raw units away.
+A turn is one revolution. `Angles` uses `unit64`. Keep the fractional part of the input,
+halve it exactly for `sincos_half`, then add a quarter turn for cosine. Reflect sine into
+the first quadrant, retaining its sign separately. Let t be four times the reflected
+angle. Evaluate sin(πt/2) through degree 23 with coefficients
+`(−1)^j (π/2)^(2j+1) / (2j+1)!` for j = 11 down to 0.
 
-For `Angles.of(v = (x, y))` zero has no angle. Otherwise take absolute raw values and
-put the larger in X, smaller in Y. Compute this first octant in Q48 turns, with
-S = 2^48. Use the first matching row:
+`of(x,y)` returns none at zero. Put the larger absolute raw coordinate in X and the
+smaller in Y. Reduce the first octant using the first matching row.
 
-| Condition | Base | Numerator | Denominator |
-|---|---:|---:|---:|
-| 4Y ≤ X | 0 | Y | X |
-| 4Y ≥ 3X | S/8 | Y − X | X + Y |
-| otherwise | 20770547670515 | 2Y − X | 2X + Y |
+| Condition | Base in turns | t |
+|---|---:|---:|
+| 4Y ≤ X | 0 | Y / X |
+| 4Y ≥ 3X | 1/8 | (Y − X) / (X + Y) |
+| otherwise | atan(1/2)/(2π) | (2Y − X) / (2X + Y) |
 
-Let t be S times the ratio truncated toward zero and z = floor(t²/S). For j from 9
-through 0 start with p = 0 and set p = RNE((−1)^j S / (2π(2j+1))) + floor(pz/S).
-Take floor((base + floor(pt/S) + 2^31) / 2^32). Reflect from 16384 if |y| > |x|,
-then from 32768 if x < 0, then negate if y < 0. Keep the low 16 bits. This polynomial
-defines the answer even arbitrarily close to a rounding boundary.
+Truncate this t toward zero to `unit64`. Add to the base the polynomial with coefficients
+`(−1)^j / (2π(2j+1))` for j = 11 down to 0. Reflect from 1/4 if |y| > |x|, then from
+1/2 if x < 0, then negate if y < 0. Keep the fractional part.
+
+Both polynomials use nearest `unit64` constants and Horner evaluation in t² followed by
+multiplication by t, rounding each product. These rules define the bits. Absolute error is
+below 2^-46. The omitted terms are bounded by (π/2)^25/25! and (1/4)^25/(50π).
+On |t| ≤ 1 each rounding propagates by at most one, and the sum of the absolute
+derivatives with respect to t² is below 2, so 32 raw steps cover the rounding errors.
 
 ### Vectors
 
-`Vectors` uses `fixed64` lanes. The bare names are planar. Append `3` for space, so
+`Vectors` uses `fixed64` positions and `unit64` directions. The bare names are planar. Append `3` for space, so
 `cross` returns a signed area and `cross3` returns a vector. Dot and cross round each output once, after summing
 the exact products. `mix` takes the dot with (1−t, t) after clamping t to [0,1].
 For magnitude, take the nearest integer square root of the sum of raw squares and
 saturate once. Distance is the magnitude of the difference. If a component of the
 difference saturates, the distance must saturate too.
 
-`unit` returns none for zero. Otherwise round each raw component x to the nearest
-integer to 65536x/√n where n is the sum of raw squares, even if the length itself
-would saturate. For absolute x, choose the smaller of two candidates q and q+1
-iff x² ≤ floor(n(2q+1)²/2^34). Splitting n at bit 34 keeps that comparison exact.
+`within(a, b, r)` tests r ≥ 0 and the exact sum of squared raw differences ≤ raw(r)².
+`unit` returns none for zero. Otherwise round each component to the nearest integer to
+2^62 x/√n in raw `unit64`, where n is the sum of raw squares. For absolute x choose
+q over q+1 iff 2^126 x² ≤ n(2q+1)². This works even if the length would saturate.
 
 ### Rotations
 
-In `Rotations` a rotation is a unit `fixed64x4` quaternion (x, y, z, w), w real, right-handed. The
+In `Rotations` a rotation is a unit `unit64x4` quaternion (x, y, z, w), w real, right-handed. The
 identity is (0, 0, 0, 1). Use the unit-component rule above for normalization, with
 four squares for quaternions. The following operations take unit quaternions, including
 the rounded results they produce.
@@ -109,8 +116,9 @@ the rounded results they produce.
   of q. Round each of the three coordinates only at the end. This division removes
   the scale error of a rounded unit quaternion.
 - `between(a, b)` normalizes both directions to u and v (none for either zero).
-  For nonnegative dot, normalize (u × v, 1 + dot). Otherwise take the unit axis
-  along u × unit(u + v), and normalize (axis × magnitude(u − v), magnitude(u + v)).
+  Let (p, w) be the rounded Hamilton product (u, 0) × (v, 0). For w ≤ 0 normalize
+  (p, 1 − w). Otherwise let m = unit(u + v), axis = unit(u × m), and
+  c = dot(m, u + v) × 0.5. Normalize (axis × sqrt(max(1 − c², 0)), c).
   Where that axis is undefined, turn halfway about the unit vector along u crossed
   with its least aligned coordinate axis, breaking ties x then y then z.
 
@@ -167,7 +175,7 @@ state = ((0 × M + inc) + initstate) × M + inc
 |---|---|
 | `FIX01` | `{raw} is not a {type} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{k} - 1)` |
 | `FIX02` | `division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant` |
-| `FIX03` | `literal {text} is outside {type}'s range ±{max}; write a smaller literal or use 'fixed64'` |
+| `FIX03` | `literal {text} is outside {type}'s range {range}; write a smaller literal or use 'fixed64'` |
 | `FIX04` | `clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds` |
 | `FIX05` | `sqrt needs a nonnegative argument` |
 | `FIX06` | `{op} on {type} overflows: the exact result {n} is outside [{min}, {max}]; prove the range, or write {op}.wrap or {op}.sat` |

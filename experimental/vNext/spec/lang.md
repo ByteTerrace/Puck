@@ -113,7 +113,7 @@ tick {
 }
 ```
 
-- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
+- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `unit64`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
@@ -144,8 +144,13 @@ tick {
   over fields of two.
 - **A checksum.** `crc32(h, x)` is CRC-32C's state, a `u32`, after the eight bytes of a `u64`; a checksum begins with `0xFFFFFFFF` and ends with `~h`. It is linear, so words that
   differ alike give states that differ alike, whatever the words: multiply what it gives before it serves a table.
+- **Directions and turns.** `unit64` has 62 fractional bits and holds −2 up to, but excluding, 2. Write `turns: unit64 = 0.25` for a quarter turn.
+  Arithmetic saturates. Use `wrap(turns + step)` to cross the endpoints without changing phase. A direction times a `fixed64` length gives
+  `fixed64` in either order. Convert a length with `unit64(clamp(x, -2, 1.99998))` or prove the range. `fixed64(u)` rounds once.
+  `unit64x2`, `unit64x3` and `unit64x4` work lane by lane. In a pass `shown` presents these values as floats.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
-- `sqrt(x)` takes `fixed64`, `fixed32` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
+  For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
   entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;

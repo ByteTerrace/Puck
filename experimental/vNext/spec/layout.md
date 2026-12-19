@@ -14,7 +14,7 @@ Each block's layout is described by a `PUCKLAY` product (§4) whose SHA-256 is i
 ## 2. Sizes and alignment
 
 All multi-byte values are little-endian. Scalars have natural size equal to alignment: 1 (`bool` `0` or `1`, `u8`, `i8`),
-2 (`u16`, `i16`, `snorm16`, `float16`), 4 (`u32`, `i32`, `fixed32`, `float32`), 8 (`u64`, `i64`, `fixed64`), and 16 (`u128`,
+2 (`u16`, `i16`, `snorm16`, `float16`), 4 (`u32`, `i32`, `fixed32`, `float32`), 8 (`u64`, `i64`, `fixed64`, `unit64`), and 16 (`u128`,
 `i128`, low word first). With element size `s`, alignment `a`, and `round(x, a)` rounding up to a multiple of `a`:
 
 | Type | Size | Alignment |
@@ -106,7 +106,7 @@ by matching each new instance and field to its old key, directly or through `was
 
 ## 8. Restore
 
-Check restored bytes before use (`LAY10`). A `bool` is 0 or 1, fixed values exclude `MIN` and `snorm16` excludes
+Check restored bytes before use (`LAY10`). A `bool` is 0 or 1, `fixed64` and `fixed32` exclude `MIN`, `unit64` admits every bit pattern and `snorm16` excludes
 −32768. Enum fields accept every underlying number. Unused occupancy bits, free slots and padding (including
 inside live slots) must be zero. Live streams require odd `inc` and occupied slots require nonzero generation.
 Open: the bootstrap restore check misses generation zero on occupied slots.

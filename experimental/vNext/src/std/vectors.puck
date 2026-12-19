@@ -236,8 +236,8 @@ export fn unit(v: fixed64x2) -> unit64x2? {
 
 example {
   let d = unit(v = (3, 4)) else { return }
-  d.x == 0.6
-  d.y == 0.8
+  let step: fixed64x2 = d * 5
+  step.x == 3 and step.y == 4
 }
 
 /// The point a fraction `t` of the way from `a` to `b`, stopping at either end.

@@ -9,9 +9,10 @@ description: >-
 # The `.puck` authoring language
 
 For `experimental/vNext` use [its language spec](../../../experimental/vNext/spec/lang.md) and
-[bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Angles](../../../experimental/vNext/src/std/angles.puck) for turns,
+[bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Angles](../../../experimental/vNext/src/std/angles.puck) for `unit64` turns,
 [Vectors](../../../experimental/vNext/src/std/vectors.puck) for the plane (append `3` for space) and
-[Rotations](../../../experimental/vNext/src/std/rotations.puck) for quaternions.
+[Rotations](../../../experimental/vNext/src/std/rotations.puck) for `unit64x4` quaternions.
+Use `wrap(turns + step)` to accumulate a phase. Multiply a `unit64` direction by a `fixed64` length to get a displacement. Use `Vectors.within` for a radius check without a root.
 `Vectors.unit`, `Angles.of`, `Rotations.about` and `Rotations.between` give optional results. Use `let … else { return }` to handle zero directions.
 
 In a tick, index
