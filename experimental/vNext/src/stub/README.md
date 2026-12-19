@@ -42,8 +42,12 @@ the header and all 120 retained identities, each with a 64-byte family and a che
 the current release; `Cas.replace_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
 `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.
 
-On a duplicate write the store verifies the existing bytes. If they no longer match the name it replaces them atomically
-with the verified temporary file.
+On a duplicate write the store verifies the existing bytes and syncs the directory even on a match, since the previous
+writer may have died just after the rename. It replaces damaged bytes atomically with the verified temporary file.
+
+During play the stub remembers only checkpoints it created. Once a synced install record drops the older checkpoint
+for a second successor, the stub removes that checkpoint and then its own snapshot. A held file waits for the next
+save. A failed write may leave an unused object because it could also have repaired a previous save (`node/save-life`).
 
 ## Records under a reader
 
