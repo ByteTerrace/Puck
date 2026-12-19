@@ -133,7 +133,7 @@ sealed class WideSelector(MachineFunction made) {
 
     public Operand[] Convert(ConvertOp op, Kind from, Kind to, Operand[] x) {
         if (!Selector.Wide(from)) {
-            if (from is Kind.Fixed64 or Kind.Fixed32) {
+            if (from.IsFixed) {
                 var whole = Converted(op, from, Kind.I64, x[0]);
                 return [whole, Sign(whole)];
             }
@@ -147,7 +147,7 @@ sealed class WideSelector(MachineFunction made) {
                 : Arithmetic(Arith.Min, Mode.Proved, Kind.U128, x, Literal(Int.MaxOf(Kind.I128)));
         }
         switch (to) {
-            case Kind.Fixed64 or Kind.Fixed32:
+            case Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64:
                 return [Converted(op, Kind.I64, to, Held(from, Kind.I64, x)[0])];
             case Kind.Float32:
                 return Call(from == Kind.I128 ? "float32_i128" : "float32_u128", x, new Place(PlaceKind.Xmm, 0));

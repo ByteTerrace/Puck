@@ -102,7 +102,7 @@ public sealed partial class Checker {
 
     /// <summary>What does not check. Where a module this one imports did not, nothing is said of a range past the first thing that could not be told.</summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012")) {
+        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012" or "R014")) {
             diagnostics.Add(code, source, span, problem, fix);
         }
     }
@@ -617,15 +617,16 @@ public sealed partial class Checker {
     /// <summary>The type a value has in a signature (spec/abi.md §4), or null when it has none.</summary>
     public static Kind? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
 
-    /// <summary>The values a type crosses a module boundary as: one, or two for a view and for a number that may not be there. Null where it does not cross.</summary>
+    /// <summary>The values a type crosses a module boundary as: its scalar lanes, including any presence flag. Null where it does not cross.</summary>
     public static Kind[]? Crossing(Ty type) => type switch {
         Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
         Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
-        Ty.Maybe m => AbiOf(m.Of) is { } one and not Kind.Float32 ? [one, Kind.Bool] : null,
+        Ty.Maybe { Of.Held: { } t } when AbiOf(t) is { } k and not Kind.Float32 => [.. Enumerable.Repeat(k, t.Lanes), Kind.Bool],
+        Ty.Plain { Type: { IsVector: true } v } when AbiOf(v) is { } lane => [.. Enumerable.Repeat(lane, v.Lanes)],
         _ => AbiOf(type) is { } single ? [single] : null,
     };
 
-    public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null, var same => same };
+    public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null, var same => same };
 
     // ---- types
 
@@ -1056,7 +1057,7 @@ public sealed partial class Checker {
             Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
         if (f.Result != Ty.None && !f.Result.IsUnknown && Crossing(f.Result) is null) {
-            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number or one view, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return a number, vector or view, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
     }
 }
