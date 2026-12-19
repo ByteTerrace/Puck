@@ -17,6 +17,7 @@ foreign sysv "libc.so.6" {
   fn sys_readdir(directory: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
   fn sys_closedir(directory: ptr) -> i32 as "closedir" version "GLIBC_2.2.5"
   fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
+  fn sys_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
   fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
   fn sys_mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr as "mmap" version "GLIBC_2.2.5"
   fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
@@ -114,10 +115,20 @@ export fn in_use() -> bool { return load(i32, sys_errno()) == 11 }
 
 // Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends (flock(2), LOCK_EX and
 // LOCK_NB); 0 when it cannot, and in_use then says whether another has it.
-export fn lock_file(path: ptr) -> u64 { return locked(path, 6) }
+export fn lock_file(path: ptr) -> u64 { return locked(sys_open(path, 0x80042, 420), 6) }
+
+// The first lock of a launch. Only O_EXCL tells us that we made the file and can undo its creation on refusal.
+export fn first_lock(path: ptr, made: ptr) -> u64 {
+  let file = sys_open(path, 0x80002)
+  if file >= 0 or not absent() { return locked(file, 6) }
+  let fresh = sys_open(path, 0x800C2, 420)
+  if fresh < 0 and load(i32, sys_errno()) == 17 { return lock_file(path) }
+  if fresh >= 0 { store(u32, made, 1) }
+  return locked(fresh, 6)
+}
 
 // The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do (LOCK_SH).
-export fn share_file(path: ptr) -> u64 { return locked(path, 5) }
+export fn share_file(path: ptr) -> u64 { return locked(sys_open(path, 0x80042, 420), 5) }
 
 // Whether the lock that was just refused was refused because the file system has none: ENOLCK, ENOSYS or EOPNOTSUPP.
 export fn no_locks() -> bool {
@@ -125,8 +136,7 @@ export fn no_locks() -> bool {
   return code == 37 or code == 38 or code == 95
 }
 
-fn locked(path: ptr, operation: i32) -> u64 {
-  let file = sys_open(path, 0x80042, 420)
+fn locked(file: i32, operation: i32) -> u64 {
   if file < 0 { return 0 }
   if sys_flock(file, operation) == 0 { return handle(file) }
   let code = load(i32, sys_errno())
@@ -183,11 +193,11 @@ export fn remove_files(path: ptr, owned: ptr) {
   sys_closedir(directory)
 }
 
+export fn create_dir(path: ptr) -> bool { return sys_mkdir(path, 493) == 0 }
+export fn remove_dir(path: ptr) -> bool { return sys_rmdir(path) == 0 }
+
 // Creates a directory (mode 0755); true if it exists afterwards.
-export fn make_dir(path: ptr) -> bool {
-  if sys_mkdir(path, 493) == 0 { return true }
-  return load(i32, sys_errno()) == 17
-}
+export fn make_dir(path: ptr) -> bool { return create_dir(path) or load(i32, sys_errno()) == 17 }
 
 // Zeroed read-write pages. munmap needs the length, so one page before them keeps it.
 export fn reserve(bytes: u64) -> ptr {

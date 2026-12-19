@@ -23,6 +23,7 @@ foreign win64 "kernel32.dll" {
   fn FindNextFileA(search: ptr, found: ptr) -> i32
   fn FindClose(search: ptr) -> i32
   fn CreateDirectoryA(path: ptr, security: ptr) -> i32
+  fn RemoveDirectoryA(path: ptr) -> i32
   fn GetLastError() -> u32
   fn VirtualAlloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
   fn VirtualProtect(address: ptr, size: u64, protect: u32, previous: ptr) -> i32
@@ -124,6 +125,13 @@ export fn open_new(path: ptr) -> u64 {
 // in_use then says whether another has it.
 export fn lock_file(path: ptr) -> u64 {
   return handle(CreateFileA(path, 0xC0000000, 0, null, 4, 0x80, null))
+}
+
+// OPEN_ALWAYS leaves the last error zero only when it created the file.
+export fn first_lock(path: ptr, made: ptr) -> u64 {
+  let file = lock_file(path)
+  if file != 0 and GetLastError() == 0 { store(u32, made, 1) }
+  return file
 }
 
 // The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do.
@@ -242,11 +250,11 @@ export fn remove_files(path: ptr, owned: ptr) {
   FindClose(search)
 }
 
+export fn create_dir(path: ptr) -> bool { return CreateDirectoryA(path, null) != 0 }
+export fn remove_dir(path: ptr) -> bool { return RemoveDirectoryA(path) != 0 }
+
 // Creates a directory; true if it exists afterwards.
-export fn make_dir(path: ptr) -> bool {
-  if CreateDirectoryA(path, null) != 0 { return true }
-  return GetLastError() == 183
-}
+export fn make_dir(path: ptr) -> bool { return create_dir(path) or GetLastError() == 183 }
 
 // Zeroed, committed, read-write pages.
 export fn reserve(bytes: u64) -> ptr { return VirtualAlloc(null, bytes, 0x3000, 4) }

@@ -193,8 +193,7 @@ entry(start: ptr) -> u32 {
       say("refused: give an IPv4 address and port and a channel of at most 32 bytes\n")
       return 1
     }
-    Os.make_dir(b)
-    if not Cas.enter(b) { return 1 }
+    if not Cas.create(b) { return 1 }
     if Bytes.equal(a, "setup", 6) { return setup(b, c, d, e) }
     return install(b, c, d, e)
   }

@@ -131,8 +131,7 @@ entry(start: ptr) -> u32 {
     return 1
   }
   if has_a and (Bytes.equal(verb, "first", 6) or Bytes.equal(verb, "put", 4) or Bytes.equal(verb, "fetch", 6)) {
-    Os.make_dir(a)
-    if not Cas.enter(a) { return 1 }
+    if not Cas.create(a) { return 1 }
   }
   if has_a and (Bytes.equal(verb, "plan", 5) or Bytes.equal(verb, "image", 6)) {
     if not Cas.enter(a) { return 1 }
