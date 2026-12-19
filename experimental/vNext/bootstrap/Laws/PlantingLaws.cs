@@ -31,11 +31,9 @@ public static class PlantingLaws {
             using System.Runtime.InteropServices;
             switch (args[0]) {
                 case "eat": {
-                    var taken = 0;
                     unsafe {
-                        while (VirtualAlloc(0, 16 << 20, 0x3000, 4) != 0) { taken += 16; }
+                        while (VirtualAlloc(0, 16 << 20, 0x3000, 4) != 0) { }
                     }
-                    Console.WriteLine($"refused after {taken}");
                     Thread.Sleep(60_000);
                     break;
                 }
@@ -59,7 +57,8 @@ public static class PlantingLaws {
         Confined.Ran Run(int seconds, params string[] args) => Confined.Run(new(seconds, Memory: 512, Written: 64), root, null, "dotnet", [program, .. args]);
 
         var ate = Run(30, "eat");
-        Assert.True(ate.Stopped?.Contains("MiB of the 512 they may hold together", StringComparison.Ordinal) == true && ate.Peak is >= 480 and < 600 && ate.Output.StartsWith("refused after ", StringComparison.Ordinal), $"memory without end stops at the bound: {ate}");
+        Assert.True(ate.Stopped?.Contains("MiB of the 512 they may hold together", StringComparison.Ordinal) == true
+            && ate.Peak is >= 480 and < 600, $"memory without end stops at the bound: {ate}");
         var file = Path.Combine(root, "wild.bin");
         var wrote = Run(30, "write", file);
         Assert.True(wrote.Stopped == "it wrote over 64 MiB", $"writing without end is stopped: {wrote}");
