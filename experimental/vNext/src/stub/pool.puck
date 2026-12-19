@@ -11,8 +11,8 @@ cell state
 export fn init(bytes: u64) -> bool {
   if u64(load(ptr, address(state))) != 0 { return true }
   let pages = min(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1048576)
-  let region = Os.reserve_space(max(pages, 1) * 4096)
-  let bitmap = Os.reserve(pages / 8 + 8)
+  let region = Os.reserve_space(bytes = max(pages, 1) * 4096)
+  let bitmap = Os.reserve(bytes = pages / 8 + 8)
   if u64(region) == 0 or u64(bitmap) == 0 { return false }
   store(ptr, address(state) + 24, bitmap)
   store(u64, address(state) + 8, pages)
@@ -21,7 +21,9 @@ export fn init(bytes: u64) -> bool {
 }
 
 fn lock() {
-  while swap_if(u32, address(state) + 16, 0, 1) != 0 bound 4294967295 { Os.sleep_ms(0) }
+  while swap_if(u32, at = address(state) + 16, expected = 0, value = 1) != 0 bound 4294967295 {
+    Os.sleep_ms(milliseconds = 0)
+  }
 }
 
 fn unlock() { exchange(u32, address(state) + 16, 0) }
@@ -48,7 +50,7 @@ export fn take(bytes: u64) -> ptr {
   var start: u64 = 0
   var found = false
   for page in 0..pages bound 1048576 {
-    if used(page) {
+    if used(page = page) {
       run = 0
     } else {
       if run == 0 { start = page }
@@ -61,14 +63,14 @@ export fn take(bytes: u64) -> ptr {
   }
   if found {
     for p in 0..want bound 1048576 {
-      mark(wrap(start + p), true)
+      mark(page = wrap(start + p), on = true)
     }
   }
   unlock()
   if not found { return null }
   let at = region + min(start, 1048576) * 4096
-  if not Os.commit_pages(at, want * 4096) {
-    give(at, want * 4096)
+  if not Os.commit_pages(at = at, bytes = want * 4096) {
+    give(at = at, bytes = want * 4096)
     return null
   }
   return at
@@ -82,7 +84,7 @@ export fn in_use() -> u64 {
   var n: u64 = 0
   lock()
   for page in 0..pages bound 1048576 {
-    if used(page) { n = wrap(n + 1) }
+    if used(page = page) { n = wrap(n + 1) }
   }
   unlock()
   return min(n, 1048576) * 4096
@@ -93,11 +95,11 @@ export fn give(at: ptr, bytes: u64) {
   let region = load(ptr, address(state))
   if u64(at) < u64(region) { return }
   let want = max(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1)
-  Os.decommit_pages(at, want * 4096)
+  Os.decommit_pages(at = at, bytes = want * 4096)
   let first = wrap(u64(at) - u64(region)) / 4096
   lock()
   for p in 0..want bound 1048576 {
-    mark(wrap(first + p), false)
+    mark(page = wrap(first + p), on = false)
   }
   unlock()
 }

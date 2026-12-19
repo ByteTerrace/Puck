@@ -13,8 +13,8 @@ const most_images: u32 = 8
 
 export enum State: u32 { free = 0 live = 1 retiring = 2 }
 
-/// A swapchain. The worker builds it whole before the frame thread has its number (Block.pending), and takes it apart once it is released; what
-/// changes between is the frame thread's, but where a field says otherwise.
+/// A swapchain. The worker builds it whole before the frame thread has its number (Block.pending), and takes it apart
+/// once it is released; what changes between is the frame thread's, but where a field says otherwise.
 export struct Chain {
   handle: u64
   surface: u64                       // kept until the last chain on it is destroyed
@@ -65,35 +65,49 @@ export struct Block {
 
 // ---- building one
 
-/// Builds a swapchain for the surface's current extent in place of another, or the first, unless the extent is that one's and it is not forced.
-/// Its number, or none.
+/// Builds a swapchain for the surface's current extent in place of another, or the first, unless the extent is that
+/// one's and it is not forced. Its number, or none.
 export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   let said = stack(size(Vk.SurfaceCapabilitiesKHR))
-  let result = Vk.getPhysicalDeviceSurfaceCapabilitiesKHR(&d.instance, d.physical, d.surface, &Vk.SurfaceCapabilitiesKHR(said))
-  if result == Vk.Result.error_surface_lost_khr { lose_surface(&d, &s) }
+  let result = Vk.getPhysicalDeviceSurfaceCapabilitiesKHR(
+    i = &d.instance,
+    physicalDevice = d.physical,
+    surface = d.surface,
+    pSurfaceCapabilities = &Vk.SurfaceCapabilitiesKHR(said),
+  )
+  if result == Vk.Result.error_surface_lost_khr { lose_surface(d = &d, s = &s) }
   if result != Vk.Result.success { return none }
   let own = Vk.SurfaceCapabilitiesKHR(said).currentExtent.width != 0xFFFFFFFF      // else the surface takes the swapchain's
   let width = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.width else 640
   let height = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.height else 360
   if width == 0 or height == 0 { return none }
-  if before != none and not forced and s.chains[before & 3].width == width and s.chains[before & 3].height == height { return none }
-  let k = free_place(&s)
+  if before != none and not forced and s.chains[before & 3].width == width and s.chains[before & 3].height == height {
+    return none
+  }
+  let k = free_place(s = &s)
   if k == none {
     // Still usable: retry the size check after more presents. Otherwise a string of out-of-date
     // chains without a single reacquire can leave no place for the chain that would release them.
     if not s.replacing and not s.chains[before & 3].blocked {
-      swap_if(Ask, address(s.rebuild), Ask.nothing, if forced then Ask.rebuild else Ask.check)
+      swap_if(Ask, at = address(s.rebuild), expected = Ask.nothing, value = if forced then Ask.rebuild else Ask.check)
     } else if d.features & Device.Features.maintenance == Device.Features.none {
-      detach(&d, &s)
+      detach(d = &d, s = &s)
     }
     return none
   }
   // VkSwapchainCreateInfoKHR retires oldSwapchain on the call itself, even on failure. Never give it twice.
   let replaced = if before == none or s.replacing then 0 else s.chains[before & 3].handle
   s.replacing = true
-  let made = make(&d, &s.chains[k & 3], &Vk.SurfaceCapabilitiesKHR(said), replaced, width, height)
-  if made == Vk.Result.error_surface_lost_khr { lose_surface(&d, &s) }
-  if made == Vk.Result.error_native_window_in_use_khr and before != none { detach(&d, &s) }
+  let made = make(
+    d = &d,
+    c = &s.chains[k & 3],
+    said = &Vk.SurfaceCapabilitiesKHR(said),
+    replaced = replaced,
+    width = width,
+    height = height,
+  )
+  if made == Vk.Result.error_surface_lost_khr { lose_surface(d = &d, s = &s) }
+  if made == Vk.Result.error_native_window_in_use_khr and before != none { detach(d = &d, s = &s) }
   if made != Vk.Result.success { return none }
   s.replacing = false
   s.chains[k & 3].state = State.live
@@ -101,10 +115,10 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   return k
 }
 
-/// No further acquire is possible, even on a new surface if the window is still associated with
-/// an old swapchain. Only under go, so even after a handover timeout no frame can use the queue.
+/// No further acquire is possible, even on a new surface if the window is still associated with an old swapchain. Only
+/// under go, so even after a handover timeout no frame can use the queue.
 fn detach(d: &Device.Block, s: &Block) {
-  if Vk.queueWaitIdle(&d.vk, d.queue) != Vk.Result.success { return }
+  if Vk.queueWaitIdle(d = &d.vk, queue = d.queue) != Vk.Result.success { return }
   s.replacing = true
   s.detached = true
 }
@@ -115,31 +129,58 @@ fn free_place(s: &Block) -> u32 {
 }
 
 /// The swapchain itself, its images, their views and present semaphores.
-fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced: u64, width: u32, height: u32) -> Vk.Result {
+fn make(
+  d: &Device.Block,
+  c: &Chain,
+  said: &Vk.SurfaceCapabilitiesKHR,
+  replaced: u64,
+  width: u32,
+  height: u32,
+) -> Vk.Result {
   let info = stack(size(Vk.SwapchainCreateInfoKHR))
-  describe(&d, &Vk.SwapchainCreateInfoKHR(info), &said, replaced, width, height)
-  let made = Vk.createSwapchainKHR(&d.vk, &Vk.SwapchainCreateInfoKHR(info), address(c.handle))
+  describe(
+    d = &d,
+    info = &Vk.SwapchainCreateInfoKHR(info),
+    said = &said,
+    replaced = replaced,
+    width = width,
+    height = height,
+  )
+  let made = Vk.createSwapchainKHR(
+    d = &d.vk,
+    pCreateInfo = &Vk.SwapchainCreateInfoKHR(info),
+    pSwapchain = address(c.handle),
+  )
   if made != Vk.Result.success { return made }
   c.surface = d.surface
   c.count = most_images
-  let got = Vk.getSwapchainImagesKHR(&d.vk, c.handle, address(c.count), address(c.images))
+  let got = Vk.getSwapchainImagesKHR(
+    d = &d.vk,
+    swapchain = c.handle,
+    pSwapchainImageCount = address(c.count),
+    pSwapchainImages = address(c.images),
+  )
   let images = c.count
   c.count = 0
   if got != Vk.Result.success {
-    clear(&d, &c)
+    clear(d = &d, c = &c)
     return got
   }
   let semaphore = stack(size(Vk.SemaphoreCreateInfo))
-  Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(semaphore))
+  Vk.startSemaphoreCreateInfo(s = &Vk.SemaphoreCreateInfo(semaphore))
   for i in 0..min(images, most_images) bound 8 {
-    if not Device.make_view(&d, c.images[i], address(c.views[i])) {
-      clear(&d, &c)
+    if not Device.make_view(d = &d, image = c.images[i], out = address(c.views[i])) {
+      clear(d = &d, c = &c)
       return Vk.Result.not_ready
     }
-    let ready = Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(semaphore), address(c.semaphores[i]))
+    let ready = Vk.createSemaphore(
+      d = &d.vk,
+      pCreateInfo = &Vk.SemaphoreCreateInfo(semaphore),
+      pSemaphore = address(c.semaphores[i]),
+    )
     if ready != Vk.Result.success {
-      Vk.destroyImageView(&d.vk, c.views[i])
-      clear(&d, &c)
+      Vk.destroyImageView(d = &d.vk, imageView = c.views[i])
+      clear(d = &d, c = &c)
       return ready
     }
     c.presented[i] = 0
@@ -156,8 +197,15 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
 }
 
 /// FIFO, one image more than the least, the surface's own transform, opaque where it can be.
-fn describe(d: &Device.Block, info: &Vk.SwapchainCreateInfoKHR, said: &Vk.SurfaceCapabilitiesKHR, replaced: u64, width: u32, height: u32) {
-  Vk.startSwapchainCreateInfoKHR(&info)
+fn describe(
+  d: &Device.Block,
+  info: &Vk.SwapchainCreateInfoKHR,
+  said: &Vk.SurfaceCapabilitiesKHR,
+  replaced: u64,
+  width: u32,
+  height: u32,
+) {
+  Vk.startSwapchainCreateInfoKHR(s = &info)
   if d.features & Device.Features.present_wait != Device.Features.none {
     info.flags = Vk.SwapchainCreateFlagsKHR.present_id_2 | Vk.SwapchainCreateFlagsKHR.present_wait_2
   }
@@ -170,28 +218,31 @@ fn describe(d: &Device.Block, info: &Vk.SwapchainCreateInfoKHR, said: &Vk.Surfac
   info.imageArrayLayers = 1
   info.imageUsage = Vk.ImageUsageFlags.color_attachment
   info.preTransform = said.currentTransform
-  info.compositeAlpha = if said.supportedCompositeAlpha & Vk.CompositeAlphaFlagsKHR.opaque != Vk.CompositeAlphaFlagsKHR.none then Vk.CompositeAlphaFlagsKHR.opaque
-    else lowest(said.supportedCompositeAlpha)
+  info.compositeAlpha = if said.supportedCompositeAlpha
+      & Vk.CompositeAlphaFlagsKHR.opaque != Vk.CompositeAlphaFlagsKHR.none then Vk.CompositeAlphaFlagsKHR.opaque
+      else lowest(of = said.supportedCompositeAlpha)
   info.presentMode = Vk.PresentModeKHR.fifo
   info.clipped = 1
   info.oldSwapchain = replaced
 }
 
 /// The lowest bit of a set: any one of what the surface can do.
-fn lowest(of: Vk.CompositeAlphaFlagsKHR) -> Vk.CompositeAlphaFlagsKHR { return Vk.CompositeAlphaFlagsKHR(u32(of) & wrap(0 - u32(of))) }
+fn lowest(of: Vk.CompositeAlphaFlagsKHR) -> Vk.CompositeAlphaFlagsKHR {
+  return Vk.CompositeAlphaFlagsKHR(u32(of) & wrap(0 - u32(of)))
+}
 
 /// A swapchain with all that was made for it. Its presents are done.
 export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
-  clear(&d, &c)
-  if c.surface != d.surface { release_surface(&d, &s, c.surface) }
+  clear(d = &d, c = &c)
+  if c.surface != d.surface { release_surface(d = &d, s = &s, surface = c.surface) }
 }
 
 fn clear(d: &Device.Block, c: &Chain) {
   for i in 0..min(c.count, most_images) bound 8 {
-    Vk.destroyImageView(&d.vk, c.views[i])
-    Vk.destroySemaphore(&d.vk, c.semaphores[i])
+    Vk.destroyImageView(d = &d.vk, imageView = c.views[i])
+    Vk.destroySemaphore(d = &d.vk, semaphore = c.semaphores[i])
   }
-  Vk.destroySwapchainKHR(&d.vk, c.handle)
+  Vk.destroySwapchainKHR(d = &d.vk, swapchain = c.handle)
   c.state = State.free
 }
 
@@ -200,35 +251,36 @@ fn release_surface(d: &Device.Block, s: &Block, surface: u64) {
   for i in 0..4 {
     if s.chains[i].state != State.free and s.chains[i].surface == surface { return }
   }
-  Vk.destroySurfaceKHR(&d.instance, surface)
+  Vk.destroySurfaceKHR(i = &d.instance, surface = surface)
 }
 
 fn lose_surface(d: &Device.Block, s: &Block) {
   s.replacing = true
-  release_surface(&d, &s, d.surface)
+  release_surface(d = &d, s = &s, surface = d.surface)
   d.surface = 0
 }
 
 // ---- the worker
 
-/// One step of the swapchain worker (its thread calls it in a loop): waits up to 2 ms to be asked, builds when the extent changed or the
-/// swapchain is out of date, answers the frame thread, then destroys every replaced swapchain whose presents are done.
+/// One step of the swapchain worker (its thread calls it in a loop): waits up to 2 ms to be asked, builds when the
+/// extent changed or the swapchain is out of date, answers the frame thread, then destroys every replaced swapchain
+/// whose presents are done.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
-  host.wait(address(s.go), u32(Ask.nothing), 2000000)
+  host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
   let asked = exchange(Ask, address(s.go), Ask.nothing)
   if asked != Ask.nothing {
-    if asked == Ask.lost { lose_surface(&d, &s) }
+    if asked == Ask.lost { lose_surface(d = &d, s = &s) }
     if s.detached {
       s.detached = false
       for i in 0..4 { if s.chains[i].state != State.free { s.detached = true } }
     }
-    if not s.detached and (d.surface != 0 or Device.new_surface(host, &d)) {
-      s.pending = build(&d, &s, s.current, asked != Ask.check)
+    if not s.detached and (d.surface != 0 or Device.new_surface(host = host, d = &d)) {
+      s.pending = build(d = &d, s = &s, before = s.current, forced = asked != Ask.check)
     }
     exchange(u32, address(s.built), 1)
-    host.wake(address(s.built), 1)
+    host.wake(word = address(s.built), count = 1)
   }
-  retire(host, &d, &s)
+  retire(host = host, d = &d, s = &s)
 }
 
 fn retire(host: Host, d: &Device.Block, s: &Block) {
@@ -237,38 +289,38 @@ fn retire(host: Host, d: &Device.Block, s: &Block) {
   for i in 0..4 {
     if s.chains[i].state != State.retiring or s.chains[i].released != 1 { continue }
     if fenced and s.chains[i].outstanding != 0 { continue }
-    if not held { held = take_gate(host, &s) }
+    if not held { held = take_gate(host = host, s = &s) }
     if held {
-      destroy(&d, &s, &s.chains[i])
+      destroy(d = &d, s = &s, c = &s.chains[i])
       s.retired = wrap(s.retired + 1)
     }
   }
-  if held { open_gate(host, &s) }
+  if held { open_gate(host = host, s = &s) }
 }
 
-/// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this frame (waiting up to 2 ms).
-/// Whether it holds the gate; if not, the retirement waits for a later step.
+/// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this
+/// frame (waiting up to 2 ms). Whether it holds the gate; if not, the retirement waits for a later step.
 fn take_gate(host: Host, s: &Block) -> bool {
-  if swap_if(Gate, address(s.gate), Gate.open, Gate.destroying) == Gate.open { return true }
-  host.wait(address(s.gate), u32(Gate.framing), 2000000)
-  return swap_if(Gate, address(s.gate), Gate.open, Gate.destroying) == Gate.open
+  if swap_if(Gate, at = address(s.gate), expected = Gate.open, value = Gate.destroying) == Gate.open { return true }
+  host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = 2000000)
+  return swap_if(Gate, at = address(s.gate), expected = Gate.open, value = Gate.destroying) == Gate.open
 }
 
-/// Whoever holds the gate leaves it: the worker its destroying, or the frame thread its frame, after which the worker may destroy until the next
-/// one begins.
+/// Whoever holds the gate leaves it: the worker its destroying, or the frame thread its frame, after which the worker
+/// may destroy until the next one begins.
 export fn open_gate(host: Host, s: &Block) {
   exchange(Gate, address(s.gate), Gate.open)
-  host.wake(address(s.gate), 1)
+  host.wake(word = address(s.gate), count = 1)
 }
 
 // ---- the frame thread's side of it
 
-/// The frame thread enters a frame: it holds the gate from begin_frame to the end of present. A destroy under way is waited for, bounded by
-/// 100 ms; false when it is still under way (the frame is skipped).
+/// The frame thread enters a frame: it holds the gate from begin_frame to the end of present. A destroy under way is
+/// waited for, bounded by 100 ms; false when it is still under way (the frame is skipped).
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
-    if swap_if(Gate, address(s.gate), Gate.open, Gate.framing) == Gate.open { return true }
-    host.wait(address(s.gate), u32(Gate.destroying), 2000000)
+    if swap_if(Gate, at = address(s.gate), expected = Gate.open, value = Gate.framing) == Gate.open { return true }
+    host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = 2000000)
   }
   return false
 }
@@ -283,15 +335,15 @@ export fn take_built(s: &Block) {
   }
   s.current = s.pending
   s.pending = none
-  if s.detached { release(&s, 0xFFFFFFFFFFFFFFFF) }
+  if s.detached { release(s = &s, through = 0xFFFFFFFFFFFFFFFF) }
 }
 
-/// The driver called this swapchain suboptimal: one rebuild is asked for it, whatever its extent (Mesa's xcb WSI says it again of the swapchain
-/// built for a new size, and keeps saying it until that one is replaced).
+/// The driver called this swapchain suboptimal: one rebuild is asked for it, whatever its extent (Mesa's xcb WSI says
+/// it again of the swapchain built for a new size, and keeps saying it until that one is replaced).
 export fn suboptimal(s: &Block, c: &Chain) {
   if not c.asked {
     c.asked = true
-    out_of_date(&s)
+    out_of_date(s = &s)
   }
 }
 
@@ -302,22 +354,25 @@ export fn out_of_date(s: &Block) { exchange(Ask, address(s.rebuild), Ask.rebuild
 export fn handover(host: Host, s: &Block, how: Ask) {
   exchange(u32, address(s.built), 0)
   exchange(Ask, address(s.go), how)
-  host.wake(address(s.go), 1)
+  host.wake(word = address(s.go), count = 1)
   for i in 0..10 {
     if s.built == 1 { return }
-    host.wait(address(s.built), 0, Pacer.timeout)
+    host.wait(word = address(s.built), expected = 0, timeout = Pacer.timeout)
   }
 }
 
-/// A slot fence covers submissions through this id. Without present fences it must also cover
-/// a wait for an image presented on a later chain on this queue.
+/// A slot fence covers submissions through this id. Without present fences it must also cover a wait for an image
+/// presented on a later chain on this queue.
 export fn release(s: &Block, through: u64) {
   for i in 0..4 {
-    if s.chains[i].state == State.retiring and s.chains[i].last <= through { exchange(u32, address(s.chains[i].released), 1) }
+    if s.chains[i].state == State.retiring and s.chains[i].last <= through {
+      exchange(u32, address(s.chains[i].released), 1)
+    }
   }
 }
 
 // ---- the platform thread's
 
-/// The window's size changed: the swapchain is looked at again at the next frame boundary, and rebuilt where the surface's extent is not its own.
-export fn resized(s: &Block) { swap_if(Ask, address(s.rebuild), Ask.nothing, Ask.check) }
+/// The window's size changed: the swapchain is looked at again at the next frame boundary, and rebuilt where the
+/// surface's extent is not its own.
+export fn resized(s: &Block) { swap_if(Ask, at = address(s.rebuild), expected = Ask.nothing, value = Ask.check) }

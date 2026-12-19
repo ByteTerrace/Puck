@@ -22,15 +22,22 @@ export fn good(boot: &Boot) -> bool {
   var offset = size(Boot) + u64(boot.worlds) * size(Entry)
   if offset > u64(boot.bytes) { return false }
   for i in 0..boot.worlds bound 4294967295 {
-    let entry = world(address(boot), i)
+    let entry = world(boot = address(boot), i = i)
     let length = Entry(entry).length
     if length < 1 or length > 64 { return false }
-    if not Bytes.blank(address(Entry(entry).family) + length, 64 - u64(length)) { return false }
-    if Bytes.blank(entry, 32) or Bytes.blank(entry + 32, 32) { return false }
+    if not Bytes.blank(from = address(Entry(entry).family) + length, count = 64 - u64(length)) { return false }
+    if Bytes.blank(from = entry, count = 32) or Bytes.blank(from = entry + 32, count = 32) { return false }
     if i > 0 {
-      let last = world(address(boot), i - 1)
-      let order = Bytes.order(address(Entry(last).family), u64(Entry(last).length), address(Entry(entry).family), u64(length))
-      if order > 0 or order == 0 and Bytes.order(last + 32, 32, entry + 32, 32) >= 0 { return false }
+      let last = world(boot = address(boot), i = i - 1)
+      let order = Bytes.order(
+        a = address(Entry(last).family),
+        a_count = u64(Entry(last).length),
+        b = address(Entry(entry).family),
+        b_count = u64(length),
+      )
+      if order > 0 or (order == 0 and Bytes.order(a = last + 32, a_count = 32, b = entry + 32, b_count = 32) >= 0) {
+        return false
+      }
     }
     let count = Entry(entry).switches
     let end = wrap(offset + u64(count) * size(Scheduled))
@@ -38,7 +45,9 @@ export fn good(boot: &Boot) -> bool {
     var last_tick: u64 = 0
     for k in 0..count bound 4294967295 {
       let item = address(boot) + offset + u64(k) * size(Scheduled)
-      if Scheduled(item).at <= last_tick or Bytes.blank(address(Scheduled(item).plan), 32) { return false }
+      if Scheduled(item).at <= last_tick or Bytes.blank(from = address(Scheduled(item).plan), count = 32) {
+        return false
+      }
       last_tick = Scheduled(item).at
     }
     offset = end
@@ -60,13 +69,13 @@ export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * 
 export fn switches(entry: &Entry) -> u32 { return entry.switches }
 export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
   var index = u64(k)
-  for j in 0..i bound 4294967295 { index = wrap(index + u64(Entry(world(boot, j)).switches)) }
-  return world(boot, Boot(boot).worlds) + wrap(index * size(Scheduled))
+  for j in 0..i bound 4294967295 { index = wrap(index + u64(Entry(world(boot = boot, i = j)).switches)) }
+  return world(boot = boot, i = Boot(boot).worlds) + wrap(index * size(Scheduled))
 }
 
 // The checkpoint world i resumes from (spec/input.md §4), after every world's switches; zero: it has none, and starts at its plan's genesis.
-export fn checkpoint(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot, i)).newer) }
-fn kept(boot: ptr, i: u32) -> ptr { return scheduled(boot, Boot(boot).worlds, 0) + u64(i) * size(Kept) }
+export fn checkpoint(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot = boot, i = i)).newer) }
+fn kept(boot: ptr, i: u32) -> ptr { return scheduled(boot = boot, i = Boot(boot).worlds, k = 0) + u64(i) * size(Kept) }
 
 // The one that checkpoint continued, which it resumes from when the first is damaged or refused; zero: none.
-export fn older(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot, i)).older) }
+export fn older(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot = boot, i = i)).older) }

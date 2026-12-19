@@ -58,8 +58,8 @@ export struct Prepared {
   uses: Pipelines                    // each pass's, none where its handle is 0
 }
 
-/// The swapchain worker writes layouts, made and a program slot while it prepares, and the slot's number reaches the frame thread last
-/// (src/node/frames.puck). The frame thread reads those and writes its view and mismatched.
+/// The swapchain worker writes layouts, made and a program slot while it prepares, and the slot's number reaches the
+/// frame thread last (src/node/frames.puck). The frame thread reads those and writes its view and mismatched.
 export struct Block {
   layouts: [u64; 33]                 // the pipeline layout for each size of push block, in words; 0 until one is asked for
   made: Pipelines                    // of the program being prepared
@@ -80,42 +80,60 @@ fn digest_equal(a: ptr, b: ptr) -> bool {
 /// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
   let at = min(n, 511)
-  let count = min(Bytes.length(text, 256), 511 - at)
-  Bytes.copy(line + at, text, count)
+  let count = min(Bytes.length(text = text, limit = 256), 511 - at)
+  Bytes.copy(to = line + at, from = text, count = count)
   return at + count
 }
 
 /// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
-  Bytes.decimal(digits, v)
-  return put(line, n, digits)
+  Bytes.decimal(to = digits, value = v)
+  return put(line = line, n = n, text = digits)
 }
 
 // ---- transitions
 
-/// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in for it.
+/// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
+/// for it.
 struct Scope { stage: Vk.PipelineStageFlags2 access: Vk.AccessFlags2 layout: Vk.ImageLayout }
 
 fn scope_of(a: Access) -> Scope {
   let output = Vk.PipelineStageFlags2.color_attachment_output
   match a {
     acquired { return Scope(stage = output, access = Vk.AccessFlags2.none, layout = Vk.ImageLayout.undefined) }
-    color_write { return Scope(stage = output, access = Vk.AccessFlags2.color_attachment_write, layout = Vk.ImageLayout.color_attachment_optimal) }
+    color_write {
+      return Scope(
+        stage = output,
+        access = Vk.AccessFlags2.color_attachment_write,
+        layout = Vk.ImageLayout.color_attachment_optimal,
+      )
+    }
     present { }
   }
-  return Scope(stage = Vk.PipelineStageFlags2.none, access = Vk.AccessFlags2.none, layout = Vk.ImageLayout.present_src_khr)
+  return Scope(
+    stage = Vk.PipelineStageFlags2.none,
+    access = Vk.AccessFlags2.none,
+    layout = Vk.ImageLayout.present_src_khr,
+  )
 }
 
 struct ImageBarrier { dependency: Vk.DependencyInfo barrier: Vk.ImageMemoryBarrier2 }
 
 /// Records that a colour image passes from one access to the next.
 export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
-  barrier(&d, commands, image, scope_of(before), scope_of(after), &ImageBarrier(stack(size(ImageBarrier))))
+  barrier(
+    d = &d,
+    commands = commands,
+    image = image,
+    before = scope_of(a = before),
+    after = scope_of(a = after),
+    a = &ImageBarrier(stack(size(ImageBarrier))),
+  )
 }
 
 fn barrier(d: &Device.Block, commands: ptr, image: u64, before: Scope, after: Scope, a: &ImageBarrier) {
-  Vk.startImageMemoryBarrier2(&a.barrier)
+  Vk.startImageMemoryBarrier2(s = &a.barrier)
   a.barrier.srcStageMask = before.stage
   a.barrier.srcAccessMask = before.access
   a.barrier.dstStageMask = after.stage
@@ -128,10 +146,10 @@ fn barrier(d: &Device.Block, commands: ptr, image: u64, before: Scope, after: Sc
   a.barrier.subresourceRange.aspectMask = Vk.ImageAspectFlags.color
   a.barrier.subresourceRange.levelCount = 1
   a.barrier.subresourceRange.layerCount = 1
-  Vk.startDependencyInfo(&a.dependency)
+  Vk.startDependencyInfo(s = &a.dependency)
   a.dependency.imageMemoryBarrierCount = 1
   a.dependency.pImageMemoryBarriers = address(a.barrier)
-  Vk.cmdPipelineBarrier2(&d.vk, commands, &a.dependency)
+  Vk.cmdPipelineBarrier2(d = &d.vk, commandBuffer = commands, pDependencyInfo = &a.dependency)
 }
 
 // ---- prepare: pipelines
@@ -155,12 +173,19 @@ fn layout_for(d: &Device.Block, w: &Block, push: u32) -> u64 {
   Vk.PushConstantRange(range).stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment
   Vk.PushConstantRange(range).size = push
   let info = stack(size(Vk.PipelineLayoutCreateInfo))
-  Vk.startPipelineLayoutCreateInfo(&Vk.PipelineLayoutCreateInfo(info))
+  Vk.startPipelineLayoutCreateInfo(s = &Vk.PipelineLayoutCreateInfo(info))
   if push > 0 {
     Vk.PipelineLayoutCreateInfo(info).pushConstantRangeCount = 1
     Vk.PipelineLayoutCreateInfo(info).pPushConstantRanges = range
   }
-  let made = Device.created(Vk.createPipelineLayout(&d.vk, &Vk.PipelineLayoutCreateInfo(info), address(w.layouts[k])), address(w.layouts[k]))
+  let made = Device.created(
+    result = Vk.createPipelineLayout(
+      d = &d.vk,
+      pCreateInfo = &Vk.PipelineLayoutCreateInfo(info),
+      pPipelineLayout = address(w.layouts[k]),
+    ),
+    out = address(w.layouts[k]),
+  )
   return w.layouts[k]
 }
 
@@ -170,13 +195,13 @@ fn push_length(push_size: u32) -> u32 { return (min(push_size, most_push) + 3) &
 fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   let info = stack(size(Vk.ShaderModuleCreateInfo))
   let length = stack(8)
-  let code = host.object(digest, length)
+  let code = host.object(digest = digest, length = length)
   if code == null { return false }
-  Vk.startShaderModuleCreateInfo(&Vk.ShaderModuleCreateInfo(info))
+  Vk.startShaderModuleCreateInfo(s = &Vk.ShaderModuleCreateInfo(info))
   Vk.ShaderModuleCreateInfo(info).codeSize = load(u64, length)
   Vk.ShaderModuleCreateInfo(info).pCode = code
-  let made = Vk.createShaderModule(&d.vk, &Vk.ShaderModuleCreateInfo(info), out)
-  host.release(code)
+  let made = Vk.createShaderModule(d = &d.vk, pCreateInfo = &Vk.ShaderModuleCreateInfo(info), pShaderModule = out)
+  host.release(object = code)
   return made == Vk.Result.success
 }
 
@@ -198,20 +223,42 @@ struct PipelineCall {
   modules: [u64; 2]
 }
 
-/// The pipeline for a pass's shaders and push block into out: one that either slot or this program has already, else a new one.
-/// One that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked for.
+/// The pipeline for a pass's shaders and push block into out: one that either slot or this program has already, else a
+/// new one. One that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked
+/// for.
 fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u32, out: &Pipeline) -> Outcome {
-  let push = push_length(pass.push_size)
-  if find(&w.made, &pass, push, &out) or find(&w.programs[0].uses, &pass, push, &out) or find(&w.programs[1].uses, &pass, push, &out) { return Outcome.ready }
-  let layout = layout_for(&d, &w, push)
+  let push = push_length(push_size = pass.push_size)
+  if find(among = &w.made, pass = &pass, push = push, out = &out)
+      or find(among = &w.programs[0].uses, pass = &pass, push = push, out = &out)
+      or find(among = &w.programs[1].uses, pass = &pass, push = push, out = &out) {
+    return Outcome.ready
+  }
+  let layout = layout_for(d = &d, w = &w, push = push)
   let made = stack(8)
-  if layout == 0 or not make_pipeline(host, &d, &pass, layout, made, &PipelineCall(stack(size(PipelineCall)))) { return Outcome.refused }
-  if d.features & Device.Features.statistics != Device.Features.none and spilled(host, &d, load(u64, made), number, &StatisticsCall(stack(size(StatisticsCall)))) {
-    Vk.destroyPipeline(&d.vk, load(u64, made))
+  if layout == 0
+      or not make_pipeline(
+        host = host,
+        d = &d,
+        pass = &pass,
+        layout = layout,
+        out = made,
+        a = &PipelineCall(stack(size(PipelineCall))),
+      ) {
+    return Outcome.refused
+  }
+  if d.features & Device.Features.statistics != Device.Features.none
+      and spilled(
+        host = host,
+        d = &d,
+        pipeline = load(u64, made),
+        pass = number,
+        a = &StatisticsCall(stack(size(StatisticsCall))),
+      ) {
+    Vk.destroyPipeline(d = &d.vk, pipeline = load(u64, made))
     return Outcome.spills
   }
-  Bytes.copy(address(out.vertex), address(pass.vertex), 32)
-  Bytes.copy(address(out.fragment), address(pass.fragment), 32)
+  Bytes.copy(to = address(out.vertex), from = address(pass.vertex), count = 32)
+  Bytes.copy(to = address(out.fragment), from = address(pass.fragment), count = 32)
   out.push = push
   out.handle = load(u64, made)
   return Outcome.ready
@@ -220,8 +267,9 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
 fn find(among: &Pipelines, pass: &Pass, push: u32, out: &Pipeline) -> bool {
   for i in 0..most_passes {
     if among.of[i].handle == 0 or among.of[i].push != push { continue }
-    if digest_equal(address(among.of[i].vertex), address(pass.vertex)) and digest_equal(address(among.of[i].fragment), address(pass.fragment)) {
-      Bytes.copy(address(out.vertex), address(among.of[i].vertex), size(Pipeline))
+    if digest_equal(a = address(among.of[i].vertex), b = address(pass.vertex))
+        and digest_equal(a = address(among.of[i].fragment), b = address(pass.fragment)) {
+      Bytes.copy(to = address(out.vertex), from = address(among.of[i].vertex), count = size(Pipeline))
       return true
     }
   }
@@ -237,30 +285,38 @@ fn holds(among: &Pipelines, handle: u64) -> bool {
 fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   for i in 0..most_passes {
     let handle = w.programs[which & 1].uses.of[i].handle
-    if handle == 0 or holds(&w.made, handle) or holds(&w.programs[wrap(which + 1) & 1].uses, handle) { continue }
-    Vk.destroyPipeline(&d.vk, handle)
-    for j in 0..most_passes { if w.programs[which & 1].uses.of[j].handle == handle { w.programs[which & 1].uses.of[j].handle = 0 } }
+    if handle == 0
+        or holds(among = &w.made, handle = handle)
+        or holds(among = &w.programs[wrap(which + 1) & 1].uses, handle = handle) {
+      continue
+    }
+    Vk.destroyPipeline(d = &d.vk, pipeline = handle)
+    for j in 0..most_passes {
+      if w.programs[which & 1].uses.of[j].handle == handle { w.programs[which & 1].uses.of[j].handle = 0 }
+    }
   }
-  Bytes.copy(address(w.programs[which & 1].uses), address(w.made), size(Pipelines))
-  Bytes.fill(address(w.made), 0, size(Pipelines))
+  Bytes.copy(to = address(w.programs[which & 1].uses), from = address(w.made), count = size(Pipelines))
+  Bytes.fill(to = address(w.made), value = 0, count = size(Pipelines))
 }
 
 fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, out: ptr, a: &PipelineCall) -> bool {
-  if not shader(host, &d, address(pass.vertex), address(a.modules[0])) { return false }
-  if not shader(host, &d, address(pass.fragment), address(a.modules[1])) {
-    Vk.destroyShaderModule(&d.vk, a.modules[0])
+  if not shader(host = host, d = &d, digest = address(pass.vertex), out = address(a.modules[0])) { return false }
+  if not shader(host = host, d = &d, digest = address(pass.fragment), out = address(a.modules[1])) {
+    Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
     return false
   }
-  use_module(&a.stages[0], Vk.ShaderStageFlags.vertex, a.modules[0])
-  use_module(&a.stages[1], Vk.ShaderStageFlags.fragment, a.modules[1])
-  fixed_state(&a)
+  use_module(s = &a.stages[0], stage = Vk.ShaderStageFlags.vertex, code = a.modules[0])
+  use_module(s = &a.stages[1], stage = Vk.ShaderStageFlags.fragment, code = a.modules[1])
+  fixed_state(a = &a)
   a.format = d.format
-  Vk.startPipelineRenderingCreateInfo(&a.rendering)
+  Vk.startPipelineRenderingCreateInfo(s = &a.rendering)
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachmentFormats = address(a.format)
-  Vk.startGraphicsPipelineCreateInfo(&a.info)
+  Vk.startGraphicsPipelineCreateInfo(s = &a.info)
   a.info.pNext = address(a.rendering)
-  if d.features & Device.Features.statistics != Device.Features.none { a.info.flags = Vk.PipelineCreateFlags.capture_statistics_khr }
+  if d.features & Device.Features.statistics != Device.Features.none {
+    a.info.flags = Vk.PipelineCreateFlags.capture_statistics_khr
+  }
   a.info.stageCount = 2
   a.info.pStages = address(a.stages)
   a.info.pVertexInputState = address(a.vertex_input)
@@ -272,38 +328,48 @@ fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, out: pt
   a.info.pDynamicState = address(a.dynamic)
   a.info.layout = layout
   a.info.basePipelineIndex = -1
-  let made = Vk.createGraphicsPipelines(&d.vk, 0, 1, &a.info, out)
-  Vk.destroyShaderModule(&d.vk, a.modules[0])
-  Vk.destroyShaderModule(&d.vk, a.modules[1])
+  let made = Vk.createGraphicsPipelines(
+    d = &d.vk,
+    pipelineCache = 0,
+    createInfoCount = 1,
+    pCreateInfos = &a.info,
+    pPipelines = out,
+  )
+  Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
+  Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[1])
   return made == Vk.Result.success
 }
 
 fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, code: u64) {
-  Vk.startPipelineShaderStageCreateInfo(&s)
+  Vk.startPipelineShaderStageCreateInfo(s = &s)
   s.stage = stage
   s.module = code
   s.pName = "main"
 }
 
-/// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling, one sample, no blending.
+/// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
+/// one sample, no blending.
 fn fixed_state(a: &PipelineCall) {
-  Vk.startPipelineVertexInputStateCreateInfo(&a.vertex_input)
-  Vk.startPipelineInputAssemblyStateCreateInfo(&a.assembly)
+  Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
+  Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
   a.assembly.topology = Vk.PrimitiveTopology.triangle_list
-  Vk.startPipelineViewportStateCreateInfo(&a.viewport)
+  Vk.startPipelineViewportStateCreateInfo(s = &a.viewport)
   a.viewport.viewportCount = 1
   a.viewport.scissorCount = 1
-  Vk.startPipelineRasterizationStateCreateInfo(&a.raster)
+  Vk.startPipelineRasterizationStateCreateInfo(s = &a.raster)
   a.raster.lineWidth = 1.0
-  Vk.startPipelineMultisampleStateCreateInfo(&a.multisample)
+  Vk.startPipelineMultisampleStateCreateInfo(s = &a.multisample)
   a.multisample.rasterizationSamples = Vk.SampleCountFlags.count_1
-  a.attachment.colorWriteMask = Vk.ColorComponentFlags.r | Vk.ColorComponentFlags.g | Vk.ColorComponentFlags.b | Vk.ColorComponentFlags.a
-  Vk.startPipelineColorBlendStateCreateInfo(&a.blend)
+  a.attachment.colorWriteMask = Vk.ColorComponentFlags.r
+      | Vk.ColorComponentFlags.g
+      | Vk.ColorComponentFlags.b
+      | Vk.ColorComponentFlags.a
+  Vk.startPipelineColorBlendStateCreateInfo(s = &a.blend)
   a.blend.attachmentCount = 1
   a.blend.pAttachments = address(a.attachment)
   a.states[0] = Vk.DynamicState.viewport
   a.states[1] = Vk.DynamicState.scissor
-  Vk.startPipelineDynamicStateCreateInfo(&a.dynamic)
+  Vk.startPipelineDynamicStateCreateInfo(s = &a.dynamic)
   a.dynamic.dynamicStateCount = 2
   a.dynamic.pDynamicStates = address(a.states)
 }
@@ -321,34 +387,53 @@ struct StatisticsCall {
 
 /// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &StatisticsCall) -> bool {
-  Vk.startPipelineInfoKHR(&a.pipeline)
+  Vk.startPipelineInfoKHR(s = &a.pipeline)
   a.pipeline.pipeline = pipeline
   a.count = 0
-  Vk.getPipelineExecutablePropertiesKHR(&d.vk, &a.pipeline, address(a.count), null)
+  Vk.getPipelineExecutablePropertiesKHR(
+    d = &d.vk,
+    pPipelineInfo = &a.pipeline,
+    pExecutableCount = address(a.count),
+    pProperties = null,
+  )
   let executables = min(a.count, 4)
   var bad = false
   for x in 0..executables bound 4 {
-    Vk.startPipelineExecutableInfoKHR(&a.executable)
+    Vk.startPipelineExecutableInfoKHR(s = &a.executable)
     a.executable.pipeline = pipeline
     a.executable.executableIndex = x
     a.count = 0
-    Vk.getPipelineExecutableStatisticsKHR(&d.vk, &a.executable, address(a.count), null)
+    Vk.getPipelineExecutableStatisticsKHR(
+      d = &d.vk,
+      pExecutableInfo = &a.executable,
+      pStatisticCount = address(a.count),
+      pStatistics = null,
+    )
     let n = min(a.count, most_statistics)
     a.count = n
-    for i in 0..n bound 48 { Vk.startPipelineExecutableStatisticKHR(&a.of[i]) }
-    Vk.getPipelineExecutableStatisticsKHR(&d.vk, &a.executable, address(a.count), address(a.of))
-    if refused_statistics(host, address(a.of), n, pass, address(d.name)) != 0 { bad = true }
+    for i in 0..n bound 48 { Vk.startPipelineExecutableStatisticKHR(s = &a.of[i]) }
+    Vk.getPipelineExecutableStatisticsKHR(
+      d = &d.vk,
+      pExecutableInfo = &a.executable,
+      pStatisticCount = address(a.count),
+      pStatistics = address(a.of),
+    )
+    if refused_statistics(host = host, statistics = address(a.of), n = n, pass = pass, named = address(d.name)) != 0 {
+      bad = true
+    }
   }
   return bad
 }
 
-/// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is not zero is refused and
-/// logged with its name and value. The count refused.
+/// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is
+/// not zero is refused and logged with its name and value. The count refused.
 fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused: u32 = 0
   for i in 0..min(n, most_statistics) bound 48 {
     let at = statistics + u64(i) * size(Vk.PipelineExecutableStatisticKHR)
-    if refused_statistic(host, &Vk.PipelineExecutableStatisticKHR(at), pass, named) { refused = wrap(refused + 1) }
+    if refused_statistic(host = host, s = &Vk.PipelineExecutableStatisticKHR(at), pass = pass, named = named) {
+      refused = wrap(refused + 1)
+    }
   }
   return refused
 }
@@ -359,21 +444,27 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   let floats = s.format == Vk.PipelineExecutableStatisticFormatKHR.float64
   if s.format == Vk.PipelineExecutableStatisticFormatKHR.bool32 { value = value & 0xFFFFFFFF }
   if floats { value = value & 0x7FFFFFFFFFFFFFFF }
-  if value == 0 or not spill_statistic(address(s.name)) { return false }
+  if value == 0 or not spill_statistic(name = address(s.name)) { return false }
   let line = stack(512)
-  var k = put_decimal(line, put(line, 0, "FRM02: pipeline "), u64(pass))
-  k = put(line, put(line, k, " on "), named)
-  k = put(line, put(line, k, " reports "), address(s.name))
-  k = put_decimal(line, put(line, k, " = "), value)
-  if floats { k = put(line, k, " (float64 bits)") }
-  host.log(line, put(line, k, ": it spills, which ACO has miscompiled; simplify the pass or split it"))
+  var k = put_decimal(line = line, n = put(line = line, n = 0, text = "FRM02: pipeline "), v = u64(pass))
+  k = put(line = line, n = put(line = line, n = k, text = " on "), text = named)
+  k = put(line = line, n = put(line = line, n = k, text = " reports "), text = address(s.name))
+  k = put_decimal(line = line, n = put(line = line, n = k, text = " = "), v = value)
+  if floats { k = put(line = line, n = k, text = " (float64 bits)") }
+  host.log(
+    text = line,
+    length = put(line = line, n = k, text = ": it spills, which ACO has miscompiled; simplify the pass or split it"),
+  )
   return true
 }
 
-/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled VGPRs and Scratch size,
-/// NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
+/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
+/// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
 fn spill_statistic(name: ptr) -> bool {
-  return Device.same(name, "Spilled SGPRs") or Device.same(name, "Spilled VGPRs") or Device.same(name, "Scratch size") or Device.same(name, "Stack Size")
+  return Device.same(a = name, b = "Spilled SGPRs")
+      or Device.same(a = name, b = "Spilled VGPRs")
+      or Device.same(a = name, b = "Scratch size")
+      or Device.same(a = name, b = "Stack Size")
 }
 
 // ---- prepare: a program
@@ -382,51 +473,83 @@ fn spill_statistic(name: ptr) -> bool {
 fn source_count(pass: ptr) -> u32 { return min(Pass(pass).sources, most_entries) }
 fn source(pass: ptr, i: u32) -> ptr { return pass + size(Pass) + u64(i) * size(Source) }
 
-/// Prepares a frame program into slot which (0 or 1), which the frame must not be drawing. For presenting: its pipelines, built here, never on
-/// the frame thread; those the slot had and this program does not use are destroyed.
-/// present and schema are the plan's present fields' size and schema (spec/plan.md §2), which every slot read must match. Where it is refused the
-/// slot is empty, and the log says why (FRM10).
-export fn prepare(host: Host, d: &Device.Block, w: &Block, which: u32, program: ptr, length: u64, present: u32, schema: ptr) -> Outcome {
-  let made = if program == null then Outcome.absent else prepare_into(host, &d, &w, &w.programs[which & 1], program, length, present, schema)
+/// Prepares a frame program into slot which (0 or 1), which the frame must not be drawing. For presenting: its
+/// pipelines, built here, never on the frame thread; those the slot had and this program does not use are destroyed.
+/// present and schema are the plan's present fields' size and schema (spec/plan.md §2), which every slot read must
+/// match. Where it is refused the slot is empty, and the log says why (FRM10).
+export fn prepare(
+  host: Host,
+  d: &Device.Block,
+  w: &Block,
+  which: u32,
+  program: ptr,
+  length: u64,
+  present: u32,
+  schema: ptr,
+) -> Outcome {
+  let made = if program == null then Outcome.absent
+      else prepare_into(
+        host = host,
+        d = &d,
+        w = &w,
+        s = &w.programs[which & 1],
+        program = program,
+        length = length,
+        present = present,
+        schema = schema,
+      )
   w.programs[which & 1].program = if made == Outcome.ready then program else null
-  take_pipelines(&d, &w, which)
+  take_pipelines(d = &d, w = &w, which = which)
   if made != Outcome.ready {
-    take_pipelines(&d, &w, which)    // what this one had begun goes too: the slot is empty
-    say_refused(host, made)
+    take_pipelines(d = &d, w = &w, which = which)    // what this one had begun goes too: the slot is empty
+    say_refused(host = host, why = made)
   }
   return made
 }
 
 fn say_refused(host: Host, why: Outcome) {
   let line = stack(512)
-  var n = put(line, 0, "FRM10: this frame program is not drawn: ")
+  var n = put(line = line, n = 0, text = "FRM10: this frame program is not drawn: ")
   match why {
     ready { }
-    absent { n = put(line, n, "the store does not have it") }
-    spills { n = put(line, n, "a pipeline spills (FRM02)") }
-    truncated { n = put(line, n, "its bytes are cut short") }
-    not_a_program { n = put(line, n, "it is not one, or is from a newer composer") }
-    unsupported { n = put(line, n, "it has more than 16 passes, or over 1,024 bytes of present fields") }
-    refused { n = put(line, n, "a shader is missing, or the driver makes no pipeline of it") }
+    absent { n = put(line = line, n = n, text = "the store does not have it") }
+    spills { n = put(line = line, n = n, text = "a pipeline spills (FRM02)") }
+    truncated { n = put(line = line, n = n, text = "its bytes are cut short") }
+    not_a_program { n = put(line = line, n = n, text = "it is not one, or is from a newer composer") }
+    unsupported {
+      n = put(line = line, n = n, text = "it has more than 16 passes, or over 1,024 bytes of present fields")
+    }
+    refused { n = put(line = line, n = n, text = "a shader is missing, or the driver makes no pipeline of it") }
   }
-  host.log(line, put(line, n, "; the one before it is drawn on"))
+  host.log(text = line, length = put(line = line, n = n, text = "; the one before it is drawn on"))
 }
 
-fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: ptr, length: u64, present: u32, schema: ptr) -> Outcome {
+fn prepare_into(
+  host: Host,
+  d: &Device.Block,
+  w: &Block,
+  s: &Prepared,
+  program: ptr,
+  length: u64,
+  present: u32,
+  schema: ptr,
+) -> Outcome {
   if length < size(Program) { return Outcome.truncated }
-  if Program(program).puck != magic_puck or Program(program).frame != magic_frame or Program(program).target != 1 { return Outcome.not_a_program }
+  if Program(program).puck != magic_puck or Program(program).frame != magic_frame or Program(program).target != 1 {
+    return Outcome.not_a_program
+  }
   if Program(program).passes > most_passes { return Outcome.unsupported }
   if u64(present) > most_present { return Outcome.unsupported }
   s.fields = present
-  Bytes.copy(address(s.schema), schema, 32)
+  Bytes.copy(to = address(s.schema), from = schema, count = 32)
   let n = min(Program(program).passes, most_passes)
   var pass = program + size(Program)
   for i in 0..n bound 16 {
     let offset = wrap(u64(pass) - u64(program))
     if offset > length or wrap(length - offset) < size(Pass) { return Outcome.truncated }
-    let made = pipeline_for(host, &d, &w, &Pass(pass), i, &w.made.of[i])
+    let made = pipeline_for(host = host, d = &d, w = &w, pass = &Pass(pass), number = i, out = &w.made.of[i])
     if made != Outcome.ready { return made }
-    pass = source(pass, source_count(pass))
+    pass = source(pass = pass, i = source_count(pass = pass))
   }
   s.constants = pass
   s.passes = n
@@ -443,8 +566,9 @@ export enum Read: u32 {
   mismatched = 2                     // its schema is not the plan's
 }
 
-/// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the world from t - 1 to t and
-/// serves t to t + 1. That is the newest, or the one before it when a tick was published just now.
+/// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
+/// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
+/// now.
 fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   copy.read = Read.nothing
   copy.tick = 0
@@ -453,10 +577,20 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
     let latest = Presents.Region(region).latest
     let n = latest >> 2
     if n == 0 { return }
-    copy.read = read_slot(&s, region, latest & 3, n, &copy)
+    copy.read = read_slot(s = &s, region = region, i = latest & 3, n = n, copy = &copy)
     if copy.read == Read.whole and at >> 16 < copy.tick {
       // Of the other two slots one holds the publication before, unless the next tick is being written over it.
-      for k in 1..3 { if read_slot(&s, region, wrap((latest & 3) + u64(k)), wrap(n - 1), &copy) == Read.whole { break } }
+      for k in 1..3 {
+        if read_slot(
+          s = &s,
+          region = region,
+          i = wrap((latest & 3) + u64(k)),
+          n = wrap(n - 1),
+          copy = &copy,
+        ) == Read.whole {
+          break
+        }
+      }
     }
     if copy.read != Read.nothing { return }
   }
@@ -464,38 +598,52 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
 
 /// Copies slot i, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
 fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, copy: &Slot) -> Read {
-  let slot = Presents.hold(region, i, n, s.fields)
+  let slot = Presents.hold(region = region, i = i, n = n, count = s.fields)
   if slot == null { return Read.nothing }
-  let same = digest_equal(address(Presents.Slot(slot).schema), address(s.schema))
+  let same = digest_equal(a = address(Presents.Slot(slot).schema), b = address(s.schema))
   if same {
-    Bytes.copy_wide(address(copy.halves), Presents.before(slot), min(wrap(Presents.half(s.fields) + u64(s.fields)), 2048))
+    Bytes.copy_wide(
+      to = address(copy.halves),
+      from = Presents.before(slot = slot),
+      count = min(wrap(Presents.half(count = s.fields) + u64(s.fields)), 2048),
+    )
     copy.previous = Presents.Slot(slot).flags & 1 != 0
     copy.tick = Presents.Slot(slot).tick
   }
-  Presents.unpin(slot)
+  Presents.unpin(slot = slot)
   return if same then Read.whole else Read.mismatched
 }
 
 /// The push bytes of a pass from its sources. False where a present field is needed and no slot was read.
 fn push_bytes(s: &Prepared, pass: ptr, copy: &Slot, alpha: u32, out: ptr) -> bool {
-  for k in 0..source_count(pass) bound 64 {
-    if not push_source(&s, &Source(source(pass, k)), &copy, alpha, out) { return false }
+  for k in 0..source_count(pass = pass) bound 64 {
+    if not push_source(s = &s, from = &Source(source(pass = pass, i = k)), copy = &copy, alpha = alpha, out = out) {
+      return false
+    }
   }
   return true
 }
 
-/// One source: constants, and present fields converted (fixed, fixed32) or copied raw, interpolated by alpha (1/65536ths) from the snapshot's two
-/// halves when the slot's previous half is valid.
+/// One source: constants, and present fields converted (fixed, fixed32) or copied raw, interpolated by alpha
+/// (1/65536ths) from the snapshot's two halves when the slot's previous half is valid.
 fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -> bool {
   let count = min(from.count, 32)
   let to = out + u64(min(from.to, 128))
   let last = out + 124
   let at = u64(min(from.at, 1024))
-  let current = address(copy.halves) + min(Presents.half(s.fields), 1024)
+  let current = address(copy.halves) + min(Presents.half(count = s.fields), 1024)
   if from.kind != Origin.constant and count != 0 and copy.read != Read.whole { return false }
   match from.kind {
-    constant { for j in 0..count bound 32 { store(u32, within(to, last, j), load(u32, s.constants + at + u64(j) * 4)) } }
-    present_raw { for j in 0..count bound 32 { store(u32, within(to, last, j), load(u32, current + min(at + u64(j) * 4, 1020))) } }
+    constant {
+      for j in 0..count bound 32 {
+        store(u32, within(to = to, last = last, j = j), load(u32, s.constants + at + u64(j) * 4))
+      }
+    }
+    present_raw {
+      for j in 0..count bound 32 {
+        store(u32, within(to = to, last = last, j = j), load(u32, current + min(at + u64(j) * 4, 1020)))
+      }
+    }
     present_fixed, present_fixed32 {
       let whole = from.kind == Origin.present_fixed
       let width: u64 = if whole then 8 else 4
@@ -503,9 +651,9 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
       let a = float32(min(alpha, 65536)) / 65536.0
       for j in 0..count bound 32 {
         let place = min(at + u64(j) * width, wrap(most_present - width))
-        let now = shown_number(current + place, whole)
-        let before = shown_number(address(copy.halves) + place, whole)
-        store(float32, within(to, last, j), if lerp then before + (now - before) * a else now)
+        let now = shown_number(at = current + place, whole = whole)
+        let before = shown_number(at = address(copy.halves) + place, whole = whole)
+        store(float32, within(to = to, last = last, j = j), if lerp then before + (now - before) * a else now)
       }
     }
   }
@@ -516,7 +664,9 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
 fn within(to: ptr, last: ptr, j: u32) -> ptr { return ptr(min(u64(to + u64(j) * 4), u64(last))) }
 
 /// A fixed, or a fixed32, as a screen number.
-fn shown_number(at: ptr, whole: bool) -> float32 { return if whole then float32(load(i64, at)) / 65536.0 else float32(load(i32, at)) / 65536.0 }
+fn shown_number(at: ptr, whole: bool) -> float32 {
+  return if whole then float32(load(i64, at)) / 65536.0 else float32(load(i32, at)) / 65536.0
+}
 
 // ---- execute: recording
 
@@ -537,17 +687,37 @@ struct FrameCall {
   push: [u64; 16]
 }
 
-/// Records the frame program of slot which for a view: one rendering over all of its image, cleared, in which each pass is drawn over those before
-/// it with its push bytes from its sources and the present slot that at falls in; a pass that reads present fields draws nothing until a slot is
-/// published.
+/// Records the frame program of slot which for a view: one rendering over all of its image, cleared, in which each pass
+/// is drawn over those before it with its push bytes from its sources and the present slot that at falls in; a pass
+/// that reads present fields draws nothing until a slot is published.
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
   if v.commands == null { return Drawn.no_commands }
   if w.programs[which & 1].program == null { return Drawn.no_program }
-  return record(host, &d, &w, &w.programs[which & 1], &v, region, at, &w.snapshot, &FrameCall(stack(size(FrameCall))))
+  return record(
+    host = host,
+    d = &d,
+    w = &w,
+    s = &w.programs[which & 1],
+    v = &v,
+    region = region,
+    at = at,
+    copy = &w.snapshot,
+    a = &FrameCall(stack(size(FrameCall))),
+  )
 }
 
-fn record(host: Host, d: &Device.Block, w: &Block, s: &Prepared, v: &View, region: ptr, at: u64, copy: &Slot, a: &FrameCall) -> Drawn {
-  snapshot(&s, region, at, &copy)
+fn record(
+  host: Host,
+  d: &Device.Block,
+  w: &Block,
+  s: &Prepared,
+  v: &View,
+  region: ptr,
+  at: u64,
+  copy: &Slot,
+  a: &FrameCall,
+) -> Drawn {
+  snapshot(s = &s, region = region, at = at, copy = &copy)
   // Of the slot this frame read, whatever has been published since.
   let from = wrap(copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
@@ -555,64 +725,103 @@ fn record(host: Host, d: &Device.Block, w: &Block, s: &Prepared, v: &View, regio
   if copy.read == Read.mismatched {
     if w.mismatched == 0 {
       let text = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
-      host.log(text, Bytes.length(text, 255))
+      host.log(text = text, length = Bytes.length(text = text, limit = 255))
     }
     w.mismatched = wrap(w.mismatched + 1)
   }
-  begin_rendering(&d, &v, s.program, &a)
+  begin_rendering(d = &d, v = &v, program = s.program, a = &a)
   var pass = s.program + size(Program)
   for i in 0..min(s.passes, most_passes) bound 16 {
     if i != 0 { for j in 0..16 { a.push[j] = 0 } }   // the first pass has the zeroed stack
-    if push_bytes(&s, pass, &copy, alpha, address(a.push)) { draw(&d, &w, v.commands, &Pass(pass), &s.uses.of[i], &a) }
-    pass = source(pass, source_count(pass))
+    if push_bytes(s = &s, pass = pass, copy = &copy, alpha = alpha, out = address(a.push)) {
+      draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
+    }
+    pass = source(pass = pass, i = source_count(pass = pass))
   }
-  Vk.cmdEndRendering(&d.vk, v.commands)
+  Vk.cmdEndRendering(d = &d.vk, commandBuffer = v.commands)
   return if copy.read == Read.mismatched then Drawn.mismatched else Drawn.whole
 }
 
 /// Begins rendering to all of a view's image, cleared as the program says.
 fn begin_rendering(d: &Device.Block, v: &View, program: ptr, a: &FrameCall) {
-  Vk.startRenderingAttachmentInfo(&a.color)
+  Vk.startRenderingAttachmentInfo(s = &a.color)
   a.color.imageView = v.view
   a.color.imageLayout = Vk.ImageLayout.color_attachment_optimal
   a.color.loadOp = Vk.AttachmentLoadOp.clear
   a.color.storeOp = Vk.AttachmentStoreOp.store
   for c in 0..4 { a.color.clearValue.color.float32[c] = Program(program).clear[c] }
-  Vk.startRenderingInfo(&a.rendering)
+  Vk.startRenderingInfo(s = &a.rendering)
   a.rendering.renderArea.extent.width = v.width
   a.rendering.renderArea.extent.height = v.height
   a.rendering.layerCount = 1
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachments = address(a.color)
-  Vk.cmdBeginRendering(&d.vk, v.commands, &a.rendering)
-  a.viewport = Vk.Viewport(x = 0, y = 0, width = float32(v.width), height = float32(v.height), minDepth = 0, maxDepth = 1)
-  Vk.cmdSetViewport(&d.vk, v.commands, 0, 1, &a.viewport)
+  Vk.cmdBeginRendering(d = &d.vk, commandBuffer = v.commands, pRenderingInfo = &a.rendering)
+  a.viewport = Vk.Viewport(
+    x = 0,
+    y = 0,
+    width = float32(v.width),
+    height = float32(v.height),
+    minDepth = 0,
+    maxDepth = 1,
+  )
+  Vk.cmdSetViewport(
+    d = &d.vk,
+    commandBuffer = v.commands,
+    firstViewport = 0,
+    viewportCount = 1,
+    pViewports = &a.viewport,
+  )
   a.scissor.extent.width = v.width
   a.scissor.extent.height = v.height
-  Vk.cmdSetScissor(&d.vk, v.commands, 0, 1, &a.scissor)
+  Vk.cmdSetScissor(d = &d.vk, commandBuffer = v.commands, firstScissor = 0, scissorCount = 1, pScissors = &a.scissor)
 }
 
 fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &FrameCall) {
-  Vk.cmdBindPipeline(&d.vk, commands, Vk.PipelineBindPoint.graphics, through.handle)
+  Vk.cmdBindPipeline(
+    d = &d.vk,
+    commandBuffer = commands,
+    pipelineBindPoint = Vk.PipelineBindPoint.graphics,
+    pipeline = through.handle,
+  )
   if pass.push_size > 0 {
-    Vk.cmdPushConstants(&d.vk, commands, w.layouts[min(through.push / 4, 32)], Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment, 0, through.push, address(a.push))
+    Vk.cmdPushConstants(
+      d = &d.vk,
+      commandBuffer = commands,
+      layout = w.layouts[min(through.push / 4, 32)],
+      stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment,
+      offset = 0,
+      size = through.push,
+      pValues = address(a.push),
+    )
   }
-  Vk.cmdDraw(&d.vk, commands, pass.vertices, 1, 0, 0)
+  Vk.cmdDraw(
+    d = &d.vk,
+    commandBuffer = commands,
+    vertexCount = pass.vertices,
+    instanceCount = 1,
+    firstVertex = 0,
+    firstInstance = 0,
+  )
 }
 
 /// Begins recording a command buffer that is submitted once.
 export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   let info = stack(size(Vk.CommandBufferBeginInfo))
-  if Vk.resetCommandBuffer(&d.vk, commands, 0) != Vk.Result.success { return false }
-  Vk.startCommandBufferBeginInfo(&Vk.CommandBufferBeginInfo(info))
+  if Vk.resetCommandBuffer(d = &d.vk, commandBuffer = commands, flags = 0) != Vk.Result.success { return false }
+  Vk.startCommandBufferBeginInfo(s = &Vk.CommandBufferBeginInfo(info))
   Vk.CommandBufferBeginInfo(info).flags = Vk.CommandBufferUsageFlags.one_time_submit
-  return Vk.beginCommandBuffer(&d.vk, commands, &Vk.CommandBufferBeginInfo(info)) == Vk.Result.success
+  return Vk.beginCommandBuffer(
+    d = &d.vk,
+    commandBuffer = commands,
+    pBeginInfo = &Vk.CommandBufferBeginInfo(info),
+  ) == Vk.Result.success
 }
 
 // ---- the end
 
 /// Destroys both program slots' pipelines and their layouts.
 export fn close(d: &Device.Block, w: &Block) {
-  for k in 0..2 { take_pipelines(&d, &w, k) }
-  for i in 0..33 { if w.layouts[i] != 0 { Vk.destroyPipelineLayout(&d.vk, w.layouts[i]) } }
+  for k in 0..2 { take_pipelines(d = &d, w = &w, which = k) }
+  for i in 0..33 { if w.layouts[i] != 0 { Vk.destroyPipelineLayout(d = &d.vk, pipelineLayout = w.layouts[i]) } }
 }
