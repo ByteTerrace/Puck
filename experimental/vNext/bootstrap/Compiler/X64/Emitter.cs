@@ -190,6 +190,8 @@ public sealed partial class Emitter {
     readonly List<int> epilogues = [];
     /// <summary>The operation being made, whose uses hold the registers of its memory operand.</summary>
     Operation now = null!;
+    /// <summary>The operations that some way through the function comes to.</summary>
+    bool[] reached = [];
 
     Emitter(MachineFunction f, bool needsFrame) {
         this.f = f;
@@ -222,14 +224,95 @@ public sealed partial class Emitter {
             prologue.Take(frame);
             prologue.End();
         }
+        reached = Reached();
         for (var i = 0; i < f.Operations.Count; i++) {
-            One(f.Operations[i], i + 1 < f.Operations.Count ? f.Operations[i + 1] : null);
+            if (!reached[i]) {
+                continue;
+            }
+            var o = f.Operations[i];
+            if (o.Code == Code.Jump) {
+                if (!Follows(i, o.Number)) {
+                    a.Jump(labels[o.Number]);
+                }
+            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.F32 && Next(i) is var j && f.Operations[j].Code == Code.Jump && Follows(j, o.Number)) {
+                // It would jump over a jump: one to there, where the condition holds, does for both.
+                a.Jump(Compared(now = o), labels[f.Operations[j].Number]);
+                i = j;
+            } else {
+                One(o);
+            }
         }
         foreach (var c in cold) {
             c();
         }
         var (code, fixups, place) = a.Finish();
         return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) { Epilogues = [.. epilogues.Select(place)] };
+    }
+
+    /// <summary>Whether an operation is made of no instruction: a label, or moves between registers that became one.</summary>
+    bool Nothing(Operation o) => o.Code == Code.Label || o.Code == Code.Moves && o.Defines.Zip(o.Uses).All(m => m.Second.IsRegister && homes.Homes[m.First] == HomeOf(m.Second));
+
+    /// <summary>The operation after one that is not a label, and where nothing but such lies between.</summary>
+    int Next(int i) {
+        for (i++; f.Operations[i].Code == Code.Label; i++) { }
+        return i;
+    }
+
+    /// <summary>
+    /// Sends each jump where the jump it would come to goes, and says which operations still run: a jump to a jump, with at most moves
+    /// that became nothing before it, is one jump, and what only it came to is no code.
+    /// </summary>
+    bool[] Reached() {
+        var ops = f.Operations;
+        var at = new int[f.Labels];
+        for (var i = 0; i < ops.Count; i++) {
+            if (ops[i].Code == Code.Label) {
+                at[ops[i].Number] = i;
+            }
+        }
+        for (var i = 0; i < ops.Count; i++) {
+            if (ops[i].Code is Code.Jump or Code.JumpUnless or Code.Turn) {
+                var to = ops[i].Number;
+                for (var hops = 0; hops <= f.Labels; hops++) {
+                    var j = at[to];
+                    while (Nothing(ops[j])) {
+                        j++;
+                    }
+                    if (ops[j].Code != Code.Jump) {
+                        break;
+                    }
+                    to = ops[j].Number;
+                }
+                ops[i].Number = to;
+            }
+        }
+        var reached = new bool[ops.Count];
+        var waiting = new Stack<int>([0]);
+        while (waiting.TryPop(out var i)) {
+            for (; i < ops.Count && !reached[i]; i++) {
+                reached[i] = true;
+                if (ops[i].Code is Code.Jump or Code.JumpUnless or Code.Turn) {
+                    waiting.Push(at[ops[i].Number]);
+                }
+                if (ops[i].Code is Code.Jump or Code.Return) {
+                    break;
+                }
+            }
+        }
+        return reached;
+    }
+
+    /// <summary>Whether what runs next after an operation is a label's place.</summary>
+    bool Follows(int i, int label) {
+        for (i++; i < f.Operations.Count; i++) {
+            if (f.Operations[i].Code == Code.Label && f.Operations[i].Number == label) {
+                return true;
+            }
+            if (reached[i] && !Nothing(f.Operations[i])) {
+                return false;
+            }
+        }
+        return false;
     }
 
     void Epilogue() {
@@ -342,16 +425,11 @@ public sealed partial class Emitter {
 
     // ---- operations
 
-    void One(Operation o, Operation? next) {
+    void One(Operation o) {
         now = o;
         switch (o.Code) {
             case Code.Label:
                 a.Bind(labels[o.Number]);
-                break;
-            case Code.Jump:
-                if (next is not { Code: Code.Label } || next.Number != o.Number) {
-                    a.Jump(labels[o.Number]);
-                }
                 break;
             case Code.JumpUnless:
                 JumpUnless(o);

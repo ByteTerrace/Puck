@@ -68,8 +68,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool ByFlag { get; init; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>
     public bool Swapped { get; init; }
-    /// <summary>A label's number, a buffer's, or an instruction's immediate.</summary>
-    public int Number { get; init; }
+    /// <summary>A label's number, a buffer's, or an instruction's immediate. The emitter sends a jump on to where the jump it would come to goes.</summary>
+    public int Number { get; set; }
     public Symbol Symbol { get; init; }
     public CallShape? Call { get; init; }
 
@@ -163,6 +163,7 @@ public sealed partial class Selector {
     /// <summary>Conditions that only a jump or a choice takes, which are its flags and never a value.</summary>
     readonly Dictionary<string, Instr> deferred = new(StringComparer.Ordinal);
     readonly HashSet<string> conditions = new(StringComparer.Ordinal);
+    readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
     readonly Function function;
     /// <summary>The value the newest load or unary operation made, and how many operations there were then: what a movbe is made of.</summary>
     (string Name, int Count) last;
@@ -191,7 +192,7 @@ public sealed partial class Selector {
     /// <c>c</c> call; an image serves both, and calls a <c>c</c> signature's platform thunk through its slot.
     /// </summary>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform) {
-        f = Values.Run(module, f);
+        f = Values.Run(module, Exits.Run(f));
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
@@ -207,6 +208,9 @@ public sealed partial class Selector {
             }
             if (i switch { Load l => l.Address, Pir.Store s => s.Address, Atomic a => a.Address, Offset o => o.Address, _ => null } is { } at) {
                 reached[at.Name] = reached.GetValueOrDefault(at.Name) + 1;
+            }
+            if (i is Const { Result.Type.IsFloat: false } c) {
+                constants[c.Result.Name] = [.. c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l))];
             }
             foreach (var n in i.Regions) {
                 CountUses(n);
@@ -299,26 +303,29 @@ public sealed partial class Selector {
     }
 
     /// <summary>A bool as a number, 1 or 0, is the bool's own register.</summary>
-    static bool IsBit(Select s, Func<Value, UInt128?> constant) => s.Result.Type is { IsInt: true, IsVector: false } && constant(s.A) == UInt128.One && constant(s.B) == UInt128.Zero;
+    bool IsBit(Select s) => s.Result.Type is { IsInt: true, IsVector: false } && Constant(s.A) == 1 && Constant(s.B) == 0 && !Wide(s.Result.Type.Kind);
+    BigInteger? Constant(Value v) => constants.GetValueOrDefault(v.Name) is [var one] ? one : null;
 
     /// <summary>Whether a choice is one move by the flags of its condition.</summary>
     static bool IsMove(Select s) => !Packed(s.Result.Type) && s.Result.Type.Lanes * Parts(s.Result.Type.Kind) == 1;
 
     /// <summary>What is used once, by a jump or a choice; and what joins such conditions, with each that only it uses.</summary>
     void FindConditions(Region body) {
-        var (made, constants) = (new Dictionary<string, Instr>(StringComparer.Ordinal), new Dictionary<string, UInt128>(StringComparer.Ordinal));
+        var made = new Dictionary<string, Instr>(StringComparer.Ordinal);
         var jumps = new Stack<string>();
         foreach (var i in Rewrite.All(body)) {
             switch (i) {
-                case Const { Result.Type.IsVector: false } c: constants[c.Result.Name] = c.Lanes[0]; break;
                 case Compare c: made[c.Result.Name] = c; break;
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
                 case If x: jumps.Push(x.Cond.Name); break;
-                case Select s when IsMove(s) && !IsBit(s, v => constants.TryGetValue(v.Name, out var c) ? c : null) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.F32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
+                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.F32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
                     conditions.Add(s.Cond.Name);
                     break;
-                case Loop l when ((Next)l.Body.Body[^1]).While is { } w: jumps.Push(w.Name); break;
+                case Loop l when ((Next)l.Body.Body[^1]).While is { } w:
+                    jumps.Push(w.Name);
+                    FindAnswers(l.Body, w, Deciding(w), jumps);
+                    break;
             }
         }
         while (jumps.TryPop(out var name)) {
@@ -420,7 +427,7 @@ public sealed partial class Selector {
 
     void Instruction(Instr instr) {
         if (instr is Compare or Binary or Unary && conditions.Contains(instr.Defines.First().Name)) {
-            deferred.Add(instr.Defines.First().Name, instr);
+            deferred[instr.Defines.First().Name] = instr;
             return;
         }
         if (SelectPacked(instr)) {
@@ -484,7 +491,7 @@ public sealed partial class Selector {
                 Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], uses) { Cmp = cmp, Kind = c.A.Type.Kind });
                 break;
             }
-            case Select s when IsBit(s, v => Of(v) is [{ IsConstant: true } c] ? c.Constant : null):
+            case Select s when IsBit(s):
                 values[s.Result.Name] = Of(s.Cond);
                 break;
             case Select s when IsMove(s): {
@@ -712,33 +719,180 @@ public sealed partial class Selector {
             }
         }
         var once = l.Bound == 1;
-        Moves([.. once && !counted ? Array.Empty<Operand>() : [counter], .. carried], [.. once && !counted ? Array.Empty<Operand>() : [Operand.Const(counted ? 0 : (ulong)l.Bound)], .. l.Inits.SelectMany(Of)]);
-        var (head, exit, end) = (Label(), Label(), Label());
+        var inits = l.Inits.SelectMany(Of).ToList();
+        Moves([.. once && !counted ? Array.Empty<Operand>() : [counter], .. carried], [.. once && !counted ? Array.Empty<Operand>() : [Operand.Const(counted ? 0 : (ulong)l.Bound)], .. inits]);
+        var (head, turn, end) = (Label(), Label(), Label());
+        var results = l.Results.SelectMany(Define).ToList();
+        var leaving = new Queue<Action>();
+        var turns = new List<(int At, List<Operand> Given)>();
         if (!once) {
             Mark(head);
         }
-        Region(l.Body);
-        var next = (Next)l.Body.Body[^1];
-        var given = next.Values.SelectMany(Of).ToList();
-        var results = l.Results.SelectMany(Define).ToList();
-        if (once) {
-            Moves(results, given);
-            return;
+        var goesOn = ((Next)l.Body.Body[^1]).While;
+        Ending(l.Body, goesOn, Deciding(goesOn), leaving, last => {
+            var next = (Next)last;
+            var given = next.Values.SelectMany(Of).ToList();
+            var goes = once ? false : next.While is null ? true : Known(next.While);
+            if (goes == false) {
+                Moves(results, given);
+                Jump(end);
+                return;
+            }
+            if (goes is null) {
+                var exit = results.Count == 0 ? end : Label();
+                Branch(next.While!, false, exit);
+                if (exit != end) {
+                    leaving.Enqueue(() => {
+                        Mark(exit);
+                        Moves(results, given);
+                        Jump(end);
+                    });
+                }
+            }
+            turns.Add((made.Operations.Count, given));
+            Add(new Operation(Code.Moves, [], []));
+            Jump(turn);
+        });
+        // What begins as a constant and is that again on every way round is not carried: it is the constant, here and after.
+        var moving = Enumerable.Range(0, carried.Count).Where(k => !inits[k].IsConstant || turns.Exists(t => t.Given[k] != inits[k])).ToList();
+        foreach (var (at, given) in turns) {
+            var moved = moving.Where(k => carried[k] != given[k]).ToList();
+            made.Operations[at] = new Operation(Code.Moves, [.. moved.Select(k => carried[k].Register)], [.. moved.Select(k => given[k])]);
         }
-        if (next.While is { } w) {
-            Branch(w, false, exit);
-        }
-        Moves(carried, given);
-        Add(new Operation(Code.Turn, [counter.Register], counted ? [counter, Operand.Const((ulong)l.Bound)] : [counter]) { Number = head });
-        // What the last turn gave is in the registers it was carried in, and only where the loop is left before that still in its own.
-        Moves(results, carried);
-        if (next.While is not null) {
-            if (results.Count > 0) {
+        if (!once) {
+            Mark(turn);
+            Add(new Operation(Code.Turn, [counter.Register], counted ? [counter, Operand.Const((ulong)l.Bound)] : [counter]) { Number = head });
+            // What the last turn gave is in the registers it was carried in; what left before that brings its own.
+            Moves(results, carried.Select((c, k) => moving.Contains(k) ? c : inits[k]));
+            if (leaving.Count > 0) {
                 Jump(end);
             }
-            Mark(exit);
-            Moves(results, given);
-            Mark(end);
+        }
+        while (leaving.TryDequeue(out var leave)) {
+            leave();
+        }
+        Mark(end);
+    }
+
+    /// <summary>What the numbers known on one way through a region decide: whether the loop goes on, or null where they do not.</summary>
+    delegate bool? Outcome(Func<Value, BigInteger[]?> known);
+
+    Outcome Deciding(Value? goesOn) => known => goesOn is not null && known(goesOn) is [var truth] ? truth != 0 : null;
+
+    /// <summary>The <c>if</c> a region ends with, but for a few expressions, and where it stands.</summary>
+    static (int At, If If)? Last(Region r) {
+        for (var at = r.Body.Count - 2; at >= 0 && at > r.Body.Count - 8; at--) {
+            if (r.Body[at] is If { Else: not null } x) {
+                return (at, x);
+            }
+            if (!Values.IsExpression(r.Body[at])) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The outcome after one arm of the <c>if</c> a region ends with: its results are the arm's values, and what follows is computed from them.</summary>
+    Outcome After(Region r, int at, If x, Region arm, Outcome outcome) => known => {
+        var more = new Dictionary<string, BigInteger[]>(StringComparer.Ordinal);
+        BigInteger[]? Now(Value v) => more.GetValueOrDefault(v.Name) ?? constants.GetValueOrDefault(v.Name);
+        foreach (var (result, value) in x.Results.Zip(arm.Body[^1].Uses)) {
+            if (known(value) is { } c) {
+                more[result.Name] = c;
+            }
+        }
+        foreach (var i in r.Body.Skip(at + 1)) {
+            if (Exits.Folded(i, Now) is { } values) {
+                more[i.Defines.First().Name] = values[0];
+            }
+        }
+        return outcome(Now);
+    };
+
+    /// <summary>The outcome on each way through a region.</summary>
+    IEnumerable<bool?> Outcomes(Region r, Outcome outcome) => Last(r) is var (at, x)
+        ? Outcomes(x.Then, After(r, at, x, x.Then, outcome)).Concat(Outcomes(x.Else!, After(r, at, x, x.Else!, outcome))) : [outcome(v => constants.GetValueOrDefault(v.Name))];
+
+    /// <summary>The <c>if</c> whose arms each end the region themselves: some way through them is decided, or they give the very answer.</summary>
+    (int At, If If)? Split(Region r, Value? goesOn, Outcome outcome) =>
+        goesOn is not null && Last(r) is var (at, x) && Outcomes(r, outcome).ToList() is { Count: <= 8 } all && (all.Exists(o => o is not null) || x.Results.Contains(goesOn)) ? (at, x) : null;
+
+    /// <summary>The value of an arm that stands for the answer, where the <c>if</c> gives it as it is.</summary>
+    static Value? Answer(If x, Region arm, Value? goesOn) => x.Results.Zip(arm.Body[^1].Uses).Where(p => p.First == goesOn).Select(p => p.Second).FirstOrDefault();
+
+    /// <summary>Marks the conditions each arm of a loop's end gives as the answer: none is made a value.</summary>
+    void FindAnswers(Region r, Value? goesOn, Outcome outcome, Stack<string> jumps) {
+        if (Split(r, goesOn, outcome) is var (at, x) && useCounts[goesOn!.Name] == 1) {
+            foreach (var arm in x.Regions) {
+                if (Answer(x, arm, goesOn) is { } answer) {
+                    jumps.Push(answer.Name);
+                    FindAnswers(arm, answer, After(r, at, x, arm, outcome), jumps);
+                }
+            }
+        }
+    }
+
+    /// <summary>What a condition is, where the operands it is made of are constants, or null.</summary>
+    bool? Known(Value condition) {
+        switch (deferred.GetValueOrDefault(condition.Name)) {
+            case Compare c when c.A.Type.Kind != Kind.F32 && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
+                var order = Signed(c.A.Type.Kind) ? ((long)x.Constant).CompareTo((long)y.Constant) : x.Constant.CompareTo(y.Constant);
+                return c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, _ => order >= 0 };
+            }
+            case Compare: return null;
+            case Unary n: return !Known(n.A);
+            case Binary b: return (Known(b.A), Known(b.B), b.Op == Arith.Or) switch {
+                (true, _, true) or (_, true, true) => true, (false, _, false) or (_, false, false) => false, (null, _, _) or (_, null, _) => null, var (x, _, _) => x,
+            };
+            default: return Of(condition) is [{ IsConstant: true } bit] ? bit.Constant != 0 : null;
+        }
+    }
+
+    /// <summary>
+    /// Selects a loop's body, or an arm it ends with, and then what its end means. Where the body ends with an <c>if</c> whose arms decide
+    /// whether the loop goes on (<paramref name="goesOn"/>), each arm has its own end: the one that leaves jumps out, and no number says so
+    /// to a test at the bottom. An arm that always leaves stands after the loop, so that what stays runs straight through.
+    /// </summary>
+    void Ending(Region r, Value? goesOn, Outcome outcome, Queue<Action> leaving, Action<Instr> end) {
+        if (Split(r, goesOn, outcome) is not var (at, x)) {
+            foreach (var i in r.Body.Take(r.Body.Count - 1)) {
+                Instruction(i);
+            }
+            end(r.Body[^1]);
+            return;
+        }
+        foreach (var i in r.Body.Take(at)) {
+            Instruction(i);
+        }
+        // One arm, then what stands between it and the end, with the arm's own values for the results.
+        void Arm(Region arm) => Ending(arm, Answer(x, arm, goesOn) ?? goesOn, After(r, at, x, arm, outcome), leaving, given => {
+            foreach (var (result, value) in x.Results.Zip(given.Uses)) {
+                if (deferred.Remove(value.Name, out var condition)) {
+                    deferred[result.Name] = condition;
+                } else {
+                    deferred.Remove(result.Name);
+                    values[result.Name] = Of(value);
+                }
+            }
+            foreach (var i in r.Body.Skip(at + 1).Take(r.Body.Count - at - 2)) {
+                Instruction(i);
+            }
+            end(r.Body[^1]);
+        });
+        bool Leaves(Region arm) => Outcomes(arm, After(r, at, x, arm, outcome)).All(o => o == false);
+        var away = Label();
+        var turned = Leaves(x.Then) && !Leaves(x.Else!);
+        var (first, second) = turned ? (x.Else!, x.Then) : (x.Then, x.Else!);
+        Branch(x.Cond, turned, away);
+        Arm(first);
+        void Other() {
+            Mark(away);
+            Arm(second);
+        }
+        if (Leaves(second)) {
+            leaving.Enqueue(Other);
+        } else {
+            Other();
         }
     }
 }

@@ -52,6 +52,7 @@ public sealed class Values {
     readonly Dictionary<string, string> classes = new(StringComparer.Ordinal);
     readonly Dictionary<string, Line> lines = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger> constants = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Select> choices = new(StringComparer.Ordinal);
     /// <summary>How many loops are around a value's definition; a parameter of the function has none.</summary>
     readonly Dictionary<string, int> levels = new(StringComparer.Ordinal);
     int fresh;
@@ -153,12 +154,15 @@ public sealed class Values {
                 next = new Const(l.Result, new[] { table.Values[(int)at] });
                 break;
         }
-        if (next is Binary plain && Simpler(plain, blocks.Count - 1) is var (instead, value)) {
+        if ((next is Binary plain ? Simpler(plain, blocks.Count - 1) : next is Compare test ? Chosen(test) : null) is var (instead, value)) {
             if (value is not null) {
-                now[plain.Result.Name] = value;
+                now[next.Defines.First().Name] = value;
                 return;
             }
             next = instead!;
+        }
+        if (next is Select { Result.Type.IsVector: false } choice) {
+            choices[choice.Result.Name] = choice;
         }
         Number(next);
     }
@@ -202,6 +206,9 @@ public sealed class Values {
         return given;
     }
 
+    /// <summary>Whether an instruction only computes: it has no effect and reads nothing that may change, so it may be done elsewhere or again.</summary>
+    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
+
     /// <summary>What makes an expression equal to another, or null for what is no expression: it has an effect, or reads what may change.</summary>
     Key? KeyOf(Instr i) {
         switch (i) {
@@ -234,10 +241,18 @@ public sealed class Values {
         }
     }
 
+    /// <summary>Which of two constants a choice gave is what chose: <c>(if c then 3 else 0) == 3</c> is <c>c</c>.</summary>
+    (Instr? Instead, Value? Value)? Chosen(Compare c) {
+        if (c.Op is not (Cmp.Eq or Cmp.Ne) || Constant(c.B) is not { } by || !choices.TryGetValue(c.A.Name, out var s) || Constant(s.A) is not { } a || Constant(s.B) is not { } b || (a == by) == (b == by)) {
+            return null;
+        }
+        return a == by == (c.Op == Cmp.Eq) ? (null, s.Cond) : (new Unary(c.Result, UnaryOp.Not, s.Cond), null);
+    }
+
     /// <summary>An operation with a constant that a cheaper one does, or that leaves its other operand as it is.</summary>
     (Instr? Instead, Value? Value)? Simpler(Binary b, int block) {
         var type = b.Result.Type;
-        if (type.IsVector || !type.IsInt) {
+        if (type.IsVector || !type.IsInt && type.Kind != Kind.Bool) {
             return null;
         }
         var (x, c) = (b.A, Constant(b.B));
@@ -249,10 +264,10 @@ public sealed class Values {
         }
         if (by.IsZero && b.Op is Arith.Add or Arith.Sub or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
             || by.IsOne && b.Op is Arith.Mul or Arith.Div
-            || b.Op == Arith.And && by == (type.IsSigned ? BigInteger.MinusOne : (BigInteger.One << type.Width) - 1)) {
+            || b.Op == Arith.And && by == (type.IsSigned ? BigInteger.MinusOne : type.IsInt ? (BigInteger.One << type.Width) - 1 : BigInteger.One)) {
             return (null, x);
         }
-        if (by.Sign <= 0 || !by.IsPowerOfTwo || b.Mode == Mode.Sat && b.Op == Arith.Mul) {
+        if (!type.IsInt || by.Sign <= 0 || !by.IsPowerOfTwo || b.Mode == Mode.Sat && b.Op == Arith.Mul) {
             return null;
         }
         var log = (int)(by.GetBitLength() - 1);

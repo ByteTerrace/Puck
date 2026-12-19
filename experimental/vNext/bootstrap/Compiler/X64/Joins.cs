@@ -28,6 +28,7 @@ static class Joins {
             }
         }
         var gone = new HashSet<Operation>();
+        Unread(ops, uses, gone);
         // From the end: a load below has already moved down to its use when one above is asked whether it may pass.
         for (var at = ops.Count - 1; at >= 0; at--) {
             if (gone.Contains(ops[at])) {
@@ -128,6 +129,37 @@ static class Joins {
                 (operands[0], operands[1]) = (operands[1], operands[0]);
             }
             ops[at] = o.With([.. operands], cmp: swap && o.Code != Code.Arith ? Selector.Mirrored(o.Cmp) : o.Cmp);
+        }
+    }
+
+    /// <summary>Leaves out what makes values nothing reads: where each arm of a loop's end is selected for itself, some of what follows it is not asked.</summary>
+    static void Unread(List<Operation> ops, int[] uses, HashSet<Operation> gone) {
+        for (var at = ops.Count - 1; at >= 0; at--) {
+            var o = ops[at];
+            if (o.Defines.Length == 0 || o.Code is Code.Parameters or Code.Call or Code.Atomic or Code.Turn || o.Defines.All(d => uses[d] > 0)) {
+                continue;
+            }
+            if (o.Code == Code.Moves) {
+                var kept = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] > 0).ToArray();
+                foreach (var k in Enumerable.Range(0, o.Defines.Length).Except(kept)) {
+                    Drop(o.Uses[k]);
+                }
+                if (kept.Length == 0) {
+                    gone.Add(o);
+                } else {
+                    ops[at] = new Operation(Code.Moves, [.. kept.Select(k => o.Defines[k])], [.. kept.Select(k => o.Uses[k])]);
+                }
+            } else if (o.Defines.All(d => uses[d] == 0)) {
+                gone.Add(o);
+                foreach (var u in o.Uses) {
+                    Drop(u);
+                }
+            }
+        }
+        void Drop(Operand u) {
+            if (u.IsRegister) {
+                uses[u.Register]--;
+            }
         }
     }
 
