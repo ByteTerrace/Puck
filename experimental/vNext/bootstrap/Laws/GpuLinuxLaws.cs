@@ -110,10 +110,7 @@ public static unsafe class GpuLinuxLaws {
             t.CopyTo(new Span<byte>((void*)title, t.Length));
             Assert.Equal(0L, Os.Call("open", Os.Table, Os.Os, width, height, title, t.Length - 1), "os.linux opens the window");
             var opened = Os.Gpu("open", Os.Table, Gpu, Os.Os);
-            if (opened == 4) {
-                throw new LawFailure("not run: no Vulkan 1.3 device with a graphics queue that presents to the window");
-            }
-            Assert.Equal(0L, opened, "gpu opens Vulkan on the window (0 ready; 1 loader, 2 instance, 3 surface, 4 device, 5 device, 6 swapchain)");
+            Assert.Equal(0L, opened, "gpu opens Vulkan on the window (0 ready; 1 loader, 2 instance, 3 surface, 4 no device presents to it, 5 device, 6 swapchain)");
             // as the node's Frames does: the display mode's refresh (Os) is the pacer's first cycle
             var rate = (ulong)Os.Call("display_refresh", Os.Table, Os.Os);
             if (rate >> 32 != 0) {
@@ -440,7 +437,7 @@ public static unsafe class GpuLinuxLaws {
             Resources = new FrameResource[] { new(1, TexelFormat.Rgba8Unorm, 64, 64, 0, Usage.ColorTarget | Usage.CopySource, 0) },
             Passes = new FramePass[] {
                 draw with { Target = 0, Load = 0, Clear = new float[] { 1, 0, 0, 1 }, Push = From(c0) },
-                draw with { Target = 0, Load = 1, Push = From(c0 + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.ColorWrite) } },
+                draw with { Target = 0, Load = 1, Push = From(c0 + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Planted("layout") ? Access.CopyRead : Access.ColorWrite) } },
                 draw,
             },
             Constants = constants.ToArray(),
@@ -459,7 +456,7 @@ public static unsafe class GpuLinuxLaws {
             Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
             Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
             Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, 7 << 16, 16), "execute");
-            Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, 0, 0, Access.ColorWrite), "copy_resource");
+            Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, 0, 0, Planted("copy") ? Access.None : Access.ColorWrite), "copy_resource");
             var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
             Assert.True(px != 0, "end_view");
             var res = new ReadOnlySpan<byte>((void*)(px + 256 * 256 * 4), 64 * 64 * 4).ToArray();
@@ -480,7 +477,8 @@ public static unsafe class GpuLinuxLaws {
 
     /// <summary>
     /// The shape, resource-barriers, present and switch laws again under the Khronos validation layer with synchronization
-    /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature).
+    /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature). That it would is shown
+    /// first, by two planted faults.
     /// </summary>
     [Law("gpu-linux/validated", Slow = true)]
     public static void Validated() {
@@ -492,17 +490,40 @@ public static unsafe class GpuLinuxLaws {
         if (!manifests.Any(File.Exists)) {
             throw new LawFailure("not run: the Khronos validation layer is not installed");
         }
-        var child = ChildRun.Of(ChildRun.Only("gpu-linux/shape", "gpu-linux/resource-barriers", "gpu-linux/present", "gpu-linux/switch"), start => {
+        // No report says something only of a layer that is there and sees: each planted fault is reported.
+        foreach (var (fault, report) in new[] { ("copy", "SYNC-HAZARD-WRITE-AFTER-WRITE"), ("layout", "VUID-vkCmdBeginRendering-pRenderingInfo-09592") }) {
+            var planted = Validating(fault, "gpu-linux/resource-barriers");
+            Assert.True(planted.Reports.Any(l => l.Contains(report, StringComparison.Ordinal)), $"the layer reports the planted fault '{fault}' as {report}: {planted.Reports.Count} reports; {planted.Run.Summary}");
+        }
+        var (child, reports, watched) = Validating(null, "gpu-linux/shape", "gpu-linux/resource-barriers", "gpu-linux/present", "gpu-linux/switch");
+        Assert.True(reports.Count == 0, $"the validation layer reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
+        Console.WriteLine($"validated: {child.Summary}; no validation reports, from {watched} instances with synchronization validation; two planted faults are reported");
+        Assert.True(child.Held(4), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
+        Assert.True(watched >= 4, $"each of the four laws' instances has the layer, with synchronization validation on ({watched} say so)");
+    }
+
+    /// <summary>Laws in a child under the Khronos layer with synchronization validation: what it reports, and how many instances say it watches them.</summary>
+    static (ChildRun Run, List<string> Reports, int Watched) Validating(string? fault, params string[] laws) {
+        var child = ChildRun.Of(ChildRun.Only(laws), start => {
             start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
             start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
+            start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,info";
             start.Environment[ChildVariable] = "1";
+            if (fault is not null) {
+                start.Environment[FaultVariable] = fault;
+            }
         });
-        var lines = child.Lines;
-        var reports = lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) || l.StartsWith("Validation Warning", StringComparison.Ordinal)).ToList();
-        Assert.True(reports.Count == 0, $"the validation layer reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
-        Console.WriteLine($"validated: {child.Summary}; no validation reports");
-        Assert.True(child.Held(4), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
+        return (child, [.. child.Lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) || l.StartsWith("Validation Warning", StringComparison.Ordinal))],
+            child.Lines.Count(l => l.Contains("VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT", StringComparison.Ordinal)));
     }
+
+    /// <summary>
+    /// Set for a child with a fault planted in resource-barriers' program: "layout", its barrier leaves the target in another access's layout,
+    /// or "copy", the copy after it waits for nothing. A program with no barrier at all between its two passes is not reported: the layer
+    /// takes colour attachment writes as ordered.
+    /// </summary>
+    const string FaultVariable = "PUCK_LAWS_FAULT";
+    static bool Planted(string fault) => Environment.GetEnvironmentVariable(FaultVariable) == fault;
 
     /// <summary>
     /// A hot switch of frame programs while frames present, through the node's Frames and its threads: every 60 frames the
@@ -534,7 +555,7 @@ public static unsafe class GpuLinuxLaws {
         var region = Region((-0.5, -0.2), (0.5, 0.2), true);
         try {
             if (os.Frames("open", os.Table, area) == 0) {
-                throw new LawFailure("not run: no window or no Vulkan device for the node's Frames");
+                throw new LawFailure("the node's Frames open a window and a device, where there are an X server and a Vulkan device");
             }
             // As the node runs them: the swapchain worker until finish asks it to end, and the platform thread's pump until
             // the frame is done; this thread is the frame thread, then the platform thread's finish.
@@ -619,7 +640,7 @@ public static unsafe class GpuLinuxLaws {
         var released = false;
         try {
             if (os.Frames("open", os.Table, area) == 0) {
-                throw new LawFailure("not run: no window or no Vulkan device for the node's Frames");
+                throw new LawFailure("the node's Frames open a window and a device, where there are an X server and a Vulkan device");
             }
             const int Hold = 3000;                       // ms the worker is held once quit is asked: past finish's bound
             var pumping = true;
