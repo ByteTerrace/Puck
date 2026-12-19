@@ -105,10 +105,10 @@ public static class M2Laws {
     internal static void OneCompiler(string root) {
         var said = new Dictionary<string, (string File, string Compiler)>(StringComparer.Ordinal);
         foreach (var file in Directory.Exists(root) ? Directory.GetFiles(root, "*.about", SearchOption.AllDirectories).Order(StringComparer.Ordinal) : Enumerable.Empty<string>()) {
-            var about = File.ReadAllLines(file).Select(l => l.Split(": ", 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1], StringComparer.Ordinal);
+            var about = File.ReadAllLines(file).Select(l => l.Split(": ", 2)).Where(p => p.Length == 2).ToLookup(p => p[0], p => p[1], StringComparer.Ordinal);
             var name = Path.GetRelativePath(root, file).Replace('\\', '/');
-            Assert.True(about.ContainsKey("commit") && about.ContainsKey("compiler"), $"{name} says its commit and its compiler");
-            var (commit, compiler) = (about["commit"], about["compiler"]);
+            Assert.True(about["commit"].Count() == 1 && about["compiler"].Count() == 1, $"{name} says its commit and its compiler");
+            var (commit, compiler) = (about["commit"].Single(), about["compiler"].Single());
             if (commit.Contains(' ', StringComparison.Ordinal)) {
                 continue;
             }
@@ -125,7 +125,7 @@ public static class M2Laws {
         var written = Directory.GetFiles(root, "*.about", SearchOption.AllDirectories).Single();
         Assert.True(File.ReadAllLines(written).Contains($"compiler: {Puck.Compiler.CompilerIdentity.Own}"), "evidence names the compiler that made the plans");
         File.Delete(written);
-        void About(string machine, string commit, string compiler) => File.WriteAllText(Path.Combine(root, "run", machine + ".planted.about"), $"machine: {machine}\ncommit: {commit}\ncompiler: {compiler}\n");
+        void About(string machine, string commit, string compiler) => File.WriteAllText(Path.Combine(root, "run", machine + ".planted.about"), $"machine: {machine}\ncommit: {commit}\ncompiler: {compiler}\nswitch: 2 a\nswitch: 3 b\n");
         bool Refused() {
             try {
                 OneCompiler(root);
