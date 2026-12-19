@@ -767,7 +767,7 @@ public sealed partial class Checker {
         }
         var nth = ++current.Loops;
         var typed = ResultNode(s);
-        var parts = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.Block)).ToList();
+        var parts = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).ToList();
         if (parts.Count < 2) {
             return null;
         }

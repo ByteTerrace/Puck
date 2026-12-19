@@ -212,7 +212,7 @@ public sealed partial class Checker {
             case SyntaxKind.Input when Name(1) is { } n: {
                 var type = s.Nodes.Count > 0 ? Type(s.Nodes[^1]) : Ty.Unknown;
                 if (!type.IsUnknown && type != Ty.Stick) {
-                    Error("T009", s.Nodes[^1].Span, $"an input carries a device's record, and {type} is not one; the slice's is Stick", Replace(s.Nodes[^1].Span, "Stick"));
+                    Error("T009", s.Nodes[^1].Span, $"an input carries a device's record, and {type} is not one; use Stick", Replace(s.Nodes[^1].Span, "Stick"));
                     type = Ty.Unknown;
                 }
                 if (Declare(s.TextOf(n), "an input", n.Span)) {
@@ -339,7 +339,7 @@ public sealed partial class Checker {
     Ty.Enum Numbered(Syntax s, string name) {
         var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "set";
         var (word, whole) = (set ? "set" : "enum", PType.U32);
-        if (s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType } typed) {
+        if (ResultNode(s) is { } typed) {
             var type = Type(typed);
             if (type.Scalar is { IsInt: true, Width: <= 64 } w) {
                 whole = w;
