@@ -262,3 +262,21 @@ in: bootstrap/Compiler/X64/Machine.cs
 + var once = false;
 laws: x86/
 harmless: the bound still ends the loop after its one turn; it only costs a compare
+
+bug: a wrapped i32 sum is extended with zeros
+in: bootstrap/Compiler/X64/Emitter.cs
+- var wide = k != Kind.U32 || o.Mode != Mode.Wrap;
++ var wide = k is not (Kind.U32 or Kind.I32) || o.Mode != Mode.Wrap;
+laws: x86/
+
+bug: a proved u32 operation wraps as a wrapping one does
+in: bootstrap/Compiler/X64/Emitter.cs
+- var wide = k != Kind.U32 || o.Mode != Mode.Wrap;
++ var wide = k != Kind.U32;
+laws: x86/
+
+bug: the complement of a u32 sets the high half of its register
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Not(d, wide: false);
++ a.Not(d);
+laws: x86/
