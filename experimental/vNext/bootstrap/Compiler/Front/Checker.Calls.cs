@@ -97,7 +97,7 @@ public sealed partial class Checker {
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
-        Error("T018", s.Span, $"'{name}' takes {need} argument{(need == 1 ? "" : "s")}, and this gives {args.Count}", Replace(list.Span, $"({string.Join(", ", kept)})"));
+        Error("T018", s.Span, $"'{name}' takes {need} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
 
