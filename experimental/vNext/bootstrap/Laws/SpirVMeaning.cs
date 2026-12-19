@@ -69,8 +69,12 @@ public sealed class SpirVMeaning {
         const int Most = 16;
         Dictionary<uint, May[]>? merged = null;
         var paths = 1;
+        var visited = 0;
         void Path(uint label, uint from, Dictionary<uint, May[]> values, Dictionary<uint, (uint Type, int Offset)> places, Dictionary<uint, May[]> outputs) {
             while (true) {
+                if (++visited > 1_000_000) {
+                    throw new Undefined("a million blocks run, and no end: a loop has lost its bound");
+                }
                 var arriving = new List<(uint, May[])>();
                 foreach (var i in blocks[label]) {
                     May[] V(uint id) => constants.TryGetValue(id, out var c) ? c : values[id];
