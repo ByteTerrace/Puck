@@ -74,6 +74,19 @@ public sealed partial class Checker {
         if (Same(type, f.Variable.Type)) {
             return read;
         }
+        if (f.Variable.Type is Ty.Enum now) {
+            var (number, whole) = (type is Ty.Enum ? $"{type.Held}({read})" : read, type.Held);
+            if (whole is not { IsInt: true, IsVector: false }) {
+                return Zero(now);
+            }
+            var fits = whole == now.Whole ? number : Range.Of(whole).Within(Range.Of(now.Whole)) ? $"{now.Whole}({number})" : $"sat({now.Whole}({number}))";
+            // Numbers that changed are told by their old ones: each becomes the one its name has now.
+            var moved = type is Ty.Enum old2 ? old2.Values.Select(v => (v.Number, Now: now.Values.FirstOrDefault(x => x.Name == v.Name || x.Was.Contains(v.Name)))).Where(v => v.Now is not null && v.Now.Number != v.Number).ToList() : [];
+            return string.Concat(moved.Select(v => $"if {number} == {v.Number} then {now}.{v.Now!.Name} else ")) + $"{now}({fits})";
+        }
+        if (type is Ty.Enum numbers && f.Variable.Type.Scalar is { IsInt: true } plain) {
+            return Range.Of(numbers.Whole).Within(Range.Of(plain)) ? $"{plain}({read})" : $"sat({plain}({read}))";
+        }
         if (type.Pir is { } a && f.Variable.Type.Pir is { } b && a.Lanes == b.Lanes) {
             if (a.IsFixed && b.IsInt) {
                 return b.Kind == Kind.I64 ? $"round({read})" : $"sat(round({read}))";
@@ -148,7 +161,9 @@ public sealed partial class Checker {
                 told = true;
                 Error("A006", s.Span, "this never runs: the statement before it always leaves", Replace(new Span(s.Span.Start, block.Nodes[^1].Span.End), ""));
             }
-            if (Statement(s, result, mine) is { } made) {
+            if (s.Kind == SyntaxKind.Match) {
+                list.AddRange(Match(s, result));
+            } else if (Statement(s, result, mine) is { } made) {
                 list.Add(made);
             }
         }
@@ -302,6 +317,9 @@ public sealed partial class Checker {
             Error("N001", root.Span, $"nothing is named '{name}' here" + (near is null ? "; 'var' makes a new value" : $"; did you mean '{near}'?"), near is null ? Insert(statement.Span.Start, "var ") : Replace(root.Span, near));
             return null;
         }
+        if (v.Type.IsUnknown) {
+            return null;  // what it is was refused where it is declared
+        }
         if (v.Kind == VariableKind.State ? where is not (Where.Tick or Where.Migrate) : !v.Mutable) {
             Edit fix;
             if (v.Kind == VariableKind.Local && Text(new Span(Math.Max(0, v.Span.Start - 4), v.Span.Start)) == "let ") {
@@ -316,9 +334,6 @@ public sealed partial class Checker {
                 _ when v.Type is Ty.Ref => $"'{name}' is a reference, which names one struct for good; assign that struct's members",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
-            return null;
-        }
-        if (v.Type.IsUnknown) {
             return null;
         }
         var place = Whole(v);
@@ -355,6 +370,74 @@ public sealed partial class Checker {
         }
         flow = Flow.Join(afterThen, flow);
         return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise);
+    }
+
+    /// <summary>
+    /// <c>match x { a, b { ... } else { ... } }</c>: each name of x's enum has one arm, and else is what a number without a
+    /// name does. It never stands for a name, so a name added later is missed here, and said. It becomes ifs on a value read once.
+    /// </summary>
+    Seq<Statement> Match(Syntax s, Ty result) {
+        if (s.Nodes.Count == 0) {
+            return Seq<Statement>.Empty;
+        }
+        var subject = Bind(s.Nodes[0], null);
+        var of = subject.Type as Ty.Enum;
+        if (!subject.Type.IsUnknown && of is not { Set: false }) {
+            Error("T030", s.Nodes[0].Span, of is null ? $"match takes an enum, and this is {subject.Type}; tell its values apart with if" : $"match takes an enum, and {of} is a set, whose values join several names; test each with &", Stand(s.Span, ""));
+            of = null;
+        }
+        var made = new List<Statement>();
+        if (subject is not Read && of is not null) {
+            var held = new Variable("match", of, VariableKind.Local, s.Nodes[0].Span);
+            made.Add(new Store(Whole(held), subject));
+            subject = new Read(Whole(held));
+        }
+        var (before, after) = (flow, (Flow?)null);
+        Seq<Statement> Arm(Syntax arm) {
+            flow = before.Clone();
+            var body = arm.Child(SyntaxKind.Block) is { } block ? Statements(block, result) : Seq<Statement>.Empty;
+            after = after is null ? flow : Flow.Join(after, flow);
+            return body;
+        }
+        var (arms, seen) = (new List<(Expr Condition, Seq<Statement> Body)>(), new HashSet<string>(StringComparer.Ordinal));
+        foreach (var arm in s.All(SyntaxKind.Arm)) {
+            Expr? condition = null;
+            foreach (var n in arm.All(SyntaxKind.Name).Where(n => n.Text.Length > 0 && of is not null)) {
+                if (of!.Find(n.Text) is not { } value) {
+                    var near = Nearest.To(n.Text, of.Values.Select(v => v.Name).Where(v => !seen.Contains(v)));
+                    Error("N010", n.Span, $"{of} has no '{n.Text}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(arm.Span, "") : Replace(n.Span, near));
+                } else if (!seen.Add(n.Text)) {
+                    Error("N002", n.Span, $"'{n.Text}' has an arm already; each name has one", Stand(arm.Span, ""));
+                } else {
+                    var here = new Comparison(Cmp.Eq, subject, new Literal(of, new[] { Literals.Bits(of.Whole, value.Number) }));
+                    condition = condition is null ? here : new Logic(false, condition, here);
+                }
+            }
+            var body = Arm(arm);
+            if (condition is not null) {
+                arms.Add((condition, body));
+            }
+        }
+        var others = s.All(SyntaxKind.Otherwise).ToList();
+        foreach (var extra in others.Skip(1)) {
+            Error("N003", extra.Span, "a match has one else, and this one already has it", Stand(extra.Span, ""));
+        }
+        if (of is not null && of.Values.Where(v => !seen.Contains(v.Name)).Select(v => v.Name).ToList() is { Count: > 0 } missed) {
+            var at = others.Count > 0 ? others[0].Span.Start : s.Token(TokenKind.CloseBrace)?.Start ?? s.Span.End;
+            Error("A010", s.Operator!.Value.Span, $"this match says nothing for {string.Join(", ", missed.Take(4).Select(m => $"'{m}'"))}{(missed.Count > 4 ? $" and {missed.Count - 4} more" : "")}; every name of {of} has an arm", Insert(at, $" {string.Join(", ", missed)} {{ }} "));
+        }
+        Seq<Statement> rest;
+        if (others.Count > 0) {
+            rest = Arm(others[0]);
+        } else {
+            rest = Seq<Statement>.Empty;  // a number without a name goes past
+            after = after is null ? before : Flow.Join(after, before);
+        }
+        flow = after!;
+        for (var i = arms.Count - 1; i >= 0; i--) {
+            rest = new Statement[] { new Branch(arms[i].Condition, arms[i].Body, rest) };
+        }
+        return made.Concat(rest).ToArray();
     }
 
     /// <summary>The variables a loop's body assigns: what was proved of them before it no longer holds inside or after.</summary>
@@ -588,7 +671,7 @@ public sealed partial class Checker {
             return;
         }
         var (type, valueNode) = (Type(m.Nodes[0]), m.Nodes[^1]);
-        if (type.Pir is { } p && p.Kind is not (Kind.F32 or Kind.I32 or Kind.U32) || type is Ty.Record or Ty.Table) {
+        if (type.Held is { } p && p.Kind is not (Kind.F32 or Kind.I32 or Kind.U32) || type is Ty.Record or Ty.Table) {
             Error("E003", m.Nodes[0].Span, $"push member '{m.TextOf(n)}' is {type}, and a push block holds i32, u32, f32 and their vectors", Replace(m.Nodes[0].Span, type.Pir is { IsVector: true } v ? $"f32x{v.Lanes}" : "f32"));
             type = Ty.Unknown;
         }
@@ -607,7 +690,7 @@ public sealed partial class Checker {
         if (known.Count == 0) {
             return;
         }
-        var (size, _, _) = Measure.Struct(new StructType(known.Select(p => new Field(p.Variable.Name, p.Variable.Type.ToLayout())).ToArray()), LayoutRule.Gpu);
+        var (size, _, _) = Measure.Struct(PassSymbol.PushLayout(known), LayoutRule.Gpu);
         if (size > FrameProgram.MaxPush) {
             var over = known[^1];
             var before = known.Count > 1 ? known[^2].Span.End : over.Span.Start;

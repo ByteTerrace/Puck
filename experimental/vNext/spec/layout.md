@@ -237,7 +237,7 @@ interpolates across schemas.
 | `LAY03` | `type {i} points at type {j}, which is not earlier in the table; list types children first` |
 | `LAY04` | `{type} is not allowed by rule {rule}: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs` |
 | `LAY05` | `{what} is {actual} but the layout rules give {expected}; recompute offsets with spec/layout.md §2` |
-| `LAY06` | `key '{key}' is used twice in a struct (as a field, a was entry or a retired key); keys are never reused, so pick a new key` |
+| `LAY06` | `key '{key}' is used twice in a struct or an enum (as a field or value, a was entry or a retired key); keys are never reused, so pick a new key` |
 | `LAY07` | `field '{path}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field` or `{field or instance} '{path}' lost the earlier key '{key}'; keep its rename lineage` |
 | `LAY08` | `'{path}' changes from {old} to {new}, which cannot be derived; keep the type, or add a migrate that assigns it` |
 | `LAY09` | `a handle cannot leave its block: {where} holds a handle; send the value it names instead` |

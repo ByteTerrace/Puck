@@ -9,10 +9,10 @@ public sealed class Parser {
     /// <summary>Words no declaration may take, since an expression or statement starts or continues with them.</summary>
     public static readonly HashSet<string> Reserved = new(StringComparer.Ordinal) {
         "let", "var", "if", "then", "else", "for", "in", "while", "bound", "return", "break", "continue",
-        "true", "false", "null", "not", "and", "or", "old",
+        "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    static readonly string[] Items = ["import", "input", "state", "const", "struct", "tick", "migrate", "fn", "export", "foreign", "cell", "entry", "pass"];
+    static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "export", "foreign", "cell", "entry", "pass"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -281,17 +281,8 @@ public sealed class Parser {
                 case "state":
                     State();
                     break;
-                case "const":
-                    Take();
-                    DeclaredName("the constant", "value");
-                    Expect(TokenKind.Colon, ":");
-                    Type();
-                    Expect(TokenKind.Assign, "=");
-                    Expression();
-                    Close(m, SyntaxKind.Constant);
-                    break;
-                case "struct":
-                    Struct();
+                case "const" or "struct" or "enum" or "set" or "fn" or "export":
+                    Exportable(m);
                     break;
                 case "tick":
                     Take();
@@ -302,17 +293,6 @@ public sealed class Parser {
                     Take();
                     Block();
                     Close(m, SyntaxKind.Migrate);
-                    break;
-                case "fn" or "export":
-                    if (Is("export")) {
-                        Take();
-                    }
-                    Keyword("fn");
-                    DeclaredName("the function", "f");
-                    Parameters();
-                    Result();
-                    Block();
-                    Close(m, SyntaxKind.Function);
                     break;
                 case "foreign":
                     Foreign();
@@ -342,29 +322,78 @@ public sealed class Parser {
         }
     }
 
+    /// <summary>What another module may name, when <c>export</c> stands before it: a constant, a struct, an enum, a set or a function.</summary>
+    void Exportable(int m) {
+        if (Is("export")) {
+            Take();
+        }
+        switch (Word) {
+            case "const":
+                Take();
+                DeclaredName("the constant", "value");
+                Expect(TokenKind.Colon, ":");
+                Type();
+                Expect(TokenKind.Assign, "=");
+                Expression();
+                Close(m, SyntaxKind.Constant);
+                break;
+            case "struct":
+                Struct(m);
+                break;
+            case "enum" or "set":
+                Enum(m);
+                break;
+            default:
+                Keyword("fn");
+                DeclaredName("the function", "f");
+                Parameters();
+                Result();
+                Block();
+                Close(m, SyntaxKind.Function);
+                break;
+        }
+    }
+
+    /// <summary><c>retired a, b</c>: names that were fields or members here and are never used again.</summary>
+    bool Retired(string what) {
+        if (!Is("retired") || KindAt(1) != TokenKind.Name) {
+            return false;
+        }
+        var f = Mark();
+        Take();
+        NameList(what);
+        Close(f, SyntaxKind.Retired);
+        return true;
+    }
+
+    /// <summary><c>from a, b</c>: the earlier names of what stands before it. A field named <c>from</c> has its colon after it.</summary>
+    void Lineage(string what) {
+        if (!Is("from") || KindAt(1) == TokenKind.Colon) {
+            return;
+        }
+        var l = Mark();
+        Take();
+        NameList(what);
+        Close(l, SyntaxKind.Lineage);
+    }
+
     void State() {
         var m = Mark();
         Take();
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
             var f = Mark();
-            if (Is("retired") && KindAt(1) == TokenKind.Name) {
-                Take();
-                NameList("a retired field");
-                Close(f, SyntaxKind.Retired);
-            } else if (Kind == TokenKind.Name) {
+            if (Retired("a retired field")) {
+                continue;
+            }
+            if (Kind == TokenKind.Name) {
                 DeclaredName("the field", "field");
                 Expect(TokenKind.Colon, ":");
                 Type();
                 if (Accept(TokenKind.Assign)) {
                     Expression();
                 }
-                if (Is("from")) {
-                    var l = Mark();
-                    Take();
-                    NameList("the field's earlier name");
-                    Close(l, SyntaxKind.Lineage);
-                }
+                Lineage("the field's earlier name");
                 Close(f, SyntaxKind.Field);
             } else {
                 Stray("a field (name: type = default)");
@@ -394,12 +423,14 @@ public sealed class Parser {
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
         && (KindAt(1) == TokenKind.Name || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate"));
 
-    void Struct() {
-        var m = Mark();
+    void Struct(int m) {
         Take();
         DeclaredName("the struct", "Record");
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+            if (Retired("a retired member")) {
+                continue;
+            }
             if (Kind != TokenKind.Name) {
                 Stray("a member (name: type)");
                 continue;
@@ -408,10 +439,41 @@ public sealed class Parser {
             DeclaredName("the member", "member");
             Expect(TokenKind.Colon, ":");
             Type();
+            Lineage("the member's earlier name");
             Close(f, SyntaxKind.Member);
         }
         Expect(TokenKind.CloseBrace, "}");
         Close(m, SyntaxKind.Struct);
+    }
+
+    /// <summary><c>enum Phase: u32 { idle = 0 busy = 1 from active retired gone = 2 }</c>, and a <c>set</c> of bits the same way.</summary>
+    void Enum(int m) {
+        Take();
+        DeclaredName("the enum", "Kind");
+        Expect(TokenKind.Colon, ":");
+        Type();
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+            if (Kind != TokenKind.Name) {
+                Stray("a value (name = number)");
+                continue;
+            }
+            var f = Mark();
+            var retired = Is("retired") && KindAt(1) == TokenKind.Name;
+            if (retired) {
+                Take();
+            }
+            DeclaredName("the value", "value");
+            if (Accept(TokenKind.Assign)) {
+                Expression();
+            }
+            if (!retired) {
+                Lineage("the value's earlier name");
+            }
+            Close(f, retired ? SyntaxKind.Retired : SyntaxKind.EnumValue);
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Enum);
     }
 
     void Parameters() {
@@ -709,7 +771,9 @@ public sealed class Parser {
             Close(m, SyntaxKind.Missing);
         } else {
             Take();
-            if (Accept(TokenKind.Less)) {
+            if (Accept(TokenKind.Dot)) {
+                DeclaredName("the module's type", "Type");
+            } else if (Accept(TokenKind.Less)) {
                 do {
                     if (Kind == TokenKind.Number) {
                         var n = Mark();
@@ -797,6 +861,9 @@ public sealed class Parser {
                 Block();
                 Close(m, SyntaxKind.While);
                 break;
+            case "match":
+                Match(m);
+                break;
             case "return":
                 Take();
                 if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
@@ -855,6 +922,30 @@ public sealed class Parser {
             }
         }
         Close(m, SyntaxKind.If);
+    }
+
+    /// <summary><c>match x { a, b { ... } c { ... } else { ... } }</c>: an arm begins with names of the enum, bare as a struct's members are.</summary>
+    void Match(int m) {
+        Take();
+        Expression();
+        if (Expect(TokenKind.OpenBrace, "{")) {
+            while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !(StartsItem() && KindAt(1) == TokenKind.Name)) {
+                var a = Mark();
+                if (Is("else")) {
+                    Take();
+                    Block();
+                    Close(a, SyntaxKind.Otherwise);
+                } else if (Kind == TokenKind.Name && !Reserved.Contains(Word)) {
+                    NameList("a value of the enum");
+                    Block();
+                    Close(a, SyntaxKind.Arm);
+                } else {
+                    Stray("a name of the enum, or else");
+                }
+            }
+            Expect(TokenKind.CloseBrace, "}");
+        }
+        Close(m, SyntaxKind.Match);
     }
 
     // ---- expressions

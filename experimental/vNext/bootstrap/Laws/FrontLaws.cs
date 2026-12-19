@@ -143,6 +143,34 @@ public static partial class FrontLaws {
 
         """;
 
+    /// <summary>A module of types and constants, and one that uses them: spec/lang.md §10.</summary>
+    const string Kinds = """
+        module Main
+        import Kinds
+        enum Phase: u32 { idle = 0 busy = 1 from working retired gone = 3 }
+        struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from width retired old_size }
+        state { row: Row = Row(phase = Phase.idle, shape = Kinds.Shape(side = 1), uses = Kinds.Use.read, size2 = 0) count: u32 = 0 }
+        export fn run(m: &State, p: &Kinds.Shape) -> u32 {
+          p.side = Kinds.most
+          m.row.uses = m.row.uses | Kinds.Use.write
+          match m.row.phase {
+            idle { m.row.phase = Phase.busy }
+            busy { m.row.phase = Phase.idle }
+            else { return 1 }
+          }
+          if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
+          return Kinds.grow(&p) & Kinds.sizes[1]
+        }
+        module Kinds
+        export struct Shape { side: u32 }
+        export set Use: u32 { read = 1 write = 2 }
+        export enum Place: u8 { left = 0 right = 1 }
+        export const most: u32 = 4
+        export const sizes: [u32; 2] = (3, 7)
+        export fn grow(s: &Shape) -> u32 { return s.side }
+
+        """;
+
     /// <summary>Each planted error: its code, the base program, what is replaced by what.</summary>
     static readonly (string Code, string Base, string From, string To)[] Planted = [
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
@@ -165,6 +193,15 @@ public static partial class FrontLaws {
         ("T019", Lift, "height + step", "wide(height) + step"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
         ("T023", Lift, "ink: f32x4 =", "a1: f32x4 = (0, 0, 0, 0), a2: f32x4 = (0, 0, 0, 0), a3: f32x4 = (0, 0, 0, 0), a4: f32x4 = (0, 0, 0, 0), a5: f32x4 = (0, 0, 0, 0), a6: f32x4 = (0, 0, 0, 0), a7: f32x4 = (0, 0, 0, 0), ink: f32x4 ="),
         ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
+        ("T027", Kinds, "enum Phase: u32", "enum Phase: fixed"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "busy = 1", "busy = 0"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "busy = 1", "busy"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
+        ("T002", Kinds, "right = 1", "right = 256"), ("A004", Kinds, "right = 1", "right = grow(null)"), ("N002", Kinds, "right = 1", "left = 1"), ("F001", Kinds, "from working", "from idle"), ("F002", Kinds, "retired gone = 3", "retired idle = 3"), ("T028", Kinds, "retired gone = 3", "retired gone = 1"),
+        ("F001", Kinds, "from width", "from phase"), ("F002", Kinds, "retired old_size", "retired shape"), ("N006", Kinds, "size2: u64 from", "again: Row size2: u64 from"),
+        ("T029", Kinds, "export struct Shape", "struct Inner { x: u32 }\nexport struct Wrap { inner: [Inner; 2] }\nexport struct Shape"), ("T029", Kinds, "export fn grow(s: &Shape) -> u32", "enum Tone: u32 { low = 0 }\nexport fn tone() -> Tone { return Tone.low }\nexport fn grow(s: &Shape) -> u32"),
+        ("T029", Kinds, "export const most", "enum Tone: u32 { low = 0 }\nexport const tone: Tone = Tone.low\nexport const most"),
+        ("T030", Kinds, "match m.row.phase {", "match m.count { idle { } }\n  match m.row.phase {"), ("T030", Kinds, "match m.row.phase {", "match m.row.uses { read { } }\n  match m.row.phase {"), ("A010", Kinds, "    busy { m.row.phase = Phase.idle }\n", ""), ("N010", Kinds, "    busy {", "    bussy {"), ("N002", Kinds, "    busy {", "    idle { } busy {"), ("N003", Kinds, "    else {", "    else { } else {"),
+        ("N001", Kinds, "import Kinds\n", ""), ("N010", Kinds, "&Kinds.Shape)", "&Kinds.Shpe)"), ("N010", Kinds, "Kinds.most", "Kinds.mots"), ("N010", Kinds, "Phase.busy }", "Phase.bsy }"), ("N008", Kinds, "Kinds.most", "Kinds.Shape"), ("N008", Kinds, "Kinds.most", "Kinds.grow"), ("N008", Kinds, "Kinds.most", "Kinds.most()"), ("T011", Kinds, "Kinds.most", "Kinds.sizes"), ("R005", Kinds, "sizes[1]", "sizes[2]"),
+        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(&p)", "Kinds.grow(&m.row)"), ("T001", Kinds, "Kinds.grow(&p)", "Kinds.grow(address(p.side))"), ("T001", Kinds, "Kinds.Use.write", "2"), ("T001", Kinds, "== Phase.busy", "== 1"), ("T001", Kinds, "== Phase.busy", "== Kinds.Place.left"), ("T007", Kinds, "== Phase.busy", "> Phase.idle"), ("T006", Kinds, "= Phase.busy }", "= Phase.busy + 1 }"),
+        ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "add(Phase, address(p), Phase.busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
         ("W001", NodePlanLaws.Fixture, "  rate 60\n", ""), ("W002", NodePlanLaws.Fixture, "rate 60", "rate 11"), ("N002", NodePlanLaws.Fixture, "node Linux", "node Windows"), ("N003", NodePlanLaws.Fixture, "  rate 60\n", "  rate 60\n  rate 30\n"), ("N004", NodePlanLaws.Fixture, "entry sched()", "entry shced()"),
         ("W009", NodePlanLaws.Fixture, "  os windows\n", ""), ("W009", NodePlanLaws.Fixture, "os windows", "os window"), ("W010", NodePlanLaws.Fixture, "  entry sched()\n", ""), ("W010", NodePlanLaws.Fixture, "entry sched()", "entry os()"),
         ("W010", NodePlanLaws.Fixture, "boot: ptr) -> u32 {", "boot: ptr, more: u32) -> u32 {"), ("W010", NodePlanLaws.Fixture, "  entry sched()\n", "  entry sched()\n  watch()\n}\nmodule watch tick { }\nnode Third {\n  os linux\n  rate 60\n  worlds 1\n  retiring 1\n  entry sched()\n"),
@@ -392,8 +429,8 @@ public static partial class FrontLaws {
     [Law("front/damaged")]
     public static void Damaged() {
         var rng = new Random(4);
-        string[] words = ["node", "&", "{", "}", "(", ")", ",", "=", ":", "if", "let", "for", "module", "world", "tick", "state", "0.5", "x", "\"", "->", "..", "@", "*", "-", "//", "\n", "é", "foreign", "migrate", "[", "]", "<", ">"];
-        foreach (var program in new[] { Lift, Stub, Desk, NodePlanLaws.Fixture, Fixture("slice"), FormA("T4"), FormA("T6") }) {
+        string[] words = ["node", "&", "{", "}", "(", ")", ",", "=", ":", "if", "let", "for", "module", "world", "tick", "state", "0.5", "x", "\"", "->", "..", "@", "*", "-", "//", "enum", "set", "match", "export", "else", "retired", "from", "\n", "é", "foreign", "migrate", "[", "]", "<", ">"];
+        foreach (var program in new[] { Lift, Stub, Desk, Kinds, NodePlanLaws.Fixture, Fixture("slice"), FormA("T4"), FormA("T6") }) {
             for (var i = 0; i < 400; i++) {
                 var text = program.ReplaceLineEndings("\n");
                 for (var k = rng.Next(1, 5); k > 0; k--) {

@@ -57,6 +57,17 @@ public sealed record Field(string Key, string Name, LType Type, Seq<string> Was)
     public Field(string key, LType type) : this(key, key, type, Seq<string>.Empty) { }
 }
 
+/// <summary>An enum's value: its key, which is its identity, the number memory holds for it, and its earlier keys.</summary>
+public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was);
+
+/// <summary>
+/// Named numbers over a whole type (spec/layout.md §4): memory holds the number, and may hold one no name has. A set's names
+/// are bits, joined. The values are in the order of their numbers, so a declaration's own order changes no layout.
+/// </summary>
+public sealed record EnumType(Scalar Whole, bool Set, Seq<EnumValue> Values, Seq<EnumValue> Retired) : LType {
+    public override string ToString() => $"{(Set ? "set" : "enum")} over {Whole.ToString().ToLowerInvariant()}";
+}
+
 public sealed record PoolType(LType Element, int Capacity) : LType {
     public override string ToString() => $"pool<{Element}, {Capacity}>";
 }
@@ -85,6 +96,7 @@ public static class Measure {
         ScalarType s => (ScalarSize(s.Kind), ScalarSize(s.Kind)),
         VecType v => Vec(v, rule),
         ArrayType a => ArraySize(a, rule),
+        EnumType e => (ScalarSize(e.Whole), ScalarSize(e.Whole)),
         StructType st => StructSize(st, rule),
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (8, 4),
@@ -253,12 +265,13 @@ static partial class LayoutCheck {
             case StreamType:
                 StateOnly(rule, t);
                 break;
+            case EnumType e:
+                StateOnly(rule, t);
+                Named(e);
+                break;
             case StructType st:
                 var seen = new HashSet<string>(StringComparer.Ordinal);
-                void Use(string key) {
-                    Key(key);
-                    Require.That(seen.Add(key), "LAY06", $"key '{key}' is used twice in a struct (as a field, a was entry or a retired key); keys are never reused, so pick a new key");
-                }
+                void Use(string key) => Once(seen, key);
                 foreach (var f in st.Fields) {
                     Use(f.Key);
                     foreach (var w in f.Was) {
@@ -270,6 +283,27 @@ static partial class LayoutCheck {
                     Use(r);
                 }
                 break;
+        }
+    }
+
+    static void Once(HashSet<string> seen, string key) {
+        Key(key);
+        Require.That(seen.Add(key), "LAY06", $"key '{key}' is used twice in a struct or an enum (as a field or value, a was entry or a retired key); keys are never reused, so pick a new key");
+    }
+
+    /// <summary>An enum's keys are distinct as a struct's are, and so are its numbers, a retired value's among them: live state may still hold it.</summary>
+    static void Named(EnumType e) {
+        var (low, high) = e.Whole switch {
+            Formats.Scalar.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Formats.Scalar.I16 => (short.MinValue, short.MaxValue), Formats.Scalar.I32 => (int.MinValue, int.MaxValue), Formats.Scalar.I64 => (long.MinValue, long.MaxValue),
+            Formats.Scalar.U8 => (0, byte.MaxValue), Formats.Scalar.U16 => (0, ushort.MaxValue), Formats.Scalar.U32 => (0, uint.MaxValue), Formats.Scalar.U64 => (0, ulong.MaxValue), _ => (1, 0),
+        };
+        var (keys, numbers) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Int128>());
+        foreach (var v in e.Values.Concat(e.Retired)) {
+            Once(keys, v.Key);
+            foreach (var w in v.Was) {
+                Once(keys, w);
+            }
+            Require.That(v.Number >= low && v.Number <= high && numbers.Add(v.Number), "LAY15", $"number {v.Number} of '{v.Key}' is another value's (or a retired one's), or is outside {e.Whole.ToString().ToLowerInvariant()}; give each value a number of its own");
         }
     }
 
@@ -317,6 +351,7 @@ static class LayoutCodec {
                 case VecType v: Visit(LType.Of(v.Element)); break;
                 case ArrayType a: Visit(a.Element); break;
                 case PoolType p: Visit(p.Element); break;
+                case EnumType e: Visit(LType.Of(e.Whole)); break;
                 case StructType st:
                     foreach (var f in st.Fields) {
                         Visit(f.Type);
@@ -353,6 +388,19 @@ static class LayoutCodec {
                     }
                     break;
                 case PoolType p: w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity); break;
+                case EnumType e:
+                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : 0).U32(e.Values.Count);
+                    foreach (var v in e.Values) {
+                        w.Str(v.Key).U64(unchecked((ulong)v.Number)).U16(v.Was.Count);
+                        foreach (var was in v.Was) {
+                            w.Str(was);
+                        }
+                    }
+                    w.U16(e.Retired.Count);
+                    foreach (var v in e.Retired) {
+                        w.Str(v.Key).U64(unchecked((ulong)v.Number));
+                    }
+                    break;
                 case HandleType h: w.U8(20).Zeros(3).Str(h.Pool); break;
                 case StreamType: w.U8(21).Zeros(3); break;
             }
@@ -408,6 +456,7 @@ static class LayoutCodec {
                 19 => new PoolType(Ref(r.U32("pool element"), "pool element"), (int)r.U32("pool capacity")),
                 20 => new HandleType(r.Str("handle pool", "LAY11")),
                 21 => new StreamType(),
+                24 => ReadEnum(ref r, Ref(r.U32("enum's whole type"), "enum's whole type")),
                 _ => throw new Refusal("LAY99", $"type kind {kind} at byte {r.Position - 4} is unknown; layout descriptor is not in canonical form, so rewrite it with the descriptor writer"),
             };
             LayoutCheck.Types(rule, t);
@@ -448,6 +497,32 @@ static class LayoutCodec {
     }
 
     delegate LType Refer(uint index, string what);
+
+    static EnumType ReadEnum(ref ByteReader r, LType whole) {
+        Require.That(whole is ScalarType, "LAY03", "an enum's whole type must be a scalar type record; list types children first");
+        var kind = ((ScalarType)whole).Kind;
+        var form = r.U32("enum form");
+        Require.That(form <= 1, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (values) or 1 (a set); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        // A signed whole type's number is sign-extended to 64 bits.
+        static Int128 Number(Scalar kind, ulong bits) => kind is Scalar.I8 or Scalar.I16 or Scalar.I32 or Scalar.I64 ? unchecked((long)bits) : bits;
+        var values = new List<EnumValue>();
+        for (var n = r.U32("enum value count"); n > 0; n--) {
+            var (key, number) = (r.Str("enum value key", "LAY11"), Number(kind, r.U64("enum value's number")));
+            var was = new List<string>();
+            for (var k = r.U16("was count"); k > 0; k--) {
+                was.Add(r.Str("was key", "LAY11"));
+            }
+            values.Add(new EnumValue(key, number, was.ToArray()));
+        }
+        var retired = new List<EnumValue>();
+        for (var n = r.U16("retired count"); n > 0; n--) {
+            retired.Add(new EnumValue(r.Str("retired key", "LAY11"), Number(kind, r.U64("retired value's number")), Seq<string>.Empty));
+        }
+        foreach (var list in new[] { values, retired }) {
+            Require.That(list.Zip(list.Skip(1)).All(p => p.First.Number <= p.Second.Number), "LAY99", $"an enum's values before byte {r.Position} are not in the order of their numbers; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        }
+        return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray());
+    }
 
     static StructType ReadStruct(ref ByteReader r, LayoutRule rule, Refer refer) {
         var n = (int)r.U32("field count");

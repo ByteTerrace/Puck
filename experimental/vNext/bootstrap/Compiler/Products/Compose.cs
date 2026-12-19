@@ -186,9 +186,9 @@ public static class Composer {
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped };
     }
 
-    /// <summary>The module, among these and what they import, that has no image because it imports from the OS.</summary>
+    /// <summary>The module, among these and those they call, that has no image because it imports from the OS. One whose types or constants alone are used is in no image.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>
-        m.Code is null ? m.Name : m.Imports.Where(modules.ContainsKey).Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
+        m.Code is null ? m.Name : m.Pir!.Externals.Select(e => e.Library).Distinct().Where(modules.ContainsKey).Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
 
     /// <summary>
     /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end, one per
@@ -251,8 +251,44 @@ public static class Composer {
     // ---- refusals, pointed at the source
 
     /// <summary>
-    /// A layout change the deriver refuses (spec/layout.md §7), at the field, with a proposed migration or the retired
-    /// name as its fix. The running plan is untouched.
+    /// Where a refused path leads (spec/layout.md §5): the declaration that holds its last name, in whichever module has it,
+    /// the item of that name there, and what the layout that runs has for the declaration and for the name.
+    /// </summary>
+    static (ModuleSymbol Module, Syntax Holder, Syntax? Item, LType? Held, LType? Was)? Declared(string[] path, ModuleSymbol module, IReadOnlyDictionary<string, ModuleProduct> modules, StructType running) {
+        static string? Key(Syntax item) => Checker.NameOf(item, item.Kind == SyntaxKind.Retired ? 1 : 0);
+        if (module.Syntax.Child(SyntaxKind.State) is not { } holder) {
+            return null;
+        }
+        LType? was = running;
+        Ty? type = null;
+        for (var i = 1; ; i++) {
+            var item = holder.Nodes.Where(n => n.Kind is SyntaxKind.Field or SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Retired && Key(n) == path[i]).Select(n => (Syntax?)n).FirstOrDefault();
+            // The running layout may have had the name before a rename.
+            string[] names = [path[i], .. item?.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? []];
+            var held = was;
+            was = was is StructType st ? st.Fields.FirstOrDefault(f => names.Contains(f.Key))?.Type : null;
+            while (was is ArrayType a) {
+                was = a.Element;
+            }
+            if (i == path.Length - 1) {
+                return (module, holder, item, held, was);
+            }
+            type = type is null ? module.Fields.FirstOrDefault(f => f.Variable.Name == path[i])?.Variable.Type : ((Ty.Record)type).Members.FirstOrDefault(m => m.Name == path[i])?.Type;
+            while (type is Ty.Array a) {
+                type = a.Element;
+            }
+            var (name, home) = type switch { Ty.Record r => (r.Name, r.Home), Ty.Enum e => (e.Name, e.Home), _ => ("", null) };
+            if (home is null || (home.Length == 0 ? module : modules.GetValueOrDefault(home)?.Symbol) is not { } next || !next.Declarations.TryGetValue(name, out holder)) {
+                return null;
+            }
+            module = next;
+        }
+    }
+
+    /// <summary>
+    /// A layout change the deriver refuses (spec/layout.md §7), where it was made: in the module's state, or in the struct or
+    /// enum it holds, whichever module declares it. The fix proposes a migration, gives the old type or number back, or
+    /// retires the name. The running plan is untouched.
     /// </summary>
     static void Refused(Refusal r, WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics) {
         var path = r.Path?.Split('/') ?? [];
@@ -266,21 +302,38 @@ public static class Composer {
             diagnostics.Add(r.Code, world.Source, instance.Span, r.Text, new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {earlier}" : $", {earlier}"));
             return;
         }
-        var field = symbol.Fields.FirstOrDefault(f => path.Length > 1 && f.Variable.Name == path[1]);
-        var before = old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key));
-        if (r.Code == "LAY08" && field is not null) {
-            diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, old.Layout(before.Layout)));
+        var running = old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout);
+        if (path.Length < 2 || Declared(path, symbol, modules, running.Root) is not { } at) {
+            var gone = r.Key ?? path[^1];
+            diagnostics.Add(r.Code, symbol.Source, symbol.Syntax.Span, r.Text, new Edit(Span.At(symbol.Syntax.Token(TokenKind.Name, 1)!.Value.End), $"\nstate {{ retired {gone} }}"));
+            return;
+        }
+        if (r.Code == "LAY08") {
+            if (at.Item is { Kind: SyntaxKind.EnumValue or SyntaxKind.Retired } value) {
+                var number = value.Nodes[0].Span;
+                diagnostics.Add(r.Code, at.Module.Source, number, r.Text, new Edit(number, r.Key!, StandIn: true));
+                return;
+            }
+            // A migrate says what becomes of the state's own fields, so it is proposed at one, where the module may have one:
+            // a module whose state holds an array has none yet (lang.md §6), and what its structs hold keeps its type.
+            var field = symbol.Fields.First(f => f.Variable.Name == path[1]);
+            if (symbol.Fields.Any(f => f.Variable.Type.HoldsArray) && at.Item is { } item && at.Was is { } before) {
+                diagnostics.Add(r.Code, at.Module.Source, item.Nodes[0].Span, r.Text, new Edit(item.Nodes[0].Span, Ty.FromLayout(before) is { IsUnknown: false } type && type is not (Ty.Record or Ty.Enum) ? $"{type}" : "u32", StandIn: true));
+            } else {
+                diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));
+            }
             return;
         }
         // A name that vanished is retired; a lineage that was cut is given back.
-        if (field is not null && r.Key is { } alias) {
-            diagnostics.Add(r.Code, symbol.Source, field.Name, r.Text, new Edit(Span.At(field.All.End), field.Was.Count == 0 ? $" from {alias}" : $", {alias}"));
+        var name = r.Key ?? path[^1];
+        if (at.Item is { Kind: not SyntaxKind.Retired } kept) {
+            var lineage = kept.Child(SyntaxKind.Lineage);
+            diagnostics.Add(r.Code, at.Module.Source, kept.Token(TokenKind.Name)!.Value.Span, r.Text, new Edit(Span.At(kept.Span.End), lineage is null ? $" from {name}" : $", {name}"));
             return;
         }
-        var state = symbol.Syntax.Child(SyntaxKind.State);
-        var gone = r.Key ?? path[^1];
-        diagnostics.Add(r.Code, symbol.Source, state?.Token(TokenKind.Name)?.Span ?? symbol.Syntax.Span, r.Text, state is { } s
-            ? new Edit(Span.At(s.Span.End - 1), $"  retired {gone}\n") : new Edit(Span.At(symbol.Syntax.Token(TokenKind.Name, 1)!.Value.End), $"\nstate {{ retired {gone} }}"));
+        var numbered = at.Held is EnumType held && held.Values.Concat(held.Retired).FirstOrDefault(v => v.Key == name) is { } former ? $" = {former.Number}" : "";
+        diagnostics.Add(r.Code, at.Module.Source, at.Holder.Kind == SyntaxKind.State ? at.Holder.Token(TokenKind.Name)!.Value.Span : at.Holder.Declared!.Value.Span, r.Text,
+            new Edit(Span.At(at.Holder.Span.End - 1), $"  retired {name}{numbered}\n"));
     }
 
     /// <summary>A migrate the derived program never calls would be code that looks as if it ran (spec/plan.md §6).</summary>

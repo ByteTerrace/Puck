@@ -100,6 +100,9 @@ public static class Restore {
                 }
                 break;
             }
+            case EnumType e:
+                Cover(covered, at, Measure.ScalarSize(e.Whole));  // any number: one without a name is a value too
+                break;
             case HandleType:
                 Cover(covered, at, 8);
                 break;
