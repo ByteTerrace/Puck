@@ -74,6 +74,20 @@ export fn take(bytes: u64) -> ptr {
   return at
 }
 
+// The region's size and the bytes taken from it now, for the refusal's numbers.
+export fn size() -> u64 { return min(load(u64, address(state) + 8), 1048576) * 4096 }
+
+export fn in_use() -> u64 {
+  let pages = load(u64, address(state) + 8)
+  var n: u64 = 0
+  lock()
+  for page in 0..pages bound 1048576 {
+    if used(page) { n = wrap(n + 1) }
+  }
+  unlock()
+  return min(n, 1048576) * 4096
+}
+
 // Returns pages take gave: decommitted (their contents gone) and free for the next binding.
 export fn give(at: ptr, bytes: u64) {
   let region = load(ptr, address(state))

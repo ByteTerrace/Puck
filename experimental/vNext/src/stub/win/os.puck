@@ -34,6 +34,7 @@ foreign win64 "kernel32.dll" {
   fn GetProcAddress(library: ptr, name: ptr) -> ptr
   fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
   fn GetCurrentThreadId() -> u32
+  fn GetSystemTimeAsFileTime(time: ptr)
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -306,6 +307,18 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
   if WaitOnAddress(at, compare, 4, milliseconds) != 0 { return 0 }
   if GetLastError() == 1460 { return 2 }
   return 0
+}
+
+// A staged stub is executable as written on Windows.
+export fn make_executable(path: ptr) -> bool { return true }
+
+// Wall-clock Unix seconds, for a certificate's not-after only, never simulation.
+export fn unix_seconds() -> u64 {
+  let time = stack(8)
+  GetSystemTimeAsFileTime(time)
+  let ticks = load(u64, time)
+  if ticks < 116444736000000000 { return 0 }
+  return (ticks - 116444736000000000) / 10000000
 }
 
 // The calling thread's OS id, which the stub finds its thread record by.

@@ -103,6 +103,11 @@ pool's name and numbers:
 Pages are committed at prepare (Windows commit charge; on Linux every page touched), so a shortage refuses the update
 then, never mid-run (`BUD04`).
 
+The `code` pool is the **image pool**: the stub reserves it whole before it maps the node plan, takes every mapped
+binding's extent from it and returns the pages when a retired plan is reclaimed (`spec/image.md` §5 and §7), so the node
+never reserves it itself. A map whose extents do not fit gives 101 (`spec/abi.md` §5), which the node reports as `BUD04`:
+the budget is too small, or a retired plan has not been reclaimed yet.
+
 ## 6. Outside memory
 
 What the driver, the Vulkan loader and the window system allocate is outside the proof. Each node measures it at boot and

@@ -20,6 +20,7 @@ foreign sysv "libc.so.6" {
   fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
   fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
+  fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
   fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
   fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
   fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
@@ -134,6 +135,9 @@ export fn release(at: ptr) {
 
 // Linux unwinds through frame pointers (spec/image.md §2): nothing to register.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
+
+// Makes a staged stub executable (mode 0755).
+export fn make_executable(path: ptr) -> bool { return sys_chmod(path, 493) == 0 }
 
 // Linux registers no rows, so there are none to remove, and none an unwinder finds.
 export fn remove_unwind(rows: ptr) -> bool { return true }
@@ -273,6 +277,13 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
   if error == 11 { return 1 }
   if error == 110 { return 2 }
   return 0
+}
+
+// Wall-clock Unix seconds (CLOCK_REALTIME), for a certificate's not-after only, never simulation.
+export fn unix_seconds() -> u64 {
+  let time = stack(16)
+  sys_clock_gettime(0, time)
+  return u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF)
 }
 
 // The calling thread's OS id (gettid), which the stub finds its thread record by.
