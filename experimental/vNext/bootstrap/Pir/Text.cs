@@ -162,6 +162,12 @@ public static class Printer {
             case Unary u:
                 sb.Append(u.Result).Append(" = ").Append(Lower(u.Op)).Append(' ').Append(u.A);
                 break;
+            case Sha256Step h:
+                sb.Append(h.Result).Append(" = sha256.").Append(Lower(h.Op)).Append(' ').Append(Names(h.Words));
+                break;
+            case CpuId c:
+                sb.Append(c.Result).Append(" = cpuid ").Append(c.Leaf).Append(", ").Append(c.Subleaf);
+                break;
             case Compare c:
                 sb.Append(c.Result).Append(" = ").Append(Lower(c.Op)).Append(' ').Append(c.A).Append(", ").Append(c.B);
                 break;

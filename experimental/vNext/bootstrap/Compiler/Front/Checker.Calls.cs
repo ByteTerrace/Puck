@@ -21,6 +21,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -265,6 +266,16 @@ public sealed partial class Checker {
                 return n.Type.IsUnknown ? n
                     : a is Literal && n is Literal ? Constant(a.Type, Int.Rotate(Range.IntOf(a.Type.Scalar!), a.Range.Low, n.Range.Low, op == Arith.Rotr)) : new Operate(a.Type, op, Mode.Proved, a, n);
             }
+            case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
+                var words = args.Select(w => Unwrapped(() => Coerce(Bind(w.Value, Ty.Words), Ty.Words, w.Value.Span))).ToArray();
+                Node(s.Span, "it runs an instruction not every processor has");
+                return words.Any(w => w.Type.IsUnknown) ? UnknownValue : new ShaStep(name switch { "sha256_rnds2" => Sha256Op.Rnds2, "sha256_msg1" => Sha256Op.Msg1, _ => Sha256Op.Msg2 }, words);
+            }
+            case "cpuid": {
+                var asked = args.Select(x => Unwrapped(() => Coerce(Bind(x.Value, Ty.U32), Ty.U32, x.Value.Span))).ToArray();
+                Node(s.Span, "it asks which processor this is");
+                return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
+            }
             case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, Word(want, Flexible(first)))), first);
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
             case "shown": return ShownValue(s, first);
@@ -344,6 +355,9 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown) {
             return a;
         }
+        if (name == "bswap" && a.Type == Ty.Words && where is not (Where.Shader or Where.Push)) {
+            return new Apply(a.Type, UnaryOp.Bswap, a);
+        }
         if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 })) {
             return NoWord(s, name, a, first);
         }
@@ -366,6 +380,9 @@ public sealed partial class Checker {
     }
 
     Ty? MemoryType(Syntax s) {
+        if (s.Kind == SyntaxKind.NamedType) {
+            return Type(s) is { IsUnknown: false } vector ? vector : null;
+        }
         if (s.Kind == SyntaxKind.Name && Plains.TryGetValue(s.Text, out var t) && t.Pir is not null && t != Ty.Host) {
             return t;
         }

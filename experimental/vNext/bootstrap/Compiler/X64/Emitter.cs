@@ -92,6 +92,8 @@ public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Cons
     public static Spot Of(Xmm r) => new(1, (int)r, default, 0);
     public static Spot At(Mem m) => new(2, 0, m, 0);
     public static Spot Const(ulong v) => new(3, 0, default, v);
+    /// <summary>Sixteen bytes of memory, which only an xmm register reads or writes.</summary>
+    public static Spot AllOf(Mem m) => new(4, 0, m, 0);
     public Gpr Gpr => (Gpr)Number;
     public Xmm Xmm => (Xmm)Number;
 }
@@ -113,7 +115,7 @@ public static class ParallelMove {
                 continue;
             }
             var held = pending[0].To;
-            var spare = held.Kind == 1 ? Spot.Of(Xmm.X15) : Spot.Of(Gpr.R10);
+            var spare = held.Kind is 1 or 4 ? Spot.Of(Xmm.X15) : Spot.Of(Gpr.R10);
             One(a, spare, held, through);
             for (var i = 0; i < pending.Count; i++) {
                 if (pending[i].From == held) {
@@ -135,6 +137,12 @@ public static class ParallelMove {
             case (1, 3):
                 a.Move(through, from.Constant);
                 a.Move(to.Xmm, through);
+                break;
+            case (1, 4): a.LoadAll(to.Xmm, from.Memory); break;
+            case (4, 1): a.StoreAll(to.Memory, from.Xmm); break;
+            case (4, 4):
+                a.LoadAll(Xmm.X14, from.Memory);
+                a.StoreAll(to.Memory, Xmm.X14);
                 break;
             case (2, 0): a.Store(to.Memory, from.Gpr, 8); break;
             case (2, 1): a.Store(to.Memory, from.Xmm); break;
@@ -236,7 +244,7 @@ public sealed partial class Emitter {
     Spot SpotOf(Operand o) => o.IsConstant ? Spot.Const(o.Constant) : SpotOf(o.Register);
     Spot SpotOf(int register) {
         var h = homes.Homes[register];
-        return !h.InRegister ? Spot.At(Slot(h.Number)) : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
+        return !h.InRegister ? f.IsPacked[register] ? Spot.AllOf(Slot(h.Number)) : Spot.At(Slot(h.Number)) : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
     }
 
     Spot SpotOf(Place p, bool incoming) => p.Kind switch {
@@ -323,6 +331,9 @@ public sealed partial class Emitter {
                 break;
             case Code.Arith when Selector.Wide(o.Kind):
                 WideArith(o);
+                break;
+            case Code.Packed:
+                Packed(o);
                 break;
             case Code.MultiplyWide:
                 MultiplyWide(o);

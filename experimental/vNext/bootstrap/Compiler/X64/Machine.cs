@@ -13,7 +13,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Advance, Table, AddressOf, Buffer, MultiplyWide, Carry,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Advance, Table, AddressOf, Buffer, MultiplyWide, Carry, Packed,
 }
 
 /// <summary>
@@ -33,6 +33,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public Cmp Cmp { get; init; }
     public ConvertOp ConvertOp { get; init; }
     public AtomicOp AtomicOp { get; init; }
+    public PackedOp PackedOp { get; init; }
     /// <summary>A <see cref="Code.Carry"/> whose carry in is the flag an earlier one left (<see cref="Flags"/>).</summary>
     public bool ByFlag { get; init; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>
@@ -84,8 +85,10 @@ public static class Places {
 public sealed class MachineFunction(string name) {
     public string Name { get; } = name;
     public List<Operation> Operations { get; } = [];
-    /// <summary>Whether each virtual register holds an f32 (an xmm) or anything else (a general register).</summary>
+    /// <summary>Whether each virtual register holds an f32 or four u32 (an xmm) or anything else (a general register).</summary>
     public List<bool> IsFloat { get; } = [];
+    /// <summary>Whether it holds four u32, which a frame keeps in two slots.</summary>
+    public List<bool> IsPacked { get; } = [];
     /// <summary>The whole 16s each buffer takes, which the frame reserves and the fill writes; <see cref="Operation.Number"/> indexes it.</summary>
     public List<int> Buffers { get; } = [];
     /// <summary>The 8-byte slots the calls it makes need below the frame.</summary>
@@ -95,6 +98,13 @@ public sealed class MachineFunction(string name) {
 
     public int New(Kind k) {
         IsFloat.Add(k == Kind.F32);
+        IsPacked.Add(false);
+        return IsFloat.Count - 1;
+    }
+
+    public int NewPacked() {
+        IsFloat.Add(true);
+        IsPacked.Add(true);
         return IsFloat.Count - 1;
     }
 }
@@ -104,7 +114,7 @@ public sealed class MachineFunction(string name) {
 /// compare whose one use is a branch becomes the branch. Structured control gives each merge its own registers, which
 /// the arms move into (SSA destruction by parallel copies, Sreedhar et al. 1999).
 /// </summary>
-public sealed class Selector {
+public sealed partial class Selector {
     readonly Module module;
     readonly bool executable;
     readonly Convention platform;
@@ -121,6 +131,7 @@ public sealed class Selector {
         made = new MachineFunction(f.Name);
         wide = new WideSelector(made);
         CountUses(f.Body);
+        FindShuffles(f.Body);
     }
 
     /// <summary>The slot an image calls a <c>c</c> signature's platform thunk through (spec/image.md §2, kind 3).</summary>
@@ -157,6 +168,9 @@ public sealed class Selector {
 
     /// <summary>A bool the machine needs as a value, though its compare was held back for a branch.</summary>
     Operand[] Define(Value v) {
+        if (Packed(v.Type)) {
+            return values[v.Name] = [Operand.Reg(made.NewPacked())];
+        }
         var regs = Enumerable.Range(0, v.Type.Lanes * Parts(v.Type.Kind)).Select(_ => Operand.Reg(made.New(Part(v.Type.Kind)))).ToArray();
         values[v.Name] = regs;
         return regs;
@@ -196,10 +210,25 @@ public sealed class Selector {
 
     void Parameters() {
         var types = Flat(function.Params.Select(p => p.Type));
-        var defines = function.Params.SelectMany(p => Define(p)).Select(o => o.Register).ToArray();
+        var (defines, packed) = Arriving(function.Params);
         if (defines.Length > 0) {
             Add(new Operation(Code.Parameters, defines, []) { Call = new CallShape(null, false, null, Places.Arguments(Convention.Puck, types), []) });
         }
+        packed();
+    }
+
+    /// <summary>Registers for values that arrive one scalar at a time, from a caller or a callee, and what then packs them.</summary>
+    (int[] Defines, Action Packed) Arriving(Seq<Value> given) {
+        var packs = new List<Action>();
+        var defines = given.SelectMany(v => {
+            if (!Packed(v.Type)) {
+                return Define(v);
+            }
+            var lanes = Enumerable.Range(0, 4).Select(_ => Operand.Reg(made.New(Kind.U32))).ToArray();
+            packs.Add(() => values[v.Name] = [Pack(PackedOp.Build, 0, lanes)]);
+            return lanes;
+        }).Select(o => o.Register).ToArray();
+        return (defines, () => packs.ForEach(p => p()));
     }
 
     /// <summary>A constant's bits as its register holds it: extended to 64 by its type (spec/abi.md §1).</summary>
@@ -214,7 +243,7 @@ public sealed class Selector {
             } else if (i is Return ret) {
                 var shape = Flat(function.Results);
                 var stack = Places.Stacked(Places.Arguments(Convention.Puck, Flat(function.Params.Select(p => p.Type))));
-                Add(new Operation(Code.Return, [], [.. ret.Values.SelectMany(Of)]) { Call = new CallShape(null, false, null, [], Places.Results(shape, stack)) });
+                Add(new Operation(Code.Return, [], [.. ret.Values.SelectMany(Scalars)]) { Call = new CallShape(null, false, null, [], Places.Results(shape, stack)) });
             }
         }
     }
@@ -228,6 +257,9 @@ public sealed class Selector {
     static Operand Lane(Operand[] v, int k) => v[v.Length == 1 ? 0 : k];
 
     void Instruction(Instr instr) {
+        if (SelectPacked(instr)) {
+            return;
+        }
         switch (instr) {
             case Const c:
                 values[c.Result.Name] = Wide(c.Result.Type.Kind) ? [.. c.Lanes.SelectMany(WideSelector.Constant)] : [.. c.Lanes.Select(l => Operand.Const(Extended(c.Result.Type.Element, l)))];
@@ -459,11 +491,13 @@ public sealed class Selector {
         var to = Places.Results(Flat(results.Select(r => r.Type)), stack);
         made.MakesCalls = true;
         made.OutgoingSlots = Math.Max(made.OutgoingSlots, Math.Max(stack, Places.Stacked(to)));
-        var uses = args.SelectMany(Of).ToList();
+        var uses = args.SelectMany(Scalars).ToList();
         if (address is { } a) {
             uses.Add(a);
         }
-        Add(new Operation(Code.Call, [.. results.SelectMany(Define).Select(o => o.Register)], [.. uses]) { Call = new CallShape(target, throughSlot, thunk, at, to) });
+        var (defines, packed) = Arriving(results);
+        Add(new Operation(Code.Call, defines, [.. uses]) { Call = new CallShape(target, throughSlot, thunk, at, to) });
+        packed();
     }
 
     void If(If i) {

@@ -7,7 +7,7 @@ namespace Puck.Pir;
 /// <summary>
 /// A reference interpreter for PIR's CPU subset (sim, pure and node code without floats): the oracle P1's x86-64
 /// back end is checked against, alongside the arithmetic vectors. Memory is one byte array; a ptr is an index into it, and
-/// past <see cref="Frames"/> into the functions' own buffers.
+/// past <see cref="Frames"/> into the functions' own buffers, and past <see cref="Statics"/> into the module's tables and cells.
 /// Values travel as one exact integer per lane: an integer's value, a fixed's raw value, a bool's 0 or 1.
 /// </summary>
 public sealed class Interpreter(Module module, byte[] memory) {
@@ -16,6 +16,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     /// <summary>The address the first buffer takes.</summary>
     const int Frames = 1 << 30;
+    /// <summary>The address of the first table or cell.</summary>
+    const int Statics = 3 << 29;
+    byte[] statics = [];
+    readonly Dictionary<string, int> symbols = new(StringComparer.Ordinal);
     byte[] frames = [];
     int top;
     /// <summary>Where each <c>stack</c> of the function that runs has its bytes: one place, however often it runs.</summary>
@@ -165,6 +169,18 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Set(a.Result, [was]);
                 break;
             }
+            case AddressOf a:
+                Set(a.Result, [Statics + Placed(a.Symbol)]);
+                break;
+            case Sha256Step h: {
+                var w = h.Words.Select(x => V(x).Select(lane => (uint)lane).ToArray()).ToArray();
+                Set(h.Result, [.. (h.Op switch { Sha256Op.Rnds2 => Sha256Words.Rounds(w[0], w[1], w[2]), Sha256Op.Msg1 => Sha256Words.Message1(w[0], w[1]), _ => Sha256Words.Message2(w[0], w[1]) }).Select(x => (BigInteger)x)]);
+                break;
+            }
+            case CpuId c:
+                // This machine claims nothing past the ISA's floor, so code that asks takes its portable path.
+                Set(c.Result, [0, 0, 0, 0]);
+                break;
             case Stack s: {
                 if (!buffers.TryGetValue(s.Result.Name, out var at)) {
                     buffers.Add(s.Result.Name, at = top);
@@ -292,7 +308,25 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     static int Size(PType t) => t.Width / 8;
 
-    Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at) : frames.AsSpan(at - Frames, top - (at - Frames));
+    Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at) : at < Statics ? frames.AsSpan(at - Frames, top - (at - Frames)) : statics.AsSpan(at - Statics);
+
+    /// <summary>Where a table's bytes or a cell's 64 zeros lie among the statics, placed when first asked for.</summary>
+    int Placed(string symbol) {
+        if (symbols.TryGetValue(symbol, out var at)) {
+            return at;
+        }
+        var table = module.Tables.FirstOrDefault(t => t.Name == symbol);
+        if (table is null && !module.Cells.Contains(symbol)) {
+            throw new NotSupportedException($"the reference interpreter gives addresses to tables and cells; @{symbol} is neither");
+        }
+        symbols.Add(symbol, at = (statics.Length + 63) / 64 * 64);
+        var size = table is null ? 64 : table.Values.Count * Size(table.Element);
+        Array.Resize(ref statics, at + size);
+        for (var i = 0; i < table?.Values.Count; i++) {
+            Write(table.Element, Statics + at + (i * Size(table.Element)), Literals.Value(table.Element, table.Values[i]));
+        }
+        return at;
+    }
 
     BigInteger Read(PType t, int at) {
         UInt128 bits = 0;
