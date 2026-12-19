@@ -656,7 +656,7 @@ public sealed class Lowering {
                     if (c.Op is ConvertOp.Floor or ConvertOp.Round && x.Type.Kind == Kind.Float32) {
                         return [Emit(v => new Shade(v, c.Op == ConvertOp.Floor ? ShadeOp.Floor : ShadeOp.Nearest, new[] { x }), "whole", c.Type.Held!)];
                     }
-                    if (x.Type.Kind == Kind.Fixed64 && c.Type.Held?.Kind == Kind.Unit64) x = Proved(x, c.A, false);
+                    if (x.Type.Kind == Kind.Fixed64 && c.Type.Held?.Kind == Kind.Unit64 || c.Op == ConvertOp.Wrap && c.Type.Held is { IsVector: false } to && c.A.Range.Within(Range.Of(to))) x = Proved(x, c.A, false);
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
                 case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
