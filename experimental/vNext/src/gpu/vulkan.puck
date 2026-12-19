@@ -572,6 +572,7 @@ export fn startSwapchainPresentFenceInfoKHR(s: &SwapchainPresentFenceInfoKHR) {
   clear(&s, size(SwapchainPresentFenceInfoKHR))
   s.sType = StructureType.swapchain_present_fence_info_khr
 }
+
 /// Puts a structure after another in a chain (pNext, which every structure that begins with its type has second), and gives it: the next goes
 /// after it.
 export fn append(after: ptr, next: ptr) -> ptr {

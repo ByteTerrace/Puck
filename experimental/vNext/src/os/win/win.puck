@@ -34,6 +34,7 @@ foreign win64 {
   fn monitor_info(monitor: ptr, out: ptr) -> i32
   fn query_displays(flags: u32, path_count: ptr, paths: ptr, mode_count: ptr, modes: ptr, topology: ptr) -> i32
   fn display_info(packet: ptr) -> i32
+  fn adapter(packet: ptr) -> i32
   fn capabilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
   fn get_environment(name: ptr, buffer: ptr, size: u32) -> u32
@@ -75,7 +76,11 @@ const untimer_fn: u64 = 280
 const class_word_fn: u64 = 288
 const monitor_fn: u64 = 296
 const monitor: u64 = 304       // ptr: the HMONITOR whose refresh is below, null to read it again
-const refresh: u64 = 312       // u64: its refreshes a second, numerator << 32 | denominator, 0 when Windows does not say
+const cycle: u64 = 312         // u64: ns between its refreshes, 0 when Windows does not say; written last, for the frame thread reads what follows
+const display: u64 = 320          // D3DKMT_GETSCANLINE: the adapter's handle, the source's number,
+const lines: u64 = 336         // u32: the lines of a whole refresh, and of them
+const blank: u64 = 340         // u32: those before the first that is shown
+const scan_fn: u64 = 344
 
 export fn vulkan(host: Host) -> ptr { return host.sym("vulkan-1.dll", "vkGetInstanceProcAddr") }
 export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
@@ -140,7 +145,10 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   store(ptr, os + untimer_fn, host.sym("user32.dll", "KillTimer"))
   store(ptr, os + class_word_fn, host.sym("user32.dll", "GetClassWord"))
   store(ptr, os + monitor_fn, host.sym("user32.dll", "MonitorFromWindow"))
+  store(ptr, os + scan_fn, host.sym("gdi32.dll", "D3DKMTGetScanLine"))
   store(ptr, os + monitor, null)
+  store(u64, os + cycle, 0)
+  store(u32, os + display, 0)
   store(ptr, os + tick, host.sym("winmm.dll", "timeGetTime"))     // to the millisecond, as the stub's waits are (spec/abi.md §5)
   store(ptr, os + utf8, host.sym("kernel32.dll", "WideCharToMultiByte"))
   store(ptr, os + get_caps, host.sym("xinput1_4.dll", "XInputGetCapabilities"))
@@ -159,6 +167,7 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
       if request_size(host, os, width, height) == 0 {
         show_window(host.sym("user32.dll", "ShowWindow"), hwnd, 5)     // SW_SHOW: make the player window active
         store(u32, os + size_pending, 0)  // size() already exposes the initial client extent
+        follow_display(host, os)
         return 0
       }
       host.handle_drop(id)
@@ -401,6 +410,7 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
     translate(load(ptr, os + translate_fn), msg)
     dispatch(load(ptr, os + dispatch_fn), msg)
   }
+  follow_display(host, os)
   poll_pads(os)
   store(ptr, os + events, null)
   return wrap(u32(load(u64, ring + 8) - before))
@@ -430,6 +440,7 @@ export fn close(host: Host, os: ptr) -> u32 {
   if destroy_window(host.sym("user32.dll", "DestroyWindow"), ptr(host.handle_get(id))) == 0 { return 1 }
   host.handle_drop(id)
   store(u32, os + handle, 0)
+  forget_display(host, os)
   release_class(host)
   return 0
 }
@@ -450,35 +461,31 @@ export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32
   return length
 }
 
-/// The refresh of the mode of the display the window is mostly on: the active path (QueryDisplayConfig) whose source is that
-/// monitor's device. Under Windows 11's dynamic refresh rate that is the virtual rate, which Windows keeps applications to
-/// (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too, and the slower of them counts. DWM's timing would
-/// not do: it is of the desktop, whichever monitor the window is on.
-fn display_refresh(host: Host, os: ptr) -> u64 {
+/// The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is another or its mode
+/// changes. The active path (QueryDisplayConfig) whose source is that monitor's device says how long a refresh takes and of how many lines it
+/// is. Under Windows 11's dynamic refresh rate the rate is the virtual one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A
+/// display that mirrors another has a path too, and the slower of them counts.
+fn follow_display(host: Host, os: ptr) {
   let hwnd = ptr(host.handle_get(load(u32, os + handle)))
-  if hwnd == null { return 0 }
+  if hwnd == null { return }
   let on = monitor_of(load(ptr, os + monitor_fn), hwnd, 2)       // MONITOR_DEFAULTTONEAREST
-  if on == load(ptr, os + monitor) { return load(u64, os + refresh) }
-  store(u64, os + refresh, if on == null then 0 else read_refresh(host, on))
+  if on == load(ptr, os + monitor) { return }
   store(ptr, os + monitor, on)
-  return load(u64, os + refresh)
-}
-
-fn read_refresh(host: Host, on: ptr) -> u64 {
+  forget_display(host, os)
+  if on == null { return }
   let info = stack(104)                            // MONITORINFOEXW: its device's name at 40
   store(u32, info, 104)
-  if monitor_info(host.sym("user32.dll", "GetMonitorInfoW"), on, info) == 0 { return 0 }
+  if monitor_info(host.sym("user32.dll", "GetMonitorInfoW"), on, info) == 0 { return }
   let counts = stack(16)
   store(u32, counts, 64)
   store(u32, counts + 8, 128)
-  let paths = stack(64 * 72)                       // DISPLAYCONFIG_PATH_INFO: source adapter 0 and id 8, target refreshRate 48
-  let modes = stack(128 * 64)
+  let paths = stack(64 * 72)                       // DISPLAYCONFIG_PATH_INFO: source adapter 0 and id 8, target mode 34, refreshRate 48
+  let modes = stack(128 * 64)                      // DISPLAYCONFIG_MODE_INFO: a target's activeSize 40, totalSize 48
   // QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE. More than 64 paths are none this reads.
-  if query_displays(host.sym("user32.dll", "QueryDisplayConfig"), 0x12, counts, paths, counts + 8, modes, null) != 0 { return 0 }
+  if query_displays(host.sym("user32.dll", "QueryDisplayConfig"), 0x12, counts, paths, counts + 8, modes, null) != 0 { return }
   let ask = host.sym("user32.dll", "DisplayConfigGetDeviceInfo")
   let source = stack(84)                             // DISPLAYCONFIG_SOURCE_DEVICE_NAME: a header of 20, then the device's name
-  var top: u64 = 0
-  var bottom: u64 = 0
+  var longest: u64 = 0
   for i in 0..min(load(u32, counts), 64) bound 64 {
     let path = paths + u64(i) * 72
     store(u32, source, 1)                            // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
@@ -497,15 +504,44 @@ fn read_refresh(host: Host, on: ptr) -> u64 {
       if c == 0 { break }
     }
     let numerator = u64(load(u32, path + 48))      // DISPLAYCONFIG_RATIONAL
-    let denominator = u64(load(u32, path + 52))
-    if not same or numerator == 0 or denominator == 0 { continue }
-    if top == 0 or wrap(numerator * bottom) < wrap(top * denominator) {
-      top = numerator
-      bottom = denominator
-    }
+    if not same or numerator == 0 { continue }
+    let takes = wrap(u64(load(u32, path + 52)) * 1000000000 + numerator / 2) / numerator
+    let mode = modes + u64(min(load(u16, path + 34), 127)) * 64
+    let shown = load(u32, mode + 44)
+    let whole = load(u32, mode + 52)
+    if takes <= longest or whole == 0 or shown > whole { continue }
+    longest = takes
+    store(u32, os + lines, whole)
+    store(u32, os + blank, wrap(whole - shown))
   }
-  return (top << 32) | bottom
+  let opened = stack(80)                             // D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME: the name, the handle 64, its LUID, the source 76
+  for k in 0..8 { store(u64, opened + k * 8, load(u64, info + 40 + k * 8)) }
+  if longest == 0 or adapter(host.sym("gdi32.dll", "D3DKMTOpenAdapterFromGdiDisplayName"), opened) != 0 { return }
+  store(u32, os + display, load(u32, opened + 64))
+  store(u32, os + display + 4, load(u32, opened + 76))
+  store(u64, os + cycle, longest)
 }
 
-/// Not known yet: D3DKMTGetScanLine will say when, and display_refresh, which nothing calls until then, the cycle.
-export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool { return false }
+fn forget_display(host: Host, os: ptr) {
+  store(u64, os + cycle, 0)
+  if load(u32, os + display) == 0 { return }
+  adapter(host.sym("gdi32.dll", "D3DKMTCloseAdapter"), os + display)
+  store(u32, os + display, 0)
+}
+
+/// From the line the display is at (D3DKMTGetScanLine): a refresh begins with its blank, where images change, and its lines take equal times.
+/// Within the blank no line says how far it is, which is half a millisecond at most. DWM's timing would not do: on a 60 Hz display its count
+/// ran at 63.75 a second and its times lay 9 ms off (2026-12-19). Open: whether the refresh varies is not asked yet.
+export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
+  let takes = load(u64, os + cycle)
+  let whole = u64(load(u32, os + lines))
+  if takes == 0 or whole == 0 { return false }
+  let ask = stack(16)                                // the adapter, the source, whether it is in the blank, the line
+  store(u64, ask, load(u64, os + display))
+  if adapter(load(ptr, os + scan_fn), ask) != 0 { return false }
+  let gone = if load(u8, ask + 8) != 0 then 0 else u64(load(u32, ask + 12)) + u64(load(u32, os + blank))
+  store(u64, out, wrap(host.now_ns() - wrap(min(gone, whole) * takes) / whole))
+  store(u64, out + 8, takes)
+  store(u64, out + 16, 0)
+  return true
+}

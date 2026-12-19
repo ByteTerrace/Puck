@@ -337,7 +337,6 @@ fn keep(g: &Gpu.Block, out: &Report) {
   out.varies = g.pacer.display.varies
   out.lead = g.pacer.lead
 }
-}
 
 fn drive(host: Host, n: &State) -> u32 {
   if test == 4 {

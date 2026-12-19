@@ -160,13 +160,12 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// 300 frames and two resizes on the desktop, by their starts alone: what the display showed is to be counted by its own refreshes, as
-    /// gpu-linux/present does.
+    /// 300 frames and two resizes on the desktop. The judge is the display, whose refreshes the law counts by the kernel's own event: once
+    /// start-up and each resize have settled, each frame has one, and the moments frames are drawn for lie a cycle apart.
     /// </summary>
     /// <remarks>
-    /// The pacing (spec/frame.md §6) must come out clean once in three sessions: no start over 1.5 targets after the last, once start-up and each resize have settled. The GPU lease does not keep other programs off
-    /// the desktop, and one that takes the GPU or the compositor for some milliseconds makes a frame late. What paces wrongly
-    /// does so in every session: the wait for present n - 2, which paced before, stalled five times in each.
+    /// The pacing (spec/frame.md §6) must come out clean once in three sessions: another program may take the GPU or the compositor for some
+    /// milliseconds and make a frame late, and what paces wrongly does so in every session.
     /// Under the validation layer (gpu-win/validated) one session is enough and its pace is printed, not judged: the layer is on
     /// the frame thread's time.
     /// </remarks>
@@ -188,7 +187,54 @@ public static partial class StubLaws {
         throw faults.Count == 3 || covered is null ? new LawFailure("no session was paced evenly: " + string.Join("; ", faults)) : covered;
     }
 
+    /// <summary>When the first display refreshed, by the kernel's own event and not by what is judged.</summary>
+    sealed unsafe partial class Blanks : IDisposable {
+        readonly List<double> at = [];
+        readonly Thread thread;
+        volatile bool stop;
+
+        public Blanks() {
+            var opened = stackalloc byte[80];
+            for (var n = 1; ; n++) {
+                new Span<byte>(opened, 80).Clear();
+                $@"\\.\DISPLAY{n}".CopyTo(new Span<char>(opened, 32));
+                if (D3DKMTOpenAdapterFromGdiDisplayName(opened) == 0) {
+                    break;
+                }
+                Assert.True(n < 16, "a display to count");
+            }
+            var (adapter, source) = (*(uint*)(opened + 64), *(uint*)(opened + 76));
+            thread = new Thread(() => {
+                var wait = stackalloc uint[3] { adapter, 0, source };
+                while (!stop && D3DKMTWaitForVerticalBlankEvent(wait) == 0) {
+                    var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    lock (at) {
+                        at.Add(now * 1e9 / System.Diagnostics.Stopwatch.Frequency);
+                    }
+                }
+                D3DKMTCloseAdapter(&wait[0]);
+            }) { Priority = ThreadPriority.Highest, IsBackground = true };
+            thread.Start();
+        }
+
+        public int Between(double from, double to) {
+            lock (at) {
+                return at.Count(t => t > from && t <= to);
+            }
+        }
+
+        public void Dispose() {
+            stop = true;
+            thread.Join();
+        }
+
+        [System.Runtime.InteropServices.LibraryImport("gdi32")] private static partial int D3DKMTOpenAdapterFromGdiDisplayName(byte* opened);
+        [System.Runtime.InteropServices.LibraryImport("gdi32")] private static partial int D3DKMTWaitForVerticalBlankEvent(uint* wait);
+        [System.Runtime.InteropServices.LibraryImport("gdi32")] private static partial int D3DKMTCloseAdapter(uint* adapter);
+    }
+
     static string Presented() {
+        using var display = new Blanks();
         var r = Run(3);
         var fault = "";
         // what each present cost (Pacer.Record), in ms
@@ -222,8 +268,14 @@ public static partial class StubLaws {
                 (Cost(before, "waited") == 0 ? "" : $" (VkResult {(int)Cost(before, "waited")})"));
         }
         var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id));
-        if (stalls > 0) {
-            fault = $"{stalls} starts over 1.5 targets after the last";
+        // The judge from outside: the display's own refreshes while the settled frames were presented, and how far apart the moments lie that
+        // two frames were drawn for, which is the motion on the screen when each is shown for one refresh.
+        var settled = frames.Zip(frames.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id && !Settling(p.Second.Id)).ToArray();
+        var refreshes = settled.Sum(p => display.Between(Cost(p.First.Id, "presented"), Cost(p.Second.Id, "presented")));
+        var uneven = settled.Select(p => Math.Abs(p.Second.Start - p.First.Start - target)).Order().ToArray();
+        Console.WriteLine($"{settled.Length} settled frames in {refreshes} refreshes of the display; drawn for moments uneven by median {At(uneven, 0.5):F3} ms, p95 {At(uneven, 0.95):F3}, worst {At(uneven, 1):F3}");
+        if (stalls > 0 || r["varies"] == 0 && (refreshes > settled.Length + 2 || At(uneven, 0.95) > 0.5)) {
+            fault = $"{stalls} starts over 1.5 targets after the last, {settled.Length} settled frames in {refreshes} refreshes, drawn for moments uneven by {At(uneven, 0.95):F2} ms";
         }
         Assert.Equal(r["lost_presents"], r["refused"], "no failed present except OUT_OF_DATE on resize");
         Assert.True(sorted[^1] < 150, "frame session within bounds");

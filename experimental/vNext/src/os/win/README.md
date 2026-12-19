@@ -42,24 +42,25 @@ The node owns dead zones, seats and bindings.
 
 ## The display
 
-`last_refresh` does not know yet: D3DKMTGetScanLine will say when. The cycle (`display_refresh`) is the active path's `refreshRate` from
+`last_refresh` asks the kernel which line the display is at
+([D3DKMTGetScanLine](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtgetscanline)) and counts
+back to the start of its blank, where images change. Its lines and its cycle are those of the active path in
 [QueryDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig) for the monitor the
-window is mostly on, read again when that changes or Windows sends WM_DISPLAYCHANGE. Under Windows 11's dynamic refresh rate
-it is the [virtual rate](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_info), which is
+window is mostly on, read again when that changes or Windows sends WM_DISPLAYCHANGE. Under Windows 11's dynamic refresh rate the cycle
+is the [virtual rate's](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_info), which is
 the one applications [are kept to](https://learn.microsoft.com/en-us/windows/win32/directcomp/compositor-clock/compositor-clock).
-DWM's own timing is [of the desktop as a whole](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo),
-so it only checks this in `os-win/display`. DXGI says whether
-[tearing is supported](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays), which is not
-whether variable refresh is on, and no query of the desktop's configuration says it either.
+DWM's own timing does not do: it is [of the desktop as a whole](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo),
+and its refreshes ran fast and off the display's.
+Open: whether the refresh varies, which the drivers' own libraries say. Not seen: a second monitor, AMD or Intel.
 
 ## Windows laws
 
-Run on an unlocked desktop from the repository root after checking load and leases.
+Run on an unlocked desktop from the repository root.
 
 ```powershell
-puck lease build --holder vnext-w2-win -- dotnet build experimental/vNext/vNext.slnx -c Release -warnaserror
-puck lease gpu --holder vnext-w2-win -- dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- os-win/ gpu-win/ --require os-win/ --require gpu-win/
-puck lease gpu --holder vnext-w2-win -- dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- gpu-win/present --require gpu-win/
+dotnet build experimental/vNext/vNext.slnx -c Release -warnaserror
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- os-win/ gpu-win/ --require os-win/ --require gpu-win/
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- gpu-win/present --require gpu-win/
 ```
 
 The [laws](../../../bootstrap/Laws/WinLaws.cs) link the GUI stub and run a mapped node. The input law
