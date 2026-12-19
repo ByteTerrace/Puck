@@ -20,104 +20,110 @@ fn entry(mapping: ptr, i: u32) -> ptr { return mapping + 64 + u64(i) * 64 }
 // hash to their name, 21 to 23 for a slot, 1 to 13 from an image), 100 when the OS gives no pages, or 101 when the code
 // pool has no room for an extent (spec/abi.md §5; the node reports it as BUD04).
 export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
-  let n = Plan.code_count(plan)
-  let mapping = Os.reserve(64 + u64(n) * 64)
+  let n = Plan.code_count(plan = plan)
+  let mapping = Os.reserve(bytes = 64 + u64(n) * 64)
   if u64(mapping) == 0 { return 100 }
   store(u32, mapping, n)
   // 1. Check: each image verified against its name, read, and its slots paired with its imports.
   for i in 0..n bound 4096 {
-    let e = entry(mapping, i)
-    let at = Plan.entry_at(plan, i)
+    let e = entry(mapping = mapping, i = i)
+    let at = Plan.entry_at(plan = plan, index = i)
     store(u64, e + 32, at)
     store(ptr, e + 48, plan)
-    let name = Plan.image_of(plan, at)
-    if u64(name) == 0 { return failed(mapping, i, 3) }
-    let code = Cas.open_object(root, name, e, e + 8)
-    if code == 1 or code == 2 { return failed(mapping, i, 20) }
-    if code != 0 { return failed(mapping, i, 100) }
+    let name = Plan.image_of(plan = plan, entry = at)
+    if u64(name) == 0 { return failed(mapping = mapping, opened = i, refusal = 3) }
+    let code = Cas.open_object(root = root, name = name, view = e, count = e + 8)
+    if code == 1 or code == 2 { return failed(mapping = mapping, opened = i, refusal = 20) }
+    if code != 0 { return failed(mapping = mapping, opened = i, refusal = 100) }
     let image = load(ptr, e)
-    let refusal = Pkm.check(image, load(u64, e + 8))
-    if refusal != 0 { return failed(mapping, i + 1, refusal) }
-    if Plan.slot_count(plan, at) != Pkm.imports(image) { return failed(mapping, i + 1, 21) }
-    for s in 0..Pkm.imports(image) bound 65536 {
-      let kind = load(u32, Pkm.import_at(image, s) + 64)
-      let target = Plan.slot_target(plan, at, s)
-      let ordinal = Plan.slot_ordinal(plan, at, s)
+    let refusal = Pkm.check(image = image, length = load(u64, e + 8))
+    if refusal != 0 { return failed(mapping = mapping, opened = i + 1, refusal = refusal) }
+    if Plan.slot_count(plan = plan, entry = at) != Pkm.imports(image = image) {
+      return failed(mapping = mapping, opened = i + 1, refusal = 21)
+    }
+    for s in 0..Pkm.imports(image = image) bound 65536 {
+      let kind = load(u32, Pkm.import_at(image = image, i = s) + 64)
+      let target = Plan.slot_target(plan = plan, entry = at, s = s)
+      let ordinal = Plan.slot_ordinal(plan = plan, entry = at, s = s)
       // A function import names an entry and its own ordinal; a data cell's slot is the cell, a platform import's the
       // platform (spec/image.md §5 step 1).
       var paired = false
-      if kind == 1 { paired = target < n and ordinal == load(u32, Pkm.import_at(image, s) + 68) }
+      if kind == 1 { paired = target < n and ordinal == load(u32, Pkm.import_at(image = image, i = s) + 68) }
       if kind == 2 { paired = target == 0xFFFFFFFF and ordinal == 0 }
       if kind == 3 { paired = target == 0xFFFFFFFE and ordinal == 0 }
-      if not paired { return failed(mapping, i + 1, 21) }
+      if not paired { return failed(mapping = mapping, opened = i + 1, refusal = 21) }
     }
   }
   // 2. Assign bases: each entry's extent, read-write, with its text and const copied in.
   for i in 0..n bound 4096 {
-    let e = entry(mapping, i)
+    let e = entry(mapping = mapping, i = i)
     let image = load(ptr, e)
-    let extent = Pkm.extent(image)
-    let base = Pool.take(extent)
-    if u64(base) == 0 { return unmapped(mapping, 101) }
+    let extent = Pkm.extent(image = image)
+    let base = Pool.take(bytes = extent)
+    if u64(base) == 0 { return unmapped(mapping = mapping, refusal = 101) }
     store(ptr, e + 16, base)
     store(u64, e + 24, extent)
-    Bytes.copy(base, Pkm.text_at(image), u64(Pkm.text_size(image)))
-    Bytes.copy(base + u64(Pkm.const_rva(image)), Pkm.const_at(image), u64(Pkm.const_size(image)))
+    Bytes.copy(to = base, from = Pkm.text_at(image = image), count = u64(Pkm.text_size(image = image)))
+    Bytes.copy(
+      to = base + u64(Pkm.const_rva(image = image)),
+      from = Pkm.const_at(image = image),
+      count = u64(Pkm.const_size(image = image)),
+    )
   }
   // 3. Seal bindings: each slot by its kind, then text RX, const and slots R, and the unwind rows registered.
   for i in 0..n bound 4096 {
-    let refusal = seal(mapping, i)
-    if refusal != 0 { return unmapped(mapping, refusal) }
+    let refusal = seal(mapping = mapping, i = i)
+    if refusal != 0 { return unmapped(mapping = mapping, refusal = refusal) }
   }
   store(ptr, out, mapping)
   return 0
 }
 
 fn seal(mapping: ptr, i: u32) -> u32 {
-  let e = entry(mapping, i)
+  let e = entry(mapping = mapping, i = i)
   let image = load(ptr, e)
   let base = load(ptr, e + 16)
   let plan = load(ptr, e + 48)
   let at = load(u64, e + 32)
-  let slots = base + u64(Pkm.binding_rva(image))
-  let m = Pkm.imports(image)
+  let slots = base + u64(Pkm.binding_rva(image = image))
+  let m = Pkm.imports(image = image)
   if m > 0 {
-    let cells = Os.reserve(u64(m) * 64)
+    let cells = Os.reserve(bytes = u64(m) * 64)
     if u64(cells) == 0 { return 100 }
     store(ptr, e + 40, cells)
   }
   for s in 0..m bound 65536 {
     let value = stack(8)
-    let refusal = binding(mapping, e, s, value)
+    let refusal = binding(mapping = mapping, e = e, s = s, value = value)
     if refusal != 0 { return refusal }
     store(ptr, slots + u64(s) * 8, load(ptr, value))
   }
-  let code = u64(Pkm.const_rva(image))
+  let code = u64(Pkm.const_rva(image = image))
   let extent = load(u64, e + 24)
-  if not Os.protect(base, code, true) { return 100 }
-  if extent > code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
-  let rows = base + u64(Pkm.unwind_rva(image))
-  if not Os.add_unwind(rows, Pkm.unwind_count(image), base) { return 100 }
-  store(u32, e + 56, if Pkm.unwind_count(image) > 0 then 1 else 0)
+  if not Os.protect(at = base, bytes = code, executable = true) { return 100 }
+  if extent > code and not Os.protect(at = base + code, bytes = wrap(extent - code), executable = false) { return 100 }
+  let rows = base + u64(Pkm.unwind_rva(image = image))
+  if not Os.add_unwind(rows = rows, count = Pkm.unwind_count(image = image), base = base) { return 100 }
+  store(u32, e + 56, if Pkm.unwind_count(image = image) > 0 then 1 else 0)
   return 0
 }
 
 // The value of slot s of entry e, by its import's kind (spec/image.md §5 step 3), into value; 0, or the refusal.
 fn binding(mapping: ptr, e: ptr, s: u32, value: ptr) -> u32 {
   let image = load(ptr, e)
-  let record = Pkm.import_at(image, s)
+  let record = Pkm.import_at(image = image, i = s)
   let kind = load(u32, record + 64)
   // 1, a function: the target entry's base plus its export's offset, once interface, ordinal and signature agree.
   if kind == 1 {
     let plan = load(ptr, e + 48)
     let at = load(u64, e + 32)
-    let target = entry(mapping, min(Plan.slot_target(plan, at, s), 4095))
-    let ordinal = Plan.slot_ordinal(plan, at, s)
+    let target = entry(mapping = mapping, i = min(Plan.slot_target(plan = plan, entry = at, s = s), 4095))
+    let ordinal = Plan.slot_ordinal(plan = plan, entry = at, s = s)
     let other = load(ptr, target)
-    if not Bytes.equal(Pkm.interface(other), record, 32) { return 22 }
-    if ordinal >= Pkm.exports(other) { return 21 }
-    let export = Pkm.export_at(other, ordinal)
-    if not Bytes.equal(export + 16, record + 32, 32) { return 23 }
+    if not Bytes.equal(a = Pkm.interface(image = other), b = record, count = 32) { return 22 }
+    if ordinal >= Pkm.exports(image = other) { return 21 }
+    let export = Pkm.export_at(image = other, i = ordinal)
+    if not Bytes.equal(a = export + 16, b = record + 32, count = 32) { return 23 }
     store(ptr, value, load(ptr, target + 16) + u64(load(u32, export + 8)))
     return 0
   }
@@ -139,11 +145,11 @@ export fn unwind_pcs(mapping: ptr, out: ptr, capacity: u32) -> u32 {
   var n: u32 = 0
   let entries = load(u32, mapping)
   for i in 0..entries bound 4096 {
-    let e = entry(mapping, i)
+    let e = entry(mapping = mapping, i = i)
     let image = load(ptr, e)
     let base = load(ptr, e + 16)
-    let rows = base + u64(Pkm.unwind_rva(image))
-    for r in 0..Pkm.unwind_count(image) bound 65536 {
+    let rows = base + u64(Pkm.unwind_rva(image = image))
+    for r in 0..Pkm.unwind_count(image = image) bound 65536 {
       if n < capacity {
         store(ptr, out + u64(n) * 8, base + u64(load(u32, rows + u64(r) * 12)))
         n = n + 1
@@ -160,30 +166,30 @@ export fn own(mapping: ptr, view: ptr) { store(ptr, mapping + 8, view) }
 // names in the plan, or null for the world block, an instance the plan lacks, or an ordinal the image lacks.
 export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
   if load(u32, mapping) == 0 { return null }
-  let plan = load(ptr, entry(mapping, 0) + 48)
-  return export_address(mapping, Plan.block_code(plan, instance), ordinal)
+  let plan = load(ptr, entry(mapping = mapping, i = 0) + 48)
+  return export_address(mapping = mapping, index = Plan.block_code(plan = plan, index = instance), ordinal = ordinal)
 }
 
 // The address of export ordinal of code entry index, or null.
 export fn export_address(mapping: ptr, index: u32, ordinal: u32) -> ptr {
   if index >= load(u32, mapping) { return null }
-  let e = entry(mapping, index)
+  let e = entry(mapping = mapping, i = index)
   let image = load(ptr, e)
-  if ordinal >= Pkm.exports(image) { return null }
-  return load(ptr, e + 16) + u64(load(u32, Pkm.export_at(image, ordinal) + 8))
+  if ordinal >= Pkm.exports(image = image) { return null }
+  return load(ptr, e + 16) + u64(load(u32, Pkm.export_at(image = image, i = ordinal) + 8))
 }
 
 fn failed(mapping: ptr, opened: u32, refusal: u32) -> u32 {
   for i in 0..opened bound 4096 {
-    let view = load(ptr, entry(mapping, i))
-    if u64(view) != 0 { Cas.drop(view) }
+    let view = load(ptr, entry(mapping = mapping, i = i))
+    if u64(view) != 0 { Cas.drop(view = view) }
   }
-  Os.release(mapping)
+  Os.release(at = mapping)
   return refusal
 }
 
 fn unmapped(mapping: ptr, refusal: u32) -> u32 {
-  unmap(mapping)
+  unmap(mapping = mapping)
   return refusal
 }
 
@@ -192,15 +198,15 @@ fn unmapped(mapping: ptr, refusal: u32) -> u32 {
 export fn unmap(mapping: ptr) {
   let n = load(u32, mapping)
   for i in 0..n bound 4096 {
-    let e = entry(mapping, i)
+    let e = entry(mapping = mapping, i = i)
     let base = load(ptr, e + 16)
     if u64(base) != 0 {
-      if load(u32, e + 56) != 0 { Os.remove_unwind(base + u64(Pkm.unwind_rva(load(ptr, e)))) }
-      Pool.give(base, load(u64, e + 24))
+      if load(u32, e + 56) != 0 { Os.remove_unwind(rows = base + u64(Pkm.unwind_rva(image = load(ptr, e)))) }
+      Pool.give(at = base, bytes = load(u64, e + 24))
     }
-    if u64(load(ptr, e + 40)) != 0 { Os.release(load(ptr, e + 40)) }
-    if u64(load(ptr, e)) != 0 { Cas.drop(load(ptr, e)) }
+    if u64(load(ptr, e + 40)) != 0 { Os.release(at = load(ptr, e + 40)) }
+    if u64(load(ptr, e)) != 0 { Cas.drop(view = load(ptr, e)) }
   }
-  if u64(load(ptr, mapping + 8)) != 0 { Cas.drop(load(ptr, mapping + 8)) }
-  Os.release(mapping)
+  if u64(load(ptr, mapping + 8)) != 0 { Cas.drop(view = load(ptr, mapping + 8)) }
+  Os.release(at = mapping)
 }

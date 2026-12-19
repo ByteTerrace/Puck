@@ -12,8 +12,10 @@ tick {
   travel = travel + stick.x * step
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: float32x2 = (shown(x), shown(y)),
-         ink: float32x4 = (1, 0.5, 0, 1) }
+  push {
+    at: float32x2 = (shown(x), shown(y)),
+    ink: float32x4 = (1, 0.5, 0, 1),
+  }
   vertex(i: vertex_index) -> position {
     (corner(i) + at, 0, 1)
   }

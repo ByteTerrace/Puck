@@ -9,11 +9,20 @@ import Sha384
 import Bytes
 
 // The field prime p = 2^384 - 2^128 - 2^96 + 2^32 - 1, big-endian (FIPS 186-5's P-384, RFC 5903 §3.2).
-const prime: [u8; 48] = (255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255)
+const prime: [u8; 48] = [
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255
+]
 
 // The subgroup order n, and floor(n / 2), big-endian.
-const order: [u8; 48] = (255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 199, 99, 77, 129, 244, 55, 45, 223, 88, 26, 13, 178, 72, 176, 167, 122, 236, 236, 25, 106, 204, 197, 41, 115)
-const half: [u8; 48] = (127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 227, 177, 166, 192, 250, 27, 150, 239, 172, 13, 6, 217, 36, 88, 83, 189, 118, 118, 12, 181, 102, 98, 148, 185)
+const order: [u8; 48] = [
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 199, 99, 77, 129, 244, 55, 45, 223, 88, 26, 13, 178, 72, 176, 167, 122, 236, 236, 25, 106, 204, 197, 41, 115
+]
+const half: [u8; 48] = [
+  127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 227, 177, 166, 192, 250, 27, 150, 239, 172, 13, 6, 217, 36, 88, 83, 189, 118, 118, 12, 181, 102, 98, 148, 185
+]
 
 // -1, 0 or 1 as the 48-byte big-endian number at a is below, equal to or above table t.
 fn compare_order(a: ptr) -> i32 {
@@ -52,8 +61,8 @@ fn zero(a: ptr) -> bool {
 export fn check_signature(signature: ptr, length: u64) -> u32 {
   if length != 96 { return 1 }
   let s = signature + 48
-  if zero(signature) or zero(s) or compare_order(signature) >= 0 or compare_order(s) >= 0 { return 2 }
-  if compare_half(s) > 0 { return 3 }
+  if zero(a = signature) or zero(a = s) or compare_order(a = signature) >= 0 or compare_order(a = s) >= 0 { return 2 }
+  if compare_half(a = s) > 0 { return 3 }
   return 0
 }
 
@@ -61,7 +70,7 @@ export fn check_signature(signature: ptr, length: u64) -> u32 {
 // uncompressed point with both coordinates below p (REL21). Whether the point lies on the curve is the arithmetic's.
 export fn check_point(point: ptr, length: u64) -> u32 {
   if length != 97 { return 1 }
-  if load(u8, point) != 4 or not below_prime(point + 1) or not below_prime(point + 49) { return 2 }
+  if load(u8, point) != 4 or not below_prime(a = point + 1) or not below_prime(a = point + 49) { return 2 }
   return 0
 }
 
@@ -70,41 +79,63 @@ export fn check_point(point: ptr, length: u64) -> u32 {
 // Jacobian (X, Y, Z), 144 bytes, in the field's Montgomery form; Z = 0 is the point at infinity. Verification handles
 // public data only, so none of it runs in constant time.
 
-const p_words: [u64; 6] = (0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
-const n_words: [u64; 6] = (0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
+const p_words: [u64; 6] = [
+  0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
+]
+const n_words: [u64; 6] = [
+  0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
+]
 // R^2 mod p and mod n, R mod p and mod n (one in Montgomery form), b, Gx and Gy in Montgomery form, p - 2 and n - 2.
-const p_r2: [u64; 6] = (0xfffffffe00000001, 0x0000000200000000, 0xfffffffe00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000)
-const n_r2: [u64; 6] = (0x2d319b2419b409a9, 0xff3d81e5df1aa419, 0xbc3e483afcb82947, 0xd40d49174aab1cc5, 0x3fb05b7a28266895, 0x0c84ee012b39bf21)
-const p_one: [u64; 6] = (0xffffffff00000001, 0x00000000ffffffff, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000)
-const n_one: [u64; 6] = (0x1313e695333ad68d, 0xa7e5f24db74f5885, 0x389cb27e0bc8d220, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000)
-const b_m: [u64; 6] = (0x081188719d412dcc, 0xf729add87a4c32ec, 0x77f2209b1920022e, 0xe3374bee94938ae2, 0xb62b21f41f022094, 0xcd08114b604fbff9)
-const gx_m: [u64; 6] = (0x3dd0756649c0b528, 0x20e378e2a0d6ce38, 0x879c3afc541b4d6e, 0x6454868459a30eff, 0x812ff723614ede2b, 0x4d3aadc2299e1513)
-const gy_m: [u64; 6] = (0x23043dad4b03a4fe, 0xa1bfa8bf7bb4a9ac, 0x8bade7562e83b050, 0xc6c3521968f4ffd9, 0xdd8002263969a840, 0x2b78abc25a15c5e9)
-const p_minus2: [u64; 6] = (0x00000000fffffffd, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
-const n_minus2: [u64; 6] = (0xecec196accc52971, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
-const unit: [u64; 6] = (1, 0, 0, 0, 0, 0)
+const p_r2: [u64; 6] = [
+  0xfffffffe00000001, 0x0000000200000000, 0xfffffffe00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000
+]
+const n_r2: [u64; 6] = [
+  0x2d319b2419b409a9, 0xff3d81e5df1aa419, 0xbc3e483afcb82947, 0xd40d49174aab1cc5, 0x3fb05b7a28266895, 0x0c84ee012b39bf21
+]
+const p_one: [u64; 6] = [
+  0xffffffff00000001, 0x00000000ffffffff, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000
+]
+const n_one: [u64; 6] = [
+  0x1313e695333ad68d, 0xa7e5f24db74f5885, 0x389cb27e0bc8d220, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000
+]
+const b_m: [u64; 6] = [
+  0x081188719d412dcc, 0xf729add87a4c32ec, 0x77f2209b1920022e, 0xe3374bee94938ae2, 0xb62b21f41f022094, 0xcd08114b604fbff9
+]
+const gx_m: [u64; 6] = [
+  0x3dd0756649c0b528, 0x20e378e2a0d6ce38, 0x879c3afc541b4d6e, 0x6454868459a30eff, 0x812ff723614ede2b, 0x4d3aadc2299e1513
+]
+const gy_m: [u64; 6] = [
+  0x23043dad4b03a4fe, 0xa1bfa8bf7bb4a9ac, 0x8bade7562e83b050, 0xc6c3521968f4ffd9, 0xdd8002263969a840, 0x2b78abc25a15c5e9
+]
+const p_minus2: [u64; 6] = [
+  0x00000000fffffffd, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
+]
+const n_minus2: [u64; 6] = [
+  0xecec196accc52971, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
+]
+const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
 // -m^-1 mod 2^64 for p and for n.
-const p_inverse: [u64; 1] = (0x100000001)
-const n_inverse: [u64; 1] = (0x6ed46089e88fdc45)
+const p_inverse: [u64; 1] = [0x100000001]
+const n_inverse: [u64; 1] = [0x6ed46089e88fdc45]
 
 fn word(a: ptr, i: u32) -> u64 { return load(u64, a + u64(i) * 8) }
 
 fn copy6(to: ptr, from: ptr) {
   for i in 0..6 {
-    store(u64, to + u64(i) * 8, word(from, i))
+    store(u64, to + u64(i) * 8, word(a = from, i = i))
   }
 }
 
 fn zero6(a: ptr) -> bool {
   for i in 0..6 {
-    if word(a, i) != 0 { return false }
+    if word(a = a, i = i) != 0 { return false }
   }
   return true
 }
 
 fn equal6(a: ptr, b: ptr) -> bool {
   for i in 0..6 {
-    if word(a, i) != word(b, i) { return false }
+    if word(a = a, i = i) != word(a = b, i = i) { return false }
   }
   return true
 }
@@ -114,13 +145,13 @@ fn reduce(t: ptr, extra: bool, m: ptr, out: ptr) {
   let d = stack(48)
   var borrow = false
   for i in 0..6 {
-    let s = sub_borrow(word(t, i), word(m, i), borrow)
+    let s = sub_borrow(a = word(a = t, i = i), b = word(a = m, i = i), borrow = borrow)
     store(u64, d + u64(i) * 8, s.difference)
     borrow = s.borrow
   }
   let take = extra or not borrow
   for i in 0..6 {
-    store(u64, out + u64(i) * 8, if take then word(d, i) else word(t, i))
+    store(u64, out + u64(i) * 8, if take then word(a = d, i = i) else word(a = t, i = i))
   }
 }
 
@@ -128,76 +159,76 @@ fn reduce(t: ptr, extra: bool, m: ptr, out: ptr) {
 fn mont(a: ptr, b: ptr, out: ptr, m: ptr, inverse: u64) {
   let t = stack(64)
   for i in 0..6 {
-    let bi = word(b, i)
+    let bi = word(a = b, i = i)
     var carry: u64 = 0
     for j in 0..6 {
       let at = t + u64(j) * 8
-      let part = mul_wide(word(a, j), bi) + u128(load(u64, at)) + u128(carry)
+      let part = mul_wide(word(a = a, i = j), bi) + u128(load(u64, at)) + u128(carry)
       store(u64, at, wrap(u64(part)))
       carry = u64(part >> 64)
     }
-    let top = add_carry(load(u64, t + 48), carry, false)
+    let top = add_carry(a = load(u64, t + 48), b = carry, carry = false)
     store(u64, t + 48, top.sum)
     store(u64, t + 56, if top.carry then 1 else 0)
     let q = wrap(load(u64, t) * inverse)
-    let first = mul_wide(q, word(m, 0)) + u128(load(u64, t))
+    let first = mul_wide(q, word(a = m, i = 0)) + u128(load(u64, t))
     var c = u64(first >> 64)
     for j in 1..6 {
-      let part = mul_wide(q, word(m, j)) + u128(load(u64, t + u64(j) * 8)) + u128(c)
+      let part = mul_wide(q, word(a = m, i = j)) + u128(load(u64, t + u64(j) * 8)) + u128(c)
       store(u64, t + u64(j - 1) * 8, wrap(u64(part)))
       c = u64(part >> 64)
     }
-    let last = add_carry(load(u64, t + 48), c, false)
+    let last = add_carry(a = load(u64, t + 48), b = c, carry = false)
     store(u64, t + 40, last.sum)
     store(u64, t + 48, wrap(load(u64, t + 56) + (if last.carry then 1 else 0)))
   }
-  reduce(t, load(u64, t + 48) != 0, m, out)
+  reduce(t = t, extra = load(u64, t + 48) != 0, m = m, out = out)
 }
 
 fn add_mod(a: ptr, b: ptr, out: ptr, m: ptr) {
   let s = stack(48)
   var carry = false
   for i in 0..6 {
-    let w = add_carry(word(a, i), word(b, i), carry)
+    let w = add_carry(a = word(a = a, i = i), b = word(a = b, i = i), carry = carry)
     store(u64, s + u64(i) * 8, w.sum)
     carry = w.carry
   }
-  reduce(s, carry, m, out)
+  reduce(t = s, extra = carry, m = m, out = out)
 }
 
 fn sub_mod(a: ptr, b: ptr, out: ptr, m: ptr) {
   let d = stack(48)
   var borrow = false
   for i in 0..6 {
-    let w = sub_borrow(word(a, i), word(b, i), borrow)
+    let w = sub_borrow(a = word(a = a, i = i), b = word(a = b, i = i), borrow = borrow)
     store(u64, d + u64(i) * 8, w.difference)
     borrow = w.borrow
   }
   if borrow {
     var carry = false
     for i in 0..6 {
-      let w = add_carry(word(d, i), word(m, i), carry)
+      let w = add_carry(a = word(a = d, i = i), b = word(a = m, i = i), carry = carry)
       store(u64, d + u64(i) * 8, w.sum)
       carry = w.carry
     }
   }
-  copy6(out, d)
+  copy6(to = out, from = d)
 }
 
-fn fmul(a: ptr, b: ptr, out: ptr) { mont(a, b, out, address(p_words), p_inverse[0]) }
-fn fadd(a: ptr, b: ptr, out: ptr) { add_mod(a, b, out, address(p_words)) }
-fn fsub(a: ptr, b: ptr, out: ptr) { sub_mod(a, b, out, address(p_words)) }
+fn fmul(a: ptr, b: ptr, out: ptr) { mont(a = a, b = b, out = out, m = address(p_words), inverse = p_inverse[0]) }
+fn fadd(a: ptr, b: ptr, out: ptr) { add_mod(a = a, b = b, out = out, m = address(p_words)) }
+fn fsub(a: ptr, b: ptr, out: ptr) { sub_mod(a = a, b = b, out = out, m = address(p_words)) }
 
 // out = a^e (Montgomery form in and out), e six words, by squaring and multiplying from the top bit.
 fn power(a: ptr, e: ptr, out: ptr, m: ptr, inverse: u64, one: ptr) {
   let r = stack(48)
-  copy6(r, one)
+  copy6(to = r, from = one)
   for step in 0..384 {
     let i = 383 - u32(step)
-    mont(r, r, r, m, inverse)
-    if (word(e, i / 64) >> u64(i % 64)) & 1 != 0 { mont(r, a, r, m, inverse) }
+    mont(a = r, b = r, out = r, m = m, inverse = inverse)
+    if (word(a = e, i = i / 64) >> u64(i % 64)) & 1 != 0 { mont(a = r, b = a, out = r, m = m, inverse = inverse) }
   }
-  copy6(out, r)
+  copy6(to = out, from = r)
 }
 
 // 48 big-endian bytes into six words.
@@ -212,7 +243,7 @@ fn words_of(bytes: ptr, out: ptr) {
 }
 
 // out = value - n when value >= n (value below 2n).
-fn below_order(value: ptr, out: ptr) { reduce(value, false, address(n_words), out) }
+fn below_order(value: ptr, out: ptr) { reduce(t = value, extra = false, m = address(n_words), out = out) }
 
 // Point doubling for a = -3 (dbl-2001-b); out may be pt.
 fn double(pt: ptr, out: ptr) {
@@ -228,47 +259,47 @@ fn double(pt: ptr, out: ptr) {
   let x3 = stack(48)
   let y3 = stack(48)
   let z3 = stack(48)
-  fmul(z, z, delta)
-  fmul(y, y, gamma)
-  fmul(x, gamma, beta)
-  fsub(x, delta, t1)
-  fadd(x, delta, t2)
-  fmul(t1, t2, alpha)
-  fadd(alpha, alpha, t1)
-  fadd(t1, alpha, alpha)
-  fmul(alpha, alpha, x3)
-  fadd(beta, beta, t1)
-  fadd(t1, t1, t1)
-  fadd(t1, t1, t2)
-  fsub(x3, t2, x3)
-  fadd(y, z, z3)
-  fmul(z3, z3, z3)
-  fsub(z3, gamma, z3)
-  fsub(z3, delta, z3)
-  fsub(t1, x3, t2)
-  fmul(alpha, t2, y3)
-  fmul(gamma, gamma, t2)
-  fadd(t2, t2, t2)
-  fadd(t2, t2, t2)
-  fadd(t2, t2, t2)
-  fsub(y3, t2, y3)
-  copy6(out, x3)
-  copy6(out + 48, y3)
-  copy6(out + 96, z3)
+  fmul(a = z, b = z, out = delta)
+  fmul(a = y, b = y, out = gamma)
+  fmul(a = x, b = gamma, out = beta)
+  fsub(a = x, b = delta, out = t1)
+  fadd(a = x, b = delta, out = t2)
+  fmul(a = t1, b = t2, out = alpha)
+  fadd(a = alpha, b = alpha, out = t1)
+  fadd(a = t1, b = alpha, out = alpha)
+  fmul(a = alpha, b = alpha, out = x3)
+  fadd(a = beta, b = beta, out = t1)
+  fadd(a = t1, b = t1, out = t1)
+  fadd(a = t1, b = t1, out = t2)
+  fsub(a = x3, b = t2, out = x3)
+  fadd(a = y, b = z, out = z3)
+  fmul(a = z3, b = z3, out = z3)
+  fsub(a = z3, b = gamma, out = z3)
+  fsub(a = z3, b = delta, out = z3)
+  fsub(a = t1, b = x3, out = t2)
+  fmul(a = alpha, b = t2, out = y3)
+  fmul(a = gamma, b = gamma, out = t2)
+  fadd(a = t2, b = t2, out = t2)
+  fadd(a = t2, b = t2, out = t2)
+  fadd(a = t2, b = t2, out = t2)
+  fsub(a = y3, b = t2, out = y3)
+  copy6(to = out, from = x3)
+  copy6(to = out + 48, from = y3)
+  copy6(to = out + 96, from = z3)
 }
 
 // Point addition (add-2007-bl), with the point at infinity and equal points handled; out may be a or b.
 fn add(a: ptr, b: ptr, out: ptr) {
-  if zero6(a + 96) {
-    copy6(out, b)
-    copy6(out + 48, b + 48)
-    copy6(out + 96, b + 96)
+  if zero6(a = a + 96) {
+    copy6(to = out, from = b)
+    copy6(to = out + 48, from = b + 48)
+    copy6(to = out + 96, from = b + 96)
     return
   }
-  if zero6(b + 96) {
-    copy6(out, a)
-    copy6(out + 48, a + 48)
-    copy6(out + 96, a + 96)
+  if zero6(a = b + 96) {
+    copy6(to = out, from = a)
+    copy6(to = out + 48, from = a + 48)
+    copy6(to = out + 96, from = a + 96)
     return
   }
   let z1z1 = stack(48)
@@ -280,25 +311,25 @@ fn add(a: ptr, b: ptr, out: ptr) {
   let h = stack(48)
   let r = stack(48)
   let t = stack(48)
-  fmul(a + 96, a + 96, z1z1)
-  fmul(b + 96, b + 96, z2z2)
-  fmul(a, z2z2, u1)
-  fmul(b, z1z1, u2)
-  fmul(a + 48, b + 96, t)
-  fmul(t, z2z2, s1)
-  fmul(b + 48, a + 96, t)
-  fmul(t, z1z1, s2)
-  fsub(u2, u1, h)
-  fsub(s2, s1, r)
-  fadd(r, r, r)
-  if zero6(h) {
-    if zero6(r) {
-      double(a, out)
+  fmul(a = a + 96, b = a + 96, out = z1z1)
+  fmul(a = b + 96, b = b + 96, out = z2z2)
+  fmul(a = a, b = z2z2, out = u1)
+  fmul(a = b, b = z1z1, out = u2)
+  fmul(a = a + 48, b = b + 96, out = t)
+  fmul(a = t, b = z2z2, out = s1)
+  fmul(a = b + 48, b = a + 96, out = t)
+  fmul(a = t, b = z1z1, out = s2)
+  fsub(a = u2, b = u1, out = h)
+  fsub(a = s2, b = s1, out = r)
+  fadd(a = r, b = r, out = r)
+  if zero6(a = h) {
+    if zero6(a = r) {
+      double(pt = a, out = out)
       return
     }
-    copy6(out, address(p_one))
-    copy6(out + 48, address(p_one))
-    Bytes.fill(out + 96, 0, 48)
+    copy6(to = out, from = address(p_one))
+    copy6(to = out + 48, from = address(p_one))
+    Bytes.fill(to = out + 96, value = 0, count = 48)
     return
   }
   let i = stack(48)
@@ -307,108 +338,115 @@ fn add(a: ptr, b: ptr, out: ptr) {
   let x3 = stack(48)
   let y3 = stack(48)
   let z3 = stack(48)
-  fadd(h, h, i)
-  fmul(i, i, i)
-  fmul(h, i, j)
-  fmul(u1, i, v)
-  fmul(r, r, x3)
-  fsub(x3, j, x3)
-  fsub(x3, v, x3)
-  fsub(x3, v, x3)
-  fsub(v, x3, t)
-  fmul(r, t, y3)
-  fmul(s1, j, t)
-  fadd(t, t, t)
-  fsub(y3, t, y3)
-  fadd(a + 96, b + 96, z3)
-  fmul(z3, z3, z3)
-  fsub(z3, z1z1, z3)
-  fsub(z3, z2z2, z3)
-  fmul(z3, h, z3)
-  copy6(out, x3)
-  copy6(out + 48, y3)
-  copy6(out + 96, z3)
+  fadd(a = h, b = h, out = i)
+  fmul(a = i, b = i, out = i)
+  fmul(a = h, b = i, out = j)
+  fmul(a = u1, b = i, out = v)
+  fmul(a = r, b = r, out = x3)
+  fsub(a = x3, b = j, out = x3)
+  fsub(a = x3, b = v, out = x3)
+  fsub(a = x3, b = v, out = x3)
+  fsub(a = v, b = x3, out = t)
+  fmul(a = r, b = t, out = y3)
+  fmul(a = s1, b = j, out = t)
+  fadd(a = t, b = t, out = t)
+  fsub(a = y3, b = t, out = y3)
+  fadd(a = a + 96, b = b + 96, out = z3)
+  fmul(a = z3, b = z3, out = z3)
+  fsub(a = z3, b = z1z1, out = z3)
+  fsub(a = z3, b = z2z2, out = z3)
+  fmul(a = z3, b = h, out = z3)
+  copy6(to = out, from = x3)
+  copy6(to = out + 48, from = y3)
+  copy6(to = out + 96, from = z3)
 }
 
-fn bit(k: ptr, i: u32) -> bool { return (word(k, i / 64) >> u64(i % 64)) & 1 != 0 }
+fn bit(k: ptr, i: u32) -> bool { return (word(a = k, i = i / 64) >> u64(i % 64)) & 1 != 0 }
 
 // Whether the 97-byte point is an uncompressed point on P-384: y^2 = x^3 - 3x + b (mod p).
 export fn on_curve(point: ptr, length: u64) -> bool {
-  if check_point(point, length) != 0 { return false }
+  if check_point(point = point, length = length) != 0 { return false }
   let x = stack(48)
   let y = stack(48)
-  words_of(point + 1, x)
-  words_of(point + 49, y)
-  fmul(x, address(p_r2), x)
-  fmul(y, address(p_r2), y)
+  words_of(bytes = point + 1, out = x)
+  words_of(bytes = point + 49, out = y)
+  fmul(a = x, b = address(p_r2), out = x)
+  fmul(a = y, b = address(p_r2), out = y)
   let lhs = stack(48)
   let rhs = stack(48)
   let t = stack(48)
-  fmul(y, y, lhs)
-  fmul(x, x, rhs)
-  fmul(rhs, x, rhs)
-  fadd(x, x, t)
-  fadd(t, x, t)
-  fsub(rhs, t, rhs)
-  fadd(rhs, address(b_m), rhs)
-  return equal6(lhs, rhs)
+  fmul(a = y, b = y, out = lhs)
+  fmul(a = x, b = x, out = rhs)
+  fmul(a = rhs, b = x, out = rhs)
+  fadd(a = x, b = x, out = t)
+  fadd(a = t, b = x, out = t)
+  fsub(a = rhs, b = t, out = rhs)
+  fadd(a = rhs, b = address(b_m), out = rhs)
+  return equal6(a = lhs, b = rhs)
 }
 
 // Whether the 96-byte signature r ‖ s verifies over the count bytes at message under the 97-byte key (FIPS 186-5
 // §6.4.2 with SHA-384): its encoding first (check_signature), the key on the curve, then u1·G + u2·Q's x mod n = r.
 export fn verify(message: ptr, count: u64, signature: ptr, key: ptr) -> bool {
-  if check_signature(signature, 96) != 0 or not on_curve(key, 97) { return false }
+  if check_signature(signature = signature, length = 96) != 0 or not on_curve(point = key, length = 97) { return false }
   let digest = stack(48)
-  Sha384.hash(message, count, digest)
+  Sha384.hash(data = message, count = count, out = digest)
   let e = stack(48)
   let r = stack(48)
   let s = stack(48)
-  words_of(digest, e)
-  below_order(e, e)
-  words_of(signature, r)
-  words_of(signature + 48, s)
+  words_of(bytes = digest, out = e)
+  below_order(value = e, out = e)
+  words_of(bytes = signature, out = r)
+  words_of(bytes = signature + 48, out = s)
   // w = s^-1 (Montgomery form mod n); u1 = e·w and u2 = r·w come out in plain form.
   let w = stack(48)
-  mont(s, address(n_r2), w, address(n_words), n_inverse[0])
-  power(w, address(n_minus2), w, address(n_words), n_inverse[0], address(n_one))
+  mont(a = s, b = address(n_r2), out = w, m = address(n_words), inverse = n_inverse[0])
+  power(a = w, e = address(n_minus2), out = w, m = address(n_words), inverse = n_inverse[0], one = address(n_one))
   let u1 = stack(48)
   let u2 = stack(48)
-  mont(e, w, u1, address(n_words), n_inverse[0])
-  mont(r, w, u2, address(n_words), n_inverse[0])
+  mont(a = e, b = w, out = u1, m = address(n_words), inverse = n_inverse[0])
+  mont(a = r, b = w, out = u2, m = address(n_words), inverse = n_inverse[0])
   // G, Q and G + Q, Jacobian with Z = 1.
   let g = stack(144)
-  copy6(g, address(gx_m))
-  copy6(g + 48, address(gy_m))
-  copy6(g + 96, address(p_one))
+  copy6(to = g, from = address(gx_m))
+  copy6(to = g + 48, from = address(gy_m))
+  copy6(to = g + 96, from = address(p_one))
   let q = stack(144)
-  words_of(key + 1, q)
-  words_of(key + 49, q + 48)
-  fmul(q, address(p_r2), q)
-  fmul(q + 48, address(p_r2), q + 48)
-  copy6(q + 96, address(p_one))
+  words_of(bytes = key + 1, out = q)
+  words_of(bytes = key + 49, out = q + 48)
+  fmul(a = q, b = address(p_r2), out = q)
+  fmul(a = q + 48, b = address(p_r2), out = q + 48)
+  copy6(to = q + 96, from = address(p_one))
   let gq = stack(144)
-  add(g, q, gq)
+  add(a = g, b = q, out = gq)
   // Shamir's trick: one doubling per bit, then the sum the two bits name.
   let acc = stack(144)
-  copy6(acc, address(p_one))
-  copy6(acc + 48, address(p_one))
+  copy6(to = acc, from = address(p_one))
+  copy6(to = acc + 48, from = address(p_one))
   for step in 0..384 {
     let i = 383 - u32(step)
-    double(acc, acc)
-    let b1 = bit(u1, i)
-    let b2 = bit(u2, i)
-    if b1 and b2 { add(acc, gq, acc) }
-    if b1 and not b2 { add(acc, g, acc) }
-    if b2 and not b1 { add(acc, q, acc) }
+    double(pt = acc, out = acc)
+    let b1 = bit(k = u1, i = i)
+    let b2 = bit(k = u2, i = i)
+    if b1 and b2 { add(a = acc, b = gq, out = acc) }
+    if b1 and not b2 { add(a = acc, b = g, out = acc) }
+    if b2 and not b1 { add(a = acc, b = q, out = acc) }
   }
-  if zero6(acc + 96) { return false }
+  if zero6(a = acc + 96) { return false }
   // x = X / Z^2, out of Montgomery form, then mod n.
   let z = stack(48)
-  power(acc + 96, address(p_minus2), z, address(p_words), p_inverse[0], address(p_one))
-  fmul(z, z, z)
+  power(
+    a = acc + 96,
+    e = address(p_minus2),
+    out = z,
+    m = address(p_words),
+    inverse = p_inverse[0],
+    one = address(p_one),
+  )
+  fmul(a = z, b = z, out = z)
   let x = stack(48)
-  fmul(acc, z, x)
-  fmul(x, address(unit), x)
-  below_order(x, x)
-  return equal6(x, r)
+  fmul(a = acc, b = z, out = x)
+  fmul(a = x, b = address(unit), out = x)
+  below_order(value = x, out = x)
+  return equal6(a = x, b = r)
 }

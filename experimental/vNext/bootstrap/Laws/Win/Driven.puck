@@ -8,7 +8,13 @@ fn driven(os: ptr, from: u64) {
   for i in 0..min(wrap(load(u64, q + 8) - from), 1024) bound 1024 {
     let e = q + 64 + (wrap(from + u64(i)) & most) * 16
     let code = load(u16, e + 2)
-    if load(u16, e) != 3 or code < 37 or code > 40 { continue }      // VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN
-    put(os, 1, if code & 1 == 1 then 0 else 1, 7, if load(i32, e + 8) == 0 then 0 else if code < 39 then -1000 else 1000)
+    if load(u16, e) != 3 or code < 37 or code > 40 { continue }  // VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN
+    put(
+      os = os,
+      kind = 1,
+      code = if code & 1 == 1 then 0 else 1,
+      device = 7,
+      value = if load(i32, e + 8) == 0 then 0 else if code < 39 then -1000 else 1000,
+    )
   }
 }

@@ -132,7 +132,7 @@ public static class SourcePrograms {
                 "Pair" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Pair")} else {V("Pair")})" : $"Pair(n = {V("i32")}, f = {V("fixed64")}, w = {V("u64")})",
                 "bool" => rng.Next(7) switch {
                     5 => Pick(kit ? ["Hue", "Mask"] : ["Hue", "Phase", "Mask"]) is var e ? $"({V(e)} {Pick("==", "!=")} {V(e)})" : "", 6 => $"({V("Mask")} & {V("Mask")} {Pick("==", "!=")} {Said("Mask")}.none)",
-                    4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
+                    4 => $"add_carry(a = {V("u64")}, b = {V("u64")}, carry = {V("bool")}).carry",
                     0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
                     _ => Pick([.. Whole, "i32", "u32", "fixed64", "fixed64", "fixed32"]) is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
                 },
@@ -155,7 +155,7 @@ public static class SourcePrograms {
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
                     7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed64")})", 8 when type == "u32" => Pick($"primes[{V("u32")}]", $"crc32({V("u32")}, {V("u64")})"),
                     8 when type == "u128" => $"{Pick("mul_wide", "clmul")}({V("u64")}, {V("u64")})", 8 when type == "i128" => $"mul_wide({V("i64")}, {V("i64")})",
-                    8 when type == "u64" => $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed64")}))",
+                    8 when type == "u64" => $"sub_borrow(a = {V("u64")}, b = {V("u64")}, borrow = {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed64")}))",
                     9 or 10 => Pick([.. Whole.Where(w => w != type)]) is var from ? Pick($"{type}({V(from)})", $"wrap({type}({V(from)}))", $"sat({type}({V(from)}))") : "",
                     11 => $"clamp({V(type)}, 1, 100)", 12 => $"clamp({V(type)}, {V(type)}, {V(type)})", 13 => type[0] == 'i' ? Pick($"abs({V(type)})", $"(-{V(type)})") : $"(~{V(type)})",
                     _ => $"({V(type)} {Pick("+", "-", "*")} {V(type)})",
@@ -205,7 +205,7 @@ public static class SourcePrograms {
                 var type = Pick("u32", "u32", "i64", "u64", "u8");
                 var to = Element(type)!;
                 Line(rng.Next(5) switch {
-                    0 => $"{to} = wrap({to} {Pick("+", "-", "*")} {Value(type, 1)})", 1 => $"raise(&block.items[{Index(Items)}], {Value("u32", 1)})",
+                    0 => $"{to} = wrap({to} {Pick("+", "-", "*")} {Value(type, 1)})", 1 => $"raise(item = &block.items[{Index(Items)}], by = {Value("u32", 1)})",
                     2 => $"if {Element("u32")} & {Pick("1", "4", "128", "65535")} {Pick("!=", "==")} 0 {{ {to} = {Value(type, 1)} }}", _ => $"{to} = {Value(type, 2)}",
                 });
                 return;
@@ -221,7 +221,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(5) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).seats[{Value("u32", 2)}] = {Value("i64", 2)}", 1 => $"Room(p).pairs[{Value("u32", 2)}].n = {Value("i32", 2)}", 2 => $"Room(p).pairs[{Value("u32", 1)}] = {Value("Pair", 2)}",
-                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 1)}, {Value("u64", 1)})",
+                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, at = address(Room(p).pairs[{Value("u32", 1)}].w), expected = {Value("u64", 1)}, value = {Value("u64", 1)})",
                 });
                 return;
             }
@@ -261,7 +261,7 @@ public static class SourcePrograms {
                 case 9 when loops > 0:
                     Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own switch { "" => "return", "m" => "return 0", "f" => walks ? $"return {Value("i64", 1)}" : $"return {Gives()}", "h" => $"return {Value("Hue", 1)}", _ => "return todd" })} }}");
                     break;
-                case 10: Line($"none({Value("i32", 1)})"); break;
+                case 10: Line($"none(v = {Value("i32", 1)})"); break;
                 case 0: {
                     var (n, t) = ($"n{next++}", Pick(kit ? [.. Types.Where(t => t is not ("Pair" or "Phase"))] : Types));
                     var var = rng.Next(2) == 0;
@@ -306,8 +306,8 @@ public static class SourcePrograms {
         void Neighbour() {
             kit = true;
             sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("set", "Mask"));
-            sb.Append("export struct Duo { hue: Hue n: i32 mask: Mask }\nexport const most: u32 = 3\nexport const weights: [i16; 4] = (-5, 0, 300, 32767)\n");
-            sb.Append($"export const hues: [Hue; 3] = ({Any("Hue")}, {Any("Hue")}, {Any("Hue")})\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\nfn none(v: i32) {{ let same = v }}\n");
+            sb.Append("export struct Duo { hue: Hue n: i32 mask: Mask }\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
+            sb.Append($"export const hues: [Hue; 3] = [{Any("Hue")}, {Any("Hue")}, {Any("Hue")}]\nconst primes: [u32; 5] = [2, 3, 5, 7, 11]\nfn none(v: i32) {{ let same = v }}\n");
             void Code(string name, params (string Name, string Type)[] holds) {
                 own = name;
                 scope.Clear();
@@ -345,7 +345,7 @@ public static class SourcePrograms {
             sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
             sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
                 : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\n");
-            sb.Append($"const primes: [u32; 5] = (2, 3, 5, 7, 11)\nconst phases: [Phase; 3] = ({Any("Phase")}, {Any("Phase")}, {Any("Phase")})\nfn none(v: i32) {{ let same = v }}\n");
+            sb.Append($"const primes: [u32; 5] = [2, 3, 5, 7, 11]\nconst phases: [Phase; 3] = [{Any("Phase")}, {Any("Phase")}, {Any("Phase")}]\nfn none(v: i32) {{ let same = v }}\n");
             if (walks) {
                 sb.Append("struct Item { flags: u32 value: u32 kind: u8 step: u32 score: i64 }\nfn raise(item: &Item, by: u32) { if item.flags & 1 == 0 { item.value = wrap(item.value + by + item.step) } }\n");
                 sb.Append($"export fn run(block: &State) -> i64 {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = block.{f.Name}\n"))}");
@@ -363,13 +363,13 @@ public static class SourcePrograms {
                 memory = true;
                 Code("m");
                 foreach (var f in fields) Line($"Room(p).{f.Name} = m{f.Name}");
-                Line($"let gave = step({string.Join(", ", fields.Select(f => "m" + f.Name))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = m{f.Name}"))})");
                 Line("if gave.odd { Room(p).odd = true }");
                 Line("return gave.value");
             } else {
                 sb.Append("}\ntick {\n");
                 Code("");
-                Line($"let gave = step({string.Join(", ", fields.Select(f => f.Name))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}"))})");
                 Line("if gave.odd { odd = true }");
                 Line("d = gave.value");
             }

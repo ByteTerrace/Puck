@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using Puck.Compiler;
 
 namespace Puck.Vulkan;
 
@@ -9,7 +10,6 @@ namespace Puck.Vulkan;
 /// and no others, each under its name in C without the prefix. A structure that begins with its type has a function that starts it.
 /// </summary>
 public sealed class Bindings {
-    const int Width = 148;
     readonly Registry registry;
     readonly Dictionary<string, List<string>> listed = new(StringComparer.Ordinal);
     readonly HashSet<string> structures = new(StringComparer.Ordinal);
@@ -199,7 +199,9 @@ public sealed class Bindings {
         Structures(s);
         Extensions(s);
         Commands(s);
-        return s.ToString().ReplaceLineEndings("\n");
+        var d = new Diagnostics();
+        var tree = Parser.Parse(new Source("vulkan.puck", s.ToString()), d);
+        return d.Any ? throw new BindingFailure($"{d.All[0]}") : Formatter.Format(tree);
     }
 
     /// <summary>The type a structure begins with, or null.</summary>
@@ -224,25 +226,7 @@ public sealed class Bindings {
         }
     }
 
-    /// <summary>Items between braces: on the line where they fit, else on lines of their own, as many to each as fit.</summary>
-    static void Braced(StringBuilder s, IEnumerable<string> items, string? note = null) {
-        var all = items.ToList();
-        var at = s.Length - (s.ToString().LastIndexOf('\n') + 1);
-        if (at + all.Sum(i => i.Length + 1) + 5 <= Width && note is null) {
-            s.Append($" {{ {string.Join(' ', all)} }}\n");
-            return;
-        }
-        s.Append(" {\n");
-        var line = " ";
-        foreach (var item in all) {
-            if (line.Length + item.Length + 1 > Width) {
-                s.Append(line).Append('\n');
-                line = " ";
-            }
-            line += " " + item;
-        }
-        s.Append(line).Append($"\n}}{note}\n");
-    }
+    static void Braced(StringBuilder s, IEnumerable<string> items) => s.Append($" {{ {string.Join(' ', items)} }}\n");
 
     void Structures(StringBuilder s) {
         foreach (var (name, chosen) in unions) {
@@ -278,7 +262,7 @@ public sealed class Bindings {
 
             """);
         foreach (var name in Listed("structures").Where(n => TypeValue(n) is not null)) {
-            s.Append($"export fn start{Own(name)}(s: &{Own(name)}) {{\n  clear(&s, size({Own(name)}))\n  s.sType = StructureType.{ValueName("VkStructureType", TypeValue(name)!)}\n}}\n");
+            s.Append($"export fn start{Own(name)}(s: &{Own(name)}) {{\n  clear(p = &s, bytes = size({Own(name)}))\n  s.sType = StructureType.{ValueName("VkStructureType", TypeValue(name)!)}\n}}\n");
         }
         s.Append("""
 
@@ -317,16 +301,16 @@ public sealed class Bindings {
         foreach (var name in Listed("instance")) {
             var (result, parameters) = registry.Command(name);
             var loader = parameters[0].Type is not ("VkInstance" or "VkPhysicalDevice" or "VkDevice");
-            Wrapper(s, name, result, parameters, "i: &Instance", "VkInstance", "i.handle", $"vkGetProcAddr(i.getInstanceProcAddr, {(loader ? "null" : "i.handle")}, \"{name}\")");
+            Wrapper(s, name, result, parameters, "i: &Instance", "VkInstance", "i.handle", $"vkGetProcAddr(at = i.getInstanceProcAddr, scope = {(loader ? "null" : "i.handle")}, pName = \"{name}\")");
         }
         s.Append("\n/// A device and the addresses of its commands, which loadDevice looks up once.\nexport struct Device");
         Braced(s, [.. new[] { "handle: ptr" }, .. groups.SelectMany(g => g.Value).Select(c => $"{Call(c)}: ptr")]);
         foreach (var (key, commands) in groups) {
             var extension = key.Split(':') is [_, var e] ? e : null;
             s.Append(extension is null ? "\nexport fn loadDevice(d: &Device, i: &Instance, device: ptr) {\n  d.handle = device\n" : $"\n/// The commands of {extension}, for a device that has it enabled.\nexport fn loadDevice{extension[2..]}(d: &Device, i: &Instance) {{\n");
-            s.Append("  let get = vkGetProcAddr(i.getInstanceProcAddr, i.handle, \"vkGetDeviceProcAddr\")\n");
+            s.Append("  let get = vkGetProcAddr(at = i.getInstanceProcAddr, scope = i.handle, pName = \"vkGetDeviceProcAddr\")\n");
             foreach (var c in commands) {
-                s.Append($"  d.{Call(c)} = vkGetProcAddr(get, d.handle, \"{c}\")\n");
+                s.Append($"  d.{Call(c)} = vkGetProcAddr(at = get, scope = d.handle, pName = \"{c}\")\n");
             }
             s.Append("}\n");
         }
@@ -342,8 +326,8 @@ public sealed class Bindings {
     /// <summary>A command as the engine calls it: the handle it is of comes from where its address does, and its allocator is null.</summary>
     void Wrapper(StringBuilder s, string name, string result, IReadOnlyList<Declared> parameters, string of, string owner, string handle, string address) {
         bool Given(Declared p) => p.Type != "VkAllocationCallbacks" && !(p.Type == owner && p.Pointers == 0);
-        var passed = parameters.Select(p => p.Type == "VkAllocationCallbacks" ? "null" : !Given(p) ? handle : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name));
+        var passed = parameters.Select(p => $"{Word(p.Name)} = " + (p.Type == "VkAllocationCallbacks" ? "null" : !Given(p) ? handle : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name)));
         s.Append($"export fn {Call(name)}({string.Join(", ", [of, .. parameters.Where(Given).Select(p => $"{Word(p.Name)}: {ParameterType(p)}")])}){Gives(result)} {{ ")
-            .Append($"{(result == "void" ? "" : "return ")}{name}({string.Join(", ", [address, .. passed])}) }}\n");
+            .Append($"{(result == "void" ? "" : "return ")}{name}({string.Join(", ", [$"at = {address}", .. passed])}) }}\n");
     }
 }

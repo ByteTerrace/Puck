@@ -386,7 +386,7 @@ public sealed unsafe class NodeHost : IDisposable {
     static Native MakeDoors() {
         var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
         var (externs, functions) = (new StringBuilder(), new StringBuilder());
-        foreach (var (name, text) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name)).Append(("step", "fn(ptr,ptr,ptr,u64)->u32"))) {
+        foreach (var (name, text, _) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name)).Append(("step", "fn(ptr,ptr,ptr,u64)->u32", ""))) {
             var s = Signature.Parse(text);
             var types = s.Args.Select(a => a.ToString().ToLowerInvariant()).ToList();
             var result = s.Result is { } r ? r.ToString().ToLowerInvariant() : "";

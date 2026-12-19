@@ -11,7 +11,7 @@ import Plans
 struct Event {
   kind: u16   // 1 a pad's axis, 2 a pad's button; 7 the window's, which no seat takes
   code: u16   // an axis: 0 x, 1 y; a button: its evdev key, from 0x130
-  device: u32 // the platform's name for the device
+  device: u32  // the platform's name for the device
   value: i32  // an axis: -32767 to 32767; a button: 1 down, 0 up
   time: u32   // milliseconds, for latency figures only
 }
@@ -35,8 +35,8 @@ export fn take(ring: &Ring, state: &Pads) -> bool {
     let kind = Event(event).kind
     if kind == 7 and Event(event).code == 2 { closing = true }
     if kind == 1 or kind == 2 {
-      let pad = number(&state, Event(event).device)
-      if pad < pads { turn(&state.entries[pad], event) }
+      let pad = number(state = &state, device = Event(event).device)
+      if pad < pads { turn(pad = &state.entries[pad], event = event) }
     }
     ring.read = wrap(ring.read + 1)
   }
@@ -70,16 +70,15 @@ fn turn(pad: &Pad, event: ptr) {
 }
 
 // The Stick's descriptor, by hash: the one layout a pad fills.
-const stick: [u8; 32] = (
-  0xdd, 0xbd, 0x11, 0xf0, 0x76, 0x0b, 0x91, 0x5d,
-  0x4a, 0x2a, 0xd5, 0xf3, 0x2d, 0x43, 0xc8, 0xaa,
-  0x06, 0x91, 0xbd, 0xab, 0xcf, 0x40, 0x02, 0xd8,
-  0xf6, 0x5d, 0x25, 0x23, 0xbd, 0x6b, 0x68, 0x72)
+const stick: [u8; 32] = [
+  0xdd, 0xbd, 0x11, 0xf0, 0x76, 0x0b, 0x91, 0x5d, 0x4a, 0x2a, 0xd5, 0xf3, 0x2d, 0x43, 0xc8, 0xaa, 0x06, 0x91, 0xbd,
+  0xab, 0xcf, 0x40, 0x02, 0xd8, 0xf6, 0x5d, 0x25, 0x23, 0xbd, 0x6b, 0x68, 0x72
+]
 
 // Whether a device reaches every seat the plan declares: 0, or 6003.
 export fn reaches(plan: ptr) -> u32 {
-  for i in 0..Plans.seats(plan) bound 65535 {
-    if not Bytes.equal(Plans.seat_layout(plan, i), address(stick), 32) { return 6003 }
+  for i in 0..Plans.seats(p = plan) bound 65535 {
+    if not Bytes.equal(a = Plans.seat_layout(p = plan, i = i), b = address(stick), count = 32) { return 6003 }
   }
   return 0
 }
@@ -89,12 +88,12 @@ export fn reaches(plan: ptr) -> u32 {
 export fn commands(state: &Pads, plan: ptr, list: ptr) -> ptr {
   store(u16, list, 0)
   var at = list + 2
-  for i in 0..min(Plans.seats(plan), pads) bound 4 {
+  for i in 0..min(Plans.seats(p = plan), pads) bound 4 {
     let held = address(state.entries[i & 3])
-    if Bytes.blank(held, 6) { continue }
+    if Bytes.blank(from = held, count = 6) { continue }
     store(u16, at, u16(i & 3))
     store(u16, at + 2, 6)
-    Bytes.copy(at + 4, held, 6)
+    Bytes.copy(to = at + 4, from = held, count = 6)
     at = at + 10
     store(u16, list, wrap(load(u16, list) + 1))
   }
