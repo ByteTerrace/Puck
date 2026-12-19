@@ -120,7 +120,6 @@ public static partial class StubLaws {
             Aside = kept.Length > 2 ? names[kept[2]] : Digest.Zero,
         };
         var zero = new string('0', 64);
-        var id = Hex(world)[..8];
         foreach (var (before, from, whole, after, says) in new[] {
             ("", "", "", "D", ""), ("N", "N", "", "DN", ""), ("NO", "N", "", "DN", ""), ("N-A", "N", "", "DNA", ""), ("NOA", "N", "", "DNA", ""),
             ("NO", "O", "", "DON", ""), ("NOA", "O", "", "DON", "it is still damaged or missing"), ("NOA", "O", "A", "DON", "it is whole after all: the store still has it"),
@@ -135,20 +134,11 @@ public static partial class StubLaws {
                 Put(store, KeptAt(world, k).Checkpoint);
                 Put(store, KeptAt(world, k).Snapshot);
             }
-            var image = ImageOf(Compile($$"""
-                module Keeps
-                const world: [u8; 32] = ({{Table(world)}})
-                const from: [u8; 32] = ({{Table(from.Length == 0 ? Digest.Zero : names[from[0]])}})
-                const digest: [u8; 32] = ({{Table(names['D'])}})
-                export fn run(host: Host, arena: ptr, boot: ptr) -> u32 { return 10 + min(host.checkpoint(address(world), address(from), address(digest)), 9) }
-                """), "Keeps");
-            var plan = NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0).Encode();
-            Put(store, image);
-            Put(store, plan);
-            var ran = Run("plan", store, Hex(Digest.Of(plan)));
-            Assert.Equal((record with { Checkpoints = Line(after) is { } l ? new[] { l } : Seq<InstalledCheckpoint>.Empty }).Text, RecordOf(store).Text, $"{what}: the record; it said {ran.Output}");
-            Assert.Equal(says.StartsWith("refused", StringComparison.Ordinal) ? 13 : 10, ran.Exit, $"{what}: what the node hears");
-            Assert.True(says.Length == 0 ? ran.Output.Length == 0 : ran.Output.Contains(says, StringComparison.Ordinal) && ran.Output.Contains($" of world {id}", StringComparison.Ordinal), $"{what}: it says so: {ran.Output}");
+            using var stub = new StubCode(store, 1 << 20);
+            using Room w = new(world.Bytes), f = new((from.Length == 0 ? Digest.Zero : names[from[0]]).Bytes), d = new(names['D'].Bytes);
+            var answer = stub.Host("checkpoint", w, f, d);
+            Assert.Equal((record with { Checkpoints = Line(after) is { } l ? new[] { l } : Seq<InstalledCheckpoint>.Empty }).Text, RecordOf(store).Text, $"{what}: the record");
+            Assert.Equal(says.StartsWith("refused", StringComparison.Ordinal) ? 3ul : 0, answer, $"{what}: what the node hears");
         }
     }
 

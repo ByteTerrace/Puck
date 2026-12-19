@@ -63,7 +63,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
             Path.Combine(Paths.Root, "bootstrap", "Laws", "Win", "Watch.puck") }.Select(StubLaws.SourceFile)], true);
         var store = new StoreDirectory();
         store.Put(node.Products);
-        return new("plan", store.Path, node.Worlds.Single().Plan.Hash.ToString()) { store = store };
+        return new("run", StubLaws.Installed(store.Path, node.Worlds.Single().Plan.Hash)) { store = store };
     }
 
     /// <summary>The installed slice, as a player starts it: the Scheduler ticks it and gpu presents it.</summary>

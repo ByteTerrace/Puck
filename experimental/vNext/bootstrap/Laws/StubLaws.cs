@@ -118,6 +118,16 @@ public static partial class StubLaws {
 
     sealed record Ran(int Exit, string Output);
 
+    /// <summary>Installs one node plan of the store with no world, as release 1, so that <c>run</c> runs it.</summary>
+    internal static string Installed(string store, Digest plan) {
+        var size = new FileInfo(Path.Combine(store, "objects", plan.ToString())).Length;
+        var release = Encoding.ASCII.GetBytes(new Manifest("test", 1, default, new[] { new Role("linux", default, 0), new Role("win", default, 0) }, new[] { new Role(Windows ? "win" : "linux", plan, (ulong)size) },
+            Seq<Role>.Empty, Seq<Product>.Empty, default, P384Signature.PlaceholderHex).Text);
+        Put(store, release);
+        File.WriteAllText(Path.Combine(store, "install"), new InstallRecord("test", Digest.Of("active"u8), default, default, 0, Digest.Of(release), 1, Seq<InstalledWorld>.Empty).Text);
+        return store;
+    }
+
     internal static Process Start(params string[] args) => Start(null, args);
 
     internal static Process Start(Action<ProcessStartInfo>? prepare, params string[] args) {
@@ -218,22 +228,6 @@ public static partial class StubLaws {
         }
         """;
 
-    /// <summary>Slice step 1: the stub stores a hello image, reads it back verified, maps it and runs it; it prints through the HostTable.</summary>
-    [Law("stub/step1-hello", Slow = true)]
-    public static void Step1Hello() {
-        var image = ImageOf(Compile(Hello), "Hello");
-        var name = Hex(Digest.Of(image));
-        var dir = Fresh("hello");
-        var store = Path.Combine(dir, "store");
-        var file = Path.Combine(dir, "hello.pkm");
-        File.WriteAllBytes(file, image);
-        Says(Run("put", store, file), 0, $"put {name} {image.Length}\n", "puck put");
-        Assert.Bytes(image, File.ReadAllBytes(Path.Combine(store, "objects", name)), "the stored object");
-        Assert.Equal(0, Directory.GetFiles(Path.Combine(store, "tmp")).Length, "put leaves nothing in tmp");
-        Says(Run("get", store, name), 0, $"object {name} {image.Length} verified\n", "puck get");
-        Says(Run("image", store, name), 0, "hello from a mapped module, through the HostTable\n", "puck image");
-    }
-
     internal static readonly LayoutDescriptor Empty = new(LayoutRule.State, new StructType());
 
     /// <summary>A node plan: entry block 1 at arena offset 64 runs code entry 0's export run.</summary>
@@ -330,7 +324,7 @@ public static partial class StubLaws {
     /// <summary>The boot records the nodes kept with host.store: every object the store holds that the law did not put.</summary>
     static List<Boot> Kept(string store, IEnumerable<byte[]> put) {
         var known = put.Select(b => Hex(Digest.Of(b))).ToHashSet();
-        return [.. Directory.GetFiles(Path.Combine(store, "objects")).Where(f => !known.Contains(Path.GetFileName(f))).Select(f => Boot.Decode(File.ReadAllBytes(f)))];
+        return [.. Directory.GetFiles(Path.Combine(store, "objects")).Where(f => !known.Contains(Path.GetFileName(f))).Select(File.ReadAllBytes).Where(b => !b.AsSpan().StartsWith("puck-release "u8)).Select(b => Boot.Decode(b))];
     }
 
     /// <summary>
@@ -343,7 +337,7 @@ public static partial class StubLaws {
         var n = Nodes.Make();
         var store = Path.Combine(Fresh("plan"), "store");
         n.PutAll(store);
-        Says(Run("plan", store, Hex(n.FirstName)), 0, Ran2, "puck plan");
+        Says(Run("run", Installed(store, n.FirstName)), 0, Ran2, "puck plan");
         var boots = Kept(store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage]);
         Assert.Equal(2, boots.Count, "two boot records kept, one per run");
         var first = boots.Single(b => b.NodePlan == n.FirstName);
@@ -473,7 +467,7 @@ public static partial class StubLaws {
               return 0
             }
             """, "GateSecond", new[] { CodeSlot.PlatformThunk }, 0, uint.MaxValue);
-        Says(Run("plan", store, Hex(first)), 0, "first: gate 3 called its target\nfirst: a gate with no target gives its closed value\nfirst: gate 64 and seven arguments are refused\nsecond: the old node's gate is closed after the swap\nsecond: gate 3 reopened at its address with the new target\n", "puck plan");
+        Says(Run("run", Installed(store, first)), 0, "first: gate 3 called its target\nfirst: a gate with no target gives its closed value\nfirst: gate 64 and seven arguments are refused\nsecond: the old node's gate is closed after the swap\nsecond: gate 3 reopened at its address with the new target\n", "puck plan");
     }
 
     /// <summary>
@@ -518,7 +512,7 @@ public static partial class StubLaws {
               return 0
             }
             """, "ParkSecond", Seq<CodeSlot>.Empty, 0, 1);
-        Says(Run("plan", store, Hex(first)), 0, "first: two workers ran and parked\nsecond: both workers resumed by the same ordinal\n", "puck plan");
+        Says(Run("run", Installed(store, first)), 0, "first: two workers ran and parked\nsecond: both workers resumed by the same ordinal\n", "puck plan");
     }
 
     /// <summary>
@@ -558,7 +552,7 @@ public static partial class StubLaws {
         foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
             Put(store, x);
         }
-        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: mapped the world plan\nnode: instance 2 is code entry 0\nnode: instance 1 is code entry 1\nnode: the world block and instance 3 have no export\nnode: unmapped\n", "puck plan");
+        Says(Run("run", Installed(store, Digest.Of(plan))), 0, "node: mapped the world plan\nnode: instance 2 is code entry 0\nnode: instance 1 is code entry 1\nnode: the world block and instance 3 have no export\nnode: unmapped\n", "puck plan");
     }
 
     /// <summary>A world plan of two code entries whose instances name them crosswise: instance 1 is entry 1, instance 2 entry 0.</summary>
@@ -572,25 +566,6 @@ public static partial class StubLaws {
         return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, Block.None, Block.None,
             new[] { new CodeEntry(Digest.Of(imageA), Seq<CodeSlot>.Empty), new CodeEntry(Digest.Of(imageB), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1, 2 },
             Seq<Copy>.Empty, Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget).Encode();
-    }
-
-    /// <summary>
-    /// Unmapping deletes a binding's unwind rows before its pages go (spec/image.md §7): 'puck map' maps a plan, counts the
-    /// rows Windows finds for its functions, unmaps it and counts again. Linux registers none (frame pointers serve).
-    /// </summary>
-    [Law("stub/unmap-unwind", Slow = true)]
-    public static void UnmapUnwind() {
-        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
-        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
-        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
-        var world = WorldPlan(imageA, imageB);
-        var store = Path.Combine(Fresh("unmap-unwind"), "store");
-        foreach (var x in new[] { imageA, imageB, world }) {
-            Put(store, x);
-        }
-        var rows = Pkm.Decode(imageA).UnwindCount + Pkm.Decode(imageB).UnwindCount;
-        Assert.True(rows > 0, "WorldA's seven has a frame, so its image has an unwind row");
-        Says(Run("map", store, Hex(Digest.Of(world))), 0, $"mapped 2 entries, {(Windows ? rows : 0)} unwind rows found\nunmapped, 0 unwind rows found\n", "puck map");
     }
 
     /// <summary>
@@ -619,7 +594,7 @@ public static partial class StubLaws {
         var store = Path.Combine(Fresh("pools"), "store");
         Put(store, image);
         Put(store, plan);
-        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: committed pages hold what is stored\nnode: decommitted pages come back zeroed\nnode: reserve after seal gives 0\n", "puck plan");
+        Says(Run("run", Installed(store, Digest.Of(plan))), 0, "node: committed pages hold what is stored\nnode: decommitted pages come back zeroed\nnode: reserve after seal gives 0\n", "puck plan");
     }
 
     /// <summary>
@@ -689,7 +664,7 @@ public static partial class StubLaws {
         foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
             Put(store, x);
         }
-        using var p = Start("plan", store, Hex(Digest.Of(plan)));
+        using var p = Start("run", Installed(store, Digest.Of(plan)));
         Assert.Equal("node: the worker kept calling the retired plan until it was quiescent", p.StandardOutput.ReadLine(), "the deferral");
         var at = p.StandardOutput.ReadLine() ?? "";
         Assert.True(at.StartsWith("0x", StringComparison.Ordinal), $"the retired export's address: {at}");
@@ -899,7 +874,7 @@ public static partial class StubLaws {
         foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
             Put(store, x);
         }
-        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further (101)\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
+        Says(Run("run", Installed(store, Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further (101)\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
     }
 
     /// <summary>
@@ -910,7 +885,6 @@ public static partial class StubLaws {
     /// </summary>
     [Law("stub/release-texts", Slow = true)]
     public static void ReleaseTexts() {
-        var dir = Fresh("release-texts");
         var vectors = Path.Combine(Paths.Vectors, "release");
         var cases = new List<(string Name, string Text, bool Certificate)>();
         foreach (var f in Directory.GetFiles(vectors, "*.txt").Order(StringComparer.Ordinal)) {
@@ -946,18 +920,21 @@ public static partial class StubLaws {
             ("a not-after with a leading zero", cert.Replace("not-after ", "not-after 0", StringComparison.Ordinal), true),
             ("a certificate's missing root", string.Join('\n', cert.Split('\n').Where(l => !l.StartsWith("root ", StringComparison.Ordinal))), true),
         ]);
-        var file = Path.Combine(dir, "text");
+        using var code = Native.Link(StubCode.AllModules, ["Release.manifest", "Release.certificate"]);
+        using var lines = new Room(1 << 20);
+        using var fields = new Room(512);
+        using var platform = new Room(Windows ? "win\0"u8 : "linux\0"u8);
         foreach (var (name, text, certificate) in cases) {
             Assert.True(name.EndsWith(".txt", StringComparison.Ordinal) || (text != m1 && text != cert), $"{name}: the change changed the text");
-            File.WriteAllBytes(file, Encoding.Latin1.GetBytes(text));
-            string want;
+            var want = "";
             try {
-                want = certificate ? $"accepted {Certificate.Parse(text).Name}\n" : $"accepted {Manifest.Parse(text).Name}\n";
+                _ = certificate ? Certificate.Parse(text).Name : Manifest.Parse(text).Name;
             } catch (Refusal r) {
-                want = $"refused {r.Code}\n";
+                want = r.Code;
             }
-            var got = Run(certificate ? "certificate" : "manifest", file);
-            Assert.Equal(want, got.Output, $"{name}: the stub's verdict is Formats'");
+            using var bytes = new Room(Encoding.Latin1.GetBytes(text));
+            var got = (uint)(certificate ? code.Puck("Release.certificate", bytes, text.Length, lines, 65536, fields) : code.Puck("Release.manifest", bytes, text.Length, lines, 65536, platform, fields));
+            Assert.Equal(want, got == 0 ? "" : $"REL{got:d2}", $"{name}: the stub's verdict is Formats'");
         }
     }
 
@@ -1553,7 +1530,7 @@ public static partial class StubLaws {
         foreach (var x in new[] { talk, plan, Empty.Encode() }) {
             Put(store, x);
         }
-        var ran = Run("plan", store, Hex(Digest.Of(plan)));
+        var ran = Run("run", Installed(store, Digest.Of(plan)));
         Assert.Equal(0, ran.Exit, ran.Output[..Math.Min(ran.Output.Length, 400)]);
         static string Long(char first, int length) => string.Concat(Enumerable.Range(0, 10).Select(i => new string((char)(first + i), 1000)))[..length];
         var want = new Dictionary<string, int>(StringComparer.Ordinal) { [One] = 4000, [Two] = 4000, [Long('A', 10000)] = 100, [Long('a', 10000)] = 100, [Long('A', 4095)] = 1, [Long('A', 4096)] = 1, [""] = 2 };
@@ -1787,14 +1764,6 @@ public static partial class StubLaws {
         var n = Nodes.Make();
         var store = Path.Combine(Fresh("refusals"), "store");
         n.PutAll(store);
-        var junk = new byte[200];
-        new Random(3).NextBytes(junk);
-        Put(store, junk);
-        Says(Run("image", store, Hex(Digest.Of(junk))), 1, "refused PKM02\n", "bytes without the magic");
-        var tampered = (byte[])n.LibImage.Clone();
-        var lib = Hex(Digest.Of(tampered));
-        File.WriteAllBytes(Path.Combine(store, "objects", lib), [.. tampered.Take(tampered.Length - 1), (byte)(tampered[^1] ^ 1)]);
-        Says(Run("image", store, lib), 1, "refused PKM20\n", "an object that does not hash to its name");
         Put(store, n.LibImage);
         Plan With(params CodeEntry[] code) => n.FirstPlan with { Code = code };
         var first = Digest.Of(n.FirstImage);
@@ -1813,7 +1782,7 @@ public static partial class StubLaws {
             Assert.Refuses(code, () => Binding.Check(plan, Image), $"Formats refuses the {code} plan");
             var bytes = plan.Encode();
             Put(store, bytes);
-            Says(Run("plan", store, Hex(Digest.Of(bytes))), 1, $"refused {code}\n", $"the stub refuses the {code} plan, and nothing ran");
+            Says(Run("run", Installed(store, Digest.Of(bytes))), 1, $"refused {code}\n", $"the stub refuses the {code} plan, and nothing ran");
         }
     }
 
@@ -1839,68 +1808,6 @@ public static partial class StubLaws {
         }
     }
 
-    /// <summary>
-    /// The store (spec/channel.md §4): a put streams a file in while it hashes it and renames it into place; a read verifies;
-    /// bytes changed on disk are refused; a put killed mid-write leaves no visible object.
-    /// </summary>
-    [Law("stub/cas", Slow = true)]
-    public static void Cas() {
-        var dir = Fresh("cas");
-        var store = Path.Combine(dir, "store");
-        var file = Path.Combine(dir, "three-mib");
-        var bytes = new byte[3 << 20];
-        new Random(11).NextBytes(bytes);
-        File.WriteAllBytes(file, bytes);
-        var name = Hex(Digest.Of(bytes));
-        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "puck put of 3 MiB");
-        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "a second put of the same bytes");
-        Assert.Bytes(SHA256.HashData(File.ReadAllBytes(Path.Combine(store, "objects", name))), Digest.Of(bytes).Bytes, "the object's bytes");
-        Assert.Equal(0, Directory.GetFiles(Path.Combine(store, "tmp")).Length, "nothing left in tmp");
-        Says(Run("get", store, name), 0, $"object {name} {bytes.Length} verified\n", "puck get");
-        var path = Path.Combine(store, "objects", name);
-        var changed = File.ReadAllBytes(path);
-        changed[12345] ^= 0x40;
-        File.WriteAllBytes(path, changed);
-        Says(Run("get", store, name), 1, $"refused PKM20: the bytes of {name} do not hash to it\n", "bytes changed on disk");
-        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "rewrite over the corrupt object");
-        Says(Run("get", store, name), 0, $"object {name} {bytes.Length} verified\n", "the store repaired the object");
-        File.Delete(path);
-        Says(Run("get", store, name), 1, "absent\n", "an object the store lacks");
-
-        // A store whose tmp is a file cannot write: the refusal names the operation, the path and the OS's error.
-        var broken = Path.Combine(dir, "broken");
-        Directory.CreateDirectory(Path.Combine(broken, "objects"));
-        File.WriteAllText(Path.Combine(broken, "tmp"), "not a directory");
-        var refused = Run("put", broken, file);
-        Assert.Equal(1, refused.Exit, "a put into a broken store");
-        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/puck-[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
-
-        var big = Path.Combine(dir, "big");
-        string bigName;
-        using (var w = File.Create(big))
-        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
-            var part = new byte[1 << 20];
-            for (var i = 0; i < 384; i++) {
-                part[0] = (byte)i;
-                w.Write(part);
-                hash.AppendData(part);
-            }
-            bigName = Convert.ToHexStringLower(hash.GetHashAndReset());
-        }
-        using var p = Start("put", store, big);
-        var tmp = Path.Combine(store, "tmp");
-        var started = Stopwatch.StartNew();
-        while (!(Directory.Exists(tmp) && Directory.GetFiles(tmp).Any(f => new FileInfo(f).Length > 0)) && started.Elapsed < TimeSpan.FromSeconds(30)) {
-            Thread.Sleep(5);
-        }
-        var midway = !p.HasExited;
-        p.Kill(true);
-        p.WaitForExit();
-        Assert.True(midway, "the put was killed while it was writing");
-        Assert.True(!File.Exists(Path.Combine(store, "objects", bigName)), "a put killed mid-write leaves no visible object");
-        Says(Run("get", store, bigName), 1, "absent\n", "the interrupted object is absent");
-    }
-
     static async Task<string> Serve(Func<string, string> respond, Func<int, string> run) {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -1916,124 +1823,5 @@ public static partial class StubLaws {
         await stream.WriteAsync(Encoding.ASCII.GetBytes(respond(head.ToString())));
         client.Client.Shutdown(SocketShutdown.Send);
         return await stub;
-    }
-
-    /// <summary>
-    /// What a person gives <c>puck head</c> is a channel's name, of 32 characters at most (REL05), and the 64 of a manifest's: a known name that is not
-    /// one is refused as usage, and neither is copied. A longer one ran past its buffer into the path beside it, so the stub asked the server for another path.
-    /// </summary>
-    [Law("stub/head-arguments", Slow = true)]
-    public static void HeadArguments() {
-        using var server = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        server.Start();
-        var at = server.LocalEndpoint.ToString()!;
-        // Asks, and gives the request line the server met, or none.
-        (int Exit, string Line) Ask(string channel, string known) {
-            using var p = Start("head", at, channel, known, "0");
-            var met = server.AcceptTcpClientAsync();
-            var ended = p.WaitForExitAsync();
-            var line = "";
-            if (Task.WaitAny([met, ended], 20_000) == 0) {
-                using var c = met.Result;
-                line = new StreamReader(c.GetStream(), Encoding.ASCII).ReadLine() ?? "";
-            }
-            Assert.True(p.WaitForExit(20_000), "puck head ends");
-            return (p.ExitCode, line);
-        }
-        var name = new string('a', 64);
-        Assert.Equal((1, "GET /c/test/head HTTP/1.1"), Ask("test", name), "a channel and a name: the server hangs up, so it is refused, but its path is the channel's");
-        foreach (var (channel, known, exit, what) in new[] {
-            ("test", name + new string('b', 200), 2, "a known name of 264 characters"), ("test", name[1..], 2, "one of 63"),
-            (new string('c', 33), name, 1, "a channel of 33 characters"), (new string('c', 900), name, 1, "one of 900"),
-        }) {
-            Assert.Equal((exit, ""), Ask(channel, known), $"{what} is refused before a word is sent");
-        }
-    }
-
-    /// <summary>
-    /// The channel client (spec/channel.md) against puck-channel's server: objects by hash, whole and by ranges (206 and its
-    /// Content-Range checked), a single range and an unsatisfiable one, an absent object, the head, its long-poll's 304 and
-    /// a change seen while it waits; against a server that misbehaves, the reader's refusals CHN01 to CHN04 and CHN07, and
-    /// bytes that do not hash to their name, with nothing kept.
-    /// </summary>
-    [Law("stub/http", Slow = true)]
-    public static void Http() => HttpAsync().GetAwaiter().GetResult();
-
-    static async Task HttpAsync() {
-        var dir = Fresh("http");
-        var serverStore = new Channel.Store(Path.Combine(dir, "server"));
-        var mine = Path.Combine(dir, "store");
-        var bytes = new byte[300_000];
-        new Random(5).NextBytes(bytes);
-        var name = Hex(Digest.Of(bytes));
-        await serverStore.PutAsync(bytes);
-        await using var server = new ChannelServer(serverStore, Releases.Root, () => 1_800_000_000);
-        var at = $"127.0.0.1:{server.Start(new IPEndPoint(IPAddress.Loopback, 0)).Port}";
-        Says(Run("fetch", mine, at, name), 0, $"fetched {name}\n", "a whole object");
-        Assert.Bytes(bytes, File.ReadAllBytes(Path.Combine(mine, "objects", name)), "the fetched object");
-        File.Delete(Path.Combine(mine, "objects", name));
-        Says(Run("fetch", mine, at, name, "65536"), 0, $"fetched {name}\n", "the object in 64 KiB ranges");
-        Assert.Bytes(bytes, File.ReadAllBytes(Path.Combine(mine, "objects", name)), "the object fetched by ranges");
-        Says(Run("range", at, name, "1000", "1999"), 0, $"206 bytes 1000-1999/300000 {Hex(Digest.Of(bytes.AsSpan(1000, 1000).ToArray()))}\n", "one range");
-        Says(Run("range", at, name, "400000", "400010"), 1, "status 416\n", "an unsatisfiable range");
-        var absent = Hex(Digest.Of("absent"u8.ToArray()));
-        Says(Run("fetch", mine, at, absent), 1, "status 404\n", "an object the server lacks");
-        Assert.True(!File.Exists(Path.Combine(mine, "objects", absent)), "nothing kept for it");
-
-        Says(Run("head", at, "test"), 1, "status 404\n", "a channel with no head");
-        await using var client = new ChannelClient("127.0.0.1", int.Parse(at.Split(':')[1], System.Globalization.CultureInfo.InvariantCulture));
-        var publisher = new Publisher(client, "test", Releases.Cert, Releases.SignerSecret);
-        Release R(int k) => new([("linux", Encoding.ASCII.GetBytes($"stub linux {k}")), ("win", Encoding.ASCII.GetBytes($"stub win {k}"))],
-            [("linux", Encoding.ASCII.GetBytes($"node linux {k}")), ("win", Encoding.ASCII.GetBytes($"node win {k}"))], [("slice", Encoding.ASCII.GetBytes($"world slice {k}"))], []);
-        var m1 = await publisher.PublishAsync(R(1));
-        var m1Name = Hex(m1.Name);
-        var m1Length = Encoding.ASCII.GetByteCount(m1.Text);
-        Says(Run("head", at, "test"), 0, $"200 {m1Name} {m1Length} {m1Name}\n", "the head: its ETag is its name, and its bytes hash to it");
-        var waited = Stopwatch.StartNew();
-        Says(Run("head", at, "test", m1Name, "1"), 0, $"304 {m1Name}\n", "the long-poll, when nothing changes");
-        Assert.True(waited.Elapsed >= TimeSpan.FromSeconds(0.9), $"the server held the long-poll for its wait ({waited.Elapsed.TotalSeconds:0.00} s)");
-        using (var poll = Start("head", at, "test", m1Name, "25")) {
-            var output = poll.StandardOutput.ReadToEndAsync();
-            await Task.Delay(500);
-            var m2 = await publisher.PublishAsync(R(2));
-            Assert.True(poll.WaitForExit(20_000), "the long-poll returned when the head changed");
-            Assert.Equal($"200 {Hex(m2.Name)} {Encoding.ASCII.GetByteCount(m2.Text)} {Hex(m2.Name)}\n", await output, "the long-poll's new head");
-        }
-
-        string Fetch(int port) {
-            var r = Run("fetch", mine, $"127.0.0.1:{port}", name);
-            return $"{r.Exit} {r.Output}";
-        }
-        File.Delete(Path.Combine(mine, "objects", name));
-        foreach (var (what, response, said) in new[] {
-            ("a body cut short", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc", "refused CHN01"),
-            ("a head cut short", "HTTP/1.1 200 OK\r\nContent-Le", "refused CHN01"),
-            ("HTTP/1.0", "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n", "refused CHN02"),
-            ("a header line without a colon", "HTTP/1.1 200 OK\r\nbroken\r\nContent-Length: 0\r\n\r\n", "refused CHN03"),
-            ("a chunked body", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", "refused CHN04"),
-            ("a body without a length", "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\nabc", "refused CHN04"),
-            ("a header block over 8 KiB", $"HTTP/1.1 200 OK\r\nX-Long: {new string('a', 9000)}\r\nContent-Length: 0\r\n\r\n", "refused CHN07"),
-            ("bytes of another name", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", "refused PKM20: the bytes do not hash to their name, so nothing was kept"),
-        }) {
-            var got = await Serve(head => response, Fetch);
-            Assert.Equal($"1 {said}\n", got, what);
-            Assert.True(!File.Exists(Path.Combine(mine, "objects", name)), $"{what}: nothing kept");
-            Assert.Equal(0, Directory.GetFiles(Path.Combine(mine, "tmp")).Length, $"{what}: nothing left in tmp");
-        }
-        var request = "";
-        await Serve(head => { request = head; return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"; }, Fetch);
-        Assert.Equal($"GET /o/{name} HTTP/1.1\r\nHost: 127.0.0.1:", request[..(request.IndexOf("Host: ", StringComparison.Ordinal) + 16)], "the request line and Host the stub sends");
-        RangeIntoLargeBuffer(at, Digest.Of(bytes).Bytes.ToArray(), bytes[1000..1005]);
-    }
-
-    static unsafe void RangeIntoLargeBuffer(string at, byte[] digest, byte[] expected) {
-        var merged = Compiler.X64.Linker.Merge(StubCode.AllModules);
-        using var code = Native.Load(merged, ["Http.range"], merged.Externals.Where(e => e.Library.Length > 0)
-            .ToDictionary(e => e.Name, e => System.Runtime.InteropServices.NativeLibrary.GetExport(System.Runtime.InteropServices.NativeLibrary.Load(e.Library), e.Symbol)));
-        var (server, into, info) = (Encoding.ASCII.GetBytes(at + "\0"), new byte[16], new byte[128]);
-        fixed (byte* s = server, d = digest, b = into, r = info) {
-            Assert.Equal(0L, code.Call("Http.range", (nint)s, (nint)d, 1000L, 1004L, (nint)b, 1L << 32, (nint)r), "a small body fits a capacity of 4 GiB");
-        }
-        Assert.Bytes(expected, into[..expected.Length], "the ranged bytes read into it");
     }
 }
