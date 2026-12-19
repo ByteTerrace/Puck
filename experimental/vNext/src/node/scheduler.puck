@@ -1987,6 +1987,11 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       rate = Scene(s).rate,
       origin = Scene(s).origin,
     )
+    if Frames.device_lost(a = window_area()) {
+      log(host = host, words = "Vulkan device lost, stopping to save the worlds")
+      stop(host = host, node = &node)
+      break
+    }
     let now = max(drawing, Frames.refused(a = window_area()))
     if now != 0 and now != held {
       held = now

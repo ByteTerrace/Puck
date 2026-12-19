@@ -85,13 +85,14 @@ export fn open(host: Host, a: &Area, ring: ptr) -> bool {
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
+  // A synchronous size change during GPU open must reach the worker on the first pump.
+  a.size_seen = Os.size(os = address(a.os))
   if Gpu.open(host = host, g = &a.gpu, os = address(a.os)) != Device.Opened.ready {
     if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
     let closed = Os.close(host = host, os = address(a.os))
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
-  a.size_seen = Os.size(os = address(a.os))
   a.drawing = none
   exchange(u32, address(a.spare_free), 1)
   exchange(Window, address(a.opened), Window.open)
@@ -105,7 +106,7 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
   Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains)
-  prepare(host = host, a = &a)
+  if a.gpu.device.lost == 0 { prepare(host = host, a = &a) }
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
   return true
@@ -226,6 +227,9 @@ export fn frame(
 /// A refused scene needs no earlier plan either. The fallback program owns its bytes independently and records with a
 /// null region. It keeps its pipeline slot until a later program takes over.
 export fn refused(a: &Area) -> u64 { return a.refused }
+
+/// Only the session can end now. A new one opens a new device.
+export fn device_lost(a: &Area) -> bool { return a.gpu.device.lost != 0 }
 
 // Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
 fn hold(a: &Area) {

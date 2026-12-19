@@ -36,7 +36,7 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes, byte[
         Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "FRM05", "magic is not PUCKFRM version 2; this is not a frame program, or it is from another composer");
         r.Position = 8;
         var codeTarget = r.U32("gpu code target");
-        Require.That(codeTarget == TargetProgram.SpirV, "FRM06", $"pass 0: code target is {codeTarget}, which is not allowed: v1 knows target 1 (SPIR-V 1.6 for Vulkan 1.3); recompose the plan");
+        Require.That(codeTarget == TargetProgram.SpirV, "FRM06", $"pass 0: code target is {codeTarget}, which is not allowed: version 2 knows target 1 (SPIR-V 1.6 for Vulkan 1.3); recompose the plan");
         var np = r.U32("pass count");
         var nc = r.U32("constant bytes length");
         Require.That(np <= (uint)r.Remaining && nc <= (uint)r.Remaining, "FRM04", $"frame program ends inside its tables: {np} passes and {nc} constant bytes do not fit; the bytes are truncated: fetch it again by hash");
