@@ -32,8 +32,7 @@ public static unsafe partial class NodeLaws {
         var back = Compose(source.Text.Replace("pass draw", """
             migrate {
               for i in 0..8 { fish[i] = old.fish[i] }
-              for y in 0..16 { for x in 0..16 { depth[y][x] = old.depth[y][x] } }
-              leader = old.leader
+              leader = front(school = old.fish[0..8])
             }
             pass draw
             """, StringComparison.Ordinal));
