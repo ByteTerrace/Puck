@@ -63,10 +63,10 @@ static class Joins {
 
         // Whether the read at one place may be made at a later one. The other operation to leave out is one that goes with it.
         bool Passes(int from, int to, int but = -1) {
-            var (registers, changes) = (Registers(ops[from]), Reads(f, ops[from]));
+            var (registers, changes) = (Registers(ops[from]), Reads(ops[from]));
             for (var i = from + 1; i < to; i++) {
                 var o = ops[i];
-                if (changes && i != but && !gone.Contains(o) && (Writes(o) || ordered && Reads(f, o)) || o.Defines.Any(registers.Contains)) {
+                if (changes && i != but && !gone.Contains(o) && (Writes(o) || ordered && Reads(o)) || o.Defines.Any(registers.Contains)) {
                     return false;
                 }
             }
@@ -122,7 +122,7 @@ static class Joins {
             }
             var into = load.Uses[0];
             var operands = o.Uses.ToList();
-            operands[slot] = Operand.Memory(operands.Count, into.Index is null ? null : operands.Count + 1, into.Scale, into.Past);
+            operands[slot] = Operand.Memory(operands.Count, into.Index is null ? null : operands.Count + 1, into.Scale, into.Past, into.IsLookup);
             operands.AddRange(load.Uses[1..]);
             gone.Add(load);
             if (swap) {
@@ -168,8 +168,8 @@ static class Joins {
 
     static bool Writes(Operation o) => o.Code is Code.Store or Code.Update or Code.Atomic or Code.Call or Code.Buffer || o is { Code: Code.Packed, PackedOp: PackedOp.Store };
 
-    /// <summary>Whether it reads memory that can change: a table cannot.</summary>
-    static bool Reads(MachineFunction f, Operation o) => o.Uses.Any(u => u.IsMemory && !(o.Uses[u.From] is { IsSymbol: true } s && f.Symbols[s.Number].Symbol.Kind == SymbolKind.Table));
+    /// <summary>A lookup stays within a constant table. A raw index from its address can reach any byte.</summary>
+    static bool Reads(Operation o) => o.Uses.Any(u => u.IsMemory && !u.IsLookup);
 
     /// <summary>
     /// The uses that may be memory, those the emitter reads last first, and whether the operand must change places with the other to be one.
