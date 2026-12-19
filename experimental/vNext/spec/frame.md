@@ -266,7 +266,7 @@ takes it unscaled today; NVIDIA offers only the stage-local domain).
    timing, these are its refreshes. Under DWM on the RTX 2060 they came 1 to 10 ms after their frames' starts, as each was
    handed over, and fail the check.
 3. **None**: no surface clock passes, or there is none (Intel's Windows driver has neither present timing nor present_wait2).
-   Frames start a cycle apart by the processor's clock, the phase free; the wait for `n - 1` (or `n - 2` when phase-locked), where there is present_wait2,
+   Frames start a cycle apart by the processor's clock, the phase free; the wait for `n - 1`, where there is present_wait2,
    or else acquire's back-pressure under FIFO alone bounds the queue, and the `frames:` line says which.
 
 **The check**, for each time against the newest of the same clock that passed: it is later than its frame's start; later than
@@ -283,7 +283,7 @@ the record names it.
 
 **The cycle** is the display's (above); where the display says none, present_wait2's returns of consecutive presents measure it
 (the median of the last 16 intervals, from 8 of them); else the display mode's, which Os says of the window's display
-(`display_refresh`, `src/os/os.puck`) and the platform thread passes on (`Gpu.mode_cycle`). On Linux, `src/os/linux/linux.puck` reads RandR `display_refresh` and gamescope's `STEAM_GAMESCOPE_VRR_ENABLED` (`display_variable`), which `src/node` and `src/gpu` do not use yet. The cycle and the **anchor**, the
+(`display_refresh`, `src/os/os.puck`) and the platform thread passes on (`Gpu.mode_cycle`). Open: nothing calls Os's `display_variable` yet, which on Linux reads gamescope's `STEAM_GAMESCOPE_VRR_ENABLED`. The cycle and the **anchor**, the
 newest time of the clock in use, are the pacer's and not a swapchain's, so they carry over a replacement until the new swapchain's own times come: frames after a resize start on time.
 
 **Pacing.** Each frame has a start, and waits for it (`Gpu.pace`). Starts are a **target** apart:

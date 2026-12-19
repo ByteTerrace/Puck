@@ -108,8 +108,7 @@ Changing the encoding would change the previous lease's hash or a record's bytes
   then either finds its own `(chain_t, state_t)` equal to the checkpoint's or fetches the snapshot and the inputs since;
   only then does it sequence `t + 1`. Replicas accept a stream only from the current lease's holder.
 - **Resume** (one node, across its own restart): a node that ends seals nothing after the tick in hand `t` and persists each
-  world's checkpoint at `t` with its snapshot (a store failure logs `NOD18`; an install-record failure logs `REL23`, noted by
-  the node without `NOD18`, leaving the previous line intact). Booted with it (`spec/abi.md` §1), it maps the checkpoint's plan, restores the
+  world's checkpoint at `t` with its snapshot (what a failure leaves: `spec/release.md` §4). Booted with it (`spec/abi.md` §1), it maps the checkpoint's plan, restores the
   snapshot as the arena, checks it (`spec/layout.md` §8, `LAY10`) and that it gives the checkpoint's state hash, takes the
   chain and epoch, and sequences `t + 1` next: every tick from there is the one an uninterrupted run seals, for the same
   inputs. A checkpoint that is not whole or is another world's (`NOD16`), whose snapshot gives another state (`NOD17`) or

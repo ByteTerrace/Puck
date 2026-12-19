@@ -129,10 +129,9 @@ instance, after the device, after the swapchain, and after the first plan's pipe
 memory <stage> private <bytes> ours <bytes> outside <bytes>
 ```
 
-Open: the node does not log these staged memory lines yet.
-
 where `ours` is the sum of committed pools and `outside = private - ours`. The attack on X 8 measured 6.85 → 89.03 MiB
-of private bytes on the 4070 through device creation and one pipeline: that is the size of the number this reports.
+of private bytes on the 4070 through device creation and one pipeline: that is the size of the number this reports. Open: the node does not log these
+lines yet.
 
 ## Refusals
 
