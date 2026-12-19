@@ -463,6 +463,7 @@ public static unsafe class GpuLinuxLaws {
         };
         start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
         start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
+        start.Environment[ChildVariable] = "1";
         using var p = System.Diagnostics.Process.Start(start)!;
         var output = p.StandardOutput.ReadToEndAsync();
         var errors = p.StandardError.ReadToEndAsync();
@@ -490,6 +491,9 @@ public static unsafe class GpuLinuxLaws {
     public static void Switch() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        if (InChild("gpu-linux/switch")) {
+            return;
         }
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var area = (nint)NativeMemory.AlignedAlloc((nuint)os.Frames("room"), 64);
@@ -566,6 +570,7 @@ public static unsafe class GpuLinuxLaws {
         var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), .. laws]) {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
+        start.Environment[ChildVariable] = "1";
         foreach (var name in SteamLayerSwitches.Append("MANGOHUD")) {
             start.Environment.Remove(name);
         }
@@ -588,6 +593,45 @@ public static unsafe class GpuLinuxLaws {
         }
         var lines = (output.Result + "\n" + errors.Result).Split('\n');
         return (lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode);
+    }
+
+    /// <summary>Set in a child run's environment: a law that runs itself in a child runs inline there.</summary>
+    const string ChildVariable = "PUCK_LAWS_CHILD";
+
+    /// <summary>
+    /// Runs the law in a child process (with this process's layers and validation), so a crash in the driver, a layer or
+    /// gpu after the law's threads end fails this law instead of ending the runner: true when it did, its lines echoed and
+    /// its outcome this law's; false inside the child, where the law runs inline.
+    /// </summary>
+    static bool InChild(string law) {
+        if (Environment.GetEnvironmentVariable(ChildVariable) == "1") {
+            return false;
+        }
+        var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), law]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        start.Environment[ChildVariable] = "1";
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(240_000)) {
+            p.Kill(true);
+            throw new LawFailure($"{law} in a child did not end in 240 s");
+        }
+        var lines = (output.Result + "\n" + errors.Result).Split('\n');
+        foreach (var line in lines.Where(l => l.Length > 0 && !l.StartsWith("peak ", StringComparison.Ordinal) && !l.StartsWith("memory: ", StringComparison.Ordinal) && !l.Contains("laws hold", StringComparison.Ordinal) && !l.StartsWith("pass ", StringComparison.Ordinal))) {
+            Console.WriteLine(line);
+        }
+        var summary = lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal));
+        if (summary is null) {
+            throw new LawFailure($"{law} in a child ended with {p.ExitCode} (signal {(p.ExitCode > 128 ? p.ExitCode - 128 : 0)}) before its summary: it did not end through the runner (a crash leaves its stacks with coredumpctl)");
+        }
+        var notRun = lines.FirstOrDefault(l => l.StartsWith(law + " (", StringComparison.Ordinal) && l.Contains("): not run: ", StringComparison.Ordinal));
+        if (notRun is not null) {
+            throw new LawFailure(notRun[(notRun.IndexOf("): not run: ", StringComparison.Ordinal) + 3)..]);
+        }
+        Assert.True(p.ExitCode == 0 && summary.StartsWith("1 of 1 laws hold", StringComparison.Ordinal), $"{law} in a child: {summary} {string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        return true;
     }
 
     /// <summary>The instance layers the loader inserted, by its VK_LOADER_DEBUG=layer lines.</summary>
