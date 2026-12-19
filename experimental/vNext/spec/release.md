@@ -18,8 +18,9 @@ Open: scheme rotation must re-establish trust in retained records before retirin
 ## 1. The manifest
 
 Write printable ASCII, one space between fields, no trailing spaces and LF after every line, in the order below.
-Unexpected syntax is `REL01`, a missing field or final LF `REL02`. Hashes are 64 lowercase hex digits (`REL03`).
-Numbers are decimal u64 without leading zeros and sizes count bytes. Sorted groups have unique keys (`REL06`).
+Unexpected syntax gives `REL01` and a missing line or final LF gives `REL02`. Write hashes as 64 lowercase hex
+digits (`REL03`). Sizes count bytes. Sorted groups have unique keys (`REL06`). Write decimal numbers without leading
+zeros. The bootstrap accepts u64 values but the stub accepts at most 19 digits (`REL04`).
 
 ```
 puck-release 1
@@ -60,10 +61,9 @@ The stub checks a new head before launch, in this order.
 2. Fetch the certificate by hash. Check its root, channel list and `now ≤ not-after` (`REL11`–`REL13`), then verify
    the certificate under that root and the manifest under the certified key (`REL14`).
 3. First install needs no history. Otherwise start from `tried` if present, else `manifest` and `sequence`.
-   The same name needs no update. Any other head must advance the sequence (`REL16`). Its immediate predecessor
-   must be the recorded name for a one-step advance. Across a gap follow parent hashes back to that name, checking
-   each intervening manifest and signer and requiring its sequence above the recorded one (65,536 loop iterations,
-   `REL15` if the walk fails).
+   The same name needs no update. Any other head must advance the sequence (`REL16`). For a one-step advance
+   require the recorded name as parent. Across a gap walk back by hash to that name, checking each intervening
+   manifest and signer and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure).
 4. Fetch every `object` and `world` and this platform's `stub` and `node`. Check each hash and exact size (`PKM20`)
    before mapping. Store the verified head and publish it atomically as active or on trial (§4).
 
@@ -132,12 +132,12 @@ Omit trailing zeros and require a nonzero newer name. Boot offers the newer and 
 Recheck and log a displaced aside, leaving its objects in the store.
 
 Use `puck run <store> [<server>] --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`
-once per played family. The stub substitutes the recording's WorldId and commands, takes no lock for that world
-and saves no line for it. Check the recording and named plans in the store before launch. List switches in increasing
-tick order. A checkpoint must match the world and have its plan and snapshot in the store. Resume after its tick,
-skipping earlier and equal switches. `--record` captures device worlds alongside replays.
+once per played family (up to 16). The stub substitutes the recording's WorldId and commands, takes no lock for
+that world and saves no line for it. Check the recording and named plans in the store before launch. List up to 16
+switches per family at strictly increasing positive ticks. A checkpoint must match the world and have its plan and
+snapshot in the store. Resume after its tick, skipping switches up to that tick. `--record` captures device worlds.
 
-Open: replay refuses late preparation (`NOD15`) and continues on the old plan instead of waiting.
+Open: waiting for late preparation during replay. Today the node refuses the switch (`NOD15`) and continues on the old plan.
 
 ### Selection and trial
 
@@ -149,9 +149,9 @@ falls back from `active` to `previous` and refuses if neither works.
   selection (`--selected`) or newly staged stub returns 2 to restart selection (at most 16 rounds).
 - Hold `trial` while trying a stub. Other selectors run `active`. An updater holding this lock can supersede an
   unstarted trial. A trial runs its own `tried` release without checking for a new head.
-- Verify or repair the trial program, mark attempts 1 and launch with `--trial`. On entry the stub writes 2.
-  Finding 1 means an interrupted start. Retry once, marking 2 first. Restore 0 on exit 3 or OS launch failure
-  (a close-on-exec pipe distinguishes Linux exec failure from exit 127). If marking fails, run `active`.
+- Verify or repair the trial program, mark attempts 1 and launch with `--trial`. If placement or marking fails, run
+  `active`. The stub tries to write 2 on entry. Finding 1 at the next launch permits one retry, marking 2 first.
+  Restore 0 on exit 3 or OS launch failure (a close-on-exec pipe distinguishes Linux exec failure from exit 127).
 - The node calls `host.ready` once each boot world completes a tick. Ignore worlds whose available saves are all
   missing or damaged by hash (checkpoint or snapshot). If all are lost wait 5 s after the last verdict. A held file
   or a whole but refused save still counts against the trial.
@@ -180,13 +180,13 @@ Use subsystem 2 for Windows GUI releases, 3 for console tools and reserve 10 for
    Use the parent prefix because the new manifest will name this stub by the hash of its final signed bytes.
 3. Choose `unsigned` or `signing={file}` (`REL29` for invalid settings). SignTool uses `sign /v /fd SHA256` with
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
-   (`/tr {timestamp} /td SHA256`, optional for test files), exit 0 and the unchanged program under the signature
-   (`REL28`). Require `WinVerifyTrust` success including chain revocation (`REL27`).
+   (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
+   and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
 4. Compute the plan closure (`Closure.cs`), sign the manifest and publish it. Repeat on a new parent.
    Releases carry no selector. Sign it separately with `puck-channel sign program`.
 
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
-A signed Windows program accepts offline cached trust success or exactly its own trust status, without querying
+A signed Windows program accepts offline `WinVerifyTrust` success or exactly its own trust status, without querying
 revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs and Linux skip this check.
 
 ## Refusals
