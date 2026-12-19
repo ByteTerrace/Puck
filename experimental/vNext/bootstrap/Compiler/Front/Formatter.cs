@@ -129,6 +129,7 @@ public sealed class Formatter {
 
     /// <summary>The space between two parts of a node: one, unless a mark stands close.</summary>
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
+        Kind(a.Last) == TokenKind.Greater && Kind(b.First) == TokenKind.Greater ? Space :  // keep two type ends distinct from a shift
         Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.Dot or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range
         || b.Node?.Kind is SyntaxKind.Arguments or SyntaxKind.Parameters
