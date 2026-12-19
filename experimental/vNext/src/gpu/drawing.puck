@@ -1,10 +1,8 @@
-// Drawing (spec/frame.md §2 to §4): a frame program's pipelines made ready, and the program recorded into a command buffer for the
-// image that a view is drawn to, a swapchain's, of which this module knows nothing more.
-//
-// A program slot owns its pipelines, one a pass, by their shaders; those that the other slot has too are one. One that the driver says spills is
-// refused (FRM02). It also owns a buffer in the machine's memory, with room for a present slot's bytes for each frame in flight: the frame thread
-// copies them as they are, and the shaders take them apart. A frame program is prepared into the slot the frame does not draw and taken at a frame
-// boundary, so nothing the frame thread reads is rewritten under execute.
+/// Frame programs (spec/frame.md §2 to §4): their pipelines made ready by the worker, and their passes recorded by the
+/// frame thread for the image that a `View` names.
+// A program slot owns its pipelines, one a pass, by their shaders; those that the other slot has too are one. It also owns a buffer in the
+// machine's memory, with room for a present slot's bytes for each frame in flight: the frame thread copies them as they are, and the shaders take
+// them apart. A program is prepared into the slot the frame does not draw and taken at a frame boundary, so nothing is rewritten under execute.
 raw module Drawing
 import Bytes
 import Device
@@ -43,7 +41,9 @@ export struct View {
   shown: u64                         // the world's time this view showed, in 1/65536ths of a tick, 0 with no slot
 }
 
+/// A pipeline and the shaders it is of.
 export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] handle: u64 }
+/// Those of a program, one a pass.
 export struct Pipelines { of: [Pipeline; most_passes] }
 
 /// A frame program made ready, and what it draws through.
@@ -58,9 +58,9 @@ export struct Prepared {
   bytes: ptr                         // where the buffer lies for the processor
 }
 
-/// The swapchain worker writes the layout, the sets, made and a program slot while it prepares, and the slot's number
-/// reaches the frame thread last (src/node/frames.puck). The frame thread reads those and writes its view and
-/// mismatched.
+/// The two program slots and what they share.
+// The worker writes the layout, the sets, made and a program slot while it prepares, and the slot's number reaches the frame thread last
+// (src/node/frames.puck). The frame thread reads those and writes its view and mismatched.
 export struct Block {
   shows: u64                         // the set layout: one storage buffer
   layout: u64                        // every pipeline's: that and what is pushed; 0 until the first program
@@ -397,8 +397,8 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
     Vk.destroyPipeline(d = &d.vk, pipeline = load(u64, made))
     return Outcome.spills
   }
-  Bytes.copy(to = address(out.vertex), from = address(pass.vertex), count = 32)
-  Bytes.copy(to = address(out.fragment), from = address(pass.fragment), count = 32)
+  out.vertex = pass.vertex
+  out.fragment = pass.fragment
   out.handle = load(u64, made)
   return Outcome.ready
 }
@@ -606,10 +606,9 @@ fn spill_statistic(name: ptr) -> bool {
 
 // ---- prepare: a program
 
-/// Prepares a frame program into slot which (0 or 1), which the frame must not be drawing. For presenting: its
-/// pipelines, built here, never on the frame thread; those the slot had and this program does not use are destroyed.
-/// present and schema are the plan's present fields' size and schema (spec/plan.md §2), which every slot read must
-/// match. Where it is refused the slot is empty, and the log says why (FRM10).
+/// Makes a frame program ready in the program slot `which`, 0 or 1, that no frame draws from; `present` and `schema`
+/// are the size and the schema of what its plan shows. Where it is refused the slot is empty, and the log says why
+/// (FRM10).
 export fn prepare(
   host: Host,
   d: &Device.Block,
@@ -701,9 +700,9 @@ fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i
 
 // ---- execute: the present slot
 
-/// What was read of the present slots (spec/layout.md §10): its bytes are in the frame's room of the buffer.
-export struct Slot { read: Read previous: bool tick: u64 }
-export enum Read: u32 {
+// What was read of the present slots (spec/layout.md §10): its bytes are in the frame's room of the buffer.
+struct Slot { read: Read previous: bool tick: u64 }
+enum Read: u32 {
   nothing = 0
   whole = 1
   mismatched = 2                     // its schema is not the plan's
@@ -774,9 +773,8 @@ struct FrameCall {
   push: Pushed
 }
 
-/// Records the frame program of slot which for a view: one rendering over all of its image, cleared, in which each pass
-/// is drawn over those before it from the present slot that at falls in; a pass that shows something draws nothing
-/// until a slot is published.
+/// Records the program of slot `which` into a view: the image cleared, then each pass over those before it, from the
+/// world at the time `at`. A pass that shows something draws nothing until a tick is published.
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
   if v.commands == null { return Drawn.no_commands }
   if w.programs[which & 1].program == null { return Drawn.no_program }

@@ -135,13 +135,14 @@ public sealed class Lowering {
         var b = new Body(this, f);
         var bindings = new List<Binding?>();
         foreach (var p in f.Parameters) {
-            b.Set(p, [b.Parameter(p.Name, PType.I32)]);
-            bindings.Add(new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
+            b.Set(p, [b.Parameter(p.Name, p.Type.Held!)]);
+            bindings.Add(stage == Stage.Fragment ? Binding.At(p.Index) : new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
         }
         b.Run(f.Body);
+        b.Discard();
         return b.Finish(f.Name, f.Result.Leaves.ToArray(), Effect.Gpu, b.Returned()) with {
             ParamBindings = bindings.ToArray(),
-            ResultBindings = new Binding?[] { stage == Stage.Vertex ? new Binding("position") : Binding.At(0) },
+            ResultBindings = stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : new Binding?[] { Binding.At(0) },
             Stage = stage,
             Push = pass.Shown(module.State!).Size > 0 ? Frame.Name : null,
         };
@@ -160,6 +161,8 @@ public sealed class Lowering {
         /// <summary>Whether, and how, the code has left what encloses it: one of the three above, or 0.</summary>
         readonly Variable left = new("left", Ty.U32, VariableKind.Local, default);
         readonly Variable result;
+        /// <summary>Whether a fragment has no colour; asked once, at its end, since PIR has no early exit.</summary>
+        readonly Variable discarded = new("discarded", Ty.Bool, VariableKind.Local, default);
         readonly bool flagged;
 
         public Value? Old { get; set; }
@@ -175,6 +178,9 @@ public sealed class Lowering {
             }
             if (function.Result != Ty.None) {
                 Set(result, Zeros(function.Result));
+            }
+            if (Written(function.Body).Contains(discarded)) {
+                Set(discarded, [Constant(PType.Bool, 0)]);
             }
         }
 
@@ -231,6 +237,13 @@ public sealed class Lowering {
             }
         }
 
+        /// <summary>Ends a fragment that discards, where it does.</summary>
+        public void Discard() {
+            if (Written(function.Body).Contains(discarded)) {
+                Add(new If(Seq<Value>.Empty, now[discarded][0], new Region(Seq<Value>.Empty, new Instr[] { new Discard(), new Yield(Seq<Value>.Empty) }), null));
+            }
+        }
+
         public Value[] Returned() => function.Result == Ty.None ? [] : now[result];
 
         public Function Finish(string name, Seq<PType> results, Effect effect, Value[] returned) {
@@ -284,6 +297,10 @@ public sealed class Lowering {
             void Visit(Statement s) {
                 switch (s) {
                     case Store x: set.Add(x.Place.Root); break;
+                    case Leave { Discards: true }:
+                        set.Add(discarded);
+                        set.Add(left);
+                        break;
                     case Leave:
                         set.Add(result);
                         set.Add(left);
@@ -370,6 +387,9 @@ public sealed class Lowering {
                     break;
                 }
                 case Leave l:
+                    if (l.Discards) {
+                        now[discarded] = [Constant(PType.Bool, 1)];
+                    }
                     if (l.Value is { } value) {
                         now[result] = Eval(value);
                     }
@@ -527,6 +547,17 @@ public sealed class Lowering {
         /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
         bool Early(Expr e) => e.Eager && owner.beliefs is null;
 
+        /// <summary>Whether what is evaluated stands behind a condition that may not hold: then nothing is said of its ranges, which may rest on that.</summary>
+        bool sooner;
+
+        Value[] Sooner(Expr e) {
+            var was = sooner;
+            sooner = true;
+            var values = Eval(e);
+            sooner = was;
+            return values;
+        }
+
         /// <summary>What has been evaluated, while the laws watch for a call, an atomic or a read that the checker uses twice and did not keep.</summary>
         HashSet<Expr>? met = Watched ? new(ReferenceEqualityComparer.Instance) : null;
 
@@ -544,7 +575,7 @@ public sealed class Lowering {
                 throw new InvalidOperationException($"a {e.GetType().Name} that gives {e.Type} would be evaluated twice in '{function.Name}'; keep its value");
             }
             var made = Made(e);
-            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed)) {
+            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
                 Proved(made[0], e, true);
                 beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
@@ -596,7 +627,7 @@ public sealed class Lowering {
                 case Logic l: {
                     var a = One(l.A);
                     if (Early(l.B)) {
-                        var b = One(l.B);
+                        var b = Sooner(l.B)[0];
                         return [Emit(v => new Binary(v, l.And ? Arith.And : Arith.Or, Mode.Proved, a, b), "t", PType.Bool)];
                     }
                     return Chosen(a, Ty.Bool, () => l.And ? [One(l.B)] : [Constant(PType.Bool, 1)], () => l.And ? [Constant(PType.Bool, 0)] : [One(l.B)]);
@@ -604,7 +635,7 @@ public sealed class Lowering {
                 case Choose c: {
                     var condition = One(c.Condition);
                     if (Early(c.A) && Early(c.B)) {
-                        var (a, b) = (Eval(c.A), Eval(c.B));
+                        var (a, b) = (Sooner(c.A), Sooner(c.B));
                         return [.. a.Zip(b, (x, y) => Emit(v => new Pir.Select(v, condition, x, y), "t", x.Type))];
                     }
                     return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B));
@@ -615,6 +646,9 @@ public sealed class Lowering {
                 }
                 case Cast c: {
                     var x = One(c.A);
+                    if (c.Op is ConvertOp.Floor or ConvertOp.Round && x.Type.Kind == Kind.Float32) {
+                        return [Emit(v => new Shade(v, c.Op == ConvertOp.Floor ? ShadeOp.Floor : ShadeOp.Nearest, new[] { x }), "whole", c.Type.Held!)];
+                    }
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
                 case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
@@ -731,6 +765,7 @@ public sealed class Lowering {
                     }
                     return [ShownAs(s.Stored, owner.ShownAt(s.Field.Index) + s.Offset, past)];
                 }
+                case Shading s: return [Shaded(s)];
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
             }
@@ -764,7 +799,9 @@ public sealed class Lowering {
                         : Of(Arith.Shr, Signed(Whole(Arith.Shl, low, left)), Constant(PType.I32, left), PType.I32);
                 }
                 return kind switch {
-                    Kind.Fixed64 => Of(Arith.Add, Scaled(Float(Signed(Load(1))), 65536), Scaled(Float(low), 1f / 65536), PType.Float32),
+                    // The whole part first: below 2^24 it is exact, so that a small negative number keeps its last bits.
+                    Kind.Fixed64 => Of(Arith.Add, Of(Arith.Add, Scaled(Float(Signed(Load(1))), 65536), Float(Whole(Arith.Shr, low, 16)), PType.Float32),
+                        Scaled(Float(Whole(Arith.And, low, 0xFFFF)), 1f / 65536), PType.Float32),
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
                     _ => low,
@@ -780,6 +817,29 @@ public sealed class Lowering {
             }
             var lanes = Enumerable.Range(0, t.Lanes).Select(One).ToArray();
             return lanes.Length == 1 ? lanes[0] : Emit(v => new Construct(v, lanes), "shown", PType.Vec(lanes[0].Type.Kind, lanes.Length));
+        }
+
+        /// <summary>What the language names, of what the devices compute: angles in turns, and a meaning where theirs has none.</summary>
+        Value Shaded(Shading s) {
+            var t = s.Type.Held!;
+            var lanes = s.Args.Max(a => a.Type.Held!.Lanes);
+            var type = lanes == 1 ? PType.Float32 : PType.Vec(Kind.Float32, lanes);
+            Value Of(ShadeOp op, params Value[] args) => Emit(v => new Shade(v, op, args), "t", args[0].Type);
+            Value With(Arith op, Value a, float b) => Emit(v => new Binary(v, op, Mode.Proved, a, Constant(a.Type, Bits(b))), "t", a.Type);
+            var x = s.Args.Select(One).Select(v => v.Type == type ? v : Emit(w => new Construct(w, Enumerable.Repeat(v, lanes).ToArray()), "t", type)).ToArray();
+            switch (s.Name) {
+                case "sqrt": return Of(ShadeOp.Sqrt, With(Arith.Max, x[0], 0));
+                case "pow": return Of(ShadeOp.Pow, With(Arith.Max, x[0], 0), x[1]);
+                // A device is exact near no turn at all, so the whole ones go first.
+                case "shade_sin" or "shade_cos": return Of(s.Name == "shade_sin" ? ShadeOp.Sin : ShadeOp.Cos, With(Arith.Mul, Of(ShadeOp.Fract, x[0]), MathF.Tau));
+                case "shade_angle": {
+                    var (across, up, none) = (Lane(x[0], 0), Lane(x[0], 1), Constant(PType.Float32, 0));
+                    Value Zero(Value v) => Emit(c => new Compare(c, Cmp.Eq, v, none), "none", PType.Bool);
+                    var nowhere = Emit(v => new Binary(v, Arith.And, Mode.Proved, Zero(across), Zero(up)), "nowhere", PType.Bool);
+                    return Emit(v => new Pir.Select(v, nowhere, none, With(Arith.Mul, Of(ShadeOp.Atan2, up, across), 1 / MathF.Tau)), "t", t);
+                }
+                default: return Of(s.Name switch { "fract" => ShadeOp.Fract, "exp" => ShadeOp.Exp, _ => ShadeOp.SmoothStep }, x);
+            }
         }
 
         /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>
@@ -806,10 +866,17 @@ public sealed class Lowering {
             }
         }
 
+        /// <summary>A constant that is not what was proved of it: no run comes here, as in the first question of <c>while x == 0 or 9 / x > 1</c>. Any number that fits will do.</summary>
+        bool Unmet(Value v, Expr e) => regions.SelectMany(r => r.Constants).FirstOrDefault(c => c.Value == v).Key.Item2 is { Count: > 0 } lanes
+            && lanes.Select(l => Literals.Value(v.Type.Element, l)).Any(l => l < e.Range.Low || l > e.Range.High || e.Range.ExcludesZero && l == 0);
+
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {
-            if (e is Literal || (!always && e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High)) {
+            if (e is Literal || (!always && (sooner || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
                 return v;
+            }
+            if (Unmet(v, e)) {
+                return Constant(v.Type, Literals.Bits(v.Type.Element, e.Range.High != 0 ? e.Range.High : e.Range.Low));
             }
             return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low <= 0 && e.Range.High >= 0), v.Name.Split('.')[0], v.Type);
         }
@@ -911,5 +978,5 @@ public static class Optimizer {
     }
 
     /// <summary>An instruction whose only effect is its results; an atomic's is also its write and its order. A proved division cannot trap.</summary>
-    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Pir.Fault) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard or Pir.Fault) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }

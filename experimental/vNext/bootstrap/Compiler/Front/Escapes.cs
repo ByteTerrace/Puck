@@ -190,6 +190,6 @@ sealed class Escapes {
         Operate x => [x.A, x.B], Apply x => [x.A], Comparison x => [x.A, x.B], Logic x => [x.A, x.B], Choose x => [x.Condition, x.A, x.B], Limit x => [x.X, x.Low, x.High],
         Cast x => [x.A], Build x => x.Parts, Pick x => [x.From], TableRead x => [x.At], MemoryRead x => [x.At], Sequence x => [x.Then], Vouched x => [x.At], Retyped x => [x.A],
         AtomicUpdate x => x.Expected is null ? [x.At, x.Operand] : [x.At, x.Expected, x.Operand], Advance x => [x.From, x.By], WideProduct x => [x.A, x.B], ShaStep x => x.Words,
-        ProcessorQuery x => [x.Leaf, x.Subleaf], CarryStep x => [x.A, x.B, x.In], Corner x => [x.At], Invoke x => x.Args, _ => [],
+        ProcessorQuery x => [x.Leaf, x.Subleaf], CarryStep x => [x.A, x.B, x.In], Corner x => [x.At], Shading x => x.Args, Invoke x => x.Args, _ => [],
     };
 }

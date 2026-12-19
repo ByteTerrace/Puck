@@ -67,10 +67,7 @@ fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
   let until = Cas.waits_until()
   while at < size bound 1048576 {
     let got = Os.read(file = file, buffer = bytes + at, count = wrap(size - at))
-    if got == 18446744073709551615 and Os.in_use() and Os.now_ns() < until {
-      Os.sleep_ms(milliseconds = 10)
-      continue
-    }
+    if got == 18446744073709551615 and Cas.again(until = until) { continue }
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }
@@ -125,15 +122,10 @@ fn have(root: ptr, to: &Record) -> bool {
 }
 
 fn take_lock(root: ptr) -> u64 {
-  let path = stack(1024)
-  let n = Bytes.append(to = path, at = 0, text = root)
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/lock")
+  let path = Cas.path_of(root = root, after = "/lock", name = "", out = stack([u8; 1024]))
   let until = Cas.waits_until()
   var lock = Os.lock_file(path = path)
-  while lock == 0 and Os.in_use() and Os.now_ns() < until bound 4294967295 {
-    Os.sleep_ms(milliseconds = 1)
-    lock = Os.lock_file(path = path)
-  }
+  while lock == 0 and Cas.again(until = until) bound 4294967295 { lock = Os.lock_file(path = path) }
   if lock == 0 { Cas.note(what = "lock", path = path) }
   return lock
 }

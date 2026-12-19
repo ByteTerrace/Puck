@@ -468,6 +468,17 @@ public sealed class Parser {
                 var b = Use();
                 return new Select(One(a.Type), c, a, b);
             }
+            case "shade": {
+                var word = Take(T.Word, "what it computes");
+                var shade = Enum.TryParse<ShadeOp>(word.Text, true, out var known) ? known : throw Bad(word.Line, word.Column, "one of shade's operations (spec/pir.md §3)", word.Text);
+                Expect(":");
+                var type = Type();
+                var of = new List<Value> { Use() };
+                while (Accept(",")) {
+                    of.Add(Use());
+                }
+                return new Shade(One(type), shade, of.ToArray());
+            }
             case "clamp": {
                 var x = Use();
                 Expect(",");
@@ -526,6 +537,8 @@ public sealed class Parser {
                 Expect("+");
                 return new Load(One(type), a, Int("a byte offset"));
             }
+            case "discard":
+                return new Discard();
             case "store": {
                 None();
                 var v = Use();

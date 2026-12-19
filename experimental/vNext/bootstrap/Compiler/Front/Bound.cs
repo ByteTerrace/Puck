@@ -96,6 +96,8 @@ public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32,
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
     public override bool Eager => false;
 }
+/// <summary>What a shader computes over floats by the name that the source has for it.</summary>
+public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
 
 /// <summary>What a call reaches.</summary>
@@ -119,7 +121,10 @@ public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> 
 public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body) : Statement;
 /// <summary>While its condition holds, which is at most <see cref="Bound"/> times, as its body sees to; 0 where nothing bounds it.</summary>
 public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement;
-public sealed record Leave(Expr? Value) : Statement;
+public sealed record Leave(Expr? Value) : Statement {
+    /// <summary>Whether a fragment leaves here with no colour: what was there before it stays.</summary>
+    public bool Discards { get; init; }
+}
 /// <summary>Ends the program, where the text at an address says.</summary>
 public sealed record Fault(Expr At) : Statement;
 public sealed record Break : Statement;
@@ -136,6 +141,8 @@ public static class ExampleReport {
 }
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
+    /// <summary>What follows the name of a function's float form: the second body under one name, which a shader gets (spec/lang.md §5).</summary>
+    public const string Float = ".float";
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];
@@ -151,6 +158,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public string? Node { get; set; }
     /// <summary>What it does that only a machine, a host or another module can answer, when it does: no example has it.</summary>
     public (Span At, string Why)? Beyond { get; set; }
+    /// <summary>Where it computes what only a shader does, when it does: then no other code calls it.</summary>
+    public (Span Span, string Name)? Shades { get; set; }
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
@@ -171,6 +180,8 @@ public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
     public float[] Clear { get; set; } = [0, 0, 0, 1];
     public List<Sampled> Samples { get; } = [];
+    /// <summary>What the vertex gives beside its place and the fragment takes, in order.</summary>
+    public List<Variable> Between { get; } = [];
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;

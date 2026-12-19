@@ -78,13 +78,13 @@ NVIDIA's `Local Memory Size` can be 68719476736 on spill-free code.
 
 In `lang.md` §1, `draw 3` draws one unculled triangle-list instance, `draw 3, instances = 8` eight of them (`firstVertex = 0`, `firstInstance = 0`, full
 positive-height viewport, linear RGBA tuples), with `corner(0..2)` giving `(-0.5, -0.5)`, `(0, 0.5)` and `(0.5, -0.5)`.
-Bind `i` to the vertex index, `n` to the instance index, `position` to clip position and `color0` to location 0.
+Bind `i` to the vertex index, `n` to the instance index, `position` to clip position and `color0` to location 0. What else a vertex gives has locations 0, 1, … in its order, and whole numbers are `Flat`.
 
 State reaches both graphics stages as the bytes it has in memory, in one storage buffer of `u32` words at set 0,
 binding 0. A prepared program owns the buffer, in memory of the machine's that the processor writes and that needs no
 flush, with room for each frame in flight. Under the pin the frame thread copies a present slot's two halves into this
 frame's room (`layout.md` §10), and the shaders take the words apart: a `u8`, `i8`, `u16` or `i16` from its word, a
-`fixed64` from two as `i32(high) × 65536 + low / 65536`. Fixed fields lie between the halves. What an index chose is the newest half's: an
+`fixed64` from two as `(i32(high) × 65536 + low >> 16) + (low & 65535) / 65536`, whose first sum is exact below 2²⁴. Fixed fields lie between the halves. What an index chose is the newest half's: an
 array may be a ring, whose slot held something else a tick ago.
 
 Every pipeline has one layout: that set, and 12 pushed bytes {u32 now, u32 before, float32 between}. `now` and `before`
