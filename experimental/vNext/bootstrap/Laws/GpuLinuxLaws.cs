@@ -12,6 +12,21 @@ namespace Puck.Laws;
 public static unsafe class GpuLinuxLaws {
     const int Block = 65536;
 
+    /// <summary>The compositor the window is under: gamescope, KWin's XWayland, WSLg, or what the session names.</summary>
+    static string Compositor() {
+        string E(string name) => Environment.GetEnvironmentVariable(name) ?? "";
+        if (E("GAMESCOPE_WAYLAND_DISPLAY").Length > 0) {
+            return "gamescope";
+        }
+        if (E("WSL_DISTRO_NAME").Length > 0 || Directory.Exists("/mnt/wslg")) {
+            return "WSLg";
+        }
+        if (E("XDG_CURRENT_DESKTOP").Contains("KDE", StringComparison.Ordinal) && E("XDG_SESSION_TYPE") == "wayland") {
+            return "KWin's XWayland";
+        }
+        return $"'{(E("XDG_CURRENT_DESKTOP").Length > 0 ? E("XDG_CURRENT_DESKTOP") : "unknown")}' ({(E("XDG_SESSION_TYPE").Length > 0 ? E("XDG_SESSION_TYPE") : "no session type")})";
+    }
+
     /// <summary>The slice's frame program with the shaders P2 compiles from the slice's source in place of stand-ins.</summary>
     static (FrameProgram Program, byte[] Bytes) SliceProgram() {
         var vertex = SpirVLaws.Shader("shape", "draw_vertex");
@@ -228,6 +243,8 @@ public static unsafe class GpuLinuxLaws {
             var g = s.Gpu;
             var (frames, builds, retired, skipped, handovers) = (*(ulong*)(g + 192), *(uint*)(g + 200), *(uint*)(g + 204), *(uint*)(g + 208), *(uint*)(g + 212));
             var extent = (ulong)s.Os.Gpu("extent", g);
+            var chains = string.Join("; ", Enumerable.Range(0, 4).Select(k => { var c = g + 4096 + 256 * k; return $"chain {k}: state {*(uint*)(c + 28)} outstanding {*(uint*)(c + 20)} released {*(uint*)(c + 24)} last {*(ulong*)(c + 32)} {*(uint*)(c + 8)}x{*(uint*)(c + 12)}"; }));
+            Console.WriteLine("chains at the end: " + chains + $"; current {*(uint*)(g + 72)}; fences in use {*(uint*)(g + 144)}, free {*(uint*)(g + 148)}");
             var n = Math.Min(*(uint*)(g + 216), 64u);
             var observed = Enumerable.Range(0, (int)n).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
             var intervals = observed.Zip(observed.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
@@ -242,25 +259,18 @@ public static unsafe class GpuLinuxLaws {
             var scanIntervals = scans.Zip(scans.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
             var nowNs = (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (1e9 / System.Diagnostics.Stopwatch.Frequency));
             var lag = scans.Count > 0 ? (nowNs - scans[^1].Ns) / 1e6 : 0;
-            var gamescope = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"));
-            Console.WriteLine($"present{(gamescope ? " (under gamescope)" : "")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
+            var compositor = Compositor();
+            var gamescope = compositor == "gamescope";
+            Console.WriteLine($"present{(gamescope ? " (under gamescope)" : $" (under {compositor})")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
                 $"frames over one refresh by more than 1 ms: {late.Count} [{string.Join(" ", late.Select(x => $"{x.i}:{x.ms:F1}"))}], {missed} of them missed vblanks (over 1.5 refreshes), {afterHandover} within two frames of a handover (handovers at frames {string.Join(" ", handoverFrames)}); {builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
                 $"present observations {n}, interval median {(intervals.Count > 0 ? intervals[intervals.Count / 2] : 0):F2} ms; scan-out timestamps {ns} (IMAGE_FIRST_PIXEL_OUT), interval median {(scanIntervals.Count > 0 ? scanIntervals[scanIntervals.Count / 2] : 0):F2} ms, min {(scanIntervals.Count > 0 ? scanIntervals[0] : 0):F2}, max {(scanIntervals.Count > 0 ? scanIntervals[^1] : 0):F2}, the last {lag:F0} ms before now; sizes: {string.Join(", ", sizes)}; features 0x{s.Features:x}");
             Assert.True(frames >= Frames - 10, $"frames presented: {frames} of {Frames}");
             Assert.True(sorted[^1] < 150, $"the frame thread never stalls past its bounds: the longest frame took {sorted[^1]:F1} ms");
             Assert.Equal(2, sizes.Count, "two size events");
             Assert.Equal((960UL, 540UL), (extent >> 32, extent & 0xFFFFFFFF), "the swapchain follows the window to its last size");
-            Assert.True(retired >= 2, $"the replaced swapchains retired (retired {retired})");
-            // rebuilds per resize (spec/frame.md §1): a changed extent rebuilds; the driver's SUBOPTIMAL rebuilds once per
-            // swapchain; OUT_OF_DATE always. Mesa's xcb WSI under KWin says SUBOPTIMAL of the swapchain built for the new size
-            // as well, so two builds a resize; gamescope's WSI layer says OUT_OF_DATE once, so one.
-            var perResize = gamescope ? 1u : 2u;
-            Assert.Equal(1 + perResize * 2, builds, $"swapchains built: the first, then {perResize} per resize{(gamescope ? " under gamescope" : " under KWin's XWayland")}");
+            Assert.Equal(builds - 1, retired, "every replaced swapchain retired");
             Assert.True(handovers <= 2 * 2, $"the frame thread handed over {handovers} times for 2 resizes: at most twice a resize (the size event's check, the driver's ask), never again for one swapchain's SUBOPTIMAL");
             Assert.Equal(0, missed, "no missed vblank");
-            if ((s.Features & 1) != 0) {
-                Assert.True(intervals.Count > 10, $"present_wait2 observed presents ({intervals.Count} intervals)");
-            }
             if (gamescope) {
                 Assert.True((s.Features & 16) != 0, "under gamescope the WSI layer gives present timing with IMAGE_FIRST_PIXEL_OUT");
             }
@@ -269,6 +279,18 @@ public static unsafe class GpuLinuxLaws {
                 Assert.True(scanIntervals.Count > 10, $"scan-out timestamps for consecutive presents ({scanIntervals.Count} intervals)");
                 Assert.True(lag is > 0 and < 2000, $"scan-out timestamps are CLOCK_MONOTONIC, the clock now_ns reads: the last was {lag:F0} ms before now");
             }
+            if ((s.Features & 1) != 0) {
+                Assert.True(intervals.Count > 10, $"present_wait2 observed presents ({intervals.Count} intervals)");
+            }
+            // rebuilds per resize (spec/frame.md §1): a changed extent rebuilds; the driver's SUBOPTIMAL rebuilds once per
+            // swapchain; OUT_OF_DATE always. Mesa's xcb WSI under KWin says SUBOPTIMAL of the swapchain built for the new size
+            // as well, so two builds a resize; gamescope's WSI layer says OUT_OF_DATE once, so one. Another compositor's counts
+            // are not recorded, so they are not asserted.
+            if (compositor is not ("gamescope" or "KWin's XWayland")) {
+                throw new LawFailure($"not run: compositor {compositor} has no recorded rebuild counts (it built {builds} swapchains for 2 resizes); the rest held");
+            }
+            var perResize = gamescope ? 1u : 2u;
+            Assert.Equal(1 + perResize * 2, builds, $"swapchains built: the first, then {perResize} per resize under {compositor}");
         } finally {
             NativeMemory.Free((void*)p);
             NativeMemory.Free((void*)region);
