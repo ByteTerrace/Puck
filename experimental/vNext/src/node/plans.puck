@@ -1,8 +1,7 @@
-/// A plan (spec/plan.md) read once, checked, and indexed for the ticks that follow. The index lies in memory its opener
-/// gives, and says where things are in the plan's own bytes, which have to stay as long as it does.
+/// A plan (spec/plan.md) read, checked, indexed and run. Raw, since a world's tick is machine code that takes addresses
+/// (spec/abi.md §1), which `wire` and `advance` give it, and since its opener gives the memory for the index.
 ///
-/// An instance's code and its TickEnv take addresses (spec/abi.md §1): `wire` and `advance` have them, and the memory
-/// for the index.
+/// The index says where things are in the plan's own bytes, which have to stay as long as it does.
 raw module Plans
 import Bytes
 import Layouts

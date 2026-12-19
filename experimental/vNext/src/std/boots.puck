@@ -1,68 +1,74 @@
-// The boot record (spec/abi.md §1): what the stub tells the node each time it calls run: a header, the worlds, then each world's scheduled
-// switches.
+/// The boot record (spec/abi.md §1): what the stub tells the node as it calls run. A header, the worlds, then the
+/// switches of them all. The stub writes it and the node reads it where it lies, so only its address goes from one to
+/// the other.
 raw module Boots
-import Bytes
 import Identities
+import Views
 
-// The stub writes these (src/stub/stub.puck, boot), and the node reads them where they lie.
+/// The record's version; a node reads no other.
 export const version: u32 = 3
+/// How the record begins.
 export struct Boot {
-  version: u32 bytes: u32 reason: u32 ordinal: u32
+  version: u32 bytes: u32
+  reason: u32          /// why the node runs, 1 to 3; 3 asks it to take over from a running one
+  ordinal: u32         /// the first of the node's thread entries
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
-  worlds: u32 flags: u32   // bit 0: each world of devices keeps what its seats do
+  worlds: u32
+  flags: u32           /// bit 0: each world of devices keeps what its seats do
 }
-// A world to run: its recording is zero when its seats are the devices; newer is the checkpoint it resumes from (spec/input.md §4) and older the one
-// that continued, which it resumes from when newer is damaged or refused, zeros for one it lacks; and where its switches begin among them all.
+/// A world to run.
 export struct Entry {
-  plan: [u8; 32] recording: [u8; 32] identity: Identities.Identity newer: [u8; 32] older: [u8; 32] switches: u32
-  first: u32
+  plan: [u8; 32]
+  recording: [u8; 32]  /// zeros where its seats are the devices
+  identity: Identities.Identity
+  newer: [u8; 32]      /// the checkpoint it resumes from (spec/input.md §4)
+  older: [u8; 32]      /// and the one before it, for when that is damaged or refused; zeros for one it lacks
+  switches: u32
+  first: u32           /// where its switches begin among them all
 }
+/// A switch that the schedule has.
 export struct Scheduled { at: u64 plan: [u8; 32] }
 
-// Whether the record is one this node reads, whole and in order (ABI06).
+/// Its worlds.
+export fn entries(boot: &Boot) -> &[Entry] {
+  return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, 15339168))
+}
+
+/// The switches of all its worlds.
+export fn switches(boot: &Boot) -> &[Scheduled] {
+  let at = size(Boot) + u64(boot.worlds) * size(Entry)
+  return claim(&[Scheduled], address(boot) + at, sat(u64(boot.bytes) - at) / size(Scheduled))
+}
+
+/// The switches of one.
+export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
+  let all = switches(boot = &boot)
+  let own = all[entry.first..u64(entry.first) + u64(entry.switches)] else { return all[0..0] }
+  return own
+}
+
+/// Whether the record is one this node reads, whole and in order (ABI06).
 export fn good(boot: &Boot) -> bool {
   if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags > 1 { return false }
-  if size(Boot) + u64(boot.worlds) * size(Entry) > u64(boot.bytes) { return false }
+  let all = switches(boot = &boot)
+  if size(Boot) + u64(boot.worlds) * size(Entry) + length(all) * size(Scheduled) != u64(boot.bytes) { return false }
+  let worlds = entries(boot = &boot)
   var total: u64 = 0
-  for i in 0..boot.worlds bound 4294967295 {
-    let entry = world(boot = address(boot), i = i)
-    if Bytes.blank(from = address(Entry(entry).plan), count = 32)
-        or load(u8, address(Entry(entry).identity.family)) == 0 {
-      return false
-    }
-    if i > 0 and order(a = world(boot = address(boot), i = i - 1), b = entry) >= 0 { return false }
-    if u64(Entry(entry).first) != total { return false }
-    total = wrap(total + u64(Entry(entry).switches))
-    if wrap(size(Boot) + u64(boot.worlds) * size(Entry) + total * size(Scheduled)) > u64(boot.bytes) { return false }
-    var last_tick: u64 = 0
-    for k in 0..Entry(entry).switches bound 4294967295 {
-      let item = scheduled(boot = address(boot), i = i, k = k)
-      if Scheduled(item).at <= last_tick or Bytes.blank(from = address(Scheduled(item).plan), count = 32) {
-        return false
-      }
-      last_tick = Scheduled(item).at
+  for i in 0..length(worlds) bound 16777216 {
+    let one = &worlds[i]
+    if Views.blank(of = one.plan) or one.identity.family[0] == 0 or u64(one.first) != total { return false }
+    if i > 0 and not Identities.before(a = &worlds[i - 1].identity, b = &one.identity) { return false }
+    total = wrap(total + u64(one.switches))
+    if total > length(all) { return false }
+    let own = switches_of(boot = &boot, entry = &one)
+    var last: u64 = 0
+    for k in 0..length(own) bound 4294967295 {
+      if own[k].at <= last or Views.blank(of = own[k].plan) { return false }
+      last = own[k].at
     }
   }
-  return wrap(size(Boot) + u64(boot.worlds) * size(Entry) + total * size(Scheduled)) == u64(boot.bytes)
+  return total == length(all)
 }
 
-// Where entry a stands to entry b: by family, then by nonce, which lie side by side.
-export fn order(a: ptr, b: ptr) -> i32 {
-  return Bytes.order(
-    a = address(Entry(a).identity.family),
-    a_count = 80,
-    b = address(Entry(b).identity.family),
-    b_count = 80,
-  )
-}
-
+/// Whether each world of devices is to keep what its seats do.
 export fn record(boot: &Boot) -> bool { return boot.flags & 1 == 1 }
-
-// Where world i's Entry lies.
-export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * size(Entry) }
-
-// Where switch k of world i lies. They stay in the read-only boot record for the duration of run.
-export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
-  let index = u64(Entry(world(boot = boot, i = i)).first) + u64(k)
-  return world(boot = boot, i = Boot(boot).worlds) + wrap(index * size(Scheduled))
-}

@@ -13,7 +13,7 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// is the first install, which the selector runs too.
-raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Replays, Root, Saves, Sha256, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Replays, Root, Saves, Terminal, Updates
 import Os
 import Bytes
 import Cas
@@ -254,8 +254,8 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
   let id = stack([u8; 32])
   for i in played..min(l.worlds, 48) {
     let row = &l.rows[i]
-    Identities.world(of = &row.identity, out = address(id))
-    let found = Records.find(r = &r, id = address(id)) else {
+    Identities.world(of = &row.identity, out = id)
+    let found = Records.find(r = &r, id = id) else {
       Terminal.say(text = "refused REL17: the install record was put back while the game started; start it again\n")
       return Exit.refused
     }
@@ -284,7 +284,7 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
     let family = Identities.family(of = &of)
     let row = &l.rows[l.worlds] else { break }
     if not Release.plan_of(text = text, key = "world ", name = family, plan = plan) { continue }
-    Identities.world(of = &of, out = address(id))
+    Identities.world(of = &of, out = id)
     match Cas.take_world(root = l.root, id = id, until = until) {
       taken { }
       busy {
@@ -306,7 +306,7 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
       }
     }
     row.plan = plan
-    Bytes.copy(to = address(row.identity), from = address(of), count = size(Identities.Identity))
+    row.identity = of
     l.worlds = wrap(l.worlds + 1)
   }
   return if elsewhere and l.worlds == 0 then Exit.elsewhere else Exit.good
@@ -317,17 +317,17 @@ fn say_world(family: [u8], id: [u8; 32], what: [u8]) {
   Terminal.say_name(before = " ", name = id[0..4], after = what)
 }
 
-// By insertion, into the order that the boot record has (Boots.order).
+// By insertion, into the order that the boot record has (Identities.before).
 fn sort(rows: &[Boots.Entry; 48], count: u32) {
-  let held = stack(size(Boots.Entry))
+  let held = stack(Boots.Entry)
   for i in 1..min(count, 48) {
     for k in 0..i {
       let high = &rows[wrap(i - k)] else { break }
       let low = &rows[wrap(i - k - 1)] else { break }
-      if Boots.order(a = address(low), b = address(high)) <= 0 { break }
-      Bytes.copy(to = held, from = address(high), count = size(Boots.Entry))
-      Bytes.copy(to = address(high), from = address(low), count = size(Boots.Entry))
-      Bytes.copy(to = address(low), from = held, count = size(Boots.Entry))
+      if not Identities.before(a = &high.identity, b = &low.identity) { break }
+      held = high
+      high = low
+      low = held
     }
   }
 }
@@ -356,15 +356,13 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.flags = if l.record then 1 else 0
   for i in 0..count {
     let row = &l.rows[i]
-    Bytes.copy(to = Boots.world(boot = record, i = i), from = address(row), count = size(Boots.Entry))
+    let entry = &Boots.entries(boot = &b)[i] else { break }
+    entry = row
     if row.switches == 0 { continue }
     for p in 0..16 {
       if plays[p].family != row.identity.family { continue }
-      Bytes.copy(
-        to = Boots.scheduled(boot = record, i = i, k = 0),
-        from = address(plays[p].schedule),
-        count = u64(min(row.switches, 16)) * size(Boots.Scheduled),
-      )
+      let own = Boots.switches_of(boot = &b, entry = &row)
+      for k in 0..min(length(own), 16) { own[k] = plays[p].schedule[k] }
     }
   }
   return if Os.protect(at = record, bytes = bytes, executable = false) then record else null
