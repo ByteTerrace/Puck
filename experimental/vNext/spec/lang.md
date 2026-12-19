@@ -216,7 +216,8 @@ fn line(host: Host) { host.log("ready", length("ready")) }
 ```
 
 - `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
-  function's own; `"text"` the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
+  function's own, at most 1 MiB per buffer. On x86-64 the entire frame including saved registers, return address and outgoing slots
+  must fit a signed 32-bit byte count (`R008`). `"text"` is the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
   64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
 - **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and `swap_if(u64, p, expected, x)`
   writes it only over `expected`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was

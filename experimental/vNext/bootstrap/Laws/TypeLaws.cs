@@ -321,6 +321,11 @@ public static unsafe class TypeLaws {
         Good(Vk, Queue, passes);
         var c = Compile(new Session(), false, Vk.Replace("value: u64 stages", "value: u46 stages", StringComparison.Ordinal), Queue, Drawing, passes);
         Assert.Equal("N001 s0.puck", string.Join(' ', c.Diagnostics.Select(d => $"{d.Code} {d.Source.Path}")), "only the module with the slip is refused");
+        // An assignment through one of its types too, to a member of a struct over an address or of one held in another, and to an array's element.
+        const string writes = "module Writes\nimport Vk\nstruct Call { submit: Vk.Submit }\nexport fn go(p: ptr, i: u32) {\n  Vk.Submit(p).flags = 1\n  Vk.Submit(p).waits[0].value = 2\n  Call(p).submit.flags = 3\n  fill(&Call(p))\n}\nfn fill(c: &Call) { c.submit.signal.value = 4 }\n";
+        Good(Vk, writes);
+        var w = Compile(new Session(), false, Vk.Replace("value: u64 stages", "value: u46 stages", StringComparison.Ordinal), writes);
+        Assert.Equal("N001 s0.puck", string.Join(' ', w.Diagnostics.Select(d => $"{d.Code} {d.Source.Path}")), "and what it assigns through its types is not refused");
     }
 
     /// <summary>A declared interface is its functions alone, so what implements one exports no type or constant.</summary>

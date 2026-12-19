@@ -10,7 +10,29 @@ public static class PlantingLaws {
         var bugs = Planting.Read(Paths.Root);
         var fallen = bugs.Select(b => (Bug: b, b.Before == b.After ? "it changes nothing" : Planting.Place(Paths.Root, b).Why)).Where(b => b.Item2.Length > 0).ToList();
         Assert.True(fallen.Count == 0, $"{fallen.Count} planted bugs no longer stand; write their '-' lines as the files have them now, or remove them: {string.Join("; ", fallen.Select(f => $"{f.Bug.List}: {f.Bug.Name}: {f.Item2}"))}");
-        Console.WriteLine($"runner/planted-stand: {bugs.Count} bugs to plant, {bugs.Count(b => b.Harmless is not null)} of them known to change nothing that matters");
+        Console.WriteLine($"runner/planted-stand: {bugs.Count} bugs to plant, {bugs.Count(b => b.Harmless is not null)} of them known to change nothing that matters, {bugs.Count(b => b.Withheld is not null)} withheld");
+    }
+
+    /// <summary>
+    /// Each bug in the language's own sources is a program that checks: one the compiler refuses is noticed by every law that compiles it, which
+    /// says nothing of them.
+    /// </summary>
+    [Law("runner/planted-checks", Slow = true, Most = 224, Keeps = 48)]  // a session with the node's and both stubs' modules, and the versions a bug makes of one
+    public static void Checks() {
+        var session = new Compiler.Session();
+        var (bugs, wrong, programs) = (0, new List<string>(), new HashSet<string>());
+        foreach (var b in Planting.Read(Paths.Root).Where(b => b.File.StartsWith("src/", StringComparison.Ordinal))) {
+            var place = Planting.Place(Paths.Root, b).File!;
+            var text = File.ReadAllText(Path.Combine(Paths.Root, place));
+            if (programs.Add(place) && Planting.Refused(Paths.Root, place, text, session) is { } own) {
+                throw new LawFailure($"{place} checks as it is, or this law shows nothing: {own}");
+            }
+            if (Planting.Refused(Paths.Root, place, text.Replace(b.Before, b.After, StringComparison.Ordinal), session) is { } problem) {
+                wrong.Add($"{b.List}: {b.Name}: {problem}");
+            }
+            bugs++;
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} of {bugs} planted bugs are no programs; write '+' lines that check: {string.Join("; ", wrong)}");
     }
 
     const string Lists = """
@@ -25,6 +47,19 @@ public static class PlantingLaws {
         - forty-two
         + forty-three
         laws: mini/
+
+        bug: one law fails by chance
+        in: bootstrap/Laws/word.puck
+        - forty-two
+        + forty-two, once refused
+        laws: mini/
+
+        bug: the answer is never asked
+        in: bootstrap/Laws/Answer.cs
+        - Value => 42;
+        + Value => 44;
+        laws: mini/
+        withheld: a machine stopped with it
 
         bug: a file nothing compiles
         in: bootstrap/Laws/Spare.cs
@@ -51,6 +86,14 @@ public static class PlantingLaws {
             var word = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "word.puck")).Trim();
             if (Mini.Answer.Value != 42) {
                 Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("MINI_WAIT") ?? "0"));
+            }
+            // It fails once, as a law does whose program the system could not start, and never again.
+            var refused = Path.Combine(AppContext.BaseDirectory, "refused");
+            if (word == "forty-two, once refused") {
+                if (File.Exists(refused)) {
+                    return 0;
+                }
+                File.WriteAllText(refused, "");
             }
             if (Mini.Answer.Value != 42 || word != "forty-two") {
                 Console.WriteLine($"FAIL mini/{(Mini.Answer.Value != 42 ? "answer" : "word")} (0.1 ms): {Mini.Answer.Value} and {word}");
@@ -105,16 +148,47 @@ public static class PlantingLaws {
         var journal = File.ReadAllText(Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt").Single());
         Says(journal, "\tbegins\tmini: the answer is another\n", "\tasks\tmini: the answer is another\t--first-failure --fast mini/");
         var output = Plant();
-        Says(output, "UNFINISHED mini: the answer is another", "noticed   mini: the word is another | mini/word", "3 of 3 planted: 1 noticed, 0 harmless, 2 to look at");
+        Says(output, "UNFINISHED mini: the answer is another", "noticed   mini: the word is another | mini/word", "withheld  mini: the answer is never asked | a machine stopped with it", "chance    mini: one law fails by chance | failed once and then held: mini/word", "UNSEEN    mini: one law fails by chance | no law noticed", "4 of 4 planted: 1 noticed, 0 harmless, 3 to look at, and 1 withheld");
         output = Plant("--retry");
-        Says(output, "noticed   mini: the answer is another | mini/answer", "noticed   mini: the word is another | mini/word (0.1 ms): 42 and forty-three (before)", "3 of 3 planted: 2 noticed, 0 harmless, 1 to look at");
+        Says(output, "noticed   mini: the answer is another | mini/answer", "noticed   mini: the word is another | mini/word (0.1 ms): 42 and forty-three (before)", "4 of 4 planted: 2 noticed, 0 harmless, 2 to look at, and 1 withheld");
+        Assert.True(!File.ReadAllText(Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt").Single()).Contains("never asked", StringComparison.Ordinal), "a withheld bug never goes in, with --retry or without");
         Assert.Equal(string.Join('\n', before), string.Join('\n', Files(root)), "every file of the checkout after a whole run");
         Assert.True(output.Contains("NO CHANGE mini: a file nothing compiles", StringComparison.Ordinal), $"a bug that changes no library is none, and it says so: {output}");
         File.AppendAllText(Path.Combine(root, "bootstrap", "Laws", "Answer.cs"), "// not built\n");
         File.Delete(Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt").Single());
-        output = Plant("word");
+        output = Plant("mini: the word is another");
         Assert.True(output.Contains("0 of 1 planted", StringComparison.Ordinal) && output.Contains("its build is not the checkout's in Puck.Laws.dll", StringComparison.Ordinal), $"a checkout whose build is older than its sources is refused: {output}");
     }
+
+    /// <summary>
+    /// No bug goes in while the machine has too little left to commit: the tool says so once and goes on when there is enough, and at once
+    /// where the system does not say.
+    /// </summary>
+    [Law("runner/planting-waits-for-room")]
+    public static unsafe void Waits() {
+        static (int Pauses, string Said) After(params long?[] left) {
+            var (at, pauses, said) = (0, 0, new List<string>());
+            Planting.Await(12288, () => left[at++], said.Add, () => pauses++);
+            return (pauses, string.Join(" / ", said));
+        }
+        Assert.Equal((3, "waiting: the machine has 5000 MiB left to commit, and no bug goes in under 12288"), After(5000, 11800, 12287, 12288), "a machine that fills and empties");
+        Assert.Equal((0, ""), After(12288), "just enough");
+        Assert.Equal((0, ""), After((long?)null), "a system that does not say");
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) {
+            return;
+        }
+        var before = Confined.Room();
+        Assert.True(before is > 0 and < 64L << 20, $"what is left to commit, in MiB: {before}");
+        if (OperatingSystem.IsWindows()) {
+            // The same from the system's other account of it, in pages. Others take and give between the two.
+            var pages = stackalloc nuint[14];
+            Assert.True(K32GetPerformanceInfo(pages, (uint)(14 * sizeof(nuint))) != 0, "Windows gives its performance information");
+            var other = (long)((pages[2] - pages[1]) * pages[10] >> 20);
+            Assert.True(before is { } left && Math.Abs(other - left) < 1024, $"what is left to commit is {before} MiB, and the commit limit less the commit total {other}");
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern unsafe int K32GetPerformanceInfo(nuint* information, uint size);
 
     /// <summary>
     /// A file restored with its old time is not built again, so the library still holds the bug: the tool sees the difference and stops,

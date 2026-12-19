@@ -411,23 +411,44 @@ public static partial class PeLaws {
         }
     }
 
-    // Where the machine's owner has Defender pass over the checkout this shows nothing, and Defender tells only an administrator whether it does.
     [Law("pe/defender")]
     public static void Defender() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Windows Defender exists only on Windows");
         }
         var started = DateTime.Now.AddSeconds(-1);
-        var path = Emit("defender", Hello());
-        var efi = Path.Combine(Path.GetDirectoryName(path)!, "efi.efi");
-        File.WriteAllBytes(efi, PeWriter.Write(Efi()));
+        using var place = new Scanned("pe-defender");
+        var path = Path.Combine(place.Dir, "hello.exe");
+        File.WriteAllBytes(path, PeWriter.Write(Hello()));
+        File.WriteAllBytes(Path.Combine(place.Dir, "efi.efi"), PeWriter.Write(Efi()));
         Assert.Equal(0, Run(path).Exit, "the emitted executable runs");
-        var dir = Path.GetDirectoryName(path)!;
-        Undetected(dir, dir, started);
+        Undetected(place, place.Dir, started);
     }
 
-    /// <summary>Scans a directory's files with Windows Defender, which removes nothing, and asks for its detections and events since a time that name anything under another.</summary>
-    internal static void Undetected(string named, string scanned, DateTime started) {
+    /// <summary>
+    /// Where a law puts the executables Defender is to look at: in the folder PUCK_DEFENDER_DIR names, one its owner knows Defender scans, and gone
+    /// when the law ends; or, without it, where every law writes.
+    /// </summary>
+    internal sealed class Scanned : IDisposable {
+        public string? Told { get; } = Environment.GetEnvironmentVariable("PUCK_DEFENDER_DIR") is { Length: > 0 } told ? Path.GetFullPath(told) : null;
+        public string Dir { get; }
+        public Scanned(string name) => Dir = Told is null ? Scratch.Fresh(name) : Directory.CreateDirectory(Path.Combine(Told, $"puck-{name}-{Environment.ProcessId:x}")).FullName;
+        public void Dispose() {
+            if (Told is not null) {
+                Directory.Delete(Dir, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Scans a place's files with Windows Defender, which removes nothing, and asks for its detections and events since a time that name anything under
+    /// a directory. A detection is a failure wherever it is. Nothing found is worth something only where Defender looks: it passes over an excluded
+    /// folder and says "no threats" of it too. <c>-CheckExclusion</c> tells them apart (0 excluded, 1 not), and answers only an administrator
+    /// (learn.microsoft.com/defender-endpoint/microsoft-defender-antivirus-exclusions-configure). So without its word or a folder the law was told of,
+    /// the law has not run.
+    /// </summary>
+    internal static void Undetected(Scanned place, string named, DateTime started) {
+        var scanned = place.Dir;
         Thread.Sleep(2000);
         // Event 2050 says Defender sent Microsoft a file it does not know: no detection.
         var script = $$"""
@@ -437,6 +458,8 @@ public static partial class PeLaws {
             $dir = '{{named}}'
             $scan = @(& "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File '{{scanned}}' -DisableRemediation)
             $code = $LASTEXITCODE
+            $asked = (& "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -CheckExclusion -Path '{{scanned}}') -join ' '
+            $excluded = $LASTEXITCODE
             $d = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { ($_.Resources -join ' ') -like "*$dir*" })
             $log = Get-WinEvent -ListLog 'Microsoft-Windows-Windows Defender/Operational'
             $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne 2050 -and $_.Message -like "*$dir*" })
@@ -444,6 +467,7 @@ public static partial class PeLaws {
             if ($code -ne 0) { $scan }
             $d | ForEach-Object { "detection $($_.ThreatID) $((Get-MpThreat -ThreatID $_.ThreatID -ErrorAction SilentlyContinue).ThreatName) at $($_.InitialDetectionTime.ToString('o')): $($_.Resources -join '; ')" }
             $e | Select-Object -First 3 | ForEach-Object { "event $($_.Id) at $($_.TimeCreated.ToString('o')): $($_.Message)" }
+            "exclusion $excluded $asked"
             """;
         var info = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script))]) { RedirectStandardOutput = true, RedirectStandardError = true };
         // From a PowerShell 7 shell this names 7's modules first, and Windows PowerShell cannot load them; without it, it finds its own.
@@ -452,7 +476,16 @@ public static partial class PeLaws {
         var output = p.StandardOutput.ReadToEnd().Trim();
         var errors = p.StandardError.ReadToEnd().Trim();
         p.WaitForExit();
-        Assert.Equal("realtime True log True detections 0 events 0 scan 0", output, $"Defender on the executables in {scanned} (stderr: '{errors}')");
+        var lines = output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var told = lines.LastOrDefault(l => l.StartsWith("exclusion ", StringComparison.Ordinal)) ?? "exclusion none";
+        Assert.Equal("realtime True log True detections 0 events 0 scan 0", string.Join(" | ", lines.Where(l => l != told)), $"Defender on the executables in {scanned} (stderr: '{errors}')");
+        if (told.StartsWith("exclusion 0 ", StringComparison.Ordinal)) {
+            throw new LawFailure($"not run: Defender is told to leave {scanned} alone, so that it found nothing there says nothing; run the laws from a folder it scans");
+        }
+        if (!told.StartsWith("exclusion 1 ", StringComparison.Ordinal) && place.Told is null) {
+            throw new LawFailure($"not run: Defender found nothing in {scanned}, and tells only an administrator whether it looks there; name a folder it is known to scan in PUCK_DEFENDER_DIR");
+        }
+        Console.WriteLine($"Defender found nothing in {scanned}{(place.Told is null ? ", which it says it scans" : ", the folder PUCK_DEFENDER_DIR says it scans")}");
     }
 
     static string Emit(string name, ExecutableImage image) {

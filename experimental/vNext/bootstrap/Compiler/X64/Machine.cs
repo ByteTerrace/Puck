@@ -10,20 +10,22 @@ namespace Puck.Compiler.X64;
 /// Torczon 1992), or memory, whose base and index are further uses of the same operation, so that they are seen to live.
 /// </summary>
 public readonly record struct Operand(int Register, ulong Constant) {
-    const int Plain = -1, InFrame = -2, ToSymbol = -3, Loaded = -4, None = 255;
+    const int Plain = -1, InFrame = -2, ToSymbol = -3, Loaded = -4, Lookup = -5, None = 255;
     public static Operand Reg(int r) => new(r, 0);
     public static Operand Const(ulong v) => new(Plain, v);
     /// <summary>The address some bytes into the n-th of <see cref="MachineFunction.Buffers"/>, or past the n-th of its symbols.</summary>
     public static Operand Buffer(int number, int past = 0) => new(InFrame, (ulong)number << 32 | (uint)past);
     public static Operand Of(int symbol, int past = 0) => new(ToSymbol, (ulong)symbol << 32 | (uint)past);
     /// <summary>The memory at <c>uses[from] + uses[index] × scale + past</c>.</summary>
-    public static Operand Memory(int from, int? index, int scale, int past) => new(Loaded, (ulong)(uint)past | (ulong)scale << 32 | (ulong)from << 40 | (ulong)(index ?? None) << 48);
+    public static Operand Memory(int from, int? index, int scale, int past, bool lookup = false) => new(lookup ? Lookup : Loaded, (ulong)(uint)past | (ulong)scale << 32 | (ulong)from << 40 | (ulong)(index ?? None) << 48);
 
     public bool IsRegister => Register >= 0;
     public bool IsConstant => Register == Plain;
     public bool IsBuffer => Register == InFrame;
     public bool IsSymbol => Register == ToSymbol;
-    public bool IsMemory => Register == Loaded;
+    public bool IsMemory => Register is Loaded or Lookup;
+    /// <summary>Only PIR lookup proves that the entire read is inside a table (PIR13).</summary>
+    public bool IsLookup => Register == Lookup;
     /// <summary>A buffer's or a symbol's number.</summary>
     public int Number => (int)(Constant >> 32);
     public int Past => (int)(uint)Constant;
@@ -171,7 +173,7 @@ public sealed partial class Selector {
     (string Name, int Count) last;
 
     /// <summary>An address as one instruction takes it.</summary>
-    readonly record struct Address(Operand From, Operand? Index, int Scale, int Past);
+    readonly record struct Address(Operand From, Operand? Index, int Scale, int Past, bool Lookup = false);
     /// <summary>Addresses no register holds, by the value's name.</summary>
     readonly Dictionary<string, Address> addresses = new(StringComparer.Ordinal);
     /// <summary>How many of an address's uses take it apart: a load's, a store's, and those of an address some bytes on.</summary>
@@ -423,12 +425,15 @@ public sealed partial class Selector {
         if (Moved(p.From, past) is { } near) {
             (p, past) = (p with { From = near }, 0);
         } else if (past is < int.MinValue or > int.MaxValue) {
+            // A later word of a vector or a pair may be past 2^31 even without p.Past.
+            // Leave one displacement for this instruction and form the rest in a register.
+            var last = Math.Clamp(past, int.MinValue, int.MaxValue);
             var at = Operand.Reg(made.New(Kind.Ptr));
-            Add(new Operation(Code.Address, [at.Register], Memory(p with { Past = 0 }, p.Past)));
-            (p, past) = (new(at, null, 1, 0), past - p.Past);
+            Add(new Operation(Code.Address, [at.Register], Memory(p with { Past = 0 }, past - last)));
+            (p, past) = (new(at, null, 1, 0), last);
         }
         var from = 1 + others.Length;
-        var memory = Operand.Memory(from, p.Index is null ? null : from + 1, p.Scale, (int)past);
+        var memory = Operand.Memory(from, p.Index is null ? null : from + 1, p.Scale, (int)past, p.Lookup);
         return p.Index is { } index ? [memory, .. others, p.From, index] : [memory, .. others, p.From];
     }
 
@@ -587,7 +592,7 @@ public sealed partial class Selector {
                     at = wide.Word(Arith.Shl, Kind.U64, at, Operand.Const(1));  // an address scales by 8 at most
                 }
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Load, [d[k].Register], Memory(new(Named(new(SymbolKind.Table, l.Table)), at, Size(kind), 0), 8 * k)) { Kind = kind });
+                    Add(new Operation(Code.Load, [d[k].Register], Memory(new(Named(new(SymbolKind.Table, l.Table)), at, Size(kind), 0, Lookup: true), 8 * k)) { Kind = kind });
                 }
                 break;
             }
@@ -603,7 +608,7 @@ public sealed partial class Selector {
                 break;
             }
             case Pir.Stack s:
-                made.Buffers.Add((s.Bytes + 15) / 16 * 16);
+                made.Buffers.Add(Frame.Aligned(s.Bytes));
                 Add(new Operation(Code.Buffer, [], []) { Number = made.Buffers.Count - 1 });
                 values[s.Result.Name] = [Operand.Buffer(made.Buffers.Count - 1)];
                 break;

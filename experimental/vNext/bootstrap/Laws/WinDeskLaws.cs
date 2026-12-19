@@ -201,7 +201,7 @@ public static class WinDeskLaws {
     /// enough, since a busy machine may wake the tick thread late. Before ticks had due times the worst was 8.4 ms in every report
     /// and 200 frames in each were over a millisecond out, and while a frame could read the newest slot only, 2.5 ms and 108.
     /// </summary>
-    [Law("os-win/motion", Slow = true, Most = 128)]  // the node, the stub and two slices compiled
+    [Law("os-win/motion", Slow = true)]
     public static void Motion() {
         using var desk = WinDesk.Slice(Slices.Edit("  rate 60\n", "  rate 40\n"));
         string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
@@ -223,7 +223,7 @@ public static class WinDeskLaws {
     /// stick comes as raw events in the node's ring, after the arrow keys the law holds (Win/Driven.puck, added to Win), so it needs
     /// no pad; step4/windows-pad is the same with one that XInput reads, through Win as it is.
     /// </summary>
-    [Law("step4/windows", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    [Law("step4/windows", Slow = true)]
     public static void Step4() {
         using var desk = WinDesk.Slice(through: Driven());
         Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
@@ -235,7 +235,7 @@ public static class WinDeskLaws {
     /// of the last tick, and its recording what the seat did in each. The model plays the recording to that very chain and state,
     /// and so does the stub: 'puck run --play' logs every tick, and each is the model's.
     /// </summary>
-    [Law("step4/windows-live", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    [Law("step4/windows-live", Slow = true)]
     public static void Live() {
         var node = Driven();
         using var desk = WinDesk.Slice(through: node, more: "--record");
@@ -315,7 +315,7 @@ public static class WinDeskLaws {
     }
 
     /// <summary>step4/windows with a pad plugged in, read by XInput, and unplugged with its stick held.</summary>
-    [Law("step4/windows-pad", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    [Law("step4/windows-pad", Slow = true)]
     public static void Step4Pad() {
         using var desk = WinDesk.Slice();
         WinDesk.Pad? pad = null;
@@ -327,7 +327,7 @@ public static class WinDeskLaws {
     }
 
     /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
-    [Law("os-win/resizing", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    [Law("os-win/resizing", Slow = true)]
     public static void Resizing() {
         using var desk = WinDesk.Slice();
         string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
@@ -377,21 +377,21 @@ public static class WinDeskLaws {
     /// mode's cycle from Os and no clock. With mute Os says nothing either, and the pacer has no target.
     /// </summary>
     internal static Compiler.Compiled Silent(bool mute = false) {
-        const string Features = "  store(u32, gpu + features, feats)\n", Told = "  Gpu.mode_cycle(gpu(area), ";
+        const string Statistics = "  if has(&e, Vk.KHR_pipeline_executable_properties())", Told = "  Pacer.mode_cycle(&a.gpu.pacer, ";
         var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
-            .Select(s => s.Path.EndsWith("gpu.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Features, "  feats = feats & 0xFFFFFFEE\n" + Features, StringComparison.Ordinal))
+            .Select(s => s.Path.EndsWith("device.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Statistics, "  d.features = d.features & ~(Features.present_wait | Features.present_timing)\n" + Statistics, StringComparison.Ordinal))
                 : mute && s.Path.EndsWith("frames.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Told, "  let untold = max(u64(0), ", StringComparison.Ordinal)) : s)], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
-        Assert.True(node.Modules["Gpu"].Image != MappedModules.Node.Value.Modules["Gpu"].Image, "gpu is the law's own");
+        Assert.True(node.Modules["Device"].Image != MappedModules.Node.Value.Modules["Device"].Image, "the device is the law's own");
         Assert.Equal(mute, node.Modules["Frames"].Image != MappedModules.Node.Value.Modules["Frames"].Image, "and Frames where Os is silent too");
         return node;
     }
 
-    [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    [Law("os-win/minimized", Slow = true)]
     public static void Minimized() => Minimized(null);
 
     /// <summary>os-win/minimized where neither Vulkan nor Os says anything of the display, so no target spaces the tries.</summary>
-    [Law("os-win/minimized-silent", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    [Law("os-win/minimized-silent", Slow = true)]
     public static void MinimizedSilent() => Minimized(Silent(mute: true));
 
     static void Minimized(Compiler.Compiled? node) {

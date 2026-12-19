@@ -41,7 +41,7 @@ bug: a tick's pair is kept one mark off
 in: src/node/scheduler.puck
 - mark(&w.marks[t & 63], &w, t)
 -   w.tick = t
-+ mark(&w.marks[(t + 1) & 63], &w, t)
++ mark(&w.marks[wrap(t + 1) & 63], &w, t)
 +   w.tick = t
 laws: node/
 
@@ -112,7 +112,7 @@ in: src/node/plans.puck
 + if Code(code_at(&p, target)).sealed == 0 and target != 0 { ready = false }
 laws: node/
 
-bug: a prev read is this tick's value
+bug: a prev read is copied by half
 in: src/node/plans.puck
 - Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)))
 + Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)) / 2)
@@ -127,7 +127,7 @@ laws: node/
 bug: a pool shrinks over a live slot
 in: src/node/migrations.puck
 - for slot in kept..held bound 16777216 {
-+ for slot in kept + 1..held bound 16777216 {
++ for slot in sat(kept + 1)..held bound 16777216 {
 laws: node/
 
 bug: a handle to a slot that is gone stays
@@ -180,13 +180,13 @@ in: src/node/inputs.puck
 laws: node/
 
 bug: a boot record's worlds may repeat
-in: src/node/boots.puck
+in: src/std/boots.puck
 - Bytes.order(last + 32, 32, entry + 32, 32) >= 0 { return false }
 + Bytes.order(last + 32, 32, entry + 32, 32) > 0 { return false }
 laws: node/
 
 bug: a world's scheduled switches are the next world's
-in: src/node/boots.puck
+in: src/std/boots.puck
 - for j in 0..i bound 4294967295 { index = wrap(index
 + for j in 0..sat(i - 1) bound 4294967295 { index = wrap(index
 laws: node/

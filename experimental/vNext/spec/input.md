@@ -111,8 +111,22 @@ Changing the encoding would change the previous lease's hash or a record's bytes
   world's checkpoint at `t` with its snapshot (what a failure leaves: `spec/release.md` §4). Booted with it (`spec/abi.md` §1), it maps the checkpoint's plan, restores the
   snapshot as the arena, checks it (`spec/layout.md` §8, `LAY10`) and that it gives the checkpoint's state hash, takes the
   chain and epoch, and sequences `t + 1` next: every tick from there is the one an uninterrupted run seals, for the same
-  inputs. A checkpoint that is not whole or is another world's (`NOD16`), whose snapshot gives another state (`NOD17`) or
-  breaks its layout is said in the log, and the world starts at its plan's genesis instead.
+  inputs. Genesis is for a world that has no checkpoint: one whose checkpoint does not restore never begins again by itself.
+  - One that is missing or damaged, is not whole or is another world's (`NOD16`), whose snapshot is missing or damaged, gives another state
+    (`NOD17`) or breaks its layout, or whose plan is refused, is said in the log, and the world resumes after the one it continued. The
+    ticks between the two are lost, and the log says from which one the world goes on.
+  - One that cannot be read now, for another program holds it or its snapshot (`NOD20`), is whole for all the node knows. The node says so, and
+    asks again for up to 15 seconds. Longer than a file is held for a check: Defender's
+    [cloud check](https://learn.microsoft.com/defender-endpoint/configure-cloud-block-timeout-period-microsoft-defender-antivirus) holds one 10 seconds
+    unless a policy adds more. Then the world does not start in this run. It is not resumed after the older one, since the two
+    would go on as two worlds and one session would be lost for a file that was busy.
+  - The same holds where the machine, not the checkpoint, is at fault: the plan's products cannot be fetched now (`NOD06`), or the OS or the
+    code pool has no room for them.
+  - When neither restores, the world does not start, and the log names both and says what to do.
+
+  A world that does not start keeps its line in the install record as it was, and the node's other worlds start as usual. A world without a
+  checkpoint whose plan another program holds is asked for again in the same way. Laws `stub/resume-older`, `stub/resume-held`,
+  `stub/resume-hundred` and `node/resume-refusals`.
 
 ## 5. Ports
 

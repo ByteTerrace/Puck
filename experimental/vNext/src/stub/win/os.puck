@@ -19,6 +19,9 @@ foreign win64 "kernel32.dll" {
   fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, count: i32, wide: ptr, room: i32) -> i32
   fn SetLastError(code: u32)
   fn DeleteFileA(path: ptr) -> i32
+  fn FindFirstFileA(pattern: ptr, found: ptr) -> ptr
+  fn FindNextFileA(search: ptr, found: ptr) -> i32
+  fn FindClose(search: ptr) -> i32
   fn CreateDirectoryA(path: ptr, security: ptr) -> i32
   fn GetLastError() -> u32
   fn VirtualAlloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
@@ -66,6 +69,10 @@ foreign win64 "ws2_32.dll" {
   fn send(s: u64, bytes: ptr, count: i32, flags: i32) -> i32
   fn recv(s: u64, bytes: ptr, count: i32, flags: i32) -> i32
   fn closesocket(s: u64) -> i32
+  fn ioctlsocket(s: u64, command: u32, value: ptr) -> i32
+  fn getsockopt(s: u64, level: i32, name: i32, value: ptr, length: ptr) -> i32
+  fn WSAPoll(sockets: ptr, count: u32, milliseconds: i32) -> i32
+  fn WSAGetLastError() -> i32
 }
 
 export fn platform() -> u32 { return 1 }
@@ -104,7 +111,17 @@ export fn open_new(path: ptr) -> u64 {
   return handle(CreateFileA(path, 0x40000000, 0, null, 1, 0x80, null))
 }
 
-// Opens or creates a directory handle; Windows makes a rename durable with MOVEFILE_WRITE_THROUGH, so this is unused.
+// Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends; 0 when it cannot, and
+// in_use then says whether another has it.
+export fn lock_file(path: ptr) -> u64 {
+  return handle(CreateFileA(path, 0xC0000000, 0, null, 4, 0x80, null))
+}
+
+// The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do.
+export fn share_file(path: ptr) -> u64 {
+  return handle(CreateFileA(path, 0x80000000, 1, null, 4, 0x80, null))
+}
+
 export fn file_size(file: u64) -> u64 {
   let size = stack(8)
   if GetFileSizeEx(ptr(file), size) == 0 { return 18446744073709551615 }
@@ -170,17 +187,58 @@ fn replace_file(from: ptr, to: ptr) -> bool {
   return durable
 }
 
-// Whether the call that just failed did because another program has the file open: ERROR_SHARING_VIOLATION, or the
-// ERROR_ACCESS_DENIED that MoveFileEx gives for it (and for a file this user may not replace).
+// Whether the call that just failed did because another program has the file open: ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION for a part of
+// it, or the ERROR_ACCESS_DENIED that MoveFileEx gives for it (and for a file this user may not replace).
 export fn in_use() -> bool {
   let code = GetLastError()
-  return code == 32 or code == 5
+  return code == 32 or code == 33 or code == 5
+}
+
+// Whether the call that just failed did because nothing has that name: ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND.
+export fn absent() -> bool {
+  let code = GetLastError()
+  return code == 2 or code == 3
 }
 
 // After a rename the directory is durable already on Windows (see rename); Linux syncs it.
 export fn sync_dir(path: ptr) -> bool { return true }
+export fn cannot_sync_dir() -> bool { return false }
+
+// Windows opens a file for one program alone on every file system it has.
+export fn cannot_lock() -> bool { return false }
 
 export fn remove(path: ptr) -> bool { return DeleteFileA(path) != 0 }
+
+foreign puck { fn owned_file(name: ptr) -> bool }
+
+// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes. beside is
+// for a file system without locks, which Windows has none of (cannot_lock): with it nothing is removed.
+export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
+  if u64(beside) != 0 { return }
+  let name = stack(1024)
+  var n: u64 = 0
+  while n < 700 and load(u8, path + n) != 0 bound 700 {
+    store(u8, name + n, load(u8, path + n))
+    n = n + 1
+  }
+  store(u8, name + n, 47)
+  store(u8, name + n + 1, 42)
+  store(u8, name + n + 2, 0)
+  let found = stack(320)      // WIN32_FIND_DATAA: the attributes at 0, the name at 44
+  let search = FindFirstFileA(name, found)
+  if u64(search) == 18446744073709551615 { return }
+  for i in 0..4294967295 bound 4294967295 {
+    if load(u32, found) & 0x10 == 0 and owned_file(owned, found + 44) {
+      for k in 0..260 {
+        store(u8, name + n + 1 + u64(k), load(u8, found + 44 + u64(k)))
+        if load(u8, found + 44 + u64(k)) == 0 { break }
+      }
+      remove(name)
+    }
+    if FindNextFileA(search, found) == 0 { break }
+  }
+  FindClose(search)
+}
 
 // Creates a directory; true if it exists afterwards.
 export fn make_dir(path: ptr) -> bool {
@@ -226,8 +284,12 @@ export fn commit_pages(at: ptr, bytes: u64) -> bool { return u64(VirtualAlloc(at
 // Returns committed pages to their reservation (MEM_DECOMMIT): their contents are gone.
 export fn decommit_pages(at: ptr, bytes: u64) { VirtualFree(at, bytes, 0x4000) }
 
-// Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0.
-export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
+// No socket call here blocks on a peer: each waits in ready for as long as its caller's patience lasts, the nanoseconds (u64)
+// its pointer names, which the waits use up.
+
+// Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0 when it could not, when
+// patience ended or once the process is asked to end.
+export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
   if load(u32, address(network)) == 0 {
     let data = stack(512)
     if WSAStartup(0x0202, data) != 0 { return 0 }
@@ -243,26 +305,66 @@ export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
   store(u8, to + 5, u8((ipv4 >> 16) & 255))
   store(u8, to + 6, u8((ipv4 >> 8) & 255))
   store(u8, to + 7, u8(ipv4 & 255))
-  if connect(s, to, 16) != 0 {
+  let yes = stack(8)
+  store(u32, yes, 1)
+  if ioctlsocket(s, 0x8004667E, yes) != 0 {        // FIONBIO
     closesocket(s)
     return 0
+  }
+  if connect(s, to, 16) != 0 {
+    let failed = stack(8)
+    let length = stack(8)
+    store(i32, failed, 0)
+    store(i32, length, 4)
+    // WSAEWOULDBLOCK: done once the socket is writable, then SO_ERROR says how
+    if WSAGetLastError() != 10035 or not ready(s, 0x10, patience) or getsockopt(s, 0xFFFF, 0x1007, failed, length) != 0 or load(i32, failed) != 0 {
+      closesocket(s)
+      return 0
+    }
   }
   return s
 }
 
-export fn send_all(s: u64, bytes: ptr, count: u64) -> bool {
+// Waits until the socket is ready for events (POLLIN 0x300, POLLOUT 0x10) in WSAPoll slices of 50 ms or less, reading the quit word
+// between them: true when it is (or the peer is gone, which the call after says), false on a failure, once patience has run out
+// or once the process is asked to end. A slice costs the patience the time it took and at most 100 ms, so a
+// process that was suspended has waited no longer than it ran.
+fn ready(s: u64, events: u16, patience: ptr) -> bool {
+  let one = stack(16)
+  store(u64, one, s)
+  for slice in 0..4294967295 bound 4294967295 {
+    if load(u32, address(quitting)) != 0 or load(u64, patience) == 0 { return false }
+    store(u16, one + 8, events)
+    store(u16, one + 10, 0)
+    let from = now_ns()
+    let got = WSAPoll(one, 1, i32(min(load(u64, patience) / 1000000 + 1, 50)))
+    if got < 0 { return false }
+    store(u64, patience, wrap(load(u64, patience) - min(load(u64, patience), min(wrap(now_ns() - from), 100000000))))
+    if got > 0 { return true }
+  }
+  return false
+}
+
+// Sends all count bytes; false on a failure, once patience has run out or once the process is asked to end.
+export fn send_all(s: u64, bytes: ptr, count: u64, patience: ptr) -> bool {
   var at: u64 = 0
   while at < count bound 4294967295 {
     let part = min(wrap(count - at), 1048576)
     let done = send(s, bytes + at, i32(part), 0)
-    if done <= 0 { return false }
-    at = wrap(at + u64(done))
+    if done < 0 and WSAGetLastError() == 10035 {   // WSAEWOULDBLOCK: wait until it can take more
+      if not ready(s, 0x10, patience) { return false }
+    } else {
+      if done <= 0 { return false }
+      at = wrap(at + u64(done))
+    }
   }
   return true
 }
 
-// Receives up to count bytes; gives how many, 0 when the peer closed or on failure.
-export fn receive(s: u64, buffer: ptr, count: u64) -> u64 {
+// Receives up to count bytes; gives how many, 0 when the peer closed, on failure, once patience has run out or once the process
+// is asked to end.
+export fn receive(s: u64, buffer: ptr, count: u64, patience: ptr) -> u64 {
+  if not ready(s, 0x300, patience) { return 0 }
   let part = min(count, 1048576)
   let got = recv(s, buffer, i32(part), 0)
   if got <= 0 { return 0 }
@@ -370,11 +472,12 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
 }
 
 // Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
-// arguments), its standard handles this process's, and waits for it; its exit code, or 0xFFFFFFFF if it could not
+// arguments), its standard handles this process's, and waits for it; its exit code, or 0x100000000 if it could not
 // start. A crash gives the exception's code (0xC0000005 and the like).
-export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
+export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   // The command line: the path and each argument, quoted.
-  let line = reserve_line()
+  let line = reserve(32768)
+  if u64(line) == 0 { return 0x100000000 }
   var at: u64 = 0
   at = quote(line, at, path)
   var from = arguments
@@ -395,7 +498,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   SetErrorMode(3)
   if CreateProcessA(path, line, null, null, 1, 0, null, null, startup, information) == 0 {
     release(line)
-    return 0xFFFFFFFF
+    return 0x100000000
   }
   WaitForSingleObject(load(ptr, information), 0xFFFFFFFF)
   let code = stack(8)
@@ -403,10 +506,8 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   CloseHandle(load(ptr, information))
   CloseHandle(load(ptr, information + 8))
   release(line)
-  return load(u32, code)
+  return u64(load(u32, code))
 }
-
-fn reserve_line() -> ptr { return reserve(32768) }
 
 fn Bytes_length(text: ptr) -> u64 {
   var n: u64 = 0

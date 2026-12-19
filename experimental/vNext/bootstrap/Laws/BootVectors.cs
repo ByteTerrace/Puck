@@ -49,14 +49,17 @@ public static partial class VectorFiles {
         var checkpoint = Digest.Of(Hex.ReadVector(File.ReadAllText(Path.Combine(Paths.Vectors, "checkpoint", "slice.hex"))));
         var resumed = first with { Reason = BootReason.Restart, Worlds = new[] { slice with { Checkpoint = checkpoint } } };
         yield return Accepted(D, "resumed", resumed.Encode(), "a restarted node told to resume the slice after tick 300 from checkpoint/slice", ReadBoot);
-        var cut = resumed.Encode()[..^32];
+        yield return Accepted(D, "resumed-older", (resumed with { Worlds = new[] { slice with { Checkpoint = checkpoint, Older = Puck.Laws.Slice.StandIn("older checkpoint") } } }).Encode(),
+            "the same with the checkpoint it continued, which the node resumes after when the first is damaged or refused", ReadBoot);
+        yield return RefusedBytes(D, "refuse-older-alone", (first with { Worlds = new[] { slice with { Older = checkpoint } } }).Encode(), "ABI06", "an older checkpoint with no newer one", "the world's first checkpoint is zero");
+        var cut = resumed.Encode()[..^64];
         PutU32(cut, 4, (uint)cut.Length);
-        yield return RefusedBytes(D, "refuse-checkpoint-missing", cut, "ABI06", "the resumed slice's boot record without its checkpoint, its size agreeing", "the size is 264: no checkpoint follows the world");
+        yield return RefusedBytes(D, "refuse-checkpoint-missing", cut, "ABI06", "the resumed slice's boot record without its checkpoints, its size agreeing", "the size is 264: no checkpoint follows the world");
         yield return Accepted(D, "recording", (first with { Record = true }).Encode(), "the slice's node told to keep what its seat does", ReadBoot);
         yield return Refused(D, "refuse-flags", bytes, b => PutU32(b, 92, 2), "ABI06", "a flag that is not defined", "the flags are 2");
         yield return Accepted(D, "no-worlds", (first with { Worlds = Seq<BootWorld>.Empty }).Encode(), "a node with no world to run", ReadBoot);
-        yield return Refused(D, "refuse-version", bytes, b => PutU32(b, 0, 2), "ABI06", "a boot record of version 2", "the version is 2");
-        yield return Refused(D, "refuse-size", bytes, b => PutU32(b, 4, 256), "ABI06", "a size that its one world does not fill", "the size is 256");
+        yield return Refused(D, "refuse-version", bytes, b => PutU32(b, 0, 1), "ABI06", "a boot record of version 1", "the version is 1");
+        yield return Refused(D, "refuse-size", bytes, b => PutU32(b, 4, 264), "ABI06", "a size that its one world does not fill", "the size is 264");
         yield return Refused(D, "refuse-reason", bytes, b => PutU32(b, 8, 4), "ABI06", "a reason outside 1 to 3", "the reason is 4");
         yield return RefusedBytes(D, "refuse-truncated", bytes[..200], "ABI06", "the slice's boot record cut inside its world", "only the first 200 bytes");
         yield return Refused(D, "refuse-family", bytes, b => PutU32(b, 96 + 96, 65), "ABI06", "a family of 65 bytes", "the family's length is 65");

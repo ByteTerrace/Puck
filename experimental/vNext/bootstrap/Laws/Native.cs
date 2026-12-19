@@ -90,6 +90,8 @@ public sealed unsafe partial class Native : IDisposable {
 
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
     public nint Body(string function) => Base + Code.Function(function).Offset;
+    /// <summary>The address of a cell.</summary>
+    public nint Cell(string name) => Base + slots + ((8 * Code.Imports.Count + 63) / 64 * 64) + (64 * Code.Cells.ToList().IndexOf(name));
 
     public long Call(string function, params long[] a) {
         Laws.Enter.Fits(function, takes[function], a.Length);

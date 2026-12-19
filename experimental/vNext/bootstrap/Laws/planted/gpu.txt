@@ -14,20 +14,20 @@ laws: gpu/
 
 bug: a first pixel before its frame's start is trusted
 in: src/gpu/
-- if load(u64, row + k_id) == id and at <= load(u64, row + k_start) { return 1 }
-+ if load(u64, row + k_id) == id and at == load(u64, row + k_start) { return 1 }
+- if r.id == id and at <= r.start { return Verdict.early }
++ if r.id == id and at == r.start { return Verdict.early }
 laws: gpu/
 
 bug: a late report moves the anchor back
 in: src/gpu/
-- store(u64, gpu + pacer + p_anchor, max(load(u64, gpu + pacer + p_anchor), seen))
-+ store(u64, gpu + pacer + p_anchor, seen)
+- p.anchor = max(p.anchor, seen)
++ p.anchor = seen
 laws: gpu/
 
 bug: a clock that failed is read again
 in: src/gpu/
-- if load(u32, o + d_trust) & 0xFF != 0 { return 255 }
-+ if load(u32, o + d_trust) & 0xFE != 0 { return 255 }
+- if p.displays[k & 3].pixels != Verdict.used { return Verdict.untrusted }
++ if p.displays[k & 3].pixels == Verdict.untrusted { return Verdict.untrusted }
 laws: gpu/
 
 bug: a cycle no display can have is kept
@@ -51,47 +51,31 @@ laws: gpu/
 bug: the measured cycle is the shortest of the gaps
 in: src/gpu/
 - let off = max(sat(below - n / 2), sat(n / 2 - below))
--     if off < least {
--       least = off
--       best = mine
--     }
--   }
--   return best
-- }
-- 
-- /// Says once
 + let off = below
-+     if off < least {
-+       least = off
-+       best = mine
-+     }
-+   }
-+   return best
-+ }
-+ 
-+ /// Says once
 laws: gpu/
 
 bug: a frame's record does not say which clock timed it
 in: src/gpu/
-- store(u32, row + k_source, source)
-+ store(u32, row + k_gate, source)
+- r.source = source
++ r.source = Clock.nothing
 laws: gpu/ gpu-win/present
 
 bug: the shape is drawn before its image is ready
 in: src/gpu/
-- store(u64, waits + 32, 0x400)
-+ store(u64, waits + 32, 0x1000)
+- semaphore_at(&a.wait, s.acquired, output)
++ semaphore_at(&a.wait, s.acquired, Vk.PipelineStageFlags2.copy)
 laws: gpu/ gpu-win/
 
 bug: a pushed value is the tick before's
 in: src/gpu/
-- if lerp then prev + (cur - prev) * a else cur)
-+ if lerp then cur + (prev - cur) * a else cur)
+- if lerp then before + (now - before) * a else now)
++ if lerp then now + (before - now) * a else now)
 laws: gpu/ gpu-win/shape
 
 bug: a pass's barrier waits for nothing
 in: src/gpu/
-- store(u64, b + 16, src_stage)
-+ store(u64, b + 16, 0)
+-   Vk.startImageMemoryBarrier2(&a.barrier)
+-   a.barrier.srcStageMask = before.stage
++   Vk.startImageMemoryBarrier2(&a.barrier)
++   a.barrier.srcStageMask = Vk.PipelineStageFlags2.none
 laws: gpu/ gpu-win/

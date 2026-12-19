@@ -62,11 +62,11 @@ public static class SigningLaws {
     /// what is left without them is the program that was signed, and it says what it is as before. Windows finds the signature whole
     /// and its root unknown; one changed byte makes it a bad digest. The tool takes it only from a judge that forgives the root.
     /// </summary>
-    [Law("release/signature", Slow = true)]
+    [Law("release/signature", Slow = true, Most = 112)]  // a link of its own
     public static void Signature() {
         var dir = StubLaws.Fresh("release-signature");
         var settings = TestSigner(dir);
-        var program = StubLaws.StubBytes(ExecutablePlatform.Windows, StubLaws.RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot)));
+        var program = StubLaws.OwnerStub.Value;
         Assert.Refuses("REL27", () => Authenticode.Sign("stub win", program, SigningSettings.Read(settings), Authenticode.Trust), "Windows does not know the test signer's root");
         var signed = Signed(program, settings);
         Assert.True(PeSignature.Has(signed) && !PeSignature.Has(program), "signed, and was not");
@@ -94,7 +94,7 @@ public static class SigningLaws {
     /// stub is the parent's signed file and is not signed again; a channel whose stub is signed takes no unsigned one; and a release
     /// that Windows would not trust is refused with nothing published.
     /// </summary>
-    [Law("release/signed", Slow = true, Most = 112)]  // a release's products and both stubs
+    [Law("release/signed", Slow = true, Most = 128)]  // a release's products and both stubs
     public static void Release() {
         var dir = StubLaws.Fresh("release-signed");
         var settings = TestSigner(dir);
@@ -106,13 +106,13 @@ public static class SigningLaws {
             File.WriteAllBytes(Path.Combine(objects, Digest.Of(x).ToString()), x);
         }
         var root = Convert.FromHexString(ReleaseToolLaws.OwnerRoot);
-        var session = new Session();  // the two stubs differ in their root module alone
-        string Stub(string name, byte[] key) {
+        string Stub(string name, byte[] bytes) {
             var path = Path.Combine(dir, name);
-            File.WriteAllBytes(path, StubLaws.StubBytes(ExecutablePlatform.Windows, StubLaws.RootModule(key), session: session));
+            File.WriteAllBytes(path, bytes);
             return path;
         }
-        var (first, changed) = (Stub("first.exe", root), Stub("changed.exe", [.. root, 2]));
+        var first = Stub("first.exe", StubLaws.OwnerStub.Value);
+        var changed = Stub("changed.exe", StubLaws.StubBytes(ExecutablePlatform.Windows, StubLaws.RootModule([.. root, 2])));
         var (secret, cert) = (Path.Combine(dir, "signer.secret"), Path.Combine(dir, "signer.cert"));
         File.WriteAllBytes(secret, Releases.SignerSecret);
         File.WriteAllText(cert, ReleaseToolLaws.OwnerCert.Text);

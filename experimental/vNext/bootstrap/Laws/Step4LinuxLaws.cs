@@ -25,7 +25,8 @@ public static partial class Step4LinuxLaws {
     /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
     /// name and asks for a size.</summary>
     static unsafe class X {
-        [DllImport("libxcb.so.1")] static extern nint xcb_connect(nint display, nint screen);
+        [DllImport("libxcb.so.1")] static extern nint xcb_connect(string? display, nint screen);
+        [DllImport("libxcb.so.1")] static extern uint xcb_kill_client(nint c, uint resource);
         [DllImport("libxcb.so.1")] static extern void xcb_disconnect(nint c);
         [DllImport("libxcb.so.1")] static extern nint xcb_get_setup(nint c);
         [DllImport("libxcb.so.1")] static extern Iterator xcb_setup_roots_iterator(nint setup);
@@ -38,7 +39,6 @@ public static partial class Step4LinuxLaws {
         [DllImport("libxcb.so.1")] static extern nint xcb_get_property_value(nint reply);
         [DllImport("libxcb.so.1")] static extern int xcb_get_property_value_length(nint reply);
         [DllImport("libxcb.so.1")] static extern uint xcb_configure_window(nint c, uint window, ushort mask, uint* values);
-        [DllImport("libxcb.so.1")] static extern int xcb_flush(nint c);
         [DllImport("libc", EntryPoint = "free")] static extern void free(nint p);
         [StructLayout(LayoutKind.Sequential)] struct Iterator { public nint Data; public int Rem; public int Index; }
 
@@ -53,6 +53,10 @@ public static partial class Step4LinuxLaws {
             return atom;
         }
 
+        /// <summary>Waits until the server has done what it was asked, by asking it something more: a server may drop what it has not
+        /// yet read of a client that hangs up.</summary>
+        static void Done(nint c) => Atom(c, "WM_NAME");
+
         static string? Name(nint c, uint w) {
             var reply = xcb_get_property_reply(c, xcb_get_property(c, 0, w, 39, 31, 0, 16), 0);    // WM_NAME, STRING
             if (reply == 0) {
@@ -63,24 +67,47 @@ public static partial class Step4LinuxLaws {
             return name;
         }
 
-        /// <summary>Asks the window named name for width x height; false when there is no such window.</summary>
-        public static bool Resize(string name, uint width, uint height) {
-            var c = xcb_connect(0, 0);
+        /// <summary>The root's child named name, or 0.</summary>
+        static uint Find(nint c, uint root, string name) {
+            var tree = xcb_query_tree_reply(c, xcb_query_tree(c, root), 0);
+            if (tree == 0) {
+                return 0;
+            }
+            var children = xcb_query_tree_children(tree);
+            var n = xcb_query_tree_children_length(tree);
+            uint found = 0;
+            for (var i = 0; i < n && found == 0; i++) {
+                if (Name(c, children[i]) == name) {
+                    found = children[i];
+                }
+            }
+            free(tree);
+            return found;
+        }
+
+        /// <summary>Has the server of a display end the connection of the client whose window is named name (KillClient), as xkill does.</summary>
+        public static bool Cut(string display, string name) {
+            var c = xcb_connect(display, 0);
             try {
                 var root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(c)).Data;
-                var tree = xcb_query_tree_reply(c, xcb_query_tree(c, root), 0);
-                if (tree == 0) {
+                var found = Find(c, root, name);
+                if (found == 0) {
                     return false;
                 }
-                var children = xcb_query_tree_children(tree);
-                var n = xcb_query_tree_children_length(tree);
-                uint found = 0;
-                for (var i = 0; i < n && found == 0; i++) {
-                    if (Name(c, children[i]) == name) {
-                        found = children[i];
-                    }
-                }
-                free(tree);
+                xcb_kill_client(c, found);
+                Done(c);
+                return Find(c, root, name) == 0;
+            } finally {
+                xcb_disconnect(c);
+            }
+        }
+
+        /// <summary>Asks the window named name for width x height; false when there is no such window.</summary>
+        public static bool Resize(string name, uint width, uint height) {
+            var c = xcb_connect(null, 0);
+            try {
+                var root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(c)).Data;
+                var found = Find(c, root, name);
                 if (found == 0) {
                     return false;
                 }
@@ -92,7 +119,7 @@ public static partial class Step4LinuxLaws {
                 xcb_send_event(c, 0, root, 0x180000, restore);
                 var values = stackalloc uint[] { width, height };
                 xcb_configure_window(c, found, 0x4 | 0x8, values);
-                xcb_flush(c);
+                Done(c);
                 return true;
             } finally {
                 xcb_disconnect(c);
@@ -107,15 +134,8 @@ public static partial class Step4LinuxLaws {
         }
         var node = MappedModules.Node.Value;
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
-        var product = node.Worlds.Single(w => w.World == "Linux");
-        var slice = Slices.First.Worlds.Single().Plan;
         using var store = new StoreDirectory();
-        store.Put(node.Products.Concat(Slices.First.Products));
-        store.Put(product.Plan.Encode());
-        store.Put(slice.Encode());
-        var zero = new string('0', 64);
-        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode linux {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {slice.Hash} {slice.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
-        File.WriteAllText(Path.Combine(store.Path, "install"), $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n");
+        Install(store, node);
         using var pad = OsLinuxLaws.Pad.Steam("puck step4 Steam Virtual Gamepad");
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
         using var turn = Desktop.Turn();
@@ -171,6 +191,110 @@ public static partial class Step4LinuxLaws {
             }
             p.WaitForExit(10_000);
         }
+    }
+
+    /// <summary>
+    /// The node ends when its X connection does, as if its window was asked to close: it says why in one line, keeps the world's
+    /// checkpoint and exits 0, and the next start resumes after that tick. The connection goes twice: the server ends this one
+    /// client's (KillClient, as xkill does), then the server itself is killed. The server is an Xwayland of the law's own.
+    /// </summary>
+    [Law("step4/x-gone", Slow = true, Within = 120)]
+    public static void XGone() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) || !File.Exists("/usr/bin/Xwayland")) {
+            throw new LawFailure("not run: an X server of the law's own needs Xwayland and a Wayland session");
+        }
+        var node = MappedModules.Node.Value;
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
+        using var store = new StoreDirectory();
+        Install(store, node);
+        using var turn = Desktop.Turn();
+        ulong kept = 0;
+        var newest = Digest.Zero;
+        foreach (var killed in new[] { false, true }) {
+            var what = killed ? "the X server killed" : "the client cut off";
+            using var server = new XServer();
+            var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            string Log() => string.Join(" | ", lines);
+            bool Wait(Func<string, bool> line, int ms) => SpinWait.SpinUntil(() => lines.Any(line), ms);
+            using var p = StubLaws.Start(start => start.Environment["DISPLAY"] = server.Display, "run", store.Path);
+            p.OutputDataReceived += (_, e) => { if (e.Data is { } l) { lines.Enqueue(l); } };
+            p.BeginOutputReadLine();
+            try {
+                Assert.True(Wait(l => FrameReport().IsMatch(l), 30_000), $"{what}: frames present on the law's server first: {Log()}");
+                Assert.True(kept == 0 || lines.Any(l => l.Contains($": resumes after tick {kept} ", StringComparison.Ordinal)), $"{what}: the world resumes after tick {kept}: {Log()}");
+                if (killed) {
+                    server.Kill();
+                } else {
+                    Assert.True(X.Cut(server.Display, "puck"), "the node's window, named puck, was on the law's server and went with its client");
+                }
+                var since = Stopwatch.StartNew();
+                Assert.True(p.WaitForExit(10_000), $"{what}: the node ends within 10 s; its log: {Log()}");
+                p.WaitForExit();
+                var took = since.ElapsedMilliseconds;
+                Assert.Equal(0, p.ExitCode, $"{what}: the exit code");
+                Assert.Equal(1, lines.Count(l => l.StartsWith("the X server's connection is gone", StringComparison.Ordinal)), $"{what}: one line says why: {Log()}");
+                var checkpoint = lines.Select(l => Regex.Match(l, "^world slice [0-9a-f]+: checkpoint ([0-9a-f]{64}) after tick ([0-9]+)$")).SingleOrDefault(m => m.Success);
+                Assert.True(checkpoint is not null, $"{what}: the world is saved: {Log()}");
+                var record = InstallRecord.Parse(File.ReadAllText(Path.Combine(store.Path, "install"))).Checkpoints.Single();
+                Assert.Equal((checkpoint!.Groups[1].Value, newest), (record.Checkpoint.ToString(), record.Older), $"{what}: the install record names the checkpoint, and the one it continued");
+                newest = record.Checkpoint;
+                var tick = ulong.Parse(checkpoint.Groups[2].Value, CultureInfo.InvariantCulture);
+                Assert.True(tick > kept, $"{what}: it ticked on, {kept} then {tick}");
+                kept = tick;
+                Console.WriteLine($"x-gone: {what}: the node ended {took} ms later, saved after tick {tick}");
+            } finally {
+                if (!p.HasExited) {
+                    p.Kill(true);
+                }
+                p.WaitForExit(10_000);
+            }
+        }
+    }
+
+    /// <summary>An Xwayland of a law's own, a window on the session's desktop, on a display number it finds free.</summary>
+    sealed class XServer : IDisposable {
+        readonly Process p;
+        public string Display { get; } = null!;
+
+        public XServer() {
+            p = Process.Start(new ProcessStartInfo("/usr/bin/Xwayland", ["-geometry", "1280x720", "-noreset", "-displayfd", "1"]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+            p.ErrorDataReceived += (_, _) => { };
+            p.BeginErrorReadLine();
+            var number = p.StandardOutput.ReadLineAsync();
+            if (!number.Wait(10_000) || string.IsNullOrEmpty(number.Result)) {
+                Dispose();
+                throw new LawFailure("not run: the law's Xwayland did not start");
+            }
+            Display = ":" + number.Result;
+        }
+
+        public void Kill() {
+            p.Kill();
+            p.WaitForExit(10_000);
+        }
+
+        public void Dispose() {
+            if (!p.HasExited) {
+                Kill();
+            }
+            p.Dispose();
+            // a killed server leaves its socket behind (it makes no lock file for a number it chose by -displayfd)
+            if (Display is not null) {
+                File.Delete($"/tmp/.X11-unix/X{Display[1..]}");
+            }
+        }
+    }
+
+    /// <summary>A release of the node and the slice in a store, installed.</summary>
+    static void Install(StoreDirectory store, Puck.Compiler.Compiled node) {
+        var product = node.Worlds.Single(w => w.World == "Linux").Plan;
+        var slice = Slices.First.Worlds.Single().Plan;
+        store.Put(node.Products.Concat(Slices.First.Products));
+        store.Put(product.Encode());
+        store.Put(slice.Encode());
+        var zero = new string('0', 64);
+        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode linux {product.Hash} {product.Encode().Length}\nworld slice {slice.Hash} {slice.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
+        File.WriteAllText(Path.Combine(store.Path, "install"), $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n");
     }
 
     /// <summary>The pacer's targets are RandR's current mode, where it gives one.</summary>
@@ -332,7 +456,7 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>
-    [Law("step4/replay-silent", Slow = true, Most = 144)]   // two nodes, the stub and the slice compiled, and the model of every tick
+    [Law("step4/replay-silent", Slow = true, Most = 96)]   // two nodes, the stub and the slice compiled, and the model of every tick
     public static void ReplaySilent() => Replayed(WinDeskLaws.Silent(), "step4/replay-silent");
 
     /// <summary>step4/replay nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>

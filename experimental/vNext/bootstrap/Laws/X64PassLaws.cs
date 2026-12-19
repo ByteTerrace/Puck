@@ -11,7 +11,7 @@ namespace Puck.Laws;
 /// <see cref="X64Programs"/> finds what nobody thought of; these hold what somebody did.
 /// </summary>
 public static unsafe class X64PassLaws {
-    /// <summary>Runs a function over memory as code, as code with its calls inlined, and by the reference interpreter, which must agree.</summary>
+    /// <summary>Compare a function's result and the memory it leaves with the reference interpreter.</summary>
     static void Alike(Module module, string function, byte[] memory, string what, params long[] args) {
         using var native = Native.Load(module, [function]);
         Alike(module, native, function, memory, what, args);
@@ -152,6 +152,223 @@ public static unsafe class X64PassLaws {
                 using var native = Native.Load(module, [.. Enumerable.Range(0, wanted.Count).Select(i => $"f{i}")]);
                 for (var i = 0; i < wanted.Count; i++) {
                     Assert.Equal(wanted[i], native.Call($"f{i}", (nint)memory, 3), $"{what}, {steps[i / steps.Length]} and then {steps[i % steps.Length]} bytes on{(count == "" ? "" : $", with a count {(count == "3" ? "of 3" : "from outside")} between")}");
+                }
+            }
+        }
+    }
+
+    /// <summary>The first word fits a displacement. The last can be past 2^31, even past two displacements together.</summary>
+    [Law("x86/last-word-over-the-edge")]
+    public static void LastWord() {
+        var bytes = Enumerable.Range(1, 64).Select(i => (byte)i).ToArray();
+        foreach (var type in new[] { "u128", "vec4<u32>", "vec4<u64>", "vec4<u128>" }) {
+            foreach (var step in new[] { int.MinValue, -1, 0, int.MaxValue }) {
+                foreach (var offset in new[] { 0, int.MaxValue - 8, int.MaxValue - 7, int.MaxValue }) {
+                    var before = step == -1 ? int.MinValue : 0;
+                    var module = Read($$"""
+                        module edge
+                        fn @copy(%src: ptr, %dst: ptr) -> () effect node {
+                          %p = offset %src + {{before}}
+                          %q = offset %dst + {{before}}
+                          %a = offset %p + {{step}}
+                          %b = offset %q + {{step}}
+                          %x = load {{type}}, %a + {{offset}}
+                          store %x, %b + {{offset}}
+                          return
+                        }
+                        """);
+                    // Check the selected addresses before running either access. A wrapped store could be 4 GiB off.
+                    var distance = (long)before + step + offset;
+                    var offsets = new Dictionary<int, long>();
+                    var (read, written) = (0, 0);
+                    foreach (var op in Selector.Select(module, module.Functions.Single(), true, Native.Platform).Operations) {
+                        if (op.Code is not (Code.Address or Code.Load or Code.Store or Code.Packed)) {
+                            continue;
+                        }
+                        var m = op.Uses[0];
+                        var at = offsets.GetValueOrDefault(op.Uses[m.From].Register) + m.Past;
+                        if (op.Code == Code.Address) {
+                            offsets.Add(op.Defines.Single(), at);
+                        } else {
+                            var loads = op.Code == Code.Load || op.PackedOp == PackedOp.Load;
+                            Assert.Equal(distance + 8 * (loads ? read++ : written++), at, $"{type} {op.Code} at {distance}");
+                        }
+                    }
+                    var target = new byte[bytes.Length];
+                    using var native = Native.Load(module, ["copy"]);
+                    fixed (byte* src = bytes, dst = target) {
+                        native.Call("copy", (nint)src - distance, (nint)dst - distance);
+                    }
+                    var size = type switch { "vec4<u128>" => 64, "vec4<u64>" => 32, _ => 16 };
+                    Assert.Bytes(bytes[..size], target[..size], $"{type} at {step} + {offset}");
+                }
+            }
+        }
+        RecordsAtEnds();
+        AddressesAcrossCall();
+        FrameAtEnds();
+    }
+
+    static void RecordsAtEnds() {
+        foreach (var distance in new long[] { int.MinValue - 1L, int.MinValue, int.MaxValue - 7, int.MaxValue, int.MaxValue + 1L }) {
+            var c = FrontLaws.Compile($$"""
+                module Edge
+                struct Row { first: u64 last: u64 }
+                export fn copy(src: ptr, dst: ptr) {
+                  Row(dst + i64({{distance}})) = Row(src + i64({{distance}}))
+                }
+                """);
+            Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+            using var native = Native.Load(c.Modules["Edge"].Pir!, ["copy"]);
+            var bytes = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
+            var target = new byte[16];
+            fixed (byte* src = bytes, dst = target) {
+                native.Call("copy", (nint)src - distance, (nint)dst - distance);
+            }
+            Assert.Bytes(bytes, target, $"a struct at {distance}");
+        }
+    }
+
+    // Pass and return addresses on the stack. Keep them and a packed vector live across the call.
+    static void AddressesAcrossCall() {
+        int[] scales = [1, 2, 4, 8, 9, int.MaxValue];
+        var places = (from step in new[] { int.MinValue, int.MaxValue } from scale in scales select (step, scale)).ToArray();
+        var ids = Enumerable.Range(0, places.Length);
+        string List(string prefix) => string.Join(", ", ids.Select(i => $"%{prefix}{i}"));
+        var types = string.Join(", ", ids.Select(_ => "ptr"));
+        var parameters = string.Join(", ", ids.Select(i => $"%a{i}: ptr"));
+        var text = new StringBuilder($"module across\nfn @back({parameters}) -> ({types}) effect node {{\n return {List("a")}\n}}\n"
+            + "fn @main(%self: ptr, %n: i64) -> () effect node {\n %v = load vec4<u32>, %self + 0\n");
+        foreach (var i in ids) {
+            text.Append($" %p{i} = index %self, %n, {places[i].scale}\n %q{i} = offset %p{i} + {places[i].step}\n");
+        }
+        text.Append($" {List("r")} = call @back({List("q")}) -> ({types})\n");
+        foreach (var i in ids) {
+            text.Append($" store %q{i}, %self + {16 * i}\n store %r{i}, %self + {16 * i + 8}\n");
+        }
+        text.Append($" store %v, %self + {16 * places.Length}\n return\n}}\n");
+        var module = Read(text.ToString());
+        var f = Selector.Select(module, module.Functions[1], true, Native.Platform);
+        Assert.True(f.OutgoingSlots > 0 && Allocator.Allocate(f).Slots > 2, "stack arguments, results and spills");
+        using var native = Native.Load(module, ["main"]);
+        var words = stackalloc long[2 * places.Length + 2];
+        foreach (var n in new long[] { int.MinValue - 1L, int.MinValue, -1, 1, int.MaxValue, int.MaxValue + 1L }) {
+            (words[0], words[1]) = (n, ~n);
+            native.Call("main", (nint)words, n);
+            foreach (var i in ids) {
+                var (step, scale) = places[i];
+                var expected = (long)words + n * scale + step;
+                Assert.Equal(expected, words[2 * i], $"spilled {n} * {scale} + {step}");
+                Assert.Equal(expected, words[2 * i + 1], $"returned {n} * {scale} + {step}");
+            }
+            Assert.Equal((n, ~n), (words[2 * places.Length], words[2 * places.Length + 1]), "packed spill");
+        }
+    }
+
+    // Compile only. No machine running the laws needs a gigabyte of stack.
+    static void FrameAtEnds() {
+        static FunctionCode Frame(int size, int step) {
+            var module = Read($"module deep\nfn @main() -> (ptr) effect node {{\n %p = stack {size}\n %q = offset %p + {step}\n return %q\n}}\n");
+            return Emitter.Emit(Selector.Select(module, module.Functions.Single(), true, Native.Platform));
+        }
+        // Each of these buffers separately fits the language's one MiB limit.
+        var many = Read("module deep\nfn @large(%x: u64) -> () effect node {\n"
+            + string.Concat(Enumerable.Range(0, 2048).Select(i => $" %p{i} = stack 1048576\n store %x, %p{i} + 0\n")) + " return\n}\n");
+        Assert.Refuses("R008", () => Emitter.Emit(Selector.Select(many, many.Functions.Single(), true, Native.Platform)), "the buffers together do not fit");
+        foreach (var (size, step) in new[] { ((1 << 30) + 16, -(1 << 30)), (int.MaxValue - 31, -(1 << 20)) }) {
+            var f = Frame(size, step);
+            Assert.Equal(size + 16, f.FrameBytes, "the buffer and two frame words");
+            // Skip the prologue. Its stack probe can use exactly the same displacement from rsp.
+            var body = f.Code.AsSpan(f.Unwind![1]);
+            var found = false;
+            for (var at = 0; at + 8 <= body.Length; at++) {
+                if (body[at] is 0x48 or 0x4c && body[at + 1] == 0x8d && (body[at + 2] & 0xc7) == 0x84 && body[at + 3] == 0x24
+                    && BitConverter.ToInt32(body[(at + 4)..]) == step) {
+                    found = true;
+                    break;
+                }
+            }
+            Assert.True(found,
+                $"rbp {step} - {size} should be rsp {step}: {Convert.ToHexString(f.Code)}");
+        }
+        Assert.Refuses("R008", () => Frame(int.MaxValue - 15, 0), "the frame including its two words exceeds what FrameBytes holds");
+        Assert.Refuses("R008", () => Frame(int.MaxValue, 0), "the buffer rounds up past the last displacement");
+
+        // A Win64 inbound thunk saves xmm6 above its outgoing arguments. Count the displacement
+        // the unwinder will read as well as the one the instruction uses (UNWIND_CODE, ops 8 and 9).
+        foreach (var offset in new[] { 0, (1 << 20) - 16, 1 << 20, int.MaxValue - 47 }) {
+            var a = new Assembler();
+            var frame = new Frame(a);
+            frame.Link();
+            frame.Take(offset + 16);
+            frame.Save(Xmm.X6, offset);
+            frame.End();
+            var row = frame.Unwind(a.Finish().Place);
+            var recorded = row[5] switch { 0x68 => BitConverter.ToUInt16(row, 6) * 16, 0x69 => BitConverter.ToInt32(row, 6), _ => -1 };
+            Assert.Equal(offset, recorded, $"unwind xmm6 at rsp + {offset}");
+        }
+    }
+
+    /// <summary>A raw index counts from a table, but is not a lookup. Here it counts all the way back to the caller's memory.</summary>
+    [Law("x86/index-beyond-a-table")]
+    public static void BeyondTable() {
+        foreach (var write in new[] { "store %v, %self + 0", "%was = atomic.exchange u64, %self + 0, %v" }) {
+            foreach (var step in new[] { 0, int.MinValue, int.MaxValue }) {
+                var module = Read($$"""
+                    module beyond
+                    table @k u64 [7, 11]
+                    fn @main(%self: ptr, %v: u64) -> (u64) effect node {
+                      %base = address @k
+                      %x = convert u64, %self
+                      %y = convert u64, %base
+                      %delta = sub.wrap %x, %y
+                      %step = const i64 {{step}}
+                      %by = wrap u64, %step
+                      %n = sub.wrap %delta, %by
+                      %p = index %base, %n, 1
+                      %q = offset %p + {{step}}
+                      %old = load u64, %q + 0
+                      {{write}}
+                      %sum = add.wrap %old, %v
+                      return %sum
+                    }
+                    """);
+                Alike(module, "main", BitConverter.GetBytes(23L), $"{write} after reading by index with step {step}", 42);
+            }
+        }
+    }
+
+    /// <summary>The arm which leaves is placed after the loop. Turning the jump must keep the answer for unordered operands.</summary>
+    [Law("x86/unordered-loop-exits")]
+    public static void Unordered() {
+        foreach (var op in new[] { "eq", "ne", "lt", "le", "gt", "ge" }) {
+            foreach (var leaves in new[] { false, true }) {
+                var module = Read($$"""
+                    module floats
+                    fn @main(%self: ptr) -> (u32) effect node {
+                      %x = load f32, %self + 0
+                      %y = load f32, %self + 4
+                      %z = const u32 0
+                      %yes = const bool true
+                      %no = const bool false
+                      %last = loop %i bound 3 carry(%p: u32 = %z) -> (u32) {
+                        %c = {{op}} %x, %y
+                        %go = if %c -> (bool) {
+                          yield %{{(leaves ? "no" : "yes")}}
+                        } else {
+                          yield %{{(leaves ? "yes" : "no")}}
+                        }
+                        next %i while %go
+                      }
+                      return %last
+                    }
+                    """);
+                using var native = Native.Load(module, ["main"]);
+                float[] values = [float.NaN, float.NegativeInfinity, -0f, 0f, 1f, float.PositiveInfinity];
+                foreach (var x in values) {
+                    foreach (var y in values) {
+                        Alike(module, native, "main", [.. BitConverter.GetBytes(x), .. BitConverter.GetBytes(y)], $"{x} {op} {y}, leaves on {leaves}");
+                    }
                 }
             }
         }

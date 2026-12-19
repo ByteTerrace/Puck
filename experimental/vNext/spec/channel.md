@@ -55,9 +55,46 @@ Compare-and-swap, as HTTP's conditional PUT:
 A client streams an object into its store while hashing it and keeps it only if the hash equals the name
 (`spec/abi.md` §5, `fetch`).
 
-The store flushes each temporary file before installing an object or named record. On Linux it also calls
+The stub asks the channel before it launches, so no server may hold a launch. A request is given up once its waits come to 10 s, and
+each receive gives back its bytes' time at 4 KiB/s, up to 10 s. Connection and send waits count too. A long poll adds its own wait
+only until the first response byte (law `stub/poll-patience`). Each poll costs at most 100 ms of the budget, including one interrupted
+by suspension. A stopped transfer gives way to the installed release (laws `stub/silent-channel` and `stub/suspended-download`).
+
+This bounds time without progress. There is no total launch deadline. A 4 GiB object at 4 KiB/s takes about 12 days by division.
+The player can quit during the transfer. Law `stub/large-slow-object` checks continued progress and cleanup on disconnect using
+the first 96 KiB of a response declaring that size.
+
+Nor is the server's word for a length taken: an object longer than its manifest line says is refused before a byte of it is kept
+(`PKM20`), and a manifest or certificate, which no line sizes, at 1 MiB (law `stub/lying-length`).
+
+An object already in the store is taken for one only while its bytes hash to its name. A launch that meets one missing or damaged
+fetches it again and replaces it, whether or not the channel has a new head; with no channel to ask it refuses `PKM20` (law
+`stub/damaged-objects`).
+
+The next launch alone in the store removes temporary files left by killed writers. The reserved names under `tmp` are
+`puck-` followed by 32 lowercase hex digits for a write or a 64-digit digest for a first install's executable (with `.exe` on Windows).
+Other names stay (law `stub/sweep-owns-files`). The cleaner holds `<store>/open` exclusively for the sweep. On a file
+system without locks (`spec/release.md` §4) nobody can know to be alone, so a launch takes only those last written more than a day before a file it
+makes there at that moment, by the file system's clock and not the machine's (law `stub/lockless-sweep`). Each writer must
+then hold a shared lock for the process lifetime. A process unable to join within half a second only reads until it can: each write tries to join again (law `stub/open-held`). Laws
+`stub/fault-update` and `stub/fault-install` kill, or refuse by a seam in the os module, every write in turn.
+An install makes the store's directory before it enters, so it too is in the store from its first write (law `stub/install-beside`).
+
+An object is renamed into place without replacing one that is there. A file system that knows no such rename (NFS, WSL's view of a
+Windows disk, some of FUSE's) gets a plain one where no whole object stands, whose bytes are the same by their name (law
+`stub/plain-rename`).
+
+The stub sets execute permission before publishing a program, so on Linux one that is there by its name and bytes is one that starts,
+wherever its writer was stopped. A launch still sets the mode of the stub it runs, which a copy of the store may have lost (law
+`stub/not-executable`). The stub flushes each temporary file before installing an object or named
+record. On Linux it syncs `tmp` and the destination directory up through the store root (law `stub/staging-sync` traces the calls
+to the OS module). The bootstrap store on Linux calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
-the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law
+the move, and on the parent of each new directory. A failed directory flush fails the write, but for one answer to the stub's:
+`EINVAL`, with which a file system says that it has no such operation. That counts as done, and the log says so once in each program that
+meets it. Failing would make nothing safer and leave no store possible there; what a power cut can then undo is a rename, which
+leaves the older record, whole, or an object missing or short, which its hash shows. Every other answer fails the write, and so does
+`EINVAL` for a file's own flush (law `stub/directory-sync`). The Linux law
 `channel/linux-directory-sync` uses `strace -y` on a child writer to check file and directory descriptors in order.
 
 ## 5. Build associations: `/d/<build_key>`

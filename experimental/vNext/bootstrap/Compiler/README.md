@@ -36,6 +36,8 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 
 Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
 (`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
+Windows thunks save xmm registers above the outgoing arguments. From 1 MiB on the displacement is in bytes in
+[`UWOP_SAVE_XMM128_FAR`](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64#struct-unwind_code) (`x86/last-word-over-the-edge`).
 
 **Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
 `bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
@@ -93,14 +95,16 @@ has a bug for most of them, and `Laws/X64PassLaws.cs` a law.
 | | what moves out of a loop may run where the loop's conditions do not hold | it is address arithmetic, which faults at nothing and rests on no proof. A read never moves up, in this pass or any other | `x86/reach-waits-for-its-condition` |
 | | an address that a loop carries keeps step with its count | the count's next value is its own sum with a constant, made in the body itself and not in an arm, so each turn adds it once | `x86/loops-at-the-types-ends` |
 | the selector | a condition held back for its one jump still reads what it read | values never change; a register that a loop carries does, and only at the end of the turn, after the turn's conditions | `x86/programs` |
+| | reversing a jump preserves the comparison's answer for unordered operands | an ordered relation and its opposite are both false for NaN. Reverse the branch on the original result | `x86/unordered-loop-exits` |
 | | code selected twice is selected from nothing of the first time | what follows an `if` that ends a turn is selected for each arm. Each name is then written again in `values`, `deferred` and `addresses`, and `Reach` first takes out the other arm's address. `Values` joins most chains of offsets, so this shows only where two steps together pass 2^30; a `Values` that joined fewer would make it common | `x86/addresses-of-each-arm` |
 | | a value that comes to its last number has counted the turns | the sum is proved. Were it one that wraps, the answer would be the same: the first and the last number are of its type and each turn's lies between them, so no such sum wraps | `x86/loops-at-the-types-ends` |
-| `Joins` | a read may be made later | it has one use and moves down to it, never past a label, a write, a call, an atomic or a zeroed buffer, nor past what changes its address. In node code it passes no other read, since another thread can see the order (`spec/pir.md` §3.4). A table never changes, so a read of one passes anything | `x86/memory-in-order`, `x86/programs` |
+| `Joins` | a read may be made later | it has one use and moves down to it, never past a label or what changes its address. A write, call, atomic or zeroed buffer stops it, as does another read in node code (`spec/pir.md` §3.4). Only `lookup` has a proof that the read stays inside an immutable table, so only it may pass those memory operations. A raw index from a table can reach writable memory | `x86/index-beyond-a-table`, `x86/memory-in-order`, `x86/programs` |
 | | an operation may read memory for a register | it reads that operand once and exactly as wide as the word it was (`Operation.Takes`), and of two it reads the earlier first (`Slots`) | `x86/forms`, `atomic/` |
 | `Flags` | the carry flag outlives what stands between two steps | only loads, stores, moves, addresses and `mulx` may, and none of their instructions writes a flag | `x86/long-sums`, `x86/long-multiply` |
 | the allocator | two ranges that never meet may share a register, also where one lies in the other's hole | liveness is exact for each block, and an operation n reads at 2n and writes at 2n + 1, so a result may take the register of an operand that ends there. The emitter therefore asks of every result whether it stands in an operand, or in an operand's address, that is still to be read (`In`) | `x86/programs`, every call watched |
 | | `rdx` is free where it is given out | `Emitter.TakesRdx` names each operation that writes it, and the emitter throws where one does that is not named | `x86/programs` |
-| | an address is a register and 32 bits | a buffer of the frame is `rbp` and a displacement already, and a table or a cell one from `rip`, so a step of over 2^30 from a buffer, or out of a table's bytes, starts from a register that holds it (`Memory`) | `x86/far-from-a-buffer` |
+| | an address is a register and 32 bits | a buffer already has a displacement from `rbp`, a table or cell one from `rip`. `Memory` forms the excess in a register, counting each word of a pair or vector separately. After allocation `AddressOf` adds the frame offset too and counts from `rsp` if the sum falls below −2^31 | `x86/far-from-a-buffer`, `x86/last-word-over-the-edge` |
+| | stack slots and buffer positions fit a displacement | `Frame` counts in 64 bits before narrowing. Saved registers, spills, buffers, padding, outgoing slots and the two frame words together must fit a positive signed 32-bit size (`R008`). The stack pointer stays fixed throughout the body | `x86/last-word-over-the-edge`, `x86/stack-probes` |
 | the emitter | the flags of a condition stand until they are asked | between lie only moves and `lea`; a constant 0 is moved and not made by `xor` | `x86/programs` |
 | | a path out of the way may run after its operation | it works on the scratch registers it was left and reads no operand again | `x86/fixed-random`, `x86/forms` |
 | | a label passed over is asked by nobody | each jump to a jump was sent on to where that one goes (`Reached`) | `x86/programs` |
@@ -124,15 +128,25 @@ a law runs: `dotnet-coverage collect -f cobertura -o out.xml "dotnet Puck.Laws.d
 | Law | Tries | Reaches |
 |---|---|---|
 | `x86/forms` | every form an instruction has in CPU code (operation, mode, kind, lanes, broadcast, conversion), found by asking the verifier, with and without a constant, at the ends of its types | all 3,768 forms, 10,099 with their constants |
-| `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address; and the shapes the passes look for: things computed again, arms that read alike, loops of 16 turns and more, counts that pass their type's end, words widened before use, arms that must never reach memory, and addresses that are a buffer on one way and in a register on the other, with steps past 2^30 and to 2^31 | all of `Unroll.cs` and `Allocator.cs`, 99% of `Values.cs` and `Joins.cs`, 98% of `Exits.cs` and `Machine.cs`, 96% of `Emitter.cs`, 95% of `Wide.cs`, 87% of `Packed.cs`. With the other laws of `x86/` and `front/`: all of `Wide.cs` and `Packed.cs` and all of `Emitter.cs` but one line. What none runs, beside refusals: an address 2 GiB past its base, and a constant that breaks a proof in code that never runs |
+| `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address; and the shapes the passes look for: things computed again, arms that read alike, loops of 16 turns and more, counts that pass their type's end, words widened before use, arms that must never reach memory, and addresses that are a buffer on one way and in a register on the other, with steps past 2^30 and to 2^31 | all of `Unroll.cs` and `Allocator.cs`, 99% of `Values.cs` and `Joins.cs`, 98% of `Exits.cs` and `Machine.cs`, 96% of `Emitter.cs`, 95% of `Wide.cs`, 87% of `Packed.cs`. With the other laws of `x86/` and `front/`: all of `Wide.cs` and `Packed.cs` and all of `Emitter.cs` but one line. The coverage run predates the displacement laws. It missed, beside refusals, an address 2 GiB past its base, and a constant that breaks a proof in code that never runs |
 | `front/ranges-*` | the checker's range arithmetic over every pair of small intervals and every value in them | every operation; most bounds are the least possible |
-| `front/flow` | trees of `if`, `for`, `while`, `match`, `break`, `continue`, `return`, `and`, `or` and calls, against a reading of `spec/lang.md` of its own, since the interpreter and the code both start from what the lowering made | each step's trace in memory |
-| `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language | all 52 ways the checker narrows a range, each with a value at both of its ends |
+| `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language: two modules, the one with the other's enum, set, struct, constants and functions | all 52 ways the checker narrows a range, each with a value at both of its ends; each `match` is asked again with `==` |
+| `front/flow` | trees of `if`, `for`, `while`, `match`, `break`, `continue`, `return`, `and`, `or` and calls, against C# that walks the same tree by a reading of `spec/lang.md` of its own, since the interpreter and the code both start from what the lowering made | which statement runs, how often and in which order, for every kind of statement and each way out of it |
 | `spirv/forms`, `spirv/values` | the GPU subset (`spec/pir.md` §6) | all 740 forms, every line of `SpirV/Lower.cs` but its refusals |
 
-The last of these showed two miscompiles that the law had run past, so it is counted: 1,000 programs of `x86/programs` hold 842 such addresses, in 414 of them. In 95 of the 1,000 the
+The two-arm addresses showed two miscompiles that the law had run past, so they are counted: 1,000 programs of `x86/programs` hold 842 such addresses, in 414 of them. In 95 of the 1,000 the
 `if` ends a loop's turn with a register in the first arm, a buffer in the second, a near step and then a far one, which is what either miscompile takes. Each distance is stored where
 the law compares memory; before it was, the shape was there and the wrong address seen by nobody.
+
+`x86/last-word-over-the-edge` places the actual source and destination in small arrays and moves the arguments back by the full
+distance. The selected addresses are checked before the first native copy. It also returns twelve scaled addresses across a call,
+compares the spills and inspects the displacements and unwind rows of frames too large to run.
+
+`spirv/values-shown` asks which definitions would give a different observable answer if changed. An input that never reaches
+the definition cannot tell, since execution is identical up to its first visit. Only reaching inputs replay it. Each replay
+reuses an integer calculation only if the same instruction sees identical inputs in every lane. Unreached definitions still
+count in the total. The law judges one batch of seed 5, where 3,628 of 6,509 show. Four batches showed 14,241 of 26,207, the
+same as replaying every case.
 
 In `front/proofs-hold` a wrong range is caught at the value that leaves it and not only where it spoils a result: `Lowering.Believed` makes PIR with a `prove` on every value an
 expression gives, by the range the checker believed, and the interpreter refuses the first that is false. The law prints how often a value came to
@@ -387,7 +401,27 @@ time of code that did little else (the 46 to 70 us above, uninlined) and nothing
 16.7 us (16.6 to 17.0) for its 64 blocks, and the SHA extensions do them in 1.68 us (1.67 to 1.72). `Sha256.hash` takes 1.79 us (1.78 to 1.80)
 with its padding and bookkeeping, beside .NET's 1.85 (1.84 to 1.86). `Cpu.features()` chooses the path once and keeps the answer in a cell.
 
+**Product sizes.** Bytes with the same sources on Windows, before the passes and after the displacement and read-order fixes.
+The stub uses `puckc link` with `StubLaws`' test root and release arguments. For the other rows,
+`puckc compose src/std src/node src/os src/gpu worlds/slice` gives one plan per target.
+Count each distinct x86-64 PKM named by that plan once, including its headers and data. Plan bytes are separate.
+
+| Product | `b343a70858` | `3b5dabe010` | Plan at both |
+|---|---:|---:|---:|
+| Windows stub (PE) | 214,528 | 155,648 | — |
+| Linux stub (ELF) | 229,344 | 167,904 | — |
+| Windows node (17 images) | 221,100 | 170,576 | 3,093 |
+| Linux node (17 images) | 218,916 | 168,988 | 3,071 |
+| Slice (one image) | 1,228 | 1,208 | 481 |
+
 **Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
 most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the
 file's write time. By stage, median and worst: read 0.2, 0.3; parse 0.05, 0.13; check 0.3, 0.6; lower 0.4, 2.4; x86-64 0.2, 0.5;
 SPIR-V 0.5, 1.0; image 0.1, 0.3; compose 0.2, 1.7; write 0.9, 1.1. `spirv-val` is not in these (open: publication does not run it yet; only the laws do).
+
+On the shared USUL-CUBE (Ryzen 7 7800X3D, Windows, .NET 11, CPU sampled at 26% before and 52% after), three fresh
+sessions per revision interleaved in `Confined` made the same ten edits as `serve/edits`. At `3b5dabe010` the medians
+were 5.30–6.27 ms from waking (max 10.05), 5.71–6.90 from the write (max 11.91), 0.33–0.40 in x86-64 and 2.76–3.24
+writing products. At `b343a70858` the medians from waking were 6.06–8.22 ms (max 248.50, of which 227.13 in SPIR-V)
+and 0.27–0.38 in x86-64. This measures a save on a busy machine. The variation between runs exceeds the difference
+in median x86-64 time.

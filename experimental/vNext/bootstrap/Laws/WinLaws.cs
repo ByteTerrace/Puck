@@ -14,10 +14,11 @@ public static partial class StubLaws {
         return c;
     }
 
-    sealed class Report(byte[] bytes) {
-        public uint Word(int offset) => BitConverter.ToUInt32(bytes, offset);
-        public ulong Long(int offset) => BitConverter.ToUInt64(bytes, offset);
-        public uint Features => Word(4);
+    /// <summary>What Win/Driver.puck kept, read by the names its struct Report gives.</summary>
+    sealed class Report(byte[] bytes, Layouts at) {
+        public ulong this[string place] => at.SizeOf(place) switch { 4 => BitConverter.ToUInt32(bytes, at[place]), 8 => BitConverter.ToUInt64(bytes, at[place]), var n => throw new LawFailure($"{place} has {n} bytes, which are no number") };
+        public uint Word(string place) => checked((uint)this[place]);
+        public uint Features => Word("features");
     }
 
     // Check the real Scheduler plans as well as the isolated GUI workloads. This needs no GPU.
@@ -25,21 +26,21 @@ public static partial class StubLaws {
     public static void PlatformBinding() {
         var c = MappedModules.Node.Value;
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
-        var gpu = c.Modules["Gpu"];
+        var device = c.Modules["Device"];
         foreach (var (name, implementation) in new[] { ("Windows", "Win"), ("Linux", "Linux") }) {
             var plan = c.Worlds.Single(w => w.World == name).Plan;
             var os = c.Modules[implementation];
             Assert.True(plan.Code.Any(e => e.Image == os.Image), $"{name} plan instances {implementation}");
-            var entry = plan.Code.Single(e => e.Image == gpu.Image);
-            var imports = gpu.Code!.Imports.Zip(entry.Slots).Where(p => p.First.Interface == os.Interface.Hash).ToArray();
+            Assert.True(GpuModules.All(m => plan.Code.Count(e => e.Image == c.Modules[m].Image) == 1), $"{name} plan has each GPU module once, and the same image as the other's");
+            var entry = plan.Code.Single(e => e.Image == device.Image);
+            var imports = device.Code!.Imports.Zip(entry.Slots).Where(p => p.First.Interface == os.Interface.Hash).ToArray();
             Assert.True(imports.Length > 0 && imports.All(p => plan.Code[(int)p.Second.Target].Image == os.Image),
-                $"the shared GPU image calls {implementation} on {name}");
+                $"the shared device image calls {implementation} on {name}");
         }
     }
 
-    /// <summary>The places in gpu's block that Win/Driver.puck reads, which it names <c>g_</c> and the name gpu.puck gives them.</summary>
-    static readonly string[] BlockNames = ["device", "features", "current", "present_id", "frames", "builds", "handovers", "vk", "chains", "observed", "costs", "k_id",
-        "c_clock", "c_domain", "pacer", "p_lead", "p_failed", "p_late"];
+    /// <summary>The GPU's modules: every file of src/gpu is one, and one image of each serves every OS.</summary>
+    static IEnumerable<string> GpuModules => MappedModules.Sources("src/gpu").Select(s => System.Text.RegularExpressions.Regex.Match(s.Text, @"^module (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline).Groups[1].Value);
 
     static Report Run(int test) {
         if (!OperatingSystem.IsWindows()) {
@@ -54,14 +55,13 @@ public static partial class StubLaws {
         }
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Win");
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
-            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n" +
-            string.Concat(BlockNames.Select(n => $"const g_{n}: u64 = {GpuPaceLaws.O(n)}\n"));
+            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
         var os = SourceFile(Path.Combine(Src, "os", "os.puck"));
-        var gpu = SourceFile(Path.Combine(Src, "gpu", "gpu.puck"));
+        var gpu = GpuCallLaws.Sources().ToArray();
         var win = Path.Combine(Src, "os", "win", "win.puck");
         Assert.True(File.Exists(win), "missing Os implementation src/os/win/win.puck");
         var xcb = SourceFile(Path.Combine(Src, "os", "linux", "linux.puck"));
-        var c = Build([os, gpu, xcb, SourceFile(win), new Source("Driver.puck", source),
+        var c = Build([os, .. gpu, xcb, SourceFile(win), new Source("Driver.puck", source),
             SourceFile(Path.Combine(dir, "Desktop.puck")), SourceFile(Path.Combine(dir, "Stimulus.puck")),
             SourceFile(Path.Combine(dir, "Node.puck"))], true);
         Assert.Equal("Os", c.Modules["Win"].Implements, "Win implements Os");
@@ -69,8 +69,10 @@ public static partial class StubLaws {
         Assert.True(plan.Code.Any(e => e.Image == c.Modules["Win"].Image) &&
             plan.Code.All(e => e.Image != c.Modules["Linux"].Image), "only the instanced Os is in the Windows plan");
         if (test == 2) {
-            var linux = Build([os, xcb, gpu]);
-            Assert.Equal(linux.Modules["Gpu"].Image, c.Modules["Gpu"].Image, "identical GPU image in both compositions");
+            var linux = Build([os, xcb, .. gpu]);
+            foreach (var module in GpuModules) {
+                Assert.Equal(linux.Modules[module].Image, c.Modules[module].Image, $"identical {module} image in both compositions");
+            }
             Console.WriteLine($"gpu PKM {c.Modules["Gpu"].Image}, frame {world.FrameProgram}");
         }
         var store = Fresh($"win-{test}");
@@ -86,10 +88,11 @@ public static partial class StubLaws {
         Assert.Equal(0, exit, "GUI stub exit");
         Assert.True(!output.Contains("Validation Error", StringComparison.Ordinal), "Vulkan validation rejected a call");
         Assert.True(output.Contains("finished", StringComparison.Ordinal), "the mapped driver finished");
-        var report = new Report(Directory.EnumerateFiles(objects).Where(f => new FileInfo(f).Length == 53248)
-            .Select(File.ReadAllBytes).Single(b => BitConverter.ToUInt32(b) == 0x57554B50));
-        Assert.Equal((640UL << 32) | 360, report.Long(32), "initial client size");
-        Assert.Equal(1u, report.Word(20), "WM_CLOSE delivered before destruction");
+        var layout = new Layouts(c, "Driver", "Report");
+        var report = new Report(Directory.EnumerateFiles(objects).Where(f => new FileInfo(f).Length == layout.Size)
+            .Select(File.ReadAllBytes).Single(b => BitConverter.ToUInt32(b, layout["magic"]) == 0x57554B50), layout);
+        Assert.Equal((640UL << 32) | 360, report["client"], "initial client size");
+        Assert.Equal(1u, report.Word("closed"), "WM_CLOSE delivered before destruction");
         return report;
     }
 
@@ -110,7 +113,7 @@ public static partial class StubLaws {
     }
 
     static void Client(Report r, bool shape) {
-        var bgr = r.Word(100); // GetPixel returns a COLORREF.
+        var bgr = r.Word("pixel"); // GetPixel returns a COLORREF.
         Near(((bgr & 255) << 16) | (bgr & 0xff00) | (bgr >> 16), shape, "DWM client pixel");
         Console.WriteLine($"client COLORREF 0x{bgr:x8}, features 0x{r.Features:x}");
     }
@@ -119,21 +122,21 @@ public static partial class StubLaws {
     public static void Window() {
         var r = Run(1);
         Client(r, false);
-        Assert.Equal(1u, r.Word(8), "one WM_SIZE event");
-        Assert.Equal((800u << 16) | 450, r.Word(12), "event dimensions");
-        Assert.Equal((800UL << 32) | 450, r.Long(40), "resized client");
-        Assert.Equal((512u << 16) | 288, r.Word(208), "second window resized before first pump");
+        Assert.Equal(1u, r.Word("sizes"), "one WM_SIZE event");
+        Assert.Equal((800u << 16) | 450, r.Word("size_events[0]"), "event dimensions");
+        Assert.Equal((800UL << 32) | 450, r["resized"], "resized client");
+        Assert.Equal((512u << 16) | 288, r.Word("second"), "second window resized before first pump");
     }
 
     [Law("gpu-win/shape", Slow = true)]
     public static void Shape() {
         var r = Run(2);
         for (var i = 0; i < 3; i++) {
-            Near(r.Word(64 + i * 12), i == 0, "interpolated centroid");
-            Near(r.Word(68 + i * 12), i == 1, "current centroid");
-            Near(r.Word(72 + i * 12), false, "corner");
+            Near(r.Word($"samples[{i * 3}]"), i == 0, "interpolated centroid");
+            Near(r.Word($"samples[{(i * 3) + 1}]"), i == 1, "current centroid");
+            Near(r.Word($"samples[{(i * 3) + 2}]"), false, "corner");
         }
-        Assert.Equal((640UL << 32) | 360, r.Long(24), "worker and platform agree on client pixels");
+        Assert.Equal((640UL << 32) | 360, r["extent"], "worker and platform agree on client pixels");
         Client(r, true);
     }
 
@@ -142,13 +145,12 @@ public static partial class StubLaws {
         var r = Run(4);
         var events = new List<string>();
         uint last = 0;
-        for (var i = 0; i < (int)r.Long(64); i++) {
-            var p = 128 + i * 16;
-            var kind = r.Word(p) & 65535;
-            if (r.Word(p) == 5) { continue; } // real mouse motion
-            Assert.True(last <= r.Word(p + 12), "event time never went backwards");
-            last = r.Word(p + 12);
-            events.Add($"{kind}:{r.Word(p) >> 16}@{r.Word(p + 4)}={unchecked((int)r.Word(p + 8))}");
+        for (var i = 0; i < (int)r["events"]; i++) {
+            var (first, second) = (r[$"event[{i * 2}]"], r[$"event[{(i * 2) + 1}]"]);     // u16 kind, u16 code, u32 device; i32 value, u32 milliseconds
+            if ((uint)first == 5) { continue; } // real mouse motion
+            Assert.True(last <= second >> 32, "event time never went backwards");
+            last = (uint)(second >> 32);
+            events.Add($"{first & 65535}:{(first >> 16) & 65535}@{first >> 32}={unchecked((int)second)}");
         }
         Assert.Equal("3:119@0=1 4:2@0=43459 4:4@0=-2103861264 3:119@0=0 6:1@0=1 6:1@0=0 5:1@0=-120 " +
             "1:0@2=32767 1:1@2=32767 1:3@2=-1234 1:2@2=32767 2:544@2=1 2:304@2=1 " +
@@ -191,43 +193,45 @@ public static partial class StubLaws {
     static string Presented() {
         var r = Run(3);
         var fault = "";
-        static int K(string name) => (int)GpuPaceLaws.O(name);
-        var (cycle, mode) = (r.Long(51200) / 1e6, r.Word(51208));
-        // present n's row (gpu.puck, costs), in ms; a report that never came leaves 0
-        var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At + K("k_id")) == (ulong)f.Id)
-            .Select(f => (f.Id, f.At, Start: r.Long(f.At + K("k_start")) / 1e6, Began: r.Long(f.At + K("k_began")) / 1e6, Drawn: r.Long(f.At + K("k_done")) / 1e6, Seen: r.Long(f.At + K("k_seen")) / 1e6, Source: r.Word(f.At + K("k_source")))).ToArray();
+        var (cycle, mode) = (r["cycle"] / 1e6, r.Word("mode"));
+        // what each present cost (Pacer.Record), in ms; a report that never came leaves 0
+        ulong Cost(int id, string part) => r[$"costs[{id - 1}].{part}"];
+        var frames = Enumerable.Range(1, 300).Where(id => Cost(id, "id") == (ulong)id)
+            .Select(id => (Id: id, Start: Cost(id, "start") / 1e6, Began: Cost(id, "began") / 1e6, Drawn: Cost(id, "done") / 1e6, Seen: Cost(id, "seen") / 1e6, Source: (uint)Cost(id, "source"))).ToArray();
         Assert.True(frames.Length >= 290, $"frames presented: {frames.Length} of 300");
-        var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, p.First.At, Ms: p.Second.Began - p.First.Began)).ToArray();
+        var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, Before: p.First.Id, Ms: p.Second.Began - p.First.Began)).ToArray();
         var sorted = gaps.Select(g => g.Ms).Order().ToArray();
         double At(double[] a, double part) => a.Length == 0 ? 0 : a[(int)((a.Length - 1) * part)];
         // what the pacer keeps (spec/frame.md §6)
         var target = mode == 1 ? cycle : mode == 2 ? cycle + 0.3 : At(sorted, 0.5);
-        var handovers = Enumerable.Range(0, 300).Where(i => r.Word(2688 + i * 4) != (i == 0 ? 0 : r.Word(2684 + i * 4))).Select(i => i + 1).ToArray();
+        var handovers = Enumerable.Range(0, 300).Where(i => r.Word($"handed[{i}]") != (i == 0 ? 0 : r.Word($"handed[{i - 1}]"))).Select(i => i + 1).ToArray();
         // Windows composes a new swapchain's first frames and then gives them to the display itself. The pacer judges its ninth
         // frame, hears of it a few frames later, and may then skip starts, twice when the first changed nothing.
         const int Settled = 24;
         bool Settling(int id) => id <= Settled || handovers.Any(h => id >= h && id <= h + Settled);
-        var builds = r.Word(128);
-        var extent = r.Long(24);
-        Console.WriteLine($"display {(mode == 1 ? $"fixed, {cycle:F3} ms" : mode == 2 ? $"variable (VRR), at shortest {cycle:F3} ms" : "does not say its refresh")}, target {target:F3} ms{(mode == 1 ? $", started {r.Long(51216) / 1e6:F2} ms before a refresh, {r.Word(51228)} too late for theirs, {r.Word(51224)} skips changed nothing" : "")}; " +
-            $"{frames.Length} presented, {r.Word(136)} skipped, SUBOPTIMAL acquire {r.Word(148)} present {r.Word(152)}, OUT_OF_DATE {r.Word(156)}, " +
-            $"handovers at presents [{string.Join(" ", handovers)}], builds {builds} ({r.Word(112) - r.Word(108)}, {builds - r.Word(112)} per resize), " +
-            $"retired {r.Word(132)}, extent {extent >> 32}x{(uint)extent}, features 0x{r.Features:x}");
+        var builds = r.Word("builds");
+        var extent = r["extent"];
+        Console.WriteLine($"display {(mode == 1 ? $"fixed, {cycle:F3} ms" : mode == 2 ? $"variable (VRR), at shortest {cycle:F3} ms" : "does not say its refresh")}, target {target:F3} ms{(mode == 1 ? $", started {r["lead"] / 1e6:F2} ms before a refresh, {r["late"]} too late for theirs, {r["skips_failed"]} skips changed nothing" : "")}; " +
+            $"{frames.Length} presented, {r["skipped"]} skipped, SUBOPTIMAL acquire {r["suboptimal_acquires"]} present {r["suboptimal_presents"]}, OUT_OF_DATE {r["lost_presents"]}, " +
+            $"handovers at presents [{string.Join(" ", handovers)}], builds {builds} ({r["builds_at[1]"] - r["builds_at[0]"]}, {builds - r["builds_at[1]"]} per resize), " +
+            $"retired {r["retired"]}, extent {extent >> 32}x{(uint)extent}, features 0x{r.Features:x}");
         Console.WriteLine($"starts apart: median {At(sorted, 0.5):F3} ms, p5 {At(sorted, 0.05):F3}, p95 {At(sorted, 0.95):F3}, max {sorted[^1]:F3}; over 1.5 targets: " +
             $"{gaps.Count(g => g.Ms > target * 1.5 && Settling(g.Id))} within {Settled} frames of the first or a handover, {gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id))} elsewhere" +
             (mode == 1 ? $"; {gaps.Count(g => g.Ms > target + 1)} over one refresh by 1 ms" : ""));
-        (string Name, int At)[] parts = [("slot fence", K("k_slot")), ("acquire", K("k_acquire")), ("record", K("k_record")), ("submit", K("k_submit")), ("present", K("k_present")), ("wait for n - 2", K("k_wait")), ("handover", K("k_handover"))];
-        foreach (var (id, at, ms) in gaps.Where(g => g.Ms > target * 1.5)) {
-            Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select(p => (p.Name, Ms: r.Word(at + p.At) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.Name} {p.Ms:F1}")) +
-                (r.Word(at + K("k_waited")) == 0 ? "" : $" (VkResult {(int)r.Word(at + K("k_waited"))})") + (r.Word(12288 + (id - 1) * 128 + K("k_skipped")) is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
+        (string Name, string Part)[] parts = [("slot fence", "slot"), ("acquire", "acquire"), ("record", "record"), ("submit", "submit"), ("present", "present"), ("wait for n - 2", "wait"), ("handover", "handover")];
+        // what the frame thread spends that is not waiting: the engine's own code, and the driver's under it
+        string Spent(string part) => $"{part} {At([.. frames.Where(f => !Settling(f.Id)).Select(f => Cost(f.Id, part) / 1e3).Order()], 0.5):F1}";
+        Console.WriteLine($"the processor's part of a frame, median us: {string.Join(", ", new[] { "gate", "record", "submit", "present", "reports" }.Select(Spent))}");
+        foreach (var (id, before, ms) in gaps.Where(g => g.Ms > target * 1.5)) {
+            Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select(p => (p.Name, Ms: Cost(before, p.Part) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.Name} {p.Ms:F1}")) +
+                (Cost(before, "waited") == 0 ? "" : $" (VkResult {(int)Cost(before, "waited")})") + (Cost(id, "skipped") is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
         }
         if ((r.Features & 1) != 0) {
-            var waits = Enumerable.Range(0, (int)Math.Min(r.Word(144), 64)).Select(i => (Id: r.Long(4096 + i * 16), Ns: r.Long(4104 + i * 16))).OrderBy(o => o.Id).ToArray();
-            Assert.True(waits.Length > 10 && Math.Abs((double)waits[^1].Ns - r.Long(2656)) < 1e9, "present_wait2 observes presents, in host nanoseconds");
+            var waits = Enumerable.Range(0, (int)Math.Min(r["returned"], 64)).Select(i => (Id: r[$"returns[{i}].id"], Ns: r[$"returns[{i}].at"])).OrderBy(o => o.Id).ToArray();
+            Assert.True(waits.Length > 10 && Math.Abs((double)waits[^1].Ns - r["ended"]) < 1e9, "present_wait2 observes presents, in host nanoseconds");
         }
         if ((r.Features & 16) != 0) {
-            Assert.Equal(0u, r.Word(180), "query timing domains");
-            Assert.True(Enumerable.Range(0, (int)r.Word(184)).Any(i => r.Word(6208 + 4 * i) == r.Word(176) && r.Long(6272 + 8 * i) == r.Long(168)),
+            Assert.True(Enumerable.Range(0, (int)r["domain_count"]).Any(i => r[$"domains[{i}]"] == r["clock"] && r[$"domain_ids[{i}]"] == r["domain"]),
                 "the swapchain advertised the chosen timing domain");
             Assert.True(mode != 0 && cycle is > 1 and < 100, $"the surface says what its display does: mode {mode}, {cycle} ms");
         }
@@ -253,12 +257,12 @@ public static partial class StubLaws {
             var offGrid = steps.Where(s => s.Source == 1).Count(s => Math.Abs(s.Pixel - (Math.Max(1, Math.Round(s.Pixel / cycle)) * cycle)) > Math.Min(0.5 + (s.Pixel / 1000), cycle / 4));
             Console.WriteLine($"cost, due start to drawn: median {At(cost, 0.5):F3} ms, p95 {At(cost, 0.95):F3}, max {At(cost, 1):F3}; " +
                 $"latency, due start to first pixel: min {At(latency, 0):F2} ms, median {At(latency, 0.5):F2}, worst {At(latency, 1):F2}");
-            Console.WriteLine($"first pixels: {seen.Length} timed (domain {r.Word(176)}, {r.Word(184)} offered), apart median {At(pixel, 0.5):F3} ms, max {At(pixel, 1):F3}, {offGrid} not whole refreshes; " +
+            Console.WriteLine($"first pixels: {seen.Length} timed (domain {r["clock"]}, {r["domain_count"]} offered), apart median {At(pixel, 0.5):F3} ms, max {At(pixel, 1):F3}, {offGrid} not whole refreshes; " +
                 $"motion uneven by median {At(settled, 0.5):F3} ms, worst {At(settled, 1):F3}, and within {Settled} frames of the first or a handover worst {(uneven.Length == 0 ? 0 : uneven.Max(u => u.Ms)):F3} ({string.Join(" ", uneven.Where(u => u.Ms > 1).Select(u => $"{u.Id}:{u.Ms:F1}"))})");
             foreach (var u in uneven.Where(u => u.Ms > 1 && !Settling(u.Id))) {
                 var f = frames.Single(f => f.Id == u.Id);
-                var skips = r.Word(f.At + K("k_skipped"));
-                Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {r.Word(f.At + K("k_lead")) / 1e6:F2}" +
+                var skips = Cost(f.Id, "skipped");
+                Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {Cost(f.Id, "lead") / 1e6:F2}" +
                     (skips > 0 ? $"; the pacer skipped {skips} before it" : ""));
             }
             var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id));
@@ -277,14 +281,15 @@ public static partial class StubLaws {
                 }
             }
         }
-        Assert.Equal(r.Word(156), r.Word(212), "no failed present except OUT_OF_DATE on resize");
+        Assert.Equal(r["lost_presents"], r["refused"], "no failed present except OUT_OF_DATE on resize");
         Assert.True(sorted[^1] < 150, "frame session within bounds");
-        Assert.Equal(2u, r.Word(8), "two size events");
-        Assert.Equal((800u << 16) | 450, r.Word(12), "first resize");
-        Assert.Equal((960u << 16) | 540, r.Word(16), "second resize");
+        Assert.Equal(2u, r.Word("sizes"), "two size events");
+        Assert.Equal((800u << 16) | 450, r.Word("size_events[0]"), "first resize");
+        Assert.Equal((960u << 16) | 540, r.Word("size_events[1]"), "second resize");
         Assert.Equal((960UL << 32) | 540, extent, "swapchain follows the last resize");
-        Assert.True(r.Word(108) == 1 && r.Word(112) > 1 && builds > r.Word(112) && builds <= 5, "bounded rebuilds for both resizes");
-        Assert.Equal(builds - 1, r.Word(132), "all old swapchains retired");
+        var second = r.Word("builds_at[1]");
+        Assert.True(r.Word("builds_at[0]") == 1 && second > 1 && builds > second && builds <= 5, "bounded rebuilds for both resizes");
+        Assert.Equal(builds - 1, r.Word("retired"), "all old swapchains retired");
         return fault;
     }
 
@@ -311,9 +316,9 @@ public static partial class StubLaws {
     [Law("gpu-win/resource-barriers", Slow = true)]
     public static void ResourceBarriers() {
         var r = Run(5);
-        Assert.Equal(0xff0000ffu, r.Word(192), "red clear");
-        Assert.Equal(0xff00ff00u, r.Word(196), "green first draw survives the second pass");
-        Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
+        Assert.Equal(0xff0000ffu, r.Word("resource[0]"), "red clear");
+        Assert.Equal(0xff00ff00u, r.Word("resource[1]"), "green first draw survives the second pass");
+        Assert.Equal(0xffff0000u, r.Word("resource[2]"), "blue second draw");
     }
 
     [Law("gpu-win/validated", Slow = true, Within = 180)]   // three laws of frames under validation, in a child
@@ -321,7 +326,8 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
         }
-        var child = ChildRun.Of(ChildRun.Only("gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"), start => {
+        string[] laws = ["gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"];
+        var child = ChildRun.Of(ChildRun.Only(laws), start => {
             start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
             start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
             start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,perf,info";
@@ -332,9 +338,16 @@ public static partial class StubLaws {
             l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
         NotCovered(lines);
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
-        Assert.True(child.Held(3), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
-        Assert.True(lines.Count(l => l.Trim() == "- Synchronization") >= 3,
+        // A law this machine's GPU or window cannot run is no failure, but the others must have run, each accounted for.
+        var held = laws.Where(n => lines.Any(l => l.StartsWith($"pass {n} (", StringComparison.Ordinal))).ToArray();
+        var unable = lines.Where(l => laws.Any(n => l.StartsWith($"{n} (", StringComparison.Ordinal)) && l.Contains("): not run: ", StringComparison.Ordinal)).ToArray();
+        Assert.True(child.Held(laws.Length) || (child.Exit == 0 && !child.Failures.Any() && held.Length > 0 && held.Length + unable.Length == laws.Length),
+            $"under validation: {child.Summary} {string.Join(" | ", [.. child.Failures, .. unable])}");
+        Assert.True(lines.Count(l => l.Trim() == "- Synchronization") >= held.Length,
             $"missing confirmation of synchronization validation: {string.Join(" | ", lines.Take(12))}");
+        if (unable.Length > 0) {
+            throw new LawFailure($"not run: {string.Join("; ", unable.Select(l => $"{l[..l.IndexOf(' ', StringComparison.Ordinal)]}, since {l[(l.IndexOf("not run: ", StringComparison.Ordinal) + 9)..]}"))}. Under synchronization validation {string.Join(" and ", held)} ran and held, and nothing that ran was reported");
+        }
         Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");
     }
 }

@@ -41,6 +41,7 @@ in: bootstrap/Compiler/X64/Linker.cs
 - new ExecutableImport(e.Library.ToLowerInvariant(), e.Symbol) : import;
 + new ExecutableImport("", e.Symbol) : import;
 laws: front/ products/ pe/ elf/
+withheld: it was in when the machine this runs on hung, on 2026-12-19 at 04:50, and nobody knows why; law products/one-symbol-two-libraries is about it
 
 bug: a module's own names win over its imports' in a program
 in: bootstrap/Compiler/X64/Linker.cs

@@ -93,6 +93,9 @@ public sealed unsafe class StubCode : IDisposable {
 
     public ulong Call(string function, params long[] args) => code.Puck(function, args);
 
+    /// <summary>A cell of its host module.</summary>
+    public nint Cell(string name) => code.Cell(name);
+
     /// <summary>An entry of its table, by name.</summary>
     public nint Entry(string name) => *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name)));
 
@@ -206,7 +209,8 @@ public sealed unsafe class MappedModules : IDisposable {
     }
 
     /// <summary>The node (src/node with src/std) and the slice (worlds/slice), compiled once.</summary>
-    public static Shared<Compiled> Node { get; } = new("the node", () => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
+    // The node includes the generated Vulkan module and every platform. Alone it took 58 MiB before that module, and its compiled trees keep 25 on Windows.
+    public static Shared<Compiled> Node { get; } = new("the node", () => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true), 96, 32);
 
     /// <summary>Every source under directories of vNext, named from its root.</summary>
     public static Source[] Sources(params string[] directories) =>

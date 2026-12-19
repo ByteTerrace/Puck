@@ -30,10 +30,9 @@ public static unsafe class OsLinuxLaws {
             var root = Path.Combine(Paths.Root, "src");
             var sources = new List<Source> { new("os.puck", File.ReadAllText(Path.Combine(root, "os", "os.puck"))), new("linux.puck", File.ReadAllText(Path.Combine(root, "os", "linux", "linux.puck"))) };
             if (gpu) {
-                sources.Add(new("gpu.puck", File.ReadAllText(Path.Combine(root, "gpu", "gpu.puck"))));
+                sources.AddRange(GpuCallLaws.Sources());
             }
             if (frames) {
-                sources.Add(new("bytes.puck", File.ReadAllText(Path.Combine(root, "std", "bytes.puck"))));
                 sources.Add(new("frames.puck", File.ReadAllText(Path.Combine(root, "node", "frames.puck"))));
             }
             Compiled = new Session().Compile([.. sources], false);
@@ -41,10 +40,9 @@ public static unsafe class OsLinuxLaws {
             var linux = Compiled.Modules["Linux"];
             Assert.Equal("Os", linux.Implements, "os.linux implements the Os interface");
             Image = linux.Code!;
-            order = ["Linux", .. gpu ? new[] { "Gpu" } : [], .. frames ? new[] { "Bytes", "Frames" } : []];
+            order = GpuStandIn.Order(m => Compiled.Modules[m], "Linux", ["Linux", .. gpu ? new[] { "Gpu" } : [], .. frames ? new[] { "Frames" } : []]);
             if (gpu) {
-                var g = Compiled.Modules["Gpu"].Code!;
-                Assert.True(g.Imports.Where(i => i.Kind == ImportKind.Function).All(i => i.Interface == linux.Interface.Hash), "gpu's imports name the Os interface's hash, which os.linux carries");
+                Assert.True(Compiled.Modules["Device"].Code!.Imports.Any(i => i.Kind == ImportKind.Function && i.Interface == linux.Interface.Hash), "the device's imports name the Os interface's hash, which os.linux carries");
             }
             var entries = order.Select(m => new CodeEntry(Compiled.Modules[m].Image, Compiled.Modules[m].Code!.Imports.Select(Slot).ToArray())).ToList();
             var plan = Plans.Slice with { Code = entries.ToArray() };
@@ -88,16 +86,14 @@ public static unsafe class OsLinuxLaws {
         };
 
         /// <summary>The export of the Os interface by its name, called with the Puck ABI.</summary>
-        public long Call(string export, params long[] args) => CallIn("Linux", 0, export, args);
+        public long Call(string export, params long[] args) => In("Linux", export, args);
 
         /// <summary>A member's offset in os.linux's block, as the compiler places struct OsBlock.</summary>
         public int Field(string member) => Compiled.Modules["Linux"].Symbol!.Placement("OsBlock").Offsets[member];
 
-        /// <summary>The gpu module's export by its name.</summary>
-        public long Gpu(string export, params long[] args) => CallIn("Gpu", (uint)Array.IndexOf(order, "Gpu"), export, args);
-
-        /// <summary>The node's Frames' export by its name.</summary>
-        public long Frames(string export, params long[] args) => CallIn("Frames", (uint)Array.IndexOf(order, "Frames"), export, args);
+        /// <summary>The export of a GPU module, or of the node's Frames, by its name.</summary>
+        public long In(string module, string export, params long[] args) => CallIn(module, (uint)Array.IndexOf(order, module), export, args);
+        public long Frames(string export, params long[] args) => In("Frames", export, args);
 
         long CallIn(string module, uint entry, string export, long[] args) {
             var ordinal = Compiled.Modules[module].Interface.Exports.Select((e, i) => (e, i)).Single(x => x.e.Name == export).i;
@@ -143,7 +139,7 @@ public static unsafe class OsLinuxLaws {
 
     static string Conv => Native.Platform == Convention.Win64 ? "win64" : "sysv";
 
-    static string HostPir => $$"""
+    internal static string HostPir => $$"""
         module host
 
         extern @host_log {{Conv}} "test" "host_log" (ptr, u64) -> () effect node
@@ -655,7 +651,7 @@ public static unsafe class OsLinuxLaws {
     }
     /// <summary>
     /// os.linux's block is declared, not hand-placed: struct OsBlock, which the compiler lays out by the state rule
-    /// (spec/layout.md §2). It fits the 4096 bytes the node gives (Frames' os block), every member has its own aligned
+    /// (spec/layout.md §2). It fits what the node gives (Frames' area, os), every member has its own aligned
     /// place, and the laws read members by name through that placement.
     /// </summary>
     [Law("os-linux/block")]
@@ -667,8 +663,9 @@ public static unsafe class OsLinuxLaws {
         Assert.True(symbol.Structs.ContainsKey("OsBlock"), "os.linux declares struct OsBlock");
         var (size, offsets) = symbol.Placement("OsBlock");
         var members = symbol.Structs["OsBlock"].Members;
-        Console.WriteLine($"block: OsBlock is {size} bytes of 4096; {string.Join(", ", members.Select(m => $"{m.Name} {offsets[m.Name]}"))}");
-        Assert.True(size <= 4096, $"OsBlock fits the node's 4096-byte os block ({size} bytes)");
+        var room = new Layouts(MappedModules.Node.Value, "Frames", "Area").SizeOf("os");
+        Console.WriteLine($"block: OsBlock is {size} bytes of {room}; {string.Join(", ", members.Select(m => $"{m.Name} {offsets[m.Name]}"))}");
+        Assert.True(size <= room, $"OsBlock fits the {room} bytes the node gives it ({size} bytes)");
         Assert.Equal(members.Count, offsets.Count, "every member is placed");
         var spans = members.Select(m => (m.Name, At: offsets[m.Name], Size: Measure.Of(m.Type.InMemory(), LayoutRule.State).Size)).OrderBy(x => x.At).ToList();
         Assert.True(spans.Zip(spans.Skip(1)).All(x => x.First.At + x.First.Size <= x.Second.At), $"no two members overlap: {string.Join(", ", spans.Select(s => $"{s.Name} {s.At}+{s.Size}"))}");

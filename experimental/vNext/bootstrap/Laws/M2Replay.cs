@@ -61,7 +61,7 @@ public static class M2Replay {
     /// The recording played through the real stub and node, with no display, and the three updates scheduled: every tick's chain and state
     /// are the model's, and the evidence of it is the machine's to compare (m2/agree).
     /// </summary>
-    [Law("m2/replay")]
+    [Law("m2/replay", Most = 96)]  // the model of 10,000 ticks
     public static void Replay() {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();

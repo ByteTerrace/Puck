@@ -558,6 +558,38 @@ public static unsafe partial class NodeLaws {
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  a tick of the slice in the node: {ticks[ticks.Length / 2]:0.00} us ({ticks[ticks.Length / 10]:0.00} to {ticks[ticks.Length * 9 / 10]:0.00}), from {ticks.Length} wakes of eight ticks and as many of one"));
     }
 
+    /// <summary>
+    /// The moment a frame is drawn for is a time of the world's: tick t is due at origin + t / rate, from which the frame program's blend is made,
+    /// as the scheduler has it due. It holds from the first tick, and after the world fell behind and goes on from now.
+    /// </summary>
+    [Law("node/frame-time")]
+    public static void FrameTime() {
+        using var h = Host(Slices.First);
+        var (seen, starts, wrong) = (0, new HashSet<ulong>(), (string?)null);
+        h.Between += () => {
+            if (h.Number("worlds[0]/state") != 2) {
+                return;
+            }
+            ulong Of(string name) => h.Number($"worlds[0]/{name}");
+            var (began, since, tick) = (Of("began"), Of("since"), Of("tick"));
+            var due = Of("origin") + ((since + 1) * 1_000_000_000 / 60);
+            if (due != began) {
+                wrong ??= $"at tick {tick} the scheduler has tick {since + 1} due at {began}, and the frame's origin at {due}";
+            }
+            starts.Add(since);
+            seen++;
+            if (tick == 20) {
+                h.Delay(1_000_000_000);
+            } else if (tick > 60 || wrong is not null) {
+                h.Call(Entry, "stop", h.Table, h.Block);
+            }
+        };
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
+        Assert.Equal(0u, h.Finish(), $"run returns 0; its log:\n{string.Join('\n', h.Log)}");
+        Assert.True(wrong is null, wrong ?? "");
+        Assert.True(seen > 30 && starts.Count > 1 && starts.Contains(0), $"{seen} looks, with the ticks counted from {string.Join(", ", starts.Order())}");
+    }
+
     [Law("node/real-time", Slow = true)]
     public static void RealTime() {
         using var h = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products), true);
@@ -665,7 +697,7 @@ public static unsafe partial class NodeLaws {
     /// it, and they never go back. The frame holds a slot for a while now and then, and at last for good, and still every tick runs
     /// and is the model's: publication never waits. A plan the frame may still draw keeps its memory until it says otherwise.
     /// </summary>
-    [Law("node/snapshot", Most = 144)]  // two worlds' worth of snapshots, in the store and beside it
+    [Law("node/snapshot", Most = 208, Keeps = 32)]  // two worlds' worth of snapshots, in the store and beside it
     public static void Snapshot() {
         const int Ticks = 12_000;
         var first = Slices.First.Worlds.Single();

@@ -26,7 +26,7 @@ public static class ReleaseToolLaws {
     /// name), signs the manifest with the publisher's key and publishes it; a stub that carries the test root is refused
     /// (REL22), as is a Windows one with no identity (REL24), and nothing is published. The Windows stub gets its release's version.
     /// </summary>
-    [Law("release/tool", Slow = true, Most = 112)]  // a whole release's products
+    [Law("release/tool", Slow = true, Most = 144)]  // a whole release's products
     public static void Tool() {
         var dir = StubLaws.Fresh("release-tool");
         var products = Path.Combine(dir, "products");
@@ -44,7 +44,7 @@ public static class ReleaseToolLaws {
         }
         var owner = StubLaws.RootModule(Convert.FromHexString(OwnerRoot));
         var (stubWin, stubLinux) = (Path.Combine(dir, "puck.exe"), Path.Combine(dir, "puck"));
-        File.WriteAllBytes(stubWin, StubLaws.StubBytes(ExecutablePlatform.Windows, owner));
+        File.WriteAllBytes(stubWin, StubLaws.OwnerStub.Value);
         File.WriteAllBytes(stubLinux, StubLaws.StubBytes(ExecutablePlatform.Linux, owner));
         var (secret, cert) = (Path.Combine(dir, "signer.secret"), Path.Combine(dir, "signer.cert"));
         File.WriteAllBytes(secret, Releases.SignerSecret);

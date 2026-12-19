@@ -58,15 +58,22 @@ public static partial class StubLaws {
     /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
+    // A cold link compiles std, both store readers and this OS's bindings together: up to 60 MiB, of which it keeps 8.
+    const int LinkMost = 96;
+
+    /// <summary>The same unsigned program goes to SignTool, the release tool and Defender.</summary>
+    internal static readonly Shared<byte[]> OwnerStub = new("the release's Windows stub", () =>
+        StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), LinkMost);
+
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
+    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)), LinkMost);
 
     /// <summary>The release after it: the same root with one more byte compiled in, the release's number, and on Windows its version.</summary>
     static readonly Shared<string> LinkedNext = new("the next release's stub, linked", () => {
         var root = Path.Combine(Fresh("next-root"), "root.puck");
         File.WriteAllText(root, RootModule([.. Convert.FromHexString(Releases.Root), 2]));
         return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root), "0.0.2.0");
-    });
+    }, LinkMost);
 
     static string Link(string name, IEnumerable<string> files, string version = "0.0.1.0") {
         var dir = Fresh(name);
@@ -114,11 +121,14 @@ public static partial class StubLaws {
 
     sealed record Ran(int Exit, string Output);
 
-    internal static Process Start(params string[] args) {
+    internal static Process Start(params string[] args) => Start(null, args);
+
+    internal static Process Start(Action<ProcessStartInfo>? prepare, params string[] args) {
         var start = new ProcessStartInfo(Linked.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) {
             start.ArgumentList.Add(a);
         }
+        prepare?.Invoke(start);
         return Process.Start(start)!;
     }
 
@@ -127,7 +137,7 @@ public static partial class StubLaws {
         var output = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit(60_000)) {
             p.Kill(true);
-            throw new LawFailure($"puck {string.Join(' ', args)} did not exit within a minute");
+            throw new LawFailure($"puck {string.Join(' ', args)} did not exit within a minute: {(output.Wait(5000) ? output.Result : "")}");
         }
         return new Ran(p.ExitCode, output.GetAwaiter().GetResult());
     }
@@ -693,6 +703,122 @@ public static partial class StubLaws {
         Assert.True(!committed, "once the worker was quiescent and the next stub call returned, the retired plan's pages are not committed: reclaimed");
     }
 
+    /// <summary>
+    /// The count of retired plans that host.wait and host.quiescent read before they look for one to unmap (src/stub/host.puck, unmap):
+    /// it covers every plan retired and not yet unmapped. With none retired a call does not search the slots; a plan some thread may
+    /// still use stays and is counted; the call after that thread was quiescent unmaps it and the count is 0; and so it ends when
+    /// plans are retired while other threads are in reclaim, where the count never falls below 0.
+    /// </summary>
+    [Law("stub/retired-count")]
+    public static unsafe void RetiredCount() {
+        var (a, b) = (Compile("module WorldA\nexport fn seven() -> u32 { return 7 }\n"), Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n"));
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        using var store = new StoreDirectory();
+        foreach (var x in new[] { imageA, imageB, world }) {
+            store.Put(x);
+        }
+        using var stub = new StubCode(store.Path, 1 << 24);
+        using var room = new Room(4096);
+        var digest = room.At;
+        Digest.Of(world).Bytes.CopyTo(new Span<byte>(digest, 32));
+        var handle = (ulong*)(room.At + 64);
+        // src/stub/host.puck, cell run: 24 the workers' records, 32 how many, 36 the count, 48 the epoch, 56 the retired plans
+        var run = (byte*)stub.Cell("run");
+        var worker = *(byte**)(run + 24);
+        var list = *(ulong**)(run + 56);
+        uint Count() => Volatile.Read(ref *(uint*)(run + 36));
+        int Held() => Enumerable.Range(0, 256).Count(i => Volatile.Read(ref list[2 * i]) != 0);
+        ulong Map() {
+            Assert.Equal(0UL, stub.Host("map", (long)digest, (long)handle) & 0xFFFFFFFF, "the plan maps");
+            return *handle;
+        }
+        var quiescent = stub.Entry("quiescent");
+        double Nanoseconds() {
+            var best = double.MaxValue;
+            for (var round = 0; round < 50; round++) {
+                var from = Stopwatch.GetTimestamp();
+                for (var i = 0; i < 200; i++) {
+                    Enter.Puck(quiescent);
+                }
+                best = Math.Min(best, Stopwatch.GetElapsedTime(from).TotalNanoseconds / 200);
+            }
+            return best;
+        }
+        // a worker's record, running and of no thread that calls here: it holds what is retired after the epoch it saw
+        *(uint*)(worker + 4) = 1;
+        *(uint*)(run + 32) = 1;
+        var idle = Nanoseconds();
+        var plan = Map();
+        stub.Host("unmap", (long)plan);
+        var searching = Nanoseconds();
+        Console.WriteLine($"retired-count: host.quiescent takes {idle:F0} ns with no plan retired and {searching:F0} ns with one held");
+        Assert.True(idle < searching / 2, $"with no plan retired a call does not search: {idle:F0} ns, and {searching:F0} with one");
+        Assert.Equal(1, Held(), "the worker may still use the plan, so it is not unmapped");
+        Assert.Equal(1u, Count(), "and it is counted");
+        Volatile.Write(ref *(ulong*)(worker + 16), *(ulong*)(run + 48));
+        stub.Host("quiescent");
+        Assert.Equal((0, 0u), (Held(), Count()), "the first call after the worker was quiescent unmaps it, and none is counted");
+        stub.Host("unmap", (long)Map());
+        Assert.Equal((1, 1u), (Held(), Count()), "the next plan waits for the worker again");
+        Volatile.Write(ref *(ulong*)(worker + 16), ulong.MaxValue - 1);
+        stub.Host("quiescent");
+        stub.Host("unmap", (long)Map());
+        Assert.Equal((0, 0u), (Held(), Count()), "a plan nobody may use is unmapped by the call that retires it");
+
+        // Plans retired while two threads are in reclaim all the while and a third watches the count.
+        (uint Least, uint Most, long Calls) Race(int plans, Action<int> between) {
+            var (stop, least, most, calls) = (false, uint.MaxValue, 0u, 0L);
+            var threads = Enumerable.Range(0, 2).Select(_ => new Thread(() => {
+                while (!Volatile.Read(ref stop)) {
+                    Enter.Puck(quiescent);
+                    Interlocked.Increment(ref calls);
+                }
+            })).Append(new Thread(() => {
+                while (!Volatile.Read(ref stop)) {
+                    var n = Count();
+                    (least, most) = (Math.Min(least, n), Math.Max(most, n));
+                }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            try {
+                for (var i = 0; i < plans; i++) {
+                    stub.Host("unmap", (long)Map());
+                    between(i);
+                }
+            } finally {
+                Volatile.Write(ref stop, true);
+                threads.ForEach(t => t.Join());
+            }
+            return (least, most, calls);
+        }
+        // The worker is quiescent now and then, so plans wait and any of the three unmaps them.
+        const int Plans = 2_000;
+        Volatile.Write(ref *(ulong*)(worker + 16), *(ulong*)(run + 48));
+        var waiting = Race(Plans, i => {
+            if (i % 3 == 0) {
+                Volatile.Write(ref *(ulong*)(worker + 16), Volatile.Read(ref *(ulong*)(run + 48)));
+            }
+        });
+        Volatile.Write(ref *(ulong*)(worker + 16), *(ulong*)(run + 48));
+        stub.Host("quiescent");
+        Assert.Equal((0, 0u), (Held(), Count()), "every plan is unmapped, and none is counted");
+        Assert.True(waiting.Most <= 256, $"the count never falls below 0: {waiting.Most}");
+        // One plan is held throughout, by an epoch no thread reaches, so the count is never 0; the others are unmapped as soon as they are seen.
+        stub.Host("unmap", (long)Map());
+        var kept = Enumerable.Range(0, 256).Single(i => list[2 * i] != 0);
+        var epoch = list[(2 * kept) + 1];
+        Volatile.Write(ref list[(2 * kept) + 1], ulong.MaxValue);
+        Volatile.Write(ref *(ulong*)(worker + 16), ulong.MaxValue - 1);
+        var held = Race(Plans, _ => { });
+        Console.WriteLine($"retired-count: {Plans} plans retired while two threads made {waiting.Calls} calls, at most {waiting.Most} counted at once; {Plans} more with one held, {held.Calls} calls, {held.Least} to {held.Most} counted");
+        Assert.True(held.Least >= 1 && held.Most <= 256, $"the count is never below the plans held: {held.Least} to {held.Most}, with one held throughout");
+        Assert.Equal((1, 1u), (Held(), Count()), "only the held plan is left");
+        Volatile.Write(ref list[(2 * kept) + 1], epoch);
+        stub.Host("quiescent");
+        Assert.Equal((0, 0u), (Held(), Count()), "and it goes once nobody holds it");
+    }
+
     /// <summary>Whether the page holding address is committed in process p: VirtualQueryEx on Windows, /proc/pid/maps on Linux.</summary>
     static bool Committed(Process p, ulong address) {
         if (OperatingSystem.IsWindows()) {
@@ -810,6 +936,9 @@ public static partial class StubLaws {
             ("an unknown platform", m1.Replace("stub win ", "stub xbox ", StringComparison.Ordinal), false),
             ("an object that is a role's", m1.Replace(objectLine, $"object {nodeHash} 1\n{objectLine}"[..^0], StringComparison.Ordinal), false),
             ("a zero r", m1.Replace(signature, "signature ecdsa-p384-sha384 " + new string('0', 96) + signature[^96..], StringComparison.Ordinal), false),
+            ("a family of 64 bytes", m1.Replace("world slice ", $"world {new string('a', 64)} ", StringComparison.Ordinal), false),
+            ("a world with no family", m1.Replace("world slice ", "world  ", StringComparison.Ordinal), false),
+            ("48 worlds", VectorFiles.WithWorlds(m1, 48), false),
             ("an extra line", m1 + "signer " + new string('0', 64) + "\n", false),
             ("a compressed key", cert.Replace("key ecdsa-p384-sha384 04", "key ecdsa-p384-sha384 02", StringComparison.Ordinal), true),
             ("a key off the curve", cert.Replace(Line(cert, "key ").Split(' ')[2], "04" + new string('0', 192), StringComparison.Ordinal), true),
@@ -950,7 +1079,7 @@ public static partial class StubLaws {
         Says(Run("run", store, at), 2, $"accepted head 6 {Hex(m6.Name)}\nstaged stub {Hex(Digest.Of(newer))}; restarting into it\n", "a new stub for this platform");
         Assert.Bytes(newer, File.ReadAllBytes(Path.Combine(store, "stubs", Hex(Digest.Of(newer)), Windows ? "puck.exe" : "puck")), "the staged stub");
         var staged = Record();
-        Assert.Equal((m6.Name, 6ul, Digest.Of(newer), 0), (staged.Manifest, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head, and the new stub as its trial");
+        Assert.Equal(((m6.Name, 6ul), 4ul, Digest.Of(newer), 0), (staged.Tried!.Value, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head as the release on trial, with its stub; the active stub's stays");
     }
 
     /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
@@ -1157,13 +1286,14 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Windows Defender exists only on Windows");
         }
-        var dir = Fresh("defender");
+        using var place = new PeLaws.Scanned("stub-defender");
+        var dir = place.Dir;
         var store = Path.Combine(dir, "store");
         Directory.CreateDirectory(store);
         var blocked = new List<string>();
         foreach (var (name, bytes, args) in new (string, byte[], string[])[] {
             ("stub", StubA.Bytes, ["run", store]), ("next stub", StubB.Bytes, ["run", store]),
-            ("release's stub", StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), ["run", store]),
+            ("release's stub", OwnerStub.Value, ["run", store]),
             ("selector", File.ReadAllBytes(LinkedSelector.Value), [store]),
         }) {
             var path = Path.Combine(dir, $"{Hex(Digest.Of(bytes))}.exe");
@@ -1177,7 +1307,7 @@ public static partial class StubLaws {
             }
         }
         blocked.ForEach(Console.WriteLine);
-        PeLaws.Undetected(Scratch.Run, dir, Process.GetCurrentProcess().StartTime);
+        PeLaws.Undetected(place, place.Told is null ? Scratch.Run : dir, Process.GetCurrentProcess().StartTime);
         Assert.True(blocked.Count == 0, $"Windows starts every stub and selector: {string.Join("; ", blocked)}");
     }
 
@@ -1747,7 +1877,7 @@ public static partial class StubLaws {
         File.WriteAllText(Path.Combine(broken, "tmp"), "not a directory");
         var refused = Run("put", broken, file);
         Assert.Equal(1, refused.Exit, "a put into a broken store");
-        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
+        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/puck-[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
 
         var big = Path.Combine(dir, "big");
         string bigName;
@@ -1793,8 +1923,8 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// What a person gives <c>puck head</c> is a channel's name, of 32 characters at most, and the 64 of a manifest's: anything longer is refused as
-    /// usage, and never copied. A longer one ran past its buffer into the path beside it, so the stub asked the server for another path.
+    /// What a person gives <c>puck head</c> is a channel's name, of 32 characters at most (REL05), and the 64 of a manifest's: a known name that is not
+    /// one is refused as usage, and neither is copied. A longer one ran past its buffer into the path beside it, so the stub asked the server for another path.
     /// </summary>
     [Law("stub/head-arguments", Slow = true)]
     public static void HeadArguments() {
@@ -1816,11 +1946,11 @@ public static partial class StubLaws {
         }
         var name = new string('a', 64);
         Assert.Equal((1, "GET /c/test/head HTTP/1.1"), Ask("test", name), "a channel and a name: the server hangs up, so it is refused, but its path is the channel's");
-        foreach (var (channel, known, what) in new[] {
-            ("test", name + new string('b', 200), "a known name of 264 characters"), ("test", name[1..], "one of 63"),
-            (new string('c', 33), name, "a channel of 33 characters"), (new string('c', 900), name, "one of 900"),
+        foreach (var (channel, known, exit, what) in new[] {
+            ("test", name + new string('b', 200), 2, "a known name of 264 characters"), ("test", name[1..], 2, "one of 63"),
+            (new string('c', 33), name, 1, "a channel of 33 characters"), (new string('c', 900), name, 1, "one of 900"),
         }) {
-            Assert.Equal((2, ""), Ask(channel, known), $"{what} is refused before a word is sent");
+            Assert.Equal((exit, ""), Ask(channel, known), $"{what} is refused before a word is sent");
         }
     }
 

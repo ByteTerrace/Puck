@@ -82,9 +82,10 @@ Of [abi.md](../abi.md): bytes.
 | `no-worlds` | accept | a node with no world to run |
 | `recorded` | accept | a restarted node told to play a recording in the slice's seat |
 | `recording` | accept | the slice's node told to keep what its seat does |
-| `refuse-checkpoint-missing` | refuse ABI06 | the resumed slice's boot record without its checkpoint, its size agreeing |
+| `refuse-checkpoint-missing` | refuse ABI06 | the resumed slice's boot record without its checkpoints, its size agreeing |
 | `refuse-family` | refuse ABI06 | a family of 65 bytes |
 | `refuse-flags` | refuse ABI06 | a flag that is not defined |
+| `refuse-older-alone` | refuse ABI06 | an older checkpoint with no newer one |
 | `refuse-order` | refuse ABI06 | worlds out of order |
 | `refuse-padding` | refuse ABI06 | a byte after the family's name |
 | `refuse-reason` | refuse ABI06 | a reason outside 1 to 3 |
@@ -94,7 +95,8 @@ Of [abi.md](../abi.md): bytes.
 | `refuse-switch-zero` | refuse ABI06 | a switch at tick 0 |
 | `refuse-truncated` | refuse ABI06 | the slice's boot record cut inside its world |
 | `refuse-twice` | refuse ABI06 | one world listed twice |
-| `refuse-version` | refuse ABI06 | a boot record of version 2 |
+| `refuse-version` | refuse ABI06 | a boot record of version 1 |
+| `resumed-older` | accept | the same with the checkpoint it continued, which the node resumes after when the first is damaged or refused |
 | `resumed` | accept | a restarted node told to resume the slice after tick 300 from checkpoint/slice |
 | `scheduled` | accept | a replay with two hot updates: the slice's recording, the constant edit at 301 and back at 450 |
 | `slice` | accept | a fresh node told to run the slice with its seat on a device |
@@ -252,7 +254,7 @@ Of [plan.md](../plan.md): a table, and the laws of what the compiler makes.
 |---|---|---|
 | `names.txt` | every line | The names puckc gives its fixtures' products (spec/plan.md §1), the same on every OS and in every checkout. |
 
-Laws beside one for each file: `products/added-field`, `products/budget`, `products/colour-edit`, `products/dispatch`, `products/elf-runs`, `products/executable`, `products/form-a-edits`, `products/host`, `products/image`, `products/import-aliases`, `products/imports`, `products/key-ignores-path`, `products/lineage`, `products/link-subsystem`, `products/link-windows`, `products/migrate-cache-layout`, `products/migrate-needs-predecessor`, `products/migrate-two-layouts`, `products/migrate-unused`, `products/migrate-widens`, `products/names-are-content`, `products/native-module`, `products/node-migrates`, `products/node-names-are-content`, `products/node-resumes`, `products/node-table`, `products/plan-node-linux`, `products/plan-node-win`, `products/plan-slice`, `products/plan-slice-color`, `products/plan-slice-constant`, `products/plan-slice-spin`, `products/rebuilds-one-module`, `products/shaders`, `products/shared-import`, `products/start-name`, `products/type-change`.
+Laws beside one for each file: `products/added-field`, `products/budget`, `products/colour-edit`, `products/dispatch`, `products/elf-runs`, `products/executable`, `products/form-a-edits`, `products/host`, `products/image`, `products/import-aliases`, `products/imports`, `products/key-ignores-path`, `products/lineage`, `products/link-subsystem`, `products/link-windows`, `products/migrate-cache-layout`, `products/migrate-needs-predecessor`, `products/migrate-two-layouts`, `products/migrate-unused`, `products/migrate-widens`, `products/names-are-content`, `products/native-module`, `products/node-migrates`, `products/node-names-are-content`, `products/node-resumes`, `products/node-table`, `products/one-symbol-two-libraries`, `products/plan-node-linux`, `products/plan-node-win`, `products/plan-slice`, `products/plan-slice-color`, `products/plan-slice-constant`, `products/plan-slice-spin`, `products/rebuilds-one-module`, `products/shaders`, `products/shared-import`, `products/start-name`, `products/type-change`.
 
 ### frame
 
@@ -278,6 +280,14 @@ Of [frame.md](../frame.md): a recorded table: one device's present timing report
 | Vector | Expect | Shows |
 |---|---|---|
 | `turing-dwm.txt` | every line | IMAGE_FIRST_PIXEL_OUT reports as an RTX 2060 (Turing, driver 621.47) gave them for a window under DWM, recorded by gpu-win/present's first session at fd31ddd513 on 2026-12-18: Windows 11 Pro 10.0.26300, Dell S2722DGM at 2560x1440 on a 60 Hz desktop (165 Hz panel), NVIDIA's global profile with G-SYNC on for fullscreen and windowed; the surface said fixed. |
+
+### calls
+
+Of [frame.md](../frame.md): a recording: what the engine asks of Vulkan over a stand-in for the driver.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `sessions.txt` | every line | What the engine asks of Vulkan in six sessions over a stand-in for the driver, call for call (src/gpu, src/node/frames.puck). |
 
 ### budget
 
@@ -394,15 +404,21 @@ Of [release.md](../release.md): text.
 |---|---|---|
 | `build` | accept | a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (P-384) |
 | `certificate` | accept | a signer certificate for channels main and test until 2028-01-01: the test signer's key (P-384), signed by the test root (P-384) |
+| `install-aside` | accept | an install record with a checkpoint of each world set aside, one of them beside none older |
+| `install-checkpoints` | accept | an install record that keeps one world's first checkpoint, and another's with the one it continued |
 | `install-server` | accept | an install record that names its channel server, so the stub and the selector need no argument for it |
+| `install-tried` | accept | an install record whose trial stub came with release 2: the active stub's release stays 1 until the trial is promoted |
 | `install` | accept | an install record with a trial stub not yet attempted: the selector launches the trial with --trial; two worlds of one family were created on this machine |
 | `manifest-1` | accept | the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer (P-384) over every byte above the signature line |
 | `manifest-2` | accept | the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant |
 | `refuse-channel` | refuse REL05 | a channel name with a capital |
+| `refuse-checkpoint-world` | refuse REL17 | a checkpoint of a world the record does not have |
+| `refuse-checkpoint-zero` | refuse REL17 | a checkpoint line that ends in zeros |
 | `refuse-crlf` | refuse REL09 | CRLF line endings |
+| `refuse-family` | refuse REL01 | a world whose family is 65 bytes |
 | `refuse-header` | refuse REL01 | the first line names version 2 |
 | `refuse-hex` | refuse REL03 | the signer hash in upper case |
-| `refuse-install` | refuse REL17 | attempts 2 |
+| `refuse-install` | refuse REL17 | attempts 3 |
 | `refuse-missing` | refuse REL02 | the signature line is missing |
 | `refuse-nonce` | refuse REL03 | a nonce of one byte |
 | `refuse-number` | refuse REL04 | the sequence written 01 |
@@ -413,6 +429,7 @@ Of [release.md](../release.md): text.
 | `refuse-server` | refuse REL17 | a server named by host name, not a.b.c.d:port |
 | `refuse-signature-size` | refuse REL03 | a P1363 signature one byte short |
 | `refuse-world-order` | refuse REL06 | the worlds out of nonce order |
+| `refuse-worlds` | refuse REL32 | 49 worlds, and a launch takes 48 |
 
 Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signature`, `release/signatures`, `release/signed`, `release/signing-settings`, `release/tool`.
 

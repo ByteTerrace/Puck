@@ -11,22 +11,33 @@ namespace Puck.Laws;
 /// </summary>
 public sealed class GpuMeaning(Module module) {
     /// <summary>A value of a function to get wrong wherever it is made, to learn whether a result would show it.</summary>
-    public (string Function, string Value) Upset { get; init; }
-    string running = "";
+    public (Instr? Instruction, string Value) Upset { get; set; }
+    /// <summary>Instructions the unaltered run reaches, including in callees and later turns.</summary>
+    public HashSet<Instr>? Reached { get; init; }
+
+    // One input, many replays with a single value changed. Keep the first integer calculation
+    // at each instruction. A loop or call can reach it again with different operands.
+    sealed record Calculation(string Result, May[] Value, (string Name, May[] Value)[] Inputs) {
+        public bool Matches(Dictionary<string, May[]> env) {
+            foreach (var (name, value) in Inputs) {
+                if (!value.AsSpan().SequenceEqual(env[name])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+    readonly Dictionary<Instr, Calculation> whole = new(ReferenceEqualityComparer.Instance);
 
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
 
     public May[][] Call(string name, May[][] args) {
         var f = functions[name];
-        var caller = running;
-        running = name;
         var env = new Dictionary<string, May[]>(StringComparer.Ordinal);
         for (var i = 0; i < args.Length; i++) {
             env[f.Params[i].Name] = args[i];
         }
-        var results = Region(f.Body.Body, env);
-        running = caller;
-        return results;
+        return Region(f.Body.Body, env);
     }
 
     /// <summary>Runs a region's instructions and gives what its terminator does; a <c>next</c> with a condition gives it last.</summary>
@@ -38,7 +49,10 @@ public sealed class GpuMeaning(Module module) {
                 case Next n: return [.. n.Values.Select(v => env[v.Name]), .. n.While is { } w ? new[] { env[w.Name] } : []];
                 default:
                     Step(i, env);
-                    if (Upset.Function == running && i.Defines.Any(d => d.Name == Upset.Value)) {
+                    if (Upset.Instruction is null) {
+                        Reached?.Add(i);
+                    }
+                    if (ReferenceEquals(i, Upset.Instruction)) {
                         env[Upset.Value] = [.. env[Upset.Value].Select(m => !m.Known ? m : m.Real ? May.Exactly(m.Low == 0 ? 1 : m.Low * 1.5f) : May.Of(m.Whole.IsEven ? m.Whole + 1 : m.Whole - 1))];
                     }
                     break;
@@ -73,9 +87,16 @@ public sealed class GpuMeaning(Module module) {
                 env[b.Result.Name] = Lanes(b.Result, k => b.Op == Arith.And ? May.Both(At(b.A, k), At(b.B, k)) : May.Any(At(b.A, k), At(b.B, k)));
                 break;
             case Binary or Unary or Clamp or Conversion: {
+                if (whole.TryGetValue(instr, out var first) && first.Matches(env)) {
+                    env[first.Result] = first.Value;
+                    break;
+                }
                 var result = instr.Defines.Single();
                 env[result.Name] = instr.Uses.All(u => V(u).All(l => l.Known)) ? Whole(instr, v => [.. V(v).Select(l => l.Whole)])
                     : Lanes(result, k => instr.Uses.All(u => At(u, k).Known) ? Whole(Lane(instr), v => [At(v, k).Whole])[0] : May.Nothing);
+                if (Reached is not null && Upset.Instruction is null && first is null) {
+                    whole.Add(instr, new(result.Name, V(result), [.. instr.Uses.Select(u => (u.Name, V(u)))]));
+                }
                 break;
             }
             case Compare c:

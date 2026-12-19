@@ -119,6 +119,29 @@ public static unsafe partial class Confined {
         public nuint ProcessMemory, JobMemory, PeakProcess, PeakJob;
     }
 
+    /// <summary>What programs may still commit on this machine, in MiB, before the system refuses them all; null where it does not say.</summary>
+    public static long? Room() {
+        if (OperatingSystem.IsWindows()) {
+            var m = new MemoryStatus { Length = (uint)sizeof(MemoryStatus) };
+            return GlobalMemoryStatusEx(&m) != 0 ? (long)(m.CommitLeft >> 20) : null;
+        }
+        if (!File.Exists("/proc/meminfo")) {
+            return null;
+        }
+        // Linux promises more than it has, so what counts is what it could still give: what is free or can be freed, and the swap.
+        var lines = File.ReadAllLines("/proc/meminfo");
+        long Of(string name) => lines.FirstOrDefault(l => l.StartsWith(name + ":", StringComparison.Ordinal)) is { } l ? long.Parse(l.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
+        return (Of("MemAvailable") + Of("SwapFree")) >> 10;
+    }
+
+    /// <summary>MEMORYSTATUSEX; its "page file" is all that can be committed, memory and paging files together.</summary>
+    struct MemoryStatus {
+        public uint Length, Load;
+        public ulong Memory, MemoryLeft, Commit, CommitLeft, Virtual, VirtualLeft, Extended;
+    }
+
+    [LibraryImport("kernel32", SetLastError = true)] private static partial int GlobalMemoryStatusEx(MemoryStatus* status);
+
     /// <summary>JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION.</summary>
     struct Accounting {
         public long UserTime, KernelTime, PeriodUser, PeriodKernel;
