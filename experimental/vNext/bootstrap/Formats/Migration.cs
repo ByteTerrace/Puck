@@ -406,7 +406,7 @@ public static class Derive {
         /// <summary>The lineage rules (spec/layout.md §5) for an enum's values; false where an authored migrate says what a changed number becomes.</summary>
         bool Renamed(EnumType o, EnumType n, string path) {
             var same = true;
-            void Number(EnumValue old, EnumValue now, string what) {
+            void Number(EnumValue old, EnumValue now, bool retired) {
                 foreach (var alias in old.Was) {
                     Lineage(now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, $"value '{Join(path, now.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
                 }
@@ -415,19 +415,22 @@ public static class Derive {
                 }
                 same = false;
                 var whole = $"{instance}/{Join(path, now.Key)}";
-                if (!authored) {
-                    throw new Refusal("LAY08", $"'{whole}' {what} the number {now.Number}, and the state that runs holds it as {old.Number}; keep the number, or add a migrate that says by name what each becomes") { Path = whole, Key = $"{old.Number}" };
+                if (retired || !authored) {
+                    var text = retired
+                        ? $"'{whole}' retires with {now.Number}, but its number {old.Number} stays reserved; retire it with {old.Number}"
+                        : $"'{whole}' has the number {now.Number}, and the state that runs holds it as {old.Number}; keep the number, or add a migrate that says by name what each becomes";
+                    throw new Refusal("LAY08", text) { Path = whole, Key = $"{old.Number}" };
                 }
             }
             EnumValue? Retired(string key) => n.Retired.FirstOrDefault(v => v.Key == key);
             foreach (var r in o.Retired) {
                 var still = Retired(r.Key);
                 Lineage(still is not null, $"{instance}/{Join(path, r.Key)}", r.Key, $"value '{Join(path, r.Key)}' is no longer retired; keep 'retired {r.Key} = {r.Number}', since live state may hold it");
-                Number(r, still!, "retires with");
+                Number(r, still!, retired: true);
             }
             foreach (var v in o.Values) {
                 if (n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key)) is { } now) {
-                    Number(v, now, "has");
+                    Number(v, now, retired: false);
                     continue;
                 }
                 if (n.Values.FirstOrDefault(x => x.Number == v.Number) is { } heir) {
@@ -435,7 +438,7 @@ public static class Derive {
                 }
                 var gone = Retired(v.Key);
                 Lineage(gone is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"value '{Join(path, v.Key)}' disappeared and is not retired; add 'retired {v.Key} = {v.Number}' to the enum, or keep the value");
-                Number(v, gone!, "retires with");
+                Number(v, gone!, retired: true);
             }
             return same;
         }
