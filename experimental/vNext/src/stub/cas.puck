@@ -95,16 +95,16 @@ export fn enter(root: ptr, create: bool) -> bool {
   let unsynced = not Os.sync_dir(root) and Os.no_directory_sync()
   if not unsynced and join(root) { return true }
   if fresh { Os.remove_dir(root) }
-  let message = if unsynced then "This disk cannot hold the game: a power loss could undo your saves here.\nMove the whole game folder to your device's internal storage and start the game there.\n"
-    else "This disk cannot hold the game: Puck cannot lock files here to protect your saves.\nMove the whole game folder to your device's internal storage and start the game there.\n"
+  let message = if unsynced then "Puck cannot save safely in this folder. A power loss could undo your saves.\nMove the whole game folder to your device's internal storage and start the game there.\n"
+    else "Puck could not lock files to protect your saves. Try again.\nIf this keeps happening, move the whole game folder to your device's internal storage and start the game there.\n"
   Os.report(message, Bytes.length(message, 1024))
   return false
 }
 
 // An exclusive lock must exclude both another exclusive lock and a writer's shared one.
-// An unsupported operation on the second handle is not evidence of contention.
+// An unrelated I/O error on the second open does not prove that the lock worked.
 fn excluded(file: u64) -> bool {
-  if file == 0 { return not Os.no_locks() }
+  if file == 0 { return Os.in_use() }
   Os.close(file)
   return false
 }

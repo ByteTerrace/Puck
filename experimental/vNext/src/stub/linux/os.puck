@@ -130,7 +130,7 @@ export fn first_lock(path: ptr, made: ptr) -> u64 {
 // The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do (LOCK_SH).
 export fn share_file(path: ptr) -> u64 { return locked(sys_open(path, 0x80042, 420), 5) }
 
-// Whether the lock that was just refused was refused because the file system has none: ENOLCK, ENOSYS or EOPNOTSUPP.
+// Locks are unavailable now. ENOLCK can also mean the kernel ran out of lock records.
 export fn no_locks() -> bool {
   let code = load(i32, sys_errno())
   return code == 37 or code == 38 or code == 95

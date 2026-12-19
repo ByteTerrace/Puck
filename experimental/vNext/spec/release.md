@@ -104,8 +104,9 @@ flushes renames through the file itself. Both systems check file locking. If eit
 the program removes only its own new lock file and empty store directory, tells the player why and where to move the
 game, and exits.
 
-While alone on `open`, try both an exclusive and a shared lock on separate handles. Neither may succeed.
-On Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` on any of these locks or the lifetime shared lock refuses the launch.
+While alone on `open`, try both an exclusive and a shared lock on separate handles. Both must report contention.
+On Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` on the first lock or the lifetime shared lock also stops the launch.
+`ENOLCK` can be temporary, so the message suggests trying again before moving the game.
 Contention and a full or read-only store do not by themselves mean the disk lacks locks.
 
 ### Replacing the record
