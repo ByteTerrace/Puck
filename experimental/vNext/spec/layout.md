@@ -62,7 +62,7 @@ off  size  field
 ```
 
 Each type record begins with `u8 kind` and three zero bytes (`LAY01` on truncation):
-- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `21`: `stream`; `22, 23`: `u128`, `i128`.
+- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `21`: `stream`; `22, 23`: `u128`, `i128`; `25`: `unit64`.
 - `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
