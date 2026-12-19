@@ -113,6 +113,19 @@ export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
 // When a wait that begins now ends.
 export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
 
+// A checkpoint line of the record, 'checkpoint <WorldId> <newer> [<older> [<set aside>]]' (spec/release.md §4), the size bytes at line without
+// its newline: its world's 64 digits, then the three names. Whether it is one; the names go to out, 32 bytes each, zeros for one it lacks.
+export fn checkpoint_line(line: ptr, size: u64, out: ptr) -> bool {
+  Bytes.fill(out, 0, 96)
+  if (size != 140 and size != 205 and size != 270) or not Bytes.equal(line, "checkpoint ", 11) { return false }
+  for k in 0..3 {
+    let at = 75 + 65 * u64(k)
+    if at >= size { break }
+    if load(u8, line + at) != 32 or not Bytes.unhex(out + 32 * u64(k), line + at + 1, 32) { return false }
+  }
+  return not Bytes.blank(out, 32)
+}
+
 // How long a record's writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
 const patience: u64 = 500000000
 
@@ -350,9 +363,9 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
   return true
 }
 
-// The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint
-// per identity (spec/release.md §4), even during a trial. The header including server fits in 512 bytes.
-const install_limit: u64 = 512 + 120 * (169 + 141)
+// The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint line
+// per identity (spec/release.md §4), of three names, even during a trial. The header including server fits in 512 bytes.
+const install_limit: u64 = 512 + 120 * (169 + 271)
 
 fn install_fits(count: u64) -> bool { return count <= install_limit }
 
@@ -384,7 +397,7 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
     lock = Os.lock_file(path)
   }
   var code: u32 = 1
-  let current = Os.reserve(40960)
+  let current = Os.reserve(65536)
   if u64(current) == 0 {
     note("reserve for", path)
   } else {
@@ -412,7 +425,7 @@ export fn install_present(root: ptr) -> bool {
   return true
 }
 
-// Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
+// Reads install into a 64 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
 export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
@@ -439,12 +452,12 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   Os.close(file)
   if at != size { return 18446744073709551615 }
   at = 0
-  // Ten header lines at most, then up to 120 world lines and 120 checkpoints.
+  // Ten header lines at most, then up to 120 world lines and 120 checkpoint lines.
   for i in 0..250 {
     if at == size { break }
     let start = at
-    while at < size and wrap(at - start) < 169 and load(u8, buffer + at) != 10 bound 169 { at = wrap(at + 1) }
-    if at >= size or wrap(at - start) >= 169 { break }
+    while at < size and wrap(at - start) < 271 and load(u8, buffer + at) != 10 bound 271 { at = wrap(at + 1) }
+    if at >= size or wrap(at - start) >= 271 { break }
     at = wrap(at + 1)
   }
   if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {

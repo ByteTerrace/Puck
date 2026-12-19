@@ -105,4 +105,69 @@ public static partial class StubLaws {
         };
         Says(await Task.Run(() => Run("run", store)), 0, $"release 1: worlds 1 from {Hex(newer)[..8]}\n", "the launch while the other copy ends");
     }
+
+    /// <summary>
+    /// What a run's checkpoint does to the world's line (spec/release.md §4): it takes the place of the one the run resumed from, which stays as the
+    /// older; a newer one that the run could not use is set aside; one already there is looked at again as it leaves, and the log says whether
+    /// it was whole; and a run that resumed from neither, or began at genesis beside a checkpoint, changes nothing (REL31).
+    /// </summary>
+    [Law("stub/checkpoint-continues", Slow = true)]
+    public static void CheckpointContinues() {
+        var world = Named("a world");
+        var names = "DNOAX".ToDictionary(k => k, k => Digest.Of(KeptAt(world, k).Checkpoint));
+        InstalledCheckpoint? Line(string kept) => kept.Length == 0 ? null : new(world, names[kept[0]]) {
+            Older = kept.Length > 1 && kept[1] != '-' ? names[kept[1]] : Digest.Zero,
+            Aside = kept.Length > 2 ? names[kept[2]] : Digest.Zero,
+        };
+        var zero = new string('0', 64);
+        var id = Hex(world)[..8];
+        foreach (var (before, from, whole, after, says) in new[] {
+            ("", "", "", "D", ""), ("N", "N", "", "DN", ""), ("NO", "N", "", "DN", ""), ("N-A", "N", "", "DNA", ""), ("NOA", "N", "", "DNA", ""),
+            ("NO", "O", "", "DON", ""), ("NOA", "O", "", "DON", "it is still damaged or missing"), ("NOA", "O", "A", "DON", "it is whole after all: the store still has it"),
+            ("N", "", "", "N", "refused REL31: "), ("NO", "", "", "NO", "refused REL31: "), ("NO", "X", "", "NO", "refused REL31: "), ("NOA", "A", "", "NOA", "refused REL31: "), ("", "X", "", "", "refused REL31: "),
+        }) {
+            var what = $"{before} resumed from {(from.Length == 0 ? "genesis" : from)}{(whole.Length == 0 ? "" : $", {whole} whole")}";
+            var store = Path.Combine(Fresh("checkpoint-continues"), "store");
+            Directory.CreateDirectory(store);
+            var record = InstallRecord.Parse($"puck-install 1\nchannel test\nactive {Named("a stub")}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {zero}\nsequence 1\nworld slice {new string('1', 32)} {world}\n{Line(before)?.Line}");
+            File.WriteAllText(Path.Combine(store, "install"), record.Text);
+            foreach (var k in whole) {
+                Put(store, KeptAt(world, k).Checkpoint);
+                Put(store, KeptAt(world, k).Snapshot);
+            }
+            var image = ImageOf(Compile($$"""
+                module Keeps
+                const world: [u8; 32] = ({{Table(world)}})
+                const from: [u8; 32] = ({{Table(from.Length == 0 ? Digest.Zero : names[from[0]])}})
+                const digest: [u8; 32] = ({{Table(names['D'])}})
+                export fn run(host: Host, arena: ptr, boot: ptr) -> u32 { return 10 + min(host.checkpoint(address(world), address(from), address(digest)), 9) }
+                """), "Keeps");
+            var plan = NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0).Encode();
+            Put(store, image);
+            Put(store, plan);
+            var ran = Run("plan", store, Hex(Digest.Of(plan)));
+            Assert.Equal((record with { Checkpoints = Line(after) is { } l ? new[] { l } : Seq<InstalledCheckpoint>.Empty }).Text, RecordOf(store).Text, $"{what}: the record; it said {ran.Output}");
+            Assert.Equal(says.StartsWith("refused", StringComparison.Ordinal) ? 13 : 10, ran.Exit, $"{what}: what the node hears");
+            Assert.True(says.Length == 0 ? ran.Output.Length == 0 : ran.Output.Contains(says, StringComparison.Ordinal) && ran.Output.Contains($" of world {id}", StringComparison.Ordinal), $"{what}: it says so: {ran.Output}");
+        }
+    }
+
+    /// <summary>A checkpoint line the stub cannot read is a world whose checkpoint is not known: the launch is refused (REL17), never begun at genesis.</summary>
+    [Law("stub/checkpoint-unreadable", Slow = true)]
+    public static void CheckpointUnreadable() => CheckpointUnreadableAsync().GetAwaiter().GetResult();
+
+    static async Task CheckpointUnreadableAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes, Runner(1), worlds: OneWorld);
+        var (world, kept) = (Named("a world"), Named("a checkpoint").ToString());
+        foreach (var wrong in new[] { kept.ToUpperInvariant(), kept[..^1], $"{kept} ", $"{kept} {kept[..^1]}g", new string('0', 64) }) {
+            var store = StoreAt("checkpoint-unreadable", channel, a, $"world slice {new string('1', 32)} {world}\ncheckpoint {world} {wrong}\n");
+            Put(store, GoOn);
+            var before = File.ReadAllText(Path.Combine(store, "install"));
+            var ran = await Task.Run(() => Run("run", store));
+            Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL17: ", StringComparison.Ordinal), $"'{wrong}' is refused; exit {ran.Exit}: {ran.Output}");
+            Assert.Equal(before, File.ReadAllText(Path.Combine(store, "install")), "the record stays");
+        }
+    }
 }

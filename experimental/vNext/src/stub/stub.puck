@@ -493,7 +493,7 @@ fn line_value(text: ptr, count: u64, key: ptr) -> ptr {
 // A played world for the boot record (spec/release.md §4): the recording (a play, as run parses it) in the store and
 // verified; its tag; the WorldId it carries; commands only (INP21); the family's plan from the manifest; every plan its
 // scheduled switches name in the store; and the checkpoint it resumes after, if any, its world's, with its plan and
-// snapshot in the store. Writes the 200-byte entry, its switch count at 164 and its checkpoint at 168; 0, or the exit code
+// snapshot in the store. Writes the 232-byte entry, its switch count at 164 and its checkpoint at 168; 0, or the exit code
 // after a refusal said why.
 fn played_world(root: ptr, text: ptr, size: u64, play: ptr, entry: ptr) -> u32 {
   let family = u64(min(load(u32, play + 64), 64))
@@ -556,7 +556,7 @@ fn played_world(root: ptr, text: ptr, size: u64, play: ptr, entry: ptr) -> u32 {
   Bytes.copy(entry + 32, tape + 18, 32)
   Bytes.copy(entry + 64, play + 68, 32)
   store(u32, entry + 96, u32(family))
-  Bytes.fill(entry + 100, 0, 100)
+  Bytes.fill(entry + 100, 0, 132)
   Bytes.copy(entry + 100, play, family)
   store(u32, entry + 164, k)
   Bytes.copy(entry + 168, play + 744, 32)
@@ -600,19 +600,25 @@ fn resumable(root: ptr, checkpoint: ptr, world: ptr) -> u32 {
   return refused
 }
 
-// The checkpoint the install record keeps for the WorldId at world ('checkpoint <WorldId> <hash>'), into out; false for none.
-fn kept_checkpoint(record: ptr, count: u64, world: ptr, out: ptr) -> bool {
+// The checkpoints the install record keeps for the WorldId at world, the newer and the one it continued, into the 64 bytes at out: zeros for
+// none. False for a line that is not one (Cas.checkpoint_line): the world has a checkpoint, and which is not known.
+fn kept_checkpoints(record: ptr, count: u64, world: ptr, out: ptr) -> bool {
   let id = stack(65)
   Bytes.hex(id, world, 32)
+  Bytes.fill(out, 0, 64)
   var at: u64 = 0
   while at < count bound 4096 {
-    if wrap(count - at) > 140 and Bytes.equal(record + at, "checkpoint ", 11) and Bytes.equal(record + at + 11, id, 64) and load(u8, record + at + 75) == 32 {
-      return Bytes.unhex(out, record + at + 76, 32)
+    var end = at
+    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
+    if wrap(end - at) > 75 and Bytes.equal(record + at, "checkpoint ", 11) and Bytes.equal(record + at + 11, id, 64) {
+      let names = stack(96)
+      let good = Cas.checkpoint_line(record + at, wrap(end - at), names)
+      if good { Bytes.copy(out, names, 64) }
+      return good
     }
-    while at < count and load(u8, record + at) != 10 bound 4096 { at = wrap(at + 1) }
-    at = wrap(at + 1)
+    at = wrap(end + 1)
   }
-  return false
+  return true
 }
 
 // Walks a recording's TickInputs (spec/input.md §2) from byte 50: 0 when every tick holds commands only, 1 when a tick
@@ -701,7 +707,7 @@ fn sort_lines(lines: ptr, n: u32) {
 // Replaces the install record: its lines but the world and checkpoint lines as they were, then every world line, sorted,
 // then the checkpoint lines as they were. Cas.replace_install's codes: 2, another copy of the game replaced it meanwhile.
 fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> u32 {
-  let out = stack(40960)
+  let out = stack(65536)
   var length: u64 = 0
   var at: u64 = 0
   while at < count bound 4096 {
@@ -709,16 +715,16 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> u32 {
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = wrap(wrap(end - at) + 1)
     if not (line > 6 and Bytes.equal(record + at, "world ", 6)) and not (line > 11 and Bytes.equal(record + at, "checkpoint ", 11)) {
-      if length > 40960 - 169 { return 1 }
-      Bytes.copy(out + length, record + at, min(line, 169))
-      length = length + min(line, 169)
+      if length > 65536 - 271 { return 1 }
+      Bytes.copy(out + length, record + at, min(line, 271))
+      length = length + min(line, 271)
     }
     at = wrap(end + 1)
   }
   for i in 0..n bound 120 {
     let entry = lines + u64(i) * 128
     let f = u64(min(load(u32, entry + 64), 64))
-    if length > 40960 - 169 { return 1 }
+    if length > 65536 - 271 { return 1 }
     let to = out + length
     Bytes.copy(to, "world ", 6)
     Bytes.copy(to + 6, entry, f)
@@ -735,9 +741,9 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> u32 {
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = wrap(wrap(end - at) + 1)
     if line > 11 and Bytes.equal(record + at, "checkpoint ", 11) {
-      if length > 40960 - 169 { return 1 }
-      Bytes.copy(out + length, record + at, min(line, 169))
-      length = length + min(line, 169)
+      if length > 65536 - 271 { return 1 }
+      Bytes.copy(out + length, record + at, min(line, 271))
+      length = length + min(line, 271)
     }
     at = wrap(end + 1)
   }
@@ -880,7 +886,7 @@ fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
 fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial: ptr, out: ptr) -> u64 {
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 250 {
+  while at < count and length <= 65536 - 271 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
@@ -924,9 +930,9 @@ fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial
             Bytes.copy(to, "attempts 0\n", 11)
             length = length + 11
           } else {
-            Bytes.copy(to, line, min(size, 168))
-            store(u8, to + min(size, 168), 10)
-            length = length + min(size, 168) + 1
+            Bytes.copy(to, line, min(size, 270))
+            store(u8, to + min(size, 270), 10)
+            length = length + min(size, 270) + 1
           }
         }
       }
@@ -947,7 +953,7 @@ fn same_value(a: ptr, a_count: u64, b: ptr, b_count: u64, key: ptr) -> bool {
 // rewritten; 0 to run the installed release (nothing new, or a head refused), 1 to run the accepted one, 2 when a new
 // stub for this platform is staged as the record's trial, for the selector to restart into.
 fn update(root: ptr, server: ptr) -> u32 {
-  let record = stack(40960)
+  let record = stack(65536)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 { return 0 }
   // Another copy of the game is trying a stub: the record is its to change until that is settled.
@@ -1011,7 +1017,7 @@ fn update(root: ptr, server: ptr) -> u32 {
   // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
   let running = line_value(record, count, "active ")
   let staged = load(u32, m + 280) != 0 and u64(running) != 0 and not hex_equal(running, m + 240)
-  let out = stack(40960)
+  let out = stack(65536)
   if staged {
     if not Cas.may_follow(root, m + 240) {
       say_store("refused REL27: the new stub's signature is not as good as this one's; running the installed release")
@@ -1044,7 +1050,7 @@ fn update(root: ptr, server: ptr) -> u32 {
   }
   // The head goes into the record as it is now, not as it was before the download: another copy of the game may have kept a checkpoint
   // or made a world since. One that has installed a release or staged a stub since has the say, and this copy runs what it installed.
-  let fresh = stack(40960)
+  let fresh = stack(65536)
   var replaced: u32 = 2
   for attempt in 0..64 {
     let now = Cas.read_install(root, fresh)
@@ -1142,7 +1148,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
 
 // The install record's server line, zero-terminated into out, or null when it names none.
 fn record_server(root: ptr, out: ptr) -> ptr {
-  let record = stack(40960)
+  let record = stack(65536)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 { return null }
   let value = line_value(record, count, "server ")
@@ -1175,10 +1181,10 @@ fn family_plan(text: ptr, size: u64, family: ptr, length: u64) -> ptr {
 // The launch: the install record's manifest (the last one the node verified), its node plan for this platform, and
 // its world plans for the boot record.
 fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: ptr, played: u32) -> u32 {
-  let record = stack(40960)
+  let record = stack(65536)
   var count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n")
+    say(if Cas.install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n")
     return 1
   }
   if count < 15 or not Bytes.equal(record, "puck-install 1\n", 15) {
@@ -1224,9 +1230,9 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     return 1
   }
   // Each replay, checked before anything is written (spec/release.md §4): a refused one leaves the record as it was.
-  let playing = stack(3200)
+  let playing = stack(3712)
   for p in 0..played bound 16 {
-    let refused = played_world(root, text, size, plays + u64(p) * 800, playing + u64(p) * 200)
+    let refused = played_world(root, text, size, plays + u64(p) * 800, playing + u64(p) * 232)
     if refused != 0 { return refused }
   }
   // The worlds to run: each 'world <family> <nonce> <WorldId>' line of the install record keeps a world this machine
@@ -1296,8 +1302,8 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     }
   }
   // The boot record's worlds: each line whose family the manifest gives a plan, with the checkpoint the record keeps for
-  // it, but a played family's, which is the recording's world instead. An entry here is 200 bytes: the boot record's 168,
-  // then the checkpoint (zero: none), which boot puts in the record's trailer.
+  // it, but a played family's, which is the recording's world instead. An entry here is 232 bytes: the boot record's 168,
+  // then the checkpoint and the one it continued (zeros: none), which boot puts in the record's trailer.
   let worlds = Os.reserve(12288)
   var n: u32 = 0
   var elsewhere = false
@@ -1307,7 +1313,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     let family = u64(min(load(u32, line + 64), 64))
     if has_family_in(plays, played, 800, line, family) { continue }
     let plan_text = family_plan(text, size, line, family)
-    let entry = worlds + u64(n) * 200
+    let entry = worlds + u64(n) * 232
     if n < 48 and u64(plan_text) != 0 and Bytes.unhex(entry, plan_text, 32) {
       let taken = Cas.take_world(root, line + 84, until)
       if taken != 0 {
@@ -1336,11 +1342,16 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     return 1
   }
   for i in 0..n bound 48 {
-    let entry = worlds + u64(i) * 200
-    if not kept_checkpoint(record, count, entry + 32, entry + 168) { Bytes.fill(entry + 168, 0, 32) }
+    let entry = worlds + u64(i) * 232
+    if not kept_checkpoints(record, count, entry + 32, entry + 168) {
+      say("refused REL17: the install record's checkpoint line of world ")
+      say_hex(entry + 32, 4)
+      say(" must be 'checkpoint <WorldId> <hash> [<hash> [<hash>]]'; write the record as spec/release.md §4 shows\n")
+      return 1
+    }
   }
   for p in 0..played bound 16 {
-    Bytes.copy(worlds + u64(min(n, 47)) * 200, playing + u64(p) * 200, 200)
+    Bytes.copy(worlds + u64(min(n, 47)) * 232, playing + u64(p) * 232, 232)
     n = min(wrap(n + 1), 48)
   }
   sort_worlds(worlds, n)
@@ -1352,19 +1363,19 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
 
 // The boot record (spec/abi.md §1, bootstrap/Formats/Boot.cs), read-only once written: a 96-byte header, then n world
 // entries of 168 bytes (the world plan, the WorldId, the recording or zero, the family's length and its 64 bytes, the
-// switch count), already sorted by family then identity, then each world's switches, then each world's checkpoint.
-// The entries given are 200 bytes: the record's 168, then the checkpoint.
+// switch count), already sorted by family then identity, then each world's switches, then each world's checkpoint and the one it continued.
+// The entries given are 232 bytes: the record's 168, then those two.
 fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32, recorded: bool) -> ptr {
   let count = min(n, 48)
   var total: u64 = 0
   for i in 0..count bound 48 {
-    total = wrap(total + u64(min(load(u32, worlds + u64(i) * 200 + 164), 16)))
+    total = wrap(total + u64(min(load(u32, worlds + u64(i) * 232 + 164), 16)))
   }
-  let size = wrap(96 + 200 * u64(count) + wrap(40 * total))
+  let size = wrap(96 + 232 * u64(count) + wrap(40 * total))
   let pages = (wrap(size + 4095)) / 4096 * 4096
   let record = Os.reserve(pages)
   if u64(record) == 0 { return null }
-  store(u32, record, 1)
+  store(u32, record, 2)
   store(u32, record + 4, wrap(u32(size)))
   store(u32, record + 8, reason)
   store(u32, record + 12, ordinal)
@@ -1373,11 +1384,11 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
   if u64(node) != 0 { Bytes.copy(record + 56, node, 32) }
   store(u32, record + 88, count)
   store(u32, record + 92, if recorded then 1 else 0)
-  for i in 0..count bound 48 { Bytes.copy(record + 96 + u64(i) * 168, worlds + u64(i) * 200, 168) }
+  for i in 0..count bound 48 { Bytes.copy(record + 96 + u64(i) * 168, worlds + u64(i) * 232, 168) }
   // Each world's scheduled switches, in the order of the worlds: a played family's, from its play.
   var at = 96 + 168 * u64(count)
   for i in 0..count bound 48 {
-    let entry = worlds + u64(i) * 200
+    let entry = worlds + u64(i) * 232
     let k = u64(min(load(u32, entry + 164), 16))
     if k > 0 {
       for p in 0..played bound 16 {
@@ -1389,8 +1400,8 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
       at = wrap(at + k * 40)
     }
   }
-  // Then each world's checkpoint, in the order of the worlds.
-  for i in 0..count bound 48 { Bytes.copy(record + min(at, 65536) + u64(i) * 32, worlds + u64(i) * 200 + 168, 32) }
+  // Then each world's checkpoints, in the order of the worlds.
+  for i in 0..count bound 48 { Bytes.copy(record + min(at, 65536) + u64(i) * 64, worlds + u64(i) * 232 + 168, 64) }
   if not Os.protect(record, pages, false) { return null }
   return record
 }
@@ -1414,17 +1425,17 @@ fn before(a: ptr, b: ptr) -> bool {
   return false
 }
 
-// Sorts n world entries of 200 bytes in place (insertion sort: n is at most 48).
+// Sorts n world entries of 232 bytes in place (insertion sort: n is at most 48).
 fn sort_worlds(worlds: ptr, n: u32) {
-  let held = stack(200)
+  let held = stack(232)
   for i in 1..min(n, 48) {
-    Bytes.copy(held, worlds + u64(i) * 200, 200)
+    Bytes.copy(held, worlds + u64(i) * 232, 232)
     var j = i
-    while j > 0 and before(held, worlds + u64(j - 1) * 200) bound 48 {
-      Bytes.copy(worlds + u64(j) * 200, worlds + u64(j - 1) * 200, 200)
+    while j > 0 and before(held, worlds + u64(j - 1) * 232) bound 48 {
+      Bytes.copy(worlds + u64(j) * 232, worlds + u64(j - 1) * 232, 232)
       j = j - 1
     }
-    Bytes.copy(worlds + u64(j) * 200, held, 200)
+    Bytes.copy(worlds + u64(j) * 232, held, 232)
   }
 }
 

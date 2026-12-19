@@ -74,8 +74,8 @@ that `run` returns; the node's arena stays the node's own state. Little-endian; 
 ```
 Boot, 8-aligned
 off       field
-0         u32 version = 1
-4         u32 size                the record's bytes: 96 + 200 n + 40 s, s the switches of every world
+0         u32 version = 2
+4         u32 size                the record's bytes: 96 + 232 n + 40 s, s the switches of every world
 8         u32 reason              1 fresh: the first node of this install; 2 restart: the stub started again;
                                   3 switch: 'run' returned 1 and this is the plan 'host.next' named, with its arena migrated
                                   and the worlds pool as it was left
@@ -97,9 +97,11 @@ then each world's k switches, in the order of the worlds, 40 bytes each, ticks a
   0       u64 tick                the tick the world runs under the plan from
   8       D   plan                the plan, which the node offers at boot so that it prepares, acknowledges and switches at that
                                   tick through the usual path (spec/input.md §6)
-then each world's checkpoint, in the order of the worlds, 32 bytes each:
+then each world's checkpoints, in the order of the worlds, 64 bytes each:
   0       D   checkpoint          the checkpoint the world resumes after (spec/input.md §4), or zero: it starts at its plan's
                                   genesis. The install record's for a world of devices, --from's for a replay (spec/release.md §4)
+  32      D   older               the one that checkpoint continued, which the world resumes after when the first is damaged, missing
+                                  or refused, or zero: there is none
 ```
 A node that cannot read it returns 0 from `run` after logging `ABI06`.
 
@@ -227,7 +229,7 @@ with `PKM25`.
 | 26 | `cpu` | `fn()->u64` | CPU feature bits: bit 0 SHA extensions, bit 1 AVX-512F; the x86-64-v3 baseline is assumed |
 | 27 | `ready` | `fn()->()` | the node is healthy: it calls this once, after it has started its worlds and each has completed a tick. A trial stub then promotes itself in the install record (`spec/release.md` §4) on a thread of its own, which tries again while another program holds the record (`REL23`, §4); this call touches no file, and otherwise does nothing |
 | 28 | `quit` | `fn()->ptr` | the stub's quit cell: `u32` at 0 becomes 1 once the process is asked to end (SIGTERM, SIGINT or SIGHUP on Linux; on Windows a console's Ctrl+C, close, logoff or shutdown, or the named event `Local\puck-quit-<pid>` a launcher sets), and the node may put a `u32`'s address at 8, which the stub adds 1 to and wakes after it sets the word. The node reads the word after that `u32` at each turn of its tick thread, so no wait sleeps through it, and ends as after `stop`: `run` returns 0 once each world's checkpoint has been tried (`spec/input.md` §4); a store failure logs `NOD18`, while an install-record failure logs `REL23` (noted by the node without `NOD18`), leaving the previous line intact |
-| 29 | `checkpoint` | `fn(ptr,ptr)->u32` | WorldId, checkpoint digest (32 bytes each; the checkpoint and its snapshot already stored) → the install record's `checkpoint` line for that world, replaced atomically (`spec/release.md` §4); 0 ok, 1 no record or it could not be written, 2 the record has no world line with that WorldId |
+| 29 | `checkpoint` | `fn(ptr,ptr,ptr)->u32` | WorldId, the checkpoint this run resumed from (zero: genesis), the new checkpoint (32 bytes each; the new one and its snapshot already stored) → the install record's `checkpoint` line for that world, replaced atomically (`spec/release.md` §4); 0 ok, 1 no record or it could not be written, 2 the record has no world line with that WorldId, 3 the line has a checkpoint this run did not continue, and stays (`REL31`) |
 
 The **interface hash** is `SHA-256(tag("puck.host.v1") ‖ T)`, where `T` is the table above as text: one line per entry,
 `<i> <name> <signature>\n`, in index order (`0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n…`). The compiler derives

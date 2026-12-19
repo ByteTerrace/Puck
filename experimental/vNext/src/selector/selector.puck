@@ -49,14 +49,14 @@ fn value_of(text: ptr, count: u64, key: ptr) -> ptr {
 // Replaces the record read with its trial cleared (trial zero, attempts 0), or with attempts 1 when attempted is set; Cas.replace_install's
 // codes: 2, another copy of the game replaced it meanwhile.
 fn rewrite(root: ptr, record: ptr, count: u64, kept: bool, attempted: bool) -> u32 {
-  let out = stack(40960)
+  let out = stack(65536)
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 250 {
+  while at < count and length <= 65536 - 271 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
-    let size = min(wrap(end - at), 168)
+    let size = min(wrap(end - at), 270)
     let to = out + length
     if not kept and size > 6 and Bytes.equal(line, "trial ", 6) {
       Bytes.copy(to, "trial ", 6)
@@ -331,12 +331,12 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attem
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
   Cas.enter(root)
-  let record = stack(40960)
+  let record = stack(65536)
   let path = stack(1024)
   for round in 0..16 {
     let count = Cas.read_install(root, record)
     if count == 18446744073709551615 {
-      say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
+      say(if Cas.install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
       return 1
     }
     let active = value_of(record, count, "active ")

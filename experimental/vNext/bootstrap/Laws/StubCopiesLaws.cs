@@ -67,10 +67,15 @@ public static partial class StubLaws {
                 const world: [u8; 32] = ({{Table(w)}})
                 export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
                   let digest = stack(32)
-                  for i in 0..32 { store(u8, digest + i, 0) }
+                  let from = stack(32)
+                  for i in 0..32 {
+                    store(u8, digest + i, 0)
+                    store(u8, from + i, 0)
+                  }
                   for i in 1..{{rounds + 1}} {
                     store(u8, digest, u8(i & 255))
-                    if host.checkpoint(address(world), digest) != 0 { host.log("refused", 7) }
+                    if host.checkpoint(address(world), from, digest) != 0 { host.log("refused", 7) }
+                    store(u8, from, u8(i & 255))
                   }
                   return 0
                 }

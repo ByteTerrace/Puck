@@ -42,8 +42,8 @@ public static partial class StubLaws {
                 Thread.Sleep(random.Next(1, 120));
                 if (write < 0) {
                     var kept = KeptBy(Quit(p), Hex(world.Value)[..8]);
-                    last = new InstalledCheckpoint(world.Value, kept.Name);
-                    Assert.Equal(last, RecordOf(root).Checkpoints.Single(), "clean quit advances the checkpoint");
+                    last = new InstalledCheckpoint(world.Value, kept.Name) { Older = last?.Checkpoint ?? Digest.Zero };
+                    Assert.Equal(last, RecordOf(root).Checkpoints.Single(), "clean quit advances the checkpoint, beside the one it continued");
                     return true;
                 }
                 if (write == 0) {
@@ -75,7 +75,7 @@ public static partial class StubLaws {
                 Assert.Equal(record.Text, after.Text, "before rename, the old record stands");
                 var bytes = File.ReadAllBytes(left);
                 return write == 2 ? bytes.Length == Checkpoint.Size && Checkpoint.Decode(bytes).World == world
-                    : bytes.Length == record.Text.Length && InstallRecord.Parse(System.Text.Encoding.ASCII.GetString(bytes)).Checkpoints.Single().World == world;
+                    : bytes.Length == (record with { Checkpoints = new[] { last with { Older = last.Checkpoint } } }).Text.Length && InstallRecord.Parse(System.Text.Encoding.ASCII.GetString(bytes)).Checkpoints.Single().World == world;
             } finally {
                 Killed(p);
             }

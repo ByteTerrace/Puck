@@ -201,8 +201,12 @@ public static partial class StubLaws {
         var a = StubA;
         const string run = """
               let name = stack(32)
-              for i in 0..32 { store(u8, name + i, 0x11) }
-              if host.checkpoint(name, name) == 0 { host.log("kept", 4) } else { host.log("not kept", 8) }
+              let genesis = stack(32)
+              for i in 0..32 {
+                store(u8, name + i, 0x11)
+                store(u8, genesis + i, 0)
+              }
+              if host.checkpoint(name, genesis, name) == 0 { host.log("kept", 4) } else { host.log("not kept", 8) }
               return 0
             """;
         var id = string.Concat(Enumerable.Repeat("11", 32));
@@ -266,7 +270,7 @@ public static partial class StubLaws {
         }).ToArray();
         return record with {
             Worlds = worlds,
-            Checkpoints = worlds.OrderBy(w => w.World.ToString(), StringComparer.Ordinal).Select(w => new InstalledCheckpoint(w.World, Digest.Of(Encoding.ASCII.GetBytes(w.Family)))).ToArray(),
+            Checkpoints = worlds.OrderBy(w => w.World.ToString(), StringComparer.Ordinal).Select(w => new InstalledCheckpoint(w.World, Digest.Of(Encoding.ASCII.GetBytes(w.Family))) { Older = Named("older " + w.Family), Aside = Named("aside " + w.Family) }).ToArray(),
         };
     }
 
@@ -275,7 +279,7 @@ public static partial class StubLaws {
         var (store, _, server, _) = await Installed("promote-full", ReadyThenAsleep, a.Hex, b.Hex, a, b);
         await using (server) {
             var trial = Full(RecordOf(store)) with { Attempts = 1 };
-            Assert.True(trial.Text.Length > 36_000, $"a full record, {trial.Text.Length} bytes");
+            Assert.True(trial.Text.Length > 52_000, $"a full record, {trial.Text.Length} bytes");
             File.WriteAllText(Path.Combine(store, "install"), trial.Text);
             using var p = Start("run", store, "--trial");
             try {
@@ -300,21 +304,21 @@ public static partial class StubLaws {
             import Bytes
             import Cas
             entry(start: ptr) -> u32 {
-              let record = stack(40960)
+              let record = stack(65536)
               let count = Cas.read_install("{{root.Replace('\\', '/')}}", record)
-              if count != 18446744073709551615 and Cas.replace_install("{{root.Replace('\\', '/')}}", record, count, record, if count == 4 then 40000 else count) == 0 { return 0 }
+              if count != 18446744073709551615 and Cas.replace_install("{{root.Replace('\\', '/')}}", record, count, record, if count == 4 then 60000 else count) == 0 { return 0 }
               Os.out(Cas.failure(), Bytes.length(Cas.failure(), 4096))
               return 1
             }
             """, Path.Combine(Src, "stub", "cas.puck"));
         var install = Path.Combine(root, "install");
-        var line = new string('x', 168) + "\n";
+        var line = new string('x', 270) + "\n";
         foreach (var (what, text, says) in new[] {
             ("250 lines", string.Concat(Enumerable.Repeat("x\n", 250)), ""), ("the longest line", line, ""),
             ("251 lines", string.Concat(Enumerable.Repeat("x\n", 251)), "/install: its lines are not an install record's"),
             ("a line too long", "x" + line, "/install: its lines are not an install record's"), ("a last line with no end", "x\nx", "/install: its lines are not an install record's"),
-            ("the most bytes", string.Concat(Enumerable.Repeat(line, 223)) + new string('x', 24) + "\n", ""),
-            ("one byte more", string.Concat(Enumerable.Repeat(line, 223)) + new string('x', 25) + "\n", "/install: it is larger than an install record may be"),
+            ("the most bytes", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 195) + "\n", ""),
+            ("one byte more", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 196) + "\n", "/install: it is larger than an install record may be"),
             ("a write too large", "abc\n", "write install: it would be larger than an install record may be"),
         }) {
             File.WriteAllText(install, text);

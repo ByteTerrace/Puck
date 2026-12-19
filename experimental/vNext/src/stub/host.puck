@@ -13,7 +13,7 @@ import Http
 import Gates
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-interface checks it against Formats.
-const interface: [u8; 32] = (95, 228, 11, 148, 169, 229, 116, 157, 205, 128, 220, 173, 206, 158, 19, 181, 47, 214, 201, 104, 88, 206, 117, 237, 3, 124, 40, 1, 117, 202, 96, 238)
+const interface: [u8; 32] = (225, 175, 114, 91, 192, 89, 3, 147, 11, 11, 18, 228, 105, 205, 85, 15, 92, 213, 184, 22, 148, 202, 207, 53, 195, 63, 76, 144, 223, 149, 17, 43)
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
 // node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
@@ -448,7 +448,7 @@ fn cpu() -> u64 { return Cpu.features() }
 // This stub runs as the install record's trial (the selector started it with --trial).
 export fn mark_trial(root: ptr) {
   store(u32, address(pools) + 16, 1)
-  let record = stack(40960)
+  let record = stack(65536)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 { return }
   let trial = value_of(record, count, "trial ")
@@ -465,7 +465,7 @@ fn ready() {
   if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
   store(u32, address(pools) + 20, 1)
   exchange(u32, address(pools) + 24, 1)
-  Os.thread(address(promoter), address(pools), 131072)      // promote holds two whole records, 80 KiB
+  Os.thread(address(promoter), address(pools), 262144)      // promote holds two whole records, 128 KiB
 }
 
 // The promoter's thread: each try waits for the record as every writer does (Cas.write_record), and says REL23 when that
@@ -541,7 +541,7 @@ fn promote() -> bool {
 
 // One try: Cas.replace_install's codes.
 fn promote_once() -> u32 {
-  let record = stack(40960)
+  let record = stack(65536)
   let count = Cas.read_install(store_root(), record)
   if count == 18446744073709551615 { return 1 }
   let active = value_of(record, count, "active ")
@@ -550,14 +550,14 @@ fn promote_once() -> u32 {
   // This stub's trial was rolled back and another staged: that one is not this one's to promote.
   if load(u8, address(trying)) != 0 and not Bytes.equal(trial, address(trying), 64) { return 0 }
   let tried = value_of(record, count, "tried ")
-  let out = stack(40960)
+  let out = stack(65536)
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 250 {
+  while at < count and length <= 65536 - 271 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
-    let size = min(wrap(end - at), 168)
+    let size = min(wrap(end - at), 270)
     let to = out + length
     if u64(tried) != 0 {
       if size > 6 and Bytes.equal(line, "tried ", 6) {
@@ -625,44 +625,66 @@ fn promote_once() -> u32 {
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
 fn quit() -> ptr { return Os.quit_cell() }
 
-// 29 checkpoint: the install record's line 'checkpoint <WorldId> <hash>' for an installed world (spec/release.md §4),
-// in place of the one it had, the lines sorted by WorldId after the world lines, and the record replaced atomically; 0 ok,
-// 1 no record or it could not be written, 2 no world line has that WorldId (a replay's world keeps none).
-fn checkpoint(world: ptr, digest: ptr) -> u32 {
+// 29 checkpoint: digest, the checkpoint of an installed world whose run resumed after from (zeros: at its genesis), into the world's line of
+// the install record (spec/release.md §4), and the record replaced atomically; 0 ok, 1 no record or it could not be written, 2 no world line
+// has that WorldId (a replay's world keeps none), 3 the line has a checkpoint that this run did not continue, and stays.
+fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   stop_promoter()      // the node checkpoints as it ends
   lock_record()
-  var code: u32 = 3
+  var code: u32 = 4
   for attempt in 0..tries {
-    code = keep_checkpoint(world, digest)
-    if code != 3 { break }
+    code = keep_checkpoint(world, from, digest)
+    if code != 4 { break }
   }
-  if code == 3 { refused_record("the world's last checkpoint line stays") }
+  if code == 4 { refused_record("the world's last checkpoint line stays") }
   unlock_record()
-  return min(code, 2)
+  return if code == 4 then 1 else code
 }
 
-// One try: checkpoint's codes, or 3 when another copy of the game replaced the record meanwhile.
-fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
-  let record = stack(40960)
+// One try: checkpoint's codes, or 4 when another copy of the game replaced the record meanwhile.
+fn keep_checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
+  let record = stack(65536)
   let count = Cas.read_install(store_root(), record)
   if count == 18446744073709551615 { return 1 }
   let id = stack(65)
   Bytes.hex(id, world, 32)
-  let out = stack(40960)
+  let out = stack(65536)
   var length: u64 = 0
+  // The line to be: digest and the one it continued, then the one set aside. Rule: a name leaves the line only for one that continues it, but
+  // for the place aside, which holds one.
+  let names = stack(96)
+  Bytes.fill(names, 0, 96)
+  Bytes.copy(names, digest, 32)
+  let dropped = stack(32)
+  Bytes.fill(dropped, 0, 32)
   var installed = false
+  var continues = Bytes.blank(from, 32)
   var placed = false
   var at: u64 = 0
-  while at < count and length <= 40960 - 310 bound 250 {
+  while at < count and length <= 65536 - 542 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
-    let size = min(wrap(end - at), 168)
+    let size = min(wrap(end - at), 270)
     if size > 70 and Bytes.equal(line, "world ", 6) and Bytes.equal(line + wrap(size - 64), id, 64) { installed = true }
-    let kept = size == 140 and Bytes.equal(line, "checkpoint ", 11)
+    let kept = size >= 140 and Bytes.equal(line, "checkpoint ", 11)
     let order = if kept then Bytes.order(line + 11, 64, id, 64) else 0
+    if kept and order == 0 {
+      let had = stack(96)
+      continues = Cas.checkpoint_line(line, size, had) and not Bytes.blank(from, 32)
+      if continues {
+        Bytes.copy(names + 32, from, 32)
+        Bytes.copy(names + 64, had + 64, 32)
+        if not Bytes.equal(had, from, 32) {
+          // The run went on from the older one, for the newer one was refused: that one is set aside.
+          continues = Bytes.equal(had + 32, from, 32)
+          Bytes.copy(dropped, had + 64, 32)
+          Bytes.copy(names + 64, had, 32)
+        }
+      }
+    }
     if kept and order > 0 and not placed {
-      length = checkpoint_line(out, length, id, digest)
+      length = put_checkpoint(out, length, id, names)
       placed = true
     }
     if not kept or order != 0 {
@@ -673,19 +695,58 @@ fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
     at = wrap(end + 1)
   }
   if not installed { return 2 }
-  if not placed { length = checkpoint_line(out, length, id, digest) }
+  if not continues {
+    say_checkpoint("refused REL31: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ", digest, world, " is in the store alone\n")
+    return 3
+  }
+  if not placed { length = put_checkpoint(out, length, id, names) }
+  let whole = not Bytes.blank(dropped, 32) and whole_checkpoint(dropped, world)
   let replaced = Cas.replace_install(store_root(), record, count, out, length)
   if replaced == 1 { refused_record("the world's last checkpoint line stays") }
-  return if replaced == 2 then 3 else replaced
+  if replaced == 0 and not Bytes.blank(dropped, 32) {
+    say_checkpoint("checkpoint ", dropped, world, if whole then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n" else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n")
+  }
+  return if replaced == 2 then 4 else replaced
 }
 
-fn checkpoint_line(out: ptr, at: u64, id: ptr, digest: ptr) -> u64 {
-  Bytes.copy(out + at, "checkpoint ", 11)
-  Bytes.copy(out + at + 11, id, 64)
-  store(u8, out + at + 75, 32)
-  Bytes.hex(out + at + 76, digest, 32)
-  store(u8, out + at + 140, 10)
-  return wrap(at + 141)
+// A world's line of the install record, without the zeros at its end.
+fn put_checkpoint(out: ptr, at: u64, id: ptr, names: ptr) -> u64 {
+  let n: u64 = if not Bytes.blank(names + 64, 32) then 3 else if not Bytes.blank(names + 32, 32) then 2 else 1
+  let to = out + at
+  Bytes.copy(to, "checkpoint ", 11)
+  Bytes.copy(to + 11, id, 64)
+  for k in 0..n bound 3 {
+    store(u8, to + 75 + k * 65, 32)
+    Bytes.hex(to + 76 + k * 65, names + k * 32, 32)
+  }
+  store(u8, to + 75 + n * 65, 10)
+  return wrap(at + 76 + n * 65)
+}
+
+// Whether the store has the checkpoint named, of this world, and its snapshot, each with the bytes its name says.
+fn whole_checkpoint(name: ptr, world: ptr) -> bool {
+  let view = stack(8)
+  let length = stack(8)
+  if Cas.open_object(store_root(), name, view, length) != 0 { return false }
+  let bytes = load(ptr, view)
+  let snapshot = stack(32)
+  let whole = load(u64, length) == 175 and Bytes.equal(bytes, "puck.checkpoint.v2", 19) and Bytes.equal(bytes + 19, world, 32)
+  if whole { Bytes.copy(snapshot, bytes + 143, 32) }
+  Cas.drop(bytes)
+  if not whole or Cas.open_object(store_root(), snapshot, view, length) != 0 { return false }
+  Cas.drop(load(ptr, view))
+  return true
+}
+
+// <before><the checkpoint's name> of world <the start of its id><after>, in one write.
+fn say_checkpoint(before: ptr, name: ptr, world: ptr, after: ptr) {
+  let line = stack(512)
+  var n = min(Bytes.append(line, 0, before), 160)
+  Bytes.hex(line + n, name, 32)
+  n = min(Bytes.append(line, u32(n + 64), " of world "), 240)
+  Bytes.hex(line + n, world, 4)
+  n = Bytes.append(line, u32(n + 8), after)
+  Os.out(line, min(n, 511))
 }
 
 // The value after "key " on a line of the count bytes at text, or null.

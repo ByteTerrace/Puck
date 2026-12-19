@@ -80,6 +80,7 @@ struct World {
   shown: u64       // number << 2 | generation: what the frame may draw
   seen: u64        // the number the frame draws, and so holds nothing older than
   resumed: u64     // the tick this run began it at: 0, or its checkpoint's
+  from: [u8; 32]   // that checkpoint, or zeros
   kept: Kept
 }
 
@@ -933,6 +934,7 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> u32 
   }
   let t = if checkpoint == null then 0 else load(u64, held + 55)
   w.resumed = t
+  if checkpoint == null { Bytes.fill(address(w.from), 0, 32) } else { Bytes.copy(address(w.from), checkpoint, 32) }
   w.played = Inputs.first()
   if checkpoint == null {
     w.tick = 0
@@ -1341,7 +1343,7 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
   let line = stack(256)
   var at = add_hex(line, add_text(line, 0, "checkpoint "), name)
   at = add_number(line, add_text(line, at, " after tick "), w.tick)
-  if Bytes.blank(address(w.recording), 32) and host.checkpoint(address(w.id), name) != 0 { at = add_text(line, at, ", which the install record could not keep") }
+  if Bytes.blank(address(w.recording), 32) and host.checkpoint(address(w.id), address(w.from), name) != 0 { at = add_text(line, at, ", which the install record could not keep") }
   store(u8, line + at, 0)
   log_world(host, &w, line)
 }

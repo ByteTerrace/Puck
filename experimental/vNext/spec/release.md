@@ -114,24 +114,43 @@ sequence <n>                      its sequence
 tried <hash> <n>                  optional: the manifest and sequence of the release whose stub is the trial, or was rolled back
 world <family> <nonce> <hash>     zero or more: a world this machine created, with the 32 hex digits of the nonce it
                                   drew at genesis and its WorldId (spec/input.md §1); sorted by family, then nonce
-checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's world resumes after (spec/input.md §4); sorted
-                                  by WorldId, each once
+checkpoint <WorldId> <newer> [<older> [<aside>]]
+                                  zero or more: the checkpoint a world line's world resumes after (spec/input.md §4), the one
+                                  it continued, and one set aside (below); sorted by WorldId, each once
 ```
 
-A record is at most 37,712 bytes: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 168
+A record is at most 53,312 bytes: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 270
 bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
 
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
 (`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
-gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
-boot world (`spec/abi.md` §1) and the world resumes after its tick. If storing fails the node logs `NOD18`; if replacing
+gives a world of devices' checkpoint to `host.checkpoint`, which puts it in that world's line; the next launch puts the line's first two in the
+boot world (`spec/abi.md` §1) and the world resumes after the newer's tick. If storing fails the node logs `NOD18`; if replacing
 the record fails the stub logs `REL23`, the node notes it without `NOD18`, and the previous line stands. A kill leaves
 the last whole record in place (the previous line before replacement, or the new one after). The
 next launch resumes from the last checkpoint kept or, with none, at genesis with the same WorldId.
+
+**A world's checkpoints.** A world's three names are on one line because they change together, so no reader sees one without the others. A name
+it does not have is 64 zeros, left out at the line's end; a line of one name is a whole one, as records had before there were more. A
+line of any other form is refused (`REL17`), and so is the launch, since a world whose checkpoint is not known must not begin at genesis.
+
+A checkpoint leaves the line only for one that continues it. `host.checkpoint` is given the checkpoint its run resumed from, and the stub holds
+the rule, whatever the node does:
+
+| The run resumed from | The line becomes |
+|---|---|
+| the newer | the new one, the newer, and what was aside |
+| the older, the newer being damaged or refused | the new one, the older, and the newer set aside |
+| genesis, and the world has no line | the new one |
+| anything else | as it was: `REL31`, with the new one in the store alone |
+
+The place aside holds one, so a later one takes it. The one that leaves is looked at once more, and the log names it and says whether it was still
+damaged or missing, or whole after all. Objects are never collected, so the store still has it. Laws `stub/checkpoint-continues`,
+`stub/checkpoint-unreadable`, and `stub/world-hundred`: a world resumed a hundred times with failures thrown in.
 To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
 update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
-recording, or resumed from a replay's checkpoint by `--from`, has no world line: that record carries its WorldId. A `checkpoint` line always names a world line. The selector keeps the lines as it finds them.
+recording, or resumed from a replay's checkpoint by `--from`, has no world line: that record carries its WorldId. A `checkpoint` line is always a world line's. The selector keeps the lines as it finds them.
 
 A replay is a way of running, not installed state, so it is an argument and never a line: `puck run <store> [<server>]
 --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`, once per family. The stub checks the recording in the store
@@ -332,6 +351,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL28` | `{program} was not signed: {why}`, with what SignTool said |
 | `REL29` | `the signing settings {path}: {why}` |
 | `REL30` | `stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>` |
+| `REL31` | `the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint {hash} of world {id} is in the store alone` |
 
 ## Vectors
 

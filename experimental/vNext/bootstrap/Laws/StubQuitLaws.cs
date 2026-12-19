@@ -226,7 +226,7 @@ public static partial class StubLaws {
                 var kept = KeptBy(Quit(p), id);
                 Assert.True(kept.Tick > 30, $"a second of ticks before the quit, not {kept.Tick}");
                 var record = InstallRecord.Parse(File.ReadAllText(install));
-                Assert.Equal(new InstalledCheckpoint(world, kept.Name).Line, string.Concat(record.Checkpoints.Select(c => c.Line)), "the install record keeps the world's checkpoint");
+                Assert.Equal(new InstalledCheckpoint(world, kept.Name) { Older = from ?? Digest.Zero }.Line, string.Concat(record.Checkpoints.Select(c => c.Line)), "the install record keeps the world's checkpoint, beside the one it continued");
                 return kept;
             } finally {
                 Killed(p);
@@ -352,7 +352,7 @@ public static partial class StubLaws {
     }
     /// <summary>
     /// An install record that is there but not one the stub and selector read (Cas.read_install: over its bound, a line over
-    /// 168 bytes, more than 250 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
+    /// 270 bytes, more than 250 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
     /// </summary>
     [Law("stub/install-unreadable", Slow = true)]
     public static void InstallUnreadable() {
@@ -360,9 +360,9 @@ public static partial class StubLaws {
         var install = Path.Combine(root, "install");
         var good = File.ReadAllText(install);
         foreach (var (what, text) in new[] {
-            ("a line over 168 bytes", good + "world " + new string('a', 200) + "\n"),
+            ("a line over 270 bytes", good + "world " + new string('a', 270) + "\n"),
             ("no newline at its end", good.TrimEnd('\n')),
-            ("over 37712 bytes", good + string.Concat(Enumerable.Repeat(new string('x', 100) + "\n", 400))),
+            ("over 53312 bytes", good + string.Concat(Enumerable.Repeat(new string('x', 250) + "\n", 230))),
         }) {
             File.WriteAllText(install, text);
             var ran = Run("run", root);

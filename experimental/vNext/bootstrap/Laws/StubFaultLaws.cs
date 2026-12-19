@@ -174,16 +174,81 @@ public static partial class StubLaws {
 
     const string FaultWorld = "a world this machine made";
 
-    /// <summary>A node that calls itself healthy, keeps a checkpoint of the installed world, and says its release.</summary>
+    /// <summary>
+    /// A node that plays its one world as the real one does (spec/input.md §4, Resume), for a tick: it resumes after the newer checkpoint, or the
+    /// older when that is damaged or missing, calls itself healthy, keeps the checkpoint a tick later, and says its release. With neither, or
+    /// one it cannot read now, the world does not start.
+    /// </summary>
     static string Keeper(int k) => $$"""
           host.ready()
-          let world = stack(32)
-          {{string.Join("\n  ", Digest.Of(Encoding.ASCII.GetBytes(FaultWorld)).Bytes.ToArray().Select((b, i) => $"store(u8, world + {i}, {b})"))}}
+          let world = boot + 96 + 32
+          let newer = boot + 96 + 168
+          var from = newer
+          var tick: u64 = 0
+          var genesis = load(u32, boot + 88) == 1
+          for i in 0..32 { if load(u8, newer + i) != 0 { genesis = false } }
+          if not genesis {
+            if load(u32, boot + 88) != 1 { host.log("release {{k}}", 9)  return 0 }
+            let length = stack(8)
+            var found = false
+            for k in 0..2 {
+              from = newer + u64(k) * 32
+              let fetched = host.fetch(from)
+              if fetched == 4 { host.log("the checkpoint is busy", 22)  return 0 }
+              if fetched == 0 {
+                let bytes = host.object(from, length)
+                if bytes != null and load(u64, length) == 175 and host.fetch(bytes + 143) == 0 {
+                  tick = load(u64, bytes + 55)
+                  found = true
+                  break
+                }
+              }
+              host.log("a checkpoint is refused", 23)
+            }
+            if not found { host.log("the world does not start", 24)  return 0 }
+          }
+          let body = stack(176)
+          let tag: ptr = "puck.checkpoint.v2"
+          for i in 0..175 { store(u8, body + i, 0) }
+          for i in 0..18 { store(u8, body + i, load(u8, tag + i)) }
+          for i in 0..32 { store(u8, body + 19 + i, load(u8, world + i)) }
+          store(u64, body + 55, wrap(tick + 1))
           let digest = stack(32)
-          if host.store("checkpoint of release {{k}}", 23, digest) == 0 { host.checkpoint(world, digest) }
+          if host.store(body + 55, 8, body + 143) == 0 and host.store(body, 175, digest) == 0 { host.checkpoint(world, from, digest) }
           host.log("release {{k}}", 9)
           return 0
         """;
+
+    /// <summary>A checkpoint as <see cref="Keeper"/> keeps it, and its snapshot.</summary>
+    static (byte[] Checkpoint, byte[] Snapshot) KeptAt(Digest world, ulong tick) {
+        var snapshot = BitConverter.GetBytes(tick);
+        return (new Checkpoint(world, 0, tick, Digest.Zero, Digest.Zero, default, Digest.Of(snapshot)).Encode(), snapshot);
+    }
+
+    /// <summary>The tick of the checkpoint the store's record names for its one world, whole in the store, its snapshot too.</summary>
+    static ulong KeptTick(string store) {
+        byte[] Whole(Digest name) {
+            var bytes = File.ReadAllBytes(Path.Combine(store, "objects", Hex(name)));
+            Assert.Equal(name, Digest.Of(bytes), "a kept object is whole");
+            return bytes;
+        }
+        var c = Checkpoint.Decode(Whole(RecordOf(store).Checkpoints.Single().Checkpoint));
+        Whole(c.Snapshot);
+        return c.Tick;
+    }
+
+    static (string Family, byte[] Plan)[] OneWorld => [("slice", WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b")))];
+
+    /// <summary>A store at the channel's head whose one world has been played to tick 5: its checkpoint there continued the one at 4.</summary>
+    static string PlayedStore(string name, HostileChannel channel, (string Hex, byte[] Bytes) stub) {
+        var world = Digest.Of(Encoding.ASCII.GetBytes(FaultWorld));
+        var (four, five) = (KeptAt(world, 4), KeptAt(world, 5));
+        var store = StoreAt(name, channel, stub, $"world slice {new string('0', 32)} {world}\n{new InstalledCheckpoint(world, Digest.Of(five.Checkpoint)) { Older = Digest.Of(four.Checkpoint) }.Line}");
+        foreach (var bytes in new[] { four.Checkpoint, four.Snapshot, five.Checkpoint, five.Snapshot }) {
+            Put(store, bytes);
+        }
+        return store;
+    }
 
     /// <summary>What must hold after any failure: the store's objects are whole, the record is one, it keeps the player's world and a checkpoint of it, and the launch runs a release.</summary>
     static async Task<InstallRecord> LaunchAfter(string store, string server, string runs) {
@@ -195,7 +260,7 @@ public static partial class StubLaws {
         foreach (var file in Directory.GetFiles(Path.Combine(store, "objects"))) {
             Assert.Equal(Path.GetFileName(file), Hex(Digest.Of(File.ReadAllBytes(file))), "an object's bytes hash to its name");
         }
-        Assert.True(File.Exists(Path.Combine(store, "objects", record.Checkpoints.Single().Checkpoint.ToString())), "the checkpoint the record names is kept");
+        Assert.True(KeptTick(store) >= 6, $"the world went on from tick 5 in this launch, if not in the one that failed: it is at {KeptTick(store)}");
         var left = Directory.Exists(Path.Combine(store, "tmp")) ? Directory.GetFiles(Path.Combine(store, "tmp")).Length : 0;
         Assert.Equal(0, left, "files left in tmp after the next launch");
         return record;
@@ -206,19 +271,16 @@ public static partial class StubLaws {
     /// record, the trial's promotion, a checkpoint. The next launch, with the channel or without it, runs a whole release, and the player's
     /// world and a checkpoint of it are there.
     /// </summary>
-    [Law("stub/fault-update", Slow = true, Most = 160)]
+    [Law("stub/fault-update", Slow = true, Most = 160, Within = 240)]   // some 340 failed launches, each with two more after it
     public static void FaultUpdate() => FaultUpdateAsync().GetAwaiter().GetResult();
 
     static async Task FaultUpdateAsync() {
         var (_, a, b) = Faulty.Value;
         await using var channel = new HostileChannel();
         await using var gone = new HostileChannel();                   // it answers 404 to everything, and at once
-        channel.Release(1, a.Bytes, Keeper(1));
-        var world = Digest.Of(Encoding.ASCII.GetBytes(FaultWorld));
-        var checkpoint = Encoding.ASCII.GetBytes("checkpoint of release 0");
-        var template = StoreAt("fault-template", channel, a, $"world slice {new string('0', 32)} {world}\ncheckpoint {world} {Digest.Of(checkpoint)}\n");
-        Put(template, checkpoint);
-        channel.Release(2, b.Bytes, Keeper(2));
+        channel.Release(1, a.Bytes, Keeper(1), worlds: OneWorld);
+        var template = PlayedStore("fault-template", channel, a);
+        channel.Release(2, b.Bytes, Keeper(2), worlds: OneWorld);
         await Sweep("fault-update", template, "sab", "khfd", (store, fault) => RunFaulty(fault, store, channel.At), async (store, _) => {
             var offline = store + "-offline";
             CopyStore(store, offline);
@@ -232,6 +294,92 @@ public static partial class StubLaws {
             // A fault before the trial costs nothing: the next launch makes the update. One in the trial may cost the release (it is not tried twice).
             await LaunchAfter(store, channel.At, Path.GetFileName(store)[0] == 'a' ? "release 2" : "release 1|release 2");
         });
+    }
+
+    /// <summary>
+    /// A world played, ended and resumed a hundred times, with a kill, a failing or full disk at a step drawn at random, its newest checkpoint or
+    /// its snapshot damaged, both checkpoints damaged, or the newest held by another program. The tick the record names goes on by one in a run
+    /// that went well, stays in one that failed, and is never behind but where the run said that a checkpoint was refused.
+    /// </summary>
+    [Law("stub/world-hundred", Slow = true, Most = 160)]
+    public static void WorldHundred() => WorldHundredAsync().GetAwaiter().GetResult();
+
+    static async Task WorldHundredAsync() {
+        var (_, a, _) = Faulty.Value;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes, Keeper(1), worlds: OneWorld);
+        var store = PlayedStore("world-hundred", channel, a);
+        string Object(Digest d) => Path.Combine(store, "objects", Hex(d));
+        InstalledCheckpoint Line() => RecordOf(store).Checkpoints.Single();
+        ulong Tick(Digest d) => Checkpoint.Decode(File.ReadAllBytes(Object(d))).Tick;
+        Digest Snapshot(Digest d) => Checkpoint.Decode(File.ReadAllBytes(Object(d))).Snapshot;
+        var random = new Random(2026_12_19);
+        var happened = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var first = Tick(Line().Checkpoint);
+        for (var run = 0; run < 100; run++) {
+            var line = Line();
+            var tick = Tick(line.Checkpoint);
+            var older = line.Older.IsZero ? 0 : Tick(line.Older);
+            var saved = new Dictionary<string, byte[]>();
+            void Damage(Digest d) {
+                var bytes = File.ReadAllBytes(Object(d));
+                saved[Object(d)] = bytes;
+                if (random.Next(2) == 0) {
+                    File.Delete(Object(d));
+                } else {
+                    File.WriteAllBytes(Object(d), bytes[..^1]);
+                }
+            }
+            var what = random.Next(8) switch { 0 => "killed", 1 => "half", 2 => "refused", 3 => "full", 4 => "newer damaged", 5 when older > 0 => "both damaged", 6 when Windows => "held", _ => "well" };
+            var fault = "none";
+            FileStream? held = null;
+            switch (what) {
+                case "killed" or "half" or "refused" or "full":
+                    fault = $"a{what switch { "killed" => 'k', "half" => 'h', "refused" => 'f', _ => 'd' }}{random.Next(1, 24)}";
+                    break;
+                case "newer damaged":
+                    Damage(random.Next(2) == 0 ? line.Checkpoint : Snapshot(line.Checkpoint));
+                    break;
+                case "both damaged":
+                    Damage(line.Checkpoint);
+                    Damage(line.Older);
+                    break;
+                case "held":
+                    held = Hold(Object(line.Checkpoint), FileShare.None);
+                    break;
+            }
+            Ran ran;
+            using (held) {
+                ran = await RunFaulty(fault, store, channel.At);
+            }
+            happened[what] = happened.GetValueOrDefault(what) + 1;
+            var now = Line();
+            var told = $"run {run}, {what} {fault}, at tick {tick} after {older}: {ran.Output.TrimEnd().Replace("\n", " | ", StringComparison.Ordinal)}";
+            switch (what) {
+                case "well":
+                    Assert.Equal((tick + 1, line.Checkpoint, line.Aside), (Tick(now.Checkpoint), now.Older, now.Aside), told);
+                    break;
+                case "newer damaged" when older > 0:
+                    Assert.True(ran.Output.Contains("a checkpoint is refused", StringComparison.Ordinal), $"the log owns up to it: {told}");
+                    Assert.Equal((older + 1, line.Older, line.Checkpoint), (Tick(now.Checkpoint), now.Older, now.Aside), told);
+                    Assert.Equal(!line.Aside.IsZero, ran.Output.Contains("set aside earlier", StringComparison.Ordinal), $"the one that was aside is named as it leaves: {told}");
+                    break;
+                case "newer damaged" or "both damaged" or "held":
+                    Assert.Equal(line, now, told);
+                    Assert.True(ran.Output.Contains(what == "held" ? "the checkpoint is busy" : "the world does not start", StringComparison.Ordinal), $"the log says why: {told}");
+                    break;
+                default:
+                    Assert.True(now == line || (now.Older == line.Checkpoint && Tick(now.Checkpoint) == tick + 1), $"the line as it was, or the next: {told}");
+                    break;
+            }
+            if (what is "both damaged" || now == line) {                // the player restores them, as a backup would
+                foreach (var (path, bytes) in saved) {
+                    File.WriteAllBytes(path, bytes);
+                }
+            }
+        }
+        Console.WriteLine($"world-hundred: from tick {first} to {Tick(Line().Checkpoint)}; {string.Join(", ", happened.Select(h => $"{h.Key} {h.Value}"))}");
+        Assert.True(happened.Count >= (Windows ? 8 : 7), "every kind of failure was drawn");
     }
 
     /// <summary>
@@ -264,13 +412,10 @@ public static partial class StubLaws {
     static async Task FaultFullDiskAsync() {
         var (_, a, b) = Faulty.Value;
         await using var channel = new HostileChannel();
-        channel.Release(1, a.Bytes, Keeper(1));
-        var world = Digest.Of(Encoding.ASCII.GetBytes(FaultWorld));
-        var checkpoint = Encoding.ASCII.GetBytes("checkpoint of release 0");
-        var template = StoreAt("full-template", channel, a, $"world slice {new string('0', 32)} {world}\ncheckpoint {world} {Digest.Of(checkpoint)}\n");
-        Put(template, checkpoint);
+        channel.Release(1, a.Bytes, Keeper(1), worlds: OneWorld);
+        var template = PlayedStore("full-template", channel, a);
         var one = RecordOf(template);
-        var second = channel.Release(2, b.Bytes, Keeper(2));
+        var second = channel.Release(2, b.Bytes, Keeper(2), worlds: OneWorld);
         foreach (var bytes in channel.Objects) {
             Put(template, bytes);
         }
@@ -289,7 +434,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>The first install killed, or refused by the disk, at any step: started again, it installs; and where the record was written before the stub was placed, a plain launch runs.</summary>
-    [Law("stub/fault-install", Slow = true, Most = 160)]
+    [Law("stub/fault-install", Slow = true, Most = 160, Within = 180)]   // some 280 failed installs, each made again
     public static void FaultInstall() => FaultInstallAsync().GetAwaiter().GetResult();
 
     static async Task FaultInstallAsync() {

@@ -1,6 +1,6 @@
 meaning: a node with no world to run
 expect: accept
-sha256: f8d5122b57856299259051eeb9318bd539d0c7caad6b370c03613025c4f48378
+sha256: 75045c7427de8d2b0abc00410a373fbabc35e119592a3708034ab7c7d5b91997
 reason: fresh
 run-ordinal: 0
 manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae

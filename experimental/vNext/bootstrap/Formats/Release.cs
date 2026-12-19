@@ -59,10 +59,13 @@ static partial class Lines {
         public bool More => at < lines.Count;
         public string? PeekKey => at < lines.Count ? lines[at].Split(' ')[0] : null;
 
-        public string[] Take(string key, int fields) {
+        public string[] Take(string key, int fields) => Take(key, fields, fields);
+
+        /// <summary>The fields of a line that may leave its last ones out.</summary>
+        public string[] Take(string key, int least, int most) {
             Require.That(at < lines.Count, "REL02", $"{kind} ends without its {key} line; add it");
             var parts = lines[at].Split(' ');
-            Require.That(parts[0] == key && parts.Length == fields + 1, "REL01", $"{kind} line {at + 1} is '{lines[at]}' but must be '{key}' with {fields} field{(fields == 1 ? "" : "s")}; write the {kind} as spec/release.md shows");
+            Require.That(parts[0] == key && parts.Length > least && parts.Length <= most + 1, "REL01", $"{kind} line {at + 1} is '{lines[at]}' but must be '{key}' with {(least == most ? "" : $"{least} to ")}{most} field{(most == 1 ? "" : "s")}; write the {kind} as spec/release.md shows");
             at++;
             return parts[1..];
         }
@@ -204,7 +207,13 @@ public sealed record InstalledWorld(string Family, string Nonce, Digest World) {
 
 /// <summary>The checkpoint an installed world resumes from (spec/release.md §4, spec/input.md §4).</summary>
 public sealed record InstalledCheckpoint(Digest World, Digest Checkpoint) {
-    public string Line => $"checkpoint {World} {Checkpoint}\n";
+    /// <summary>The checkpoint <see cref="Checkpoint"/> continued, or zero.</summary>
+    public Digest Older { get; init; } = Digest.Zero;
+
+    /// <summary>A newer one that was refused when the world went on from the older, or zero.</summary>
+    public Digest Aside { get; init; } = Digest.Zero;
+
+    public string Line => $"checkpoint {World} {Checkpoint}{(Older.IsZero && Aside.IsZero ? "" : $" {Older}")}{(Aside.IsZero ? "" : $" {Aside}")}\n";
 }
 
 /// <summary>The install record (spec/release.md §4).</summary>
@@ -251,10 +260,11 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
             Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
             var checkpoints = new List<InstalledCheckpoint>();
             while (c.PeekKey == "checkpoint") {
-                var f = c.Take("checkpoint", 2);
+                var f = c.Take("checkpoint", 2, 4);
                 var world = Lines.Hash(f[0]);
+                Require.That(f.Skip(1).Select(Lines.Hash).ToArray() is var k && !k[0].IsZero && (k.Length == 1 || !k[^1].IsZero), "REL17", $"checkpoint line of world {f[0]} must name its checkpoint, and leave out zeros at its end; write 'checkpoint <WorldId> <hash> [<hash> [<hash>]]'");
                 Require.That(worlds.Any(w => w.World == world), "REL17", $"checkpoint line names world {f[0]}, which no world line has; a checkpoint is an installed world's");
-                checkpoints.Add(new InstalledCheckpoint(world, Lines.Hash(f[1])));
+                checkpoints.Add(new InstalledCheckpoint(world, k[0]) { Older = k.ElementAtOrDefault(1), Aside = k.ElementAtOrDefault(2) });
             }
             Lines.Sorted(checkpoints.Select(k => k.World.ToString()), "checkpoint");
             r = r with { Worlds = worlds.ToArray(), Server = server, Checkpoints = checkpoints.ToArray() };
