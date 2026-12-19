@@ -102,6 +102,7 @@ public static partial class Step4LinuxLaws {
         using var pad = new OsLinuxLaws.Pad("puck step4 Steam Virtual Gamepad", 0x28DE, 0x11FF, 0, 255);
         OsLinuxLaws.Await(pad.Name);
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var turn = Desktop.Turn();
         using var p = StubLaws.Start("run", store.Path);
         p.OutputDataReceived += (_, e) => { if (e.Data is { } l) { lines.Enqueue(l); } };
         p.BeginOutputReadLine();
@@ -199,7 +200,7 @@ public static partial class Step4LinuxLaws {
         if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the replay's window needs an X server");
         }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         var product = node.Worlds.Single(w => w.World == (windows ? "Windows" : "Linux"));
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());

@@ -83,9 +83,9 @@ public static unsafe class GpuLinuxLaws {
     static byte Srgb(float v) => (byte)Math.Round(255 * (v <= 0.0031308f ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055));
 
     sealed class Session : IDisposable {
-        public OsLinuxLaws.Loaded Os { get; } = new(gpu: true);
+        public OsLinuxLaws.Loaded Os { get; }
         public nint Gpu { get; } = (nint)NativeMemory.AllocZeroed(Block);
-        readonly nint title;
+        nint title;
 
         public Session(uint width, uint height) {
             if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
@@ -95,6 +95,16 @@ public static unsafe class GpuLinuxLaws {
                 throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
             }
             _ = Laws.Gpu.Driver.Value;
+            Os = new(gpu: true);  // after what may say the law does not run, since it takes the desktop
+            try {
+                Open(width, height);
+            } catch {
+                Os.Dispose();
+                throw;
+            }
+        }
+
+        void Open(uint width, uint height) {
             var t = Encoding.UTF8.GetBytes("puck gpu\0");
             title = (nint)NativeMemory.Alloc((nuint)t.Length);
             t.CopyTo(new Span<byte>((void*)title, t.Length));
@@ -530,6 +540,7 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/switch")) {
             return;
         }
+        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var area = (nint)NativeMemory.AlignedAlloc((nuint)os.Frames("room"), 64);
         new Span<byte>((void*)area, (int)os.Frames("room")).Clear();
