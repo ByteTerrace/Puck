@@ -42,6 +42,17 @@ public static partial class Step4LinuxLaws {
         [DllImport("libc", EntryPoint = "free")] static extern void free(nint p);
         [StructLayout(LayoutKind.Sequential)] struct Iterator { public nint Data; public int Rem; public int Index; }
 
+        [DllImport("libxcb.so.1")] static extern uint xcb_send_event(nint c, byte propagate, uint destination, uint mask, uint* e);
+        [DllImport("libxcb.so.1")] static extern uint xcb_intern_atom(nint c, byte onlyIfExists, ushort length, string name);
+        [DllImport("libxcb.so.1")] static extern nint xcb_intern_atom_reply(nint c, uint cookie, nint e);
+
+        static uint Atom(nint c, string name) {
+            var reply = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, (ushort)name.Length, name), 0);
+            var atom = reply == 0 ? 0 : *(uint*)(reply + 8);
+            free(reply);
+            return atom;
+        }
+
         static string? Name(nint c, uint w) {
             var reply = xcb_get_property_reply(c, xcb_get_property(c, 0, w, 39, 31, 0, 16), 0);    // WM_NAME, STRING
             if (reply == 0) {
@@ -73,6 +84,12 @@ public static partial class Step4LinuxLaws {
                 if (found == 0) {
                     return false;
                 }
+                // A window manager may have maximized a window as large as the desktop's free part (KWin does on the Deck's 1280 x 800),
+                // and a maximized one keeps its size: it is restored first (_NET_WM_STATE, remove), as dragging its frame does.
+                var restore = stackalloc uint[8];
+                new Span<uint>(restore, 8).Clear();
+                (restore[0], restore[1], restore[2], restore[4], restore[5], restore[6]) = (33 | 32 << 8, found, Atom(c, "_NET_WM_STATE"), Atom(c, "_NET_WM_STATE_MAXIMIZED_VERT"), Atom(c, "_NET_WM_STATE_MAXIMIZED_HORZ"), 1);
+                xcb_send_event(c, 0, root, 0x180000, restore);
                 var values = stackalloc uint[] { width, height };
                 xcb_configure_window(c, found, 0x4 | 0x8, values);
                 xcb_flush(c);
