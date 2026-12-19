@@ -48,23 +48,31 @@ public static partial class StubLaws {
         return lines;
     }
 
-    /// <summary>Asks the stub to end as the OS or a launcher does, and gives what it says until it exits, with 0.</summary>
-    static List<string> Quit(Process p) {
+    static void RequestQuit(int pid) {
         if (OperatingSystem.IsWindows()) {
             EventWaitHandle? quit = null;
             var watch = Stopwatch.StartNew();
-            while (!EventWaitHandle.TryOpenExisting($"Local\\puck-quit-{p.Id}", out quit)) {
-                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"the stub {p.Id} makes its quit event");
+            while (!EventWaitHandle.TryOpenExisting($"Local\\puck-quit-{pid}", out quit)) {
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"the stub {pid} makes its quit event");
                 Thread.Sleep(20);
             }
             using (quit) {
                 quit.Set();
             }
         } else {
-            using var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!;
+            using var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", pid.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!;
             kill.WaitForExit();
             Assert.Equal(0, kill.ExitCode, "kill -TERM");
         }
+    }
+
+    /// <summary>Asks the stub to end as the OS or a launcher does, and gives what it says until it exits, with 0.</summary>
+    static List<string> Quit(Process p) {
+        RequestQuit(p.Id);
+        return Exited(p);
+    }
+
+    static List<string> Exited(Process p) {
         var rest = Said(p, _ => false);
         Assert.True(p.WaitForExit(20_000), $"the stub exits within 20 s of the quit; it said:\n{string.Join('\n', rest)}");
         Assert.Equal(0, p.ExitCode, $"the stub exits 0 after the quit; it said:\n{string.Join('\n', rest)}");
@@ -125,6 +133,7 @@ public static partial class StubLaws {
     /// schedule, including the switch that must happen on the very first tick after a cut.</summary>
     [Law("stub/quit-switch", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of the node and both releases
     public static void QuitSwitch() {
+        using var turn = WinDesk.Turn();
         var (root, _, _) = NodeStore("quit-switch");
         var first = Slices.First.Worlds.Single();
         var edit = Slices.Constant.Worlds.Single();
@@ -224,6 +233,7 @@ public static partial class StubLaws {
     /// and the checkpoint it writes on the next quit must itself restore, even when the snapshot has the same name.</summary>
     [Law("stub/quit-refusals", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of node and slice
     public static void QuitRefusals() {
+        using var turn = WinDesk.Turn();
         var (root, _, _) = NodeStore("quit-refusals");
         string Object(Digest d) => Path.Combine(root, "objects", Hex(d));
         Digest Stored(byte[] bytes) {
@@ -273,6 +283,7 @@ public static partial class StubLaws {
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
     [Law("stub/quit-many-worlds", Slow = true, Most = 112)] // compiles the node, slice and GUI stub together on a cold run
     public static void QuitManyWorlds() {
+        using var turn = WinDesk.Turn();
         var (root, _, _) = NodeStore("quit-many-worlds");
         var install = Path.Combine(root, "install");
         var owner = Digest.Of(Convert.FromHexString(Releases.Root));
