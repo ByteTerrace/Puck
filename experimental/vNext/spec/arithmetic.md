@@ -72,7 +72,7 @@ grammar is `-?[0-9]+(\.[0-9]+)?`; `0.004` is raw 262 (`262.144` rounds down) and
 
 ## 3. Integers
 
-`i8 i16 i32 i64 u8 u16 u32 u64`, two's complement, with width `w`. Each arithmetic operation comes in three forms; the
+`i8 i16 i32 i64 i128 u8 u16 u32 u64 u128`, two's complement, with width `w`. Each arithmetic operation comes in three forms; the
 language spells them `a + b`, `wrap(a + b)` and `sat(a + b)` (`lang.md` §4), PIR names them (`spec/pir.md`):
 
 | Form | Meaning |
@@ -89,10 +89,18 @@ language spells them `a + b`, `wrap(a + b)` and `sat(a + b)` (`lang.md` §4), PI
 | `shl a n` | the low `w` bits of `a × 2^n`; `n` must be in `[0, w - 1]` (`FIX08`, proved by the compiler) |
 | `shr a n` | arithmetic for signed types, logical for unsigned; `n` in `[0, w - 1]` (`FIX08`) |
 | `eq ne lt le gt ge` | signed or unsigned comparison by the type |
+| `mul.wide a b` | the exact product of two `u64` as a `u128`, or of two `i64` as an `i128`; neither can overflow |
+| `add.carry a b c` | on `u64`, with a `bool` in and a `bool` out: the low 64 bits of `a + b + c`, and whether the sum is 2^64 or more |
+| `sub.borrow a b c` | the low 64 bits of `a - b - c`, and whether the difference is below 0 |
 | widening `i32 → i64`, `u16 → u32`, ... | exact: sign-extension for signed, zero-extension for unsigned |
 | narrowing | only `.wrap` (the low bits) or `.sat` (clamped); a plain narrowing is a proved one (`FIX06` if not) |
 
 `bool` is one byte, `0` or `1`; any other byte is not a `bool`.
+
+128 bits is the widest integer. It holds the product of two words, which nothing narrower does, and longer numbers are made
+of words by `mul.wide`, `add.carry` and `sub.borrow`. The last two are Rust's `carrying_add` and `borrowing_sub` and the
+processor's `adc` and `sbb`. The evaluator (`bootstrap/Formats/Fixed.cs`, `Int`) takes every exact result in integers without
+a bound.
 
 ## 4. Streams
 

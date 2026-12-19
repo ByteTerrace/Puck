@@ -50,9 +50,9 @@ public static class FixedLaws {
 
     static IntType IT(string s) => Enum.Parse<IntType>(s, ignoreCase: true);
     static long L(string s) => long.Parse(s, CultureInfo.InvariantCulture);
-    static Int128 I(string s) => Int128.Parse(s, CultureInfo.InvariantCulture);
+    static BigInteger I(string s) => BigInteger.Parse(s, CultureInfo.InvariantCulture);
     static string S(long v) => v.ToString(CultureInfo.InvariantCulture);
-    static string S(Int128 v) => v.ToString(CultureInfo.InvariantCulture);
+    static string S(BigInteger v) => v.ToString(CultureInfo.InvariantCulture);
 
     static string Evaluate(string[] a) {
         var op = a[0];

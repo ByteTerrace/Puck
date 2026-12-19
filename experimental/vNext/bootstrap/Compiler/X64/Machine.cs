@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -12,7 +13,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Advance, Table, AddressOf, Buffer,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Advance, Table, AddressOf, Buffer, MultiplyWide, Carry,
 }
 
 /// <summary>
@@ -32,6 +33,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public Cmp Cmp { get; init; }
     public ConvertOp ConvertOp { get; init; }
     public AtomicOp AtomicOp { get; init; }
+    /// <summary>A <see cref="Code.Carry"/> whose carry in is the flag an earlier one left (<see cref="Flags"/>).</summary>
+    public bool ByFlag { get; init; }
     /// <summary>A byte offset, a stride, a label's number or a buffer's place.</summary>
     public int Number { get; init; }
     public Symbol Symbol { get; init; }
@@ -112,6 +115,7 @@ public sealed class Selector {
     Selector(Module module, Function f, bool executable, Convention platform) {
         (this.module, this.executable, this.platform, function) = (module, executable, platform, f);
         made = new MachineFunction(f.Name);
+        wide = new WideSelector(made);
         CountUses(f.Body);
     }
 
@@ -126,6 +130,7 @@ public sealed class Selector {
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
+        Flags.Thread(s.made);
         return s.made;
     }
 
@@ -148,10 +153,19 @@ public sealed class Selector {
 
     /// <summary>A bool the machine needs as a value, though its compare was held back for a branch.</summary>
     Operand[] Define(Value v) {
-        var regs = Enumerable.Range(0, v.Type.Lanes).Select(_ => Operand.Reg(made.New(v.Type.Kind))).ToArray();
+        var regs = Enumerable.Range(0, v.Type.Lanes * Parts(v.Type.Kind)).Select(_ => Operand.Reg(made.New(Part(v.Type.Kind)))).ToArray();
         values[v.Name] = regs;
         return regs;
     }
+
+    /// <summary>A 128-bit integer is two registers, its low word first; everything else is one for each lane.</summary>
+    internal static bool Wide(Kind k) => k is Kind.I128 or Kind.U128;
+    static int Parts(Kind k) => Wide(k) ? 2 : 1;
+    static Kind Part(Kind k) => Wide(k) ? Kind.U64 : k;
+
+    readonly WideSelector wide;
+    Operand[] WideLane(Value v, int k) => Of(v) is { Length: 2 } one ? one : Of(v)[(2 * k)..(2 * k + 2)];
+    void PerWide(Value result, Func<int, Operand[]> lane) => values[result.Name] = [.. Enumerable.Range(0, result.Type.Lanes).SelectMany(lane)];
 
     int Label() => made.Labels++;
     void Mark(int label) => Add(new Operation(Code.Label, [], []) { Number = label });
@@ -167,14 +181,14 @@ public sealed class Selector {
     /// <summary>Jumps unless a bool holds, by its compare when that was held back.</summary>
     void JumpUnless(Value condition, int label) {
         if (deferred.TryGetValue(condition.Name, out var c)) {
-            Add(new Operation(Code.JumpUnless, [], [One(c.A), One(c.B)]) { Cmp = c.Op, Kind = c.A.Type.Kind, Number = label });
+            Add(new Operation(Code.JumpUnless, [], [.. Of(c.A), .. Of(c.B)]) { Cmp = c.Op, Kind = c.A.Type.Kind, Number = label });
         } else {
             Add(new Operation(Code.JumpUnless, [], [One(condition), Operand.Const(0)]) { Cmp = Cmp.Ne, Kind = Kind.Bool, Number = label });
         }
     }
 
-    static AbiType Abi(PType t) => Checker.AbiOf(t.Element) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use f32, or convert on the GPU");
-    static AbiType[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes))];
+    static AbiType Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use f32, or convert on the GPU");
+    static AbiType[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes * Parts(t.Kind)))];
 
     void Parameters() {
         var types = Flat(function.Params.Select(p => p.Type));
@@ -185,10 +199,7 @@ public sealed class Selector {
     }
 
     /// <summary>A constant's bits as its register holds it: extended to 64 by its type (spec/abi.md §1).</summary>
-    static ulong Extended(PType t, ulong bits) => t.Kind switch {
-        Kind.F32 => (uint)bits,
-        _ => (ulong)(Int128.Parse(Literals.Value(t, bits).ToString()) & ulong.MaxValue),
-    };
+    static ulong Extended(PType t, UInt128 bits) => t.IsFloat ? (ulong)bits : (ulong)(Literals.Value(t, bits) & ulong.MaxValue);
 
     // ---- instructions
 
@@ -215,11 +226,42 @@ public sealed class Selector {
     void Instruction(Instr instr) {
         switch (instr) {
             case Const c:
-                values[c.Result.Name] = [.. c.Lanes.Select(l => Operand.Const(Extended(c.Result.Type.Element, l)))];
+                values[c.Result.Name] = Wide(c.Result.Type.Kind) ? [.. c.Lanes.SelectMany(WideSelector.Constant)] : [.. c.Lanes.Select(l => Operand.Const(Extended(c.Result.Type.Element, l)))];
                 break;
             case Prove p:
                 values[p.Result.Name] = Of(p.A);
                 break;
+            case Binary b when Wide(b.Result.Type.Kind):
+                PerWide(b.Result, k => wide.Arithmetic(b.Op, b.Mode, b.Result.Type.Kind, WideLane(b.A, k), WideLane(b.B, k)));
+                break;
+            case Unary u when Wide(u.Result.Type.Kind):
+                PerWide(u.Result, k => wide.Unary(u.Op, WideLane(u.A, k)));
+                break;
+            case Select s when Wide(s.Result.Type.Kind): {
+                var (c, x, y, d) = (One(s.Cond), Of(s.A), Of(s.B), Define(s.Result));
+                for (var k = 0; k < d.Length; k++) {
+                    Add(new Operation(Code.Select, [d[k].Register], [c, x[k], y[k]]) { Kind = Kind.U64 });
+                }
+                break;
+            }
+            case Clamp c when Wide(c.Result.Type.Kind): {
+                var kind = c.Result.Type.Kind;
+                PerWide(c.Result, k => wide.Arithmetic(Arith.Min, Mode.Proved, kind, wide.Arithmetic(Arith.Max, Mode.Proved, kind, WideLane(c.X, k), WideLane(c.Lo, k)), WideLane(c.Hi, k)));
+                break;
+            }
+            case Conversion c when Wide(c.A.Type.Kind) || Wide(c.Result.Type.Kind):
+                PerWide(c.Result, k => wide.Convert(c.Op, c.A.Type.Kind, c.Result.Type.Kind, Wide(c.A.Type.Kind) ? WideLane(c.A, k) : [Of(c.A)[k]]));
+                break;
+            case MultiplyWide m: {
+                var d = Define(m.Result);
+                Add(new Operation(Code.MultiplyWide, [d[0].Register, d[1].Register], [One(m.A), One(m.B)]) { Kind = m.A.Type.Kind });
+                break;
+            }
+            case Carry c: {
+                var uses = new[] { One(c.A), One(c.B), One(c.In) };
+                Add(new Operation(Code.Carry, [Define(c.Result)[0].Register, Define(c.Out)[0].Register], uses) { Arith = c.Borrow ? Arith.Sub : Arith.Add });
+                break;
+            }
             case Binary b: {
                 var (x, y, d) = (Of(b.A), Of(b.B), Define(b.Result));
                 Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Kind = b.Result.Type.Kind });
@@ -234,7 +276,7 @@ public sealed class Selector {
                 if (useCounts.GetValueOrDefault(c.Result.Name) == 1 && UsedByBranch(c.Result.Name)) {
                     deferred.Add(c.Result.Name, c);
                 } else {
-                    var operands = new[] { One(c.A), One(c.B) };
+                    Operand[] operands = [.. Of(c.A), .. Of(c.B)];
                     Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], operands) { Cmp = c.Op, Kind = c.A.Type.Kind });
                 }
                 break;
@@ -256,26 +298,28 @@ public sealed class Selector {
                 Conversion(c);
                 break;
             case Construct c:
-                values[c.Result.Name] = [.. c.Parts.Select(One)];
+                values[c.Result.Name] = [.. c.Parts.SelectMany(Of)];
                 break;
             case Extract e:
-                values[e.Result.Name] = [Of(e.Vector)[e.Lane]];
+                values[e.Result.Name] = Wide(e.Result.Type.Kind) ? WideLane(e.Vector, e.Lane) : [Of(e.Vector)[e.Lane]];
                 break;
             case Insert x: {
                 var lanes = (Operand[])Of(x.Vector).Clone();
-                lanes[x.Lane] = One(x.Part);
+                Of(x.Part).CopyTo(lanes, x.Lane * Parts(x.Part.Type.Kind));
                 values[x.Result.Name] = lanes;
                 break;
             }
             case Load l: {
-                var (at, d, size) = (One(l.Address), Define(l.Result), Size(l.Result.Type.Kind));
-                Lanes(l.Result, k => new Operation(Code.Load, [d[k].Register], [at]) { Number = l.Offset + k * size, Kind = l.Result.Type.Kind });
+                var (at, d, kind) = (One(l.Address), Define(l.Result), Part(l.Result.Type.Kind));
+                for (var k = 0; k < d.Length; k++) {
+                    Add(new Operation(Code.Load, [d[k].Register], [at]) { Number = l.Offset + k * Size(kind), Kind = kind });
+                }
                 break;
             }
             case Pir.Store s: {
-                var (at, v, size) = (One(s.Address), Of(s.Stored), Size(s.Stored.Type.Kind));
+                var (at, v, kind) = (One(s.Address), Of(s.Stored), Part(s.Stored.Type.Kind));
                 for (var k = 0; k < v.Length; k++) {
-                    Add(new Operation(Code.Store, [], [at, v[k]]) { Number = s.Offset + k * size, Kind = s.Stored.Type.Kind });
+                    Add(new Operation(Code.Store, [], [at, v[k]]) { Number = s.Offset + k * Size(kind), Kind = kind });
                 }
                 break;
             }
@@ -295,8 +339,13 @@ public sealed class Selector {
                 break;
             }
             case Lookup l: {
-                var at = One(l.Index);
-                Add(new Operation(Code.Table, [Define(l.Result)[0].Register], [at]) { Symbol = new(SymbolKind.Table, l.Table), Kind = l.Result.Type.Kind });
+                var (at, d, kind) = (One(l.Index), Define(l.Result), Part(l.Result.Type.Kind));
+                if (d.Length == 2) {
+                    at = wide.Word(Arith.Shl, Kind.U64, at, Operand.Const(1));  // an address scales by 8 at most
+                }
+                for (var k = 0; k < d.Length; k++) {
+                    Add(new Operation(Code.Table, [d[k].Register], [at]) { Symbol = new(SymbolKind.Table, l.Table), Kind = kind, Number = 8 * k });
+                }
                 break;
             }
             case AddressOf a: {
@@ -359,10 +408,10 @@ public sealed class Selector {
 
     internal static int Size(Kind k) => k switch {
         Kind.Bool or Kind.I8 or Kind.U8 => 1, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 2,
-        Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 4, _ => 8,
+        Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 4, Kind.I128 or Kind.U128 => 16, _ => 8,
     };
 
-    internal static bool Signed(Kind k) => k is >= Kind.I8 and <= Kind.I64 or Kind.Fixed or Kind.Fixed32 or Kind.Snorm16;
+    internal static bool Signed(Kind k) => k is >= Kind.I8 and <= Kind.I128 or Kind.Fixed or Kind.Fixed32 or Kind.Snorm16;
 
     /// <summary>A widening keeps its register: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {

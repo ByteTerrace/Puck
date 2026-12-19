@@ -76,6 +76,9 @@ public static class Linker {
                 var (_, g) = functions[name[3..]];
                 return Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result);
             }
+            if (Routines.Make(name, target) is { } routine) {
+                return routine;
+            }
             if (name == Thunks.ProcessStart) {
                 var exit = imports.First(i => i.Symbol is "ExitProcess" or "exit");
                 return Thunks.MakeStart(exit.Convention == Convention.Win64, exit.Name);
@@ -152,7 +155,7 @@ public static class Linker {
         if (index == 0 && !(s.Kind == SymbolKind.Function && from.Externals.Any(e => e.Name == s.Name))) {
             return s;
         }
-        if (s.Name.StartsWith("out ", StringComparison.Ordinal)) {
+        if (s.Name.StartsWith("out ", StringComparison.Ordinal) || Routines.Names(s)) {
             return s;
         }
         if (s.Kind == SymbolKind.Function && from.Externals.FirstOrDefault(e => e.Name == s.Name) is { } e) {

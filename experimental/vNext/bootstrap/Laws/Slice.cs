@@ -67,6 +67,17 @@ public static class Slice {
         return new LayoutDescriptor(LayoutRule.State, root, image);
     }
 
+    /// <summary>128-bit integers as a field, a vector and a pool's elements, each at a multiple of 16.</summary>
+    public static LayoutDescriptor Wide { get; } = MakeWide();
+
+    static LayoutDescriptor MakeWide() {
+        var root = new StructType(new Field("on", S(Scalar.Bool)), new Field("total", S(Scalar.U128)), new Field("last", S(Scalar.I128)),
+            new Field("pair", new VecType(Scalar.I128, 2)), new Field("odd", S(Scalar.U8)), new Field("sums", new PoolType(S(Scalar.U128), 2)));
+        var image = new byte[Measure.Struct(root, LayoutRule.State).Size];
+        image.AsSpan(new LayoutDescriptor(LayoutRule.State, root, image).Locate("last").Offset, 16).Fill(0xFF);
+        return new LayoutDescriptor(LayoutRule.State, root, image);
+    }
+
     /// <summary>The rename edit, form A's 'position: vec2 = (0, 0) from pos'.</summary>
     public static LayoutDescriptor ShapeRenamed { get; } = new(LayoutRule.State, new StructType(
         new Field("position", "position", new VecType(Scalar.Fixed, 2), new Seq<string>(["pos"])),

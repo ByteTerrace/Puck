@@ -29,7 +29,7 @@ https://shokado.org/). It costs the x86-64 back end nothing.
 | Type | Meaning |
 |---|---|
 | `bool` | true or false |
-| `i8 i16 i32 i64 u8 u16 u32 u64` | integers, spec/arithmetic.md §3 |
+| `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128` | integers, spec/arithmetic.md §3 |
 | `fixed fixed32` | Q48.16 and Q16.16, spec/arithmetic.md §2 |
 | `snorm16` | a stick axis, Vulkan's SNORM rule |
 | `f16 f32` | IEEE floats: present and gpu code only |
@@ -72,6 +72,8 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 |---|---|---|
 | `%x = const T lit` | `Const` | a literal (its bits per lane) |
 | `%x = add %a, %b` (also `sub mul div rem min max and or xor shl shr`) | `Binary` | by type: fixed and integer rules of spec/arithmetic.md, IEEE for floats; a vector and its scalar broadcast; integer `add sub mul` take `.wrap` or `.sat`, plain meaning proved in range |
+| `%x = mul.wide %a, %b` | `MultiplyWide` | the whole product of two `u64`, a `u128`, or of two `i64`, an `i128` (§3.5) |
+| `%s, %o = add.carry %a, %b, %c` / `%d, %o = sub.borrow %a, %b, %c` | `Carry` | one word of a longer sum or difference: `u64` operands, a `bool` in and a `bool` out (§3.5) |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical not |
 | `%c = eq %a, %b` (also `ne lt le gt ge`) | `Compare` | a `bool`, of two scalars of one type |
 | `%x = select %c, %a, %b` | `Select` | `%a` if `%c`, else `%b` |
@@ -163,6 +165,23 @@ their RCpc forms.
 ISA 1 emits `xchg`, `lock xadd` and `lock cmpxchg`, each a full barrier, and a plain `mov` for the rest, which is the
 published mapping of these orders to x86. The laws `atomic/` run each against C#'s `Interlocked`, under contention,
 and in the store-buffer litmus: plain stores are shown being passed on the machine at hand, exchanges never.
+
+### 3.5 Integers of 128 bits, and longer ones
+
+`mul.wide`, `add.carry` and `sub.borrow` are pure, so every effect but `gpu`, which has no 64-bit integers, may hold them. A long
+multiplication is products of words summed in columns, and each sum is a chain: the `bool` one step gives is the next
+step's operand.
+
+ISA 1 holds an `i128` or `u128` in two registers, its low word first. `mul.wide` is one `mulx` or `imul`, and so is a
+product of two values extended from words. `+` and `-` are `add` and `adc`, or `sub` and `sbb`; a compare is `cmp` and
+`sbb`; a shift by 64 is no instruction. A chain of `add.carry` passes the carry in the flag: the first is `add` (when the carry in
+is the constant `false`) and each after it `adc`, as long as only loads, stores, moves, addresses and unsigned products stand
+between, for they leave the flags alone (`mulx` was made for this: Ozturk et al., *New Instructions Supporting Large Integer
+Arithmetic*, Intel, 2012). Elsewhere the carry is an ordinary `bool`. A division is a call of a routine in the image that uses
+the processor's 128-by-64 division once or twice.
+
+The laws `x86/wide-integers` and `x86/wide-floats` run every operation against .NET's `Int128`, `UInt128` and
+`Math.BigMul`. `x86/long-multiply` holds a product of four words by four to the instructions one would write by hand.
 
 ## 4. Effects and the verifier
 

@@ -1,0 +1,395 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler.X64;
+
+/// <summary>
+/// 128-bit integers as pairs of 64-bit registers, low word first. What is a word's work is a word's operation; what a carry
+/// ties together (+, -, ×, compares, shifts by a part of a word) is one operation of the emitter's; a division, a saturating
+/// product and a float are calls of <see cref="Routines"/>.
+/// </summary>
+sealed class WideSelector(MachineFunction made) {
+    static readonly Operand Zero = Operand.Const(0);
+
+    Operand New(Kind k = Kind.U64) => Operand.Reg(made.New(k));
+
+    /// <summary>One 64-bit operation; with constants that leave nothing to do, none.</summary>
+    public Operand Word(Arith op, Kind kind, Operand x, Operand y) {
+        if (y is { IsConstant: true, Constant: 0 } && op is Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr || y is { IsConstant: true, Constant: ulong.MaxValue } && op == Arith.And) {
+            return x;
+        }
+        if (y is { IsConstant: true, Constant: 0 } && op == Arith.And) {
+            return Zero;
+        }
+        if (x.IsConstant && y.IsConstant && op is Arith.Shl or Arith.Shr) {
+            var n = (int)y.Constant;
+            return Operand.Const(op == Arith.Shl ? x.Constant << n : kind == Kind.I64 ? (ulong)((long)x.Constant >> n) : x.Constant >> n);
+        }
+        var d = New(kind);
+        made.Operations.Add(new Operation(Code.Arith, [d.Register], [x, y]) { Arith = op, Mode = Mode.Proved, Kind = kind });
+        return d;
+    }
+
+    Operand Not(Operand x) {
+        var d = New();
+        made.Operations.Add(new Operation(Code.Unary, [d.Register], [x]) { UnaryOp = UnaryOp.Not, Kind = Kind.U64 });
+        return d;
+    }
+
+    /// <summary>A word's sign, spread over a word.</summary>
+    Operand Sign(Operand high) => Word(Arith.Shr, Kind.I64, high, Operand.Const(63));
+
+    Operand[] Both(Arith op, Mode mode, Kind kind, params Operand[] uses) {
+        var (low, high) = (New(), New());
+        made.Operations.Add(new Operation(Code.Arith, [low.Register, high.Register], uses) { Arith = op, Mode = mode, Kind = kind });
+        return [low, high];
+    }
+
+    Operand[] Call(string routine, Operand[] args, params Place[] results) {
+        made.MakesCalls = true;
+        var d = results.Select(p => New(p.Kind == PlaceKind.Xmm ? Kind.F32 : Kind.U64)).ToArray();
+        var shape = new CallShape(Routines.Symbol(routine), false, null, Places.Arguments(Convention.Puck, [.. args.Select(_ => AbiType.U64)]), results);
+        made.Operations.Add(new Operation(Code.Call, [.. d.Select(o => o.Register)], args) { Call = shape });
+        return d;
+    }
+
+    static Place In(Gpr r) => new(PlaceKind.Gpr, (int)r);
+
+    public Operand[] Arithmetic(Arith op, Mode mode, Kind kind, Operand[] x, Operand[] y) {
+        var signed = Selector.Signed(kind);
+        var words = x[1] == Zero && y[1] == Zero;
+        switch (op) {
+            case Arith.And or Arith.Or or Arith.Xor:
+                return [Word(op, Kind.U64, x[0], y[0]), Word(op, Kind.U64, x[1], y[1])];
+            case Arith.Mul when words && !(signed && mode == Mode.Sat): {
+                var (low, high) = (New(), New());
+                made.Operations.Add(new Operation(Code.MultiplyWide, [low.Register, high.Register], [x[0], y[0]]) { Kind = Kind.U64 });
+                return [low, high];
+            }
+            case Arith.Mul when mode == Mode.Sat:
+                return Call(signed ? "mul_sat_i128" : "mul_sat_u128", [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
+            case Arith.Div or Arith.Rem when words:
+                return [Word(op, Kind.U64, x[0], y[0]), Zero];
+            case Arith.Div or Arith.Rem when signed:
+                return Call(op == Arith.Div ? "div_i128" : "rem_i128", [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
+            case Arith.Div:
+                return Call(Routines.Divide, [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
+            case Arith.Rem:
+                return Call(Routines.Divide, [.. x, .. y], In(Gpr.R8), In(Gpr.R9));
+            case Arith.Shl or Arith.Shr when y[0].IsConstant:
+                return Shifted(op, kind, x, (int)y[0].Constant);
+            case Arith.Shl or Arith.Shr:
+                return Both(op, Mode.Proved, kind, x[0], x[1], y[0]);
+            default:
+                return Both(op, mode, kind, x[0], x[1], y[0], y[1]);
+        }
+    }
+
+    /// <summary>A shift by a whole word or more is one word's shift, and by exactly a word is none.</summary>
+    Operand[] Shifted(Arith op, Kind kind, Operand[] x, int n) {
+        if (n == 0) {
+            return x;
+        }
+        if (n < 64) {
+            return Both(op, Mode.Proved, kind, x[0], x[1], Operand.Const((ulong)n));
+        }
+        if (op == Arith.Shl) {
+            return [Zero, Word(Arith.Shl, Kind.U64, x[0], Operand.Const((ulong)(n - 64)))];
+        }
+        var signed = Selector.Signed(kind);
+        return [Word(Arith.Shr, signed ? Kind.I64 : Kind.U64, x[1], Operand.Const((ulong)(n - 64))), signed ? Sign(x[1]) : Zero];
+    }
+
+    public Operand[] Unary(UnaryOp op, Operand[] x) {
+        if (op == UnaryOp.Not) {
+            return [Not(x[0]), Not(x[1])];
+        }
+        if (op == UnaryOp.Neg) {
+            return Both(Arith.Sub, Mode.Wrap, Kind.I128, Zero, Zero, x[0], x[1]);
+        }
+        // |x| = (x ^ s) - s, where s is x's sign spread over it.
+        var s = Sign(x[1]);
+        return Both(Arith.Sub, Mode.Wrap, Kind.I128, Word(Arith.Xor, Kind.U64, x[0], s), Word(Arith.Xor, Kind.U64, x[1], s), s, s);
+    }
+
+    Operand Converted(ConvertOp op, Kind from, Kind to, Operand x) {
+        var d = New(to);
+        made.Operations.Add(new Operation(Code.Convert, [d.Register], [x]) { ConvertOp = op, From = from, Kind = to });
+        return d;
+    }
+
+    public static Operand[] Constant(UInt128 bits) => [Operand.Const((ulong)bits), Operand.Const((ulong)(bits >> 64))];
+    static Operand[] Literal(BigInteger v) => Constant(Literals.Bits(PType.Of(Kind.I128), v));
+
+    /// <summary>A value held in another type's range, so its low word is that type's value.</summary>
+    Operand[] Held(Kind from, Kind to, Operand[] x) {
+        var t = Enum.Parse<IntType>(to.ToString());
+        if (Selector.Signed(from)) {
+            x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(t)));
+        }
+        return Arithmetic(Arith.Min, Mode.Proved, from, x, Literal(Int.MaxOf(t)));
+    }
+
+    public Operand[] Convert(ConvertOp op, Kind from, Kind to, Operand[] x) {
+        if (!Selector.Wide(from)) {
+            if (from is Kind.Fixed or Kind.Fixed32) {
+                var whole = Converted(op, from, Kind.I64, x[0]);
+                return [whole, Sign(whole)];
+            }
+            if (!Selector.Signed(from)) {
+                return [x[0], Zero];
+            }
+            return op == ConvertOp.Narrow && to == Kind.U128 ? [Word(Arith.Max, Kind.I64, x[0], Zero), Zero] : [x[0], Sign(x[0])];
+        }
+        if (Selector.Wide(to)) {
+            return op == ConvertOp.Wrap ? x : to == Kind.U128 ? Arithmetic(Arith.Max, Mode.Proved, Kind.I128, x, [Zero, Zero])
+                : Arithmetic(Arith.Min, Mode.Proved, Kind.U128, x, Literal(Int.MaxOf(IntType.I128)));
+        }
+        switch (to) {
+            case Kind.Fixed or Kind.Fixed32:
+                return [Converted(op, Kind.I64, to, Held(from, Kind.I64, x)[0])];
+            case Kind.F32:
+                return Call(from == Kind.I128 ? "f32_i128" : "f32_u128", x, new Place(PlaceKind.Xmm, 0));
+            default:
+                return op == ConvertOp.Narrow ? [Held(from, to, x)[0]] : Selector.Size(to) == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
+        }
+    }
+}
+
+/// <summary>
+/// Passes a carry from one step to the next in the flag itself. Between the two only moves, loads, stores, addresses and
+/// <c>mulx</c> may stand, which leave the flags alone, so a chain of steps is one add and then adc after adc. A carry nothing
+/// else reads is then never made a value.
+/// </summary>
+static class Flags {
+    public static void Thread(MachineFunction f) {
+        var ops = f.Operations;
+        if (!ops.Any(o => o.Code == Code.Carry)) {
+            return;
+        }
+        var uses = new int[f.IsFloat.Count];
+        foreach (var u in ops.SelectMany(o => o.Uses).Where(u => !u.IsConstant)) {
+            uses[u.Register]++;
+        }
+        for (var i = 0; i < ops.Count; i++) {
+            if (ops[i].Code != Code.Carry) {
+                continue;
+            }
+            var (step, carried) = (ops[i], ops[i].Defines[1]);
+            var j = i + 1;
+            while (j < ops.Count && Keeps(ops[j])) {
+                j++;
+            }
+            if (j < ops.Count && ops[j] is { Code: Code.Carry } next && next.Uses[2] == Operand.Reg(carried)) {
+                ops[j] = new Operation(Code.Carry, next.Defines, next.Uses[..2]) { Arith = next.Arith, ByFlag = true };
+                uses[carried]--;
+            }
+            if (uses[carried] == 0) {
+                ops[i] = new Operation(Code.Carry, step.Defines[..1], step.Uses) { Arith = step.Arith, ByFlag = step.ByFlag };
+            }
+        }
+    }
+
+    /// <summary>Whether the emitter makes an operation without an instruction that writes the flags.</summary>
+    static bool Keeps(Operation o) => o.Code switch {
+        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Table => true,
+        Code.MultiplyWide => o.Kind == Kind.U64,
+        Code.Advance => Emitter.ByAddress(o),
+        _ => false,
+    };
+}
+
+public sealed partial class Emitter {
+    /// <summary>One word of a longer sum or difference: adc or sbb when a carry comes in, and the carry out as a bool only when one is wanted.</summary>
+    void Carry(Operation o) {
+        var (x, y, add, carried) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add, o.ByFlag);
+        if (!carried && o.Uses[2] is not { IsConstant: true, Constant: 0 }) {
+            if (o.Uses[2].IsConstant) {
+                a.SetCarry();
+            } else {
+                a.BitTest(Read(o.Uses[2], R11), 0);
+            }
+            carried = true;
+        }
+        var d = Target(o.Defines[0], Rax);
+        if (In(y, d) && !In(x, d)) {
+            if (add) {
+                (x, y) = (y, x);
+            } else {
+                d = Rax;
+            }
+        }
+        Into(d, x);
+        With(add ? carried ? Alu.Adc : Alu.Add : carried ? Alu.Sbb : Alu.Sub, d, y);
+        if (o.Defines.Length == 1) {
+            Write(o.Defines[0], d);
+            return;
+        }
+        a.SetByte(Cc.Below, R10);
+        a.Extend(R10, R10, 1, false);
+        WritePair(o, d, R10);
+    }
+
+    void MultiplyWide(Operation o) {
+        var (x, y) = (o.Uses[0], o.Uses[1]);
+        if (Selector.Signed(o.Kind)) {
+            Into(Rax, x);
+            a.MultiplyWide(Read(y, R11), true);
+            WritePair(o, Rax, Rdx);
+            return;
+        }
+        if (y.IsConstant) {
+            (x, y) = (y, x);
+        }
+        Into(Rdx, x);
+        var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
+        a.MultiplyWide(high, low, Read(y, R11));
+        WritePair(o, low, high);
+    }
+
+    void WritePair(Operation o, Gpr low, Gpr high) => ParallelMove.Emit(a, [(SpotOf(o.Defines[0]), Spot.Of(low)), (SpotOf(o.Defines[1]), Spot.Of(high))]);
+
+    void WideArith(Operation o) {
+        var (xl, xh) = (o.Uses[0], o.Uses[1]);
+        switch (o.Arith) {
+            case Arith.Add or Arith.Sub: {
+                var add = o.Arith == Arith.Add;
+                var (yl, yh) = (o.Uses[2], o.Uses[3]);
+                var (low, high) = (Rax, Rdx);
+                if (o.Mode != Mode.Sat) {
+                    // Each word may be made in its own register unless that still holds a word to be read.
+                    var (d, e) = (Target(o.Defines[0], Rax), Target(o.Defines[1], Rdx));
+                    low = In(xh, d) || In(yh, d) || (In(yl, d) && !In(xl, d)) ? Rax : d;
+                    high = In(yh, e) && !In(xh, e) ? Rdx : e;
+                }
+                Into(low, xl);
+                With(add ? Alu.Add : Alu.Sub, low, yl);
+                Into(high, xh);
+                With(add ? Alu.Adc : Alu.Sbb, high, yh);
+                if (o.Mode == Mode.Sat) {
+                    SaturatePair(add, Selector.Signed(o.Kind));
+                }
+                WritePair(o, low, high);
+                break;
+            }
+            case Arith.Mul: {
+                // (xh·2^64 + xl)(yh·2^64 + yl) modulo 2^128: the whole low product, and the low words of the two across.
+                var (yl, yh) = (o.Uses[2], o.Uses[3]);
+                Into(Rdx, xl);
+                a.MultiplyWide(R10, Rax, Read(yl, R11));
+                foreach (var (p, q) in new[] { (xh, yl), (yh, xl) }) {
+                    if (p is { IsConstant: true, Constant: 0 } || q is { IsConstant: true, Constant: 0 }) {
+                        continue;
+                    }
+                    Into(R11, p);
+                    a.Multiply(R11, Read(q, Rdx));
+                    a.Arith(Alu.Add, R10, R11);
+                }
+                WritePair(o, Rax, R10);
+                break;
+            }
+            case Arith.Min or Arith.Max: {
+                var (yl, yh) = (o.Uses[2], o.Uses[3]);
+                ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(xl)), (Spot.Of(Rdx), SpotOf(xh))]);
+                With(Alu.Cmp, Rax, yl);
+                a.Move(R10, Rdx);
+                With(Alu.Sbb, R10, yh);
+                var less = Selector.Signed(o.Kind) ? Cc.Less : Cc.Below;  // x < y
+                var take = o.Arith == Arith.Min ? Not(less) : less;
+                a.Select(take, Rax, Read(yl, R11));
+                a.Select(take, Rdx, Read(yh, R11));
+                WritePair(o, Rax, Rdx);
+                break;
+            }
+            default:
+                WideShift(o);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// rdx:rax past its type becomes the type's end. The wrapped result has the wrong sign, so the right one is the other;
+    /// an unsigned sum stops at all ones, and an unsigned difference at zero.
+    /// </summary>
+    void SaturatePair(bool add, bool signed) {
+        var (over, done) = (a.NewLabel(), a.NewLabel());
+        a.Jump(signed ? Cc.Overflow : Cc.Below, over);
+        a.Bind(done);
+        cold.Add(() => {
+            a.Bind(over);
+            if (signed) {
+                a.Shifted(Shift.ArithmeticRight, Rdx, 63);
+                a.Move(Rax, Rdx);
+                a.Move(R10, 1UL << 63);
+                a.Arith(Alu.Xor, Rdx, R10);
+            } else {
+                a.Move(Rax, add ? ulong.MaxValue : 0);
+                a.Move(Rdx, Rax);
+            }
+            a.Jump(done);
+        });
+    }
+
+    void WideShift(Operation o) {
+        var (xl, xh, n) = (o.Uses[0], o.Uses[1], o.Uses[2]);
+        var left = o.Arith == Arith.Shl;
+        var right = Selector.Signed(o.Kind) ? Shift.ArithmeticRight : Shift.Right;
+        ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(xl)), (Spot.Of(Rdx), SpotOf(xh))]);
+        if (n.IsConstant) {  // 1 to 63: the selector makes a longer one a word's
+            if (left) {
+                a.ShiftLeftDouble(Rdx, Rax, (int)n.Constant);
+                a.Shifted(Shift.Left, Rax, (int)n.Constant);
+            } else {
+                a.ShiftRightDouble(Rax, Rdx, (int)n.Constant);
+                a.Shifted(right, Rdx, (int)n.Constant);
+            }
+            WritePair(o, Rax, Rdx);
+            return;
+        }
+        // Both words shift by n modulo 64, which is how the processor counts, and the bits that cross come by one and then
+        // 63 - n more, so none cross at 0. From 64 on, one word is the other's and the other is empty.
+        var (from, to) = left ? (Rax, Rdx) : (Rdx, Rax);
+        Into(R11, n);
+        a.Shifted(left ? Shift.Left : Shift.Right, to, to, R11);
+        a.Move(R10, from);
+        a.Shifted(left ? Shift.Right : Shift.Left, R10, 1);
+        a.Not(R11);
+        a.Shifted(left ? Shift.Right : Shift.Left, R10, R10, R11);
+        a.Not(R11);
+        a.Arith(Alu.Or, to, R10);
+        a.Shifted(left ? Shift.Left : right, from, from, R11);
+        if (!left && right == Shift.ArithmeticRight) {
+            a.Move(R10, from);
+            a.Shifted(Shift.ArithmeticRight, R10, 63);
+        } else {
+            a.Zero(R10);
+        }
+        a.BitTest(R11, 6);
+        a.Select(Cc.Below, to, from);
+        a.Select(Cc.Below, from, R10);
+        WritePair(o, Rax, Rdx);
+    }
+
+    /// <summary>Sets the flags for a compare of two pairs, and says which condition holds it: a borrow through both words, or no bit that differs.</summary>
+    Cc PairCompared(Operation o) {
+        var (xl, xh, yl, yh) = (o.Uses[0], o.Uses[1], o.Uses[2], o.Uses[3]);
+        if (o.Cmp is Cmp.Eq or Cmp.Ne) {
+            Into(Rax, xl);
+            With(Alu.Xor, Rax, yl);
+            Into(R10, xh);
+            With(Alu.Xor, R10, yh);
+            a.Arith(Alu.Or, Rax, R10);
+            return o.Cmp == Cmp.Eq ? Cc.Equal : Cc.NotEqual;
+        }
+        if (o.Cmp is Cmp.Gt or Cmp.Le) {
+            (xl, xh, yl, yh) = (yl, yh, xl, xh);
+        }
+        Into(Rax, xl);
+        With(Alu.Cmp, Rax, yl);
+        Into(Rax, xh);
+        With(Alu.Sbb, Rax, yh);
+        var less = Selector.Signed(o.Kind) ? Cc.Less : Cc.Below;
+        return o.Cmp is Cmp.Lt or Cmp.Gt ? less : Not(less);
+    }
+}

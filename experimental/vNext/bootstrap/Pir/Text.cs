@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using Puck.Formats;
 
@@ -6,38 +7,37 @@ namespace Puck.Pir;
 
 /// <summary>Literal bits to and from text, by type (spec/pir.md §3).</summary>
 public static class Literals {
-    public static string Print(PType t, ulong bits) => t.Kind switch {
+    public static string Print(PType t, UInt128 bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
-        Kind.I8 => ((sbyte)bits).ToString(CultureInfo.InvariantCulture),
-        Kind.I16 or Kind.Snorm16 => ((short)bits).ToString(CultureInfo.InvariantCulture),
-        Kind.I32 => ((int)bits).ToString(CultureInfo.InvariantCulture),
-        Kind.I64 => ((long)bits).ToString(CultureInfo.InvariantCulture),
-        Kind.U8 => ((byte)bits).ToString(CultureInfo.InvariantCulture),
-        Kind.U16 => ((ushort)bits).ToString(CultureInfo.InvariantCulture),
-        Kind.U32 => ((uint)bits).ToString(CultureInfo.InvariantCulture),
-        Kind.U64 => bits.ToString(CultureInfo.InvariantCulture),
         Kind.Fixed => Formats.Fixed.Shortest(FixedType.Fixed, (long)bits),
         Kind.Fixed32 => Formats.Fixed.Shortest(FixedType.Fixed32, (int)bits),
         Kind.F32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
         Kind.F16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
+        _ when t.IsInt || t.Kind == Kind.Snorm16 => Value(t, bits).ToString(CultureInfo.InvariantCulture),
         _ => throw new ArgumentException($"no literal of type {t}"),
     };
 
     /// <summary>The value behind an integer's, fixed's, snorm16's or bool's bits: what ranges are made of.</summary>
-    public static Int128 Value(PType t, ulong bits) => t.Kind switch {
-        Kind.I8 => (sbyte)bits, Kind.I16 or Kind.Snorm16 => (short)bits, Kind.I32 or Kind.Fixed32 => (int)bits, Kind.I64 or Kind.Fixed => (long)bits,
-        Kind.U8 => (byte)bits, Kind.U16 => (ushort)bits, Kind.U32 => (uint)bits, Kind.Bool => bits & 1, _ => bits,
-    };
+    public static BigInteger Value(PType t, UInt128 bits) {
+        if (t.Kind == Kind.Bool) {
+            return bits & 1;
+        }
+        BigInteger low = bits & (UInt128.MaxValue >> (128 - t.Width));
+        return (t.IsSigned || t.IsFixed || t.Kind == Kind.Snorm16) && !(low >> (t.Width - 1)).IsZero ? low - (BigInteger.One << t.Width) : low;
+    }
+
+    /// <summary>A value's bits: its two's complement, in its type's width.</summary>
+    public static UInt128 Bits(PType t, BigInteger value) => (UInt128)(value & ((BigInteger.One << t.Width) - 1));
 
     static string Float(float f) => float.IsPositiveInfinity(f) ? "inf" : float.IsNegativeInfinity(f) ? "-inf"
         : f.ToString("R", CultureInfo.InvariantCulture).Replace("E", "e", StringComparison.Ordinal);
 
     /// <summary>The bits of a literal of type <paramref name="t"/>, or null if the text is not one.</summary>
-    public static ulong? Parse(PType t, string text) {
+    public static UInt128? Parse(PType t, string text) {
         var inv = CultureInfo.InvariantCulture;
         switch (t.Kind) {
             case Kind.Bool:
-                return text == "true" ? 1 : text == "false" ? 0 : null;
+                return text == "true" ? UInt128.One : text == "false" ? UInt128.Zero : null;
             case Kind.Fixed or Kind.Fixed32:
                 if (!Formats.Fixed.IsLiteral(text)) {
                     return null;
@@ -51,20 +51,10 @@ public static class Literals {
                 else if (!float.TryParse(text, NumberStyles.Float, inv, out f) || text.Contains("nan", StringComparison.OrdinalIgnoreCase)) { return null; }
                 return t.Kind == Kind.F32 ? (uint)BitConverter.SingleToInt32Bits(f) : BitConverter.HalfToUInt16Bits((Half)f);
             default:
-                if (!Int128.TryParse(text, NumberStyles.AllowLeadingSign, inv, out var n)) {
+                if (!t.IsInt && t.Kind != Kind.Snorm16 || text.Length > 64 || !BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, inv, out var n)) {
                     return null;
                 }
-                var (lo, hi) = t.Kind switch {
-                    Kind.I8 => (sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 or Kind.Snorm16 => (short.MinValue, short.MaxValue),
-                    Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
-                    Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => ((Int128)0, ulong.MaxValue),
-                    _ => (Int128.Zero, Int128.Zero),
-                };
-                if (n < lo || n > hi || t.Kind == Kind.Ptr) {
-                    return null;
-                }
-                var w = PType.Name(t.Kind) switch { "i8" or "u8" => 8, "i16" or "u16" or "snorm16" => 16, "i32" or "u32" => 32, _ => 64 };
-                return (ulong)(n & (((Int128)1 << w) - 1));
+                return Value(t, Bits(t, n)) == n ? Bits(t, n) : null;
         }
     }
 }
@@ -163,6 +153,12 @@ public static class Printer {
             case Binary b:
                 sb.Append(b.Result).Append(" = ").Append(Lower(b.Op)).Append(b.Mode == Mode.Proved ? "" : "." + Lower(b.Mode)).Append(' ').Append(b.A).Append(", ").Append(b.B);
                 break;
+            case MultiplyWide m:
+                sb.Append(m.Result).Append(" = mul.wide ").Append(m.A).Append(", ").Append(m.B);
+                break;
+            case Carry c:
+                sb.Append(c.Result).Append(", ").Append(c.Out).Append(c.Borrow ? " = sub.borrow " : " = add.carry ").Append(c.A).Append(", ").Append(c.B).Append(", ").Append(c.In);
+                break;
             case Unary u:
                 sb.Append(u.Result).Append(" = ").Append(Lower(u.Op)).Append(' ').Append(u.A);
                 break;
@@ -179,8 +175,8 @@ public static class Printer {
                 sb.Append(c.Result).Append(" = ").Append(Lower(c.Op)).Append(' ').Append(c.Result.Type).Append(", ").Append(c.A);
                 break;
             case Prove p:
-                sb.Append(p.Result).Append(" = prove ").Append(p.A).Append(", ").Append(Literals.Print(p.A.Type.Element, (ulong)(p.Low & ulong.MaxValue)))
-                    .Append(", ").Append(Literals.Print(p.A.Type.Element, (ulong)(p.High & ulong.MaxValue))).Append(p.NotZero ? ", nonzero" : "");
+                sb.Append(p.Result).Append(" = prove ").Append(p.A).Append(", ").Append(Literals.Print(p.A.Type.Element, Literals.Bits(p.A.Type, p.Low)))
+                    .Append(", ").Append(Literals.Print(p.A.Type.Element, Literals.Bits(p.A.Type, p.High))).Append(p.NotZero ? ", nonzero" : "");
                 break;
             case Construct c:
                 sb.Append(c.Result).Append(" = vec ").Append(c.Result.Type).Append(", ").Append(Names(c.Parts));
