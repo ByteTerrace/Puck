@@ -47,7 +47,7 @@ public static unsafe class StackLaws {
     /// spilled ones. A callee takes two buffers, finds both zero, fills each to its last byte, and then still has its own
     /// values and each buffer's bytes; its caller still has the eight it held.
     /// </summary>
-    [Law("x86/stack-buffers", Most = 112)]  // 256 functions compiled at once
+    [Law("x86/stack-buffers")]
     public static void Buffers() {
         const string helpers = """
             fn @fill(%p: ptr, %n: u32, %x: u8) -> () effect node {

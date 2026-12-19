@@ -122,7 +122,7 @@ public static partial class StubLaws {
         (string, byte[]) Named(string path) => (Hex(Digest.Of(File.ReadAllBytes(path))), File.ReadAllBytes(path));
         return (FaultyProgram("selector", "Selector", 's', SelectorFiles), Named(FaultyProgram("stub-a", "Stub", 'a', StubFiles(platform))),
             Named(FaultyProgram("stub-b", "Stub", 'b', ReleaseFiles(platform), RootModule([.. Convert.FromHexString(Releases.Root), 2]))));
-    }, 160);
+    }, 112);  // three programs compiled: 46 MiB on Windows, up to 68 on Linux
 
     static async Task<Ran> RunFaulty(string fault, params string[] args) {
         var start = new ProcessStartInfo(Faulty.Value.Selector) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
@@ -288,7 +288,7 @@ public static partial class StubLaws {
     /// record, the trial's promotion, a checkpoint. The next launch, with the channel or without it, runs a whole release, and the player's
     /// world and a checkpoint of it are there.
     /// </summary>
-    [Law("stub/fault-update", Slow = true, Most = 160, Within = 240)]   // some 340 failed launches, each with two more after it
+    [Law("stub/fault-update", Slow = true, Within = 240)]   // some 340 failed launches, each with two more after it
     public static void FaultUpdate() => FaultUpdateAsync().GetAwaiter().GetResult();
 
     static async Task FaultUpdateAsync() {
@@ -318,7 +318,7 @@ public static partial class StubLaws {
     /// its snapshot damaged, both checkpoints damaged, or the newest held by another program. The tick the record names goes on by one in a run
     /// that went well, stays in one that failed, and is never behind but where the run said that a checkpoint was refused.
     /// </summary>
-    [Law("stub/world-hundred", Slow = true, Most = 160)]
+    [Law("stub/world-hundred", Slow = true)]
     public static void WorldHundred() => WorldHundredAsync().GetAwaiter().GetResult();
 
     static async Task WorldHundredAsync() {
@@ -403,7 +403,7 @@ public static partial class StubLaws {
     /// The wall clock wrong by years, as a dead battery or a user leaves it: back to 1970 an update goes on, for nothing but a certificate's end
     /// is asked of it; past that end the head is refused (REL13) and the installed release runs, and once the clock is right the update is made.
     /// </summary>
-    [Law("stub/wrong-clock", Slow = true, Most = 160)]
+    [Law("stub/wrong-clock", Slow = true)]
     public static void WrongClock() => WrongClockAsync().GetAwaiter().GetResult();
 
     static async Task WrongClockAsync() {
@@ -423,7 +423,7 @@ public static partial class StubLaws {
     /// A disk that stays full, from the first write or the third, in each state an update leaves the record in: the launch runs a release all
     /// the same, the player's world and checkpoint stay, and the launch after space is made goes on from there.
     /// </summary>
-    [Law("stub/fault-full-disk", Slow = true, Most = 160)]
+    [Law("stub/fault-full-disk", Slow = true)]
     public static void FaultFullDisk() => FaultFullDiskAsync().GetAwaiter().GetResult();
 
     static async Task FaultFullDiskAsync() {
@@ -451,7 +451,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>The first install killed, or refused by the disk, at any step: started again, it installs; and where the record was written before the stub was placed, a plain launch runs.</summary>
-    [Law("stub/fault-install", Slow = true, Most = 160, Within = 180)]   // some 280 failed installs, each made again
+    [Law("stub/fault-install", Slow = true, Within = 180)]   // some 280 failed installs, each made again
     public static void FaultInstall() => FaultInstallAsync().GetAwaiter().GetResult();
 
     static async Task FaultInstallAsync() {

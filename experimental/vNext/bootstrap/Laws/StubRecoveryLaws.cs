@@ -4,7 +4,7 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static partial class StubLaws {
-    [Law("stub/slow-writer", Slow = true, Most = 160)]
+    [Law("stub/slow-writer", Slow = true)]
     public static void SlowWriter() => SlowWriterAsync().GetAwaiter().GetResult();
 
     static async Task SlowWriterAsync() {
@@ -75,7 +75,7 @@ public static partial class StubLaws {
     /// A launch that could not join the store as it began, for another program held <store>/open past the wait, may write again once that lets
     /// go: the world it ran keeps its checkpoint when it ends. It wrote nothing for as long as it ran, so the player's session was lost.
     /// </summary>
-    [Law("stub/open-held", Slow = true, Most = 160)]
+    [Law("stub/open-held", Slow = true)]
     public static void OpenHeld() => OpenHeldAsync().GetAwaiter().GetResult();
 
     static async Task OpenHeldAsync() {
@@ -109,7 +109,7 @@ public static partial class StubLaws {
         Assert.Equal(before.Text, RecordOf(store).Text, "repeating the install keeps the world and checkpoint");
     }
 
-    [Law("stub/trial-not-started", Slow = true, Most = 160)]
+    [Law("stub/trial-not-started", Slow = true)]
     public static void TrialNotStarted() => TrialNotStartedAsync().GetAwaiter().GetResult();
 
     static async Task TrialNotStartedAsync() {
@@ -134,7 +134,7 @@ public static partial class StubLaws {
     /// A trial this machine can never start (its program is taken away, or the system will not run it) costs its own release and no other: the
     /// next head is taken over it, whether it brings a stub or not. A staged trial held every later update back, for as long as it did not start.
     /// </summary>
-    [Law("stub/trial-never-starts", Slow = true, Most = 160)]
+    [Law("stub/trial-never-starts", Slow = true)]
     public static void TrialNeverStarts() => TrialNeverStartsAsync().GetAwaiter().GetResult();
 
     static async Task TrialNeverStartsAsync() {
@@ -167,7 +167,7 @@ public static partial class StubLaws {
     /// A selector that dies between marking the trial and starting it gives the next launch the trial all the same, once: a good release is not
     /// held back for a power cut. Cut short twice, or begun and not healthy, it is rolled back, so no release can hold every launch.
     /// </summary>
-    [Law("stub/trial-interrupted", Slow = true, Most = 160)]
+    [Law("stub/trial-interrupted", Slow = true)]
     public static void TrialInterrupted() => TrialInterruptedAsync().GetAwaiter().GetResult();
 
     static async Task TrialInterruptedAsync() {
@@ -248,7 +248,7 @@ public static partial class StubLaws {
         Assert.True(Select(store).Output.Contains(Promotion(b.Hex), StringComparison.Ordinal), "a newer release with the same stub can succeed");
     }
 
-    [Law("stub/no-update-pages", Slow = true, Most = 160)]
+    [Law("stub/no-update-pages", Slow = true)]
     public static void NoUpdatePages() => NoUpdatePagesAsync().GetAwaiter().GetResult();
 
     static async Task NoUpdatePagesAsync() {
@@ -268,7 +268,7 @@ public static partial class StubLaws {
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
-    [Law("stub/staging-sync", Slow = true, Most = 160)]
+    [Law("stub/staging-sync", Slow = true)]
     public static void StagingSync() => StagingSyncAsync().GetAwaiter().GetResult();
 
     static async Task StagingSyncAsync() {
@@ -307,7 +307,7 @@ public static partial class StubLaws {
             && !late.Output.Contains("staged", StringComparison.Ordinal), $"the delayed copy respects that failed trial: {late.Output}");
     }
 
-    [Law("stub/new-world-full", Slow = true, Most = 160)]
+    [Law("stub/new-world-full", Slow = true)]
     public static void NewWorldFull() => NewWorldFullAsync().GetAwaiter().GetResult();
 
     static async Task NewWorldFullAsync() {

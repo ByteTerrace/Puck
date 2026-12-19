@@ -189,6 +189,34 @@ static class RunnerLaws {
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern int K32EmptyWorkingSet(nint process);
     [System.Runtime.InteropServices.DllImport("libc")] static extern int madvise(nint at, nuint bytes, int advice);
 
+    /// <summary><c>--memory</c> says what each law and fixture took and kept beside its bounds, of those that ran, and judges nothing by it.</summary>
+    [Law("runner/memory-figures")]
+    static void MemoryFigures() {
+        const long MiB = 1L << 20;
+        string Said(params string[] args) {
+            var (held, peak) = (10 * MiB, 10 * MiB);
+            var meter = new Meter(() => held, () => peak, () => { });
+            void Holds(long more, long kept = 0) {
+                held += more * MiB;
+                Seen(meter);
+                held -= (more - kept) * MiB;
+            }
+            var node = new Shared<int>("the node", () => { Holds(100, 50); return 1; }, most: 112, keeps: 64) { Meter = meter };
+            Law[] laws = [new("a/small", () => Holds(12)), new("b/asks", () => { _ = node.Value; Holds(60, 5); }, Most: 96, Keeps: 32), new("c/greedy", () => Holds(85)), new("d/absent", () => throw new LawFailure("not run: no such thing"))];
+            using var output = new StringWriter();
+            Assert.Equal(1, Runner.Run(args, laws, output, meter), output.ToString());
+            return output.ToString();
+        }
+        static string[] Figures(string text) => [.. text.Split(Environment.NewLine).Where(l => l.StartsWith("memory of ", StringComparison.Ordinal))];
+        var text = Said("--memory");
+        Assert.Equal("memory of a/small: took 12 of 80, keeps 0 of 24\nmemory of b/asks: took 60 of 96, keeps 5 of 32\nmemory of c/greedy: took 85 of 80, keeps 0 of 24\nmemory of the fixture 'the node': took 100 of 112, keeps 50 of 64",
+            string.Join('\n', Figures(text)), text);
+        var plain = Said();
+        Assert.Equal(0, Figures(plain).Length, plain);
+        static string Results(string text) => string.Join('\n', text.Split(Environment.NewLine).Where(l => !l.StartsWith("memory of ", StringComparison.Ordinal)).Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\([0-9.]+ ms\)|; the machine: .*", "")));
+        Assert.Equal(Results(plain), Results(text), "the same verdicts with it as without");
+    }
+
     /// <summary>
     /// A shared fixture's cost is its own: whichever law asks first, each law has the same verdict and took the same, and a fixture past its
     /// own bounds is named with the law that asked. One made of another is charged for its own part.
