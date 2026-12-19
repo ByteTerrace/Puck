@@ -6,8 +6,11 @@ state {
 }
 const accel: fixed = 0.004  // per tick at full stick
 const drag: fixed = 0.9
+const unit: fixed = 0.0000152587890625  // 2^-16, the least step a fixed holds
 tick {
-  vel = vel * drag + steer.dir * accel
+  // Drag rounds to nearest, so 0.9 of a speed under 5 units is that speed again: one unit more toward rest brings every
+  // speed to exactly 0 once the stick is let go (node/slice-rest).
+  vel = vel * drag + steer.dir * accel - clamp(vel, (-unit, -unit), (unit, unit))
   pos = clamp(pos + vel, (-1, -1), (1, 1))
 }
 pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {

@@ -136,14 +136,17 @@ public static class Slice {
     public const string Accel = "0.004";
     public const string Drag = "0.9";
 
-    /// <summary>shape.tick on the reference evaluator: vel = vel × drag + dir × accel; pos = clamp(pos + vel, -1, 1).</summary>
+    /// <summary>
+    /// shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
+    /// every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).
+    /// </summary>
     public static void Tick(Span<long> pos, Span<long> vel, short stickX, short stickY, string accel = Accel) {
         var f = FixedType.Fixed;
         var a = Fixed.Literal(f, accel);
         var d = Fixed.Literal(f, Drag);
         long[] dir = [Fixed.FromSnorm16(stickX), Fixed.FromSnorm16(stickY)];
         for (var i = 0; i < 2; i++) {
-            vel[i] = Fixed.Add(f, Fixed.Mul(f, vel[i], d), Fixed.Mul(f, dir[i], a));
+            vel[i] = Fixed.Sub(f, Fixed.Add(f, Fixed.Mul(f, vel[i], d), Fixed.Mul(f, dir[i], a)), Fixed.Clamp(f, vel[i], -1, 1));
             pos[i] = Fixed.Clamp(f, Fixed.Add(f, pos[i], vel[i]), -Fixed.One, Fixed.One);
         }
     }
