@@ -8,6 +8,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Cpu` | CPU feature check: `features` (SHA extensions via CPUID leaf 7, EBX bit 29) |
 | `Sha256` | SHA-256 (FIPS 180-4), streaming: `begin`, `update`, `finish`, `hash` |
 | `Sha384` | SHA-384 (FIPS 180-4 §6.5), the same shape |
+| `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape over a 408-byte context: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `check_signature`, `check_point`, `on_curve`, `verify` |
 
 `P384` handles public data only (keys, signatures, signed texts), so none of it runs in constant time. Numbers are six
@@ -36,9 +37,27 @@ additions, each multiplication a generic six-word CIOS that does not use p's spe
 windowed scalars, and a reduction for p's special form are the known headroom. A C reference joins the table when clang
 is available.
 
+## Measurement: the state hash, XXH3 in place of SHA-256
+
+What a tick pays for `spec/layout.md` §9, before and after it moved from SHA-256 to XXH3-128. The 2060's PC, which has no SHA extensions: Intel
+i5-8400, Windows 11 Pro 10.0.26300, .NET 11, 4 to 7% CPU load, 2026-12-19. Laws `measure/std`, `measure/state-hash` and `measure/node-tick`; each figure
+is the median of 41 trials (the tick's, of 4,222), lowest and highest of three runs.
+
+| | SHA-256 | XXH3-128 | Times faster |
+|---|---|---|---|
+| one 4 KiB block (`hash`) | 31.3 to 31.4 µs | 0.57 to 0.59 µs | 54 |
+| the state hash of a 4 KiB arena | 33.2 to 33.3 µs | 0.71 to 0.72 µs | 46 |
+| the state hash of a 4 MiB arena | 32.4 to 32.6 ms | 0.58 ms | 56 |
+| a tick of the slice in the node, whole | 35.2 µs | 2.96 to 2.97 µs | 12 |
+
+So on this PC SHA-256 spent almost two ticks at 60 Hz on 4 MiB of state. What is left of the slice's tick is mostly the chain, still SHA-256.
+
+It is plain scalar code. The same loop in C (clang 23, `-O2`, no vectors) takes 0.39 to 0.40 µs for the 4 KiB, with 128-bit vectors 0.19 and with
+256-bit ones 0.12: the language has no 64-bit lanes to write that with.
+
 ## Measurement: SHA-256 per 4 KiB block
 
-A baseline for the node's hashing budget (a 20 µs tick), measured before puckc inlined calls or had the bit built-ins and kept as that baseline; today's figures are in `../../bootstrap/Compiler/README.md`. One 4 KiB block, 2,000 runs after
+A baseline from when the state hash was SHA-256, measured before puckc inlined calls or had the bit built-ins and kept as that baseline; today's figures are in `../../bootstrap/Compiler/README.md`. One 4 KiB block, 2,000 runs after
 200 warm-up, law `std/sha256-bench`, the digest checked against .NET's:
 
 | Hasher | Median | p10 | p90 | Min | Max |

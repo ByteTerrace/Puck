@@ -74,7 +74,7 @@ public static partial class StubLaws {
                 Assert.Equal(killed, p.ExitCode, "the writer was terminated");
                 Assert.Equal(record.Text, after.Text, "before rename, the old record stands");
                 var bytes = File.ReadAllBytes(left);
-                return write == 2 ? bytes.Length == 191 && Checkpoint.Decode(bytes).World == world
+                return write == 2 ? bytes.Length == Checkpoint.Size && Checkpoint.Decode(bytes).World == world
                     : bytes.Length == record.Text.Length && InstallRecord.Parse(System.Text.Encoding.ASCII.GetString(bytes)).Checkpoints.Single().World == world;
             } finally {
                 Killed(p);
@@ -158,11 +158,7 @@ public static partial class StubLaws {
                 withheld?.Dispose();
                 if (healthy) {
                     // The worker can report activation before the tick thread calls ready. Observe promotion before quit.
-                    Assert.True(SpinWait.SpinUntil(() => {
-                        using var file = File.Open(Path.Combine(root, "install"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                        using var reader = new StreamReader(file);
-                        return InstallRecord.Parse(reader.ReadToEnd()).Active == trial.Trial;
-                    }, 10_000), "host.ready promotes the ticking trial");
+                    Assert.True(SpinWait.SpinUntil(() => RecordOf(root).Active == trial.Trial, 10_000), "host.ready promotes the ticking trial");
                 }
                 var running = RecordOf(root);
                 var world = running.Worlds.Last();

@@ -224,6 +224,8 @@ public static partial class VectorFiles {
         };
         yield return new Vector("checkpoint", "slice", checkpoint.Encode(), "the trace at tick 300, naming state/slice-tick300", "accept") { Values = [V("tick", checkpoint.Tick), V("state", checkpoint.State)] };
         yield return RefusedBytes("checkpoint", "refuse-short", checkpoint.Encode()[..^1], "INP01", "truncated checkpoint", "snapshot hash lacks its last byte");
+        var before = NodeLaws.Before(checkpoint);
+        yield return RefusedBytes("checkpoint", "refuse-v1", before, "INP01", "a whole checkpoint of the version before, whose state was a SHA-256", "its tag is puck.checkpoint.v1");
         var holderB = Digest.Of(NodeKey.Value);  // the test node: SHA-256 of its P-384 public key
         var next = new Lease(Slice.World, 1, holderB, checkpoint.Tick + 1, Digest.Of(checkpoint.Encode()), Digest.Of(signedLease));
         yield return new Vector("lease", "transfer-body", next.Body(), "the signing input of the epoch-1 lease to the test node from tick 301, naming the checkpoint above; signed by the epoch-0 holder", "accept") { Values = [V("epoch", 1), V("from-tick", 301)] };

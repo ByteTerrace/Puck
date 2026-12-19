@@ -180,18 +180,33 @@ including padding inside live slots (`restore/live-pool-padding`).
 
 ## 9. The state hash
 
-After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `block_hash[i]` the SHA-256 of arena bytes
-`[4096 i, 4096 (i + 1))`:
+After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `block_hash[i]` the XXH3-128 of arena bytes
+`[4096 i, 4096 (i + 1))`, 16 bytes each:
 
 ```
-state_t = SHA-256(tag("puck.state.v1") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
+state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
 ```
+
+**What it is for.** Every tick answers one question with it: did two of our machines, or one machine twice, compute the same state from
+the same inputs? It finds a wrong instruction, a compiler's error or bytes a tick left behind. It keeps no one honest and need not: a
+machine that would lie about its state can send the right hash of a state it does not have, whatever the function, so nothing is gained
+by one that resists forgery, and a tick would pay for it over the whole arena. On a processor without SHA extensions (i5-8400) SHA-256
+took 32.4 ms over a 4 MiB arena, almost two ticks at 60 Hz; this takes 0.58 ms (`src/std/README.md`). Two states that differ by accident
+share a hash with odds of 2^-128. Anything that names, fetches, orders or signs takes SHA-256 or SHA-384 as before: the chain, `sim_plan`,
+a snapshot's name and the checkpoint's own (`spec/input.md` §3, §4). A state that came from elsewhere is accepted by its snapshot's name,
+never by this hash.
+
+**XXH3-128** is the 128-bit form of XXH3 with seed 0 and the default secret ([specification](https://github.com/Cyan4973/xxHash/blob/v0.8.3/doc/xxhash_spec.md),
+version 0.2.0), and its 16 bytes are the canonical ones, the high half first and each half big-endian, as `xxh128sum` prints them.
+The C# reference is `bootstrap/Formats/Xxh3.cs`, the language's `src/std/xxh3.puck`, and both are held to the values xxHash publishes
+([`xxh3-128/`](vectors/README.md#xxh3-128)). In the formats it is a `Fingerprint`, a type of its own, so it never stands where a digest should.
+
+The two levels say which block differs, and let a node recompute only the blocks a tick can write (known from effects). The value is
+always the hash of every block's current bytes; genesis and every migration hash all blocks.
 
 `sim_plan` is the hash of the plan's simulation section (`spec/plan.md` §2), so a presentation-only edit leaves the state
 hash unchanged. Authority metadata (epoch, lease holder, replica set) is not in the arena and not in the hash: it lives
-in the chain and the lease (`spec/input.md`). A node may recompute only the blocks a tick can write (known from
-effects), but the value is always the hash of every block's current bytes; genesis and every migration hash all
-blocks.
+in the chain and the lease (`spec/input.md`).
 
 ## 10. Present blocks and snapshot tags
 
@@ -250,5 +265,5 @@ interpolates across schemas.
 
 ## Vectors
 
-The index has [`layout/`](vectors/README.md#layout) for descriptors, [`state/`](vectors/README.md#state) for arenas with their state hashes, [`restore/`](vectors/README.md#restore) for §8's checks and
-[`present/`](vectors/README.md#present) for slots.
+The index has [`layout/`](vectors/README.md#layout) for descriptors, [`state/`](vectors/README.md#state) for arenas with their state hashes, [`restore/`](vectors/README.md#restore) for §8's checks,
+[`present/`](vectors/README.md#present) for slots and [`xxh3-128/`](vectors/README.md#xxh3-128) for the values xxHash publishes for XXH3.

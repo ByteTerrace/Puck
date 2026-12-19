@@ -1033,7 +1033,14 @@ public static partial class StubLaws {
         return (store, m1, server, $"127.0.0.1:{port}");
     }
 
-    static InstallRecord RecordOf(string store) => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
+    /// <summary>
+    /// The record as the stub's own readers open it: shared with writers and with its replacement. The stub has a record it put in place open for
+    /// writing until the rename is flushed, so a reader that shares less is refused for that moment.
+    /// </summary>
+    static InstallRecord RecordOf(string store) {
+        using var reader = new StreamReader(Hold(Path.Combine(store, "install"), FileShare.ReadWrite | FileShare.Delete));
+        return InstallRecord.Parse(reader.ReadToEnd());
+    }
 
     /// <summary>The stub the laws run, and a second one, the release after it.</summary>
     static (string Hex, byte[] Bytes) StubA => (Hex(Digest.Of(File.ReadAllBytes(Linked.Value))), File.ReadAllBytes(Linked.Value));
@@ -1497,7 +1504,8 @@ public static partial class StubLaws {
             Says(Run("run", store, "--play", "slice", absent, "--from", Hex(Digest.Of(bytes))), 1, message + "\n", "refused before run");
         }
         Says(Run("run", store, "--play", "slice", absent, "--from", plan), 1, $"refused: the checkpoint {plan} is not in the store, verified\n", "missing checkpoint");
-        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1");
+        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 175 bytes from its tag, puck.checkpoint.v2");
+        RefuseFrom(NodeLaws.Before(checkpoint), "refused INP01: the checkpoint is not 175 bytes from its tag, puck.checkpoint.v2");
         RefuseFrom((checkpoint with { World = Slice.World }).Encode(), "refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world");
         RefuseFrom((checkpoint with { Plan = Plans.Constant.Hash }).Encode(), $"refused: the checkpoint's plan {plan} is not in the store");
         RefuseFrom(checkpoint.Encode(), $"refused: the checkpoint's snapshot {checkpoint.Snapshot} is not in the store");
