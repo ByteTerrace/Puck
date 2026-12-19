@@ -106,7 +106,14 @@ trial <hash>                      a stub under trial (64 zeros if none)
 attempts <0 or 1>                 trial launches made
 manifest <hash>                   the last verified manifest's name
 sequence <n>                      its sequence
+world <family> <nonce> <hash>     zero or more: a world this machine created, with the 32 hex digits of the nonce it
+                                  drew at genesis and its WorldId (spec/input.md §1); sorted by family, then nonce
 ```
+
+The `world` lines are why a world keeps its identity. To start a world of a family for the first time, the stub draws
+its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
+update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
+recording or a checkpoint has no line: that record carries its WorldId. The selector keeps the lines as it finds them.
 
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
@@ -134,7 +141,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 |---|---|
 | `REL01` | `{kind} line {n} is '{line}' but must be '{expected}'; write the {kind} as spec/release.md shows` |
 | `REL02` | `{kind} ends without its {field} line; add it` |
-| `REL03` | `'{text}' is not 64 lowercase hex digits; write the SHA-256 as 64 characters 0-9a-f`, for a key or signature `'{text}' is not {n} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex` |
+| `REL03` | `'{text}' is not 64 lowercase hex digits; write the SHA-256 as 64 characters 0-9a-f`, for a nonce `'{text}' is not 32 lowercase hex digits; write the world's 16-byte nonce as 32 characters 0-9a-f`, for a key or signature `'{text}' is not {n} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex` |
 | `REL04` | `'{text}' is not a decimal without leading zeros; write the number plainly` |
 | `REL05` | `channel name '{name}' is not 1 to 32 of a-z, 0-9 and -; rename the channel` |
 | `REL06` | `{lines} are not sorted or repeat '{key}'; sort them and list each once` |
@@ -156,7 +163,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 ## Vectors
 
 `spec/vectors/release/`: the slice's manifest at sequence 1 and 2 (stubs and node plans for win and linux, the slice's
-world plan and its closure), a certificate, an install record with a trial, and refusals for `REL01`–`REL09` and `REL17`.
+world plan and its closure), a certificate, an install record with a trial and two worlds, and refusals for `REL01`–`REL09` and `REL17`.
 Each signed text's `.expect` gives its signing input's SHA-256. The **public test scalars** are
 `SHA-384(tag("puck.test.root.ecdsa"))`, `SHA-384(tag("puck.test.signer.ecdsa"))` and
 `SHA-384(tag("puck.test.node.ecdsa"))`. Anyone can sign with these keys. Use them only in tests.

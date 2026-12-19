@@ -1,0 +1,9 @@
+// The root public key compiled into the stub (spec/release.md §0 and §2): the one key it trusts without a certificate.
+// This is the public test root of spec/release.md's Vectors (SK.seed of tag "puck.test.root"), which trusts anyone who
+// reads that line; a release build of the stub replaces this module with the owner's root.
+module Root
+
+const key: [u8; 97] = (4, 248, 94, 181, 142, 12, 74, 13, 127, 189, 112, 112, 231, 162, 115, 38, 225, 233, 248, 109, 102, 238, 70, 33, 162, 16, 247, 228, 211, 255, 171, 52, 159, 161, 89, 243, 26, 234, 89, 92, 40, 183, 25, 123, 239, 176, 28, 29, 41, 50, 200, 180, 21, 79, 174, 128, 87, 123, 141, 137, 11, 190, 187, 111, 233, 131, 116, 185, 192, 37, 51, 24, 15, 208, 182, 44, 209, 255, 223, 4, 157, 191, 183, 37, 253, 149, 3, 53, 37, 55, 49, 68, 215, 162, 51, 212, 241)
+
+// The 97-byte SEC1 point.
+export fn point() -> ptr { return address(key) }

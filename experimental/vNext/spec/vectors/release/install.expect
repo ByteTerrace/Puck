@@ -1,5 +1,6 @@
-meaning: an install record with a trial stub not yet attempted: the selector launches the trial with --trial
+meaning: an install record with a trial stub not yet attempted: the selector launches the trial with --trial; two worlds of one family were created on this machine
 expect: accept
-sha256: 33accc6fb38a1490e5cc369a9c8e61972ae725cf588cae28cdb7a19ef428238a
+sha256: 73dd16987a487de9ee4902efe29e0f90583a61e6e0257d0cffb5c696c238609b
 in.kind: install
 launches: 64116d91 --trial
+worlds: slice:f17b8e06 slice:e8d22dc9

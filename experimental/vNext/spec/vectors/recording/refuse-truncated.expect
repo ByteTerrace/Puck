@@ -1,0 +1,3 @@
+meaning: a recording cut inside its last tick
+defect: last byte missing
+expect: refuse INP01

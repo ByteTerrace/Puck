@@ -49,16 +49,17 @@ export fn check(image: ptr, length: u64) -> u32 {
     let record = import_at(image, i)
     let kind = load(u32, record + 64)
     let ordinal = u64(load(u32, record + 68))
-    let alternate = u64(load(u32, record + 72))
+    let win64 = u64(load(u32, record + 72))
     let interface_zero = zeros(record, 16) and zeros(record + 16, 16)
     let signature_zero = zeros(record + 32, 16) and zeros(record + 48, 16)
     if load(u32, record + 76) != 0 { return 10 }
     if kind < 1 or kind > 3 { return 7 }
     if kind == 2 and (not interface_zero or not signature_zero or ordinal != 0) { return 8 }
     if kind == 3 {
-      if not interface_zero or signature_zero or ordinal % 16 != 0 or alternate % 16 != 0 or ordinal >= text or alternate >= text or ordinal == alternate { return 13 }
+      // ordinal is the System V thunk's offset, win64 the Win64 thunk's (PkmImport.SysVThunk, Win64Thunk).
+      if not interface_zero or signature_zero or ordinal % 16 != 0 or win64 % 16 != 0 or ordinal >= text or win64 >= text or ordinal == win64 { return 13 }
     } else {
-      if alternate != 0 { return 10 }
+      if win64 != 0 { return 10 }
     }
   }
   for i in 0..exports(image) bound 268435456 {

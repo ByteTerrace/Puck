@@ -48,7 +48,11 @@ public static class Releases {
         b => b.SigningInput, BuildAssociation.Parse, b => Signatures.Verify(b, Cert, Root, 1_800_000_000), b => Signatures.Sign(b, Cert, SignerSecret).Text);
 
     public static InstallRecord Install { get; } = new("test", Digest.Of(Encoding.ASCII.GetBytes("stand-in stub win")), Digest.Zero,
-        Digest.Of(Encoding.ASCII.GetBytes("a newer stub win")), 0, First.Name, 1);
+        Digest.Of(Encoding.ASCII.GetBytes("a newer stub win")), 0, First.Name, 1, new[] { Created("slice", "00112233445566778899aabbccddeeff"), Created("slice", "a0000000000000000000000000000001") });
+
+    /// <summary>A world of the test owner's: what the stub keeps once it has drawn the nonce.</summary>
+    static InstalledWorld Created(string family, string nonce) =>
+        new(family, nonce, WorldId.Make(Digest.Of(Convert.FromHexString(Root)), family, Convert.FromHexString(nonce)));
 
     static byte[] TestKey(string name) => System.Security.Cryptography.SHA384.HashData(Hash.Tag(name + ".ecdsa"));
 
@@ -91,6 +95,7 @@ public static partial class VectorFiles {
                 var r = InstallRecord.Parse(text);
                 var (launch, trial, _) = r.Select();
                 yield return V("launches", $"{launch.ToString()[..8]}{(trial ? " --trial" : "")}");
+                yield return V("worlds", string.Join(' ', r.Worlds.Select(w => $"{w.Family}:{w.World.ToString()[..8]}")));
                 break;
             }
         }
@@ -117,7 +122,7 @@ public static partial class VectorFiles {
         yield return Ok("manifest-2", Releases.Second.Text, "manifest", "the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant");
         yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01: the test signer's key (P-384), signed by the test root (P-384)");
         yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (P-384)");
-        yield return Ok("install", Releases.Install.Text, "install", "an install record with a trial stub not yet attempted: the selector launches the trial with --trial");
+        yield return Ok("install", Releases.Install.Text, "install", "an install record with a trial stub not yet attempted: the selector launches the trial with --trial; two worlds of one family were created on this machine");
 
         yield return Bad("refuse-header", m1.Replace("puck-release 1", "puck-release 2"), "manifest", "REL01", "the first line names version 2");
         yield return Bad("refuse-missing", m1[..m1.IndexOf("signature ", StringComparison.Ordinal)], "manifest", "REL02", "the signature line is missing");
@@ -133,6 +138,8 @@ public static partial class VectorFiles {
         // CRLF bytes go in a .hex file: git normalizes line endings in .txt files (.gitattributes), which would erase the defect.
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };
         yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
+        yield return Bad("refuse-nonce", Releases.Install.Text.Replace("a0000000000000000000000000000001", "a1"), "install", "REL03", "a nonce of one byte");
+        yield return Bad("refuse-world-order", Releases.Install with { Worlds = Releases.Install.Worlds.Reverse().ToArray() } is var turned ? turned.Text : "", "install", "REL06", "the worlds out of nonce order");
         yield return Bad("refuse-scheme", m1.Replace($"signature {P384Signature.Scheme} ", "signature ed25519 "), "manifest", "REL18", "a manifest signed with a scheme v1 does not use there");
         yield return Bad("refuse-signature-size", m1[..^3] + "\n", "manifest", "REL03", "a P1363 signature one byte short");
     }

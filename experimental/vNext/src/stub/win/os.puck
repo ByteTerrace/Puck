@@ -2,6 +2,7 @@
 // through kernel32, ws2_32 and bcrypt (Win64). Its exports are the same as stub/linux/os.puck's, so one stub links for
 // either platform with one of the two. Handles and sockets are u64; 0 is "none".
 module Os
+import Gates
 
 cell network
 
@@ -23,12 +24,20 @@ foreign win64 "kernel32.dll" {
   fn FlushInstructionCache(process: ptr, address: ptr, size: u64) -> i32
   fn GetCurrentProcess() -> ptr
   fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u32
+  fn RtlDeleteFunctionTable(rows: ptr) -> u32
+  fn RtlLookupFunctionEntry(pc: u64, base: ptr, history: ptr) -> ptr
   fn QueryPerformanceCounter(count: ptr) -> i32
   fn QueryPerformanceFrequency(frequency: ptr) -> i32
   fn GetCommandLineA() -> ptr
   fn Sleep(milliseconds: u32)
   fn LoadLibraryA(name: ptr) -> ptr
   fn GetProcAddress(library: ptr, name: ptr) -> ptr
+  fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
+}
+foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
+  fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
+  fn WakeByAddressSingle(at: ptr)
+  fn WakeByAddressAll(at: ptr)
 }
 foreign win64 "bcrypt.dll" {
   fn BCryptGenRandom(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32
@@ -149,6 +158,24 @@ export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool {
   return RtlAddFunctionTable(rows, count, u64(base)) & 255 != 0
 }
 
+// Removes the rows add_unwind registered at rows, before their code's pages go (spec/image.md §7).
+export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows) & 255 != 0 }
+
+// Whether an unwinder finds a function-table row for the code at pc.
+export fn unwind_found(pc: ptr) -> bool {
+  let base = stack(8)
+  return u64(RtlLookupFunctionEntry(u64(pc), base, null)) != 0
+}
+
+// Address space only (MEM_RESERVE, no access): a pool the node commits pages inside (spec/budget.md §5).
+export fn reserve_space(bytes: u64) -> ptr { return VirtualAlloc(null, bytes, 0x2000, 1) }
+
+// Commits pages inside a reservation, read-write and zeroed (the commit charge is taken now); false if refused.
+export fn commit_pages(at: ptr, bytes: u64) -> bool { return u64(VirtualAlloc(at, bytes, 0x1000, 4)) != 0 }
+
+// Returns committed pages to their reservation (MEM_DECOMMIT): their contents are gone.
+export fn decommit_pages(at: ptr, bytes: u64) { VirtualFree(at, bytes, 0x4000) }
+
 // Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0.
 export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
   if load(u32, address(network)) == 0 {
@@ -247,4 +274,182 @@ export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
     which = wrap(which + 1)
   }
   return 18446744073709551615
+}
+
+foreign puck { fn body(argument: ptr) -> u32 }
+
+foreign win64 {
+  // A thread's first function: the Puck function and its argument the creator left in the block it was given.
+  fn thread_start(block: ptr) -> u32 { return body(load(ptr, block), load(ptr, block + 8)) }
+}
+
+// Starts a thread running the Puck function start(given) on a stack of stack bytes, committed whole.
+export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
+  let block = reserve(16)
+  if u64(block) == 0 { return false }
+  store(ptr, block, start)
+  store(ptr, block + 8, given)
+  let created = CreateThread(null, stack, address(thread_start), block, 0, null)
+  if u64(created) == 0 { return false }
+  CloseHandle(created)
+  return true
+}
+
+// Waits while the u32 at at holds expected, up to timeout nanoseconds (0xFFFFFFFFFFFFFFFF: no limit): 0 woken, 1 the
+// value differed, 2 timed out (spec/abi.md §5 wait).
+export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
+  if load(u32, at) != expected { return 1 }
+  let compare = stack(8)
+  store(u32, compare, expected)
+  let milliseconds: u32 = if timeout == 18446744073709551615 then 0xFFFFFFFF else u32(min(sat(timeout + 999999) / 1000000, 0xFFFFFFFE))
+  if WaitOnAddress(at, compare, 4, milliseconds) != 0 { return 0 }
+  if GetLastError() == 1460 { return 2 }
+  return 0
+}
+
+// Wakes count waiters on at (0xFFFFFFFF: all).
+export fn wake(at: ptr, count: u32) {
+  if count == 1 {
+    WakeByAddressSingle(at)
+  } else {
+    WakeByAddressAll(at)
+  }
+}
+
+// The 64 gates' bodies (spec/abi.md §6), entered by the OS in the Win64 convention with up to six integer or pointer
+// arguments; a class of fewer reads registers and stack slots its caller left, and the target ignores them.
+foreign win64 {
+  fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(0, a, b, c, d, e, f) }
+  fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(1, a, b, c, d, e, f) }
+  fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(2, a, b, c, d, e, f) }
+  fn gate3(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(3, a, b, c, d, e, f) }
+  fn gate4(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(4, a, b, c, d, e, f) }
+  fn gate5(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(5, a, b, c, d, e, f) }
+  fn gate6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(6, a, b, c, d, e, f) }
+  fn gate7(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(7, a, b, c, d, e, f) }
+  fn gate8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(8, a, b, c, d, e, f) }
+  fn gate9(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(9, a, b, c, d, e, f) }
+  fn gate10(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(10, a, b, c, d, e, f) }
+  fn gate11(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(11, a, b, c, d, e, f) }
+  fn gate12(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(12, a, b, c, d, e, f) }
+  fn gate13(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(13, a, b, c, d, e, f) }
+  fn gate14(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(14, a, b, c, d, e, f) }
+  fn gate15(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(15, a, b, c, d, e, f) }
+  fn gate16(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(16, a, b, c, d, e, f) }
+  fn gate17(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(17, a, b, c, d, e, f) }
+  fn gate18(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(18, a, b, c, d, e, f) }
+  fn gate19(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(19, a, b, c, d, e, f) }
+  fn gate20(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(20, a, b, c, d, e, f) }
+  fn gate21(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(21, a, b, c, d, e, f) }
+  fn gate22(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(22, a, b, c, d, e, f) }
+  fn gate23(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(23, a, b, c, d, e, f) }
+  fn gate24(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(24, a, b, c, d, e, f) }
+  fn gate25(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(25, a, b, c, d, e, f) }
+  fn gate26(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(26, a, b, c, d, e, f) }
+  fn gate27(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(27, a, b, c, d, e, f) }
+  fn gate28(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(28, a, b, c, d, e, f) }
+  fn gate29(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(29, a, b, c, d, e, f) }
+  fn gate30(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(30, a, b, c, d, e, f) }
+  fn gate31(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(31, a, b, c, d, e, f) }
+  fn gate32(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(32, a, b, c, d, e, f) }
+  fn gate33(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(33, a, b, c, d, e, f) }
+  fn gate34(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(34, a, b, c, d, e, f) }
+  fn gate35(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(35, a, b, c, d, e, f) }
+  fn gate36(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(36, a, b, c, d, e, f) }
+  fn gate37(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(37, a, b, c, d, e, f) }
+  fn gate38(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(38, a, b, c, d, e, f) }
+  fn gate39(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(39, a, b, c, d, e, f) }
+  fn gate40(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(40, a, b, c, d, e, f) }
+  fn gate41(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(41, a, b, c, d, e, f) }
+  fn gate42(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(42, a, b, c, d, e, f) }
+  fn gate43(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(43, a, b, c, d, e, f) }
+  fn gate44(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(44, a, b, c, d, e, f) }
+  fn gate45(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(45, a, b, c, d, e, f) }
+  fn gate46(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(46, a, b, c, d, e, f) }
+  fn gate47(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(47, a, b, c, d, e, f) }
+  fn gate48(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(48, a, b, c, d, e, f) }
+  fn gate49(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(49, a, b, c, d, e, f) }
+  fn gate50(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(50, a, b, c, d, e, f) }
+  fn gate51(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(51, a, b, c, d, e, f) }
+  fn gate52(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(52, a, b, c, d, e, f) }
+  fn gate53(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(53, a, b, c, d, e, f) }
+  fn gate54(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(54, a, b, c, d, e, f) }
+  fn gate55(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(55, a, b, c, d, e, f) }
+  fn gate56(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(56, a, b, c, d, e, f) }
+  fn gate57(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(57, a, b, c, d, e, f) }
+  fn gate58(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(58, a, b, c, d, e, f) }
+  fn gate59(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(59, a, b, c, d, e, f) }
+  fn gate60(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(60, a, b, c, d, e, f) }
+  fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(61, a, b, c, d, e, f) }
+  fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(62, a, b, c, d, e, f) }
+  fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(63, a, b, c, d, e, f) }
+}
+
+// The address the OS is given for gate index, or null outside 0..63.
+export fn gate_address(index: u32) -> ptr {
+  if index == 0 { return address(gate0) }
+  if index == 1 { return address(gate1) }
+  if index == 2 { return address(gate2) }
+  if index == 3 { return address(gate3) }
+  if index == 4 { return address(gate4) }
+  if index == 5 { return address(gate5) }
+  if index == 6 { return address(gate6) }
+  if index == 7 { return address(gate7) }
+  if index == 8 { return address(gate8) }
+  if index == 9 { return address(gate9) }
+  if index == 10 { return address(gate10) }
+  if index == 11 { return address(gate11) }
+  if index == 12 { return address(gate12) }
+  if index == 13 { return address(gate13) }
+  if index == 14 { return address(gate14) }
+  if index == 15 { return address(gate15) }
+  if index == 16 { return address(gate16) }
+  if index == 17 { return address(gate17) }
+  if index == 18 { return address(gate18) }
+  if index == 19 { return address(gate19) }
+  if index == 20 { return address(gate20) }
+  if index == 21 { return address(gate21) }
+  if index == 22 { return address(gate22) }
+  if index == 23 { return address(gate23) }
+  if index == 24 { return address(gate24) }
+  if index == 25 { return address(gate25) }
+  if index == 26 { return address(gate26) }
+  if index == 27 { return address(gate27) }
+  if index == 28 { return address(gate28) }
+  if index == 29 { return address(gate29) }
+  if index == 30 { return address(gate30) }
+  if index == 31 { return address(gate31) }
+  if index == 32 { return address(gate32) }
+  if index == 33 { return address(gate33) }
+  if index == 34 { return address(gate34) }
+  if index == 35 { return address(gate35) }
+  if index == 36 { return address(gate36) }
+  if index == 37 { return address(gate37) }
+  if index == 38 { return address(gate38) }
+  if index == 39 { return address(gate39) }
+  if index == 40 { return address(gate40) }
+  if index == 41 { return address(gate41) }
+  if index == 42 { return address(gate42) }
+  if index == 43 { return address(gate43) }
+  if index == 44 { return address(gate44) }
+  if index == 45 { return address(gate45) }
+  if index == 46 { return address(gate46) }
+  if index == 47 { return address(gate47) }
+  if index == 48 { return address(gate48) }
+  if index == 49 { return address(gate49) }
+  if index == 50 { return address(gate50) }
+  if index == 51 { return address(gate51) }
+  if index == 52 { return address(gate52) }
+  if index == 53 { return address(gate53) }
+  if index == 54 { return address(gate54) }
+  if index == 55 { return address(gate55) }
+  if index == 56 { return address(gate56) }
+  if index == 57 { return address(gate57) }
+  if index == 58 { return address(gate58) }
+  if index == 59 { return address(gate59) }
+  if index == 60 { return address(gate60) }
+  if index == 61 { return address(gate61) }
+  if index == 62 { return address(gate62) }
+  if index == 63 { return address(gate63) }
+  return null
 }
