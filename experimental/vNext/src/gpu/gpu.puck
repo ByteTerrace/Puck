@@ -145,6 +145,8 @@ const c_asked: u64 = 232       // the driver has called it SUBOPTIMAL and a rebu
 const c_clock: u64 = 236       // VkTimeDomainKHR, or 0 when no timing is requested
 const c_domain: u64 = 240      // swapchain-specific time domain id
 const c_serial: u64 = 248      // distinguishes local clocks even when the chain index is reused
+const c_queries: u64 = 252     // slots still owned by outstanding present timing requests
+const timing_slots: u32 = 16
 const c_images: u64 = 40
 const c_views: u64 = 104
 const c_semaphores: u64 = 168
@@ -697,6 +699,7 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_asked, 0)
   store(u32, c + c_clock, 0)
   store(u32, c + c_serial, wrap(load(u32, gpu + builds) + 1))
+  store(u32, c + c_queries, 0)
   store(u64, c + c_domain, 0)
   if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
   store(u32, c + c_state, 1)
@@ -709,7 +712,7 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
 /// is mandatory and gives intervals only within this swapchain's IMAGE_FIRST_PIXEL_OUT stage.
 fn timing_domain(gpu: ptr, c: ptr) {
   let d = dev(gpu)
-  if timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), 16) != 0 { return }
+  if timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), timing_slots) != 0 { return }
   let props = stack(48)
   zero(props, 48)
   store(u32, props, 1000208002)
@@ -735,7 +738,7 @@ fn poll_scanout(gpu: ptr, c: ptr) {
   let info = stack(32)
   zero(info, 32)
   store(u32, info, 1000208005)
-  store(u32, info + 16, 1)                         // ALLOW_PARTIAL_RESULTS
+  store(u32, info + 16, 3)                         // ALLOW_PARTIAL_RESULTS | ALLOW_OUT_OF_ORDER_RESULTS
   store(u64, info + 24, load(u64, c + c_handle))
   let timings = stack(8 * 72)                      // VkPastPresentationTimingEXT is 72 bytes
   let stages = stack(8 * 16)
@@ -755,6 +758,11 @@ fn poll_scanout(gpu: ptr, c: ptr) {
   let n = min(load(u32, props + 32), 8)
   for i in 0..n bound 8 {
     let t = timings + u64(i) * 72
+    // vkGetPastPresentationTimingEXT frees a slot only for a complete report. An occluded
+    // surface may keep some reports pending while later ones are already available.
+    if load(u32, t + 64) != 0 {
+      store(u32, c + c_queries, sat(load(u32, c + c_queries) - 1))
+    }
     let st = load(ptr, t + 40)
     if load(u32, t + 32) > 0 and load(u32, st) == 4 and load(u64, st + 8) != 0 {
       let o = load(u32, gpu + scanouts)
@@ -1005,7 +1013,10 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   zero(timing_info, 48)
   let timings = stack(32)
   zero(timings, 32)
-  if load(u32, c + c_clock) != 0 {
+  // A timing queue cannot backpressure presentation: asking when it is full fails the
+  // whole present with VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT (VkPresentTimingInfoEXT).
+  let timed = load(u32, c + c_clock) != 0 and load(u32, c + c_queries) < timing_slots
+  if timed {
     store(u32, timing_info, 1000208004)
     store(u64, timing_info + 32, load(u64, c + c_domain))
     store(u32, timing_info + 40, 4)                // IMAGE_FIRST_PIXEL_OUT
@@ -1039,6 +1050,9 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   store(ptr, pi + 48, idx)
   add(u32, c + c_outstanding, 1)
   let r = queue_present(f(gpu, e_present), load(ptr, gpu + queue), pi)
+  if timed and (r == 0 or r == 1000001003) {
+    store(u32, c + c_queries, wrap(load(u32, c + c_queries) + 1))
+  }
   store(u64, gpu + present_id, id)
   store(u64, c + c_last, id)
   store(u64, gpu + frames, wrap(load(u64, gpu + frames) + 1))

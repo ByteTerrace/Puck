@@ -159,16 +159,17 @@ public static partial class StubLaws {
         var extent = r.Long(24);
         Console.WriteLine($"DWM refresh {refresh:F3} ms, {r.Long(120)}/300 presented, {r.Word(136)} skipped, " +
             $"call-to-call median {gaps.OrderBy(g => g.Ms).ElementAt(149).Ms:F3} ms, max {gaps.Max(g => g.Ms):F3} ms, " +
-            $"{late.Length} over refresh + 1 ms [{string.Join(" ", late.Select(g => $"{g.Frame}:{g.Ms:F1}"))}], {missed} over 1.5 refreshes, " +
+            $"{late.Length} over refresh + 1 ms [{string.Join(" ", late.Take(25).Select(g => $"{g.Frame}:{g.Ms:F1}"))}], {missed} over 1.5 refreshes, " +
             $"handovers [{string.Join(" ", changes)}], builds {builds} ({r.Word(112) - r.Word(108)}, {builds - r.Word(112)} per resize), " +
             $"retired {r.Word(132)}, extent {extent >> 32}x{(uint)extent}, features 0x{r.Features:x}");
         foreach (var (offset, count, mask, label) in new[] { (4096, 144, 1u, "present_wait2"), (5120, 160, 16u, "IMAGE_FIRST_PIXEL_OUT") }) {
             var observations = Enumerable.Range(0, (int)Math.Min(r.Word(count), 64))
-                .Select(i => (Id: r.Long(offset + i * 16), Ns: r.Long(offset + i * 16 + 8))).OrderBy(o => o.Id).ToArray();
-            var intervals = observations.Zip(observations.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id)
+                .Select(i => (Id: r.Long(offset + i * 16), Ns: r.Long(offset + i * 16 + 8),
+                    Domain: mask == 16 ? r.Long(6400 + i * 8) : 0UL)).OrderBy(o => o.Id).ToArray();
+            var intervals = observations.Zip(observations.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id && p.First.Domain == p.Second.Domain)
                 .Select(p => ((double)p.Second.Ns - p.First.Ns) / 1e6).Order().ToArray();
             Console.WriteLine($"{label}: {r.Word(count)} observations, {intervals.Length} consecutive intervals, " +
-                $"median {(intervals.Length > 0 ? intervals[intervals.Length / 2] : 0):F3} ms");
+                $"median {(intervals.Length > 0 ? intervals[intervals.Length / 2] : 0):F3} ms, {intervals.Count(ms => ms > refresh * 1.5)} over 1.5 refreshes");
             if ((r.Features & mask) != 0) {
                 if (mask == 16) {
                     Console.WriteLine($"scan-out domain {r.Word(176)}, id {r.Long(168)}, offered {r.Word(184)}");
