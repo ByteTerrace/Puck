@@ -771,7 +771,7 @@ fn world_lines(record: ptr, count: u64, text: ptr, size: u64, plays: ptr, played
 
 // Replaces the install record: its lines but the world and checkpoint lines as they were, then every world line, sorted,
 // then the checkpoint lines as they were. Cas.replace_install's codes: 2, another copy of the game replaced it meanwhile.
-fn rewrite(root: ptr, before: ptr, before_count: u64, record: ptr, count: u64, lines: ptr, n: u32) -> u32 {
+fn rewrite(root: ptr, original: ptr, original_count: u64, record: ptr, count: u64, lines: ptr, n: u32) -> u32 {
   let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
@@ -812,7 +812,7 @@ fn rewrite(root: ptr, before: ptr, before_count: u64, record: ptr, count: u64, l
     }
     at = wrap(end + 1)
   }
-  return Cas.replace_install(root, before, before_count, out, length)
+  return Cas.replace_install(root, original, original_count, out, length)
 }
 
 // Whether the 96-byte signature r ‖ s verifies over the count bytes at signed under the 97-byte key (ECDSA P-384 with
