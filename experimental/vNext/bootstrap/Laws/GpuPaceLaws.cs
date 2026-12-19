@@ -22,8 +22,9 @@ public static unsafe class GpuPaceLaws {
     /// <param name="Misses">Of 10,000 frames, how many take up to three cycles more.</param>
     /// <param name="Swaps">After how many frames each swapchain is replaced, 0 for never.</param>
     /// <param name="First">How many of the first frames miss.</param>
+    /// <param name="Blank">Of 10,000 tries at a frame, how many get no image.</param>
     /// <param name="Later">How much longer the returns take from the middle of a run on.</param>
-    readonly record struct Display(double Cycle, double Deadline, double Cost, double Lag, double Jitter, int Misses, int Swaps = 0, int First = 0, bool Known = true, bool Varies = false, bool Waits = true, double Later = 0);
+    readonly record struct Display(double Cycle, double Deadline, double Cost, double Lag, double Jitter, int Misses, int Swaps = 0, int First = 0, bool Known = true, bool Varies = false, bool Waits = true, double Later = 0, int Blank = 0);
 
     /// <summary>What a model display showed: how many refreshes each miss cost beyond its own frame, at most, and what else a player sees.</summary>
     readonly record struct Shown(int Frames, int Missed, long Excused, long Refreshes, int Queued, int Longest, double Lead, double ClosestStarts);
@@ -39,7 +40,7 @@ public static unsafe class GpuPaceLaws {
         double Some(double least, double most) => least + (random.NextDouble() * (most - least));
         const double Origin = 1e9;
         var (seen, shown) = (new double[frames + 1], new long[frames + 1]);
-        double now = Origin + Some(0, d.Cycle), last = 0, closest = double.MaxValue;
+        double now = Origin + Some(0, d.Cycle), last = 0, tried = 0, closest = double.MaxValue;
         int missed = 0, queued = 0, run = 0, longest = 0, first = 1;
         long excused = 0;
         p["waits"] = d.Waits ? 1u : 0;
@@ -55,7 +56,7 @@ public static unsafe class GpuPaceLaws {
             return done;
         }
         for (var n = 1; n <= frames; n++) {
-            if (d.Swaps != 0 && n % d.Swaps == 0) {
+            if (d.Swaps != 0 && n % d.Swaps == 0 && tried == 0) {
                 Call("switch_to");
                 first = n;
             }
@@ -68,11 +69,21 @@ public static unsafe class GpuPaceLaws {
             // as Gpu.pace
             for (var i = 0; i < 3 && Next(start - Math.Min(2_000_000, d.Cycle / 8)); i++) {
             }
-            now = Math.Max(now, start);
+            now = Math.Max(now, start - Some(0, 1_000_000));        // Pacer.sleep returns up to a millisecond early
             Next(now);
-            closest = n > 1 ? Math.Min(closest, now - last) : closest;
-            last = now;
+            if (d.Known && start < tried + (0.9 * d.Cycle)) {
+                throw new LawFailure($"{d}: frame {n} starts {(start - tried) / 1e6:F3} ms after a start that got no image, and not a refresh");
+            }
             Call("begin_record", (long)now);
+            tried = 0;
+            if (random.Next(10_000) < d.Blank) {
+                Call("no_image", (long)now, (long)now + 50_000);
+                (tried, now) = (start, now + 50_000);
+                n--;
+                continue;
+            }
+            closest = n > 1 ? Math.Min(closest, start - last) : closest;
+            last = start;
             *Word($"records[{n & 63}].id") = (ulong)n;
             now += Some(d.Cost / 2, d.Cost);
             var miss = n <= d.First || random.Next(10_000) < d.Misses;
@@ -126,7 +137,7 @@ public static unsafe class GpuPaceLaws {
 
     /// <summary>
     /// Where the display varies, frames start its shortest cycle and 0.3 ms apart or more; where the system says nothing, at once, and the wait
-    /// for the present before paces them one a refresh; where nothing can be waited for either, acquire alone does. What late frames added to the
+    /// for the present before paces them one a refresh; a start that got no image is not given again; where nothing can be waited for either, acquire alone does. What late frames added to the
     /// lead goes again, and a compositor whose returns come a cycle later than they did is known for it some hundred frames later.
     /// </summary>
     [Law("gpu/pace-otherwise")]
@@ -140,6 +151,9 @@ public static unsafe class GpuPaceLaws {
         }
         var lead = (Soon: Run(d with { Misses = 0, First = 8 }, 100, 3).Lead, Late: Run(d with { Misses = 0, First = 8 }, 12_000, 3).Lead);
         Assert.True(lead.Soon > 0.6 && lead.Late < 0.55, $"eight late frames make the lead {lead.Soon:F2} cycles, and 12,000 frames later it is {lead.Late:F2}");
+        foreach (var varying in new[] { false, true }) {
+            Run(d with { Misses = 0, Blank = 6000, Varies = varying }, 1000, 5);
+        }
         foreach (var later in new[] { 0.6, 1, 1.4, 2.4 }) {
             var slower = Run(d with { Misses = 0, Later = later * d.Cycle }, 4000, 4);
             Assert.True(slower.Refreshes <= 150, $"returns {later} cycles later than they were: {slower.Refreshes} refreshes showed an image again in 4,000 frames");

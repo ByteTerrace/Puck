@@ -113,13 +113,15 @@ export fn end_record(p: &Block, now: u64) {
 /// for then paces (waits_for). However wrong what it was told, a frame waits two cycles and no longer.
 export fn next_start(p: &Block, now: u64) -> u64 {
   let cycle = p.display.cycle
-  let before = p.presented & 63
+  // what it follows: the last present, or a try since that got no image, whose start is not given again
+  let start = if p.tries != 0 then p.start else p.records[p.presented & 63].start
+  let holds = if p.tries != 0 then p.holds else p.records[p.presented & 63].holds
   p.start = now
   p.holds = 0
   p.moved = 0
   if cycle == 0 { return now }
   if p.display.varies != 0 {
-    p.start = max(now, min(wrap(p.records[before].start + cycle + behind_panel), wrap(now + 2 * cycle)))
+    p.start = max(now, min(wrap(start + cycle + behind_panel), wrap(now + 2 * cycle)))
     return p.start
   }
   // Half a cycle, and more after each frame that came too late for its refresh. What was added halves in 47 s at 60 Hz, so frames that need
@@ -128,7 +130,7 @@ export fn next_start(p: &Block, now: u64) -> u64 {
   let made = wrap(now + p.lead)
   let next = wrap(made + (cycle - 1 - wrap(made - p.display.at + cycle - 1) % max(cycle, 1)))
   // No more than one further: a queue is two presents at most (waits_for), and what is believed may be wrong.
-  p.holds = if wrap(p.records[before].holds + cycle / 2) > next then wrap(next + cycle) else next
+  p.holds = if wrap(holds + cycle / 2) > next then wrap(next + cycle) else next
   p.start = wrap(p.holds - p.lead)
   return p.start
 }
