@@ -183,6 +183,7 @@ fn said(code: u32) -> ptr {
   if code == 6007 { return " the plan is another family's, or no world's" }
   if code == 6012 { return " the OS gave no pages for the plan's code" }
   if code == 6008 { return " the plan's code exports no tick or migrate where it says" }
+  if code == 6013 { return " the world went dormant before the switch; offer the plan to a ticking world" }
   if code / 1000 == 5 { return " the stub refused the plan's code (spec/image.md)" }
   if code / 1000 == 3 { return " the recording cannot play in this plan's seats (spec/input.md)" }
   return " the plan or a layout is not what its composer writes; recompose it"
@@ -536,6 +537,7 @@ fn advance(host: Host, node: &State, w: &World) {
   let tape = Live(live(&w, &node)).tape
   if tape != null and w.played >= Live(live(&w, &node)).length {
     w.state = 3
+    ring_worker(host, &node)
     log_world(host, &w, "its recording is played, and it is dormant")
     return
   }
@@ -549,15 +551,16 @@ fn advance(host: Host, node: &State, w: &World) {
   let out = kept(&w.rings[ring], t)
   let length = seal(&node, &w, &w.generations[running], out, t, false)
   if length == 0 {
-    halt(host, &w)
+    halt(host, &node, &w)
     return
   }
   compute(&w, &w.generations[running], t, out, length, true, 1)
 }
 
 // A world whose seats give what its plan cannot take stops before the tick, with its state as it was.
-fn halt(host: Host, w: &World) {
+fn halt(host: Host, node: &State, w: &World) {
   w.state = 3
+  ring_worker(host, &node)
   log_world(host, &w, "its seats' commands do not fit its plan, and it is dormant")
 }
 
@@ -567,7 +570,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   let out = Kit(kit(&b)).sealed
   let length = seal(&node, &w, &b, out, t, true)
   if length == 0 {
-    halt(host, &w)
+    halt(host, &node, &w)
     return
   }
   let program = Kit(kit(&b)).program
@@ -681,17 +684,18 @@ fn ring_ticks(host: Host, node: &State) {
 
 fn tend(host: Host, node: &State, w: &World, i: u32) {
   if w.state == 0 { return }
-  // What became of the last candidate.
-  if w.candidate.state >= 2 {
+  // Dormancy hands back even a ready candidate: there will be no switch tick.
+  if w.state == 3 and w.candidate.state == 1 {
+    let j = min(w.candidate.generation, 2)
+    refuse_dormant(host, &w, address(w.generations[j].plan))
+    discard(host, &node, &w, &w.generations[j])
+    w.candidate.state = 0
+  } else if w.candidate.state >= 2 {
     let j = min(w.candidate.generation, 2)
     let good = w.candidate.state == 2
     if good { w.accepted = w.candidate.at }
     write_report(host, &w, address(w.generations[j].plan), good, true, w.candidate.at, address(w.candidate.reason), u64(w.candidate.reason_length))
-    if not good {
-      let ring = w.generations[j].ring & 1
-      release(host, &node, &w.generations[j], Plans.bytes_of(index(&w.generations[j])))
-      if ring != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &node, &w.rings[ring]) }
-    }
+    if not good { discard(host, &node, &w, &w.generations[j]) }
     w.candidate.state = 0
   }
   for k in 0..3 { if w.generations[k].state == 3 { retire(host, &node, &w, &w.generations[k]) } }
@@ -709,6 +713,12 @@ fn tend(host: Host, node: &State, w: &World, i: u32) {
       w.offer.taken = w.offer.asked  // it runs already
       return
     }
+    if w.state == 3 {
+      Bytes.copy(address(w.release), address(w.offer.release), 32)
+      refuse_dormant(host, &w, address(w.offer.plan))
+      w.offer.taken = w.offer.asked
+      return
+    }
     // One retires at a time in a world, and no more in the node than its plan allows: until then the offer waits.
     for k in 0..3 { if w.generations[k].state == 0 and not crowded(&node, &w) {
       next_plan(host, &node, &w, &w.generations[k], k, address(w.generations[running]))
@@ -716,6 +726,11 @@ fn tend(host: Host, node: &State, w: &World, i: u32) {
       return
     } }
   }
+}
+
+fn refuse_dormant(host: Host, w: &World, plan: ptr) {
+  let reason = stack(256)
+  write_report(host, &w, plan, false, false, 0, reason, explain(reason, 6013))
 }
 
 fn crowded(node: &State, w: &World) -> bool {
@@ -792,6 +807,11 @@ fn drop_ring(host: Host, node: &State, r: &Ring) {
 // Frees a plan that ran, once no frame can read it: none watches, or the one that does has turned to a newer plan.
 fn retire(host: Host, node: &State, w: &World, g: &Generation) {
   if w.watched != 0 and w.seen < w.shown >> 2 { return }
+  discard(host, &node, &w, &g)
+}
+
+// A candidate that never ran or an old plan the frame has left. Its ring may belong to the current plan now.
+fn discard(host: Host, node: &State, w: &World, g: &Generation) {
   let spare = g.ring & 1
   release(host, &node, &g, Plans.bytes_of(index(&g)))
   if spare != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &node, &w.rings[spare]) }

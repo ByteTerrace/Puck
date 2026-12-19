@@ -26,6 +26,10 @@ hands the rest over is written last (`spec/pir.md` §3.4). A thread rings the ot
 
 State 4, retiring, is kept for a world that leaves; nothing sets it yet.
 
+When a world goes dormant the worker refuses pending switches and releases their memory. The last running plan and
+its last published scene stay in place. A release naming the current plan gets an acceptance at that plan's original
+activation tick without a switch in the input stream.
+
 | `candidate.state` | Set by | Meaning |
 |---|---|---|
 | 1 ready | the worker | a generation is whole, and may switch at tick `at` or the first after it |
@@ -82,3 +86,4 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD10` | the boot record has more worlds than the table |
 | `NOD11` | the stub gave no thread for the worker |
 | `NOD12` | the OS gave no pages for the plan's code |
+| `NOD13` | the world went dormant before the switch |
