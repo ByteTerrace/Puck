@@ -26,7 +26,6 @@ public sealed partial class ReferencePages {
             foreach (var d in wrong) say($"{d}");
             return 1;
         }
-        string At(Page p, Span s) => $"{p.File}:{p.Syntax.Tree.Source.Position(s.Start).Line}";
         var path = asked.Split('.');
         var every = made.Names(parameters: true).ToList();
         List<Named> Ending(string[] path) => [.. every.Where(n => n.Ends(path))];
@@ -38,7 +37,7 @@ public sealed partial class ReferencePages {
         }
         // A fixed function and its float form are one name with two bodies.
         if (found.Count == 0 || found.Any(n => n.Text != found[0].Text || n.Page != found[0].Page)) {
-            say(found.Count == 0 ? $"nothing is named '{asked}'" : $"'{asked}' is {found.Count} names; say which: {string.Join(", ", found.Take(12).Select(n => $"{n.Text} ({At(n.Page, n.Item.Span)})"))}");
+            say(found.Count == 0 ? $"nothing is named '{asked}'" : $"'{asked}' is {found.Count} names; say which: {string.Join(", ", found.Take(12).Select(n => $"{n.Text} ({made.Line(n.Page, n.Item.Span)})"))}");
             return 1;
         }
         var of = found[0];
@@ -65,18 +64,18 @@ public sealed partial class ReferencePages {
             var source = p.Syntax.Tree.Source;
             var token = p.Syntax.Tree.Tokens.FirstOrDefault(t => t.Kind == TokenKind.Name && source.Position(t.Start) == (int.Parse(m.Groups["line"].Value), int.Parse(m.Groups["column"].Value)));
             if (token.Length == 0) continue;
-            var uses = Uses_(p).ToList();
-            var note = uses.FirstOrDefault(r => r.At == token.Span);
-            var start = note.Module == "local" ? int.Parse(note.Name) : uses.Any(r => r.Module == "local" && r.Name == $"{token.Start}") ? token.Start : -1;
-            if (start >= 0) return new(p, [p.Name, "", "", source.Text.Substring(token.Start, token.Length)], Leaf(p.Syntax, start));
+            var note = p.Notes.FirstOrDefault(r => r.At == token.Span);
+            if (note.Module == "local") {
+                var declaration = Leaf(p.Syntax, int.Parse(note.Name));
+                var function = declaration.Kind == SyntaxKind.Parameter ? Parent(p.Syntax, declaration).Declared : null;
+                return new(p, [p.Name, function is { } f ? p.Syntax.TextOf(f) : "", "", note.Member!], declaration);
+            }
             return Names(parameters: true).Where(n => n.Page == p && Head(n).Start == token.Start || note.At == token.Span && n.Page.In.Any(i => i.From == p && i.Name.At == token.Span && Is(n, i.Name))).Select(n => (Named?)n).FirstOrDefault();
         }
         return null;
     }
 
     static Syntax Leaf(Syntax s, int start) => s.Nodes.FirstOrDefault(n => n.Span.Start <= start && start < n.Span.End) is { Tree: not null } inner ? Leaf(inner, start) : s;
-
-    static IEnumerable<Reference> Uses_(Page p) => p.Notes;
 
     /// <summary>The token that declares it.</summary>
     static Span Head(Named n) => n.Item.Kind is SyntaxKind.Field or SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Parameter ? n.Item.Token(TokenKind.Name)!.Value.Span
@@ -89,9 +88,9 @@ public sealed partial class ReferencePages {
         var local = n.Path.Length == 4;
         var head = local && n.Item.Kind != SyntaxKind.Parameter ? Span.At(0) : Head(n);
         if (local) {
-            var start = n.Item.Kind == SyntaxKind.Parameter ? head.Start : Uses_(n.Page).First(r => r.Module == "local" && r.Member == old && Leaf(n.Page.Syntax, int.Parse(r.Name)) == n.Item).Name is var at ? int.Parse(at) : 0;
+            var start = n.Item.Kind == SyntaxKind.Parameter ? head.Start : n.Page.Notes.First(r => r.Module == "local" && r.Member == old && Leaf(n.Page.Syntax, int.Parse(r.Name)) == n.Item).Name is var at ? int.Parse(at) : 0;
             Edit(source, new(start, start + old.Length), now);
-            foreach (var r in Uses_(n.Page).Where(r => r.Module == "local" && r.Name == $"{start}")) Edit(source, r.At, now);
+            foreach (var r in n.Page.Notes.Where(r => r.Module == "local" && r.Name == $"{start}")) Edit(source, r.At, now);
             if (n.Item.Kind == SyntaxKind.Parameter) {
                 foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use == Uses.Calls)) Named_(from, r.At, old, now);
                 Commented(n.Page, Parent(n.Page.Syntax, n.Item), [old], now);
@@ -142,12 +141,10 @@ public sealed partial class ReferencePages {
 
     /// <summary>The name of an argument where a function is called: only there, for the same letters may name another's.</summary>
     void Named_(Page p, Span callee, string old, string now) {
-        var tree = p.Syntax.Tree;
-        for (var i = 0; i < tree.NodeCount; i++) {
-            var call = new Syntax(tree, i);
-            if (call.Kind != SyntaxKind.Invoke || call.Nodes[0].Span.End != callee.End) continue;
-            foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
-                if (a.Token(TokenKind.Assign) is not null && a.Token(TokenKind.Name) is { } name && a.TextOf(name) == old) Edit(tree.Source, name.Span, now);
+        if (Call(p, callee)?.Child(SyntaxKind.Arguments) is not { } args) return;
+        foreach (var a in args.All(SyntaxKind.Argument)) {
+            if (a.Token(TokenKind.Assign) is not null && a.Token(TokenKind.Name) is { } name && a.TextOf(name) == old) {
+                Edit(args.Tree.Source, name.Span, now);
             }
         }
     }
