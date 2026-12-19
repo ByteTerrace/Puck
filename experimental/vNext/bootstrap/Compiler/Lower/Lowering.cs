@@ -226,10 +226,7 @@ public sealed class Lowering {
             return v;
         }
 
-        public Value[] Zeros(Ty type) => [.. type.Leaves.Where(l => l.Kind != Kind.Ptr || !l.IsVector).Select(Zero)];
-
-        /// <summary>PIR has no address literals: a null is the u64 zero, converted.</summary>
-        Value Zero(PType type) => Constant(type, 0);
+        public Value[] Zeros(Ty type) => [.. type.Leaves.Select(l => Constant(l, 0))];
 
         /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
@@ -260,22 +257,13 @@ public sealed class Lowering {
 
         // ---- statements
 
-        /// <summary>Whether a list of statements can leave its block early.</summary>
-        static bool MayLeave(Statement s) => s switch {
-            Leave or Break or Continue => true,
-            Branch b => b.Then.Any(MayLeave) || b.Else.Any(MayLeave),
-            Count c => c.Body.Any(MayReturn),
-            Repeat r => r.Body.Any(MayReturn),
-            _ => false,
-        };
+        /// <summary>The statements that one holds.</summary>
+        static IEnumerable<Statement> Inside(Statement s) => s switch { Branch b => b.Then.Concat(b.Else), Count c => c.Body, Repeat r => r.Body, _ => [] };
 
-        static bool MayReturn(Statement s) => s switch {
-            Leave => true,
-            Branch b => b.Then.Any(MayReturn) || b.Else.Any(MayReturn),
-            Count c => c.Body.Any(MayReturn),
-            Repeat r => r.Body.Any(MayReturn),
-            _ => false,
-        };
+        static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
+
+        /// <summary>Whether a statement can leave the block it stands in: a break or a continue inside a loop of its own cannot.</summary>
+        static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
 
         /// <summary>A flag is needed only where something is left to skip: after an early exit, or inside a loop.</summary>
         static bool NeedsFlag(Seq<Statement> list, bool inLoop) {
@@ -312,15 +300,9 @@ public sealed class Lowering {
                         set.Add(left);
                         break;
                     case Break or Continue: set.Add(left); break;
-                    case Branch b:
-                        foreach (var x in b.Then.Concat(b.Else)) { Visit(x); }
-                        break;
-                    case Count c:
-                        foreach (var x in c.Body) { Visit(x); }
-                        break;
-                    case Repeat r:
-                        foreach (var x in r.Body) { Visit(x); }
-                        break;
+                }
+                foreach (var x in Inside(s)) {
+                    Visit(x);
                 }
             }
             foreach (var s in list) {
@@ -388,7 +370,7 @@ public sealed class Lowering {
                     break;
                 case Repeat r: {
                     var merged = Merged(r.Body);
-                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeaveLoop), () => Again(r.Condition), ends: true), () => { });
+                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeave), () => Again(r.Condition), ends: true), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -424,14 +406,6 @@ public sealed class Lowering {
             }
         }
 
-        static bool MayLeaveLoop(Statement s) => s switch {
-            Leave or Break or Continue => true,
-            Branch b => b.Then.Any(MayLeaveLoop) || b.Else.Any(MayLeaveLoop),
-            Count c => c.Body.Any(MayReturn),
-            Repeat r => r.Body.Any(MayReturn),
-            _ => false,
-        };
-
         void Flag(ulong how) {
             if (flagged) {
                 now[left] = [Constant(PType.U32, how)];
@@ -453,7 +427,7 @@ public sealed class Lowering {
             var type = c.First.Type.Held!;
             var (first, last) = (c.First is Literal a ? a.Range.Low : (BigInteger?)null, c.Last is Literal b ? b.Range.Low : (BigInteger?)null);
             var merged = Merged(c.Body);
-            var leaves = c.Body.Any(MayLeaveLoop);
+            var leaves = c.Body.Any(MayLeave);
             if (first is { } f && last is { } l) {
                 if (l <= f) {
                     return;
@@ -535,7 +509,7 @@ public sealed class Lowering {
 
         /// <summary>A break or continue ends with its loop; a return goes on leaving.</summary>
         void AfterLoop(Seq<Statement> body) {
-            if (!body.Any(MayLeaveLoop)) {
+            if (!body.Any(MayLeave)) {
                 return;
             }
             if (!body.Any(MayReturn)) {
@@ -594,7 +568,7 @@ public sealed class Lowering {
                 case Literal { Type.IsUnknown: true }:
                     throw new InvalidOperationException("the checker passed a value that it gave no type");
                 case Literal l when l.Type == Ty.Ptr:
-                    return [Zero(PType.Ptr)];
+                    return [Constant(PType.Ptr, 0)];
                 case Literal l:
                     return [Constant(l.Type.Held!, [.. l.Lanes])];
                 case Read r: {
@@ -840,13 +814,9 @@ public sealed class Lowering {
                 return (Load(word, 0), Load(word, 1));
             }
             Value From(string when, int lane) {
-                if (kind == Kind.Fixed64) {
+                if (kind is Kind.Fixed64 or Kind.Unit64) {
                     var (first, second) = Words(when, lane, at, past);
-                    return Metres(first, second);
-                }
-                if (kind == Kind.Unit64) {
-                    var (first, second) = Words(when, lane, at, past);
-                    return Turns(first, second);
+                    return kind == Kind.Fixed64 ? Metres(first, second) : Turns(first, second);
                 }
                 var bytes = (uint)(at + (lane * size));
                 var low = Load(Place(when, bytes, past), 0);

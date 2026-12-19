@@ -166,7 +166,7 @@ public sealed class Inliner {
             }
             var next = Rewrite.Map(i, Of, v => v, Region);
             innermost = outside;
-            if (Folded(next) is { } values) {
+            if (Exits.Folded(next, Known) is { } values) {
                 foreach (var (result, value) in next.Defines.Zip(values)) {
                     Constant(result, value);
                 }
@@ -178,19 +178,6 @@ public sealed class Inliner {
         void Constant(Value result, BigInteger[] value) {
             known[result.Name] = value;
             made.Add(new Const(result, value.Select(v => Literals.Bits(result.Type.Element, v)).ToArray()));
-        }
-
-        /// <summary>What an instruction gives when every operand is a constant, or null.</summary>
-        BigInteger[][]? Folded(Instr i) {
-            if (i is not (Binary or MultiplyWide or Checksum or Carry or Unary or Compare or Select or Clamp or Conversion or Construct or Extract or Insert)
-                || i.Uses.Any(u => Known(u) is null) || i.Defines.Any(d => d.Type.IsFloat || d.Type.Kind is Kind.Ptr or Kind.Snorm16)) {
-                return null;
-            }
-            try {
-                return Interpreter.Evaluate(i, v => Known(v)!);
-            } catch (Refusal) {
-                return null;  // A proof these constants break: no run comes here.
-            }
         }
 
         void Inline(Call c) {

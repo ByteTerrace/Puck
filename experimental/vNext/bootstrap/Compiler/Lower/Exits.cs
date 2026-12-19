@@ -33,7 +33,7 @@ public sealed class Exits {
 
     /// <summary>What an expression gives when all it uses is known, or null: a fact these constants break is one no run comes to.</summary>
     public static BigInteger[][]? Folded(Instr i, Func<Value, BigInteger[]?> known) {
-        if (i is not (Binary or Unary or Compare or Select or Conversion or Prove or Extract) || i.Uses.Any(u => known(u) is null) || i.Defines.Any(d => d.Type.IsFloat || d.Type.Kind is Kind.Ptr or Kind.Snorm16)) {
+        if (i is not (Binary or MultiplyWide or Checksum or Carry or Unary or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert) || i.Uses.Any(u => known(u) is null) || i.Defines.Any(d => d.Type.IsFloat || d.Type.Kind is Kind.Ptr or Kind.Snorm16)) {
             return null;
         }
         try {
