@@ -72,6 +72,7 @@ the checker proved stands. Sizes are in operations as the budget counts them (`s
 | The body | Goes in |
 |---|---|
 | 8 operations or fewer | always: the call costs as much |
+| up to 48, without loops or calls | also where an innermost loop calls it |
 | up to 256 | where all its calls together add 16 or fewer, a call of a function used nowhere else adding none |
 | over 256, or with a `stack` buffer | never: a buffer stays in a frame that ends with its call |
 
