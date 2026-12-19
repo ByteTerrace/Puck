@@ -655,17 +655,9 @@ public static unsafe class OsLinuxLaws {
             Assert.Equal(rate, (ulong)os.Call("display_refresh", os.Table, os.Os), "read again after the resize, the same mode");
             Assert.Equal(1u, *(uint*)(os.Os + os.Field("display_dirty")) == 0 ? 1u : 0u, "and cached again");
             var said = $"display: {num}/{den} = {hz:F4} Hz, {cycle} ns a refresh; variable {variable}";
-            var xrandr = Run("xrandr", "--verbose");
-            if (xrandr is { } x) {
-                var lines = x.Split('\n');
-                var at = Array.FindIndex(lines, l => l.Contains("*current", StringComparison.Ordinal));
-                if (at >= 0) {
-                    var clock = double.Parse(System.Text.RegularExpressions.Regex.Match(lines[at], @"([0-9.]+)MHz").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) * 1e6;
-                    double Total(string line) => double.Parse(System.Text.RegularExpressions.Regex.Match(line, @"total\s+(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                    var xr = clock / (Total(lines[at + 1]) * Total(lines[at + 2]));
-                    said += $"; xrandr's current mode {xr:F4} Hz";
-                    Assert.True(Math.Abs(xr - hz) < 0.0005, $"display_refresh is RandR's current mode: {hz:F4} Hz against xrandr's {xr:F4}");
-                }
+            if (Mode() is { } xr) {
+                said += $"; xrandr's current mode {xr:F4} Hz";
+                Assert.True(Math.Abs(xr - hz) < 0.0005, $"display_refresh is RandR's current mode: {hz:F4} Hz against xrandr's {xr:F4}");
             }
             var nested = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"));
             var kscreen = nested ? null : Run("kscreen-doctor", "-o");      // KDE's report is of KWin's outputs, not gamescope's
@@ -683,6 +675,17 @@ public static unsafe class OsLinuxLaws {
             os.Call("close", os.Table, os.Os);
             Native.Memory.Free(title, 4096);
         }
+    }
+
+    /// <summary>RandR's current mode as xrandr reads it, in Hz (its dot clock over htotal x vtotal); null where there is none or no xrandr.</summary>
+    internal static double? Mode() {
+        var lines = Run("xrandr", "--verbose")?.Split('\n') ?? [];
+        var at = Array.FindIndex(lines, l => l.Contains("*current", StringComparison.Ordinal));
+        if (at < 0 || at + 2 >= lines.Length) {
+            return null;
+        }
+        double Number(string line, string pattern) => double.Parse(System.Text.RegularExpressions.Regex.Match(line, pattern).Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return Number(lines[at], @"([0-9.]+)MHz") * 1e6 / (Number(lines[at + 1], @"total\s+(\d+)") * Number(lines[at + 2], @"total\s+(\d+)"));
     }
 
     static string? Run(string tool, params string[] args) {

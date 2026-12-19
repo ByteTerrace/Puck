@@ -288,15 +288,18 @@ public static partial class Step4LinuxLaws {
         if (device.Contains("llvmpipe", StringComparison.Ordinal)) {
             throw new LawFailure($"not run: {device} is a CPU implementation and nothing paces its frames; the {ticks.Count} ticks are the model's");
         }
-        // Windows' desktop may be any: the pacer's target is its rate. With none the driver paces, and no frame may stall.
+        // The desktop may be any: the pacer's target is its rate, and on Linux that must be RandR's mode, so a pacer that believes
+        // another rate does not judge itself. With neither the driver paces, and no frame may stall.
         var said = lines.Where(l => FrameReport().IsMatch(l)).ToList();
         Assert.True(said.All(l => PaceTarget().IsMatch(l)), $"each frame report says the pacer's target where this law reads it: {said.FirstOrDefault(l => !PaceTarget().IsMatch(l))}");
         var targets = said.Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).Where(t => t > 0).ToList();
-        if (windows && targets.Count == 0) {
+        var mode = windows ? null : OsLinuxLaws.Mode();
+        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's target is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
+        if (targets.Count == 0) {
             Console.WriteLine("replay: the display says nothing, so the pacer had no target; the frames are judged by their own rate");
             Assert.True(reports.All(r => r.MeanUs is > 1_000 and < 50_000 && r.LongestUs < 150_000), $"frames keep coming while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us, longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");
         } else {
-            var rate = windows ? targets[0] : 16_667;
+            var rate = targets[0];
             Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
         }
         Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
