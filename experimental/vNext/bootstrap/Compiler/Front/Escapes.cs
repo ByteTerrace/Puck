@@ -1,6 +1,7 @@
 using Puck.Formats;
 using Puck.Pir;
 
+        ChecksumStep x => [x.State, x.Word], Draw x => [x.At],
 namespace Puck.Compiler;
 
 /// <summary>
