@@ -691,6 +691,9 @@ public sealed partial class Checker {
         return statements;
     }
 
+    /// <summary>Set where two compilations are compared whose functions have other names: no name is in the machine code then.</summary>
+    internal static readonly AsyncLocal<bool> Nameless = new();
+
     /// <summary>
     /// What a loop does that has had its bound of turns and more to do: its else, or a fault that names it. A name and not a line, for
     /// a line moves with the comments above it, which change no product.
@@ -704,7 +707,7 @@ public sealed partial class Checker {
         }
         current.Effect |= Effect.Sim;
         current.OutsideGpu ??= (s.Span, "a loop that its bound may end");
-        return new Statement[] { new Fault(Text($"{module.Name}.{current.Name} loop {nth}")) };
+        return new Statement[] { new Fault(Text(Nameless.Value ? "a loop" : $"{module.Name}.{current.Name} loop {nth}")) };
     }
 
     Statement? For(Syntax s, Ty result) {
