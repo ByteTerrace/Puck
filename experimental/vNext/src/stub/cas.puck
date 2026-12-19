@@ -736,7 +736,7 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
       return count
     }
   }
-  // No trial outlives the release after it: one that never started (law stub/trial-never-starts) gives way to this one's, or to none.
+  // No trial outlives the release after it: one that never started gives way to this one's, or to none.
   if u64(staged) == 0 { Bytes.fill(trial, 48, 64) }
   var at = wrap(u64(number) - u64(record))
   if at >= count { return 0 }

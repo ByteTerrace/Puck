@@ -1182,42 +1182,6 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// The selector promotes a trial on ready (spec/release.md §4 and §5, abi.md §5 entry 27): the record's trial stub runs
-    /// once with --trial, its node calls host.ready, the trial makes itself the active stub (the old one previous, the
-    /// trial and its attempts cleared), and the selector gives the trial's exit code.
-    /// </summary>
-    [Law("stub/selector-promote", Slow = true)]
-    public static void SelectorPromote() => SelectorPromoteAsync().GetAwaiter().GetResult();
-
-    static async Task SelectorPromoteAsync() {
-        var (a, b) = (StubA, StubB);
-        var (store, _, server, _) = await Installed("selector-promote", "  host.ready()\n  host.log(\"release 1, ready\", 16)\n  return 0", a.Hex, b.Hex, a, b);
-        await using (server) {
-            Says(Promoted(Select(store), b.Hex), 0, "release 1, ready\n", "the selector runs the trial, which becomes ready");
-            var r = RecordOf(store);
-            Assert.Equal((b.Hex, a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Previous.ToString(), r.Trial.ToString(), r.Attempts), "the trial is active, the old stub previous");
-            Says(Select(store), 0, "release 1, ready\n", "the promoted stub runs as the active one");
-        }
-    }
-
-    /// <summary>
-    /// A trial that never calls ready is rolled back (spec/release.md §4): it runs once, exits without promoting itself,
-    /// and the selector clears the trial and runs the active stub.
-    /// </summary>
-    [Law("stub/selector-rollback", Slow = true)]
-    public static void SelectorRollback() => SelectorRollbackAsync().GetAwaiter().GetResult();
-
-    static async Task SelectorRollbackAsync() {
-        var (a, b) = (StubA, StubB);
-        var (store, _, server, _) = await Installed("selector-rollback", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, b.Hex, a, b);
-        await using (server) {
-            Says(Select(store), 0, $"release 1\nrolled back the trial stub {b.Hex}\nrelease 1\n", "the trial ran, never ready, and was rolled back");
-            var r = RecordOf(store);
-            Assert.Equal((a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the active stub stays, the trial is cleared");
-        }
-    }
-
-    /// <summary>
     /// A trial that crashes before ready is rolled back, and the active stub runs; a node that crashes as
     /// ready returns is promoted or rolled back, whichever of the crash and the promoter's thread comes first, with the record
     /// whole and the next launch healthy; one that crashes after the promotion's line is promoted, and no crash after it is

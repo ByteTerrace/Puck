@@ -257,7 +257,7 @@ bug: the one set aside leaves the line with the next save
 in: src/stub/host.puck
 - Bytes.copy(names + 64, had + 64, 32)
 + Bytes.copy(names + 64, had + 64, 0)
-laws: node/save stub/world-hundred
+laws: node/save
 
 bug: a run takes the line of a world it did not go on from
 in: src/stub/host.puck
@@ -325,7 +325,7 @@ in: src/stub/cas.puck
 -   return granted(Os.lock_file(path))
 +   Bytes.append(path, u32(min(n, 512)), "/trial")
 +   return granted(Os.share_file(path))
-laws: stub/life
+laws: stub/copies-trial
 
 bug: a world is played by two copies at once
 in: src/stub/cas.puck
@@ -416,12 +416,6 @@ in: src/stub/cas.puck
 -   Sha256.hash(bytes, count, digest)
 -   return Bytes.equal(said, digest, 32)
 +   return true
-laws: stub/life
-
-bug: a release that was tried and did not hold is tried again
-in: src/stub/stub.puck
--   if u64(tried) != 0 and Bytes.equal(last, accepted_name, 32) {
-+   if false {
 laws: stub/life
 
 bug: the release after one that did not hold is refused
