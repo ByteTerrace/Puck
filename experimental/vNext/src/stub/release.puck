@@ -1,7 +1,7 @@
 // The release texts the stub reads (spec/release.md §1 and §2), parsed canonically in the order bootstrap/Formats'
 // reader checks them, each refusal given as its REL number: the manifest and the signer certificate. Signatures are
 // checked for their encoding here, and keys for lying on the curve; whether a signature verifies is the update's
-// (std.P384, through verified in stub.puck).
+// (std.P384, through check_signer in stub.puck).
 //
 // A text is split into lines first: lines is a table of 16-byte entries (start u64, length u64) the caller owns, room
 // for capacity lines.
@@ -93,25 +93,14 @@ fn number(text: ptr, f: ptr, k: u32) -> u64 {
   return Bytes.number(text + field_at(f, k), n)
 }
 
-fn channel_ok(p: ptr, n: u64) -> bool {
+// 1 to 32 of a-z, 0-9 and - (REL05).
+export fn channel_ok(p: ptr, n: u64) -> bool {
   if n == 0 or n > 32 { return false }
   for i in 0..n bound 32 {
     let c = load(u8, p + i)
     if not ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) { return false }
   }
   return true
-}
-
-// -1, 0 or 1 as the a bytes at pa sort before, equal or after the b bytes at pb (bytewise, then by length).
-fn order(pa: ptr, la: u64, pb: ptr, lb: u64) -> i32 {
-  let n = min(la, lb)
-  for i in 0..n bound 4294967295 {
-    let x = load(u8, pa + i)
-    let y = load(u8, pb + i)
-    if x != y { return if x < y then -1 else 1 }
-  }
-  if la == lb { return 0 }
-  return if la < lb then -1 else 1
 }
 
 // The scheme and hex of a key or signature line's two fields: REL18 for another scheme, REL03 for hex of another length.
@@ -126,6 +115,22 @@ fn signature_code(signature: ptr) -> u32 {
   if s == 2 { return 20 }
   if s == 3 { return 19 }
   return 0
+}
+
+// The worlds one launch takes (launch_installed, the boot record), and so the most a manifest lists (REL32).
+const worlds_most: u32 = 48
+
+// Whether one of the object lines from first up to end, sorted by hash, has the 64 digits at name (a binary search).
+fn among(text: ptr, lines: ptr, first: u32, end: u32, name: ptr) -> bool {
+  var low = first
+  var high = end
+  while low < high bound 32 {
+    let middle = wrap(low + wrap(high - low) / 2)
+    let sorts = Bytes.order(text + line_start(lines, middle) + 7, 64, name, 64)
+    if sorts == 0 { return true }
+    if sorts < 0 { low = wrap(middle + 1) } else { high = middle }
+  }
+  return false
 }
 
 // A manifest's fields, into m (512 bytes): 0 the channel's offset and 8 its length, 16 the sequence, 24 the parent, 56 the
@@ -168,6 +173,7 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
     let key = if kind == 0 then "stub" else (if kind == 1 then "node" else "world")
     var previous: u64 = 0
     var previous_length: u64 = 0
+    var listed: u32 = 0
     var first = true
     while peek(text, lines, count, at, key) bound 65536 {
       r = take(text, lines, count, at, key, 3, f)
@@ -175,10 +181,12 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
       let name = text + field_at(f, 1)
       let length = field_length(f, 1)
       if kind < 2 and not ((length == 3 and Bytes.equal(name, "win", 3)) or (length == 5 and Bytes.equal(name, "linux", 5))) { return 7 }
+      if kind == 2 and (length == 0 or length > 64) { return 1 }
       if hash(text, f, 2, scratch) != 0 { return 3 }
       let bytes = number(text, f, 3)
       if bytes == 18446744073709551615 { return 4 }
-      if not first and order(text + previous, previous_length, name, length) >= 0 { return 6 }
+      if not first and Bytes.order(text + previous, previous_length, name, length) >= 0 { return 6 }
+      listed = wrap(listed + 1)
       first = false
       previous = field_at(f, 1)
       previous_length = length
@@ -191,7 +199,9 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
       }
       at = wrap(at + 1)
     }
+    if kind == 2 and listed > worlds_most { return 32 }
   }
+  let objects = at
   var previous_object: u64 = 0
   var any = false
   while peek(text, lines, count, at, "object") bound 1048576 {
@@ -199,17 +209,15 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
     if r != 0 { return r }
     if hash(text, f, 1, scratch) != 0 { return 3 }
     if number(text, f, 2) == 18446744073709551615 { return 4 }
-    if any and order(text + previous_object, 64, text + field_at(f, 1), 64) >= 0 { return 6 }
-    // A role line's product is never an object too.
-    let roles = load(u32, m + 288)
-    for j in roles..at bound 1048576 {
-      let g = stack(128)
-      let k = fields(text, lines, j, g)
-      if k == 4 and not peek(text, lines, count, j, "object") and Bytes.equal(text + field_at(g, 2), text + field_at(f, 1), 64) { return 6 }
-    }
+    if any and Bytes.order(text + previous_object, 64, text + field_at(f, 1), 64) >= 0 { return 6 }
     any = true
     previous_object = field_at(f, 1)
     at = wrap(at + 1)
+  }
+  // A role line's product is never an object too. The objects are sorted by now, so each role is looked for and not compared with all.
+  for j in load(u32, m + 288)..objects bound 1048576 {
+    let roled = fields(text, lines, j, f)
+    if among(text, lines, objects, at, text + field_at(f, 2)) { return 6 }
   }
   store(u32, m + 292, at)
   r = take(text, lines, count, at, "signer", 1, f)
@@ -260,7 +268,7 @@ export fn certificate(text: ptr, size: u64, lines: ptr, capacity: u32, c: ptr) -
     if k == list_length or load(u8, text + at) == 44 {
       let n = wrap(at - from)
       if not channel_ok(text + from, n) { return 5 }
-      if not first and order(text + previous, previous_length, text + from, n) >= 0 { return 6 }
+      if not first and Bytes.order(text + previous, previous_length, text + from, n) >= 0 { return 6 }
       first = false
       previous = from
       previous_length = n

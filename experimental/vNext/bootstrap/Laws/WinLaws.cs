@@ -321,7 +321,8 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
         }
-        var child = ChildRun.Of(ChildRun.Only("gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"), start => {
+        string[] laws = ["gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"];
+        var child = ChildRun.Of(ChildRun.Only(laws), start => {
             start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
             start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
             start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,perf,info";
@@ -332,9 +333,16 @@ public static partial class StubLaws {
             l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
         NotCovered(lines);
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
-        Assert.True(child.Held(3), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
-        Assert.True(lines.Count(l => l.Trim() == "- Synchronization") >= 3,
+        // A law this machine's GPU or window cannot run is no failure, but the others must have run, each accounted for.
+        var held = laws.Where(n => lines.Any(l => l.StartsWith($"pass {n} (", StringComparison.Ordinal))).ToArray();
+        var unable = lines.Where(l => laws.Any(n => l.StartsWith($"{n} (", StringComparison.Ordinal)) && l.Contains("): not run: ", StringComparison.Ordinal)).ToArray();
+        Assert.True(child.Held(laws.Length) || (child.Exit == 0 && !child.Failures.Any() && held.Length > 0 && held.Length + unable.Length == laws.Length),
+            $"under validation: {child.Summary} {string.Join(" | ", [.. child.Failures, .. unable])}");
+        Assert.True(lines.Count(l => l.Trim() == "- Synchronization") >= held.Length,
             $"missing confirmation of synchronization validation: {string.Join(" | ", lines.Take(12))}");
+        if (unable.Length > 0) {
+            throw new LawFailure($"not run: {string.Join("; ", unable.Select(l => $"{l[..l.IndexOf(' ', StringComparison.Ordinal)]}, since {l[(l.IndexOf("not run: ", StringComparison.Ordinal) + 9)..]}"))}. Under synchronization validation {string.Join(" and ", held)} ran and held, and nothing that ran was reported");
+        }
         Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");
     }
 }

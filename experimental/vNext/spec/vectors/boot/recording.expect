@@ -1,6 +1,6 @@
 meaning: the slice's node told to keep what its seat does
 expect: accept
-sha256: 8dce7b9248ce11cf46b40d64deae2e4bcc17636bbed246b4feababff36b61ca1
+sha256: 1d76e7ae02e57eabac026b9b252603af09d32d68e56d51a96bd3867b00f7bd2f
 reason: fresh
 run-ordinal: 0
 manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae

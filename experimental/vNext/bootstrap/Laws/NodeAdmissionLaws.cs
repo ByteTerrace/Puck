@@ -206,10 +206,15 @@ public static class NodeAdmissionLaws {
         using var turn = Desktop.Turn();
         using var p = StubLaws.Start("run", store.Path, "--trial");
         try {
-            var line = p.StandardOutput.ReadLineAsync();
-            Assert.True(line.Wait(20_000), "the trial logs its first world");
-            Assert.True(line.Result?.EndsWith(": accepted 0", StringComparison.Ordinal) == true,
-                $"the trial accepts the world, got {line.Result ?? (p.WaitForExit(5000) ? $"exit {p.ExitCode}" : "no log")}");
+            // The node's worker says the world is accepted and the stub's promoter that the trial is promoted, each when it gets to it, so
+            // either line may be first.
+            var said = new List<string>();
+            while (!said.Any(l => l.EndsWith(": accepted 0", StringComparison.Ordinal))) {
+                var line = p.StandardOutput.ReadLineAsync();
+                Assert.True(line.Wait(20_000) && line.Result is not null,
+                    $"the trial accepts the world, got {(said.Count > 0 ? string.Join(" | ", said) : p.WaitForExit(5000) ? $"exit {p.ExitCode}" : "no log")}");
+                said.Add(line.Result!);
+            }
             InstallRecord Read() {
                 using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var reader = new StreamReader(file);

@@ -1,0 +1,4 @@
+meaning: a checkpoint of a world the record does not have
+defect: a checkpoint of a world the record does not have
+expect: refuse REL17
+in.kind: install
