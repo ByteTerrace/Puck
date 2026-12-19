@@ -77,33 +77,42 @@ public static class PlantingLaws {
         var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), "--plant", "--in", root, "answer"]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         start.Environment["MINI_WAIT"] = "120000";
         using (var run = Process.Start(start)!) {
-            var copy = Path.Combine(root, "out", "plant", "0");
-            var library = Path.Combine(copy, "bootstrap", "Laws", "bin", "Release", "net11.0", "Puck.Laws.dll");
-            var clean = Path.Combine(root, "bootstrap", "Laws", "bin", "Release", "net11.0", "Puck.Laws.dll");
+            // Its journal says when its laws run, which is when a machine would stop in it.
             bool Planted() {
-                try {
-                    return File.ReadAllText(Path.Combine(copy, "bootstrap", "Laws", "Answer.cs")).Contains("43", StringComparison.Ordinal) && !File.ReadAllBytes(library).AsSpan().SequenceEqual(File.ReadAllBytes(clean));
-                } catch (IOException) {
-                    return false;  // being written
+                var journals = Directory.Exists(Path.Combine(root, "out", "plant")) ? Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt") : [];
+                if (journals.Length == 0) {
+                    return false;
                 }
+                using var reader = new StreamReader(new FileStream(journals[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                return reader.ReadToEnd().Contains("\tasks\t", StringComparison.Ordinal);
             }
             var clock = Stopwatch.StartNew();
             while (!Planted()) {
-                Assert.True(clock.Elapsed.TotalSeconds < 120 && !run.HasExited, $"the bug was planted and built: {(run.HasExited ? run.StandardOutput.ReadToEnd() : "")}");
+                Assert.True(clock.Elapsed.TotalSeconds < 120 && !run.HasExited, $"the bug was planted and its laws run: {(run.HasExited ? run.StandardOutput.ReadToEnd() : "")}");
                 Thread.Sleep(50);
             }
             run.Kill(true);
             run.WaitForExit();
         }
         Assert.Equal(string.Join('\n', before), string.Join('\n', Files(root)), "every file of the checkout after the kill");
-        var (_, output, _) = Planting.Start(root, 300, "dotnet", Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), "--plant", "--in", root);
-        Assert.Equal(string.Join('\n', before), string.Join('\n', Files(root)), "every file of the checkout after a whole run");
-        foreach (var want in new[] { "noticed   mini: the answer is another | mini/answer", "noticed   mini: the word is another | mini/word", "3 of 3 planted: 2 noticed, 0 harmless, 1 to look at" }) {
-            Assert.True(output.Contains(want, StringComparison.Ordinal), $"the run after it says '{want}': {output}");
+        string Plant(params string[] args) => Planting.Start(root, 300, "dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), "--plant", "--in", root, .. args]).Output;
+        void Says(string output, params string[] all) {
+            foreach (var want in all) {
+                Assert.True(output.Contains(want, StringComparison.Ordinal), $"the run after it says '{want}': {output}");
+            }
         }
+        // The bug the run was killed in is on the disk, with the laws that were running: it is said and left alone, and the rest goes on.
+        var journal = File.ReadAllText(Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt").Single());
+        Says(journal, "\tbegins\tmini: the answer is another\n", "\tasks\tmini: the answer is another\t--first-failure --fast mini/");
+        var output = Plant();
+        Says(output, "UNFINISHED mini: the answer is another", "noticed   mini: the word is another | mini/word", "3 of 3 planted: 1 noticed, 0 harmless, 2 to look at");
+        output = Plant("--retry");
+        Says(output, "noticed   mini: the answer is another | mini/answer", "noticed   mini: the word is another | mini/word (0.1 ms): 42 and forty-three (before)", "3 of 3 planted: 2 noticed, 0 harmless, 1 to look at");
+        Assert.Equal(string.Join('\n', before), string.Join('\n', Files(root)), "every file of the checkout after a whole run");
         Assert.True(output.Contains("NO CHANGE mini: a file nothing compiles", StringComparison.Ordinal), $"a bug that changes no library is none, and it says so: {output}");
         File.AppendAllText(Path.Combine(root, "bootstrap", "Laws", "Answer.cs"), "// not built\n");
-        (_, output, _) = Planting.Start(root, 300, "dotnet", Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), "--plant", "--in", root, "word");
+        File.Delete(Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt").Single());
+        output = Plant("word");
         Assert.True(output.Contains("0 of 1 planted", StringComparison.Ordinal) && output.Contains("its build is not the checkout's in Puck.Laws.dll", StringComparison.Ordinal), $"a checkout whose build is older than its sources is refused: {output}");
     }
 
@@ -138,5 +147,65 @@ public static class PlantingLaws {
             return;
         }
         throw new LawFailure("a copy whose library still held a bug was taken for the checkout");
+    }
+
+    /// <summary>
+    /// Whatever a confined program does, the machine keeps its own: memory taken without end is refused at the bound, bytes written without end and a
+    /// run without end are stopped, and a program left behind ends with the run instead of holding its output open. Each is done here.
+    /// </summary>
+    [Law("runner/planting-confined", Slow = true)]
+    public static void Confinement() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: the bounds on a whole tree of processes are a Windows job object's");
+        }
+        var root = Scratch.Fresh("mini-wild");
+        foreach (var f in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp", "nuget.config", "global.json", ".editorconfig" }) {
+            File.Copy(Path.Combine(Paths.Root, f), Path.Combine(root, f));
+        }
+        var laws = Directory.CreateDirectory(Path.Combine(root, "bootstrap", "Laws")).FullName;
+        File.WriteAllText(Path.Combine(laws, "Laws.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><AssemblyName>Puck.Wild</AssemblyName><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup></Project>\n");
+        File.WriteAllText(Path.Combine(laws, "Program.cs"), """
+            using System.Runtime.InteropServices;
+            switch (args[0]) {
+                case "eat": {
+                    var taken = 0;
+                    unsafe {
+                        while (VirtualAlloc(0, 16 << 20, 0x3000, 4) != 0) { taken += 16; }
+                    }
+                    Console.WriteLine($"refused after {taken}");
+                    Thread.Sleep(60_000);
+                    break;
+                }
+                case "write": {
+                    using var f = File.Create(args[1]);
+                    var some = new byte[1 << 20];
+                    while (true) { f.Write(some); }
+                }
+                case "leave":
+                    Console.WriteLine(System.Diagnostics.Process.Start(Environment.ProcessPath!, [System.Reflection.Assembly.GetExecutingAssembly().Location, "spin"]).Id);
+                    break;
+                case "spin":
+                    while (true) { }
+            }
+            [DllImport("kernel32")] static extern nint VirtualAlloc(nint at, nuint size, uint type, uint protect);
+
+            """);
+        Assert.True(Planting.Build(root) is null, $"the wild program builds: {Planting.Build(root)}");
+        var program = Path.Combine(laws, "bin", "Release", "net11.0", "Puck.Wild.dll");
+        Confined.Ran Run(int seconds, params string[] args) => Confined.Run(new(seconds, Memory: 512, Written: 64), root, null, "dotnet", [program, .. args]);
+
+        var ate = Run(30, "eat");
+        Assert.True(ate.Stopped?.Contains("MiB of the 512 they may hold together", StringComparison.Ordinal) == true && ate.Peak is >= 480 and < 600 && ate.Output.StartsWith("refused after ", StringComparison.Ordinal), $"memory without end stops at the bound: {ate}");
+        var file = Path.Combine(root, "wild.bin");
+        var wrote = Run(30, "write", file);
+        Assert.True(wrote.Stopped == "it wrote over 64 MiB", $"writing without end is stopped: {wrote}");
+        var spun = Run(2, "spin");
+        Assert.True(spun.Stopped == "it did not end in 2 s", $"a run without end is stopped: {spun}");
+        var clock = Stopwatch.StartNew();
+        var left = Run(30, "leave");
+        Assert.True(left is { Stopped: null, Exit: 0, Left: 1 } && clock.Elapsed.TotalSeconds < 20, $"a program left behind is counted, and does not hold the run's output open: {left}, after {clock.Elapsed.TotalSeconds:0} s");
+        var id = int.Parse(left.Output.Trim());
+        Assert.True(!Process.GetProcesses().Any(p => p.Id == id && p.ProcessName == "dotnet" && p.Threads.Count > 0 && !p.HasExited), "and it ends with the run");
+        Console.WriteLine($"runner/planting-confined: stopped at {ate.Peak} MiB committed and at {wrote.Written} MiB written");
     }
 }

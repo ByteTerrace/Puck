@@ -47,7 +47,7 @@ public static class Runner {
     /// <c>--list</c> prints the names only.
     /// <c>--first-failure</c> ends the run with the first law that fails, which is all that planting asks.
     /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
-    /// <c>--plant [word ...]</c> says which small bugs the laws notice (Planting.cs).
+    /// <c>--plant [--jobs n] [--retry] [word ...]</c> says which small bugs the laws notice (Planting.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
     public static int Main(string[] args) {

@@ -21,6 +21,13 @@ namespace Puck.Laws;
 /// before the first bug and again after each one is taken out; where one differs the run ends;</item>
 /// <item>a bug in C# has to change some library, or nothing was planted.</item>
 /// </list>
+/// And it runs wrong machine code, so:
+/// <list type="bullet">
+/// <item>the laws of a planted tree run confined (<see cref="Confined"/>): what they and all they start may commit, write and number is bounded by
+/// the system, and all of it ends with the run;</item>
+/// <item>what is about to be tried is on the disk before it is (<see cref="Journal"/>), so a machine that stops says which bug it stopped in, and the
+/// next run goes on after it.</item>
+/// </list>
 /// A list is blocks of lines, with blank ones between and <c>#</c> before a remark:
 /// <code>
 /// bug: signed &lt; becomes &lt;=
@@ -93,7 +100,6 @@ public static class Planting {
 
     internal static (int Exit, string Output, bool Late) Start(string directory, int seconds, string program, params string[] args) {
         var start = new ProcessStartInfo(program, args) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.Environment[Asked] = "1";
         using var p = Process.Start(start)!;
         var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
         var late = !p.WaitForExit(seconds * 1000);
@@ -107,8 +113,47 @@ public static class Planting {
     internal static string? Build(string root) => Start(root, 600, "dotnet", "build", Project, "-c", "Release", "--nologo", "-v", "q") is { Exit: not 0 } b
         ? b.Output.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.Ordinal))?.Trim() ?? "the build failed" : null;
 
+    /// <summary>
+    /// What a run tries and finds, a line each, on the disk before anything goes on: <c>out/plant/journal-&lt;commit&gt;.txt</c>. A bug that has its
+    /// verdict at this commit is not tried twice. One that was begun and has none is what the machine, or the run, stopped in: it is left alone and
+    /// said, until <c>--retry</c>.
+    /// </summary>
+    internal sealed class Journal {
+        readonly FileStream file;
+        readonly Lock gate = new();
+        public string Path { get; }
+        public Dictionary<string, (string Word, string Line)> Known { get; } = new(StringComparer.Ordinal);
+        public List<string> Open { get; } = [];
+
+        public Journal(string root, string commit) {
+            Path = System.IO.Path.Combine(Directory.CreateDirectory(System.IO.Path.Combine(root, "out", "plant")).FullName, $"journal-{commit[..12]}.txt");
+            foreach (var line in File.Exists(Path) ? File.ReadAllLines(Path) : []) {
+                var parts = line.Split('\t');
+                if (parts is [_, "begins", var begun]) {
+                    Open.Add(begun);
+                } else if (parts is [_, "ends", var ended, var word, var said]) {
+                    Open.Remove(ended);
+                    Known[ended] = (word, said);
+                }
+            }
+            file = new FileStream(Path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        }
+
+        void Write(params string[] parts) {
+            lock (gate) {
+                file.Write(System.Text.Encoding.UTF8.GetBytes($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.f}\t{string.Join('\t', parts.Select(p => p.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ')))}\n"));
+                file.Flush(true);
+            }
+        }
+
+        public void Begins(Bug b) => Write("begins", $"{b.List}: {b.Name}");
+        /// <summary>The laws about to run on it, so that a stop says which of them it was in.</summary>
+        public void Asks(Bug b, string laws) => Write("asks", $"{b.List}: {b.Name}", laws);
+        public void Ends(Bug b, string word, string line) => Write("ends", $"{b.List}: {b.Name}", word, line);
+    }
+
     internal static int Run(string[] args) {
-        var (jobs, root) = (1, Paths.Root);
+        var (jobs, root, retry) = (1, Paths.Root, false);
         var words = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             if (args[i] == "--jobs") {
@@ -116,6 +161,8 @@ public static class Planting {
                     Console.WriteLine("FAIL --jobs takes how many bugs to try at once, 1 to 8; each needs about 1.5 GB");
                     return 1;
                 }
+            } else if (args[i] == "--retry") {
+                retry = true;
             } else if (args[i] == "--in" && ++i < args.Length) {
                 root = Path.GetFullPath(args[i]);  // another tree of this shape: the tool's own law has a small one
             } else {
@@ -131,13 +178,28 @@ public static class Planting {
             Console.WriteLine($"FAIL planting starts from a clean tree, so that what it learns is about a commit; commit this first, or put it aside:\n{status.Output.TrimEnd()}");
             return 1;
         }
+        var commit = Start(root, 60, "git", "rev-parse", "HEAD").Output.Trim();
+        var journal = new Journal(root, commit);
         var verdicts = new List<Verdict>();
-        var queue = new Queue<Bug>(bugs);
+        var queue = new Queue<Bug>();
+        foreach (var b in bugs) {
+            var key = $"{b.List}: {b.Name}";
+            if (journal.Known.TryGetValue(key, out var known)) {
+                verdicts.Add(new(b, known.Word is not ("noticed" or "harmless"), known.Word, known.Line, 0));
+            } else if (!retry && journal.Open.Contains(key)) {
+                verdicts.Add(new(b, true, "UNFINISHED", $"a run at this commit ended while it was in; see {journal.Path}, and try it again with --retry", 0));
+            } else {
+                queue.Enqueue(b);
+            }
+        }
+        foreach (var v in verdicts) {
+            Console.WriteLine($"{v.Word,-9} {v.Bug.List}: {v.Bug.Name} | {v.Why} (before)");
+        }
         string? unsound = null;
         var clock = Stopwatch.StartNew();
-        var threads = Enumerable.Range(0, Math.Min(jobs, bugs.Count)).Select(n => new Thread(() => {
+        var threads = Enumerable.Range(0, Math.Min(jobs, queue.Count)).Select(n => new Thread(() => {
             try {
-                var tree = new Tree(root, n);
+                var tree = new Tree(root, n) { Journal = journal };
                 tree.Ready();
                 if (n == 0) {
                     tree.Holds([.. bugs.SelectMany(b => b.Laws).Distinct()]);  // once: every copy has the same bytes
@@ -149,7 +211,9 @@ public static class Planting {
                             return;
                         }
                     }
+                    journal.Begins(b);
                     var v = tree.Try(b);
+                    journal.Ends(b, v.Word, v.Why);
                     lock (verdicts) {
                         verdicts.Add(v);
                         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{v.Word,-9} {b.List}: {b.Name} | {v.Why} ({v.Seconds:0} s)"));
@@ -179,6 +243,11 @@ public static class Planting {
     internal sealed class Tree {
         readonly string from;
         (string Path, byte[] Was)? planted;
+        Bug? trying;
+
+        public Journal? Journal { get; init; }
+        /// <summary>The most any run of the laws has held committed, in MiB.</summary>
+        public long Peak { get; private set; }
 
         public string Root { get; }
 
@@ -241,6 +310,7 @@ public static class Planting {
             if (failing is not null) {
                 throw new Unsound($"the tree as it is does not pass: {failing}");
             }
+            Console.WriteLine($"the laws hold without a bug, in {Peak} MiB at most of the {new Confined.Bounds(0).Memory} a planted run may take");
         }
 
         void Same(string when) {
@@ -261,9 +331,13 @@ public static class Planting {
 
         /// <summary>The first law that fails, with what it says; null when every one that could run held.</summary>
         string? Laws(int seconds, params string[] args) {
-            var (exit, output, late) = Start(Root, seconds, "dotnet", [Path.Combine(Output(Root), "Puck.Laws.dll"), .. args]);
-            if (late) {
-                return $"the laws did not end in {seconds} s";
+            if (trying is not null) {
+                Journal?.Asks(trying, string.Join(' ', args));
+            }
+            var (exit, output, stopped, peak, _, left) = Confined.Run(new(seconds), Root, new Dictionary<string, string> { [Asked] = "1" }, "dotnet", [Path.Combine(Output(Root), "Puck.Laws.dll"), .. args]);
+            Peak = Math.Max(Peak, peak);
+            if (stopped is not null) {
+                return $"the laws were stopped: {stopped}";
             }
             if (exit == 0) {
                 return null;
@@ -272,7 +346,7 @@ public static class Planting {
             if (failed is [var none] && none.StartsWith("FAIL no law left", StringComparison.Ordinal)) {
                 return null;  // the laws asked for are all slow, and --fast passed over them
             }
-            return failed.Count == 0 ? $"the laws ended with {exit}: {output.Trim().Split('\n')[^1].Trim()}"
+            return failed.Count == 0 ? $"the laws ended with {exit}{(left > 0 ? $", and left {left} programs running" : "")}: {output.Trim().Split('\n')[^1].Trim()}"
                 : failed[0].Length > 260 ? failed[0][5..260] + "..." : failed[0][5..].Trim();
         }
 
@@ -285,7 +359,7 @@ public static class Planting {
             var path = Path.Combine(Root, place);
             var bytes = File.ReadAllBytes(path);
             var text = System.Text.Encoding.UTF8.GetString(bytes);
-            planted = (path, bytes);
+            (planted, trying) = ((path, bytes), b);
             File.WriteAllBytes(path, System.Text.Encoding.UTF8.GetBytes(text.Replace(b.Before, b.After, StringComparison.Ordinal)));
             // The language's sources are compiled by the laws themselves.
             return !path.EndsWith(".cs", StringComparison.Ordinal) ? null : Build(Root) is { } why ? ("NO BUILD", why)
@@ -307,7 +381,7 @@ public static class Planting {
         public void TakeOut() {
             if (planted is { } p) {
                 File.WriteAllBytes(p.Path, p.Was);
-                planted = null;
+                (planted, trying) = (null, null);
                 if (!File.ReadAllBytes(p.Path).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(from, Path.GetRelativePath(Root, p.Path))))) {
                     throw new Unsound($"{p.Path} is not the checkout's after its bug was taken out");
                 }
