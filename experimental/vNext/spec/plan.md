@@ -42,12 +42,16 @@ language, so no module has the name. A module implementing a declared interface 
 An image's header holds `code_key`, not `build_key`: the source also holds the pass, so a `build_key` in the image would
 give a colour edit a new image, a new `sim_plan` (§2) and new state hashes.
 
-**The interface** is the compiler's product (types, signatures, effects, costs, layouts of exported types, the order of
-export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as a digest. The
-**interface hash** is the SHA-256 of those bytes. What others rely on: an image's export ordinals and signature hashes
-are the interface's (`spec/image.md` §2); a module whose interface hash is unchanged by an edit needs no importer
-rebuilt. A **declared interface** (`lang.md` §9) is made from its declaration alone: its own name, its functions'
-signatures, types and effects, and its declared cost ceilings, never an implementer's name or measured costs. Each
+**The interface** is the compiler's product (types, signatures, effects, costs, layouts of exported types, the values of
+exported constants, the order of export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as
+a digest. The **interface hash** is the SHA-256 of those bytes. It holds every type its exports rest on, each with the
+module that declares it: a function that takes `&Vk.Submit` has that struct in its own module's interface, members and
+all. So an importer depends on one hash for each module it imports, whichever module a type comes from. Changing an
+exported struct, enum or constant rebuilds the importers of each module whose interface holds it, and an edit of what is
+not exported, or of the order types and constants stand in, rebuilds none. What others rely on: an image's export
+ordinals and signature hashes are the interface's (`spec/image.md` §2); a module whose interface hash is unchanged by an
+edit needs no importer rebuilt. A **declared interface** (`lang.md` §9) is made from its declaration alone: its own name,
+its functions' signatures, types and effects, and its declared cost ceilings, never an implementer's name or measured costs. Each
 module that implements it is checked against it (the same functions in order, equal signatures, an effect it allows,
 proved costs within the ceilings), records that it implements it, and has it as its interface; so an importer's image
 names one hash and binds, by the seal phase's interface check (`PKM22`), to whichever implementation a plan names. The

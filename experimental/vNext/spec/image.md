@@ -114,7 +114,9 @@ local store, verified against the hashes a verified manifest lists (`spec/releas
 ## 6. What the stub refuses
 
 Every `PKM` code below, plus: bytes whose SHA-256 is not the name the plan gives (`PKM20`); a slot whose target is
-missing or out of range (`PKM21`), of another interface (`PKM22`), or of another signature (`PKM23`). A plan whose code
+missing or out of range (`PKM21`), of another interface (`PKM22`), or of another signature (`PKM23`). A reference is an address in
+a signature, so it is the interface that tells two builds of a shared struct apart: it holds the struct (`spec/plan.md` §1), and images
+that pass one another a struct they disagree about are `PKM22`. A plan whose code
 does not fit the image pool is refused at prepare: `map` gives 101 with nothing mapped, which the node reports as
 `BUD04` (`spec/budget.md` §5).
 
