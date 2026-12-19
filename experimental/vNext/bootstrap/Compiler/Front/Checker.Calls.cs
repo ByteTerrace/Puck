@@ -364,10 +364,7 @@ public sealed partial class Checker {
                     Range = new Range(Root(a.Range.Low), Root(a.Range.High), a.Range.ExcludesZero),
                 };
             }
-            case "abs": {
-                var a = Unwrapped(() => Bind(first, want));
-                return Absolute(a, s, first);
-            }
+            case "abs": return Absolute(Unwrapped(() => Bind(first, want)), s, first);
             case "mul_wide": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
                 if (a.Type.IsUnknown || b.Type.IsUnknown) {
@@ -579,12 +576,16 @@ public sealed partial class Checker {
         return null;
     }
 
-    /// <summary>One operation that saturates: + - * on whole numbers, or a conversion.</summary>
+    // Exclude MIN before negation or abs so its positive result is MAX, even lane by lane.
+    Expr Symmetric(Expr a, Syntax at) {
+        if (a.Type.Pir is not { IsInt: true, IsSigned: true } t || a.Range.Low > Range.Of(t.Element).Low) return a;
+        return Least(at, Arith.Max, a, Constant(new Ty.Plain(t.Element), -Range.Of(t.Element).High), at, at);
+    }
+
     Expr Saturated(Syntax s, Syntax inner, Ty? want) {
-        while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1) {
-            inner = inner.Nodes[0];
-        }
+        while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1) inner = inner.Nodes[0];
         return Unwrapped(() => {
+            if (inner.Kind == SyntaxKind.Unary && inner.Operator is { Kind: TokenKind.Minus }) return Unary(inner, want, true);
             if (inner.Kind == SyntaxKind.Binary && inner.Operator is { Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star }) {
                 var made = Binary(inner, want, Mode.Sat);
                 if (made is Operate { Mode: Mode.Sat }) {
@@ -594,16 +595,14 @@ public sealed partial class Checker {
             }
             if (inner.Kind == SyntaxKind.Invoke && inner.Nodes[0].Kind == SyntaxKind.Name && ArgumentsOf(inner) is [var only]) {
                 var name = inner.Nodes[0].Text;
-                if (name is "round" or "floor") {
+                if (name is "abs" or "round" or "floor" || Conversions.Contains(name)) {
                     ByName(inner, name, null);
-                    return Rounded(inner, name, only.Value, want, Mode.Sat);
-                }
-                if (Conversions.Contains(name)) {
-                    ByName(inner, name, null);
-                    return Conversion(inner, name, only.Value, Mode.Sat);
+                    var x = only.Value;
+                    if (name == "abs") return Absolute(Symmetric(Bind(x, want), x), inner, x);
+                    return name is "round" or "floor" ? Rounded(inner, name, x, want, Mode.Sat) : Conversion(inner, name, x, Mode.Sat);
                 }
             }
-            return Bad("T019", s.Span, "sat takes one +, -, * or conversion, since a sum that saturates twice is not the sum saturated", Replace(s.Span, inner.Text));
+            return Bad("T019", s.Span, "sat takes one +, -, *, abs or conversion, since a sum that saturates twice is not the sum saturated", Replace(s.Span, inner.Text));
         });
     }
 
@@ -652,9 +651,7 @@ public sealed partial class Checker {
     }
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {
-        if (a.Type.IsUnknown) {
-            return a;
-        }
+        if (a.Type.IsUnknown) return a;
         if (a.Type.Pir is not { IsNumeric: true } t) {
             return Bad("T006", inner.Span, $"abs takes a number, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
@@ -663,12 +660,10 @@ public sealed partial class Checker {
         }
         var full = Range.Of(t.Element);
         if (t.IsInt && a.Range.Low == full.Low) {
-            return Bad("R001", inner.Span, $"{t.Element}'s least value has no positive twin, and it is not ruled out", Replace(inner.Span, t.IsVector ? Zero(a.Type) : $"max({inner.Text}, {full.Low + 1})"));
+            return Bad("R001", inner.Span, $"{t.Element}'s least value has no positive twin, and it is not ruled out", Replace(s.Span, $"sat({s.Text})"));
         }
         var value = new Apply(a.Type, UnaryOp.Abs, a);
-        if (t.IsFloat) {
-            return value;
-        }
+        if (t.IsFloat) return value;
         var (low, high) = (BigInteger.Abs(a.Range.Low), BigInteger.Abs(a.Range.High));
         return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero).Saturate(full) };
     }
