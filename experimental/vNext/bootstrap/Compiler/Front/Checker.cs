@@ -632,11 +632,11 @@ public sealed partial class Checker {
     /// <summary>A type that a state field or a struct's member may have: any other, or an array of one.</summary>
     Ty Stored(Syntax s, bool field = false) {
         if (field && s.Text == "stream") return Ty.Stream;
-        if (Viewed(s, false) is { } view) {
-            return view;
-        }
         if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
-            return Type(s);
+            var type = Type(s);
+            if (type != Ty.Host) return type;
+            Error("T026", s.Span, "Host belongs in a function parameter; store the data you need from it instead", Stand(s.Span, "u64"));
+            return Ty.Unknown;
         }
         var element = Stored(s.Nodes[0], field: true);
         if (element.HoldsStream) {

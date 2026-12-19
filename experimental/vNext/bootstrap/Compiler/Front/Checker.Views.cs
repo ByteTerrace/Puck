@@ -30,23 +30,12 @@ public sealed partial class Checker {
         if (inner.Kind != SyntaxKind.ViewType && !(inner.Kind == SyntaxKind.ArrayType && (place || s.Kind == SyntaxKind.ReferenceType)) || inner.Nodes.Count == 0) {
             return null;
         }
-        var element = Stored(inner.Nodes[0]);
-        if (element.HoldsStream) {
-            Error("LAY14", inner.Span, "a stream needs its own state field", Stand(inner.Span, "[u32]"));
-            return Ty.Unknown;
-        }
-        long? count = null;
-        if (inner.Kind == SyntaxKind.ArrayType && inner.Nodes.Count > 1 && (count = Whole(inner.Nodes[1], "a view's length")) is null || element.IsUnknown || element.IsBroken) {
-            return Ty.Unknown;
-        }
-        if (element == Ty.Host || element is Ty.Ref) {
-            Error("T026", inner.Nodes[0].Span, $"memory holds no {element}; a view is of numbers, structs or views", Replace(inner.Nodes[0].Span, "ptr"));
-            return Ty.Unknown;
-        }
+        if (Made(inner) is not (var element, var count)) return Ty.Unknown;
         var view = new Ty.View(element, s.Kind == SyntaxKind.ReferenceType);
-        if (count is { } n) {
+        if (count is { } length) {
+            if (Whole(length, "a view's length") is not { } n) return Ty.Unknown;
             if (n > view.Lengths.High) {
-                Error("R008", inner.Nodes[1].Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(inner.Nodes[1].Span, $"{view.Lengths.High}"));
+                Error("R008", length.Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(length.Span, $"{view.Lengths.High}"));
                 return Ty.Unknown;
             }
             view = view with { Count = (uint)n };
@@ -70,7 +59,7 @@ public sealed partial class Checker {
             Error("LAY14", s.Span, "a stream needs its own state field", Stand(s.Span, "[u32; 1]"));
             return null;
         }
-        return element.IsUnknown || element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
+        return element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
     }
 
     // ---- a view as its parts
