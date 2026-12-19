@@ -159,6 +159,11 @@ public static class Runner {
                 if (thrown is not null) {
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
                 }
+                // Planting runs several of these at once, and what it asks is what the laws make of a bug, not of the collector.
+                if (Planting.Asks) {
+                    (took, left, aside) = (0, 0, 0);
+                    known = meter.Fixtures.Count;
+                }
                 if (took > (long)law.Most << 20) {
                     throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(began)} it began with, and its bound is {law.Most}; bound what it makes, or give it a larger Most and say why");
                 }
