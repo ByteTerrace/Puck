@@ -76,6 +76,12 @@ public sealed unsafe partial class Native : IDisposable {
         return new Native(code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
     }
 
+    /// <summary>Links modules into one text, and maps it so that this platform's C# can call the first module's named functions.</summary>
+    public static Native Enter(IReadOnlyList<Module> modules, string[] called) {
+        var first = modules[0] with { Functions = modules[0].Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
+        return Link([first, .. modules.Skip(1)], [.. called.Select(c => Thunks.Inbound(c).Name)]);
+    }
+
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
     public nint Body(string function) => Base + Code.Function(function).Offset;
 
