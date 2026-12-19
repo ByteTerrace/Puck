@@ -164,6 +164,7 @@ const k_seen: u64 = 56         // u64: now_ns of its first pixel (IMAGE_FIRST_PI
 const k_start: u64 = 64        // u64: when it was to start, the moment it was drawn for (pace)
 const k_skipped: u64 = 72      // u32: starts the pacer skipped before it, to empty the queue
 const k_lead: u64 = 76         // u32: how long before its refresh it was to start, ns
+const k_source: u64 = 80       // u32: what gave its first pixel: 1 IMAGE_FIRST_PIXEL_OUT, 0 nothing yet
 const k_world: u64 = 88        // u64: the world's time it showed, in ticks, 1/65536ths, 0 with no slot
 const now_at: u64 = 248        // u64: scratch, when the part being timed began
 
@@ -963,14 +964,24 @@ fn poll_scanout(host: Host, gpu: ptr, c: ptr) {
         store(u32, source, if host_time then 0 else load(u32, c + c_clock))
         store(u32, source + 4, load(u32, c + c_serial))
         store(u32, gpu + scanouts, wrap(o + 1))
-        if host_time {
-          if load(u64, row + k_id) == id { store(u64, row + k_seen, seen) }
-          store(u64, gpu + pacer + p_anchor, max(load(u64, gpu + pacer + p_anchor), seen))
-          if load(u64, row + k_id) == id and id >= load(u64, gpu + pacer + p_judge) { judge(gpu, id, sat(seen - load(u64, row + k_start))) }
-        }
+        if host_time { let used = first_pixel(gpu, c, id, seen) }
       }
     }
   }
+}
+
+/// A first pixel (IMAGE_FIRST_PIXEL_OUT, in now_ns) that swapchain c reported for present id: the pacer's clock (spec/frame.md
+/// §6). It fixes where the refreshes fall, and judges how long its frame waited. 0 when it is used.
+export fn first_pixel(gpu: ptr, c: ptr, id: u64, seen: u64) -> u32 {
+  let row = cost_of(gpu, id)
+  let mine = load(u64, row + k_id) == id
+  if mine {
+    store(u64, row + k_seen, seen)
+    store(u32, row + k_source, 1)
+  }
+  store(u64, gpu + pacer + p_anchor, max(load(u64, gpu + pacer + p_anchor), seen))
+  if mine and id >= load(u64, gpu + pacer + p_judge) { judge(gpu, id, sat(seen - load(u64, row + k_start))) }
+  return 0
 }
 
 fn destroy_chain(gpu: ptr, k: u32) {
@@ -2317,6 +2328,14 @@ export fn record(gpu: ptr, back: u64) -> ptr { return cost_of(gpu, wrap(load(u64
 
 /// The interval the pacer keeps, ns; 0 where the display says nothing.
 export fn pace_target(gpu: ptr) -> u64 { return load(u64, gpu + pacer + p_target) }
+/// Where the pacer places the refreshes: the newest time its clock gave, now_ns.
+export fn refresh_anchor(gpu: ptr) -> u64 { return load(u64, gpu + pacer + p_anchor) }
+/// What the pacer's clock is for the current swapchain: 1 its first pixels (IMAGE_FIRST_PIXEL_OUT), 0 none.
+export fn clock_source(gpu: ptr) -> u32 {
+  let k = load(u32, gpu + current)
+  if k == none { return 0 }
+  return if load(u32, chain(gpu, k) + c_clock) != 0 then 1 else 0
+}
 /// How many frames came too late for the refresh they were started for.
 export fn too_late(gpu: ptr) -> u32 { return load(u32, gpu + pacer + p_late) }
 

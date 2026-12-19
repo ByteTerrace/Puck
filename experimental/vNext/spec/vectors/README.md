@@ -40,6 +40,7 @@ at the top of the file.
 | `plan/` | bytes | `plan.md` | `plan/<case>`, `plan/edits`, `plan/migrate-runs`, `plan/shrink-refuses` |
 | `source/` | table | `plan.md` §1 | `source/keys` |
 | `frame/` | bytes | `frame.md` §4 | `frame/<case>` |
+| `scanout/` | recorded table | `frame.md` §6 | `gpu/scanout-trust`: one device's present timing reports, with the first each swapchain's check must refuse |
 | `budget` | (laws) | `budget.md` §3 | `budget/need` |
 | `input/` | bytes | `input.md` §2, §5 | `input/<case>` |
 | `recording/` | bytes | `input.md` §2 | `recording/<case>` |

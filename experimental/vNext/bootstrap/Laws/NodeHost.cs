@@ -141,8 +141,11 @@ public sealed unsafe class MappedModules : IDisposable {
             if (entries.ContainsKey(m.Name)) {
                 return;
             }
+            // An interface (Os) has no code of its own: a root given before names its implementation for this platform.
             foreach (var i in m.Imports) {
-                Add(c.Modules[i]);
+                if (c.Modules.TryGetValue(i, out var dependency)) {
+                    Add(dependency);
+                }
             }
             var slots = m.Code!.Imports.Select(i => i.Kind switch {
                 ImportKind.DataCell => CodeSlot.DataCell, ImportKind.Platform => CodeSlot.PlatformThunk,
