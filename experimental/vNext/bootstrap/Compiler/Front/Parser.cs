@@ -769,7 +769,7 @@ public sealed class Parser {
             Type();
             Close(m, SyntaxKind.ReferenceType);
         } else if (Kind != TokenKind.Name || Reserved.Contains(Word)) {
-            Missing("a type", "fixed");
+            Missing("a type", "fixed64");
             Close(m, SyntaxKind.Missing);
         } else {
             Take();
@@ -1183,8 +1183,8 @@ public sealed class Parser {
                 Close(a, SyntaxKind.Error);
                 continue;
             }
-            // load(vec4<u32>, p): a vector's type is a type here, and never the start of a comparison.
-            if (Word is "vec2" or "vec3" or "vec4" && KindAt(1) == TokenKind.Less && KindAt(2) == TokenKind.Name && KindAt(3) == TokenKind.Greater) {
+            // load(u32x4, p): a vector's type is a type here, and never the start of a comparison.
+            if (Word is "fixed64x2" or "fixed64x3" or "fixed64x4" && KindAt(1) == TokenKind.Less && KindAt(2) == TokenKind.Name && KindAt(3) == TokenKind.Greater) {
                 Type();
             } else {
                 Expression();

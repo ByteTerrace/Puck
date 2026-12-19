@@ -15,16 +15,16 @@ The order and punctuation shown are the grammar; whitespace is flexible. Names a
 module Lift
 input lever: Stick
 state {
-  height: fixed = 0
-  offset: fixed = 0.1
+  height: fixed64 = 0
+  offset: fixed64 = 0.1
 }
-const stride: fixed = 0.01
+const stride: fixed64 = 0.01
 tick {
   height = clamp(height + lever.y * stride, -1, 1)
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: f32x2 = (shown(offset), shown(height)),
-         ink: f32x4 = (0, 1, 1, 1) }
+  push { at: float32x2 = (shown(offset), shown(height)),
+         ink: float32x4 = (0, 1, 1, 1) }
   vertex(i: vertex_index) -> position {
     (corner(i) + at, 0, 1)
   }
@@ -42,7 +42,7 @@ world Hall {
 
 The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
-Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `wide(value)` before arithmetic on a narrow field and `narrow(value)` to saturate back. Every state field needs a numeric default. A new field starts there. Changing a constant leaves live state alone.
+Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. Every state field needs a numeric default. A new field starts there. Changing a constant leaves live state alone.
 
 Only the pass uses floats. In the push block, `shown` converts a state snapshot to screen units (one per metre). Push a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown.
 
@@ -54,13 +54,13 @@ Change the offset declaration and insert the migration between the tick and pass
 offset: fixed32 = 0.1
 migrate {
   height = old.height
-  offset = narrow(old.offset)
+  offset = fixed32(old.offset)
 }
 ```
 
 Use the same output directory for both versions. `check` accepts a draft with no old layout and leaves the types of
 `old` reads open. Building it requires the previous plan and layout (`F004` if missing).
-At the next edit remove that migration. Names carry identity. To rename height, write `level: fixed = 0 from height` and use level for its state references. Keep that lineage on later edits.
+At the next edit remove that migration. Names carry identity. To rename height, write `level: fixed64 = 0 from height` and use level for its state references. Keep that lineage on later edits.
 
 ### 3 · Remote lift
 
@@ -83,7 +83,7 @@ world Hall {
 
 ## Beyond the page
 
-What the slice's `vec2` state and the stub need, in the same style: one way to write each thing, and context gives the
+What the slice's `fixed64x2` state and the stub need, in the same style: one way to write each thing, and context gives the
 type. The page above stays the whole of what a world's author meets first.
 
 ### 4 · Values and control
@@ -91,14 +91,14 @@ type. The page above stays the whole of what a world's author meets first.
 ```puck
 module Meter
 input lever: Stick
-struct Reach { low: fixed high: fixed }
+struct Reach { low: fixed64 high: fixed64 }
 state {
-  pos: vec2 = (0, 0)
+  pos: fixed64x2 = (0, 0)
   count: u32 = 0
   retired total
 }
-const limits: [fixed; 3] = (0.25, 0.5, 1)  // a table: read by index
-fn within(x: fixed, reach: Reach) -> fixed {
+const limits: [fixed64; 3] = (0.25, 0.5, 1)  // a table: read by index
+fn within(x: fixed64, reach: Reach) -> fixed64 {
   if x < reach.low { return reach.low }
   return min(x, reach.high)
 }
@@ -115,21 +115,21 @@ tick {
 }
 ```
 
-- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed`, `fixed32`, `vec2` `vec3` `vec4` (of `fixed`, or `vec2<i32>`), a `struct`, an `enum` (§10),
-  and in a pass `f32`, `f32x2` `f32x3` `f32x4`. A number nothing else types is `i32` when whole, else `fixed` (`f32` in a pass).
+- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `fixed64x2` `fixed64x3` `fixed64x4` (of `fixed64`, or `i32x2`), a `struct`, an `enum` (§10),
+  and in a pass `float32`, `float32x2` `float32x3` `float32x4`. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct names its members. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
-- **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed(n)`, `u8(x)`. `fn` sees its parameters
+- **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed64(n)`, `u8(x)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
 - **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` asks `c` before each round and runs at
   most `N`, so it never asks more than `N` times, and a `for` whose length is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
-  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed` always saturates and needs neither.
+  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed64` always saturates and needs neither.
 - **Whole products, and longer numbers.** `mul_wide(a, b)` is all of a product: a `u128` of two `u64`, an `i128` of two `i64`.
   `add_carry(a, b, carry)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a, b, borrow)` gives
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
@@ -230,7 +230,7 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
   do plain stores: write a block, then `store` the word that says it is ready, and whoever `load`s that word sees the block. Only a
   `load` may be seen before an earlier `store`; where that matters, make the store an `exchange` (`pir.md` §3.4).
-- **Four words at once:** `load(vec4<u32>, p)` and `store(vec4<u32>, p, v)` read and write 16 bytes, lowest lane first, at any address.
+- **Four words at once:** `load(u32x4, p)` and `store(u32x4, p, v)` read and write 16 bytes, lowest lane first, at any address.
   The operators and `bswap` work by lane, and `(a.y, a.z, a.w, b.x)` puts lanes together. `sha256_rnds2(hgdc, feba, words)`,
   `sha256_msg1(a, b)` and `sha256_msg2(a, b)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
   `cpuid(leaf, subleaf)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
@@ -518,7 +518,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
-| `T005` `T006` `T007` `T008` | `fixed32` and `fixed` mixed; an operator on the wrong kind; values that do not compare; an address in state |
+| `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |

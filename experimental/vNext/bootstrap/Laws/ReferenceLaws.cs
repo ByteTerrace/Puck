@@ -11,14 +11,14 @@ namespace Puck.Laws;
 public static unsafe class ReferenceLaws {
     const string Source = """
         module Desk
-        struct Seat { name: [u8; 5] taken: u32 at: vec2 score: i64 }
+        struct Seat { name: [u8; 5] taken: u32 at: fixed64x2 score: i64 }
         struct Table { seats: [Seat; 3] open: bool }
         struct Loose { where: ptr count: u16 }
         state {
           rounds: u16 = 7
           tables: [Table; 2] = 0
           last: Seat = 0
-          total: fixed = 0.5
+          total: fixed64 = 0.5
         }
         const second: u32 = 1
 
@@ -61,7 +61,7 @@ public static unsafe class ReferenceLaws {
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var m = c.Modules["Desk"];
         var layout = LayoutDescriptor.Decode(m.Bytes[m.State.Hash]);
-        Assert.Equal("{rounds: u16, tables: [{seats: [{name: [u8; 5], taken: u32, at: vec2<fixed>, score: i64}; 3], open: bool}; 2], last: {name: [u8; 5], taken: u32, at: vec2<fixed>, score: i64}, total: fixed}",
+        Assert.Equal("{rounds: u16, tables: [{seats: [{name: [u8; 5], taken: u32, at: fixed64x2, score: i64}; 3], open: bool}; 2], last: {name: [u8; 5], taken: u32, at: fixed64x2, score: i64}, total: fixed64}",
             layout.Root.ToString(), "the state's layout");
         Assert.Equal((7, 32768L), (BinaryPrimitives.ReadUInt16LittleEndian(layout.Defaults), BinaryPrimitives.ReadInt64LittleEndian(layout.Defaults.AsSpan(layout.Locate("total").Offset))), "the defaults");
         using var native = Native.Load(m.Pir!, ["run"]);

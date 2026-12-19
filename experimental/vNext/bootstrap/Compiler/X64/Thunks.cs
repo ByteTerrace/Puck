@@ -47,7 +47,7 @@ public static class Thunks {
             a.Move(Gpr.Rax, (ulong)Abi.VectorRegisters(s.Args));
         }
         a.Call(Gpr.R11);
-        if (s.Result is { } r && r != Kind.F32) {
+        if (s.Result is { } r && r != Kind.Float32) {
             Extend(a, Gpr.Rax, r);
         }
         if (bytes > 0) {
@@ -91,7 +91,7 @@ public static class Thunks {
         a.LoadControl(control with { Disp = control.Disp + 4 });
         ParallelMove.Emit(a, args.Select((_, i) => (At(to[i], false), At(from[i], true))));
         for (var i = 0; i < args.Count; i++) {
-            if (args[i] == Kind.F32) {
+            if (args[i] == Kind.Float32) {
                 continue;
             }
             if (to[i].Kind == PlaceKind.Gpr) {

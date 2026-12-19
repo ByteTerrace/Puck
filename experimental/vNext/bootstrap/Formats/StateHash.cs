@@ -115,8 +115,8 @@ public static class Restore {
             case Kind.Bool when b[at] > 1:
                 Fail(at, $"a bool holds {b[at]}");
                 break;
-            case Kind.Fixed when BinaryPrimitives.ReadInt64LittleEndian(b[at..]) == long.MinValue:
-                Fail(at, "a fixed holds MIN, which is not a value");
+            case Kind.Fixed64 when BinaryPrimitives.ReadInt64LittleEndian(b[at..]) == long.MinValue:
+                Fail(at, "a fixed64 holds MIN, which is not a value");
                 break;
             case Kind.Fixed32 when BinaryPrimitives.ReadInt32LittleEndian(b[at..]) == int.MinValue:
                 Fail(at, "a fixed32 holds MIN, which is not a value");

@@ -42,9 +42,9 @@ public static class PlantedLaws {
     /// </summary>
     [Law("spirv/built-ins")]
     public static void BuiltIns() {
-        const string Compute = "module b\nfn @e(%x: vec3<u32> @NAME) -> () effect gpu stage compute local(2, 3, 5) {\n  return\n}\n";
-        const string Vertex = "module b\nfn @e(%x: i32 @NAME) -> (vec4<f32> @position) effect gpu stage vertex {\n  %r = const vec4<f32> (0, 0, 0, 1)\n  return %r\n}\n";
-        const string Fragment = "module b\nfn @e(%x: vec4<f32> @NAME) -> (vec4<f32> @location(0)) effect gpu stage fragment {\n  return %x\n}\n";
+        const string Compute = "module b\nfn @e(%x: u32x3 @NAME) -> () effect gpu stage compute local(2, 3, 5) {\n  return\n}\n";
+        const string Vertex = "module b\nfn @e(%x: i32 @NAME) -> (float32x4 @position) effect gpu stage vertex {\n  %r = const float32x4 (0, 0, 0, 1)\n  return %r\n}\n";
+        const string Fragment = "module b\nfn @e(%x: float32x4 @NAME) -> (float32x4 @location(0)) effect gpu stage fragment {\n  return %x\n}\n";
         foreach (var (name, number, text, model, also) in new (string, uint, string, uint, uint[])[] {
             ("global_id", 28, Compute, 5, []), ("local_id", 27, Compute, 5, []), ("group_id", 26, Compute, 5, []), ("vertex_index", 42, Vertex, 0, [0]), ("instance_index", 43, Vertex, 0, [0]), ("frag_coord", 15, Fragment, 4, []),
         }) {
@@ -89,7 +89,7 @@ public static class PlantedLaws {
             Codes(fits ? "" : "R006", $"fn f(x: u32, i: u32) -> u32 {{ return clamp(x, {low}, {high}) }}", $"clamp(x, {low}, {high})");
         }
         foreach (var (low, high, fits) in new[] { ("0.5", "0.5", true), ("min(y, 0.5)", "0.5", true), ("min(y, 1)", "0.5", false), ("-1", "max(y, -1)", true), ("-1", "max(y, -2)", false) }) {
-            Codes(fits ? "" : "R006", $"fn f(x: fixed, y: fixed) -> fixed {{ return clamp(x, {low}, {high}) }}", $"clamp(x, {low}, {high}) of fixed");
+            Codes(fits ? "" : "R006", $"fn f(x: fixed64, y: fixed64) -> fixed64 {{ return clamp(x, {low}, {high}) }}", $"clamp(x, {low}, {high}) of fixed64");
         }
     }
 

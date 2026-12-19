@@ -52,7 +52,7 @@ static class BoundaryLaws {
         var bytes = new byte[Slice.Shape.Size];
         bytes[7] = 128;
         var encoded = LayoutDescriptor.EncodeUnchecked(LayoutRule.State, Slice.Shape.Root, bytes);
-        Assert.Refuses("LAY10", () => LayoutDescriptor.Decode(encoded), "the default starts the arena with fixed MIN");
+        Assert.Refuses("LAY10", () => LayoutDescriptor.Decode(encoded), "the default starts the arena with fixed64 MIN");
     }
 
     [Law("report/one-ascii-line")]

@@ -6,9 +6,9 @@ namespace Puck.Compiler;
 
 /// <summary>A type of the language: PIR's scalars and vectors, records, tables, and what stands for an error.</summary>
 public abstract record Ty {
-    public static readonly Ty Bool = new Plain(PType.Bool), Fixed = new Plain(PType.Fixed), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
-        Float = new Plain(PType.F32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
-        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
+    public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
+        Float32 = new Plain(PType.Float32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
     /// <summary>No value: what a function without a result gives.</summary>
     public static readonly Ty None = new Special("nothing");
     /// <summary>Already reported, or unknown without the predecessor's layout: fits everything, so one error is told once.</summary>
@@ -143,7 +143,7 @@ public abstract record Ty {
 
     /// <summary>A type as the source spells it.</summary>
     public static string Spell(PType t) => !t.IsVector ? t.Kind.Name
-        : t.Kind == Kind.Fixed ? $"vec{t.Lanes}" : t.Kind == Kind.F32 ? $"f32x{t.Lanes}" : $"vec{t.Lanes}<{t.Kind.Name}>";
+        : t.Kind == Kind.Fixed64 ? $"fixed64x{t.Lanes}" : t.Kind == Kind.Float32 ? $"float32x{t.Lanes}" : $"{t.Kind.Name}x{t.Lanes}";
 
     /// <summary>The layout of a type that state, a command or a push block holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
@@ -189,7 +189,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     /// <summary>Everything a scalar of the type can hold.</summary>
     public static Range Of(PType t) => t.Kind switch {
         Kind.Bool => new(0, 1),
-        Kind.Fixed => new(-Formats.Fixed.Max(Kind.Fixed), Formats.Fixed.Max(Kind.Fixed)),
+        Kind.Fixed64 => new(-Formats.Fixed.Max(Kind.Fixed64), Formats.Fixed.Max(Kind.Fixed64)),
         Kind.Fixed32 => new(-Formats.Fixed.Max(Kind.Fixed32), Formats.Fixed.Max(Kind.Fixed32)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),

@@ -111,7 +111,7 @@ public static class Places {
         var places = new Place[results.Count];
         var (ints, floats, stack) = (0, 0, stackArguments);
         for (var i = 0; i < places.Length; i++) {
-            places[i] = results[i] == Kind.F32
+            places[i] = results[i] == Kind.Float32
                 ? floats < 2 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
                 : ints < 2 ? new(PlaceKind.Gpr, ints++ == 0 ? (int)Gpr.Rax : (int)Gpr.Rdx) : new(PlaceKind.Stack, stack++);
         }
@@ -125,7 +125,7 @@ public static class Places {
 public sealed class MachineFunction(string name) {
     public string Name { get; } = name;
     public List<Operation> Operations { get; } = [];
-    /// <summary>Whether each virtual register holds an f32 or four u32 (an xmm) or anything else (a general register).</summary>
+    /// <summary>Whether each virtual register holds an float32 or four u32 (an xmm) or anything else (a general register).</summary>
     public List<bool> IsFloat { get; } = [];
     /// <summary>Whether it holds four u32, which a frame keeps in two slots.</summary>
     public List<bool> IsPacked { get; } = [];
@@ -139,7 +139,7 @@ public sealed class MachineFunction(string name) {
     public int Labels { get; set; }
 
     public int New(Kind k) {
-        IsFloat.Add(k == Kind.F32);
+        IsFloat.Add(k == Kind.Float32);
         IsPacked.Add(false);
         return IsFloat.Count - 1;
     }
@@ -264,7 +264,7 @@ public sealed partial class Selector {
     /// <summary>A compare's operands and what holds of them, a constant on the right where there is one.</summary>
     (Operand[] Uses, Cmp Cmp) Compared(Compare c) {
         var (x, y) = (Of(c.A), Of(c.B));
-        return x[0].IsConstant && x.Length == 1 && c.A.Type.Kind != Kind.F32 ? ([.. y, .. x], Mirrored(c.Op)) : ([.. x, .. y], c.Op);
+        return x[0].IsConstant && x.Length == 1 && c.A.Type.Kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op)) : ([.. x, .. y], c.Op);
     }
 
     /// <summary>
@@ -273,7 +273,7 @@ public sealed partial class Selector {
     /// </summary>
     void Branch(Value condition, bool when, int label) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
-            case Compare c when when && c.A.Type.Kind == Kind.F32: {
+            case Compare c when when && c.A.Type.Kind == Kind.Float32: {
                 // Its inverse is another compare where one of them is no number.
                 var past = Label();
                 Branch(condition, false, past);
@@ -323,7 +323,7 @@ public sealed partial class Selector {
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
                 case If x: jumps.Push(x.Cond.Name); break;
-                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.F32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
+                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.Float32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
                     conditions.Add(s.Cond.Name);
                     break;
                 case Loop l when ((Next)l.Body.Body[^1]).While is { } w:
@@ -341,7 +341,7 @@ public sealed partial class Selector {
         }
     }
 
-    static Kind Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use f32, or convert on the GPU");
+    static Kind Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use float32, or convert on the GPU");
     static Kind[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes * Parts(t.Kind)))];
 
     void Parameters() {
@@ -657,7 +657,7 @@ public sealed partial class Selector {
     /// <summary>A widening keeps its register: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
-        var same = c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
+        var same = c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
         if (same) {
             values[c.Result.Name] = x;
             return;
@@ -875,7 +875,7 @@ public sealed partial class Selector {
     /// <summary>What a condition is, where the operands it is made of are constants, or null.</summary>
     bool? Known(Value condition) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
-            case Compare c when c.A.Type.Kind != Kind.F32 && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
+            case Compare c when c.A.Type.Kind != Kind.Float32 && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
                 var order = Signed(c.A.Type.Kind) ? ((long)x.Constant).CompareTo((long)y.Constant) : x.Constant.CompareTo(y.Constant);
                 return c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, _ => order >= 0 };
             }

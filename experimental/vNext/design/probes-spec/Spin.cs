@@ -51,7 +51,7 @@ static class Spin {
         new Interpreter(module, memory).Call("tick", [after.Blocks[1].Offset], [(ulong)env]);
         arena = memory[..env];
         var x = Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(arena.AsSpan(seat)));
-        var delta = Fixed.Mul(Kind.Fixed, x, Fixed.Literal(Kind.Fixed, "0.01"));
+        var delta = Fixed.Mul(Kind.Fixed64, x, Fixed.Literal(Kind.Fixed64, "0.01"));
         BinaryPrimitives.WriteInt64LittleEndian(arena.AsSpan(96), delta); // spin starts at 0
         var expected = new byte[4096];
         Convert.FromHexString("018000400100").CopyTo(expected, 0);

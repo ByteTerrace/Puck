@@ -5,7 +5,7 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// What one lane of a GPU value may be. A whole number or a bool is exact. An <c>f32</c> is every value the Vulkan specification lets a
+/// What one lane of a GPU value may be. A whole number or a bool is exact. An <c>float32</c> is every value the Vulkan specification lets a
 /// device give: from <see cref="Low"/> to <see cref="High"/>, a zero of either sign being one value. Otherwise nothing is promised of it
 /// (<see cref="Known"/> is false): what an infinity, a NaN or an order that the promised range leaves open has reached.
 ///
@@ -129,7 +129,7 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
     public static May Greatest(May a, May b) => -Least(-a, -b);
     public static May Magnitude(May a) => !a.Known ? Nothing : a.Low >= 0 ? a : a.High <= 0 ? -a : Between(0, Math.Max(-a.Low, a.High));
 
-    /// <summary>A whole number as an f32, correctly rounded either way.</summary>
+    /// <summary>A whole number as an float32, correctly rounded either way.</summary>
     public static May Real32(BigInteger n) {
         var (down, up) = Around((double)n, 0);  // 32 bits are exact in a double
         return Between(down, up);

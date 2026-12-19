@@ -31,37 +31,37 @@ public static class Slice {
 
     public static LayoutDescriptor StickLayout { get; } = new(LayoutRule.State, Stick);
 
-    /// <summary>shape's state: pos and vel, each vec2&lt;fixed&gt; (32 bytes).</summary>
+    /// <summary>shape's state: pos and vel, each fixed64x2 (32 bytes).</summary>
     public static LayoutDescriptor Shape { get; } = new(LayoutRule.State, new StructType(
-        new Field("pos", new VecType(Kind.Fixed, 2)),
-        new Field("vel", new VecType(Kind.Fixed, 2))));
+        new Field("pos", new VecType(Kind.Fixed64, 2)),
+        new Field("vel", new VecType(Kind.Fixed64, 2))));
 
     /// <summary>The world block the composer writes for the slice: the seat 'pad' (spec/layout.md §6).</summary>
     public static LayoutDescriptor WorldBlock { get; } = new(LayoutRule.State, new StructType(
         new Field("seat_pad", "pad", Stick, Seq<string>.Empty)));
 
-    /// <summary>The draw pass's push block by the gpu rule: at (vec2&lt;f32&gt;), size (f32), color (vec4&lt;f32&gt;): 32 bytes.</summary>
+    /// <summary>The draw pass's push block by the gpu rule: at (float32x2), size (float32), color (float32x4): 32 bytes.</summary>
     public static LayoutDescriptor Push { get; } = new(LayoutRule.Gpu, new StructType(
-        new Field("at", new VecType(Kind.F32, 2)),
-        new Field("size", S(Kind.F32)),
-        new Field("color", new VecType(Kind.F32, 4))));
+        new Field("at", new VecType(Kind.Float32, 2)),
+        new Field("size", S(Kind.Float32)),
+        new Field("color", new VecType(Kind.Float32, 4))));
 
     /// <summary>The layout edit 'add spin: fixed = 0': 40 bytes, derived.</summary>
     public static LayoutDescriptor ShapeWithSpin { get; } = new(LayoutRule.State, new StructType(
-        new Field("pos", new VecType(Kind.Fixed, 2)),
-        new Field("vel", new VecType(Kind.Fixed, 2)),
-        new Field("spin", S(Kind.Fixed))));
+        new Field("pos", new VecType(Kind.Fixed64, 2)),
+        new Field("vel", new VecType(Kind.Fixed64, 2)),
+        new Field("spin", S(Kind.Fixed64))));
 
-    /// <summary>The refused edit 'pos: vec2&lt;i32&gt;'.</summary>
+    /// <summary>The refused edit 'pos: i32x2'.</summary>
     public static LayoutDescriptor ShapeIntPos { get; } = new(LayoutRule.State, new StructType(
         new Field("pos", new VecType(Kind.I32, 2)),
-        new Field("vel", new VecType(Kind.Fixed, 2))));
+        new Field("vel", new VecType(Kind.Fixed64, 2))));
 
     /// <summary>A block with every state kind: a pool, a handle into it, a stream, an array, a bool and a default.</summary>
     public static LayoutDescriptor Rich { get; } = MakeRich();
 
     static LayoutDescriptor MakeRich() {
-        var person = new StructType(new Field("pos", new VecType(Kind.Fixed, 2)), new Field("hp", S(Kind.I32)));
+        var person = new StructType(new Field("pos", new VecType(Kind.Fixed64, 2)), new Field("hp", S(Kind.I32)));
         var root = new StructType(new Seq<Field>([
             new Field("count", S(Kind.U32)),
             new Field("alive", S(Kind.Bool)),
@@ -69,13 +69,13 @@ public static class Slice {
             new Field("target", new HandleType("people")),
             new Field("rng", new StreamType()),
             new Field("history", new ArrayType(S(Kind.I16), 3)),
-            new Field("speed", "speed", S(Kind.Fixed), new Seq<string>(["velocity"])),
+            new Field("speed", "speed", S(Kind.Fixed64), new Seq<string>(["velocity"])),
         ]), new Seq<string>(["old_score"]));
         var (size, _, _) = Measure.Struct(root, LayoutRule.State);
         var image = new byte[size];
         var probe = new LayoutDescriptor(LayoutRule.State, root, image);
         var (at, _) = probe.Locate("speed");
-        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(image.AsSpan(at), Fixed.Literal(Kind.Fixed, "0.5"));
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(image.AsSpan(at), Fixed.Literal(Kind.Fixed64, "0.5"));
         var (alive, _) = probe.Locate("alive");
         image[alive] = 1;
         return new LayoutDescriptor(LayoutRule.State, root, image);
@@ -92,10 +92,10 @@ public static class Slice {
         return new LayoutDescriptor(LayoutRule.State, root, image);
     }
 
-    /// <summary>The rename edit, form A's 'position: vec2 = (0, 0) from pos'.</summary>
+    /// <summary>The rename edit, form A's 'position: fixed64x2 = (0, 0) from pos'.</summary>
     public static LayoutDescriptor ShapeRenamed { get; } = new(LayoutRule.State, new StructType(
-        new Field("position", "position", new VecType(Kind.Fixed, 2), new Seq<string>(["pos"])),
-        new Field("vel", new VecType(Kind.Fixed, 2))));
+        new Field("position", "position", new VecType(Kind.Fixed64, 2), new Seq<string>(["pos"])),
+        new Field("vel", new VecType(Kind.Fixed64, 2))));
 
     /// <summary>Every layout the slice's vectors name, by hash.</summary>
     public static LayoutDescriptor Layout(Digest hash) =>
@@ -155,7 +155,7 @@ public static class Slice {
     /// every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).
     /// </summary>
     public static void Tick(Span<long> pos, Span<long> vel, short stickX, short stickY, string accel = Accel) {
-        var f = Kind.Fixed;
+        var f = Kind.Fixed64;
         var a = Fixed.Literal(f, accel);
         var d = Fixed.Literal(f, Drag);
         long[] dir = [Fixed.FromSnorm16(stickX), Fixed.FromSnorm16(stickY)];

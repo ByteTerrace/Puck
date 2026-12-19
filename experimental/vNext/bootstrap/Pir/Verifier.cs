@@ -160,7 +160,7 @@ public static class Verifier {
                 var t = f.Params[i].Type;
                 var ok = (f.Stage, b.Builtin) switch {
                     (Stage.Vertex, "vertex_index" or "instance_index") => t == PType.I32,
-                    (Stage.Fragment, "frag_coord") => t == PType.Vec(Kind.F32, 4),
+                    (Stage.Fragment, "frag_coord") => t == PType.Vec(Kind.Float32, 4),
                     (Stage.Compute, "global_id" or "local_id" or "group_id") => t == PType.Vec(Kind.U32, 3),
                     (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
                     _ => false,
@@ -173,21 +173,21 @@ public static class Verifier {
                 var b = f.ResultBindings[i]!;
                 var t = f.Results[i];
                 var ok = (f.Stage, b.Builtin) switch {
-                    (Stage.Vertex, "position") => t == PType.Vec(Kind.F32, 4) && ++positions == 1,
+                    (Stage.Vertex, "position") => t == PType.Vec(Kind.Float32, 4) && ++positions == 1,
                     (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
                     _ => false,
                 };
                 Require.That(ok, "PIR10", $"{Where}: result {i} is bound {b} with type {t}, which a {f.Stage.ToString().ToLowerInvariant()} entry does not offer; see spec/pir.md §5's table");
             }
             if (f.Stage == Stage.Vertex) {
-                Require.That(positions == 1, "PIR10", $"{Where}: a vertex entry returns exactly one vec4<f32> @position; add it");
+                Require.That(positions == 1, "PIR10", $"{Where}: a vertex entry returns exactly one float32x4 @position; add it");
             }
             Require.That(f.Stage != Stage.Compute || f.Results.Count == 0, "PIR10", $"{Where}: a compute entry returns nothing; write its outputs to storage (later) or remove the results");
         }
 
         void TypeAllowed(PType t, string what) {
-            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"{Where}: {what} is {t}, and a {Named(f.Effect)} function uses no floats, whose bits differ between machines; use fixed, or give the function an effect with floats");
-            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16, "PIR11", $"{Where}: {what} is {t}, outside the GPU subset (bool, i32, u32, f32, f16 and their vectors); convert it on the CPU before pushing it");
+            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"{Where}: {what} is {t}, and a {Named(f.Effect)} function uses no floats, whose bits differ between machines; use fixed64, or give the function an effect with floats");
+            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"{Where}: {what} is {t}, outside the GPU subset (bool, i32, u32, float32, float16 and their vectors); convert it on the CPU before pushing it");
         }
 
         void Define(Value v) {
@@ -364,7 +364,7 @@ public static class Verifier {
                     var bits = b.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr;
                     Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"is not defined on {e}");
                     Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"turns a u32 or a u64 by a count of its own type, not {a} by {t}");
-                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which only integer add, sub and mul take (fixed always saturates, spec/arithmetic.md)");
+                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which only integer add, sub and mul take (fixed64 always saturates, spec/arithmetic.md)");
                     Is(b.Op != Arith.Rem || e.IsInt, "takes integers only (spec/arithmetic.md §3)");
                     break;
                 }
@@ -381,19 +381,19 @@ public static class Verifier {
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
                     if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
-                        Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16, or a CPU vec4<u32>" : "")}, not {u.A.Type}");
+                        Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16, or a CPU u32x4" : "")}, not {u.A.Type}");
                         break;
                     }
                     Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");
                     break;
                 case Sha256Step h:
-                    Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"takes {Sha256Step.Takes(h.Op)} vec4<u32> and gives one");
+                    Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"takes {Sha256Step.Takes(h.Op)} u32x4 and gives one");
                     break;
                 case Xcr0 x:
                     Is(x.Result.Type == PType.Of(Kind.U64), "gives a u64");
                     break;
                 case CpuId c:
-                    Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "takes a leaf and a subleaf, each a u32, and gives a vec4<u32>");
+                    Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "takes a leaf and a subleaf, each a u32, and gives a u32x4");
                     break;
                 case Compare c:
                     Is(c.Result.Type == PType.Bool, "must return bool");
@@ -469,13 +469,13 @@ public static class Verifier {
                 // exact or defined: widening integers, fixed32 → fixed, snorm16 → fixed, int → fixed, any numeric → float, float → float
                 ConvertOp.Convert => a.Kind != b.Kind && (
                     (a.IsInt && b.IsInt && a.Width <= b.Width && (a.IsSigned == b.IsSigned || (!a.IsSigned && a.Width < b.Width)))
-                    || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed)
+                    || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed64)
                     || (a.Kind == Kind.Snorm16 && b.IsFixed)
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
-                ConvertOp.Narrow => (a.Kind == Kind.Fixed && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
+                ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,
                 _ => false,
             };

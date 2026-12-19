@@ -38,7 +38,7 @@ public sealed record ScalarType(Kind Kind) : LType {
 }
 
 public sealed record VecType(Kind Element, int Count) : LType {
-    public override string ToString() => $"vec{Count}<{Element.Name}>";
+    public override string ToString() => $"{Element.Name}x{Count}";
 }
 
 public sealed record ArrayType(LType Element, int Count) : LType {
@@ -316,11 +316,11 @@ static partial class LayoutCheck {
     }
 
     static void StateOnly(LayoutRule rule, LType t) =>
-        Require.That(rule == LayoutRule.State, "LAY04", $"{t} is not allowed by rule gpu: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
+        Require.That(rule == LayoutRule.State, "LAY04", $"{t} is not allowed by rule gpu: state holds no floats, and push and uniform blocks hold only i32, u32, float32, float16 and their vectors, arrays and structs");
 
     static void Allowed(LayoutRule rule, Kind k, LType t) {
         var ok = rule == LayoutRule.State ? !k.IsFloat : k is Kind.I32 or Kind.U32 || k.IsFloat;
-        Require.That(ok, "LAY04", $"{t} is not allowed by rule {rule.ToString().ToLowerInvariant()}: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
+        Require.That(ok, "LAY04", $"{t} is not allowed by rule {rule.ToString().ToLowerInvariant()}: state holds no floats, and push and uniform blocks hold only i32, u32, float32, float16 and their vectors, arrays and structs");
     }
 }
 
@@ -419,7 +419,7 @@ static class LayoutCodec {
         Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "magic is not PUCKLAY version 1; this is not a layout descriptor, or it is from a newer compiler");
         r.Position = 8;
         var ruleValue = r.U32("rule");
-        Require.That(ruleValue is 1 or 2, "LAY04", $"rule {ruleValue} is not 1 (state) or 2 (gpu); state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
+        Require.That(ruleValue is 1 or 2, "LAY04", $"rule {ruleValue} is not 1 (state) or 2 (gpu); state holds no floats, and push and uniform blocks hold only i32, u32, float32, float16 and their vectors, arrays and structs");
         var rule = (LayoutRule)ruleValue;
         var size = (int)r.U32("size");
         var align = (int)r.U32("alignment");

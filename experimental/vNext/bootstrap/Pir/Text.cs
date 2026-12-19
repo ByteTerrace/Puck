@@ -10,10 +10,10 @@ public static class Literals {
     public static string Print(PType t, UInt128 bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
         Kind.Ptr => "null",
-        Kind.Fixed => Formats.Fixed.Shortest(Kind.Fixed, (long)bits),
+        Kind.Fixed64 => Formats.Fixed.Shortest(Kind.Fixed64, (long)bits),
         Kind.Fixed32 => Formats.Fixed.Shortest(Kind.Fixed32, (int)bits),
-        Kind.F32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
-        Kind.F16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
+        Kind.Float32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
+        Kind.Float16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
         _ when t.IsInt || t.Kind == Kind.Snorm16 => Value(t, bits).ToString(CultureInfo.InvariantCulture),
         _ => throw new ArgumentException($"no literal of type {t}"),
     };
@@ -41,18 +41,18 @@ public static class Literals {
                 return text == "true" ? UInt128.One : text == "false" ? UInt128.Zero : null;
             case Kind.Ptr:
                 return text == "null" ? UInt128.Zero : null;  // the one address that code may write down, which nothing lies at
-            case Kind.Fixed or Kind.Fixed32:
+            case Kind.Fixed64 or Kind.Fixed32:
                 if (!Formats.Fixed.IsLiteral(text)) {
                     return null;
                 }
-                var raw = Formats.Fixed.Literal(t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32, text);
-                return t.Kind == Kind.Fixed ? (ulong)raw : (uint)(int)raw;
-            case Kind.F32 or Kind.F16:
+                var raw = Formats.Fixed.Literal(t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32, text);
+                return t.Kind == Kind.Fixed64 ? (ulong)raw : (uint)(int)raw;
+            case Kind.Float32 or Kind.Float16:
                 float f;
                 if (text == "inf") { f = float.PositiveInfinity; }
                 else if (text == "-inf") { f = float.NegativeInfinity; }
                 else if (!float.TryParse(text, NumberStyles.Float, inv, out f) || text.Contains("nan", StringComparison.OrdinalIgnoreCase)) { return null; }
-                return t.Kind == Kind.F32 ? (uint)BitConverter.SingleToInt32Bits(f) : BitConverter.HalfToUInt16Bits((Half)f);
+                return t.Kind == Kind.Float32 ? (uint)BitConverter.SingleToInt32Bits(f) : BitConverter.HalfToUInt16Bits((Half)f);
             default:
                 if (!t.IsInt && t.Kind != Kind.Snorm16 || text.Length > 64 || !BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, inv, out var n)) {
                     return null;

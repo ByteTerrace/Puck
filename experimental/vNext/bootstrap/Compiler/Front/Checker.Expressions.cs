@@ -106,7 +106,7 @@ public sealed partial class Checker {
     // ---- literals
 
     /// <summary>The type a number takes when nothing around it says.</summary>
-    Ty Default(bool whole) => whole ? Ty.I32 : where is Where.Shader or Where.Push ? Ty.Float : Ty.Fixed;
+    Ty Default(bool whole) => whole ? Ty.I32 : where is Where.Shader or Where.Push ? Ty.Float32 : Ty.Fixed64;
 
     Expr Number(Syntax s, Ty? want, bool negative) {
         var text = s.Text;
@@ -126,7 +126,7 @@ public sealed partial class Checker {
         }
         var ty = new Ty.Plain(type);
         if (type.IsFixed) {
-            var ft = type.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
+            var ft = type.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
             try {
                 return Constant(ty, Formats.Fixed.Literal(ft, text));
             } catch (Refusal) {
@@ -191,14 +191,14 @@ public sealed partial class Checker {
         Touch(type, span, current);
         var shader = where == Where.Shader;
         if (mend is not { } at || !shader && where is not (Where.Tick or Where.Migrate) || span.Start <= refused.Start && refused.End <= span.End
-            || type.Leaves.FirstOrDefault(l => shader ? l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32) : l.IsFloat) is not { } leaf) {
+            || type.Leaves.FirstOrDefault(l => shader ? l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32) : l.IsFloat) is not { } leaf) {
             return;
         }
         refused = span;
-        Error(shader ? "E003" : "E001", span, shader ? $"this is {Ty.Spell(leaf)}, and shaders have bool, i32, u32 and f32 only" : Floating, Replace(at, fix(leaf)));
+        Error(shader ? "E003" : "E001", span, shader ? $"this is {Ty.Spell(leaf)}, and shaders have bool, i32, u32 and float32 only" : Floating, Replace(at, fix(leaf)));
     }
 
-    const string Floating = "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed, or compute it in the pass";
+    const string Floating = "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed64, or compute it in the pass";
 
     /// <summary>The last value that Held refused.</summary>
     Span refused = Span.At(-1);
@@ -221,7 +221,7 @@ public sealed partial class Checker {
                     break;
                 }
             }
-            element ??= new Ty.Plain((where is Where.Shader or Where.Push ? Ty.Float : Ty.Fixed).Pir!);
+            element ??= new Ty.Plain((where is Where.Shader or Where.Push ? Ty.Float32 : Ty.Fixed64).Pir!);
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -344,7 +344,7 @@ public sealed partial class Checker {
     Expr Remembered(Ty type, Expr at, Span span) {
         Node(span, "it reads memory");
         var read = new MemoryRead(type, at);
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
     }
 
     static Expr Past(Expr at, long bytes) => bytes == 0 ? at : new Advance(at, Constant(Ty.U64, bytes));
@@ -353,7 +353,7 @@ public sealed partial class Checker {
         var range = flow.Of(p);
         var read = new Read(p);
         // A stick's axis is a snorm16 in the record and a number from -1 to 1 in the language (spec/arithmetic.md §2).
-        return p.Type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) }
+        return p.Type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) }
             : p.Type.Scalar is null ? read : read with { Range = range };
     }
 
@@ -391,8 +391,8 @@ public sealed partial class Checker {
     bool pushEmpty;
     int passBodyAt;
 
-    /// <summary>The type a state value has once shown: fixed numbers become f32, i32 and u32 stay.</summary>
-    static Ty? Presented(Ty type) => type.Held is not { } t ? null : t.IsFixed ? new Ty.Plain(t with { Kind = Kind.F32 })
+    /// <summary>The type a state value has once shown: fixed numbers become float32, i32 and u32 stay.</summary>
+    static Ty? Presented(Ty type) => type.Held is not { } t ? null : t.IsFixed ? new Ty.Plain(t with { Kind = Kind.Float32 })
         : t.Kind is Kind.I32 or Kind.U32 ? type : null;
 
     Expr Selected(Syntax s) {
@@ -522,7 +522,7 @@ public sealed partial class Checker {
             return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
         }
         var pick = new Pick(type, from, leaf, count, lane);
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
+        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
     }
 
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
@@ -764,7 +764,7 @@ public sealed partial class Checker {
 
     static bool Narrower(Ty a, Ty b) {
         static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
-            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Fixed => 13, Kind.F32 => 14, _ => 15,
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Fixed64 => 13, Kind.Float32 => 14, _ => 15,
         };
         return Rank(a) < Rank(b);
     }
@@ -802,8 +802,8 @@ public sealed partial class Checker {
             return Zero(to);
         }
         return (a.Kind, b.Kind) switch {
-            (Kind.Fixed32, Kind.Fixed) => $"wide({text})",
-            (Kind.Fixed, Kind.Fixed32) => $"narrow({text})",
+            (Kind.Fixed32, Kind.Fixed64) => $"fixed64({text})",
+            (Kind.Fixed64, Kind.Fixed32) => $"fixed32({text})",
             (Kind.Bool, _) when !b.IsVector && b.IsNumeric => $"(if {text} then 1 else 0)",
             (_, Kind.Bool) when !a.IsVector && (a.IsNumeric || a.Kind == Kind.Ptr) => a.Kind == Kind.Ptr ? $"({text}) != null" : $"({text}) != 0",
             _ when a.IsInt && (b.IsFixed || b.IsInt || b.IsFloat) && !b.IsVector => $"{Ty.Spell(b)}({text})",
@@ -841,7 +841,7 @@ public sealed partial class Checker {
                     word is null ? Convert(span, e.Type, Ty.I32, Text(span)) : Replace(all, $"{Text(left)} {word} {Text(right)}"));
             }
             if (p.Kind == Kind.Fixed32 && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
-                return Bad("T005", span, "widen a fixed32 before arithmetic, so the sum is kept in full", Replace(span, $"wide({Text(span)})"));
+                return Bad("T005", span, "widen a fixed32 before arithmetic, so the sum is kept in full", Replace(span, $"fixed64({Text(span)})"));
             }
         }
         var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
@@ -854,8 +854,8 @@ public sealed partial class Checker {
         var type = new Ty.Plain(Types.Broadcast(ta, tb));
         var t = type.Type.Element;
         if (op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rem && !t.IsInt) {
-            return Bad("T006", all, $"'{Text(new Span(left.End, right.Start)).Trim()}' takes whole numbers, and this is {type}", op == Arith.Rem && t.Kind == Kind.Fixed && !type.Type.IsVector
-                ? Replace(all, $"({Text(left)} - ({Text(right)}) * fixed(floor(({Text(left)}) / ({Text(right)}))))") : Replace(all, Text(left)));
+            return Bad("T006", all, $"'{Text(new Span(left.End, right.Start)).Trim()}' takes whole numbers, and this is {type}", op == Arith.Rem && t.Kind == Kind.Fixed64 && !type.Type.IsVector
+                ? Replace(all, $"({Text(left)} - ({Text(right)}) * fixed64(floor(({Text(left)}) / ({Text(right)}))))") : Replace(all, Text(left)));
         }
         if (t.IsFloat) {
             return new Operate(type, op, Mode.Proved, a, b);
@@ -870,7 +870,7 @@ public sealed partial class Checker {
     static string Nonzero(PType t) => "(" + string.Join(", ", Enumerable.Repeat("1", t.Lanes)) + ")";
 
     static Expr FixedArithmetic(Arith op, Ty.Plain type, Expr a, Expr b) {
-        var ft = type.Type.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
+        var ft = type.Type.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
         if (a is Literal x && b is Literal y) {
             var t = type.Type.Element;
             return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => {
@@ -1024,7 +1024,7 @@ public sealed partial class Checker {
         if (want is Ty.Ref && e is MemoryRead { Type: Ty.Record named } && named == ((Ty.Ref)want).Target) {
             return Bad("T001", span, $"this is the {named} itself, and {want} is needed here", Insert(span.Start, "&"));
         }
-        var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed) or (Kind.Fixed, Kind.Fixed32) ? "T005" : "T001";
+        var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Fixed64, Kind.Fixed32) ? "T005" : "T001";
         return Bad(code, span, $"this is {e.Type}, and {want} is needed here", Convert(span, e.Type, want, Text(span)));
     }
 }

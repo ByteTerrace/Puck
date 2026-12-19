@@ -11,11 +11,11 @@ namespace Puck.Laws;
 /// </summary>
 public static class GpuPrograms {
     /// <summary>What every program is given: two vectors of words, one of integers, four exact floats, and the push block's members.</summary>
-    public const string Parameters = "%a: vec4<u32>, %b: vec4<u32>, %c: vec4<i32>, %d: vec4<f32>, %f: f32, %g: vec2<f32>, %u: vec3<u32>, %i: i32";
-    public const string Results = "(vec4<u32>, vec4<i32>, vec4<f32>)";
+    public const string Parameters = "%a: u32x4, %b: u32x4, %c: i32x4, %d: float32x4, %f: float32, %g: float32x2, %u: u32x3, %i: i32";
+    public const string Results = "(u32x4, i32x4, float32x4)";
 
     sealed class Generator(Random rng, string name) {
-        static readonly string[] Kinds = ["u32", "i32", "f32", "bool"];
+        static readonly string[] Kinds = ["u32", "i32", "float32", "bool"];
         readonly StringBuilder all = new(), sb = new();
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
@@ -30,7 +30,7 @@ public static class GpuPrograms {
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         static string Element(string t) => t[0] == 'v' ? t[5..^1] : t;
         static int Lanes(string t) => t[0] == 'v' ? t[3] - '0' : 1;
-        static string Vec(string e, int lanes) => lanes == 1 ? e : $"vec{lanes}<{e}>";
+        static string Vec(string e, int lanes) => lanes == 1 ? e : $"{e}x{lanes}";
         static bool Whole(string t) => Element(t) is "u32" or "i32";
         string Type() => wanted.Length > 0 && rng.Next(3) != 0 ? wanted[rng.Next(wanted.Length)] : Vec(Kinds[rng.Next(10) switch { < 3 => 0, < 6 => 1, < 9 => 2, _ => 3 }], rng.Next(2) == 0 ? 1 : rng.Next(2, 5));
 
@@ -52,7 +52,7 @@ public static class GpuPrograms {
                 "bool" => Pick("true", "false"),
                 "u32" => Word(rng).ToString(),
                 "i32" => ((int)Word(rng)).ToString(),
-                _ => Literals.Print(PType.F32, BitConverter.SingleToUInt32Bits(rng.Next(3) == 0 ? rng.Next(-4, 5) : MathF.ScaleB(rng.Next(-1 << 12, 1 << 12), rng.Next(-16, 6)))),
+                _ => Literals.Print(PType.Float32, BitConverter.SingleToUInt32Bits(rng.Next(3) == 0 ? rng.Next(-4, 5) : MathF.ScaleB(rng.Next(-1 << 12, 1 << 12), rng.Next(-16, 6)))),
             };
         }
 
@@ -81,7 +81,7 @@ public static class GpuPrograms {
                 return one.Name;
             }
             if (type == "bool" && rng.Next(12) != 0) {
-                var e = Pick("u32", "i32", "f32");
+                var e = Pick("u32", "i32", "float32");
                 return Def(type, $"{Pick("lt", "le", "gt", "ge", "eq", "ne")} %{Value(e)}, %{Value(e)}");
             }
             if (Lanes(type) == 1 && Taken(scope.Where(v => v.Type != type && Element(v.Type) == type)) is { } wide && rng.Next(4) != 0) {
@@ -103,11 +103,11 @@ public static class GpuPrograms {
             budget--;
             var t = Type();
             var (e, n) = (Element(t), Lanes(t));
-            switch (rng.Next(e == "f32" ? 14 : 17)) {
+            switch (rng.Next(e == "float32" ? 14 : 17)) {
                 case < 3 when Whole(t):
                     Def(t, $"{Pick("add.wrap", "sub.wrap", "mul.wrap", "and", "or", "xor", "min", "max")} {Pair(t)}");
                     break;
-                case < 5 when e == "f32":
+                case < 5 when e == "float32":
                     Def(t, $"{Pick("add", "sub", "mul", "mul", "div", "min", "max")} {Pair(t)}");
                     break;
                 case < 5 when e == "bool":
@@ -137,7 +137,7 @@ public static class GpuPrograms {
                     break;
                 }
                 case 7:
-                    if (e == "f32") {
+                    if (e == "float32") {
                         Def(t, $"{Pick("neg", "abs")} %{Value(t)}");
                     } else if (e == "i32" && rng.Next(2) == 0) {
                         // Neither is the least value's: halve it first.
@@ -166,7 +166,7 @@ public static class GpuPrograms {
                 case 13: {
                     var (from, to) = (Vec(Pick("u32", "i32"), n), n);
                     if (rng.Next(3) == 0) {
-                        Def(Vec("f32", to), $"convert {Vec("f32", to)}, %{Value(from)}");
+                        Def(Vec("float32", to), $"convert {Vec("float32", to)}, %{Value(from)}");
                     } else {
                         var other = Vec(Element(from) == "u32" ? "i32" : "u32", to);
                         Def(other, $"{Pick("wrap", "narrow")} {other}, %{Value(from)}");
@@ -273,7 +273,7 @@ public static class GpuPrograms {
             made.AddRange(scope.Where(v => !made.Contains(v)).OrderBy(_ => rng.Next()).Take(Math.Max(0, 14 - made.Count)).ToList());
             var lanes = new string?[8];
             var at = 0;
-            foreach (var (from, type) in made.Where(v => Element(v.Type) != "f32")) {
+            foreach (var (from, type) in made.Where(v => Element(v.Type) != "float32")) {
                 for (var k = 0; k < Lanes(type); k++, at = (at + 1) % lanes.Length) {
                     var e = Element(type);
                     var one = Lanes(type) == 1 ? from : Def(e, $"extract %{from}, {k}");
@@ -288,9 +288,9 @@ public static class GpuPrograms {
                 }
             }
             // Each float is one more operation on what the program made, so that most need rounding.
-            var floats = Enumerable.Range(0, 4).Select(_ => Def("f32", $"{Pick("add", "sub", "mul", "div")} %{Value("f32")}, %{Value("f32")}")).ToList();
-            string Join(string kind, IEnumerable<string?> parts) => Def($"vec4<{kind}>", $"vec vec4<{kind}>, {string.Join(", ", parts.Select(p => "%" + p))}");
-            Line($"return %{Join("u32", lanes[..4])}, %{Join("i32", lanes[4..])}, %{Join("f32", floats)}");
+            var floats = Enumerable.Range(0, 4).Select(_ => Def("float32", $"{Pick("add", "sub", "mul", "div")} %{Value("float32")}, %{Value("float32")}")).ToList();
+            string Join(string kind, IEnumerable<string?> parts) => Def($"{kind}x4", $"vec {kind}x4, {string.Join(", ", parts.Select(p => "%" + p))}");
+            Line($"return %{Join("u32", lanes[..4])}, %{Join("i32", lanes[4..])}, %{Join("float32", floats)}");
         }
 
         public string Program() {
@@ -307,7 +307,7 @@ public static class GpuPrograms {
             all.Clear().Append(made);
             scope.Clear();
             scope.AddRange(Parameters.Split(", ").Select(p => p[1..].Split(": ")).Select(p => (p[0], p[1])));
-            Function(name, Parameters, ["vec4<u32>", "vec4<i32>", "vec4<f32>"], 36, Finish);
+            Function(name, Parameters, ["u32x4", "i32x4", "float32x4"], 36, Finish);
             return all.ToString();
         }
     }
@@ -330,8 +330,8 @@ public static class GpuPrograms {
     /// run in the fragment, or in the vertex stage, whose whole results the fragment then only passes on.
     /// </summary>
     public static string Module(IReadOnlyList<(int Number, string Text)> programs, bool inVertex, int columns, int rows) {
-        const string Inputs = "%k: u32 @location(0), %a: vec4<u32> @location(1), %b: vec4<u32> @location(2), %c: vec4<i32> @location(3)";
-        var sb = new StringBuilder($"module values\n\npush p size 64 {{\n  0 f: f32\n  8 g: vec2<f32>\n  16 u: vec3<u32>\n  28 i: i32\n  32 scale: vec4<f32>\n  48 turn: vec4<f32>\n}}\n");
+        const string Inputs = "%k: u32 @location(0), %a: u32x4 @location(1), %b: u32x4 @location(2), %c: i32x4 @location(3)";
+        var sb = new StringBuilder($"module values\n\npush p size 64 {{\n  0 f: float32\n  8 g: float32x2\n  16 u: u32x3\n  28 i: i32\n  32 scale: float32x4\n  48 turn: float32x4\n}}\n");
         foreach (var p in programs) {
             sb.Append(p.Text);
         }
@@ -352,15 +352,15 @@ public static class GpuPrograms {
             return (u, i, f);
         }
         const string Push = """
-              %f = push p.f : f32
-              %g = push p.g : vec2<f32>
-              %u = push p.u : vec3<u32>
+              %f = push p.f : float32
+              %g = push p.g : float32x2
+              %u = push p.u : u32x3
               %i = push p.i : i32
-              %scale = push p.scale : vec4<f32>
-              %turn = push p.turn : vec4<f32>
+              %scale = push p.scale : float32x4
+              %turn = push p.turn : float32x4
               %eight = const i32 8
               %part = shr %c, %eight
-              %real = convert vec4<f32>, %part
+              %real = convert float32x4, %part
               %near = mul %real, %scale
               %d = mul %near, %turn
 
@@ -372,36 +372,36 @@ public static class GpuPrograms {
               %one = const i32 1
               %first = lt %v, %one
               %middle = eq %v, %one
-              %low = const vec2<f32> (0.1, 0.1)
-              %right = const vec2<f32> (0.9, 0.3)
-              %down = const vec2<f32> (0.3, 0.9)
+              %low = const float32x2 (0.1, 0.1)
+              %right = const float32x2 (0.9, 0.3)
+              %down = const float32x2 (0.3, 0.9)
               %rest = select %middle, %right, %down
               %corner = select %first, %low, %rest
               %number = wrap u32, %n
               %columns = const u32 {{columns}}
               %x = rem %number, %columns
               %y = div %number, %columns
-              %pixel = vec vec2<u32>, %x, %y
-              %origin = convert vec2<f32>, %pixel
+              %pixel = vec u32x2, %x, %y
+              %origin = convert float32x2, %pixel
               %point = add %origin, %corner
-              %half = const vec2<f32> ({{columns / 2}}, {{rows / 2}})
+              %half = const float32x2 ({{columns / 2}}, {{rows / 2}})
               %grown = div %point, %half
-              %back = const f32 1
+              %back = const float32 1
               %spot = sub %grown, %back
               %px = extract %spot, 0
               %py = extract %spot, 1
-              %far = const f32 0
-              %near1 = const f32 1
-              %position = vec vec4<f32>, %px, %py, %far, %near1
+              %far = const float32 0
+              %near1 = const float32 1
+              %position = vec float32x4, %px, %py, %far, %near1
 
             """;
         var inVertexOnly = inVertex ? run.ToString() : "";
-        sb.Append($"\nfn @place(%v: i32 @vertex_index, %n: i32 @instance_index, {Inputs}) -> (vec4<f32> @position, ");
-        sb.Append(inVertex ? "vec4<u32> @location(0), vec4<i32> @location(1)" : "u32 @location(0), vec4<u32> @location(1), vec4<u32> @location(2), vec4<i32> @location(3)");
+        sb.Append($"\nfn @place(%v: i32 @vertex_index, %n: i32 @instance_index, {Inputs}) -> (float32x4 @position, ");
+        sb.Append(inVertex ? "u32x4 @location(0), i32x4 @location(1)" : "u32 @location(0), u32x4 @location(1), u32x4 @location(2), i32x4 @location(3)");
         sb.Append($") effect gpu stage vertex{(inVertex ? " push p" : "")} {{\n{place}{inVertexOnly}  return %position, {(inVertex ? $"%{ru}, %{ri}" : "%k, %a, %b, %c")}\n}}\n");
-        const string Pixels = "vec4<u32> @location(0), vec4<i32> @location(1), vec4<f32> @location(2)";
+        const string Pixels = "u32x4 @location(0), i32x4 @location(1), float32x4 @location(2)";
         sb.Append(inVertex
-            ? $"\nfn @show(%x: vec4<u32> @location(0), %y: vec4<i32> @location(1)) -> ({Pixels}) effect gpu stage fragment {{\n  %z = const vec4<f32> (0, 0, 0, 0)\n  return %x, %y, %z\n}}\n"
+            ? $"\nfn @show(%x: u32x4 @location(0), %y: i32x4 @location(1)) -> ({Pixels}) effect gpu stage fragment {{\n  %z = const float32x4 (0, 0, 0, 0)\n  return %x, %y, %z\n}}\n"
             : $"\nfn @show({Inputs}) -> ({Pixels}) effect gpu stage fragment push p {{\n{run}  return %{ru}, %{ri}, %{rf}\n}}\n");
         return sb.ToString();
     }

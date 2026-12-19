@@ -43,7 +43,7 @@ public static class FixedLaws {
     }
 
     static Kind FT(string s) => s switch {
-        "fixed" => Kind.Fixed,
+        "fixed64" => Kind.Fixed64,
         "fixed32" => Kind.Fixed32,
         _ => throw new LawFailure($"unknown fixed type {s}"),
     };
@@ -58,7 +58,7 @@ public static class FixedLaws {
         var op = a[0];
         if (op is "from-int") { return S(Fixed.FromInt(FT(a[1]), I(a[2]))); }
         if (op is "to-fixed32") { return S(Fixed.ToFixed32(L(a[1]))); }
-        if (op is "to-fixed") { return S(Fixed.ToFixed(L(a[1]))); }
+        if (op is "to-fixed64") { return S(Fixed.ToFixed(L(a[1]))); }
         if (op is "round") { return S(Fixed.RoundToInt(FT(a[1]), L(a[2]))); }
         if (op is "floor") { return S(Fixed.FloorToInt(FT(a[1]), L(a[2]))); }
         if (op is "snorm16") { return S(Fixed.FromSnorm16(int.Parse(a[1], CultureInfo.InvariantCulture))); }
@@ -71,7 +71,7 @@ public static class FixedLaws {
             var g = Pcg32.SeedField(Digest.Parse(a[1], "LAW", "world"), a[2], a[3]);
             return $"{g.State:x16} {g.Inc:x16}";
         }
-        if (a[1] is "fixed" or "fixed32") {
+        if (a[1] is "fixed64" or "fixed32") {
             var t = FT(a[1]);
             return op switch {
                 "add" => S(Fixed.Add(t, L(a[2]), L(a[3]))),
@@ -111,7 +111,7 @@ public static class FixedLaws {
     public static void RationalAgrees() {
         var rng = new Random(20261218);
         for (var i = 0; i < 200_000; i++) {
-            var t = (i & 1) == 0 ? Kind.Fixed : Kind.Fixed32;
+            var t = (i & 1) == 0 ? Kind.Fixed64 : Kind.Fixed32;
             var max = Fixed.Max(t);
             var a = Pick(rng, max, i);
             var b = Pick(rng, max, i >> 1);
@@ -157,11 +157,11 @@ public static class FixedLaws {
         var rng = new Random(7);
         long[] fixedCases = [0, 1, -1, 262, 393, 58982, 65536, -65536, 32768, long.MaxValue, -long.MaxValue];
         foreach (var raw in fixedCases.Concat(Enumerable.Range(0, 20_000).Select(_ => rng.NextInt64(-(1L << 40), 1L << 40)))) {
-            var text = Fixed.Shortest(Kind.Fixed, raw);
-            Assert.Equal(raw, Fixed.Literal(Kind.Fixed, text), $"Literal(Shortest({raw}) = '{text}')");
+            var text = Fixed.Shortest(Kind.Fixed64, raw);
+            Assert.Equal(raw, Fixed.Literal(Kind.Fixed64, text), $"Literal(Shortest({raw}) = '{text}')");
         }
-        Assert.Equal("0.004", Fixed.Shortest(Kind.Fixed, 262), "0.004's spelling");
-        Assert.Equal("0.9", Fixed.Shortest(Kind.Fixed, 58982), "0.9's spelling");
-        Assert.Equal("-1", Fixed.Shortest(Kind.Fixed, -65536), "-1's spelling");
+        Assert.Equal("0.004", Fixed.Shortest(Kind.Fixed64, 262), "0.004's spelling");
+        Assert.Equal("0.9", Fixed.Shortest(Kind.Fixed64, 58982), "0.9's spelling");
+        Assert.Equal("-1", Fixed.Shortest(Kind.Fixed64, -65536), "-1's spelling");
     }
 }

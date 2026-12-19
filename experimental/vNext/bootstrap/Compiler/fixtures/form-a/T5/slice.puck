@@ -1,19 +1,19 @@
 module Mover
 input stick: Stick
 state {
-  east: fixed = 0 from x
-  y: fixed = 0
+  east: fixed64 = 0 from x
+  y: fixed64 = 0
   travel: fixed32 = 0.25
 }
-const step: fixed = 0.04
+const step: fixed64 = 0.04
 tick {
   east = clamp(east + stick.x * step, -0.8, 0.8)
   y = clamp(y + stick.y * step, -0.8, 0.8)
-  travel = narrow(wide(travel) + stick.x * step)
+  travel = fixed32(fixed64(travel) + stick.x * step)
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: f32x2 = (shown(east), shown(y)),
-         ink: f32x4 = (1, 0.5, 0, 1) }
+  push { at: float32x2 = (shown(east), shown(y)),
+         ink: float32x4 = (1, 0.5, 0, 1) }
   vertex(i: vertex_index) -> position {
     (corner(i) + at, 0, 1)
   }

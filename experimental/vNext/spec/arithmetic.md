@@ -3,7 +3,7 @@
 Every value that reaches simulation state is computed by these exact, machine-independent rules, bit for bit across
 operating systems, instruction sets and back ends. The reference evaluator (`bootstrap/Formats/Fixed.cs`:
 `Puck.Formats.Fixed`, `Int`, `Pcg32`) is also the compiler's constant folder and the oracle for emitted code. Floats
-(`f32`, `f16`) are IEEE 754, never enter simulation or state hashes, and follow `spec/pir.md` §6 on the GPU. Rounding
+(`float32`, `float16`) are IEEE 754, never enter simulation or state hashes, and follow `spec/pir.md` §6 on the GPU. Rounding
 is IEEE 754 `roundTiesToEven` on exact rationals; streams are O'Neill's PCG32-XSH-RR.
 
 ## 1. Notation
@@ -13,16 +13,16 @@ is IEEE 754 `roundTiesToEven` on exact rationals; streams are O'Neill's PCG32-XS
   Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
 - `S_k(n)` saturates an exact integer to `[-2^k + 1, 2^k - 1]`.
 
-## 2. `fixed` (Q48.16) and `fixed32` (Q16.16)
+## 2. `fixed64` (Q48.16) and `fixed32` (Q16.16)
 
 | Type | Storage | Raw range | Value range | One ulp |
 |---|---|---|---|---|
-| `fixed` | `i64` | `[-(2^63 - 1), 2^63 - 1]` | about ±1.4 × 10^14 | 2^-16 = 0.0000152587890625 |
+| `fixed64` | `i64` | `[-(2^63 - 1), 2^63 - 1]` | about ±1.4 × 10^14 | 2^-16 = 0.0000152587890625 |
 | `fixed32` | `i32` | `[-(2^31 - 1), 2^31 - 1]` | about ±32768 | 2^-16 |
 
 The range is symmetric: `i64.MinValue` (`i32.MinValue` for `fixed32`) is excluded (`FIX01`, and `LAY10` on restore in
 `spec/layout.md` §8), so `neg` and `abs` are exact and total. Every operation takes the exact result on operand values,
-rounds once with `RNE` when not a multiple of 2^-16, then saturates (`k = 63` for `fixed`, `31` for `fixed32`):
+rounds once with `RNE` when not a multiple of 2^-16, then saturates (`k = 63` for `fixed64`, `31` for `fixed32`):
 
 | Operation | Exact result, as a raw value |
 |---|---|
@@ -42,12 +42,12 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 
 | From → to | Result |
 |---|---|
-| `fixed32` → `fixed` / `fixed` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
-| integer `i` (any width) → `fixed` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
-| `fixed` or `fixed32` → integer `T`, `round` / `floor` | `RNE(raw / 2^16)` / `floor(raw / 2^16)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
-| `snorm16` `v` → `fixed` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
-| decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → `fixed` / `fixed32` | `RNE(d × 2^16)` on the exact decimal; out of range is refused (`FIX03`) |
-| `fixed`, `fixed32`, integer or `snorm16` → `f32` | nearest `f32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
+| `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
+| integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
+| `fixed64` or `fixed32` → integer `T`, `round` / `floor` | `RNE(raw / 2^16)` / `floor(raw / 2^16)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
+| `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
+| decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → `fixed64` / `fixed32` | `RNE(d × 2^16)` on the exact decimal; out of range is refused (`FIX03`) |
+| `fixed64`, `fixed32`, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 Device axes are quantized to `snorm16` in `[-32767, 32767]` at the tick boundary: `-32768` is never recorded (`INP14`)
 or restored (`LAY10`).
@@ -67,7 +67,7 @@ or restored (`LAY10`).
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
 | `rotl a n`, `rotr a n` | For scalar `u32` or `u64` operands of one type, let `m = n mod w`. Left rotation gives the low `w` bits of `a × 2^m` plus `floor(a / 2^(w − m))`. Right rotation rotates left by `w − m`. |
-| `bswap a` | on `u16`, `u32`, `u64`, and CPU `vec4<u32>` (lane by lane): reverses each element's bytes |
+| `bswap a` | on `u16`, `u32`, `u64`, and CPU `u32x4` (lane by lane): reverses each element's bytes |
 | `popcount a`, `lzcnt a`, `tzcnt a` | on scalar `u32` or `u64`: one-bit count, leading zeros, trailing zeros (zero has no one bits and `w` leading and trailing zeros) |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
 | `mul.wide a b` | exact `u64 × u64 → u128` or `i64 × i64 → i128` |
@@ -104,7 +104,7 @@ state = ((0 × M + inc) + initstate) × M + inc
 |---|---|
 | `FIX01` | `{raw} is not a {type} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{k} - 1)` |
 | `FIX02` | `division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant` |
-| `FIX03` | `literal {text} is outside {type}'s range ±{max}; write a smaller literal or use 'fixed'` |
+| `FIX03` | `literal {text} is outside {type}'s range ±{max}; write a smaller literal or use 'fixed64'` |
 | `FIX04` | `clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds` |
 | `FIX06` | `{op} on {type} overflows: the exact result {n} is outside [{min}, {max}]; prove the range, or write {op}.wrap or {op}.sat` |
 | `FIX07` | `{type} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN` |

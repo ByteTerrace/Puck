@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// An exported function: its signature as the ABI sees it, which an image's records hash, and its types as the language
-/// does, which tell a <c>fixed</c> from the <c>i64</c> that carries it and a struct from another at the same kind of
+/// does, which tell a <c>fixed64</c> from the <c>i64</c> that carries it and a struct from another at the same kind of
 /// address; its effect, by which each caller asks what matters to it; and its cost classes (the power of two each cost stays under).
 /// </summary>
 public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect, byte Operations, byte Stack);

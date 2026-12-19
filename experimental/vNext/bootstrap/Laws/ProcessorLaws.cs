@@ -11,7 +11,7 @@ public static unsafe class ProcessorLaws {
     // The first three words are feature masks. An out-of-bounds query is recorded even if its result is ignored.
     const string Answers = """
         cell answers
-        fn cpuid(leaf: u32, sub: u32) -> vec4<u32> {
+        fn cpuid(leaf: u32, sub: u32) -> u32x4 {
           let p = address(answers)
           if sub == 0 {
             if leaf == 0 { return (load(u32, p + 12), 0, 0, 0) }

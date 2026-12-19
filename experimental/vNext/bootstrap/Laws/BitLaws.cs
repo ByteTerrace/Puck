@@ -155,7 +155,7 @@ public static unsafe class BitLaws {
         Assert.Equal(0x3412L, native.Call("half", 0x1234) & 0xFFFF, "a u16's bytes");
         foreach (var (body, code, mended) in new[] {
             ("fn f(x: i32) -> u32 { return rotl(x, 3) }", "T001", "rotl(u32(x), 3)"), ("fn f(x: u64, n: u32) -> u64 { return rotr(x, n) }", "T001", "rotr(x, u64(n))"),
-            ("fn f(x: i64) -> u64 { return popcount(x) }", "T001", "popcount(u64(x))"), ("fn f(x: fixed) -> u32 { return bswap(x) }", "T001", "return 0"),
+            ("fn f(x: i64) -> u64 { return popcount(x) }", "T001", "popcount(u64(x))"), ("fn f(x: fixed64) -> u32 { return bswap(x) }", "T001", "return 0"),
             ("fn f(x: u16) -> u32 { return lzcnt(x) }", "T001", "lzcnt(u32(x))"), ("fn f(x: u32) -> u32 { return rotl(x) }", "T018", "rotl(x, 0)"),
             // The count takes the word's type, so the fix converts the count and never the word.
             ("fn f(x: u32, n: i32) -> u32 { return rotl(x, n) }", "T001", "rotl(x, u32(n))"), ("fn f(x: u32, n: i32) -> u32 { return rotl(x, abs(max(n, 0))) }", "T001", "rotl(x, u32(abs(max(n, 0))))"),
@@ -273,12 +273,12 @@ public static unsafe class BitLaws {
     const string Pixels = """
         module bits
 
-        fn @whole(%at: f32) -> (u32) effect floats {
+        fn @whole(%at: float32) -> (u32) effect floats {
           %zero = const u32 0
           %one = const u32 1
           %n = loop bound 64 carry(%k: u32 = %zero) -> (u32) {
             %next = add %k, %one
-            %edge = convert f32, %next
+            %edge = convert float32, %next
             %more = lt %edge, %at
             %r = select %more, %next, %k
             next %r while %more
@@ -286,7 +286,7 @@ public static unsafe class BitLaws {
           return %n
         }
 
-        fn @bits(%pixel: vec4<f32> @frag_coord) -> (vec4<f32> @location(0)) effect gpu stage fragment {
+        fn @bits(%pixel: float32x4 @frag_coord) -> (float32x4 @location(0)) effect gpu stage fragment {
           %px = extract %pixel, 0
           %py = extract %pixel, 1
           %x = call @whole(%px) -> (u32)
@@ -346,9 +346,9 @@ public static unsafe class BitLaws {
           %t2 = shr %s7, %sixteen
           %b2 = and %t2, %byte
           %b3 = shr %s7, %high
-          %bytes = vec vec4<u32>, %b0, %b1, %b2, %b3
-          %f = convert vec4<f32>, %bytes
-          %scale = const f32 255
+          %bytes = vec u32x4, %b0, %b1, %b2, %b3
+          %f = convert float32x4, %bytes
+          %scale = const float32 255
           %color = div %f, %scale
           return %color
         }

@@ -180,8 +180,8 @@ laws: x86/
 
 bug: a fixed becomes a float of the other sign's scale
 in: bootstrap/Compiler/X64/Emitter.cs
-- Kind.Fixed or Kind.Fixed32 => 1f / 65536
-+ Kind.Fixed => 1f / 65536, Kind.Fixed32 => 1f / 65535
+- Kind.Fixed64 or Kind.Fixed32 => 1f / 65536
++ Kind.Fixed64 => 1f / 65536, Kind.Fixed32 => 1f / 65535
 laws: x86/
 
 bug: a compare with 0 for < tests for equal

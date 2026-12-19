@@ -161,7 +161,7 @@ public static unsafe class X64PassLaws {
     [Law("x86/last-word-over-the-edge")]
     public static void LastWord() {
         var bytes = Enumerable.Range(1, 64).Select(i => (byte)i).ToArray();
-        foreach (var type in new[] { "u128", "vec4<u32>", "vec4<u64>", "vec4<u128>" }) {
+        foreach (var type in new[] { "u128", "u32x4", "u64x4", "u128x4" }) {
             foreach (var step in new[] { int.MinValue, -1, 0, int.MaxValue }) {
                 foreach (var offset in new[] { 0, int.MaxValue - 8, int.MaxValue - 7, int.MaxValue }) {
                     var before = step == -1 ? int.MinValue : 0;
@@ -199,7 +199,7 @@ public static unsafe class X64PassLaws {
                     fixed (byte* src = bytes, dst = target) {
                         native.Call("copy", (nint)src - distance, (nint)dst - distance);
                     }
-                    var size = type switch { "vec4<u128>" => 64, "vec4<u64>" => 32, _ => 16 };
+                    var size = type switch { "u128x4" => 64, "u64x4" => 32, _ => 16 };
                     Assert.Bytes(bytes[..size], target[..size], $"{type} at {step} + {offset}");
                 }
             }
@@ -238,7 +238,7 @@ public static unsafe class X64PassLaws {
         var types = string.Join(", ", ids.Select(_ => "ptr"));
         var parameters = string.Join(", ", ids.Select(i => $"%a{i}: ptr"));
         var text = new StringBuilder($"module across\nfn @back({parameters}) -> ({types}) effect node {{\n return {List("a")}\n}}\n"
-            + "fn @main(%self: ptr, %n: i64) -> () effect node {\n %v = load vec4<u32>, %self + 0\n");
+            + "fn @main(%self: ptr, %n: i64) -> () effect node {\n %v = load u32x4, %self + 0\n");
         foreach (var i in ids) {
             text.Append($" %p{i} = index %self, %n, {places[i].scale}\n %q{i} = offset %p{i} + {places[i].step}\n");
         }
@@ -346,8 +346,8 @@ public static unsafe class X64PassLaws {
                 var module = Read($$"""
                     module floats
                     fn @main(%self: ptr) -> (u32) effect node {
-                      %x = load f32, %self + 0
-                      %y = load f32, %self + 4
+                      %x = load float32, %self + 0
+                      %y = load float32, %self + 4
                       %z = const u32 0
                       %yes = const bool true
                       %no = const bool false

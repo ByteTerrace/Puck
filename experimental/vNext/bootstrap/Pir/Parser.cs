@@ -251,7 +251,7 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
-        if (t.Text is "vec2" or "vec3" or "vec4") {
+        if (t.Text is "fixed64x2" or "fixed64x3" or "fixed64x4") {
             Expect("<");
             var e = Take(T.Word, "a scalar type");
             Expect(">");
@@ -260,7 +260,7 @@ public sealed class Parser {
         return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : PType.Of(Scalar(t));
     }
 
-    static Kind Scalar(Token t) => Kinds.Named(t.Text) ?? throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed, fixed32, snorm16, f16, f32, ptr, vecN<...>)", t.Text);
+    static Kind Scalar(Token t) => Kinds.Named(t.Text) ?? throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed64, fixed32, snorm16, float16, float32, ptr, ...xN)", t.Text);
 
     PushBlock Push() {
         Expect("push");

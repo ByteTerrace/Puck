@@ -675,13 +675,13 @@ public sealed class Lowering {
                     // ((i - 1) / 2, 1/2 at i = 1 and -1/2 elsewhere): shape.pir's corner.
                     var i = One(c.At);
                     var one = Constant(PType.I32, 1);
-                    var half = Constant(PType.F32, Bits(0.5f));
+                    var half = Constant(PType.Float32, Bits(0.5f));
                     var from = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, i, one), "t", PType.I32);
-                    var x = Emit(v => new Conversion(v, ConvertOp.Convert, from), "t", PType.F32);
-                    var across = Emit(v => new Binary(v, Arith.Mul, Mode.Proved, x, half), "x", PType.F32);
+                    var x = Emit(v => new Conversion(v, ConvertOp.Convert, from), "t", PType.Float32);
+                    var across = Emit(v => new Binary(v, Arith.Mul, Mode.Proved, x, half), "x", PType.Float32);
                     var top = Emit(v => new Compare(v, Cmp.Eq, i, one), "top", PType.Bool);
-                    var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.F32, Bits(-0.5f))), "y", PType.F32);
-                    return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.F32, 2))];
+                    var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.Float32, Bits(-0.5f))), "y", PType.Float32);
+                    return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.Float32, 2))];
                 }
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");

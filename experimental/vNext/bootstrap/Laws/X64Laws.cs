@@ -13,11 +13,11 @@ public static class X64Laws {
     /// <summary>One function for every operation and type the vectors name; <c>op_type</c>, with '.' as '_'.</summary>
     static string Operations() {
         var sb = new System.Text.StringBuilder("module m\n");
-        foreach (var t in new[] { "fixed", "fixed32" }) {
+        foreach (var t in new[] { "fixed64", "fixed32" }) {
             foreach (var op in new[] { "add", "sub", "mul", "min", "max" }) {
                 sb.Append(Pure($"{op}_{t}", $"%a: {t}, %b: {t}", t, $"  %r = {op} %a, %b\n"));
             }
-            var most = t == "fixed" ? "140737488355327.99998" : "32767.99998";
+            var most = t == "fixed64" ? "140737488355327.99998" : "32767.99998";
             sb.Append(Pure($"div_{t}", $"%a: {t}, %b: {t}", t, $"  %d = prove %b, -{most}, {most}, nonzero\n  %r = div %a, %d\n"));
             sb.Append(Pure($"neg_{t}", $"%a: {t}", t, "  %r = neg %a\n"));
             sb.Append(Pure($"abs_{t}", $"%a: {t}", t, "  %r = abs %a\n"));
@@ -30,8 +30,8 @@ public static class X64Laws {
             }
         }
         sb.Append(Pure("crc32", "%a: u32, %b: u64", "u32", "  %r = crc32 %a, %b\n"));
-        sb.Append(Pure("narrow", "%a: fixed", "fixed32", "  %r = narrow fixed32, %a\n"));
-        sb.Append(Pure("widen", "%a: fixed32", "fixed", "  %r = convert fixed, %a\n"));
+        sb.Append(Pure("narrow", "%a: fixed64", "fixed32", "  %r = narrow fixed32, %a\n"));
+        sb.Append(Pure("widen", "%a: fixed32", "fixed64", "  %r = convert fixed64, %a\n"));
         foreach (var t in Ints) {
             var it = Kinds.Named(t)!.Value;
             foreach (var op in new[] { "add", "sub", "mul" }) {
@@ -123,9 +123,9 @@ public static class X64Laws {
                     }
                     var (function, type, operands) = a[0] switch {
                         "to-fixed32" => ("narrow", "fixed32", a[1..]),
-                        "to-fixed" => ("widen", "fixed", a[1..]),
+                        "to-fixed64" => ("widen", "fixed64", a[1..]),
                         "round" or "floor" => ($"{a[0]}_{a[1]}", "i64", a[2..]),
-                        "snorm16" => ("snorm_fixed", "fixed", a[1..]),
+                        "snorm16" => ("snorm_fixed64", "fixed64", a[1..]),
                         "crc32" => ("crc32", "u32", a[2..]),
                         "from-int" => (I(a[2]) < long.MinValue || I(a[2]) > long.MaxValue ? $"from_u64_{a[1]}" : $"from_i64_{a[1]}", a[1], a[2..]),
                         _ => ($"{a[0].Replace('.', '_')}_{a[1]}", a[1], a[2..]),
@@ -209,7 +209,7 @@ public static class X64Laws {
     public static void FixedRandom() {
         var rng = new Random(1);
         for (var i = 0; i < 120_000; i++) {
-            var t = (i & 1) == 0 ? Kind.Fixed : Kind.Fixed32;
+            var t = (i & 1) == 0 ? Kind.Fixed64 : Kind.Fixed32;
             var (a, b) = (Pick(rng, Fixed.Max(t)), Pick(rng, Fixed.Max(t)));
             var n = t.Name;
             void Same(string op, long want, params BigInteger[] args) => Assert.Equal(want, Value(op is "round" or "floor" ? "i64" : n, Run($"{op}_{n}", args)), $"{op} {n} {string.Join(' ', args)}");
@@ -226,7 +226,7 @@ public static class X64Laws {
             if (b != 0) {
                 Same("div", Fixed.Div(t, a, b), a, b);
             }
-            if (t == Kind.Fixed) {
+            if (t == Kind.Fixed64) {
                 Assert.Equal(Fixed.ToFixed32(a), Value("fixed32", Run("narrow", a)), $"narrow {a}");
             }
         }
@@ -235,9 +235,9 @@ public static class X64Laws {
     /// <summary>Every pair of ±2^i, ±2^i ± 1: where a result lands exactly on a tie, on MIN or just past an end.</summary>
     [Law("x86/fixed-powers")]
     public static void FixedPowers() {
-        foreach (var t in new[] { Kind.Fixed, Kind.Fixed32 }) {
+        foreach (var t in new[] { Kind.Fixed64, Kind.Fixed32 }) {
             var n = t.Name;
-            var values = Enumerable.Range(0, t == Kind.Fixed ? 63 : 31).SelectMany(i => new[] { 1L << i, (1L << i) - 1, (1L << i) + 1 })
+            var values = Enumerable.Range(0, t == Kind.Fixed64 ? 63 : 31).SelectMany(i => new[] { 1L << i, (1L << i) - 1, (1L << i) + 1 })
                 .SelectMany(v => new[] { v, -v }).Append(Fixed.Max(t)).Append(-Fixed.Max(t)).Where(v => Math.Abs(v) <= Fixed.Max(t)).Distinct().ToList();
             foreach (var a in values) {
                 foreach (var b in values) {
@@ -255,7 +255,7 @@ public static class X64Laws {
     [Law("x86/snorm16-all")]
     public static void Snorm16() {
         for (int v = short.MinValue; v <= short.MaxValue; v++) {
-            Assert.Equal(Fixed.FromSnorm16(v), Value("fixed", Run("snorm_fixed", v)), $"snorm16 {v} to fixed");
+            Assert.Equal(Fixed.FromSnorm16(v), Value("fixed64", Run("snorm_fixed64", v)), $"snorm16 {v} to fixed64");
             Assert.Equal(Fixed.FromSnorm16(v), Value("fixed32", Run("snorm_fixed32", v)), $"snorm16 {v} to fixed32");
         }
     }
@@ -312,7 +312,7 @@ public static class X64Laws {
                         Assert.Equal(Int.Sat(u, a), Value(u.Name, Run($"narrow_{n}_{u.Name}", a)), $"narrow {n} {a} to {u.Name}");
                     }
                 }
-                Assert.Equal(Fixed.FromInt(Kind.Fixed, a), Value("fixed", Run($"from_{n}_fixed", a)), $"{n} {a} to fixed");
+                Assert.Equal(Fixed.FromInt(Kind.Fixed64, a), Value("fixed64", Run($"from_{n}_fixed64", a)), $"{n} {a} to fixed64");
                 Assert.Equal(Fixed.FromInt(Kind.Fixed32, a), Value("fixed32", Run($"from_{n}_fixed32", a)), $"{n} {a} to fixed32");
             }
         }

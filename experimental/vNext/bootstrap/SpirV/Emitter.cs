@@ -25,7 +25,7 @@ sealed class Emitter {
             Kind.Bool => asm.TypeBool(),
             Kind.I32 => asm.TypeInt(32, true),
             Kind.U32 => asm.TypeInt(32, false),
-            Kind.F32 => asm.TypeFloat(32),
+            Kind.Float32 => asm.TypeFloat(32),
             _ => throw new BackEndDefect($"{t} reached emission; lowering refuses types outside the subset"),
         };
         return t.IsVector ? asm.TypeVector(scalar, (uint)t.Lanes) : scalar;

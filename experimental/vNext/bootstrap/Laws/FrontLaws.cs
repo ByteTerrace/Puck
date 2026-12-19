@@ -34,7 +34,7 @@ public static partial class FrontLaws {
             var blocks = LanguageExamples();
             Clean(blocks[0], "lang.md §1");
             var split = blocks[1].IndexOf("migrate", StringComparison.Ordinal);
-            var narrowed = blocks[0].Replace("offset: fixed = 0.1", blocks[1][..split].Trim(), StringComparison.Ordinal).Replace("pass paint", blocks[1][split..] + "pass paint", StringComparison.Ordinal);
+            var narrowed = blocks[0].Replace("offset: fixed64 = 0.1", blocks[1][..split].Trim(), StringComparison.Ordinal).Replace("pass paint", blocks[1][split..] + "pass paint", StringComparison.Ordinal);
             Clean(narrowed, "lang.md §2");
             Clean(blocks[0][..blocks[0].IndexOf("world Hall", StringComparison.Ordinal)] + blocks[2], "lang.md §3");
             foreach (var (b, i) in blocks.Skip(3).Select((b, i) => (b, i))) {
@@ -55,25 +55,25 @@ public static partial class FrontLaws {
         module Lift
         input lever: Stick
         state {
-          height: fixed = 0
-          offset: fixed = 0.1
+          height: fixed64 = 0
+          offset: fixed64 = 0.1
           small: fixed32 = 0
           count: i32 = 0
           on: bool = false
-          at: vec2 = (0, 0)
+          at: fixed64x2 = (0, 0)
         }
-        const stride: fixed = 0.01
+        const stride: fixed64 = 0.01
         const primes: [u32; 3] = (2, 3, 5)
         struct Pair { a: i32 b: i32 }
-        fn twice(x: fixed) -> fixed { return x * 2 }
-        fn half(x: f32) -> f32 { return x * 0.5 }
+        fn twice(x: fixed64) -> fixed64 { return x * 2 }
+        fn half(x: float32) -> float32 { return x * 0.5 }
         tick {
           let step = lever.y * stride
           height = clamp(height + step, -1, 1)
         }
         pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-          push { at2: f32x2 = (shown(offset), shown(height)),
-                 ink: f32x4 = (0, 1, 1, 1) }
+          push { at2: float32x2 = (shown(offset), shown(height)),
+                 ink: float32x4 = (0, 1, 1, 1) }
           vertex(i: vertex_index) -> position {
             (corner(i) + at2, 0, 1)
           }
@@ -170,23 +170,23 @@ public static partial class FrontLaws {
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
         ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
-        ("S001", Lift, "offset: fixed = 0.1", "offset fixed = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
+        ("S001", Lift, "offset: fixed64 = 0.1", "offset fixed64 = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
         ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),
         ("S007", Lift, "height = clamp", "on = on && true height = clamp"), ("S008", Lift, "height = clamp", "on = 0 < count < 3 height = clamp"),
-        ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed", "height: fixed"), ("N002", Lift, "fn twice(x: fixed)", "export fn tick() { }\n        fn twice(x: fixed)"),
+        ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed64", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed64", "height: fixed64"), ("N002", Lift, "fn twice(x: fixed64)", "export fn tick() { }\n        fn twice(x: fixed64)"),
         ("N003", Lift, "pass paint", "tick { }\npass paint"), ("N004", Stub, "import Math", "import Mth"), ("N005", Stub, "foreign win64 {", "foreign win32 {"), ("N006", Lift, "= 0.01", "= stride"),
         ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.y", "lever.yy"),
         ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
         ("T001", Lift, "height = clamp", "count = height height = clamp"), ("T002", Lift, "count: i32 = 0", "count: i32 = 3000000000"), ("T002", Lift, "small: fixed32 = 0", "small: fixed32 = 40000"), ("T003", Lift, "count: i32 = 0", "count: i32 = 1.5"),
-        ("T004", Lift, "at: vec2 = (0, 0)", "at: vec2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
-        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Stick", "input lever: fixed"), ("T009", Lift, "seat pad: Stick", "seat pad: Wheel"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
+        ("T004", Lift, "at: fixed64x2 = (0, 0)", "at: fixed64x2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
+        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Stick", "input lever: fixed64"), ("T009", Lift, "seat pad: Stick", "seat pad: Wheel"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
         ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(1, 2, 1).sum & 255)"),
-        ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: vec2"), ("T013", Lift, "at: vec2 =", "at: vec2<ptr> ="), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
-        ("T015", Lift, "const stride: fixed = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "(2, 3, 5)", "(2, 3)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: vec2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
-        ("T019", Lift, "height + step", "wide(height) + step"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
-        ("T023", Lift, "ink: f32x4 =", "a1: f32x4 = (0, 0, 0, 0), a2: f32x4 = (0, 0, 0, 0), a3: f32x4 = (0, 0, 0, 0), a4: f32x4 = (0, 0, 0, 0), a5: f32x4 = (0, 0, 0, 0), a6: f32x4 = (0, 0, 0, 0), a7: f32x4 = (0, 0, 0, 0), ink: f32x4 ="),
+        ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("T013", Lift, "at: fixed64x2 =", "at: ptrx2 ="), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
+        ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "(2, 3, 5)", "(2, 3)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: fixed64x2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
+        ("T019", Lift, "height + step", "fixed64(height) + step"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
+        ("T023", Lift, "ink: float32x4 =", "a1: float32x4 = (0, 0, 0, 0), a2: float32x4 = (0, 0, 0, 0), a3: float32x4 = (0, 0, 0, 0), a4: float32x4 = (0, 0, 0, 0), a5: float32x4 = (0, 0, 0, 0), a6: float32x4 = (0, 0, 0, 0), a7: float32x4 = (0, 0, 0, 0), ink: float32x4 ="),
         ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
-        ("T027", Kinds, "enum Phase: u32", "enum Phase: fixed"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "busy = 1", "busy = 0"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "busy = 1", "busy"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
+        ("T027", Kinds, "enum Phase: u32", "enum Phase: fixed64"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "busy = 1", "busy = 0"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "busy = 1", "busy"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
         ("T002", Kinds, "right = 1", "right = 256"), ("A004", Kinds, "right = 1", "right = if most > 1 then 1 else 2"), ("N002", Kinds, "right = 1", "left = 1"), ("F001", Kinds, "from working", "from idle"), ("F002", Kinds, "retired gone = 3", "retired idle = 3"), ("T028", Kinds, "retired gone = 3", "retired gone = 1"),
         ("F001", Kinds, "from width", "from phase"), ("F002", Kinds, "retired old_size", "retired shape"), ("N006", Kinds, "size2: u64 from", "again: Row size2: u64 from"), ("N006", Kinds, "right = 1", "right = u8(Place.left) + 1"),
         ("T029", Kinds, "export struct Shape", "struct Inner { x: u32 }\nexport struct Wrap { inner: [Inner; 2] }\nexport struct Shape"), ("T029", Kinds, "export fn grow(s: &Shape) -> u32", "enum Tone: u32 { low = 0 }\nexport fn tone() -> Tone { return Tone.low }\nexport fn grow(s: &Shape) -> u32"),
@@ -204,15 +204,15 @@ public static partial class FrontLaws {
         ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T014", Desk, "export fn run", "tick { }\nexport fn run"), ("A003", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3]"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
         ("T026", Desk, "raise(&desk.seats[min(at, 2)]", "raise(&both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
         ("T001", Desk, "raise(&desk.seats[min(at, 2)]", "raise(desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
-        ("E001", Lift, "offset: fixed", "offset: f32"), ("E001", Lift, "let step =", "let step: f32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
+        ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
         ("R008", Lift, "draw 3", "draw 0"), ("R009", Stub, "for i in 0..4 { sum = wrap(sum + table[i]) }", "for i in 0..load(u32, buffer) { sum = wrap(sum + i) }"),
-        ("A001", Lift, "let step = lever.y * stride", "var step: fixed"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= twice(2)"),
+        ("A001", Lift, "let step = lever.y * stride", "var step: fixed64"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= twice(2)"),
         ("A005", Lift, "height = clamp", "break height = clamp"), ("A006", Lift, "return x * 2", "return x * 2 return x"), ("A007", Lift, "{ return x * 2 }", "{ if x > 0 { return x } }"), ("A008", Lift, "let step = lever.y * stride", "var step"),
-        ("F001", Lift, "offset: fixed = 0.1", "offset: fixed = 0.1 from height"), ("F002", Lift, "offset: fixed = 0.1", "offset: fixed = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
+        ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
     ];
@@ -393,7 +393,7 @@ public static partial class FrontLaws {
     public static void FixJson() {
         var file = Path.GetTempFileName();
         try {
-            File.WriteAllText(file, "module M state { height: fixed = 0 } tick { height = hieght + strength }");
+            File.WriteAllText(file, "module M state { height: fixed64 = 0 } tick { height = hieght + strength }");
             var (exit, output, stderr) = LinkLaws.Puckc("check", file, "--json", "--fix");
             Assert.Equal(1, exit, $"a stand-in remains: {stderr}");
             using var json = System.Text.Json.JsonDocument.Parse(output);

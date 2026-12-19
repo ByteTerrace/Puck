@@ -110,7 +110,7 @@ public static class RangeLaws {
     /// <summary>Fixed values by their raw ones: around every place where a result rounds, changes its sign or saturates.</summary>
     [Law("front/ranges-fixed")]
     public static void Fixeds() {
-        foreach (var type in new[] { Kind.Fixed32, Kind.Fixed }) {
+        foreach (var type in new[] { Kind.Fixed32, Kind.Fixed64 }) {
             var top = Formats.Fixed.Max(type);
             long[] points = [-top, 1 - top, -(top >> 8), -65537, -65536, -32768, -3, -1, 0, 1, 2, 32768, 65536, 98304, top >> 8, top - 1, top];
             var all = (from i in Enumerable.Range(0, points.Length) from j in Enumerable.Range(i, points.Length - i) select (Range: new Range(points[i], points[j]), From: i, To: j)).ToList();

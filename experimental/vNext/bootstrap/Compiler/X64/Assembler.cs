@@ -433,7 +433,7 @@ public sealed class Assembler {
     public void Move(Gpr d, Xmm s) => Op(0x66, false, 1, 0x7E, (int)s, d);
     public void Arith(Sse op, Xmm d, Xmm s) => Op(0xF3, false, 1, (int)op, (int)d, (Gpr)s);
     public void Compare(Xmm a, Xmm b) => Op(0, false, 1, 0x2E, (int)a, (Gpr)b);
-    /// <summary>The f32 nearest a signed 64-bit integer.</summary>
+    /// <summary>The float32 nearest a signed 64-bit integer.</summary>
     public void Convert(Xmm d, Gpr s) => Op(0xF3, true, 1, 0x2A, (int)d, s);
     public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
     // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)

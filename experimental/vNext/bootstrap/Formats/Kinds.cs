@@ -4,7 +4,7 @@ namespace Puck.Formats;
 /// What one value is. Its name says what it is and then its bits, and is the same in the language, in PIR, in signatures and in layouts. The numbers are
 /// those that layout descriptors write (spec/layout.md §4), whose other numbers are no values; a layout has no <c>ptr</c>.
 /// </summary>
-public enum Kind : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed, Fixed32, Snorm16, F16, F32, U128 = 22, I128, Ptr = 255 }
+public enum Kind : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed64, Fixed32, Snorm16, Float16, Float32, U128 = 22, I128, Ptr = 255 }
 
 public static class Kinds {
     static readonly Dictionary<string, Kind> Names = Enum.GetValues<Kind>().ToDictionary(k => k.Name, StringComparer.Ordinal);
@@ -20,11 +20,11 @@ public static class Kinds {
         public string Name => k.ToString().ToLowerInvariant();
         /// <summary>The bytes of one, which are its alignment too.</summary>
         public int Size => k switch {
-            Kind.Bool or Kind.U8 or Kind.I8 => 1, Kind.U16 or Kind.I16 or Kind.Snorm16 or Kind.F16 => 2, Kind.U32 or Kind.I32 or Kind.Fixed32 or Kind.F32 => 4,
+            Kind.Bool or Kind.U8 or Kind.I8 => 1, Kind.U16 or Kind.I16 or Kind.Snorm16 or Kind.Float16 => 2, Kind.U32 or Kind.I32 or Kind.Fixed32 or Kind.Float32 => 4,
             Kind.U128 or Kind.I128 => 16, _ => 8,
         };
-        public bool IsFloat => k is Kind.F16 or Kind.F32;
-        public bool IsFixed => k is Kind.Fixed or Kind.Fixed32;
+        public bool IsFloat => k is Kind.Float16 or Kind.Float32;
+        public bool IsFixed => k is Kind.Fixed64 or Kind.Fixed32;
         /// <summary>Whether it is a whole number.</summary>
         public bool IsInt => k is >= Kind.U8 and <= Kind.I64 or Kind.U128 or Kind.I128;
         /// <summary>Whether it is a whole number that may be below zero.</summary>

@@ -114,8 +114,8 @@ public static class InlineLaws {
         static ModuleProduct Made(string step) {
             var text = $$"""
                 module Drift
-                state { a: fixed = 0 b: fixed = 0 }
-                fn step(x: fixed) -> fixed { return x + 0.5 }
+                state { a: fixed64 = 0 b: fixed64 = 0 }
+                fn step(x: fixed64) -> fixed64 { return x + 0.5 }
                 tick {
                   a = {{step.Replace("@", "a", StringComparison.Ordinal)}}
                   b = {{step.Replace("@", "b", StringComparison.Ordinal)}}

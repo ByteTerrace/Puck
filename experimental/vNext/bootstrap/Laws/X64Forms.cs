@@ -24,7 +24,7 @@ public static unsafe class X64Forms {
     /// <summary>What the operands must be for the instruction to have a meaning: anything, or what the front end would prove.</summary>
     enum Fit { Any, Exact, Divisor, Count, Twin, Whole }
 
-    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.F16)).Select(PType.Of)];
+    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16)).Select(PType.Of)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
 
     static IEnumerable<Form> All() {
@@ -83,7 +83,7 @@ public static unsafe class X64Forms {
 
     static (BigInteger Low, BigInteger High) Limits(PType e) => e.Kind switch {
         Kind.Bool => (0, 1),
-        Kind.Fixed or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32) is var most ? (-most, most) : default,
+        Kind.Fixed64 or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32) is var most ? (-most, most) : default,
         Kind.Snorm16 => (short.MinValue, short.MaxValue),
         _ => (Int.MinOf(e.Kind), Int.MaxOf(e.Kind)),
     };

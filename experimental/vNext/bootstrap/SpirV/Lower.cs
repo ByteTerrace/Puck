@@ -13,7 +13,7 @@ public sealed record EntryInterface(Stage Stage, IReadOnlyList<(Binding Binding,
 /// whether the next index is below the bound and the <c>while</c> holds, and every call is inlined (choice 17; spec/frame.md §2). It refuses what the GPU
 /// subset forbids and the verifier cannot see (<c>PIR11</c>): an integer division or remainder whose divisor is not
 /// a constant it can prove non-zero (and, signed, not -1), a shift by a count not a constant in [0, 31], saturating
-/// integer arithmetic and <c>f16</c>, which v1 does not lower.
+/// integer arithmetic and <c>float16</c>, which v1 does not lower.
 /// </summary>
 sealed class Lowering {
     readonly Cfg cfg = new();
@@ -54,7 +54,7 @@ sealed class Lowering {
     }
 
     void Subset(PType t, string what) =>
-        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32, "PIR11", $"@{entry.Name}: {what} is {t}; the GPU back end lowers bool, i32, u32 and f32 and their vectors (f16 is a door: it needs the Float16 capability and a device feature)");
+        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"@{entry.Name}: {what} is {t}; the GPU back end lowers bool, i32, u32 and float32 and their vectors (float16 is a door: it needs the Float16 capability and a device feature)");
 
     /// <summary>Lowers a region's instructions in <see cref="current"/>; returns the values its terminator gives.</summary>
     List<Val> Body(Seq<Instr> body, Dictionary<string, Val> env, Function f) {

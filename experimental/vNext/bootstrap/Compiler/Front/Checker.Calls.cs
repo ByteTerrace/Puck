@@ -15,7 +15,7 @@ public sealed partial class Checker {
         return list;
     }
 
-    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "fixed", "fixed32", "f32", "ptr"];
+    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "fixed64", "fixed32", "float32", "ptr"];
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
@@ -117,7 +117,7 @@ public sealed partial class Checker {
         Node(s.Span, $"'{e.Name}' is a foreign call");
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
-            if (AbiOf(a.Type) is null or Kind.F32) {
+            if (AbiOf(a.Type) is null or Kind.Float32) {
                 var node = ArgumentsOf(s)[i].Value;
                 return Bad("T012", node.Span, $"an argument past '...' is an integer, bool or ptr, not {a.Type}", Stand(node.Span, "0"));
             }
@@ -250,13 +250,13 @@ public sealed partial class Checker {
                 return Absolute(a, s, first);
             }
             case "wide" or "narrow": {
-                var target = name == "wide" ? Kind.Fixed : Kind.Fixed32;
-                var a = Unwrapped(() => Bind(first, want?.Pir is { } w ? new Ty.Plain(w with { Kind = name == "wide" ? Kind.Fixed32 : Kind.Fixed }) : name == "wide" ? Ty.Fixed32 : Ty.Fixed));
+                var target = name == "wide" ? Kind.Fixed64 : Kind.Fixed32;
+                var a = Unwrapped(() => Bind(first, want?.Pir is { } w ? new Ty.Plain(w with { Kind = name == "wide" ? Kind.Fixed32 : Kind.Fixed64 }) : name == "wide" ? Ty.Fixed32 : Ty.Fixed64));
                 if (a.Type.IsUnknown) {
                     return a;
                 }
                 if (a.Type.Pir is not { IsFixed: true } t) {
-                    return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed")}, and this is {a.Type}", Convert(s.Span, a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed) with { Kind = target }), first.Text));
+                    return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed64")}, and this is {a.Type}", Convert(s.Span, a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed64) with { Kind = target }), first.Text));
                 }
                 return t.Kind == target ? Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, first.Text)) : Converted(new Ty.Plain(t with { Kind = target }), a, Mode.Sat, s.Span, first);
             }
@@ -558,9 +558,9 @@ public sealed partial class Checker {
             return a;
         }
         if (a.Type.Pir is not { IsFixed: true } t) {
-            return Bad("T001", inner.Span, $"'{name}' takes a fixed, and this is {a.Type}", Replace(s.Span, inner.Text));
+            return Bad("T001", inner.Span, $"'{name}' takes a fixed64, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
-        var ft = t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
+        var ft = t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         var range = new Range(To(a.Range.Low), To(a.Range.High));
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
@@ -576,7 +576,7 @@ public sealed partial class Checker {
         return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), mode == Mode.Sat ? ConvertOp.Narrow : ConvertOp.Wrap, new Cast(wide, op, a) { Range = range });
     }
 
-    /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed(n)</c>, <c>f32(i)</c>.</summary>
+    /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
         var scalar = Plains[name].Pir!;
         if (Flexible(inner)) {
@@ -614,12 +614,12 @@ public sealed partial class Checker {
             return new Cast(to, ConvertOp.Convert, a);
         }
         if (from.IsFixed) {
-            return t.Kind == Kind.Fixed ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
+            return t.Kind == Kind.Fixed64 ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
                 : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)Literals.Value(from.Element, x))))
                 : new Cast(to, ConvertOp.Narrow, a) { Range = new Range(Formats.Fixed.ToFixed32((long)a.Range.Low), Formats.Fixed.ToFixed32((long)a.Range.High)) };
         }
         if (t.IsFixed) {
-            var ft = t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
+            var ft = t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
             return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);
@@ -663,7 +663,7 @@ public sealed partial class Checker {
             return Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with it in the tick or the vertex", Stand(s.Span, "0"));
         }
         if (Presented(value.Type) is not { } type) {
-            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed, i32 or u32", Stand(s.Span, "0"));
+            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed64, i32 or u32", Stand(s.Span, "0"));
         }
         return new Shown(p, type);
     }

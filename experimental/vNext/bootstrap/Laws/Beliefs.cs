@@ -14,8 +14,8 @@ public sealed class Beliefs {
     /// <summary>The rules, one for each way the checker makes a range narrower than the type's (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).</summary>
     public static readonly string[] Rules = [
         "name", "field or counter narrowed", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "rotl", "rotr", "not", "min", "max", "add.wrap", "sub.wrap", "mul.wrap", "add.sat", "sub.sat", "mul.sat",
-        "fixed add", "fixed sub", "fixed mul", "fixed div", "fixed min", "fixed max", "fixed neg", "fixed abs", "fixed clamp", "abs", "popcount", "lzcnt", "tzcnt", "bswap", "clamp", "if",
-        "widened", "wrapped, fits", "wrapped", "saturated", "whole to fixed", "fixed32 to fixed", "fixed to fixed32", "round", "floor", "table", "mul_wide", "clmul", "number to enum", "enum to number",
+        "fixed64 add", "fixed64 sub", "fixed64 mul", "fixed64 div", "fixed64 min", "fixed64 max", "fixed64 neg", "fixed64 abs", "fixed64 clamp", "abs", "popcount", "lzcnt", "tzcnt", "bswap", "clamp", "if",
+        "widened", "wrapped, fits", "wrapped", "saturated", "whole to fixed64", "fixed32 to fixed64", "fixed64 to fixed32", "round", "floor", "table", "mul_wide", "clmul", "number to enum", "enum to number",
     ];
 
     readonly Dictionary<string, (long Tried, long Low, long High)> rules = new(StringComparer.Ordinal);
@@ -28,9 +28,9 @@ public sealed class Beliefs {
             Operate o => (real ? "fixed " : "") + Word(o.Op) + (o.Mode == Mode.Proved ? "" : "." + Word(o.Mode)),
             Apply a => (real ? "fixed " : "") + Word(a.Op),
             Choose => "if",
-            Limit => real ? "fixed clamp" : "clamp",
+            Limit => real ? "fixed64 clamp" : "clamp",
             Cast { Op: ConvertOp.Round or ConvertOp.Floor } c => Word(c.Op),
-            Cast c when real => c.A.Type.Pir!.IsInt ? "whole to fixed" : c.Type.Pir!.Kind == Kind.Fixed ? "fixed32 to fixed" : "fixed to fixed32",
+            Cast c when real => c.A.Type.Pir!.IsInt ? "whole to fixed64" : c.Type.Pir!.Kind == Kind.Fixed64 ? "fixed32 to fixed64" : "fixed64 to fixed32",
             Cast { Op: ConvertOp.Convert } => "widened",
             Cast { Op: ConvertOp.Narrow } => "saturated",
             Cast c => c.A.Range.Within(Range.Of(c.Type.Pir!)) ? "wrapped, fits" : "wrapped",

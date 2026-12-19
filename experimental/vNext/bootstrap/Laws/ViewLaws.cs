@@ -56,7 +56,7 @@ public static class ViewLaws {
         ("R011", "export fn f(v: [u8], a: u64, x: u32, y: u32) -> u8 { let b = u64(x) let c = u64(y) if a <= b + 9223372036854775808 and b <= c + 9223372036854775808 and c <= length(v) { return v[a] } return 0 }"),  // 2^64 in all
         ("R011", "export fn f(v: [u8], i: i64) -> u8 { if i >= -1 and i < 4 and length(v) >= 4 { return v[i] } return 0 }"),
         ("R011", "export fn f(v: [u8], x: i64) -> u8 { if x < 4 and length(v) >= 4 { return v[wrap(u64(x))] } return 0 }"),
-        ("R011", "fn f(v: [u8], p: vec2<u64>) -> u8 { if p.x < length(v) { return v[p.y] } return 0 }"),
+        ("R011", "fn f(v: [u8], p: u64x2) -> u8 { if p.x < length(v) { return v[p.y] } return 0 }"),
         ("R011", "fn f(r: &Box) -> u8 { if length(r.view) > 0 { return r.view[0] } return 0 }"),  // memory is read each time, and may be another's between
         ("R011", "export fn f(v: [u8], i: u64, first: bool) -> u8 { if first { if i >= length(v) { return 0 } } return v[i] }"),
         ("R011", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] v = data[0..0] } return c }"),
@@ -69,7 +69,7 @@ public static class ViewLaws {
         ("T032", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v) return c }"), ("T032", "fn f(n: u64?) -> u64 { return 0 }"),
         ("A011", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
         // what bytes are not, and who may write
-        ("T031", "export fn f(v: [u8]) -> bool { if length(v) == 0 { return false } return load(bool, v) }"), ("T031", "export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed, v)) }"),
+        ("T031", "export fn f(v: [u8]) -> bool { if length(v) == 0 { return false } return load(bool, v) }"), ("T031", "export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed64, v)) }"),
         ("T031", "export fn f(p: ptr) -> u64 { return length(Box(p).view) }"),
         ("N011", "export fn f(v: [u8]) { if length(v) > 0 { v[0] = 1 } }"), ("N011", "export fn f(v: [u8]) { if length(v) > 4 { store(u32, v, 1) } }"),
         ("N011", "struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) == 0 { return } let to = all[0].to if length(to) > 0 { to[0] = 1 } }"),

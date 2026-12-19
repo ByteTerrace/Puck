@@ -86,7 +86,7 @@ public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => f
 /// <summary>a + b + in, or a - b - in, on u64: the word and what it carries out, as a record of the two.</summary>
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
 /// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
-public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.F32, 2))) { public override bool Eager => At.Eager; }
+public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
 public sealed record Shown(Place Place, Ty Type) : Expr(Type);
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
 

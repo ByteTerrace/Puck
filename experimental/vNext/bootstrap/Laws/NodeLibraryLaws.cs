@@ -200,7 +200,7 @@ public static unsafe class NodeLibraryLaws {
     [Law("node/layouts")]
     public static void Layouts() {
         static LType S(Kind k) => LType.Of(k);
-        var nested = new StructType(new Field("on", S(Kind.Bool)), new Field("at", new VecType(Kind.Fixed, 3)), new Field("axis", S(Kind.Snorm16)), new Field("sum", S(Kind.U128)), new Field("pair", new VecType(Kind.I128, 2)), new Field("row", new ArrayType(new StructType(new Field("n", S(Kind.Fixed32)), new Field("b", S(Kind.U8))), 3)));
+        var nested = new StructType(new Field("on", S(Kind.Bool)), new Field("at", new VecType(Kind.Fixed64, 3)), new Field("axis", S(Kind.Snorm16)), new Field("sum", S(Kind.U128)), new Field("pair", new VecType(Kind.I128, 2)), new Field("row", new ArrayType(new StructType(new Field("n", S(Kind.Fixed32)), new Field("b", S(Kind.U8))), 3)));
         var root = new StructType(new Field("head", S(Kind.U16)), new Field("body", nested), new Field("grid", new ArrayType(new ArrayType(S(Kind.Bool), 3), 2)), new Field("tail", S(Kind.U64)));
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
@@ -245,9 +245,9 @@ public static unsafe class NodeLibraryLaws {
     [Law("node/layouts-each-byte")]
     public static void EachByte() {
         static LType S(Kind k) => LType.Of(k);
-        var tailed = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("a", S(Kind.U64)), new Field("on", S(Kind.Bool)), new Field("x", S(Kind.Fixed)), new Field("axis", S(Kind.Snorm16)), new Field("last", S(Kind.Bool))));
+        var tailed = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("a", S(Kind.U64)), new Field("on", S(Kind.Bool)), new Field("x", S(Kind.Fixed64)), new Field("axis", S(Kind.Snorm16)), new Field("last", S(Kind.Bool))));
         var inner = new StructType(new Field("n", S(Kind.U32)), new Field("b", S(Kind.Bool)));
-        var rows = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("rows", new ArrayType(inner, 3)), new Field("f", S(Kind.Fixed32)), new Field("v", new VecType(Kind.Fixed, 2)), new Field("end", S(Kind.U8))));
+        var rows = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("rows", new ArrayType(inner, 3)), new Field("f", S(Kind.Fixed32)), new Field("v", new VecType(Kind.Fixed64, 2)), new Field("end", S(Kind.U8))));
         foreach (var d in new[] { tailed, rows, Slice.Shape, Slice.ShapeWithSpin, Slice.WorldBlock }) {
             Assert.Equal("accept", Name(OpenLayout(d.Encode(), out var from, out var view)), $"{d.Root} opens");
             using var block = new Room(d.Size);

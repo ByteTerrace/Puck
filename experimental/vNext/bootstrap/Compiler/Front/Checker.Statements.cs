@@ -140,7 +140,7 @@ public sealed partial class Checker {
             locals.Add(v.Name, v);
         }
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
-            leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": f32x{leaf.Lanes}" : ": f32");
+            leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": float32x{leaf.Lanes}" : ": float32");
     }
 
     void Retire(Variable v) {
@@ -728,7 +728,7 @@ public sealed partial class Checker {
 
     // ---- the pass
 
-    static readonly Ty Position = new Ty.Plain(PType.Vec(Kind.F32, 4));
+    static readonly Ty Position = new Ty.Plain(PType.Vec(Kind.Float32, 4));
 
     void Pass(Syntax s) {
         if (s.Token(TokenKind.Name, 1) is not { } n) {
@@ -798,8 +798,8 @@ public sealed partial class Checker {
             return;
         }
         var (type, valueNode) = (Type(m.Nodes[0]), m.Nodes[^1]);
-        if (type.Held is { } p && p.Kind is not (Kind.F32 or Kind.I32 or Kind.U32) || type is Ty.Record or Ty.Table) {
-            Error("E003", m.Nodes[0].Span, $"push member '{m.TextOf(n)}' is {type}, and a push block holds i32, u32, f32 and their vectors", Replace(m.Nodes[0].Span, type.Pir is { IsVector: true } v ? $"f32x{v.Lanes}" : "f32"));
+        if (type.Held is { } p && p.Kind is not (Kind.Float32 or Kind.I32 or Kind.U32) || type is Ty.Record or Ty.Table) {
+            Error("E003", m.Nodes[0].Span, $"push member '{m.TextOf(n)}' is {type}, and a push block holds i32, u32, float32 and their vectors", Replace(m.Nodes[0].Span, type.Pir is { IsVector: true } v ? $"float32x{v.Lanes}" : "float32"));
             type = Ty.Unknown;
         }
         var value = Coerce(Bind(valueNode, type), type, valueNode.Span);

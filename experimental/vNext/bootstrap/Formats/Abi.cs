@@ -43,7 +43,7 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
     public Signature On(Convention platform) => Convention == Convention.C ? this with { Convention = platform } : this;
 
     public static Signature Parse(string text) {
-        Refusal Bad() => new("ABI02", $"signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, f32, ptr); write it as spec/abi.md §4 does");
+        Refusal Bad() => new("ABI02", $"signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, float32, ptr); write it as spec/abi.md §4 does");
         var conv = Convention.Puck;
         var rest = text;
         if (rest.StartsWith("win64 ", StringComparison.Ordinal)) {
@@ -90,7 +90,7 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
     }
 
     /// <summary>The types a signature can hold (spec/abi.md §4).</summary>
-    static Kind? Type(string s) => Kinds.Named(s) is { } k && (k.IsInt ? k.Size <= 8 : k is Kind.Bool or Kind.F32 or Kind.Ptr) ? k : null;
+    static Kind? Type(string s) => Kinds.Named(s) is { } k && (k.IsInt ? k.Size <= 8 : k is Kind.Bool or Kind.Float32 or Kind.Ptr) ? k : null;
 }
 
 /// <summary>Where each argument and the result live, for each convention (spec/abi.md §1, §2).</summary>
@@ -110,27 +110,27 @@ public static class Abi {
         if (c == Convention.Win64) {
             for (var i = 0; i < args.Count; i++) {
                 locs[i] = i < 4
-                    ? (args[i] == Kind.F32 ? $"xmm{i}" : Win64Ints[i])
+                    ? (args[i] == Kind.Float32 ? $"xmm{i}" : Win64Ints[i])
                     : $"[rsp+{8 + 32 + 8 * (i - 4)}]";
             }
         } else {
             int ints = 0, floats = 0, stack = 0;
             for (var i = 0; i < args.Count; i++) {
-                if (args[i] == Kind.F32 && floats < 8) {
+                if (args[i] == Kind.Float32 && floats < 8) {
                     locs[i] = $"xmm{floats++}";
-                } else if (args[i] != Kind.F32 && ints < 6) {
+                } else if (args[i] != Kind.Float32 && ints < 6) {
                     locs[i] = PuckInts[ints++];
                 } else {
                     locs[i] = $"[rsp+{8 + 8 * stack++}]";
                 }
             }
         }
-        var r = result is null ? "-" : result == Kind.F32 ? "xmm0" : "rax";
+        var r = result is null ? "-" : result == Kind.Float32 ? "xmm0" : "rax";
         return (locs, r);
     }
 
     /// <summary>The value a System V variadic call puts in <c>al</c>: the number of xmm registers used.</summary>
-    public static int VectorRegisters(IReadOnlyList<Kind> args) => Math.Min(8, args.Count(a => a == Kind.F32));
+    public static int VectorRegisters(IReadOnlyList<Kind> args) => Math.Min(8, args.Count(a => a == Kind.Float32));
 
     /// <summary>A gate class (spec/abi.md §6): bits 0-3 the argument count, bit 8 a result.</summary>
     public static uint GateClass(int args, bool result) {

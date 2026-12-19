@@ -14,10 +14,10 @@ public static class PlanLaws {
         Assert.True(Plans.Slice.ArenaDigest != Plans.Spin.ArenaDigest, "the field edit changes the arena digest");
         var program = Plans.Spin.Migrations.Single().Program;
         Assert.Equal(3, program.Count, "the field edit's derived program: the world block, pos, vel");
-        var refusal = Assert.Refuses("LAY08", () => Derive.Program(Plans.Slice, Plans.IntPos, Slice.Layout), "pos: vec2<fixed> to vec2<i32>");
-        Assert.Equal("'shape/pos' changes from vec2<fixed> to vec2<i32>, which cannot be derived; keep the type, or add a migrate that assigns it", refusal.Text, "the refused edit's wording");
+        var refusal = Assert.Refuses("LAY08", () => Derive.Program(Plans.Slice, Plans.IntPos, Slice.Layout), "pos: fixed64x2 to i32x2");
+        Assert.Equal("'shape/pos' changes from fixed64x2 to i32x2, which cannot be derived; keep the type, or add a migrate that assigns it", refusal.Text, "the refused edit's wording");
         var rng = new LayoutDescriptor(LayoutRule.State, new StructType(
-            new Field("pos", new VecType(Kind.Fixed, 2)), new Field("vel", new VecType(Kind.Fixed, 2)), new Field("rng", new StreamType())));
+            new Field("pos", new VecType(Kind.Fixed64, 2)), new Field("vel", new VecType(Kind.Fixed64, 2)), new Field("rng", new StreamType())));
         var withRng = Plans.Slice with { Blocks = new[] { Plans.Slice.Blocks[0], Plans.Slice.Blocks[1] with { Layout = rng.Hash, Size = (uint)rng.Size } } };
         var seeded = Derive.Program(Plans.Slice, withRng, d => d == rng.Hash ? rng : Slice.Layout(d));
         Assert.True(seeded.Program.Any(op => op is MigrationOp.Seed { Instance: "shape", Path: "rng", To: 96 }), "a stream added by an edit is seeded at its offset from its instance and path");

@@ -146,14 +146,14 @@ public static unsafe partial class AgainstClang {
 
     static Native ArithmeticCode() {
         var slice = FrontLaws.Compile(FrontLaws.Fixture("slice")).Modules["shape"].Pir!;
-        const string pair = "%a = load fixed, %q + 0\n    %b = load fixed, %q + 8\n    ";
+        const string pair = "%a = load fixed64, %q + 0\n    %b = load fixed64, %q + 8\n    ";
         var loops = Parser.Parse($$"""
             module arithmetic
             {{Loop("add", 16, pair + "%r = add %a, %b")}}
             {{Loop("mul", 16, pair + "%r = mul %a, %b")}}
             {{Loop("div", 16, pair + "%d = prove %b, -140737488355327.99998, 140737488355327.99998, nonzero\n    %r = div %a, %d")}}
-            {{Loop("clamp", 24, pair + "%c = load fixed, %q + 16\n    %r = clamp %a, %b, %c")}}
-            {{Loop("snorm", 2, "%v = load snorm16, %q + 0\n    %r = convert fixed, %v")}}
+            {{Loop("clamp", 24, pair + "%c = load fixed64, %q + 16\n    %r = clamp %a, %b, %c")}}
+            {{Loop("snorm", 2, "%v = load snorm16, %q + 0\n    %r = convert fixed64, %v")}}
 
             fn @ticks(%self: ptr, %env: ptr) -> () effect node {
               loop bound {{Batch}} {
@@ -180,7 +180,7 @@ public static unsafe partial class AgainstClang {
                 var file = op switch { "snorm" => "convert", "clamp" => "add", _ => op };
                 var cases = File.ReadLines(Path.Combine(Paths.Vectors, "fixed", file + ".txt"))
                     .Select(l => l.Split('#')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                    .Where(w => op == "snorm" ? w is ["snorm16", ..] : w.Length >= 6 && w[0] == op && w[1] == "fixed")
+                    .Where(w => op == "snorm" ? w is ["snorm16", ..] : w.Length >= 6 && w[0] == op && w[1] == "fixed64")
                     .Select(w => w.Skip(op == "snorm" ? 1 : 2).Where(t => t != "=").Select(long.Parse).ToArray()).ToArray();
                 for (var i = 0; i < Batch; ++i) {
                     var row = cases[i % cases.Length];

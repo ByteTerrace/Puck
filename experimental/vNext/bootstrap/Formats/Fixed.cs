@@ -4,20 +4,20 @@ using System.Numerics;
 namespace Puck.Formats;
 
 /// <summary>
-/// The reference evaluator for <c>fixed</c> (Q48.16) and <c>fixed32</c> (Q16.16), spec/arithmetic.md §2. Raw values
+/// The reference evaluator for <c>fixed64</c> (Q48.16) and <c>fixed32</c> (Q16.16), spec/arithmetic.md §2. Raw values
 /// travel as <see cref="long"/> for both types; a <c>fixed32</c> raw is in the i32 range.
 /// </summary>
 public static class Fixed {
     public const int FractionBits = 16;
     public const long One = 1L << FractionBits;
 
-    public static long Max(Kind t) => t == Kind.Fixed ? long.MaxValue : int.MaxValue;
+    public static long Max(Kind t) => t == Kind.Fixed64 ? long.MaxValue : int.MaxValue;
 
     /// <summary>Requires <paramref name="raw"/> to be a value of <paramref name="t"/> (FIX01).</summary>
     public static long Check(Kind t, long raw) {
         var max = Max(t);
         if (raw < -max || raw > max) {
-            throw new Refusal("FIX01", $"{raw} is not a {t.Name} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{(t == Kind.Fixed ? 63 : 31)} - 1)");
+            throw new Refusal("FIX01", $"{raw} is not a {t.Name} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{(t == Kind.Fixed64 ? 63 : 31)} - 1)");
         }
         return raw;
     }
@@ -80,7 +80,7 @@ public static class Fixed {
     }
 
     public static long FromInt(Kind t, BigInteger i) => (long)BigInteger.Clamp(i * One, -Max(t), Max(t));
-    public static long ToFixed32(long fixedRaw) => Saturate(Kind.Fixed32, Check(Kind.Fixed, fixedRaw));
+    public static long ToFixed32(long fixedRaw) => Saturate(Kind.Fixed32, Check(Kind.Fixed64, fixedRaw));
     public static long ToFixed(long fixed32Raw) => Check(Kind.Fixed32, fixed32Raw);
     public static long RoundToInt(Kind t, long a) => (long)RoundDiv(Check(t, a), One);
     public static long FloorToInt(Kind t, long a) => Check(t, a) >> FractionBits;
@@ -121,7 +121,7 @@ public static class Fixed {
             q = -q;
         }
         if (BigInteger.Abs(q) > Max(t)) {
-            throw new Refusal("FIX03", $"literal {text} is outside {t.Name}'s range ±{Max(t)}; write a smaller literal or use 'fixed'");
+            throw new Refusal("FIX03", $"literal {text} is outside {t.Name}'s range ±{Max(t)}; write a smaller literal or use 'fixed64'");
         }
         return (long)q;
     }

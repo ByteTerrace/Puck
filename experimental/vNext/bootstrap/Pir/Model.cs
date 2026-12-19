@@ -9,7 +9,7 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public PType Element => this with { Lanes = 1 };
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
-    public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), F32 = new(Kind.F32), Ptr = new(Kind.Ptr), Fixed = new(Kind.Fixed);
+    public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), Float32 = new(Kind.Float32), Ptr = new(Kind.Ptr), Fixed64 = new(Kind.Fixed64);
 
     public bool IsFloat => Kind.IsFloat;
     public bool IsFixed => Kind.IsFixed;
@@ -19,7 +19,7 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     /// <summary>The bits one lane's value takes.</summary>
     public int Width => Kind.Size * 8;
 
-    public override string ToString() => Lanes == 1 ? Kind.Name : $"vec{Lanes}<{Kind.Name}>";
+    public override string ToString() => Lanes == 1 ? Kind.Name : $"{Kind.Name}x{Lanes}";
 }
 
 /// <summary>An SSA value: its name (without the %) and its type.</summary>
@@ -181,7 +181,7 @@ public sealed record Atomic(Value Result, AtomicOp Op, Value Address, int Offset
 public enum Sha256Op { Rnds2, Msg1, Msg2 }
 
 /// <summary>
-/// Node code only (spec/pir.md §3.6): one of the processor's SHA-256 steps on <c>vec4&lt;u32&gt;</c>. Not every processor has them, so the
+/// Node code only (spec/pir.md §3.6): one of the processor's SHA-256 steps on <c>u32x4</c>. Not every processor has them, so the
 /// code around one asks <see cref="CpuId"/> first.
 /// </summary>
 public sealed record Sha256Step(Value Result, Sha256Op Op, Seq<Value> Words) : Instr {

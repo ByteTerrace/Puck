@@ -259,7 +259,7 @@ public sealed partial class Checker {
         }
         current.Effect |= Effect.Sim;
         var read = new MemoryRead(type, at) { Only = only, Viewed = true };
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
     }
 
     /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>

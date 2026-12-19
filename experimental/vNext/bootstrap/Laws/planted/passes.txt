@@ -94,8 +94,8 @@ laws: x86/loops-at-the-types-ends
 
 bug: a reversed loop exit compares floats by the inverse relation
 in: bootstrap/Compiler/X64/Machine.cs
-- case Compare c when when && c.A.Type.Kind == Kind.F32:
-+ case Compare c when when && c.A.Type.Kind == Kind.F32 && c.Op == Cmp.Eq:
+- case Compare c when when && c.A.Type.Kind == Kind.Float32:
++ case Compare c when when && c.A.Type.Kind == Kind.Float32 && c.Op == Cmp.Eq:
 laws: x86/unordered-loop-exits
 
 bug: a plain read can cross an atomic

@@ -32,7 +32,7 @@ struct Pass {
   kind: u32
   target: u32
   load: u32
-  clear: [f32; 4]
+  clear: [float32; 4]
   vertex: [u8; 32]
   fragment: [u8; 32]
   compute: [u8; 32]
@@ -708,12 +708,12 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
       let whole = from.kind == Origin.present_fixed
       let width: u64 = if whole then 8 else 4
       let lerp = from.interpolate == 1 and copy.previous
-      let a = f32(min(alpha, 65536)) / 65536.0
+      let a = float32(min(alpha, 65536)) / 65536.0
       for j in 0..count bound 32 {
         let place = min(at + u64(j) * width, wrap(most_present - width))
         let now = shown_number(current + place, whole)
         let before = shown_number(address(copy.halves) + place, whole)
-        store(f32, within(to, last, j), if lerp then before + (now - before) * a else now)
+        store(float32, within(to, last, j), if lerp then before + (now - before) * a else now)
       }
     }
   }
@@ -724,7 +724,7 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
 fn within(to: ptr, last: ptr, j: u32) -> ptr { return ptr(min(u64(to + u64(j) * 4), u64(last))) }
 
 /// A fixed, or a fixed32, as a screen number.
-fn shown_number(at: ptr, whole: bool) -> f32 { return if whole then f32(load(i64, at)) / 65536.0 else f32(load(i32, at)) / 65536.0 }
+fn shown_number(at: ptr, whole: bool) -> float32 { return if whole then float32(load(i64, at)) / 65536.0 else float32(load(i32, at)) / 65536.0 }
 
 // ---- execute: recording
 
@@ -817,7 +817,7 @@ fn begin_pass(d: &Device.Block, commands: ptr, pass: &Pass, a: &PassCall) {
 /// A pass's draw, over all of its target.
 fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Use, a: &PassCall) {
   Vk.cmdBindPipeline(&d.vk, commands, Vk.PipelineBindPoint.graphics, w.pipelines[through.pipeline & 15].handle)
-  a.viewport = Vk.Viewport(x = 0, y = 0, width = f32(a.into.width), height = f32(a.into.height), minDepth = 0, maxDepth = 1)
+  a.viewport = Vk.Viewport(x = 0, y = 0, width = float32(a.into.width), height = float32(a.into.height), minDepth = 0, maxDepth = 1)
   Vk.cmdSetViewport(&d.vk, commands, 0, 1, &a.viewport)
   a.scissor.extent.width = a.into.width
   a.scissor.extent.height = a.into.height

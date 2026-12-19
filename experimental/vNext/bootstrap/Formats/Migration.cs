@@ -444,7 +444,7 @@ public static class Derive {
         }
 
         static (bool Signed, byte From, byte To)? Widening(Kind from, Kind to) {
-            if (from == Kind.Fixed32 && to == Kind.Fixed) {
+            if (from == Kind.Fixed32 && to == Kind.Fixed64) {
                 return (true, 4, 8);
             }
             // A negative value has no unsigned widening.

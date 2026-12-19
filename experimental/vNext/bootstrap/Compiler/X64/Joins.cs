@@ -76,7 +76,7 @@ static class Joins {
 
         void Test(int at) {
             var o = ops[at];
-            if (o.Code is not (Code.JumpUnless or Code.Select or Code.Compare) || o.Tests || o.Cmp is not (Cmp.Eq or Cmp.Ne) || o.Compares == Kind.F32 || Selector.Wide(o.Compares)
+            if (o.Code is not (Code.JumpUnless or Code.Select or Code.Compare) || o.Tests || o.Cmp is not (Cmp.Eq or Cmp.Ne) || o.Compares == Kind.Float32 || Selector.Wide(o.Compares)
                 || o.Uses[1] is not { IsConstant: true, Constant: 0 } || Giver(at, o.Uses[0]) is not { } i || ops[i] is not { Code: Code.Arith, Arith: Arith.And, Defines.Length: 1 } and
                 || and.Uses[0].IsConstant && and.Uses[1].IsConstant) {
                 return;
@@ -93,8 +93,8 @@ static class Joins {
 
         void Update(int at) {
             var store = ops[at];
-            if (store is not { Code: Code.Store, Swapped: false } || store.Kind == Kind.F32 || store.Kind.Size == 2 || Giver(at, store.Uses[1]) is not { } i
-                || ops[i] is not { Code: Code.Arith, Defines.Length: 1 } op || op.Mode == Mode.Sat || op.Kind is Kind.F32 or Kind.Fixed or Kind.Fixed32
+            if (store is not { Code: Code.Store, Swapped: false } || store.Kind == Kind.Float32 || store.Kind.Size == 2 || Giver(at, store.Uses[1]) is not { } i
+                || ops[i] is not { Code: Code.Arith, Defines.Length: 1 } op || op.Mode == Mode.Sat || op.Kind is Kind.Float32 or Kind.Fixed64 or Kind.Fixed32
                 || op.Arith is not (Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor)) {
                 return;
             }
@@ -118,7 +118,7 @@ static class Joins {
                 return;
             }
             var (size, signed) = o.Takes;
-            if (load.Kind.Size != size || load.Kind == Kind.F32 || Selector.Signed(load.Kind) != signed && size < 8) {
+            if (load.Kind.Size != size || load.Kind == Kind.Float32 || Selector.Signed(load.Kind) != signed && size < 8) {
                 return;
             }
             var into = load.Uses[0];
@@ -181,7 +181,7 @@ static class Joins {
         switch (o.Code) {
             case Code.Arith when Selector.Wide(o.Kind):
                 return o.Arith is Arith.Add or Arith.Sub ? [(3, false), (2, false)] : [];
-            case Code.Arith when o.Kind == Kind.Fixed:
+            case Code.Arith when o.Kind == Kind.Fixed64:
                 return o.Arith switch { Arith.Add or Arith.Sub or Arith.Mul => [(1, false), (0, false)], Arith.Min or Arith.Max => [(0, false)], _ => [] };
             case Code.Arith when o.Kind == Kind.Fixed32:
                 return o.Arith is Arith.Add or Arith.Sub ? [(0, false)] : [];
@@ -194,8 +194,8 @@ static class Joins {
             case Code.Carry:
                 return o.Arith == Arith.Add ? [(1, false), (0, true)] : [(1, false)];
             case Code.Convert:
-                return o.From == Kind.F32 || Selector.Wide(o.From) ? [] : [(0, false)];
-            case Code.Compare or Code.JumpUnless or Code.Select when o.Compares != Kind.F32 && !Selector.Wide(o.Compares):
+                return o.From == Kind.Float32 || Selector.Wide(o.From) ? [] : [(0, false)];
+            case Code.Compare or Code.JumpUnless or Code.Select when o.Compares != Kind.Float32 && !Selector.Wide(o.Compares):
                 return o.Compares.Size switch {
                     1 => o.Uses[1].IsConstant ? [(0, false)] : [],
                     2 => [],

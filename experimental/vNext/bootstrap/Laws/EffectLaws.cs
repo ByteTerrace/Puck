@@ -9,8 +9,8 @@ public static class EffectLaws {
     const string Cpu = "pure sim floats present node", Node = "node";
 
     static readonly (string Instruction, string In)[] Holds = [
-        ("%x = const f32 1", "floats present node gpu"), ("%x = load u32, %p + 0", "sim present node"), ("store %one, %p + 0", "sim present node"),
-        ("%x = const u64 1", Cpu), ("%x = const fixed 1", Cpu), ("%x = lookup u32, @t, %one", Cpu), ("%x = rem %two, %two", Cpu), ("%x = rem %one, %one", $"{Cpu} gpu"),
+        ("%x = const float32 1", "floats present node gpu"), ("%x = load u32, %p + 0", "sim present node"), ("store %one, %p + 0", "sim present node"),
+        ("%x = const u64 1", Cpu), ("%x = const fixed64 1", Cpu), ("%x = lookup u32, @t, %one", Cpu), ("%x = rem %two, %two", Cpu), ("%x = rem %one, %one", $"{Cpu} gpu"),
         ("%x = mul.wide %w, %w", Cpu), ("%x = clmul %w, %w", Cpu), ("%x = crc32 %one, %w", Cpu), ("%x, %y = add.carry %w, %w, %no", Cpu),
         ("%x = const ptr null", Cpu), ("%x = address @t", "sim present node"), ("%x = stack 16", Node), ("%x = address @c", Node), ("%x = convert u64, %p", Node), ("%x = convert ptr, %w", Node),
         ("%x = atomic.add u32, %p + 0, %one", Node), ("%x = callptr puck %p() -> (u32)", Node), ("%x = cpuid %one, %one", Node), ("%x = xcr0", Node),
@@ -35,7 +35,7 @@ public static class EffectLaws {
 
     /// <summary>A function with one instruction and the constants that it needs, and no others: they have types too.</summary>
     static string Body(string name, string effect, string instruction) {
-        var given = new[] { ("%one", "const u32 1"), ("%two", "const i32 2"), ("%w", "const u64 1"), ("%no", "const bool false"), ("%v", "const vec4<u32> (1, 2, 3, 4)") };
+        var given = new[] { ("%one", "const u32 1"), ("%two", "const i32 2"), ("%w", "const u64 1"), ("%no", "const bool false"), ("%v", "const u32x4 (1, 2, 3, 4)") };
         return $"fn @{name}({(instruction.Contains("%p", StringComparison.Ordinal) ? "%p: ptr" : "")}) -> () effect {effect} {{\n"
             + string.Concat(given.Where(g => instruction.Contains(g.Item1, StringComparison.Ordinal)).Select(g => $"  {g.Item1} = {g.Item2}\n")) + $"  {instruction}\n  return\n}}\n";
     }
@@ -65,10 +65,10 @@ public static class EffectLaws {
 
     /// <summary>A number from a number, and what it does beside.</summary>
     static readonly (string Of, Fact Does)[] Does = [
-        ("$ & 7", Fact.None), ("if f32($) > 0.5 then 1 else 0", Fact.Floats), ("if f32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, four) & 1)", Fact.Views), ("i32(load(u32, null) & 1)", Fact.Node),
-        ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(vec4<u32>, null).x & 1)", Fact.Node), ("i32(cpuid(0, 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
+        ("$ & 7", Fact.None), ("if float32($) > 0.5 then 1 else 0", Fact.Floats), ("if float32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, four) & 1)", Fact.Views), ("i32(load(u32, null) & 1)", Fact.Node),
+        ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(u32x4, null).x & 1)", Fact.Node), ("i32(cpuid(0, 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
         ("i32(sha256_rnds2((1, 2, 3, 4), (1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg1((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg2((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node),
-        ("if f32($) > 0.5 then i32(load(u32, null) & 1) else 0", Fact.Floats | Fact.Node),
+        ("if float32($) > 0.5 then i32(load(u32, null) & 1) else 0", Fact.Floats | Fact.Node),
     ];
 
     /// <summary>How one function reaches the next: in its module, through an import, or through an interface that says pure or does not.</summary>
@@ -76,7 +76,7 @@ public static class EffectLaws {
 
     static readonly (string Name, string Argument, string Text)[] Callers = [
         ("tick", "n", "tick { n = $ }"), ("migrate", "5", "migrate { n = $ }"),
-        ("shader", "i", "pass p: graphics(screen, clear = (0, 0, 0, 1)) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, f32($)) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3\n}"),
+        ("shader", "i", "pass p: graphics(screen, clear = (0, 0, 0, 1)) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, float32($)) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3\n}"),
     ];
 
     /// <summary>

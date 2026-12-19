@@ -227,7 +227,7 @@ public static unsafe class TypeLaws {
     /// <summary>The interface product reads back whole, so whoever has it checks an importer as one who has the source does.</summary>
     [Law("types/interface")]
     public static void Interface() {
-        var c = Good(Vk, Queue, "module Kinds\nimport Vk\nexport enum Kind: i16 { none = 0 lost = -4 from gone retired former = 9 }\nexport set Bits: u64 { a = 1 b = 2 }\nexport struct Row { kind: Kind bits: [Bits; 2] at: vec2 stick: Stick wait: Vk.Semaphore retired left }\nexport const first: Kind = Kind.lost\nexport fn f(r: &Row, k: Kind) -> Bits { return r.bits[0] }\n");
+        var c = Good(Vk, Queue, "module Kinds\nimport Vk\nexport enum Kind: i16 { none = 0 lost = -4 from gone retired former = 9 }\nexport set Bits: u64 { a = 1 b = 2 }\nexport struct Row { kind: Kind bits: [Bits; 2] at: fixed64x2 stick: Stick wait: Vk.Semaphore retired left }\nexport const first: Kind = Kind.lost\nexport fn f(r: &Row, k: Kind) -> Bits { return r.bits[0] }\n");
         foreach (var m in c.Modules.Values) {
             var read = ModuleInterface.Decode(m.Bytes[m.Interface.Hash]);
             Assert.Equal(m.Interface.Hash, read.Hash, $"{m.Name}'s interface reads back");

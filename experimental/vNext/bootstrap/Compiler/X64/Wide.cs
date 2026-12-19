@@ -48,7 +48,7 @@ sealed class WideSelector(MachineFunction made) {
 
     Operand[] Call(string routine, Operand[] args, params Place[] results) {
         made.MakesCalls = true;
-        var d = results.Select(p => New(p.Kind == PlaceKind.Xmm ? Kind.F32 : Kind.U64)).ToArray();
+        var d = results.Select(p => New(p.Kind == PlaceKind.Xmm ? Kind.Float32 : Kind.U64)).ToArray();
         var shape = new CallShape(Routines.Symbol(routine), false, null, Places.Arguments(Convention.Puck, [.. args.Select(_ => Kind.U64)]), results);
         made.Operations.Add(new Operation(Code.Call, [.. d.Select(o => o.Register)], args) { Call = shape });
         return d;
@@ -133,7 +133,7 @@ sealed class WideSelector(MachineFunction made) {
 
     public Operand[] Convert(ConvertOp op, Kind from, Kind to, Operand[] x) {
         if (!Selector.Wide(from)) {
-            if (from is Kind.Fixed or Kind.Fixed32) {
+            if (from is Kind.Fixed64 or Kind.Fixed32) {
                 var whole = Converted(op, from, Kind.I64, x[0]);
                 return [whole, Sign(whole)];
             }
@@ -147,10 +147,10 @@ sealed class WideSelector(MachineFunction made) {
                 : Arithmetic(Arith.Min, Mode.Proved, Kind.U128, x, Literal(Int.MaxOf(Kind.I128)));
         }
         switch (to) {
-            case Kind.Fixed or Kind.Fixed32:
+            case Kind.Fixed64 or Kind.Fixed32:
                 return [Converted(op, Kind.I64, to, Held(from, Kind.I64, x)[0])];
-            case Kind.F32:
-                return Call(from == Kind.I128 ? "f32_i128" : "f32_u128", x, new Place(PlaceKind.Xmm, 0));
+            case Kind.Float32:
+                return Call(from == Kind.I128 ? "float32_i128" : "float32_u128", x, new Place(PlaceKind.Xmm, 0));
             default:
                 return op == ConvertOp.Narrow ? [Held(from, to, x)[0]] : to.Size == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
         }
