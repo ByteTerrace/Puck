@@ -114,11 +114,14 @@ public static partial class StubLaws {
 
     sealed record Ran(int Exit, string Output);
 
-    internal static Process Start(params string[] args) {
+    internal static Process Start(params string[] args) => Start(null, args);
+
+    internal static Process Start(Action<ProcessStartInfo>? prepare, params string[] args) {
         var start = new ProcessStartInfo(Linked.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) {
             start.ArgumentList.Add(a);
         }
+        prepare?.Invoke(start);
         return Process.Start(start)!;
     }
 
