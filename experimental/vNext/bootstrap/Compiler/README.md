@@ -105,8 +105,198 @@ operation, the median of 41 trials and its 10th to 90th percentile, the middle o
 | `fixed` div, the vectors | 1.68 (1.67 to 1.68) | 4.80 (4.63 to 6.45) | 0.34 to 0.43 |
 | the slice's tick | 7.59 (7.41 to 7.71) | 15.32 (15.28 to 15.73) | 0.49 to 0.51 |
 
-Under WSL on the same PC the tick's ratio is 0.47. The C# is the plain reading of the rules through `Int128`; a hand-tuned one would
-be closer.
+Under WSL on the same PC the tick's ratio is 0.47.
+
+**The scope of the RyuJIT numbers.** The four-machine review's 0.45 to 0.54 measures just the tick against
+`CodeQuality.Straight.Tick`, including its general `Int128` arithmetic. That range says nothing about the other kernels,
+tuned C#, or the 1.2× target against clang. The older std ratios mix code generation with differences in algorithms,
+platform libraries, processor features and inlining. In particular, the 9.3× P-384 figure in
+[`src/std/README.md`](../../src/std/README.md) predates inlining.
+
+### M9 against clang
+
+Run from `experimental/vNext`. Only the byte check needs a C compiler. The timing law compares results even on hosts
+without a compiler. A slow ratio is reported and never fails the law.
+
+```
+dotnet run --project bootstrap/Laws -c Release --no-build -- measure/clang-bytes
+puck lease quiet --holder vnext-m9 -- dotnet run --project bootstrap/Laws -c Release --no-build -- measure/x86-against-clang measure/x86-compile-cost
+```
+
+The [C source](../Laws/M9/kernels.c) follows [arithmetic §2](../../spec/arithmetic.md), the
+[slice](../../worlds/slice/slice.puck), and [three engine loops](../Laws/M9/engine.puck). The
+[SHA code](../Laws/M9/sha.h) follows [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) and Gulley et al.,
+*Intel SHA Extensions* (2013). The [public verifier](../Laws/M9/p384.h) follows
+[FIPS 186-5 §6.4.2](https://csrc.nist.gov/pubs/fips/186-5/final), [release §0](../../spec/release.md) and std's
+algorithm. Both use six 64-bit limbs, CIOS Montgomery multiplication (Koç, Acar and Kaliski, 1996) for both moduli,
+Fermat inversion and Shamir's trick with [Jacobian dbl-2001-b and add-2007-bl](https://www.hyperelliptic.org/EFD/g1p/auto-shortw-jacobian-3.html).
+The standardized constants and Montgomery residues are transcribed from std's tables. Both verify the 1,108 signing
+bytes of `manifest-1.txt` under the certificate's public key, including the hash, low-S rule and point check.
+Both reject the changed message. This C implements only the test's public-data operations.
+
+**Rebuild.** From `bootstrap/Laws/M9`, clang 19.1.6 (here in `C:\Program Files\LLVM\bin`), one command per object.
+
+```
+clang --target=x86_64-unknown-linux-gnu -std=c17 -O2 -march=x86-64-v3 -ffreestanding -fPIC -fvisibility=hidden -fno-strict-aliasing -mno-red-zone -fno-omit-frame-pointer -fno-ident -Wall -Wextra -Werror -c kernels.c -o clang.elf
+clang --target=x86_64-unknown-linux-gnu -std=c17 -O2 -march=x86-64-v3 -ffreestanding -fPIC -fvisibility=hidden -fno-strict-aliasing -mno-red-zone -fno-omit-frame-pointer -fno-ident -Wall -Wextra -Werror -fno-vectorize -fno-slp-vectorize -c kernels.c -o scalar.elf
+```
+
+The two files are ELF64 relocatable objects. The only C calling convention needed inside either is the integer
+subset of System V shared with [ABI §1](../../spec/abi.md). [Clang.cs](../Laws/M9/Clang.cs) binds local PC32
+and PLT32 references, uses `Native`'s RX text and read-only tables, and gives both sides the same generated
+Win64 or System V inbound thunks. No OS image loader, C runtime or linker is involved. The byte law compares
+the entire objects when it finds 19.1.6 on PATH or in the standard LLVM directories. Else it reports
+`not run`. The SHA target attribute is local to `by_instruction`, entered only on CPUID leaf 7 EBX bit 29.
+Disabling automatic vectorization leaves those explicit instructions enabled.
+
+**What is comparable.** There is no `restrict`, and type-based alias analysis is off. Buffers are disjoint except for
+in-place state and the left operand of field multiplication. Clang can test disjointness at runtime for its vector loops.
+Both sides assume valid fixed inputs and ordered clamp limits. The PIR loop supplies the same nonzero proof that the C
+division requires. C uses exact signed 128-bit sums and products, unsigned wrapping words, and arithmetic signed right
+shift as implemented by clang. The guarded `divq` is explicit since C's general 128-bit division would require a runtime
+helper. All signed intermediates fit, including conversion of −32768. The checker knows the item index is in range,
+yet separate field accesses each recompute the address. It proves shift counts valid in the verifier, yet division and
+remainder by 64 survive. Those facts do not prove that arbitrary pointer buffers are disjoint.
+
+**Work per unit.** The five PIR loops cycle all valid Q48.16 cases of their operation (including every snorm vector)
+out to 2,048 elements and check against the file's answers. Each tick calls the real slice body with stick
+(12345, −32767) and advances the same state, 2,048 calls per batch on both sides. The engine cases update 2,048
+12-byte records with seeded flags, parse 768 length-prefixed records with 2–10 bytes per payload and sum their
+little-endian tags, and multiply 256 pairs of 2×2 matrices with rounding and saturation at each operation.
+Truncation, short tags and empty input are checked separately. SHA-256 compresses 64 blocks from a zero chaining
+state, by word or SHA instructions. SHA-384 hashes 4 KiB including padding (std's streaming implementation versus
+a one-buffer C hash). The field test chains 2,048 Montgomery products starting with the certificate coordinates as
+residues, checking the first against `BigInteger`. Its per-call boundary cost is common to both sides.
+
+**Timing.** [AgainstClang.cs](../Laws/M9/AgainstClang.cs) pins the measuring thread and restores its mask.
+Each row gets one single-call check and 12 warm trials before 61 measured trials. Each trial rotates the order
+of the three sides through the six permutations, restoring the starting bytes before each side and comparing all
+outputs afterwards. Samples include identical managed call loops and inbound thunks. Ratios are the medians of
+paired times. Brackets give p10 and p90. The bar is the first ratio column, puckc / default `-O2`.
+
+2026-12-19, USUL-CUBE, Ryzen 7 7800X3D, Windows 11 build 26300, .NET 11.0.1, logical CPU 15, revision
+`4006a3e060c3ac2c10eec77ec8b7d73d9057c4f8`. The quiet lease reported 0.00 background cores out of 16 over
+30.1 seconds. Times in ns per unit. **Six of fourteen meet 1.2×**, including the tick. The largest misses
+are verification, field multiplication and snorm conversion.
+
+| Work | puckc | clang | Ratio | clang without auto-vectorization | Ratio |
+|---|---|---|---|---|---|
+| fixed add | 0.813 [0.792, 0.824] | 0.875 [0.867, 0.901] | 0.916 [0.886, 0.935] | 0.754 [0.747, 0.779] | 1.072 [1.043, 1.085] |
+| fixed mul | 1.414 [1.407, 1.440] | 1.625 [1.616, 1.643] | 0.870 [0.861, 0.886] | 1.475 [1.468, 1.488] | 0.960 [0.948, 0.975] |
+| fixed div | 1.707 [1.698, 1.733] | 1.447 [1.443, 1.460] | 1.176 [1.173, 1.193] | 1.446 [1.444, 1.470] | 1.176 [1.161, 1.196] |
+| fixed clamp | 0.641 [0.640, 0.693] | 0.398 [0.396, 0.415] | 1.617 [1.607, 1.675] | 0.420 [0.419, 0.422] | 1.528 [1.521, 1.649] |
+| snorm16 → fixed | 0.917 [0.912, 0.925] | 0.430 [0.428, 0.433] | 2.132 [2.116, 2.160] | 0.977 [0.972, 0.980] | 0.938 [0.937, 0.951] |
+| Slice tick | 8.634 [8.594, 8.744] | 10.046 [10.006, 10.144] | 0.859 [0.852, 0.870] | 10.059 [10.006, 10.156] | 0.859 [0.850, 0.870] |
+| Update / item | 0.812 [0.810, 0.832] | 0.421 [0.420, 0.423] | 1.928 [1.917, 1.973] | 0.455 [0.453, 0.457] | 1.787 [1.778, 1.824] |
+| Parse / record | 1.884 [1.882, 1.902] | 1.084 [1.084, 1.093] | 1.737 [1.732, 1.751] | 1.086 [1.084, 1.090] | 1.737 [1.732, 1.751] |
+| 2×2 product | 9.692 [9.538, 9.782] | 12.329 [12.297, 12.573] | 0.782 [0.765, 0.794] | 12.337 [12.313, 12.581] | 0.778 [0.765, 0.790] |
+| SHA-256 words / 4 KiB | 16541.667 [16341.667, 16733.333] | 10800.000 [10750.000, 10966.667] | 1.529 [1.508, 1.543] | 10716.667 [10700.000, 10766.667] | 1.542 [1.521, 1.563] |
+| SHA-256 instructions / 4 KiB | 1721.875 [1712.500, 1761.458] | 1719.792 [1710.417, 1798.958] | 1.001 [0.981, 1.013] | 1720.833 [1712.500, 2114.583] | 1.001 [0.987, 1.015] |
+| SHA-384 / 4 KiB | 11012.500 [10968.750, 11137.500] | 7050.000 [7037.500, 7125.000] | 1.561 [1.539, 1.576] | 7018.750 [7000.000, 7081.250] | 1.570 [1.553, 1.587] |
+| P-384 field mul | 112.109 [111.865, 113.330] | 51.025 [50.049, 52.783] | 2.214 [2.123, 2.252] | 51.367 [50.049, 56.055] | 2.191 [1.999, 2.250] |
+| P-384 verify | 1171000.000 [1166400.000, 1182100.000] | 447450.000 [443400.000, 455550.000] | 2.619 [2.590, 2.648] | 446950.000 [442800.000, 457550.000] | 2.622 [2.587, 2.646] |
+
+### Where the eight misses spend time
+
+[The hot paths](../Laws/M9/loops.s) are the actual instructions in execution order from `llvm-objdump -d --no-show-raw-insn`, with branch destinations and RIP symbols normalized for
+[llvm-mca](https://llvm.org/docs/CommandGuide/llvm-mca.html). The comments give hex offsets from the puckc
+function or clang's `.text`. For new puckc bodies set `PUCK_M9_DUMP=1` on the comparison law, decode the final
+hex field of each `M9` line to `body.bin` and wrap that function, then disassemble both objects.
+
+```
+llvm-objcopy -I binary -O elf64-x86-64 --rename-section .data=.text,alloc,load,readonly,code body.bin body.o
+llvm-objdump -d --no-show-raw-insn body.o clang.elf
+llvm-mca -mtriple=x86_64 -mcpu=znver4 -iterations=100 loops.s
+llvm-mca -mtriple=x86_64 -mcpu=znver2 -iterations=100 loops.s
+```
+
+Each pair below is **puckc / clang**. Columns give instructions and modeled block reciprocal throughput in
+cycles per unit, dividing by the work per loop. For clamp and snorm clang takes the disjoint path, 16 and 8
+elements respectively. Update takes alternating active and inactive records (2 and 4 items), parse a valid
+record, schedules 1 and 2 words. The Montgomery region covers a full outer step including both inner loops.
+Verify shows a scalar step with both bits set. The extra division row uses a non-saturating result rounded down.
+
+| Region and unit | Instructions | Zen 4 | Zen 2 |
+|---|---:|---:|---:|
+| clamp / element | 19 / 5 | 3.3 / 1.0 | 5.0 / 1.69 |
+| snorm / element | 23 / 7.38 | 4.3 / 1.75 | 5.8 / 1.91 |
+| update / item | 23.5 / 3.75 | 3.9 / 0.83 | 6.5 / 1.33 |
+| parse / record | 51 / 19 | 8.5 / 3.2 | 13.3 / 4.8 |
+| SHA-256 schedule / word | 53 / 18.5 | 8.8 / 3.1 | 14.5 / 4.9 |
+| SHA-256 / round | 53 / 44 | 8.8 / 7.3 | 14.0 / 11.5 |
+| SHA-384 schedule / word | 53 / 18.5 | 8.8 / 3.1 | 14.5 / 4.9 |
+| SHA-384 / round | 54 / 46 | 9.0 / 7.7 | 14.0 / 12.0 |
+| field mul / Montgomery step | 327 / 87 | 56.5 / 19.5 | 89.0 / 25.0 |
+| verify / bit, caller only | 67 / 23 | 52.0 / 3.8 | 100.0 / 5.8 |
+| fixed div / element | 41 / 36 | 17.0 / 17.0 | 41.0 / 41.0 |
+
+These are resource bounds. They omit branch prediction, caches and the cost of loop-carried dependencies.
+In particular mca warns about calls and assumes a 100-cycle call latency. The verify row excludes the called
+arithmetic and cannot predict total verification time. The Zen 2 column is a model only. A Deck run is still needed.
+
+* **Clamp and snorm.** Clamp spends five instructions forming `p + i*24`, then three loads and two serial
+  compare/move pairs. Clang advances a pointer and blends packed comparisons. Even with vectorization off,
+  its unrolled loop wins by 0.221 ns/element. Snorm is different. Our magnitude, clamp, bias, shift and
+  sign restoration beat scalar C, but clang uses parallel `vpmaxsw`, `vpmuludq`, shifts and blends.
+* **Update and parse.** The active update computes `i*12` four times. Clang tests memory directly and
+  adds to the field in place, advancing 48 bytes per four records. The parser's next address depends on
+  the current length on both sides. Ours reloads the base three times, reads two bytes separately, multiplies
+  by 256 and carries the early-return flag and result around the loop, including frame slots. Clang uses one
+  `movzwl` for the tag, direct branches out and no frame traffic in the loop.
+* **Portable SHA.** Each new schedule word costs five index multiplies and five reloads of the schedule
+  base in both hashes. Clang uses scaled frame operands and carries a word into the next pair. In the rounds
+  our ten allocatable GPRs leave eight fixed-offset frame references per round, including the base reload and
+  the copies at the back edge. Clang has two for SHA-256 and one for SHA-384, plus indexed schedule data.
+  It folds loads into adds and uses `andn` for choose. The previous round feeds the next rotations and sums,
+  so latency still matters once the schedule gets cheaper. SHA instructions remove most of that difference.
+* **Field and verify.** Both multiply with `mulx` and propagate carries. We keep the temporary limbs in memory,
+  multiply indices by eight and iterate the 6- and 5-step loops. Clang unrolls those loops and promotes the
+  temporary, even though register pressure still costs it 18 fixed frame references per outer step. Our verifier
+  divides by 64 four times per bit to get two word indices and two remainders. Clang shifts and tests bits.
+  The much larger cost is down the calls. For example our doubling body has 27 static call sites, clang's 9.
+
+### Ranking for the next change
+
+**Measured gaps.** One verification costs 723.55 µs more and one field product 61.08 ns more. SHA-256 by
+word costs 5.74 µs more per 4 KiB and SHA-384 3.96 µs more. Over one input batch snorm loses 1.00 µs,
+update 0.80 µs, parse 0.61 µs and clamp 0.50 µs. These are differences of time medians. The SHA instruction
+path, tick, matrix and fixed add, mul and div all meet the bar. The workload mix in a game is unknown.
+
+**Attribution estimate.** Count a verification once, without adding the field benchmark to it. For this
+signature `popcount(u1 | u2) = 294` using the public verification scalars of FIPS 186-5 §6.4.2. The usual path
+takes about 9,163 Montgomery products. Count 384 doubles × 8, 294 adds × 16 (the initial G + Q balances the
+first addition to infinity), two powers with 768 squares and 288 + 318 multiplies, and 13 more for checks,
+conversions and output. Scaling the isolated field gap gives about **560 µs**. The remaining **164 µs** includes
+point temporaries, calls, reductions, bit extraction and differences between isolated and in-context products.
+This estimate assumes similar product costs for the two moduli and no exceptional point additions.
+
+To separate the largest causes, weight that 560 µs by excess instructions in the Montgomery step. Of the
+240 extra instructions, about 124 form addresses (puckc hex 4a–5c, 70–8e, fa, 117–12d, 13d–14a and 15f–16d,
+including base reloads), about 62 are extra counter and back-edge work, and the balance includes temporary
+loads, stores, copies and carry handling. Instructions cost different amounts and overlap. Use these weights to rank experiments. Their savings would overlap. The middle ranks can swap. No pass below was implemented or timed.
+
+| Rank and cause | Estimated cost exposed in this mix | Published method and incremental compile work |
+|---|---|---|
+| 1. Repeated address calculation and missed memory operands | ~290 µs in verify alone. Also the SHA schedules, update and clamp | [LLVM loop strength reduction](https://llvm.org/doxygen/LoopStrengthReduce_8cpp_source.html) and local value numbering of pure expressions. One map per block, fold base + scale + displacement before allocation. Budget up to one selection walk (~44 µs) on a tick-sized candidate. |
+| 2. Small counted loops | ~145 µs in verify, plus loop overhead in both schedules | [LLVM loop unrolling and scalar replacement](https://llvm.org/docs/Passes.html). Expand only small constant trips whose temporaries become scalar. Selection and allocation grow with the copies. A second tick's worth of operations costs roughly 183 µs through emission. The slice tick has no such loop. |
+| 3. Limb traffic, carry chains and register pressure | ~125 µs in the product estimate, also part of the 164 µs residual and the combined 9.70 µs SHA gap | Promote nonescaping constant-index buffers, then [Wimmer and Mössenböck's interval splitting](https://ssw.jku.at/Research/Papers/Wimmer05/) at loop boundaries. One more allocation's work (~73 µs) for a tick-sized function with spills. Watch for longer live ranges after unrolling. |
+| 4. Point helpers, constant division and control flow | Within the 164 µs residual. Four divides × 384 bits × 13 modeled Zen 4 cycles/divide is only ~20,000 modeled cycles of resource demand. Parser control and loads together expose 0.61 µs. | [LLVM SROA, jump threading and CFG simplification](https://llvm.org/docs/Passes.html) before allocation. Fold unsigned powers of two during selection ([Granlund and Montgomery](https://gmplib.org/~tege/divcnst-pldi94.pdf)). One use/branch walk (~44 µs), constant work per divisor. Check every unchecked memory operation stays dominated by its guard. |
+| 5. Missing automatic vectors | Snorm loses 1.00 µs per batch, clamp's two clang modes differ by only 0.045 µs. Disabling vectors hurts neither portable hash materially. | [LLVM loop vectorization](https://llvm.org/docs/Vectorizers.html) with dependence checks and disjointness guards. At least a dependence walk and a second body for versioning (~44 + 183 µs at tick size), zero body copies for the loop-free tick. |
+
+**Compile-time scale.** `measure/x86-compile-cost` on the same quiet run used the actual slice tick's 33 machine
+operations and 29 virtual registers, 32 warm batches then 61 batches of four. Selection took 43.9 µs [43.0, 45.8],
+allocation 73.1 [71.2, 74.8], emission including allocation 139.3 [138.3, 162.8]. These are standalone warm
+stage costs. The estimates above use them as units of work, without assuming an extra pass is free. Even one
+extra full selection and allocation would take the historical 0.2 ms x86 median to about 0.32 ms. Screen out
+non-candidates before building analysis data and repeat the ten real saves below before accepting a pass.
+The existing 3.1–3.5 ms median and 5.2 ms maximum from waking are the comparison, alongside the 100 ms target.
+
+**Instruction-width correction.** `x86/u32-instruction-width` caught `48 03 fe 8b ff` for wrapping u32 addition.
+The 64-bit add required a separate truncation. Wrapping u32 add, subtract, multiply and u32 complement now
+write 32-bit destinations, which zero the upper half directly. The portable SHA-256 body fell from 1,062 to
+1,011 bytes. The table includes that correction.
+
+### Earlier std measurements
 
 **std, before and after inlining** (law `measure/std`: the median of 41 trials, 10th to 90th percentile in brackets, the middle one of
 three runs; the same PC at 5 to 20% CPU from other work). No source changed between the columns.
