@@ -548,7 +548,7 @@ public sealed partial class Checker {
         Expr Edge(Syntax e) {
             var single = e.Kind != SyntaxKind.Group || e.Nodes.Count == 1;
             var edge = Bind(e, single ? new Ty.Plain(t.Element) : value.Type);
-            return edge.Type.Pir == t.Element && t.IsVector ? Vector(new Ty.Plain(t), [.. Enumerable.Repeat(edge, t.Lanes)]) : Coerce(edge, value.Type, e.Span);
+            return edge.Type.Pir == t.Element && t.IsVector ? Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range }) : Coerce(edge, value.Type, e.Span);
         }
         var (low, high) = (Edge(lo), Edge(hi));
         if (low.Type.IsUnknown || high.Type.IsUnknown) {

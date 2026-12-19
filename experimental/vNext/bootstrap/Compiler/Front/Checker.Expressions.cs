@@ -483,7 +483,8 @@ public sealed partial class Checker {
         }
         if (from.Type is Ty.Record r) {
             if (r == Ty.Stick && name == "dir") {
-                return new Build(Ty.Vec2, new[] { Member(from, "x", span, all), Member(from, "y", span, all) });
+                Expr Both(Expr stick) => new Build(Ty.Vec2, new[] { Member(stick, "x", span, all), Member(stick, "y", span, all) });
+                return from is MemoryRead m ? Once(m.At, at => Both(m with { At = at })) : Once(from, Both);
             }
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {
