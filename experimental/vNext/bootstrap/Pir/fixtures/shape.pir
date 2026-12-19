@@ -11,7 +11,7 @@ push draw size 32 {
 
 # tick(self, env), the Puck ABI (spec/abi.md §1). self is shape's block: pos at 0, vel at 16 (layout/slice-shape).
 # env is its TickEnv: read[0], at env + 24, points at the seat pad's Stick (x, y snorm16; buttons u16).
-#   vel = vel * drag + steer.dir * accel
+#   vel = vel * drag + steer.dir * accel - clamp(vel, (-unit, -unit), (unit, unit)), unit = 2^-16
 #   pos = clamp(pos + vel, (-1, -1), (1, 1))
 fn @tick(%self: ptr, %env: ptr) -> () effect sim {
   %pos = load vec2<fixed>, %self + 0
@@ -26,7 +26,11 @@ fn @tick(%self: ptr, %env: ptr) -> () effect sim {
   %accel = const fixed 0.004
   %slowed = mul %vel, %drag
   %push = mul %dir, %accel
-  %vel2 = add %slowed, %push
+  %pushed = add %slowed, %push
+  %ulo = const vec2<fixed> (-0.00002, -0.00002)
+  %uhi = const vec2<fixed> (0.00002, 0.00002)
+  %step = clamp %vel, %ulo, %uhi
+  %vel2 = sub %pushed, %step
   %moved = add %pos, %vel2
   %lo = const vec2<fixed> (-1, -1)
   %hi = const vec2<fixed> (1, 1)

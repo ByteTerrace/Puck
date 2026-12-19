@@ -55,12 +55,12 @@ static class Spin {
         BinaryPrimitives.WriteInt64LittleEndian(arena.AsSpan(96), delta); // spin starts at 0
         var expected = new byte[4096];
         Convert.FromHexString("018000400100").CopyTo(expected, 0);
-        Convert.FromHexString("ec000000000000008300000000000000e6ffffffffffffff830000000000000071fdffffffffffff").CopyTo(expected, 64);
+        Convert.FromHexString("eb000000000000008300000000000000e5ffffffffffffff830000000000000071fdffffffffffff").CopyTo(expected, 64);
         Assert.Bytes(expected, arena, "every byte after the switch tick");
         Arena.CheckRestore(after, Lookup, arena);
         Assert.Bytes(Bytes("state/slice-tick1"), old, "migration did not mutate A");
-        Assert.Equal("af6df75fdc0458ac78ca2ebf8961a3befd734d840e744267157a4ba6f8c218c1", Digest.Of(arena).ToString(), "block hash");
-        Assert.Equal("d6fb7d672b0ea7eae34528affcd5383331e211e572466ca1fae880b0d2816cf5",
+        Assert.Equal("a48f557e47c1a2cd5c96691df5499f6a95abcaa8a54721d69d8a091fd27f4e5a", Digest.Of(arena).ToString(), "block hash");
+        Assert.Equal("b007860b8c3dbe4a8596e66c679812d3a8ae33fea241d8998d3832afafdeb3d4",
             StateHash.Compute(Slice.World, 2, after.SimPlan, arena).ToString(), "state at 2");
         var first = Chain.Next(Chain.Genesis(Slice.World, before.Hash), Slice.World, 0, 1, before.Hash, Bytes("input/slice-right"));
         Assert.Equal("1c9199b164c40693f833a09ab4d8255c185398e61030a6d7eb2cd3a4f1267364",

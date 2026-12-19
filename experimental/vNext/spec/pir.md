@@ -292,12 +292,13 @@ GPU `clamp` computes `min(max(x, lo), hi)` even when one lane has `lo > hi`. The
 
 The fixture tick takes `(%self: ptr, %env: ptr) -> () effect sim`. Load the pad pointer at `%env + 24`
 (`TickEnv.read[0]`, abi.md §1), then its two `snorm16` lanes at offset 0. Convert both to `fixed`.
-Load and store `pos` and `vel` as `vec2<fixed>` at offsets 0 and 16 of `%self`. Use drag 0.9 and accel 0.004.
+Load and store `pos` and `vel` as `vec2<fixed>` at offsets 0 and 16 of `%self`. Use drag 0.9, accel 0.004 and a step of one
+unit (2⁻¹⁶) toward rest.
 The draw block has size 32 with `0 at: vec2<f32>`, `8 size: f32`, `16 color: vec4<f32>`.
 The fragment entry returns the colour at location 0. See also `design/probes-spec/hand.pir` (law `probe/pir-hand`).
 
-`bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
-clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
+`bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel − clamp(vel, −unit,
+unit)`, `pos = clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
 push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with
 merged results inside a counted loop, proved facts, an early-exit loop, a `pure` function called from `sim` and `gpu`
 code, and a compute entry. In `stripes.pir`, adjacent fragments take different exits from a two-carry loop in a
