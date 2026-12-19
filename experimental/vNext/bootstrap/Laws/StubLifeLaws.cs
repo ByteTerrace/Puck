@@ -224,6 +224,7 @@ public static partial class StubLaws {
                     for (var again = random.Next(1, 3); again > 0; again--) {
                         await Launch($"s{"xq"[random.Next(2)]}{random.Next(1, 3)}");
                     }
+                    await Launch();
                     break;
                 case "a save damaged":
                     if (Known(w => w.Ticks.Count > 1 && w.Ticks[^2] > 0 && !w.More && !w.Broken) is { } one) {
