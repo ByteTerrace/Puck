@@ -132,7 +132,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Why it is node code, when it is.</summary>
     public string? Node { get; set; }
     /// <summary>What it does that only a machine, a host or another module can answer, when it does: no example has it.</summary>
-    public string? Beyond { get; set; }
+    public (Span At, string Why)? Beyond { get; set; }
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];

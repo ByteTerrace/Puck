@@ -225,7 +225,7 @@ public sealed partial class Checker {
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
             current.OutsideGpu ??= (s.Span, $"'{symbol.Name}' of another module");
-            current.Beyond ??= $"it calls '{symbol.Name}' of another module";
+            current.Beyond ??= (s.Span, $"it calls '{symbol.Name}' of another module");
             return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
         }
         var host = Bind(left, null);

@@ -186,7 +186,7 @@ public sealed partial class Checker {
             Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Stand(span, "0"));
         }
         current.Node ??= what;
-        current.Beyond ??= beyond ? what : null;
+        current.Beyond ??= beyond ? (span, what) : null;
     }
 
     /// <summary>

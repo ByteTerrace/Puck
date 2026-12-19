@@ -228,14 +228,14 @@ public sealed partial class Checker {
             f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
             module.Functions.Add(f);
             if (Beyond(f, []) is { } far) {
-                Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
+                Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
             }
         }
     }
 
     /// <summary>The first function an example reaches that goes beyond its module, and where the example calls on the way to it.</summary>
     static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
-        f.Beyond is not null ? (f, f.OutsideCalls.Select(c => c.Span).FirstOrDefault(f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes[0].Span))
+        f.Beyond is { } reason ? (f, reason.At)
             : f.Calls.Where(c => seen.Add(c.Callee)).Select(c => Beyond(c.Callee, seen) is { } far ? (far.In, c.Span) : ((FunctionSymbol, Span)?)null).FirstOrDefault(x => x is not null);
 
     /// <summary>A line of an example that is no let.</summary>
