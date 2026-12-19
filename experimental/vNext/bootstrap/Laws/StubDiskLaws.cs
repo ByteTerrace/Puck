@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -29,6 +30,34 @@ public static partial class StubLaws {
             Console.WriteLine(line);
         }
         Assert.True(child.Held(1), $"{child.Summary} {string.Join(" | ", child.Failures)}");
+    }
+
+    /// <summary>
+    /// A disk whose file system knows no rename that refuses to replace, as NFS, WSL's view of a Windows disk and some of FUSE's answer
+    /// renameat2's flag with EINVAL: the store keeps an object there all the same, once and again, and mends a damaged one.
+    /// </summary>
+    [Law("stub/plain-rename", Slow = true)]
+    public static void PlainRename() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: renameat2 is Linux's");
+        }
+        const string exclusive = "  return sys_renameat2(-100, from, -100, to, 1) == 0\n";
+        var os = File.ReadAllText(Path.Combine(Src, "stub", "linux", "os.puck"));
+        Assert.Equal(2, os.Split(exclusive).Length, "the rename that refuses to replace is in the os module once");
+        var stub = FaultyProgram("plain", "Stub", '-', StubFiles(ExecutablePlatform.Linux), system: os.Replace(exclusive, "  store(i32, sys_errno(), 22)\n  return false\n", StringComparison.Ordinal));
+        var store = Path.Combine(Fresh("plain-rename"), "store");
+        var file = Path.Combine(Fresh("plain-rename-file"), "file");
+        var bytes = Encoding.ASCII.GetBytes("an object");
+        File.WriteAllBytes(file, bytes);
+        var kept = Path.Combine(store, "objects", Hex(Digest.Of(bytes)));
+        foreach (var what in new[] { "a new object", "one it has", "one that is damaged" }) {
+            if (what == "one that is damaged") {
+                File.WriteAllText(kept, "something else");
+            }
+            var ran = RunExe(stub, "put", store, file);
+            Assert.True(ran.Exit == 0 && File.Exists(kept) && File.ReadAllBytes(kept).AsSpan().SequenceEqual(bytes), $"{what} is kept; exit {ran.Exit}: {ran.Output}");
+            Assert.Equal(0, Directory.GetFiles(Path.Combine(store, "tmp")).Length, "files left in tmp");
+        }
     }
 
     [LawSource]

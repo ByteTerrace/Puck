@@ -79,10 +79,10 @@ public static partial class StubLaws {
             """.ReplaceLineEndings("\n");
     }
 
-    static string FaultyProgram(string name, string module, char who, IEnumerable<string> files, string rootSource = "") {
+    static string FaultyProgram(string name, string module, char who, IEnumerable<string> files, string rootSource = "", string? system = null) {
         var os = Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck");
         var sources = files.Where(f => Path.GetFullPath(f) != Path.GetFullPath(os) && (rootSource.Length == 0 || Path.GetFileName(f) != "root.puck"))
-            .Select(f => new Source(Path.GetRelativePath(Src, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/os.puck", FaultyOs(who)));
+            .Select(f => new Source(Path.GetRelativePath(Src, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/os.puck", system ?? FaultyOs(who)));
         if (rootSource.Length != 0) {
             sources = sources.Append(new Source("stub/root.puck", rootSource));
         }

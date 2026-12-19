@@ -238,8 +238,10 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       Os.remove(temporary)
       return 0
     }
-    if existing != 2 or not Os.rename(temporary, path, true) {
-      if existing == 2 { note("replace", path) } else { let said = noted("rename to", path, refused) }
+    // With no object there, the file system may know no rename that refuses to replace (renameat2's EINVAL on NFS, on WSL's view of a
+    // Windows disk and on some of FUSE's). These bytes are the object's, so a rename that replaces is as right.
+    if (existing != 1 and existing != 2) or not Os.rename(temporary, path, true) {
+      if existing == 1 or existing == 2 { note(if existing == 2 then "replace" else "rename to", path) } else { let said = noted("rename to", path, refused) }
       Os.remove(temporary)
       return 3
     }

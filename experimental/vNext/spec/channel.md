@@ -72,6 +72,10 @@ holds it with the others, as a lock the system releases when the holder ends, an
 `stub/fault-update` and `stub/fault-install`, which kill, or refuse by a seam in the os module, every write in turn). A first
 install makes the store's directory before it enters, so it too is in the store from its first write (law `stub/install-beside`).
 
+An object is renamed into place without replacing one that is there. A file system that knows no such rename (NFS, WSL's view of a
+Windows disk, some of FUSE's) gets a plain one where no whole object stands, whose bytes are the same by their name (law
+`stub/plain-rename`).
+
 A program is made executable before it is renamed to its name, so on Linux one that is there by its name and bytes is one that
 starts, wherever its writer was stopped. A launch still sets the mode of the stub it runs, which a copy of the store may have lost
 (law `stub/not-executable`).
