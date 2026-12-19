@@ -320,11 +320,11 @@ public sealed partial class Checker {
         if (!a.Eager) {
             (start, a) = Keep(a);
         }
-        var high = BigInteger.Min(b.Range.High, v.Length.Range.High);
+        var (low, high) = (BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Min(b.Range.High, v.Length.Range.High));
         var none = a is Literal { Range.High.IsZero: true };
         var length = none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
             : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
-            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Max(0, high - a.Range.Low)) };
+            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) };
         var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
         return After(before, After(start, part));
     }

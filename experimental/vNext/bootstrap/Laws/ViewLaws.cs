@@ -108,10 +108,10 @@ public static class ViewLaws {
         ("T031", "export fn f(v: [u8]) -> bool { if length(v) == 0 { return false } return load(bool, v) }"), ("T031", "export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed, v)) }"),
         ("T031", "export fn f(p: ptr) -> u64 { return length(Box(p).view) }"),
         ("N011", "export fn f(v: [u8]) { if length(v) > 0 { v[0] = 1 } }"), ("N011", "export fn f(v: [u8]) { if length(v) > 4 { store(u32, v, 1) } }"),
-        ("N011", "struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) == 0 { return } let to = all[0].to if length(to) > 0 { to[0] = 1 } }"),
+        ("N011", "export struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) == 0 { return } let to = all[0].to if length(to) > 0 { to[0] = 1 } }"),
         ("T001", "fn fill(all: &[[u8]]) { if length(all) > 0 { all[0] = \"constant\" } }\nexport fn f(all: &[&[u8]]) { if length(all) > 0 { fill(&all) let line = all[0] if length(line) > 0 { line[0] = 1 } } }"),
         ("N011", "export fn f(all: [&[u8]]) { if length(all) > 0 { let to = all[0] if length(to) > 0 { to[0] = 1 } } }"),
-        ("N011", "struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) > 0 { let copy = all[0] let to = copy.to if length(to) > 0 { to[0] = 1 } } }"),
+        ("N011", "export struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) > 0 { let copy = all[0] let to = copy.to if length(to) > 0 { to[0] = 1 } } }"),
         // where a view may stand
         ("T026", "struct Eight { to: &[u64; 8] }\nexport fn f() { let box = stack(Eight) }"), ("T026", "struct All { boxes: &[Box] }\nfn f(all: &All) -> u64 { return length(all.boxes) }"),
         ("T026", "fn f(r: &Box) -> u64 { var w = &r return length(w.view) }"),
