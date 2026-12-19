@@ -68,6 +68,13 @@ export fn close(d: &Block) {
 
 // ---- names and extensions
 
+/// Vulkan leaves output handles undefined on failure. Only a successfully created handle belongs to teardown.
+export fn created(result: Vk.Result, out: ptr) -> bool {
+  if result == Vk.Result.success { return true }
+  store(u64, out, 0)                 // a non-dispatchable handle of any type
+  return false
+}
+
 /// The length of a zero-terminated text, 255 at most.
 export fn length(text: ptr) -> u64 {
   var n: u64 = 0
@@ -299,7 +306,7 @@ fn view_of(d: &Block, info: &Vk.ImageViewCreateInfo, image: u64, format: Vk.Form
   info.subresourceRange.aspectMask = aspect
   info.subresourceRange.levelCount = 1
   info.subresourceRange.layerCount = 1
-  return Vk.createImageView(&d.vk, &info, out) == Vk.Result.success
+  return created(Vk.createImageView(&d.vk, &info, out), out)
 }
 
 /// The first type of memory that is allowed and has what is asked, or none.

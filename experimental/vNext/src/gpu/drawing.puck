@@ -363,17 +363,16 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
     }
   }
   if n == most_pipelines { return Outcome.refused }
-  let made = stack(8)
+  let made = address(w.pipelines[n].handle)
   if not make_pipeline(host, &d, &pass, w.layouts[layout & 15].handle, format, made, &PipelineCall(stack(size(PipelineCall)))) { return Outcome.refused }
-  if d.features & Device.Features.statistics != Device.Features.none and spilled(host, &d, load(u64, made), number, &StatisticsCall(stack(size(StatisticsCall)))) {
-    Vk.destroyPipeline(&d.vk, load(u64, made))
+  if d.features & Device.Features.statistics != Device.Features.none and spilled(host, &d, w.pipelines[n].handle, number, &StatisticsCall(stack(size(StatisticsCall)))) {
+    Vk.destroyPipeline(&d.vk, w.pipelines[n].handle)
     return Outcome.spills
   }
   copy32(address(w.pipelines[n].vertex), address(pass.vertex))
   copy32(address(w.pipelines[n].fragment), address(pass.fragment))
   w.pipelines[n].layout = layout
   w.pipelines[n].format = format
-  w.pipelines[n].handle = load(u64, made)
   w.pipeline_count = n + 1
   out.pipeline = n
   return Outcome.ready
@@ -381,7 +380,10 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
 
 fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, format: Vk.Format, out: ptr, a: &PipelineCall) -> bool {
   if not shader(host, &d, address(pass.vertex), address(a.modules[0])) { return false }
-  if not shader(host, &d, address(pass.fragment), address(a.modules[1])) { return false }
+  if not shader(host, &d, address(pass.fragment), address(a.modules[1])) {
+    Vk.destroyShaderModule(&d.vk, a.modules[0])
+    return false
+  }
   use_module(&a.stages[0], Vk.ShaderStageFlags.vertex, a.modules[0])
   use_module(&a.stages[1], Vk.ShaderStageFlags.fragment, a.modules[1])
   fixed_state(&a)
@@ -544,7 +546,10 @@ fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: 
   }
   s.constants = pass
   s.passes = n
-  if not allocate(&d, &s, program) { return Outcome.no_memory }
+  if not allocate(&d, &s, program) {
+    release(&d, &s)
+    return Outcome.no_memory
+  }
   s.program = program
   return Outcome.ready
 }
@@ -618,7 +623,7 @@ fn make_image(d: &Device.Block, info: &Vk.ImageCreateInfo, format: Vk.Format, wi
   info.arrayLayers = 1
   info.samples = Vk.SampleCountFlags.count_1
   info.usage = usage
-  return Vk.createImage(&d.vk, &info, out) == Vk.Result.success
+  return Device.created(Vk.createImage(&d.vk, &info, out), out)
 }
 
 /// Memory of the first type that is allowed and has what is asked.
@@ -629,7 +634,7 @@ fn allocate_memory(d: &Device.Block, allowed: u32, asked: Vk.MemoryPropertyFlags
   Vk.startMemoryAllocateInfo(&Vk.MemoryAllocateInfo(info))
   Vk.MemoryAllocateInfo(info).allocationSize = bytes
   Vk.MemoryAllocateInfo(info).memoryTypeIndex = type
-  return Vk.allocateMemory(&d.vk, &Vk.MemoryAllocateInfo(info), out) == Vk.Result.success
+  return Device.created(Vk.allocateMemory(&d.vk, &Vk.MemoryAllocateInfo(info), out), out)
 }
 
 /// A program slot's frame resources destroyed and their memory freed; the slot is then empty.
@@ -855,7 +860,11 @@ fn record_barrier(d: &Device.Block, s: &Prepared, commands: ptr, b: &Barrier) {
 
 /// Makes the offscreen target, in the swapchains' format, with a buffer of the host's that its pixels are copied to.
 export fn offscreen(d: &Device.Block, w: &Block, width: u32, height: u32) -> bool {
-  if not make_target(&d, &w.offscreen, width, height) or not make_readback(&d, &w.offscreen, width, height) { return false }
+  if w.offscreen.view.image != 0 { return false }
+  if not make_target(&d, &w.offscreen, width, height) or not make_readback(&d, &w.offscreen, width, height) {
+    release_target(&d, &w.offscreen)
+    return false
+  }
   w.offscreen.view.width = width
   w.offscreen.view.height = height
   return true
@@ -868,7 +877,7 @@ fn make_target(d: &Device.Block, o: &Offscreen, width: u32, height: u32) -> bool
   let needs = stack(size(Vk.MemoryRequirements))
   Vk.getImageMemoryRequirements(&d.vk, o.view.image, &Vk.MemoryRequirements(needs))
   if not allocate_memory(&d, Vk.MemoryRequirements(needs).memoryTypeBits, Vk.MemoryPropertyFlags.device_local, Vk.MemoryRequirements(needs).size, address(o.memory)) { return false }
-  Vk.bindImageMemory(&d.vk, o.view.image, o.memory, 0)
+  if Vk.bindImageMemory(&d.vk, o.view.image, o.memory, 0) != Vk.Result.success { return false }
   return Device.make_view(&d, o.view.image, d.format, Vk.ImageAspectFlags.color, address(o.view.view))
 }
 
@@ -877,12 +886,12 @@ fn make_readback(d: &Device.Block, o: &Offscreen, width: u32, height: u32) -> bo
   Vk.startBufferCreateInfo(&Vk.BufferCreateInfo(info))
   Vk.BufferCreateInfo(info).size = wrap(pixel_bytes(width, height) * 2)      // the target's, then a frame resource's (copy_resource)
   Vk.BufferCreateInfo(info).usage = Vk.BufferUsageFlags.transfer_dst
-  if Vk.createBuffer(&d.vk, &Vk.BufferCreateInfo(info), address(o.buffer)) != Vk.Result.success { return false }
+  if not Device.created(Vk.createBuffer(&d.vk, &Vk.BufferCreateInfo(info), address(o.buffer)), address(o.buffer)) { return false }
   let needs = stack(size(Vk.MemoryRequirements))
   Vk.getBufferMemoryRequirements(&d.vk, o.buffer, &Vk.MemoryRequirements(needs))
   let mapped = Vk.MemoryPropertyFlags.host_visible | Vk.MemoryPropertyFlags.host_coherent
   if not allocate_memory(&d, Vk.MemoryRequirements(needs).memoryTypeBits, mapped, Vk.MemoryRequirements(needs).size, address(o.buffer_memory)) { return false }
-  Vk.bindBufferMemory(&d.vk, o.buffer, o.buffer_memory, 0)
+  if Vk.bindBufferMemory(&d.vk, o.buffer, o.buffer_memory, 0) != Vk.Result.success { return false }
   return Vk.mapMemory(&d.vk, o.buffer_memory, 0, Vk.WHOLE_SIZE, 0, address(o.pixels)) == Vk.Result.success
 }
 
@@ -971,10 +980,21 @@ export fn close_pipelines(d: &Device.Block, w: &Block) {
 export fn close_programs(d: &Device.Block, w: &Block) {
   release(&d, &w.programs[0])
   release(&d, &w.programs[1])
-  if w.offscreen.view.image == 0 { return }
-  Vk.destroyImageView(&d.vk, w.offscreen.view.view)
-  Vk.destroyImage(&d.vk, w.offscreen.view.image)
-  Vk.destroyBuffer(&d.vk, w.offscreen.buffer)
-  Vk.freeMemory(&d.vk, w.offscreen.memory)
-  Vk.freeMemory(&d.vk, w.offscreen.buffer_memory)
+  release_target(&d, &w.offscreen)
+}
+
+/// Drop a complete or partial target, keeping the command buffer and fence owned by the session.
+fn release_target(d: &Device.Block, o: &Offscreen) {
+  if o.view.image == 0 { return }
+  Vk.destroyImageView(&d.vk, o.view.view)
+  Vk.destroyImage(&d.vk, o.view.image)
+  Vk.destroyBuffer(&d.vk, o.buffer)
+  Vk.freeMemory(&d.vk, o.memory)
+  Vk.freeMemory(&d.vk, o.buffer_memory)
+  o.view.image = 0
+  o.view.view = 0
+  o.buffer = 0
+  o.memory = 0
+  o.buffer_memory = 0
+  o.pixels = null
 }
