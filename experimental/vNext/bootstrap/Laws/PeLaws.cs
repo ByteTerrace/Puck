@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Text;
 using Puck.Executables;
 using Puck.Formats;
@@ -15,7 +16,7 @@ namespace Puck.Laws;
 /// Windows Defender's silence on what was emitted. Headers are checked by <see cref="Pe"/>, a reader written from the
 /// PE/COFF specification independently of the writer.
 /// </summary>
-public static class PeLaws {
+public static partial class PeLaws {
     const string Line1 = "hello from an executable written by Puck.Executables.PeWriter\n";
     const string Line2 = "vulkan 0x00000000 base 0x0000000000000000\n";
     // .data: stdout handle, bytes written, image base, Vulkan instance version, then Line2.
@@ -223,6 +224,14 @@ public static class PeLaws {
         Refuse("EXE48", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x09, 0x04, 0x01, 0x00, 0x04, 0x62, 0, 0 } }] }, "an exception handler flag");
         Refuse("EXE48", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x01, 0x04, 0x01, 0x00, 0x04, 0x62 } }] }, "an odd code count without its padding");
         Refuse("EXE49", Efi() with { Imports = [new ExecutableImport("kernel32.dll", "ExitProcess")] }, "an EFI application with an import");
+        foreach (var (identity, what) in new[] {
+            (Named with { Product = "" }, "no product"), (Named with { Company = "a\nb" }, "a control character"), (Named with { Description = " a" }, "a space at an end"),
+            (Named with { FileName = new string('a', 129) }, "a file name too long"), (Named with { Version = "1.2.3" }, "three numbers"),
+            (Named with { Version = "1.2.3.65536" }, "a number past 16 bits"), (Named with { Version = "1.02.3.4" }, "a leading zero"),
+        }) {
+            Refuse("EXE50", Hello() with { Identity = identity }, what);
+        }
+        Refuse("EXE51", Efi() with { Identity = Named }, "an EFI application with an identity");
     }
 
     [Law("pe/run-hello")]
@@ -239,6 +248,108 @@ public static class PeLaws {
         var at = ulong.Parse(lines[1][25..41], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
         Assert.True(version >> 22 >= 1 && ((version >> 22) > 1 || ((version >> 12) & 0x3FF) >= 3), $"the Vulkan loader reports instance version {version >> 22}.{(version >> 12) & 0x3FF}, at least 1.3 (choice 18)");
         Assert.True(at != PeWriter.ImageBase && at > uint.MaxValue && at % 0x10000 == 0, $"the loader placed the image at 0x{at:x}: moved from 0x{PeWriter.ImageBase:x}, above 4 GiB (high-entropy ASLR), 64 KiB-aligned");
+    }
+
+    static readonly ProgramIdentity Named = new("Puck & <Friends>", "Puck", "1.2.3.65535", "A world, été", "hello.exe");
+
+    /// <summary>The resource tree as PE/COFF's .rsrc section defines it, walked with the SDK's reader: an identity adds that section and nothing else.</summary>
+    [Law("pe/resources")]
+    public static void Resources() {
+        var bytes = PeWriter.Write(Hello() with { Identity = Named });
+        Assert.Bytes(bytes, PeWriter.Write(Hello() with { Identity = Named }), "the writer is deterministic");
+        var pe = Pe.Read(bytes);
+        Assert.Equal(".text .rdata .data .pdata .xdata .rsrc", string.Join(' ', pe.Sections.Select(s => s.Name)), "sections");
+        Assert.Equal("R", pe.Sections[^1].Access, ".rsrc is read only");
+        Assert.Equal(pe.Sections[^1].Rva + (pe.Sections[^1].VirtualSize + 4095) / 4096 * 4096, pe.SizeOfImage, "SizeOfImage");
+        var plain = Pe.Read(PeWriter.Write(Hello()));
+        foreach (var name in new[] { ".text", ".rdata", ".data", ".pdata", ".xdata" }) {
+            Assert.Bytes(plain.SectionBytes(name), pe.SectionBytes(name), $"{name} is what it is without an identity");
+        }
+        using var reader = new PEReader(new MemoryStream(bytes));
+        var directory = reader.PEHeaders.PEHeader!.ResourceTableDirectory;
+        Assert.Equal(((int)pe.Sections[^1].Rva, (int)pe.Sections[^1].VirtualSize), (directory.RelativeVirtualAddress, directory.Size), "the resource directory is .rsrc");
+        var tree = reader.GetSectionData(directory.RelativeVirtualAddress).GetContent().AsSpan(0, directory.Size).ToArray();
+        int I32(int at) => BinaryPrimitives.ReadInt32LittleEndian(tree.AsSpan(at));
+        List<(int Id, int At)> Entries(int at, bool deeper) {
+            Assert.Equal(0, BinaryPrimitives.ReadUInt16LittleEndian(tree.AsSpan(at + 12)), "no named entries");
+            var entries = Enumerable.Range(0, BinaryPrimitives.ReadUInt16LittleEndian(tree.AsSpan(at + 14))).Select(i => (Id: I32(at + 16 + 8 * i), At: I32(at + 20 + 8 * i))).ToList();
+            Assert.True(entries.All(e => e.At < 0 == deeper), $"the entries at {at} lead to {(deeper ? "directories" : "data")}");
+            Assert.True(entries.Zip(entries.Skip(1)).All(p => p.First.Id < p.Second.Id), "ids ascend");
+            return [.. entries.Select(e => (e.Id, e.At & int.MaxValue))];
+        }
+        var found = new List<(int, int, int)>();
+        var end = 0;
+        foreach (var type in Entries(0, true)) {
+            foreach (var name in Entries(type.At, true)) {
+                foreach (var language in Entries(name.At, false)) {
+                    found.Add((type.Id, name.Id, language.Id));
+                    var (at, size) = (I32(language.At) - directory.RelativeVirtualAddress, I32(language.At + 4));
+                    Assert.True(at % 8 == 0 && at >= end && at > language.At && at + size <= tree.Length, $"resource {type.Id}'s bytes [{at}, {at + size}) lie in the section after the tree and the one before");
+                    end = at + size;
+                    if (type.Id == 24) {
+                        var manifest = System.Xml.Linq.XDocument.Parse(Encoding.UTF8.GetString(tree, at, size));
+                        Assert.Equal("{urn:schemas-microsoft-com:asm.v1}assembly", manifest.Root!.Name.ToString(), "the manifest is well-formed");
+                        Assert.Equal("Puck.Puck----Friends-.hello 1.2.3.65535 win32 amd64", string.Join(' ', new[] { "name", "version", "type", "processorArchitecture" }.Select(a => manifest.Root.Elements().First().Attribute(a)!.Value)), "its first element names the program");
+                    }
+                }
+            }
+        }
+        Assert.Equal("(16, 1, 1033) (24, 1, 1033)", string.Join(' ', found), "RT_VERSION 1 and RT_MANIFEST 1, in English");
+    }
+
+    /// <summary>Windows' own readers of both: the version API, and an activation context made from the manifest; and the program starts with them.</summary>
+    [Law("pe/resources-windows")]
+    public static void ResourcesWindows() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: the version API and activation contexts are Windows' own");
+        }
+        var path = Emit("resources", Hello() with { Identity = Named });
+        Assert.Equal(0, Run(path).Exit, "the program starts with its manifest");
+        var v = FileVersionInfo.GetVersionInfo(path);
+        Assert.Equal((Named.Product, Named.Company, Named.Version, Named.Version, Named.Description, "hello", "hello.exe"),
+            (v.ProductName, v.CompanyName, v.FileVersion, v.ProductVersion, v.FileDescription, v.InternalName, v.OriginalFilename), "the version's strings");
+        Assert.Equal((1, 2, 3, 65535), (v.FileMajorPart, v.FileMinorPart, v.FileBuildPart, v.FilePrivatePart), "the file's numbers");
+        Assert.Equal((1, 2, 3, 65535), (v.ProductMajorPart, v.ProductMinorPart, v.ProductBuildPart, v.ProductPrivatePart), "the product's numbers");
+        Assert.True(!v.IsDebug && !v.IsPatched && !v.IsPreRelease && !v.IsPrivateBuild && !v.IsSpecialBuild, "and no flag");
+        Assert.Equal("PerMonitorV2 true, run level 1, uiAccess 0, 8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a", Context.Read(path), "the manifest, as Windows activates it (run level 1 is asInvoker)");
+    }
+
+    static unsafe partial class Context {
+        [StructLayout(LayoutKind.Sequential)]
+        struct ActCtx { public uint Size, Flags; public char* Source; public ushort Architecture, Language; public char* Directory; public nint Resource; public char* Application; public nint Module; }
+
+        [LibraryImport("kernel32", SetLastError = true)] private static partial nint CreateActCtxW(ActCtx* context);
+        [LibraryImport("kernel32")] private static partial void ReleaseActCtx(nint context);
+        [LibraryImport("kernel32", SetLastError = true)] private static partial int QueryActCtxSettingsW(uint flags, nint context, char* space, char* name, char* value, nuint size, nuint* written);
+        [LibraryImport("kernel32", SetLastError = true)] private static partial int QueryActCtxW(uint flags, nint context, void* instance, uint kind, void* value, nuint size, nuint* written);
+
+        static string Setting(nint context, string name) {
+            var value = stackalloc char[64];
+            nuint written;
+            fixed (char* space = "http://schemas.microsoft.com/SMI/2016/WindowsSettings", n = name) {
+                Assert.True(QueryActCtxSettingsW(0, context, space, n, value, 64, &written) != 0, $"QueryActCtxSettingsW {name}: OS error {Marshal.GetLastPInvokeError()}");
+            }
+            return new string(value);
+        }
+
+        public static string Read(string path) {
+            fixed (char* source = path) {
+                var request = new ActCtx { Size = (uint)sizeof(ActCtx), Flags = 8, Source = source, Resource = 1 };  // ACTCTX_FLAG_RESOURCE_NAME_VALID: RT_MANIFEST 1
+                var context = CreateActCtxW(&request);
+                Assert.True(context != -1, $"CreateActCtxW: OS error {Marshal.GetLastPInvokeError()}");
+                try {
+                    nuint size;
+                    var level = stackalloc uint[3];                                  // ACTIVATION_CONTEXT_RUN_LEVEL_INFORMATION: flags, level, uiAccess
+                    Assert.True(QueryActCtxW(0, context, null, 5, level, 12, &size) != 0, $"the run level: OS error {Marshal.GetLastPInvokeError()}");
+                    var systems = stackalloc byte[1024];                             // ACTIVATION_CONTEXT_COMPATIBILITY_INFORMATION: a count, then a GUID and a kind each
+                    Assert.True(QueryActCtxW(0, context, null, 6, systems, 1024, &size) != 0, $"the systems: OS error {Marshal.GetLastPInvokeError()}");
+                    Assert.Equal(1, *(int*)systems, $"systems, in {size} bytes");
+                    return $"{Setting(context, "dpiAwareness")} {Setting(context, "longPathAware")}, run level {level[1]}, uiAccess {level[2]}, {new Guid(new ReadOnlySpan<byte>(systems + 8, 16))}";
+                } finally {
+                    ReleaseActCtx(context);
+                }
+            }
+        }
     }
 
     [Law("pe/defender")]

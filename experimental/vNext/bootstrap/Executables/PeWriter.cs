@@ -9,10 +9,10 @@ namespace Puck.Executables;
 /// UEFI (spec/release.md §5). Sections: <c>.text</c> read and execute; <c>.rdata</c> read only, holding the read-only
 /// data and then the import table (the IAT first, which the loader fills and then leaves read-only, as MSVC places it);
 /// <c>.data</c> read and write; <c>.pdata</c> and <c>.xdata</c> read only, the function table and UNWIND_INFO of Microsoft's x64
-/// exception handling. No section is writable and executable. A section with no bytes is left out. The code holds no
+/// exception handling; <c>.rsrc</c> read only, the manifest and the version of a program that has an identity. No section is writable and executable. A section with no bytes is left out. The code holds no
 /// absolute address, so the image has no base relocations and loads at any base: the flags ask for high-entropy ASLR
 /// (DYNAMIC_BASE, HIGH_ENTROPY_VA, LARGE_ADDRESS_AWARE) and NX (NX_COMPAT). Output is deterministic: no timestamp, no
-/// checksum, the same bytes for the same image. A malformed image is refused (<c>EXE40</c>-<c>EXE49</c>, spec/executables.md).
+/// checksum, the same bytes for the same image. A malformed image is refused (<c>EXE40</c>-<c>EXE51</c>, spec/executables.md).
 /// </summary>
 public static class PeWriter {
     /// <summary>The preferred base of a 64-bit executable; the loader moves it, since every flag allows it.</summary>
@@ -108,6 +108,10 @@ public static class PeWriter {
             sections.Add(pdata);
             sections.Add(xdata);
         }
+        Section? rsrc = image.Identity is { } identity ? new(".rsrc", PeResources.Write(identity, 0), CntData | MemRead) : null;
+        if (rsrc is not null) {
+            sections.Add(rsrc);
+        }
 
         // Placement: headers, then each section on its own page in memory and its own FileAlignment run in the file.
         var headersSize = Align((uint)(0x40 + 4 + 20 + OptionalHeaderSize + 40 * sections.Count), FileAlignment);
@@ -139,6 +143,9 @@ public static class PeWriter {
                 BinaryPrimitives.WriteUInt32LittleEndian(pdata.Bytes.AsSpan(12 * i + 4), textRva + u.End);
                 BinaryPrimitives.WriteUInt32LittleEndian(pdata.Bytes.AsSpan(12 * i + 8), xdata!.Rva + (uint)xdataAt[i]);
             }
+        }
+        if (rsrc is not null) {
+            PeResources.Write(image.Identity!, rsrc.Rva).CopyTo(rsrc.Bytes, 0);
         }
         foreach (var f in image.Fixups) {
             long target = f.Target switch {
@@ -172,6 +179,7 @@ public static class PeWriter {
         for (var d = 0; d < 16; d++) {
             var (at, size) = d switch {
                 1 when image.Imports.Count > 0 => (rdataSection!.Rva + (uint)descriptorsAt, (uint)(20 * (libraries.Count + 1))),
+                2 when rsrc is not null => (rsrc.Rva, (uint)rsrc.Bytes.Length),
                 3 when pdata is not null => (pdata.Rva, (uint)pdata.Bytes.Length),
                 12 when image.Imports.Count > 0 => (rdataSection!.Rva + (uint)iatAt, (uint)iatSize),
                 _ => (0u, 0u),
@@ -236,5 +244,6 @@ public static class PeWriter {
         }
         Require.That(image.Subsystem != PeSubsystem.EfiApplication || image.Imports.Count == 0, "EXE49",
             $"an EFI application imports {image.Imports.Count} functions, but UEFI loads no import table; reach the firmware through the system table its entry receives");
+        PeResources.Check(image);
     }
 }

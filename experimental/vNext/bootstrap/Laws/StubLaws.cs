@@ -39,8 +39,14 @@ public static partial class StubLaws {
         var c = new Session().Compile(sources, false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
-        return platform == ExecutablePlatform.Windows ? PeWriter.Write(image) : ElfWriter.Write(image);
+        return platform == ExecutablePlatform.Windows
+            ? PeWriter.Write(image with { Subsystem = PeSubsystem.WindowsGui, Identity = new("Puck", "Puck", "0.0.1.0", "Puck", "puck.exe") })
+            : ElfWriter.Write(image);
     }
+
+    /// <summary>How a release links a program for this machine: on Windows a GUI one with the release's product and version.</summary>
+    static string[] Released(string version, string description) =>
+        ["--platform", .. Windows ? new[] { "windows", "--subsystem", "gui", "--product", "Puck", "--company", "Puck", "--version", version, "--description", description } : ["linux"]];
 
     /// <summary>A root module holding the 97-byte point given, as src/stub/root.puck does.</summary>
     internal static string RootModule(byte[] point) => $"module Root\nconst key: [u8; {point.Length}] = ({string.Join(", ", point)})\nexport fn point() -> ptr {{ return address(key) }}\n";
@@ -55,18 +61,18 @@ public static partial class StubLaws {
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
     static readonly Lazy<string> Linked = new(() => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
 
-    /// <summary>The release after it: the same root with one more byte compiled in, the release's number, so the two differ inside a section and nowhere else.</summary>
+    /// <summary>The release after it: the same root with one more byte compiled in, the release's number, and on Windows its version.</summary>
     static readonly Lazy<string> LinkedNext = new(() => {
         var root = Path.Combine(Fresh("next-root"), "root.puck");
         File.WriteAllText(root, RootModule([.. Convert.FromHexString(Releases.Root), 2]));
-        return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root));
+        return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root), "0.0.2.0");
     });
 
-    static string Link(string name, IEnumerable<string> files) {
+    static string Link(string name, IEnumerable<string> files, string version = "0.0.1.0") {
         var dir = Fresh(name);
         var path = Path.Combine(dir, Windows ? "puck.exe" : "puck");
         var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
-        string[] args = ["link", .. files, "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
+        string[] args = ["link", .. files, .. Released(version, "Puck"), "--out", path];
         Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the stub");
         if (!OperatingSystem.IsWindows()) {
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -972,11 +978,11 @@ public static partial class StubLaws {
     }
 
     /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> Selector = new(() => {
+    static readonly Lazy<string> LinkedSelector = new(() => {
         var dir = Fresh("selector-program");
         var path = Path.Combine(dir, Windows ? "selector.exe" : "selector");
         string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"), Path.Combine(Src, "stub", "http.puck"),
-            Path.Combine(Src, "stub", Windows ? "win" : "linux"), Path.Combine(Src, "selector"), "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
+            Path.Combine(Src, "stub", Windows ? "win" : "linux"), Path.Combine(Src, "selector"), .. Released("0.0.1.0", "Puck launcher"), "--out", path];
         Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the selector");
         if (!OperatingSystem.IsWindows()) {
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -984,12 +990,35 @@ public static partial class StubLaws {
         return path;
     });
 
+    /// <summary>The selector, where Windows Defender has not taken it: stub/defender reports that, and a law that needs the selector cannot be run.</summary>
+    static string Selector {
+        get {
+            var path = LinkedSelector.Value;
+            try {
+                File.ReadAllBytes(path);
+                return path;
+            } catch (IOException e) when (Windows && (uint)e.HResult is 0x800700E1 or 0x80070002) {  // ERROR_VIRUS_INFECTED, or gone since it was linked
+                throw Quarantined(e);
+            }
+        }
+    }
+
+    static LawFailure Quarantined(Exception e) => new($"not run: Defender quarantines the selector (Wacatac.B!ml, and .H!ml with a manifest and version): {e.Message}");
+
+    static Process Launched(ProcessStartInfo start) {
+        try {
+            return Process.Start(start)!;
+        } catch (System.ComponentModel.Win32Exception e) when (Windows && e.NativeErrorCode == 225) {
+            throw Quarantined(e);
+        }
+    }
+
     static Ran Select(params string[] args) {
-        var start = new ProcessStartInfo(Selector.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        var start = new ProcessStartInfo(Selector) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) {
             start.ArgumentList.Add(a);
         }
-        using var p = Process.Start(start)!;
+        using var p = Launched(start);
         var output = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit(120_000)) {
             p.Kill(true);
@@ -1102,8 +1131,8 @@ public static partial class StubLaws {
                 var before = File.ReadAllText(Path.Combine(late, "install"));
                 Ran ran;
                 if (after) {
-                    var start = new ProcessStartInfo(Selector.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, ArgumentList = { late } };
-                    using var p = Process.Start(start)!;
+                    var start = new ProcessStartInfo(Selector) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, ArgumentList = { late } };
+                    using var p = Launched(start);
                     try {
                         var said = Said(p, l => l + "\n" == Promotion(b.Hex));
                         Assert.Equal(Promotion(b.Hex), string.Concat(said.Select(l => l + "\n")), "the promotion's line comes while the node runs");
@@ -1136,9 +1165,8 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// Windows Defender on every stub and selector the laws make: both stubs, the same sources under
-    /// another root as a release links them (a GUI program) and as the release tool's law does (a console one), and the
-    /// selector, each named by its SHA-256, written and run under real-time protection, then scanned as a directory. It names what Defender called the file. A detection by its cloud can come later than this law,
+    /// Windows Defender on every stub and selector the laws make: both stubs, the one the release
+    /// tool's law publishes under another root, and the selector, each named by its SHA-256, written and run under real-time protection, then scanned as a directory. It names what Defender called the file. A detection by its cloud can come later than this law,
     /// so it also asks for any of this run's files since the run began.
     /// </summary>
     [Law("stub/defender", Slow = true)]
@@ -1150,13 +1178,10 @@ public static partial class StubLaws {
         var store = Path.Combine(dir, "store");
         Directory.CreateDirectory(store);
         var blocked = new List<string>();
-        var ownerRoot = Path.Combine(Fresh("owner-root"), "root.puck");
-        File.WriteAllText(ownerRoot, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot)));
         foreach (var (name, bytes, args) in new (string, byte[], string[])[] {
             ("stub", StubA.Bytes, ["run", store]), ("next stub", StubB.Bytes, ["run", store]),
-            ("release's stub", File.ReadAllBytes(Link("program-release", ReleaseFiles(ExecutablePlatform.Windows).Where(f => Path.GetFileName(f) != "root.puck").Append(ownerRoot))), ["run", store]),
-            ("release tool's stub", StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), ["run", store]),
-            ("selector", File.ReadAllBytes(Selector.Value), [store]),
+            ("release's stub", StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), ["run", store]),
+            ("selector", File.ReadAllBytes(LinkedSelector.Value), [store]),
         }) {
             var path = Path.Combine(dir, $"{Hex(Digest.Of(bytes))}.exe");
             Console.WriteLine($"{name} {Path.GetFileName(path)}");
@@ -1485,7 +1510,7 @@ public static partial class StubLaws {
         foreach (var a in args) {
             start.ArgumentList.Add(a);
         }
-        using var p = Process.Start(start)!;
+        using var p = Launched(start);
         var output = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit(120_000)) {
             p.Kill(true);
@@ -1508,7 +1533,7 @@ public static partial class StubLaws {
             var install = Path.Combine(store, "install");
             File.WriteAllText(install, File.ReadAllText(install).Replace("channel test\n", $"channel test\nserver {at}\n", StringComparison.Ordinal));
             var placed = Path.Combine(store, Windows ? "selector.exe" : "selector");
-            File.Copy(Selector.Value, placed);
+            File.Copy(Selector, placed);
             if (!OperatingSystem.IsWindows()) {
                 File.SetUnixFileMode(placed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
@@ -1538,7 +1563,7 @@ public static partial class StubLaws {
             var dir = Path.Combine(Fresh("selector-setup"), "game");
             Says(Select("setup", dir, at, "test", a.Hex), 0, $"installed head 1 {Hex(m1.Name)}\ninstalled stub {a.Hex}\nset up {dir}: run its selector with no arguments\n", "selector setup");
             var placed = Path.Combine(dir, Windows ? "selector.exe" : "selector");
-            Assert.Bytes(File.ReadAllBytes(Selector.Value), File.ReadAllBytes(placed), "the selector placed in the directory");
+            Assert.Bytes(File.ReadAllBytes(Selector), File.ReadAllBytes(placed), "the selector placed in the directory");
             var r = RecordOf(dir);
             Assert.Equal((a.Hex, m1.Name, at), (r.Active.ToString(), r.Manifest, r.Server), "the record: the stub, the head and the server");
             Says(RunExe(placed), 0, "release 1\n", "the placed selector, with no arguments, runs the game");

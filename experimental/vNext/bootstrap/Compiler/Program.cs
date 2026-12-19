@@ -14,17 +14,21 @@ public static class Program {
         puckc link <path>... --platform <p>       link the module with an entry, and what it imports, into a program for
                      [--out <file>]               windows or linux
                      [--subsystem gui|console]    a windows program's kind; console unless given
+                     [--product <name> --company <name> --version <a.b.c.d> [--description <text>]]
+                                                  a windows program's manifest and version; none unless given
         A path is a .puck file or a directory of them; <dir> is 'out' unless given.
         """;
 
     public static int Main(string[] args) {
         var paths = new List<string>();
         var (output, platform, subsystem, fix, json) = ("out", "", "", false, false);
+        var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
                 case "--platform" when args[0] == "link" && i + 1 < args.Length: platform = args[++i]; break;
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
+                case "--product" or "--company" or "--version" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -41,6 +45,10 @@ public static class Program {
             Console.Error.WriteLine(platform != "windows" ? $"puckc: --subsystem is for --platform windows; a {platform} program has none, so leave it out" : $"puckc: --subsystem is gui or console, not '{subsystem}'");
             return 2;
         }
+        if (identity.Count > 0 && (platform != "windows" || !(identity.ContainsKey("--product") && identity.ContainsKey("--company") && identity.ContainsKey("--version")))) {
+            Console.Error.WriteLine(platform != "windows" ? $"puckc: {identity.Keys.First()} is for --platform windows; a {platform} program carries no version, so leave it out" : "puckc: a program's identity is --product, --company and --version together; give all three");
+            return 2;
+        }
         if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } missing) {
             Console.Error.WriteLine($"puckc: there is no '{missing}'");
             return 2;
@@ -55,14 +63,14 @@ public static class Program {
                 new Serve(paths, output, Console.WriteLine).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, fix, json);
+            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json);
         } catch (Exception r) when (r is Formats.Refusal or IOException) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, bool fix, bool json) {
+    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json) {
         var files = Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
@@ -70,7 +78,7 @@ public static class Program {
             return Check(sources, root, fix, json);
         }
         if (verb == "link") {
-            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, output == "out" ? null : output);
+            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);
         }
         var session = Files.Resume(output);
         var result = session.Compile(sources, verb == "compose");
@@ -92,7 +100,7 @@ public static class Program {
         return 0;
     }
 
-    static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, string? output) {
+    static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
         var result = new Session().Compile(sources, false);
         if (!result.Succeeded) {
             return Report(result.Diagnostics, false);
@@ -103,10 +111,13 @@ public static class Program {
             return 1;
         }
         try {
-            var image = Builder.Executable(programs[0], result.Modules, platform) with { Subsystem = subsystem };
             var windows = platform == ExecutablePlatform.Windows;
-            var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
             var path = output ?? (windows ? programs[0].Name + ".exe" : programs[0].Name);
+            var image = Builder.Executable(programs[0], result.Modules, platform) with {
+                Subsystem = subsystem,
+                Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path)),
+            };
+            var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
             File.WriteAllBytes(path, bytes);
             if (!windows && !OperatingSystem.IsWindows()) {
                 File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);

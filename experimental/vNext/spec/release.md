@@ -192,6 +192,9 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 (`bootstrap/Executables`, one `ExecutableImage` for both); the PE writer's **subsystem is a parameter**:
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
+The stub and the selector of a release are linked with the release's identity (`spec/executables.md` §3): its product and
+company, and its version, `puckc link --subsystem gui --product … --company … --version …`.
+
 The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck` (the owner generates it from the root key and it is not in the
 repository until then), the owner's public key that
 `puck-channel root` prints, and the laws link the public test root in `src/stub/test-root/`, outside a release link's

@@ -47,4 +47,9 @@ public sealed record ExecutableImage(
     uint EntryOffset,
     IReadOnlyList<UnwindEntry> Unwind,
     PeSubsystem Subsystem = PeSubsystem.WindowsConsole,
-    IReadOnlyList<ExecutableSymbol>? Symbols = null);
+    IReadOnlyList<ExecutableSymbol>? Symbols = null,
+    ProgramIdentity? Identity = null);
+
+/// <summary>What a Windows program says it is, in its manifest and its version resource (spec/executables.md §3): the release's
+/// product, company and version (four numbers, each at most 65535), what this program is, and its file's name. ELF ignores it.</summary>
+public sealed record ProgramIdentity(string Product, string Company, string Version, string Description, string FileName);

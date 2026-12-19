@@ -49,11 +49,23 @@ public static class LinkLaws {
             var gui = Linked("gui.exe", Subsystem.WindowsGui, "--subsystem", "gui");
             Assert.Equal((plain.Length, 1), (gui.Length, plain.Zip(gui).Count(b => b.First != b.Second)), "only the subsystem differs");
 
+            string[] named = ["--product", "Puck", "--company", "Puck", "--version", "1.2.3.4"];
+            var whole = Linked("named.exe", Subsystem.WindowsGui, ["--subsystem", "gui", .. named, "--description", "Ends at once"]);
+            using (var reader = new PEReader(new MemoryStream(whole))) {
+                Assert.True(reader.PEHeaders.PEHeader!.ResourceTableDirectory.Size > 0, "a named program has resources");
+            }
+            if (OperatingSystem.IsWindows()) {
+                var v = FileVersionInfo.GetVersionInfo(Path.Combine(folder.FullName, "named.exe"));
+                Assert.Equal(("Puck", "Puck", "1.2.3.4", "Ends at once", "named.exe"), (v.ProductName, v.CompanyName, v.FileVersion, v.FileDescription, v.OriginalFilename), "what it says it is");
+            }
+
             var elf = Path.Combine(folder.FullName, "quit");
             foreach (var (args, says) in new (string[], string)[] {
                 (["--platform", "linux", "--subsystem", "gui"], "--subsystem is for --platform windows"),
                 (["--platform", "linux", "--subsystem", "console"], "--subsystem is for --platform windows"),
                 (["--platform", "windows", "--subsystem", "efi"], "--subsystem is gui or console, not 'efi'"),
+                (["--platform", "linux", .. named], "--product is for --platform windows"),
+                (["--platform", "windows", "--product", "Puck"], "a program's identity is --product, --company and --version together"),
             }) {
                 var (exit, error) = Run(["link", source, "--out", elf, .. args]);
                 Assert.True(exit == 2 && error.StartsWith($"puckc: {says}", StringComparison.Ordinal), $"puckc link {string.Join(' ', args)} exits {exit} and says: {error}");
