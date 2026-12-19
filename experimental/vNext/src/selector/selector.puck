@@ -105,6 +105,7 @@ fn is_named(path: ptr, hex: ptr) -> bool {
 }
 
 // Runs the stub at path: run <store> [<server>] [--trial].
+// A root has 512 bytes at most and an argument 1,023, so no place below is cut short: after both, n is 1,540 at most.
 fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool) -> u32 {
   let arguments = stack(2048)
   var n = Bytes.append(arguments, 0, "run")
@@ -115,7 +116,7 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool) -> u32 {
     count = 3
   }
   if trial {
-    Bytes.append(arguments, u32(min(n, 1200)) + 1, "--trial")
+    Bytes.append(arguments, u32(min(n, 1600)) + 1, "--trial")
     count = count + 1
   }
   return Os.run_program(path, arguments, count)
@@ -311,8 +312,8 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   var n = Bytes.append(arguments, 0, "first")
   n = Bytes.append(arguments, u32(min(n, 8)) + 1, root)
   n = Bytes.append(arguments, u32(min(n, 600)) + 1, server)
-  n = Bytes.append(arguments, u32(min(n, 1000)) + 1, channel)
-  Bytes.append(arguments, u32(min(n, 1100)) + 1, digest_text)
+  n = Bytes.append(arguments, u32(min(n, 600)) + 1, channel)
+  Bytes.append(arguments, u32(min(n, 1700)) + 1, digest_text)
   let accepted = Os.run_program(full, arguments, 5)
   if accepted != 0 {
     Os.remove(full)

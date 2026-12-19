@@ -1,0 +1,127 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>What the stub and the selector read into memory of a size they chose (src/stub/README.md, "What it reads, and what bounds it"), each made too long.</summary>
+public static partial class StubLaws {
+    /// <summary>
+    /// Each argument the stub and the selector take goes into a buffer as large as the copy may fill, 1,024 bytes. Read from the sources, for an
+    /// overrun there lands in the buffer beside it and shows in nothing a run says: a switch's tick had 64.
+    /// </summary>
+    [Law("stub/arguments-fit")]
+    public static void ArgumentsFit() {
+        foreach (var file in new[] { Path.Combine(Src, "stub", "stub.puck"), Path.Combine(Src, "selector", "selector.puck") }) {
+            var text = File.ReadAllText(file);
+            var most = int.Parse(ArgumentCopy().Match(text).Groups[1].Value, CultureInfo.InvariantCulture);
+            var calls = ArgumentInto().Matches(text);
+            Assert.True(most == 1024 && calls.Count >= 5, $"{Path.GetFileName(file)}: {calls.Count} calls take an argument of up to {most} bytes");
+            foreach (Match call in calls) {
+                // The buffer is the one its function declared last above the call.
+                var name = call.Groups[1].Value;
+                var size = Regex.Matches(text[..call.Index], $@"let {name} = stack\((\d+)\)").LastOrDefault()?.Groups[1].Value ?? throw new LawFailure($"{Path.GetFileName(file)}: {call.Value} has no buffer above it");
+                Assert.True(int.Parse(size, CultureInfo.InvariantCulture) >= most, $"{Path.GetFileName(file)}: {call.Value} may copy {most} bytes into {size}");
+            }
+        }
+    }
+
+    [GeneratedRegex(@"fn argument\(start: ptr, index: u32, buffer: ptr\) -> bool \{ return Os\.argument\(start, index, buffer, (\d+)\)")] private static partial Regex ArgumentCopy();
+    [GeneratedRegex(@"\bargument\(start, [^,()]+, (\w+)\)")] private static partial Regex ArgumentInto();
+
+    /// <summary>
+    /// The stub and the selector make each path of a store in 1,024 bytes, its root the first 512. A longer root is refused by both before
+    /// anything is written: cut there, it names another directory, and the store's files went into that one.
+    /// </summary>
+    [Law("stub/store-path-bounds", Slow = true)]
+    public static void StorePathBounds() {
+        var dir = Fresh("store-path").Replace('\\', '/');
+        var file = Path.Combine(dir, "file");
+        File.WriteAllText(file, "an object");
+        const string Refused = "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n";
+        // "." changes nothing about where a path leads, so a root of any length names <dir>/store, and its first 512 bytes <dir>.
+        string Root(int length) {
+            var dots = length - dir.Length - 6;
+            return dir + (dots % 2 == 0 ? "" : "/") + string.Concat(Enumerable.Repeat("/.", dots / 2)) + "/store";
+        }
+        Assert.Equal(512, Root(512).Length, "the longest root");
+        if (Windows) {
+            // Windows takes no path over 260 characters here, so what refuses this one is the OS, and says so.
+            Assert.True(Run("put", Root(512), file).Output.StartsWith("refused: the store's write failed (mkdir ", StringComparison.Ordinal), "a root of 512 bytes is the OS's to refuse");
+        } else {
+            Assert.Equal(0, Run("put", Root(512), file).Exit, "a root of 512 bytes");
+            Assert.True(Directory.Exists(Path.Combine(dir, "store", "objects")) && !Directory.Exists(Path.Combine(dir, "objects")), "its object is in it");
+        }
+        foreach (var length in new[] { 513, 700, 1000 }) {
+            var root = Root(length);
+            Says(Run("put", root, file), 1, Refused, $"put into a root of {length} bytes");
+            Says(Run("run", root), 1, Refused, $"run from a root of {length} bytes");
+            var (exit, output) = RunProgram(Selector, root);
+            Says(new Ran(exit, output), 1, Refused, $"the selector on a root of {length} bytes");
+            (exit, output) = RunProgram(Selector, "install", root, "127.0.0.1:1", "test", new string('a', 64));
+            Says(new Ran(exit, output), 1, Refused, $"an install into a root of {length} bytes");
+            Assert.True(!Directory.Exists(Path.Combine(dir, "objects")) && !Directory.Exists(Path.Combine(dir, "tmp")), $"nothing is written beside a store of {length} bytes");
+        }
+    }
+
+    /// <summary>
+    /// A node plan's entry block lies in its arena whole (PLN05), and the plan a running node swaps to takes the arena there is, so it may
+    /// declare no larger one. Either is refused before run, which would write where no arena is.
+    /// </summary>
+    [Law("stub/arena-bounds", Slow = true)]
+    public static void ArenaBounds() {
+        var store = Path.Combine(Fresh("arena-bounds"), "store");
+        (Digest Name, Plan Plan) Node(string source, string module, Func<Plan, Plan> change) {
+            var image = ImageOf(Compile(source), module);
+            Put(store, image);
+            var plan = change(NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0));
+            Put(store, plan.Encode());
+            return (Digest.Of(plan.Encode()), plan);
+        }
+        static Plan Entry(Plan p, uint arena, uint offset, uint size) => p with { ArenaSize = arena, Blocks = new[] { p.Blocks[0], p.Blocks[1] with { Offset = offset, Size = size } } };
+        const string Marks = """
+              export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+                store(u64, arena, 1)
+                host.log("marked its block", length("marked its block"))
+                return 0
+              }
+            """;
+        var whole = Node("module Whole\n" + Marks, "Whole", p => Entry(p, 4096, 4032, 64));
+        Says(Run("plan", store, Hex(whole.Name)), 0, "marked its block\n", "a block that ends where its arena does");
+        var past = Node("module Past\n" + Marks, "Past", p => Entry(p, 4096, 4032, 128));
+        Says(Run("plan", store, Hex(past.Name)), 1, "refused: the entry block lies outside the arena\n", "a block that ends past its arena");
+
+        (Digest Name, Plan Plan) Swapping(string module, Digest next) => Node($$"""
+            module {{module}}
+            const next: [u8; 32] = ({{Table(next)}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              host.next(address(next))
+              return 1
+            }
+            """, module, p => p);
+        var same = Node("module Same\n" + Marks, "Same", p => Entry(p, 4096, 64, 64));
+        Says(Run("plan", store, Hex(Swapping("ToSame", same.Name).Name)), 0, "marked its block\n", "a swap to an arena as large");
+        var large = Node("module Large\n" + Marks, "Large", p => Entry(p, 16 << 20, 8 << 20, 64));
+        Says(Run("plan", store, Hex(Swapping("ToLarge", large.Name).Name)), 1,
+            "refused: the next node plan's arena is 16777216 bytes and this process has 4096 for it; restart the stub into that plan\n", "a swap to a larger arena");
+    }
+
+    /// <summary>
+    /// The selector passes a trial its root, its server and --trial whole, however long the first two are: with a server of 1,023 bytes the last
+    /// was written into the server's text, so the stub never knew it was a trial and a healthy one was rolled back.
+    /// </summary>
+    [Law("stub/selector-long-server", Slow = true)]
+    public static void SelectorLongServer() => SelectorLongServerAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorLongServerAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, _, server, _) = await Installed("long-server", "  host.ready()\n  return 0", a.Hex, b.Hex, a, b);
+        await using (server) {
+            // As long a root as Windows lets the stub's own path have.
+            var root = store.Replace('\\', '/');
+            root += string.Concat(Enumerable.Repeat("/.", (177 - root.Length) / 2));
+            var (exit, output) = RunProgram(Selector, root, new string('x', 1023));
+            Assert.True(exit == 0 && RecordOf(store).Active.ToString() == b.Hex, $"the healthy trial is active: exit {exit:x}, {output}");
+        }
+    }
+}
