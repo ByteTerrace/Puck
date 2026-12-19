@@ -20,15 +20,16 @@ words, what it does and calls, and every use by file, function and line. Without
 
 `rename` gives a name another wherever the checker resolved it, over the same programs: `puckc rename Views.copy put`, a module, a type, a field
 (`Plans.Plan.arena`), an enum's member, a constant, a parameter (`Views.copy.from`, which every call names), an interface's function with all that implement
-it, or a local by its place (`inputs.puck:83:9`). Names between backticks in comments go along. What a world saves keeps its old name after `from`
+it, or a local by its place (`inputs.puck:83:9`). A file that has its module's name follows it. Names between backticks in comments go along. What a world saves keeps its old name after `from`
 (`spec/layout.md` §5), and a system's function is still called by its own. The sources have to check afterwards, with the machine code they had, byte for byte, or
 nothing is written; so the checker refuses a name that is taken. It lists the lines of pages and laws to look at. Run again, it finds nothing to do, so a
 commit says the line (`Run: puckc rename ...`) and whoever merges it runs it first.
 
 `change` gives a function the parameters that follow it, and every call with them: `puckc change Os.pump "(host: Host, os: ptr, ring: ptr, most: u32 = 1024)"`. A new
-one has the value that the calls there are give, one that is not in the list goes, and a float form or what implements an interface keeps its own types. It writes
+one has the value that the calls there are give, one that is not in the list goes, and a float form or what implements an interface keeps its own types. Where an
+address becomes a reference or a view, `address(x)` becomes `x`, with the count beside it that goes, `x[0..n]`, and any other address `claim([T], p, n)`. It writes
 also what does not check yet, such as a body that still uses what went, and lists that. `move` takes an item to the end of another module, with its words, its
-examples and the private things only it uses, and mends every use and import: `puckc move Programs.seed Layouts`. It writes nothing where the sources would not check.
+examples and the private things only it uses, and mends every use and import: `puckc move Programs.seed Layouts`, or several names of one module at once. It writes nothing where the sources would not check.
 Both change what is compiled, so they compare no machine code.
 
 `reference` writes a page for each module of the programs given, each program after an `--and`: what it exports and what is said of it, its effect, what

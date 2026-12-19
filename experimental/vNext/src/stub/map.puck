@@ -160,7 +160,7 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
         to[i] = u64(other.at + u64(export.at))
       }
       cell { to[i] = u64(e.cells + i * 64) }
-      platform { to[i] = u64(e.at + u64(if Os.convention() == 1 then import.ordinal else import.win64)) }
+      platform { to[i] = u64(e.at + u64(if Os.platform() == Os.Platform.linux then import.ordinal else import.win64)) }
     }
   }
   return Refusal.none

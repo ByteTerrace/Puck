@@ -98,7 +98,7 @@ made a float; that is done at `before` and at `now`.
 
 ```
 off  size    field
-0    8       magic 50 55 43 4B 46 52 4D 03 ("PUCKFRM", version 3; FRM05)
+0    8       magic 50 55 43 4B 46 52 4D 04 ("PUCKFRM", version 4; FRM05)
 8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3)
 12   4       pass count N, 1 to 16
 16   16      float32 clear[4] (linear RGBA)
@@ -106,11 +106,17 @@ off  size    field
        D vertex, D fragment
        u32 vertices, u32 instances
        u32 shown: where in the present block its fields begin, a multiple of 16, or 0xFFFFFFFF when it shows nothing
+       u32 depth: 1 where it is tested against the frame's depth, else 0
+       u32 blend: 0 none, 1 over, 2 add
 ```
 
 The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
 passes in instance order, each module's in theirs, and the first clear that one has, or black. Invalid fields give `FRM06`,
-truncation `FRM04` and trailing bytes `FRM99`. There is no depth, no blending, no target but the screen and no compute until a world needs one.
+truncation `FRM04` and trailing bytes `FRM99`. There is no target but the screen and no compute until a world needs one.
+
+Where a pass has `depth`, the swapchain has one `D32_SFLOAT` image of its size, which all its images and frames in flight share: each frame waits for the depth of the one before,
+clears it to 0 and keeps nothing of it. The worker makes it before the first program that wants one is drawn, and with each swapchain from then on. Such a pass is tested by `GREATER_OR_EQUAL`
+and writes unless it blends. `over` is `ONE, ONE_MINUS_SRC_ALPHA` and `add` is `ONE, ONE`, for colour and alpha.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
@@ -143,7 +149,8 @@ were by the system's word, the display, how unevenly the world moved, and the pa
 
 **One clock: the system's.** Before every frame the frame thread asks Os when the display the window is on last refreshed, its cycle and whether
 that varies (`last_refresh`, `src/os/os.puck`), in `now_ns`'s clock. On Linux the kernel says: the last vblank of the crtc that drives the
-connector of the window's monitor, and that crtc's mode and `VRR_ENABLED`, all of which a program that is no DRM master may read. Nested gamescope
+connector of the window's monitor, and that crtc's mode and `VRR_ENABLED`, all of which a program that is no DRM master may read. The engine need not ask
+for variable refresh there: Mesa sets `_VARIABLE_REFRESH` on the window itself, and the compositor decides (KWin by its display settings). Nested gamescope
 names no connector, so the only crtc in use is taken. Os does not know where no card may be opened (the seat's user has an ACL) or several
 displays are in use and none has the monitor's name. On Windows the kernel says which line the display is at (`D3DKMTGetScanLine`), and the active
 path's mode how many lines and how long a refresh is. Nothing that a surface says of refreshes or first pixels is read, nor DWM's timing: neither
@@ -194,7 +201,7 @@ again. `played/run` uses the kernel's count or, on Windows, its vertical blank e
 | Code | Text |
 |---|---|
 | `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer`, for PIR that is not `puckc`'s |
-| `FRM05` | `magic is not PUCKFRM version 3; this is not a frame program, or it is from another composer` |
+| `FRM05` | `magic is not PUCKFRM version 4; this is not a frame program, or it is from another composer` |
 | `FRM10` | `this frame program is not drawn: {why}; the one before it is drawn on`, in the log |
 
 ## Example of a draw pass

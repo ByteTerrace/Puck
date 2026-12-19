@@ -32,13 +32,13 @@ export enum Kind: u32 {
 }
 
 // The bytes of each scalar, which are its alignment too; 0 for what is none and for the floats, which no state holds.
-const widths: [u8; 24] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16]
+const widths: [u8; 26] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8]
 const deepest: u32 = 16
 
 /// How much memory a layout with a descriptor of that many bytes takes: itself, and a type for every four bytes.
 export fn room(length: u64) -> u64 { return wrap(size(Layout) + length / 4 * size(Type)) }
 
-fn width(kind: u32) -> u32 { return if kind < 24 then u32(widths[kind]) else 0 }
+fn width(kind: u32) -> u32 { return if kind < 26 then u32(widths[kind]) else 0 }
 fn rounded(n: u64, align: u32) -> u64 { return wrap((n + u64(align) - 1) / max(u64(align), 1) * u64(align)) }
 
 /// Reads a descriptor. `types` has to have a place for every four bytes of it.

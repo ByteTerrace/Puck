@@ -188,6 +188,8 @@ public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
     /// <summary>The colour that the picture has before it, or null where it draws over what is there.</summary>
     public float[]? Clear { get; set; }
+    public bool Depth { get; set; }
+    public Puck.Formats.Blend Blend { get; set; }
     public List<Sampled> Samples { get; } = [];
     /// <summary>Whether a stage asks how large its picture is.</summary>
     public bool Sized { get; set; }

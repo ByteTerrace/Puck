@@ -89,7 +89,7 @@ fn promoter(given: ptr) -> u32 {
         exchange(u32, address(s.promotion), 0)
       } else {
         Records.refuse_change(
-          consequence = "this stub stays a trial until the record can be replaced, and tries again while it runs",
+          consequence = "; this stub stays a trial until the record can be replaced, and tries again while it runs\n",
         )
       }
     }
@@ -127,7 +127,7 @@ export fn settle() {
   stop_promoter()
   lock_record()
   if exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() {
-    Records.refuse_change(consequence = "this stub is still a trial, so the next launch runs the active stub")
+    Records.refuse_change(consequence = "; this stub is still a trial, so the next launch runs the active stub\n")
   }
   unlock_record()
 }
@@ -195,7 +195,7 @@ fn publish(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kep
     let code = keep_checkpoint(world = world, from = from, name = name, how = how)
     if code != Kept.changed { return code }
   }
-  if how == Keeping.said { Records.refuse_change(consequence = "the world goes on from the checkpoint it had") }
+  if how == Keeping.said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
   return Kept.refused
 }
 
@@ -312,12 +312,10 @@ fn forget(world: [u8; 32], older: [u8; 32], now: &Records.World) {
 }
 
 fn refused_save() {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
-  Texts.put(w = &w, text = "refused REL35: the play could not be saved now (")
-  Texts.put(w = &w, text = Bytes.given(p = Cas.failure()))
-  Texts.put(w = &w, text = "); it goes on, and is saved again in a minute\n")
-  Terminal.written(w = &w)
+  Terminal.say_failure(
+    text = "refused REL35: the play could not be saved now",
+    after = "; it goes on, and is saved again in a minute\n",
+  )
 }
 
 // Replace loudly or quietly, or ask whether the record would take it.
@@ -361,7 +359,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
   let code = Records.replace(root = root, r = &r)
   if code == Records.Replaced.changed { return Kept.changed }
   if code != Records.Replaced.kept {
-    if how == Keeping.said { Records.refuse_change(consequence = "the world goes on from the checkpoint it had") }
+    if how == Keeping.said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
     return if code == Records.Replaced.unsure then Kept.unsure else Kept.refused
   }
   forget(world = world, older = older, now = &now)
@@ -406,5 +404,5 @@ fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   Texts.put(w = &w, text = " of world ")
   Texts.put_hex(w = &w, bytes = world[0..4])
   Texts.put(w = &w, text = after)
-  Terminal.written(w = &w)
+  Terminal.say_written(w = &w)
 }

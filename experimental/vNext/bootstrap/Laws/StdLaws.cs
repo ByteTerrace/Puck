@@ -14,27 +14,28 @@ public static class StdLaws {
         import Sha384
         const pieces: [u64; 6] = [1, 3, 64, 127, 128, 129]
         entry(start: ptr) -> u32 {
-          let mode = stack(64)
-          let path = stack(1024)
-          if Os.argument(start = start, index = 1, buffer = mode, capacity = 64) == 18446744073709551615 or Os.argument(start = start, index = 2, buffer = path, capacity = 1024) == 18446744073709551615 { return 2 }
-          let file = Os.open_read(path = path)
+          let mode = stack([u8; 1024])
+          let path = stack([u8; 1024])
+          let a = Os.argument(start = start, index = 1, to = mode) else { return 2 }
+          let b = Os.argument(start = start, index = 2, to = path) else { return 2 }
+          let file = Os.open_read(path = address(path))
           if file == 0 { return 3 }
-          let size = Os.file_size(file = file)
+          let size = Os.file_size(file = file) else { return 4 }
           if size > 0x10000000 { return 4 }
           let data = Os.reserve(bytes = max(size, 1))
           var at: u64 = 0
           while at < size bound 4294967295 {
-            let got = Os.read(file = file, buffer = data + at, count = wrap(size - at))
-            if got == 0 or got == 18446744073709551615 { return 5 }
+            let got = Os.read(file = file, to = claim(&[u8], data + at, min(wrap(size - at), 1048576))) else { return 5 }
+            if got == 0 { return 5 }
             at = wrap(at + got)
           }
           let out = stack([u8; 48])
           let text = stack(112)
-          if Bytes.equal(a = mode, b = "whole", count = 6) {
+          if Bytes.equal(a = address(mode), b = "whole", count = 6) {
             Sha384.hash(data = claim([u8], data, min(size, 4294967295)), out = out)
             Bytes.hex(to = text, from = address(out), count = 48)
-            Os.out(bytes = text, count = 96)
-            Os.out(bytes = "\n", count = 1)
+            Os.out(text = claim([u8], text, 96))
+            Os.out(text = "\n")
             return 0
           }
           let h = stack(Sha384.Hash)
@@ -50,8 +51,8 @@ public static class StdLaws {
             }
             Sha384.finish(h = &h, out = out)
             Bytes.hex(to = text, from = address(out), count = 48)
-            Os.out(bytes = text, count = 96)
-            Os.out(bytes = "\n", count = 1)
+            Os.out(text = claim([u8], text, 96))
+            Os.out(text = "\n")
           }
           return 0
         }
@@ -90,20 +91,20 @@ public static class StdLaws {
     }
 
     const string P384Check = """
-        raw module P384Check takes Gates, Os
+        raw module P384Check takes Bytes, Gates, Os
         import Os
         import P384
         entry(start: ptr) -> u32 {
-          let path = stack(1024)
-          if Os.argument(start = start, index = 1, buffer = path, capacity = 1024) == 18446744073709551615 { return 9 }
+          let path = stack([u8; 1024])
+          let a = Os.argument(start = start, index = 1, to = path) else { return 9 }
           // Cases one after another: u32 key length, the key, u32 signature length, the signature, u32 message length,
           // the message; one line each, 1 verified or 0 not.
           let all = Os.reserve(bytes = 16777216)
-          let file = Os.open_read(path = path)
+          let file = Os.open_read(path = address(path))
           var total: u64 = 0
           while total < 16777216 bound 4294967295 {
-            let got = Os.read(file = file, buffer = all + total, count = wrap(16777216 - total))
-            if got == 0 or got == 18446744073709551615 { break }
+            let got = Os.read(file = file, to = claim(&[u8], all + total, min(wrap(16777216 - total), 1048576))) else { break }
+            if got == 0 { break }
             total = wrap(total + got)
           }
           var at: u64 = 0
@@ -118,7 +119,7 @@ public static class StdLaws {
             let message = all + at + 4
             at = wrap(at + 4 + message_length)
             let ok = key_length == 97 and signature_length == 96 and P384.verify(message = claim([u8], message, min(message_length, 4294967295)), signature = claim([u8], signature, 96), key = claim([u8], key, 97))
-            Os.out(bytes = if ok then "1\n" else "0\n", count = 2)
+            Os.out(text = if ok then "1\n" else "0\n")
           }
           return 0
         }
