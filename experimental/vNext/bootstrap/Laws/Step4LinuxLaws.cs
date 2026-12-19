@@ -253,6 +253,8 @@ public static partial class Step4LinuxLaws {
         var shots = new Dictionary<int, Picture?> { [pair.a] = null, [pair.b] = null, [after] = null, [Trace.Ticks] = null };
         var looks = $"world slice {id}: tick ";
         var lines = new List<string>();
+        string? cover = null;
+        var raised = false;
         var clock = Stopwatch.StartNew();
         using (var p = StubLaws.Start("run", store.Path, "--play", "slice", Digest.Of(tape).ToString(), "--switch", Trace.SwitchAt.ToString(CultureInfo.InvariantCulture), constant.Plan.Hash.ToString())) {
             Picture? Look() {
@@ -266,6 +268,15 @@ public static partial class Step4LinuxLaws {
                         break;
                     }
                     lines.Add(line.Result);
+                    // A window that another covers is shown to nobody: Windows then holds each present back, and few frames come.
+                    if (windows && cover is null && lines.Count % 20 == 0) {
+                        p.Refresh();
+                        if (!raised && p.MainWindowHandle != 0) {
+                            WinDesk.Raise(p.MainWindowHandle);
+                            raised = true;
+                        }
+                        cover = WinDesk.Cover(p.MainWindowHandle);
+                    }
                     if (line.Result.StartsWith(looks, StringComparison.Ordinal) && int.Parse(line.Result.AsSpan(looks.Length, line.Result.IndexOf(' ', looks.Length) - looks.Length), CultureInfo.InvariantCulture) is var t && t < Trace.Ticks && shots.ContainsKey(t)) {
                         shots[t] = Look();
                     }
@@ -290,6 +301,9 @@ public static partial class Step4LinuxLaws {
         var firstDiff = ticks.Zip(model).Select((x, i) => (x, i)).FirstOrDefault(t => t.x.First != t.x.Second);
         Assert.True(firstDiff.x.First is null, $"tick line {firstDiff.i + 1} is the model's: got '{firstDiff.x.First}', the model has '{firstDiff.x.Second}'");
         Assert.Equal(model.Count, ticks.Count, $"every tick of the replay, none missing; it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
+        if (cover is not null) {
+            throw new LawFailure($"not run: window covered by {cover}, so its frames are not the display's ({reports.Count} reports of 300); the {ticks.Count} ticks are the model's");
+        }
         Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
         // Each picture is the slice drawn at a moment of the model's: from ten ticks before it was asked for, since a frame shows the
         // world a tick behind and waits in the driver's queue where nothing paces it, to four after; and at the end exactly the last
