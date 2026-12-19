@@ -156,6 +156,6 @@ For array state, `front/proofs-hold` compares generated indexed ticks with nativ
 In a checked shader, `PassSymbol.Samples` lists the `Sampled` expressions. The composer copies each distinct `Field` once in state layout
 (`PassSymbol.Shown`). `Lowering.ShownAs` adds `Offset` and each `Index * Stride` to its base, reads `Stored` from the words and makes `Type` of it.
 
-`front/examples` runs each example in the interpreter and in a separate native process. Each has ten million PIR
+`front/examples` links pure module calls from the supplied sources and runs each example in the interpreter and in a separate native process. Each has ten million PIR
 instructions, including terminators. The native run charges each region when it enters it. The report gives the current
 line even on a trap, and records both values of a failed equality without evaluating the expressions again.

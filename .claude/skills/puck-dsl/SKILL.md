@@ -16,6 +16,8 @@ For `experimental/vNext` use [its language spec](../../../experimental/vNext/spe
 Worlds have no bare addresses. Use views. When a system module no longer needs `raw`,
 remove it from the entry module's `takes` list too. Check `front/refused` and compose or link
 the entry to check the whole import graph.
+Supply imported modules alongside the world to `puckc compose`. An `example` can call another
+module's pure functions from those sources. See [marks](../../../experimental/vNext/worlds/marks/marks.puck).
 
 | Task | Owner |
 |---|---|
