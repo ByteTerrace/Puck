@@ -268,3 +268,21 @@ example {
   let p = mix3(a = (1, 1, 1), b = (3, 5, 7), t = 0.5)
   p.z == 4
 }
+
+// A rotation is a unit quaternion (x,y,z,w), with w the real part.
+fn normalized(q: fixed64x4) -> fixed64x4 {
+  let result = direction(v = q) else { return (0, 0, 0, 1) }
+  return result
+}
+
+/// The right-handed rotation around `axis` by `turns`, or none for a zero axis.
+export fn rotation(axis: fixed64x3, turns: fixed64) -> fixed64x4? {
+  let d = unit3(v = axis) else { return none }
+  let half = raw(turns) & 65535
+  return normalized(q = (d * wave(phase = half), wave(phase = half + 32768)))
+}
+
+example {
+  let q = rotation(axis = (0, 0, 5), turns = 0.5) else { return }
+  q.z == 1 and q.w == 0
+}
