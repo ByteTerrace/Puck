@@ -40,7 +40,10 @@ public static class WinDeskLaws {
         desk.Type("é🙂");
         WinDesk.Mouse(0x800, data: unchecked((uint)-120));
         Assert.True(desk.Wait(() => desk.Events.Skip(from).Any(e => e is { Kind: 5, Code: 1 }), 2000), $"the wheel arrives; the log: {Last(desk)}");
-        Console.WriteLine(Seen(desk, from));
+        // VK_PACKET (231) is how SendInput carries the text; a person's keyboard has no such key.
+        var seen = string.Join(" ", Seen(desk, from).Split(' ').Where(e => !e.StartsWith("3:231@", StringComparison.Ordinal)));
+        Assert.Equal("3:87@0=1 4:1@0=119 3:87@0=0 4:2@0=43459 4:4@0=-2103861264 5:1@0=-120", seen.Replace("4:1@0=87 ", "4:1@0=119 ", StringComparison.Ordinal),
+            "a key with its text (Caps Lock or not), two scalars beyond ASCII, then the wheel");
         desk.Close();
     }
 
