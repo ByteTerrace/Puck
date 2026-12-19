@@ -242,6 +242,78 @@ public static unsafe class ProductLaws {
         Assert.Equal(m.Image, again.Image, "the same source gives the same image");
     }
 
+    // ---- names
+
+    /// <summary>
+    /// A product's name is its content's: a compiler with another identity, as any edit to it makes, that gives the same code gives
+    /// every image, interface, shader, layout, frame program and plan the same name. Only the build keys move (spec/plan.md §1).
+    /// </summary>
+    [Law("products/names-are-content")]
+    public static void NamesAreContent() {
+        var (one, two) = (new Session(), new Session(Digest.Of("a compiler with a comment edited"u8)));
+        foreach (var (a, b) in Fixtures(one).Zip(Fixtures(two))) {
+            SameNames(a.Name, a.Compiled, b.Compiled);
+        }
+    }
+
+    static IEnumerable<(string Name, Compiled Compiled)> Fixtures(Session session) {
+        yield return ("slice", Compiled(session, "slice"));
+        yield return ("slice-spin", Compiled(session, "slice-spin"));  // migrates from the slice
+        yield return ("node", session.Compile([new Source("node.puck", NodePlanLaws.Fixture)], true));
+    }
+
+    /// <summary>The same of the node as it is: every module of src it runs, and its plans.</summary>
+    [Law("products/node-names-are-content", Slow = true)]
+    public static void NodeNamesAreContent() =>
+        SameNames("the node", MappedModules.Node.Value, new Session(Digest.Of("a compiler with a comment edited"u8)).Compile(MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), true));
+
+    static void SameNames(string what, Compiled a, Compiled b) {
+        Assert.True(a.Succeeded && b.Succeeded, $"{what} composes:\n{string.Join("\n", a.Diagnostics.Concat(b.Diagnostics))}");
+        Assert.True(a.Modules.Values.All(m => b.Modules[m.Name].BuildKey != m.BuildKey), $"{what}: every build key names the compiler");
+        Assert.Equal(string.Join('\n', Names(a)), string.Join('\n', Names(b)), $"{what}: the names from a compiler with another identity");
+    }
+
+    internal static string NamesPath => Path.Combine(Paths.Vectors, "products", "names.txt");
+
+    /// <summary>The table of spec/vectors/products/names.txt, from the compiler as it is.</summary>
+    internal static string NamesText() => """
+        # The names puckc gives its fixtures' products (spec/plan.md §1), the same on every OS and in every checkout. A name that moves is
+        # content that moved: the code the compiler emits, a format or a fixture. --write-vectors rewrites the table.
+        #   <fixture>: <product> <whose> = <SHA-256 of its bytes>      sim-plan is a plan's second hash (spec/plan.md §2)
+
+        """.ReplaceLineEndings("\n") + string.Concat(Fixtures(new Session()).SelectMany(f => Names(f.Compiled).Select(n => $"{f.Name}: {n}\n")));
+
+    /// <summary>
+    /// The same sources give the same names on every machine: each runs this law over one table. The libraries' own bytes differ between
+    /// Windows and Linux (their PDBs record the OS's reference pack and line endings), and no product's name shows it.
+    /// </summary>
+    [Law("products/names")]
+    public static void PinnedNames() =>
+        Assert.Equal(File.ReadAllText(NamesPath).ReplaceLineEndings("\n"), NamesText(), "the fixtures' product names (if the compiler's output was meant to change, rerun --write-vectors)");
+
+    /// <summary>Every product by what it is and its name, one a line.</summary>
+    internal static IEnumerable<string> Names(Compiled c) {
+        foreach (var m in c.Modules.Values.OrderBy(m => m.Name, StringComparer.Ordinal)) {
+            yield return $"image {m.Name} = {m.Image}";
+            yield return $"interface {m.Name} = {m.Interface.Hash}";
+            yield return $"state {m.Name} = {m.State.Hash}";
+            if (m.Pass is { } pass) {
+                yield return $"vertex {m.Name}.{pass.Name} = {pass.Vertex}";
+                yield return $"fragment {m.Name}.{pass.Name} = {pass.Fragment}";
+                if (pass.Push is { } push) {
+                    yield return $"push {m.Name}.{pass.Name} = {push.Hash}";
+                }
+            }
+        }
+        foreach (var w in c.Worlds.OrderBy(w => w.World, StringComparer.Ordinal)) {
+            if (w.Frame is { } frame) {
+                yield return $"frame {w.World} = {Digest.Of(frame.Encode())}";
+            }
+            yield return $"plan {w.World} = {w.Plan.Hash}";
+            yield return $"sim-plan {w.World} = {w.Plan.SimPlan}";
+        }
+    }
+
     // ---- plans
 
     /// <summary>

@@ -1,3 +1,3 @@
 meaning: caller's import made a data cell while it still names an interface
-defect: the u32 at 192 is 2 and the interface is not zero
+defect: the u32 at 160 is 2 and the interface is not zero
 expect: refuse PKM08

@@ -1,7 +1,7 @@
 # hello cut inside its header, its magic starting with Q: the magic is read first
 # defect: 64 bytes, byte 0 'Q'
 # 64 bytes; the comment after each line is the offset of its first byte
-51 55 43 4b 50 4b 4d 01 80 00 00 00 00 00 00 00 # 0000
+51 55 43 4b 50 4b 4d 01 60 00 00 00 00 00 00 00 # 0000
 01 00 00 00 00 10 00 00 b4 30 ea 1a f8 44 07 b7 # 0010
 a1 61 cf f5 42 e7 13 14 e4 6f de dc 89 35 50 72 # 0020
-37 90 90 f6 bd b2 f0 32 da 2b 4d ca c1 1d e1 9f # 0030
+37 90 90 f6 bd b2 f0 32 1a 00 00 00 00 10 00 00 # 0030
