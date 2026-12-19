@@ -337,6 +337,10 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (v.Kind == VariableKind.State && v.Type.HoldsArray && (where == Where.Tick || writing == span)) {
+            Noted(span, "", "state", v.Name, Uses.Reads);
+            return Through(v.Type, new StateAddress(v), writing != span);
+        }
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick) {
             return OutOfReach(v, span);
         }
@@ -492,6 +496,9 @@ public sealed partial class Checker {
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
+        if (v.Type.HoldsArray) {
+            return Through(v.Type, new StateAddress(v), true);
+        }
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
     }
 
@@ -624,11 +631,16 @@ public sealed partial class Checker {
     MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => BindPlace(s, null)) is MemoryRead m ? m : null;
 
     /// <summary>Whether an expression begins at a reference, a view or a struct over an address, so what it names lies in memory, or would.</summary>
-    bool InMemory(Syntax s) {
+    static Syntax RootOf(Syntax s) {
         var root = s;
         while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
+        return root;
+    }
+
+    bool InMemory(Syntax s) {
+        var root = RootOf(s);
         return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
     }
 

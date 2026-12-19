@@ -300,8 +300,11 @@ public sealed partial class Checker {
 
     /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>
     Expr PartOf(Syntax s) {
-        if (s.Nodes.Count < 2 || Source(s.Nodes[0], s) is not { } v) {
+        if (s.Nodes.Count == 0 || Source(s.Nodes[0], s) is not { } v) {
             return UnknownValue;
+        }
+        if (s.Nodes.Count == 1) {
+            return After(v.First, View(v.Type, v.At, v.Length));
         }
         var before = v.First;
         if (before is not null && failing is not null) {

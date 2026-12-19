@@ -373,7 +373,7 @@ public static class SourcePrograms {
                 Code("");
                 Line("for slot in 0..8 {");
                 Line($"  marks[slot] = Mark(pos = {Value("fixed64x2", 1)}, active = {Value("bool", 1)}, phase = {Value("Phase", 1)})");
-                Line($"  marks[slot].pos.x = sat(marks[slot].pos.x + first(marks[..]))");
+                Line("  marks[slot].pos.x = marks[slot].pos.x + first(row = marks[..])");
                 Line($"  if marks[slot].active {{ grid[1][slot] = sat(grid[1][slot] + {Value("u8", 1)}) }}");
                 Line("}");
                 Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}"))})");

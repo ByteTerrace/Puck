@@ -87,7 +87,8 @@ public sealed class Lowering {
         var b = new Body(this, f);
         var (self, env) = (b.Parameter("self", PType.Ptr), b.Parameter("env", PType.Ptr));
         var layout = module.State;
-        foreach (var field in module.Fields) {
+        b.State = self;
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray)) {
             b.Set(field.Variable, b.LoadAll(layout!, field.Variable.Index, field.Variable.Type, self));
         }
         foreach (var input in module.Inputs) {
@@ -107,12 +108,13 @@ public sealed class Lowering {
         var (old, made) = (b.Parameter("old", PType.Ptr), b.Parameter("new", PType.Ptr));
         b.Parameter("env", PType.Ptr);
         b.Old = old;
+        b.State = made;
         // A field that only the arms of an if or a match assign has a value after them, so it has one before.
-        foreach (var field in module.Fields.Where(x => !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray && !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
             b.Set(field.Variable, b.Zeros(field.Variable.Type));
         }
         b.Run(f.Body);
-        foreach (var field in module.Fields) {
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray)) {
             b.StoreAll(module.State!, field.Variable.Index, b.Get(field.Variable), made);
         }
         return b.Finish("migrate", new[] { PType.U32 }, Effect.Sim, [b.Constant(PType.U32, 0)]);
@@ -164,6 +166,7 @@ public sealed class Lowering {
         readonly bool flagged;
 
         public Value? Old { get; set; }
+        public Value? State { get; set; }
 
         public Body(Lowering owner, FunctionSymbol function) {
             (this.owner, this.function) = (owner, function);
@@ -641,6 +644,13 @@ public sealed class Lowering {
                         Statement(s);
                     }
                     return Eval(q.Then);
+                case StateAddress a: {
+                    var old = a.Field.Kind == VariableKind.Old;
+                    var layout = old ? owner.module.Previous! : owner.module.State!;
+                    var at = old ? Old! : State!;
+                    var offset = layout.Locate(a.Field.Name).Offset;
+                    return [offset == 0 ? at : Emit(v => new Offset(v, at, offset), "p", PType.Ptr)];
+                }
                 case MemoryRead m: {
                     var (at, offset) = Address(m.At);
                     return [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];
