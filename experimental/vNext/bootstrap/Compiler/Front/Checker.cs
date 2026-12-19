@@ -18,7 +18,11 @@ public sealed partial class Checker {
     readonly IReadOnlyDictionary<string, ModuleInterface> imports;
     /// <summary>The modules these sources have that did not check: an import of one is left unsaid, since its own errors are told.</summary>
     readonly IReadOnlyCollection<string> broken;
-    readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal);
+    const string HostHash = "host_interface_hash";
+    static readonly Table HostHashTable = new(HostHash, PType.Of(Kind.U8), HostTable.InterfaceHash.Bytes.ToArray().Select(b => (UInt128)b).ToArray());
+    readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal) {
+        [HostHash] = ("the built-in HostTable interface hash", default),
+    };
     readonly Dictionary<string, Ty.Record> records = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick, ["AddCarry"] = Ty.AddCarry, ["SubBorrow"] = Ty.SubBorrow };
     readonly Dictionary<string, Syntax> constants = new(StringComparer.Ordinal);
     readonly Dictionary<string, Expr?> constantValues = new(StringComparer.Ordinal);
@@ -515,6 +519,16 @@ public sealed partial class Checker {
     }
 
     static bool IsConstant(Expr e) => e is Literal || (e is Build b && b.Parts.All(IsConstant));
+
+    // Resolve both indexed reads and address(table) here. Only modules that use the ABI constant emit its bytes.
+    Table? ResolveTable(string name, Span use) {
+        if (name == HostHash && tables.TryAdd(name, HostHashTable)) {
+            module.Tables.Add(HostHashTable);
+        } else if (constants.ContainsKey(name)) {
+            Constant(name, use);
+        }
+        return tables.GetValueOrDefault(name);
+    }
 
     void TableValues(string name, Ty.Table t, Syntax s) {
         var parts = s.Kind == SyntaxKind.Group ? s.Nodes : [s];

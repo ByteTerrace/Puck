@@ -206,7 +206,12 @@ public sealed partial class Checker {
     }
 
     /// <summary>An expression's type, learned without reporting or recording anything.</summary>
-    Ty Probe(Syntax s) {
+    Ty Probe(Syntax s) => Quietly(s, null).Type;
+
+    /// <summary>Whether two bare whole numbers hold a negative one, so that they need a signed type (spec/lang.md §4).</summary>
+    bool EitherNegative(Syntax a, Syntax b) => new[] { a, b }.Any(s => Quietly(s, Ty.I128) is Literal { Range.High.Sign: < 0 });
+
+    Expr Quietly(Syntax s, Ty? want) {
         var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in records) { quiet.records[k] = v; }
@@ -218,7 +223,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
-        return quiet.Bind(s, null).Type;
+        return quiet.Bind(s, want);
     }
 
     static Expr Vector(Ty.Plain type, List<Expr> parts) {
@@ -244,12 +249,11 @@ public sealed partial class Checker {
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
         }
-        if (constants.ContainsKey(name)) {
-            var value = Constant(name, s.Span);
-            if (tables.ContainsKey(name)) {
-                return Bad("T011", s.Span, $"'{name}' is a table; read one element", Insert(s.Span.End, "[0]"));
-            }
-            return value;
+        if (name == HostHash || constants.ContainsKey(name)) {
+            var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
+            return name == HostHash || tables.ContainsKey(name)
+                ? Bad("T011", s.Span, $"'{name}' is a table; read one element", Insert(s.Span.End, "[0]"))
+                : value;
         }
         if (declared.TryGetValue(name, out var other)) {
             return Bad("N008", s.Span, $"'{name}' is {other.What}, not a value", functions.TryGetValue(name, out var f) && f.Parameters.Count == 0 ? Insert(s.Span.End, "()") : Stand(s.Span, "0"));
@@ -424,10 +428,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
-        if (constants.ContainsKey(name)) {
-            Constant(name, s.Nodes[0].Span);
-        }
-        if (!tables.TryGetValue(name, out var table)) {
+        if (ResolveTable(name, s.Nodes[0].Span) is not { } table) {
             var from = Bind(s.Nodes[0], null);
             if (from is MemoryRead { Type: Ty.Array array } place) {
                 return Indexed(s, place, array);
@@ -449,6 +450,9 @@ public sealed partial class Checker {
         }
         if (where is Where.Shader or Where.Push) {
             return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or push it", Stand(s.Span, "0"));
+        }
+        if (name == HostHash) {
+            Node(s.Span, "it reads the HostTable interface hash");
         }
         current.OutsideGpu ??= (s.Span, "a table");
         var ty = new Ty.Plain(table.Element);

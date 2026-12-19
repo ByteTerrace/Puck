@@ -23,7 +23,7 @@ public static class GpuRules {
         new("call-free", "spec/frame.md §2 and docs/upstream/nvidia-vulkan-spirv-defects.md", "inline every function into main"),
         new("no-signed-remainder", "spec/frame.md §2 and choice 17", "prove the operands non-negative and use unsigned remainder"),
         new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "use a non-zero constant divisor, excluding signed -1"),
-        new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "use a constant shift count from 0 to 31"),
+        new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "use a constant shift count from 0 to 31, or one a constant masks to that"),
         new("no-dynamic-local-array", "spec/frame.md §2", "index Function-storage arrays with in-range constants"),
         new("interface-complete", "SPIR-V 1.4+ OpEntryPoint and spec/frame.md §2", "list every referenced global in the entry interface"),
         new("stage-legal", "Ops.Table execution models", "emit instructions legal for this stage"),
@@ -94,6 +94,8 @@ public static class GpuRules {
             Fail("call-free", $"{functions} functions");
         }
         var constants = new Dictionary<uint, uint[]>();
+        bool Counts(uint id) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => l < 32);
+        var masked = new HashSet<uint>();
         var aggregates = new Dictionary<uint, int>();
         var localPointerTypes = new Dictionary<uint, uint>();
         var localPointees = new Dictionary<uint, uint>();
@@ -140,6 +142,9 @@ public static class GpuRules {
                 case Ops.FunctionCall:
                     Fail("call-free", $"OpFunctionCall at word {at}");
                     break;
+                case Ops.BitwiseAnd when Counts(o[2]) || Counts(o[3]):
+                    masked.Add(o[1]);
+                    break;
                 case Ops.SRem or Ops.SMod:
                     Fail("no-signed-remainder", $"{info.Name} at word {at}");
                     break;
@@ -151,9 +156,8 @@ public static class GpuRules {
                     break;
                 }
                 case Ops.ShiftLeftLogical or Ops.ShiftRightLogical or Ops.ShiftRightArithmetic: {
-                    var ok = constants.TryGetValue(o[3], out var lanes) && lanes.Length > 0 && lanes.All(l => l < 32);
-                    if (!ok) {
-                        Fail("proved-shift", $"{info.Name} at word {at} shifts by %{o[3]}, which is not a constant in [0, 31]");
+                    if (!Counts(o[3]) && !masked.Contains(o[3])) {
+                        Fail("proved-shift", $"{info.Name} at word {at} shifts by %{o[3]}, which is not a constant in [0, 31], nor masked by one");
                     }
                     break;
                 }

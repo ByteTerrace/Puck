@@ -26,6 +26,7 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 | lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
 | check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
 | lower | `Lower/Lowering.cs` | structured SSA made directly (Braun et al.); an early exit is a flag, since PIR has none; unused values removed |
+| inline | `Lower/Inliner.cs` | callees first (Scheifler); the model below; constants then folded by the reference interpreter's arithmetic |
 | x86-64 | `X64/` | selection to operations on virtual registers; linear scan (Poletto and Sarkar) over dataflow liveness; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table; a 128-bit integer is two registers (`Wide.cs`), and its division a routine (`Routines.cs`) |
 | SPIR-V | `../SpirV` | P2's, one module per stage |
 | image, compose | `Products/Build.cs`, `X64/Linker.cs`, `Products/Compose.cs` | PKM or the executable writers' seam; plans with derived migrations |
@@ -33,9 +34,25 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
 (`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
 
+**Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
+`bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
+
+**Inlining.** A call is replaced by its callee's body in the CPU code of an image or a program, after checking, so every range
+the checker proved stands. Sizes are in operations as the budget counts them (`spec/budget.md` §2), each once, however often it runs:
+
+| The body | Goes in |
+|---|---|
+| 8 operations or fewer | always: the call costs as much |
+| up to 256 | where all its calls together add 16 or fewer, a call of a function used nowhere else adding none |
+| over 256, or with a `stack` buffer | never: a buffer stays in a frame that ends with its call |
+
+A caller past 2,048 operations takes only the first kind, which bounds the allocator's work. A call of an import stays in an image, since
+the plan binds it and may bind it anew; in a program every binding is final, so there it inlines like any other. The functions an image
+is entered by keep their names, signatures, frames and unwind rows. The plan's tick operations and stack count the code that runs.
+The limits are from a sweep on std's SHA-256 and P-384 and the stub: higher ones made the stub up to twice as large and nothing faster.
+
 **Range proofs** (`spec/lang.md` §4). A counted loop stops at the earlier of its exclusive end and its first value
-plus the bound. For a signed range with literal endpoints, spell the counter type, as in
-`for i: i8 in -128..127 bound 200`. The counter reaches 71 even though the last step from the start is 199.
+plus the bound. In `for i: i8 in -128..127 bound 200` the counter reaches 71, even though the last step from the start is 199.
 For a divisor made by `sat(u8(x))`, guard the result or prove `x` positive. A negative `x` becomes zero.
 
 **Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
@@ -47,10 +64,11 @@ current module count if larger). The managed heap stops at 512 MiB.
 `front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, references
 and arrays at their descriptor's offsets, proofs put to the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic
 vectors, random operands and random programs against the reference evaluator and interpreter, every call watched for a lost
-register, buffers of every size to 256 bytes, 128-bit integers against .NET's, a four-word product against the instructions one
+register, buffers of every size to 256 bytes, 128-bit integers against .NET's, rotates, byte order and bit counts against `BitOperations` and `BinaryPrimitives` (on the GPU too, `gpu/bits-readback`), a four-word product against the instructions one
 would write by hand, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
 against `Interlocked`, under contention, and the store-buffer litmus), `products/` (the
-plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `serve/`, `measure/`.
+plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `inline/` (the model, imports, arms
+that constants make dead, the budget's count), `serve/`, `measure/`. Each random program also runs inlined.
 
 `products/plan-*` first checks the compiler's derived tick operations, frame operations and stack bytes
 (23, 12, 32 for the slice, constant and colour edits, 28, 12, 48 with spin). It then compares every byte
@@ -82,6 +100,20 @@ operation, the median of 41 trials and its 10th to 90th percentile, the middle o
 
 Under WSL on the same PC the tick's ratio is 0.47. The C# is the plain reading of the rules through `Int128`; a hand-tuned one would
 be closer.
+
+**std, before and after inlining** (law `measure/std`: the median of 41 trials, 10th to 90th percentile in brackets, the middle one of
+three runs; the same PC at 5 to 20% CPU from other work). No source changed between the columns.
+
+| Work | Every call made | Inlined | .NET (the platform's own) |
+|---|---|---|---|
+| SHA-256 of 4 KiB, in the law runner | 70.5 us (70.0 to 71.7) | 23.2 us (23.2 to 23.3) | 1.9 us (1.9 to 1.9), by the SHA instructions |
+| the same in a linked program | 44.5 us (44.4 to 44.6) | 23.4 us (23.2 to 23.7) | |
+| P-384 verification, in the law runner | 2,183 us (2,167 to 2,196) | 1,160 us (1,153 to 1,175) | 204 us (202 to 205) |
+| the same in a linked program | 1,584 us (1,517 to 1,628) | 1,117 us (1,107 to 1,138) | |
+
+`Puck.Laws.exe` runs with a hardware shadow stack, since .NET marks its hosts for one (CET), and there each call and return costs more: run as
+`dotnet Puck.Laws.dll`, the runner gives the linked program's 46 us. A program `puckc link` makes is not marked. The slice's tick and the
+fixed-point vectors make no calls, so inlining left their code, and their times above, as they were.
 
 **Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
 most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the

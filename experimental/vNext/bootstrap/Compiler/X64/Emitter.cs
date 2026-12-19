@@ -367,7 +367,11 @@ public sealed partial class Emitter {
                     Write(o.Defines[0], x);
                 } else {
                     var d = Target(o.Defines[0], Rax);
-                    a.Load(d, at, Selector.Size(o.Kind), Selector.Signed(o.Kind));
+                    if (o.Swapped) {
+                        a.LoadSwapped(d, at, Selector.Size(o.Kind));
+                    } else {
+                        a.Load(d, at, Selector.Size(o.Kind), Selector.Signed(o.Kind));
+                    }
                     Write(o.Defines[0], d);
                 }
                 break;
@@ -375,7 +379,9 @@ public sealed partial class Emitter {
             case Code.Store: {
                 var at = new Mem(Read(o.Uses[0], R11), o.Number);
                 var size = Selector.Size(o.Kind);
-                if (o.Uses[1].IsConstant && size >= 4 && (size == 4 || Small(o.Uses[1].Constant))) {
+                if (o.Swapped) {
+                    a.StoreSwapped(at, Read(o.Uses[1], Rax), size);
+                } else if (o.Uses[1].IsConstant && size >= 4 && (size == 4 || Small(o.Uses[1].Constant))) {
                     a.Store(at, (int)(uint)o.Uses[1].Constant, size);
                 } else if (o.Kind == Kind.F32 && !o.Uses[1].IsConstant) {
                     a.Store(at, Read(o.Uses[1], Xmm.X15));
@@ -518,6 +524,10 @@ public sealed partial class Emitter {
             Divide(o);
             return;
         }
+        if (o.Arith is Arith.Rotl or Arith.Rotr) {
+            Rotate(o);
+            return;
+        }
         var d = Target(o.Defines[0], Rax);
         if (o.Arith is Arith.Shl or Arith.Shr) {
             var op = o.Arith == Arith.Shl ? Shift.Left : Selector.Signed(k) ? Shift.ArithmeticRight : Shift.Right;
@@ -564,6 +574,29 @@ public sealed partial class Emitter {
             Normalize(d, k);
         }
         Write(o.Defines[0], d);
+    }
+
+    /// <summary>A constant count is an immediate. Any other goes through cl, whose register its owner gets back.</summary>
+    void Rotate(Operation o) {
+        var (x, n, size, right) = (o.Uses[0], o.Uses[1], Selector.Size(o.Kind), o.Arith == Arith.Rotr);
+        if (n.IsConstant) {
+            var (d, width) = (Target(o.Defines[0], Rax), 8 * size);
+            var by = (int)(n.Constant % (ulong)width);
+            a.RotateRight(d, Read(x, Rax), right ? by : (width - by) % width, size);
+            Write(o.Defines[0], d);
+            return;
+        }
+        Into(Rax, x);
+        var there = In(n, Gpr.Rcx);
+        if (!there) {
+            a.Move(R11, Gpr.Rcx);
+            Into(Gpr.Rcx, n);
+        }
+        a.RotateByCl(right, Rax, size);
+        if (!there) {
+            a.Move(Gpr.Rcx, R11);
+        }
+        Write(o.Defines[0], Rax);
     }
 
     /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
@@ -664,6 +697,19 @@ public sealed partial class Emitter {
             a.Negate(R10);
             a.Select(Cc.NoSign, Rax, R10);
             d = Rax;
+        } else if (o.UnaryOp == UnaryOp.Bswap) {
+            Into(d, o.Uses[0]);
+            a.SwapBytes(d, Math.Max(4, Selector.Size(o.Kind)));
+            if (o.Kind == Kind.U16) {
+                a.Shifted(Shift.Right, d, 16);
+            }
+        } else if (o.UnaryOp is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
+            var (from, size) = (Read(o.Uses[0], Rax), Selector.Size(o.Kind));
+            switch (o.UnaryOp) {
+                case UnaryOp.Popcount: a.CountOnes(d, from, size); break;
+                case UnaryOp.Lzcnt: a.LeadingZeros(d, from, size); break;
+                default: a.TrailingZeros(d, from, size); break;
+            }
         } else {
             Into(d, o.Uses[0]);
             if (o.UnaryOp == UnaryOp.Neg) {

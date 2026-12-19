@@ -21,6 +21,10 @@ foreign sysv "libc.so.6" {
   fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+  fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
+  fn sys_execv(path: ptr, argv: ptr) -> i32 as "execv" version "GLIBC_2.2.5"
+  fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+  fn sys_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
   fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
   fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
   fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
@@ -135,6 +139,36 @@ export fn release(at: ptr) {
 
 // Linux unwinds through frame pointers (spec/image.md §2): nothing to register.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
+
+// Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
+// arguments), its standard streams this process's, and waits for it; its exit code, or 0xFFFFFFFF if it could not start
+// or was killed by a signal (a crash).
+export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
+  let argv = stack(528)
+  store(ptr, argv, path)
+  var from = arguments
+  for i in 0..n bound 64 {
+    store(ptr, argv + 8 + u64(i) * 8, from)
+    var length: u64 = 0
+    while load(u8, from + length) != 0 and length < 4096 bound 4096 { length = length + 1 }
+    from = from + length + 1
+  }
+  store(ptr, argv + 8 + u64(min(n, 64)) * 8, null)
+  let pid = sys_fork()
+  if pid < 0 { return 0xFFFFFFFF }
+  if pid == 0 {
+    sys_execv(path, argv)
+    sys_exit_now(127)
+  }
+  let status = stack(8)
+  if sys_waitpid(pid, status, 0) != pid { return 0xFFFFFFFF }
+  let s = load(u32, status)
+  if s & 0x7F != 0 { return 0xFFFFFFFF }
+  return (s >> 8) & 255
+}
+
+// The OS's error for the call that just failed (errno).
+export fn last_error() -> u32 { return u32(load(i32, sys_errno()) & 0x7FFFFFFF) }
 
 // Makes a staged stub executable (mode 0755).
 export fn make_executable(path: ptr) -> bool { return sys_chmod(path, 493) == 0 }

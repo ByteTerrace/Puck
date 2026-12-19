@@ -37,7 +37,7 @@ public sealed unsafe partial class Native {
             Functions = module.Functions.Select(f => f with { Body = Calls(f.Body), Inbound = f.Name == entry ? Platform : f.Inbound }).ToArray(),
             Externals = module.Functions.Select(f => new External(Through(f.Name), Convention.Puck, "", f.Name, null, f.Params.Select(p => p.Type).ToArray(), f.Results, false, f.Effect)).ToArray(),
         };
-        var native = new Native(Linker.Compile([apart], [Thunks.Inbound(entry).Name, .. names], false), slots) { watched = [.. names, $"{entry}, entered from here,"], stubs = stubs, notes = Memory.Allocate(4096) };
+        var native = new Native(Linker.Compile(apart, [Thunks.Inbound(entry).Name, .. names], false), slots) { watched = [.. names, $"{entry}, entered from here,"], stubs = stubs, notes = Memory.Allocate(4096) };
         for (var i = 0; i <= names.Length; i++) {
             var code = Stub(native.notes, i < names.Length ? native.Body(names[i]) : native.Entry(entry), i);
             Assert.True(code.Length <= StubBytes, "a stub fits its place");

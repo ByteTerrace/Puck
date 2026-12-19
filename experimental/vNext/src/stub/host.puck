@@ -1,4 +1,4 @@
-// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 27 entries, each a Puck
+// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 28 entries, each a Puck
 // function of the stub. Entries v1's slice does not use yet answer as their contracts say for "none" (0, null, a failure
 // code), so a node that calls them sees a refusal, never a crash.
 module Host
@@ -12,7 +12,7 @@ import Http
 import Gates
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-hash checks it against Formats.
-const interface: [u8; 32] = (126, 239, 247, 111, 3, 99, 135, 246, 20, 205, 246, 70, 0, 35, 61, 239, 27, 69, 63, 126, 232, 50, 196, 203, 54, 196, 0, 206, 12, 116, 40, 48)
+const interface: [u8; 32] = (226, 222, 36, 117, 198, 135, 28, 149, 220, 194, 240, 60, 34, 216, 107, 103, 47, 147, 136, 30, 130, 10, 141, 229, 175, 5, 145, 76, 72, 156, 187, 22)
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
 // node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
@@ -25,7 +25,8 @@ cell state
 // 256 slots of 16 bytes: the mapping, 0 for a free slot and 1 for one being filled or freed, then its epoch).
 cell run
 
-// pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each).
+// pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each),
+// 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32).
 cell pools
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
@@ -41,7 +42,7 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 27)
+  store(u32, t + 52, 28)
   store(ptr, t + 56, address(log))
   store(ptr, t + 64, address(now_ns))
   store(ptr, t + 72, address(sym))
@@ -69,6 +70,7 @@ export fn table(directory: ptr) -> ptr {
   store(ptr, t + 248, address(spawn))
   store(ptr, t + 256, address(install))
   store(ptr, t + 264, address(cpu))
+  store(ptr, t + 272, address(ready))
   store(ptr, address(state), directory)
   store(u32, address(state) + 8, 0)
   store(ptr, address(state) + 16, Os.reserve(4096))
@@ -394,3 +396,71 @@ fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
 // 26 cpu: the language cannot run CPUID, so no feature bit beyond the x86-64-v3 baseline is claimed.
 fn cpu() -> u64 { return 0 }
+
+// This stub runs as the install record's trial (the selector started it with --trial).
+export fn mark_trial() { store(u32, address(pools) + 16, 1) }
+
+// 27 ready: the node is healthy, its worlds started and its first tick done. A trial stub promotes itself in the install
+// record (spec/release.md §5): active becomes the trial, previous the old active, the trial and its attempts cleared.
+// Otherwise, and on any later call, it does nothing.
+fn ready() {
+  if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
+  store(u32, address(pools) + 20, 1)
+  let record = stack(4096)
+  let count = Cas.read_record(store_root(), "install", record, 4095)
+  if count == 18446744073709551615 { return }
+  let active = value_of(record, count, "active ")
+  let trial = value_of(record, count, "trial ")
+  if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return }
+  let out = stack(8192)
+  var length: u64 = 0
+  var at: u64 = 0
+  while at < count and length < 7000 bound 4096 {
+    var end = at
+    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
+    let line = record + at
+    let size = min(wrap(end - at), 4096)
+    let to = out + length
+    if size > 7 and Bytes.equal(line, "active ", 7) {
+      Bytes.copy(to, "active ", 7)
+      Bytes.copy(to + 7, trial, 64)
+      store(u8, to + 71, 10)
+      length = length + 72
+    } else {
+      if size > 9 and Bytes.equal(line, "previous ", 9) {
+        Bytes.copy(to, "previous ", 9)
+        Bytes.copy(to + 9, active, 64)
+        store(u8, to + 73, 10)
+        length = length + 74
+      } else {
+        if size > 6 and Bytes.equal(line, "trial ", 6) {
+          Bytes.copy(to, "trial 0000000000000000000000000000000000000000000000000000000000000000\n", 71)
+          length = length + 71
+        } else {
+          if size > 9 and Bytes.equal(line, "attempts ", 9) {
+            Bytes.copy(to, "attempts 0\n", 11)
+            length = length + 11
+          } else {
+            Bytes.copy(to, line, size)
+            store(u8, to + size, 10)
+            length = length + size + 1
+          }
+        }
+      }
+    }
+    at = wrap(end + 1)
+  }
+  Cas.write_record(store_root(), "install", out, length)
+}
+
+// The value after "key " on a line of the count bytes at text, or null.
+fn value_of(text: ptr, count: u64, key: ptr) -> ptr {
+  let k = Bytes.length(key, 64)
+  var at: u64 = 0
+  while at < count bound 4096 {
+    if wrap(count - at) > wrap(k + 64) and Bytes.equal(text + at, key, k) { return text + at + k }
+    while at < count and load(u8, text + at) != 10 bound 4096 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  return null
+}

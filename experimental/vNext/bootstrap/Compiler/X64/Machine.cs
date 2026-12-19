@@ -35,6 +35,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public AtomicOp AtomicOp { get; init; }
     /// <summary>A <see cref="Code.Carry"/> whose carry in is the flag an earlier one left (<see cref="Flags"/>).</summary>
     public bool ByFlag { get; init; }
+    /// <summary>A load or store of the bytes in the other order (movbe).</summary>
+    public bool Swapped { get; init; }
     /// <summary>A byte offset, a stride, a label's number or a buffer's place.</summary>
     public int Number { get; init; }
     public Symbol Symbol { get; init; }
@@ -111,6 +113,8 @@ public sealed class Selector {
     readonly Dictionary<string, int> useCounts = new(StringComparer.Ordinal);
     readonly Dictionary<string, Compare> deferred = new(StringComparer.Ordinal);
     readonly Function function;
+    /// <summary>The value the newest load or unary operation made, and how many operations there were then: what a movbe is made of.</summary>
+    (string Name, int Count) last;
 
     Selector(Module module, Function f, bool executable, Convention platform) {
         (this.module, this.executable, this.platform, function) = (module, executable, platform, f);
@@ -267,8 +271,13 @@ public sealed class Selector {
                 Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Kind = b.Result.Type.Kind });
                 break;
             }
+            case Unary { Op: UnaryOp.Bswap } u when u.A.Type.Kind != Kind.U16 && useCounts[u.A.Name] == 1 && last == (u.A.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Load } l:
+                // Nothing else reads the word as it lay, and nothing came between: one load takes it turned.
+                made.Operations[^1] = new Operation(Code.Load, [Define(u.Result)[0].Register], l.Uses) { Number = l.Number, Kind = l.Kind, Swapped = true };
+                break;
             case Unary u: {
                 var (x, d) = (Of(u.A), Define(u.Result));
+                last = (u.Result.Name, made.Operations.Count + 1);
                 Lanes(u.Result, k => new Operation(Code.Unary, [d[k].Register], [x[k]]) { UnaryOp = u.Op, Kind = u.Result.Type.Kind });
                 break;
             }
@@ -314,10 +323,15 @@ public sealed class Selector {
                 for (var k = 0; k < d.Length; k++) {
                     Add(new Operation(Code.Load, [d[k].Register], [at]) { Number = l.Offset + k * Size(kind), Kind = kind });
                 }
+                last = (l.Result.Name, d.Length == 1 ? made.Operations.Count : -1);
                 break;
             }
             case Pir.Store s: {
                 var (at, v, kind) = (One(s.Address), Of(s.Stored), Part(s.Stored.Type.Kind));
+                if (s.Stored.Type.Kind is Kind.U32 or Kind.U64 && useCounts[s.Stored.Name] == 1 && last == (s.Stored.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Unary, UnaryOp: UnaryOp.Bswap } turn) {
+                    made.Operations[^1] = new Operation(Code.Store, [], [at, turn.Uses[0]]) { Number = s.Offset, Kind = kind, Swapped = true };
+                    break;
+                }
                 for (var k = 0; k < v.Length; k++) {
                     Add(new Operation(Code.Store, [], [at, v[k]]) { Number = s.Offset + k * Size(kind), Kind = kind });
                 }

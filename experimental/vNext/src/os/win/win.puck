@@ -1,0 +1,372 @@
+// Win32 on the platform thread. See Microsoft Learn, Managing Application State (WM_NCCREATE,
+// GWLP_USERDATA), WM_CHAR, XINPUT_STATE and XInputGetCapabilities. Vulkan uses VK_KHR_win32_surface.
+module Win implements Os
+
+foreign win64 {
+  fn module_handle(name: ptr) -> ptr
+  fn to_wide(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32) -> i32
+  fn to_bytes(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32, replacement: ptr, used: ptr) -> i32
+  fn milliseconds() -> u64
+  fn process_dpi(context: ptr) -> i32
+  fn thread_dpi() -> ptr
+  fn equal_dpi(a: ptr, b: ptr) -> i32
+  fn register_class(info: ptr) -> u16
+  fn unregister_class(name: ptr, instance: ptr) -> i32
+  fn load_cursor(instance: ptr, name: ptr) -> ptr
+  fn create_window(ex: u32, class: ptr, title: ptr, style: u32, x: i32, y: i32, w: i32, h: i32, parent: ptr, menu: ptr, instance: ptr, data: ptr) -> ptr
+  fn show_window(window: ptr, how: i32) -> i32
+  fn destroy_window(window: ptr) -> i32
+  fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
+  fn get_dpi(window: ptr) -> u32
+  fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
+  fn get_data(window: ptr, index: i32) -> ptr
+  fn set_data(window: ptr, index: i32, value: ptr) -> ptr
+  fn default_proc(window: ptr, message: u32, w: u64, l: u64) -> u64
+  fn peek(msg: ptr, window: ptr, first: u32, last: u32, remove: u32) -> i32
+  fn translate(msg: ptr) -> i32
+  fn dispatch(msg: ptr) -> u64
+  fn capabilities(index: u32, flags: u32, out: ptr) -> u32
+  fn get_state(index: u32, out: ptr) -> u32
+  fn get_environment(name: ptr, buffer: ptr, size: u32) -> u32
+  fn last_error() -> u32
+}
+foreign c {
+  fn proc(instance: ptr, name: ptr) -> ptr
+  fn create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
+}
+
+// One WNDCLASSW for the platform thread. The cell's first three entries serve even the messages
+// before WM_NCCREATE. +24 is the class's window count. Gate 0 always belongs to the class (abi.md §6).
+cell callbacks
+const name: [u16; 5] = (80, 117, 99, 107, 0)
+const style: u32 = 0x00CF0000
+// The node's zeroed 4096 bytes per window. The HWND itself lives in the stub's handle table.
+const handle: u64 = 0
+const dimensions: u64 = 8
+const events: u64 = 16
+const started: u64 = 24
+const tick: u64 = 32
+const utf8: u64 = 40
+const peek_fn: u64 = 48
+const translate_fn: u64 = 56
+const dispatch_fn: u64 = 64
+const get_caps: u64 = 72
+const read_pad: u64 = 80
+const size_pending: u64 = 88
+const high: u64 = 96
+const closing: u64 = 100
+const next_scan: u64 = 104
+const pads: u64 = 128  // four records of 24 bytes: connected, XINPUT_STATE at +4
+
+export fn vulkan(host: Host) -> ptr { return host.sym("vulkan-1.dll", "vkGetInstanceProcAddr") }
+export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
+
+fn instance(host: Host) -> ptr { return module_handle(host.sym("kernel32.dll", "GetModuleHandleW"), null) }
+
+fn acquire_class(host: Host, app: ptr) -> bool {
+  let c = address(callbacks)
+  if load(u32, c + 24) == 0 {
+    // Set the process default before any UI. Vulkan queries the HWND on the frame and swapchain
+    // threads too. On reopening the class the default is already set and cannot be set twice.
+    let per_monitor = ptr(u64(0xFFFFFFFFFFFFFFFC))
+    if process_dpi(host.sym("user32.dll", "SetProcessDpiAwarenessContext"), per_monitor) == 0 {
+      let current = thread_dpi(host.sym("user32.dll", "GetThreadDpiAwarenessContext"))
+      if equal_dpi(host.sym("user32.dll", "AreDpiAwarenessContextsEqual"), current, per_monitor) == 0 { return false }
+    }
+    store(ptr, c, host.sym("user32.dll", "DefWindowProcW"))
+    store(ptr, c + 8, host.sym("user32.dll", "GetWindowLongPtrW"))
+    store(ptr, c + 16, host.sym("user32.dll", "SetWindowLongPtrW"))
+    let gate = host.gate(0, 0x104, address(window_proc), 0)
+    if gate == null { return false }
+    let wc = stack(72)
+    store(ptr, wc + 8, gate)
+    store(ptr, wc + 24, app)
+    store(ptr, wc + 40, load_cursor(host.sym("user32.dll", "LoadCursorW"), null, ptr(u64(32512))))
+    store(ptr, wc + 64, address(name))
+    if register_class(host.sym("user32.dll", "RegisterClassW"), wc) == 0 { return false }
+  }
+  store(u32, c + 24, wrap(load(u32, c + 24) + 1))
+  return true
+}
+
+fn release_class(host: Host) {
+  let count = address(callbacks) + 24
+  store(u32, count, wrap(load(u32, count) - 1))
+  if load(u32, count) == 0 {
+    unregister_class(host.sym("user32.dll", "UnregisterClassW"), address(name), instance(host))
+    host.gate(0, 0x104, null, 0)
+  }
+}
+
+export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 {
+  if length > 32767 or load(u32, os + handle) != 0 { return 1 }
+  let create = host.sym("user32.dll", "CreateWindowExW")
+  if create == null { return 2 }
+  let text = stack(65536)
+  if length != 0 {
+    let n = to_wide(host.sym("kernel32.dll", "MultiByteToWideChar"), 65001, 8, title, i32(length), text, 32767)
+    if n <= 0 { return 1 }
+    store(u16, text + u64(n) * 2, 0)
+  }
+  let app = instance(host)
+  if not acquire_class(host, app) { return 2 }
+  store(ptr, os + peek_fn, host.sym("user32.dll", "PeekMessageW"))
+  store(ptr, os + translate_fn, host.sym("user32.dll", "TranslateMessage"))
+  store(ptr, os + dispatch_fn, host.sym("user32.dll", "DispatchMessageW"))
+  store(ptr, os + tick, host.sym("kernel32.dll", "GetTickCount64"))
+  store(ptr, os + utf8, host.sym("kernel32.dll", "WideCharToMultiByte"))
+  store(ptr, os + get_caps, host.sym("xinput1_4.dll", "XInputGetCapabilities"))
+  store(ptr, os + read_pad, host.sym("xinput1_4.dll", "XInputGetState"))
+  store(u64, os + started, milliseconds(load(ptr, os + tick)))
+  store(u64, os + next_scan, 0)
+  store(u64, os + high, 0)
+  for i in 0..4 { store(u32, os + pads + i * 24, 0) }
+  let hwnd = create_window(create, 0, address(name), text, style, -2147483648, 0, 0, 0, null, null, app, os)
+  if hwnd != null {
+    let id = host.handle_put(1, u64(hwnd))
+    if id != 0 {
+      store(u32, os + handle, id)
+      if request_size(host, os, width, height) == 0 {
+        show_window(host.sym("user32.dll", "ShowWindow"), hwnd, 5)     // SW_SHOW: make the player window active
+        store(u32, os + size_pending, 0)  // size() already exposes the initial client extent
+        return 0
+      }
+      host.handle_drop(id)
+      store(u32, os + handle, 0)
+    }
+    destroy_window(host.sym("user32.dll", "DestroyWindow"), hwnd)
+  }
+  release_class(host)
+  return 3
+}
+
+export fn surface(host: Host, os: ptr, vk: ptr, gipa: ptr) -> u64 {
+  let create = proc(gipa, vk, "vkCreateWin32SurfaceKHR")
+  if create == null { return 0 }
+  let info = stack(40)
+  store(u32, info, 1000009000)
+  store(ptr, info + 24, instance(host))
+  store(u64, info + 32, host.handle_get(load(u32, os + handle)))
+  let out = stack(8)
+  if create_surface(create, vk, info, null, out) != 0 { return 0 }
+  return load(u64, out)
+}
+
+// Same single-producer publication as os.linux. Never overwrite an event the consumer still owns.
+fn put(os: ptr, kind: u16, code: u16, device: u32, value: i32) -> bool {
+  let q = load(ptr, os + events)
+  if q == null { return false }
+  let n = u64(load(u32, q))
+  let written = load(u64, q + 8)
+  if wrap(written - load(u64, q + 16)) >= n { return false }
+  let at = q + 64 + (written & wrap(n - 1)) * 16
+  store(u16, at, kind)
+  store(u16, at + 2, code)
+  store(u32, at + 4, device)
+  store(i32, at + 8, value)
+  store(u32, at + 12, wrap(u32(milliseconds(load(ptr, os + tick)) - load(u64, os + started))))
+  store(u64, q + 8, wrap(written + 1))
+  return true
+}
+
+// One scalar per event: code is the byte count, value holds UTF-8 in memory order. Windows replaces
+// unpaired surrogates with U+FFFD. A pair can straddle dispatches or even pump calls.
+fn character(os: ptr, unit: u16) {
+  let first = load(u16, os + high)
+  let pair = stack(4)
+  let bytes = stack(4)
+  if first != 0 {
+    store(u16, os + high, 0)
+    store(u16, pair, first)
+    if unit >= 0xDC00 and unit < 0xE000 {
+      store(u16, pair + 2, unit)
+      if to_bytes(load(ptr, os + utf8), 65001, 0, pair, 2, bytes, 4, null, null) == 4 {
+        put(os, 4, 4, 0, load(i32, bytes))
+      }
+      return
+    }
+    put(os, 4, 3, 0, 0xBDBFEF)
+  }
+  if unit >= 0xD800 and unit < 0xDC00 {
+    store(u16, os + high, unit)
+    return
+  }
+  store(u16, pair, unit)
+  store(u32, bytes, 0)
+  let k = to_bytes(load(ptr, os + utf8), 65001, 0, pair, 1, bytes, 4, null, null)
+  if k > 0 { put(os, 4, u16(min(k, 4)), 0, load(i32, bytes)) }
+}
+
+// WM_SIZE can arrive synchronously in SetWindowPos outside pump. Keep the latest extent
+// until it can be published, without retaining a borrowed ring pointer between calls.
+fn publish_size(os: ptr, extent: u64) {
+  let value = wrap(i32(((extent >> 32) << 16) | (extent & 0xFFFF)))
+  store(u32, os + size_pending, if put(os, 7, 1, 0, value) then 0 else 1)
+}
+
+fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
+  let c = address(callbacks)
+  if message == 0x81 { set_data(load(ptr, c + 16), hwnd, -21, load(ptr, ptr(l))) }
+  let os = get_data(load(ptr, c + 8), hwnd, -21)
+  if os != null {
+    if message == 5 {
+      let width = l & 0xFFFF
+      let height = (l >> 16) & 0xFFFF
+      let extent = (width << 32) | height
+      if extent != load(u64, os + dimensions) {
+        store(u64, os + dimensions, extent)
+        publish_size(os, extent)
+      }
+      return 0
+    }
+    if message == 16 {
+      // The node drains the surface before close destroys its HWND. Retry if the ring was full.
+      store(u32, os + closing, 1)
+      if put(os, 7, 2, 0, 0) { store(u32, os + closing, 0) }
+      return 0
+    }
+    if message == 0x100 or message == 0x101 or message == 0x104 or message == 0x105 {
+      put(os, 3, u16(w & 0xFFFF), 0, if message & 1 == 0 then 1 else 0)
+    }
+    if message == 0x102 {
+      character(os, u16(w & 0xFFFF))
+      return 0
+    }
+    if message == 0x200 { put(os, 5, 0, 0, wrap(i32(l))) }
+    if message >= 0x201 and message <= 0x208 {
+      let b = message - 0x201
+      if b % 3 != 2 { put(os, 6, u16(1 + b / 3), 0, if b % 3 == 0 then 1 else 0) }
+    }
+    if message == 0x20A or message == 0x20E {
+      put(os, 5, if message == 0x20A then 1 else 2, 0, wrap(i32(i16(w >> 16))))
+    }
+    if message == 0x20B or message == 0x20C {
+      put(os, 6, u16(3 + ((w >> 16) & 3)), 0, if message == 0x20B then 1 else 0)
+      return 1
+    }
+  }
+  return default_proc(load(ptr, c), hwnd, message, w, l)
+}
+
+// Linux input-event-codes.h: match evdev ABS_X/Y, ABS_RX/RY and BTN_* by physical control.
+// XInput Y increases up, evdev Y down. No dead zone, binding or other seat policy here.
+const buttons: [u16; 16] = (544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0, 0, 304, 305, 307, 308)
+fn changes(os: ptr, device: u32, last: ptr, now: ptr) {
+  for a in 0..4 {
+    let offset = 8 + a * 2
+    let v = i32(load(i16, now + offset))
+    if v != i32(load(i16, last + offset)) {
+      let axis = max(v, -32767)
+      put(os, 1, u16(if a >= 2 then a + 1 else a), device, if a & 1 == 0 then axis else -axis)
+    }
+  }
+  for t in 0..2 {
+    if load(u8, now + 6 + t) != load(u8, last + 6 + t) {
+      put(os, 1, if t == 0 then 2 else 5, device, i32(load(u8, now + 6 + t)) * 32767 / 255)
+    }
+  }
+  let prior = u32(load(u16, last + 4))
+  let bits = u32(load(u16, now + 4))
+  for b in 0..16 {
+    if buttons[b] != 0 and (((bits ^ prior) >> b) & 1) != 0 {
+      put(os, 2, buttons[b], device, i32((bits >> b) & 1))
+    }
+  }
+  store(u64, last, load(u64, now))
+  store(u64, last + 8, load(u64, now + 8))
+}
+
+fn poll_pads(host: Host, os: ptr) {
+  let caps = load(ptr, os + get_caps)
+  let read = load(ptr, os + read_pad)
+  if caps == null or read == null { return }
+  let time = host.now_ns()
+  let scan = time >= load(u64, os + next_scan)
+  if scan { store(u64, os + next_scan, wrap(time + 1000000000)) }
+  let info = stack(20)
+  let now = stack(16)
+  let neutral = stack(16)
+  for i in 0..4 {
+    let record = os + pads + i * 24
+    let last = record + 4
+    if load(u32, record) == 0 and scan {
+      // XINPUT_CAPABILITIES.Gamepad reports supported buttons and axis resolutions.
+      // Match os.linux's BTN_SOUTH and ABS_X/Y requirement, including unknown subtypes.
+      if capabilities(caps, i, 0, info) == 0 and load(u8, info) == 1 and
+         (load(u16, info + 4) & 0x1000) != 0 and load(u16, info + 8) != 0 and load(u16, info + 10) != 0 {
+        store(u64, last, 0)
+        store(u64, last + 8, 0)
+        store(u32, record, 1)
+      }
+    }
+    if load(u32, record) != 0 {
+      if get_state(read, i, now) == 0 {
+        changes(os, i, last, now)
+      } else {
+        changes(os, i, last, neutral)
+        store(u32, record, 0)
+      }
+    }
+  }
+}
+
+export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
+  let before = load(u64, ring + 8)
+  store(ptr, os + events, ring)
+  if load(u32, os + size_pending) != 0 { publish_size(os, load(u64, os + dimensions)) }
+  if load(u32, os + closing) != 0 and put(os, 7, 2, 0, 0) { store(u32, os + closing, 0) }
+  let msg = stack(48)
+  let hwnd = ptr(host.handle_get(load(u32, os + handle)))
+  for i in 0..4096 {
+    if peek(load(ptr, os + peek_fn), msg, hwnd, 0, 0, 1) == 0 { break }
+    translate(load(ptr, os + translate_fn), msg)
+    dispatch(load(ptr, os + dispatch_fn), msg)
+  }
+  poll_pads(host, os)
+  store(ptr, os + events, null)
+  return wrap(u32(load(u64, ring + 8) - before))
+}
+
+export fn size(os: ptr) -> u64 { return load(u64, os + dimensions) }
+
+export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 {
+  if width == 0 or height == 0 or width > 65535 or height > 65535 { return 1 }
+  let hwnd = ptr(host.handle_get(load(u32, os + handle)))
+  if hwnd == null { return 1 }
+  let dpi = get_dpi(host.sym("user32.dll", "GetDpiForWindow"), hwnd)
+  let rect = stack(16)
+  store(u32, rect + 8, width)
+  store(u32, rect + 12, height)
+  if adjust(host.sym("user32.dll", "AdjustWindowRectExForDpi"), rect, style, 0, 0, dpi) == 0 { return 1 }
+  let w = wrap(load(i32, rect + 8) - load(i32, rect))
+  let h = wrap(load(i32, rect + 12) - load(i32, rect + 4))
+  if set_pos(host.sym("user32.dll", "SetWindowPos"), hwnd, null, 0, 0, w, h, 0x16) == 0 { return 1 }
+  return 0
+}
+
+export fn close(host: Host, os: ptr) -> u32 {
+  let id = load(u32, os + handle)
+  if id == 0 { return 0 }
+  store(ptr, os + events, null)
+  if destroy_window(host.sym("user32.dll", "DestroyWindow"), ptr(host.handle_get(id))) == 0 { return 1 }
+  host.handle_drop(id)
+  store(u32, os + handle, 0)
+  release_class(host)
+  return 0
+}
+
+// The process environment's value of variable (GetEnvironmentVariableW), copied as UTF-8 into out: its length, or 0xFFFFFFFF
+// when the name is not set (ERROR_ENVVAR_NOT_FOUND).
+export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32 {
+  if capacity == 0 { return 0xFFFFFFFF }
+  let wide_name = stack(1024)
+  if to_wide(host.sym("kernel32.dll", "MultiByteToWideChar"), 65001, 0, variable, -1, wide_name, 512) == 0 { return 0xFFFFFFFF }
+  let wide = stack(8192)
+  let n = get_environment(host.sym("kernel32.dll", "GetEnvironmentVariableW"), wide_name, wide, 4096)
+  if n == 0 and last_error(host.sym("kernel32.dll", "GetLastError")) == 203 { return 0xFFFFFFFF }
+  if n >= 4096 { return 0xFFFFFFFF }
+  let bytes = if n == 0 then 0 else to_bytes(host.sym("kernel32.dll", "WideCharToMultiByte"), 65001, 0, wide, i32(n), out, i32(min(wrap(capacity - 1), 0x7FFFFFFF)), null, null)
+  let length = u32(max(bytes, 0))
+  store(u8, out + u64(min(length, wrap(capacity - 1))), 0)
+  return length
+}

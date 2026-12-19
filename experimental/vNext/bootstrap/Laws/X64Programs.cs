@@ -183,7 +183,7 @@ public static class X64Programs {
                     if (IsFixed(t)) {
                         Def(t, $"{Pick("neg", "abs")} %{Value(t)}");
                     } else if (t != "bool" && IsInt(t)) {
-                        Def(t, $"not %{Value(t)}");
+                        Def(t, t is not ("u32" or "u64") || rng.Next(3) == 0 ? $"not %{Value(t)}" : rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")} %{Value(t)}, %{Value(t)}" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")} %{Value(t)}");
                     }
                     break;
             }
@@ -303,6 +303,7 @@ public static class X64Programs {
             return null;
         }
         using var native = Native.Load(module, ["main"]);
+        using var inlined = Native.Load(Compiler.Inliner.Run(module, ["main"]), ["main"]);
         using var watched = Native.Watched(module, "main");
         var rng = new Random(seed);
         for (var run = 0; run < 4; run++) {
@@ -327,15 +328,18 @@ public static class X64Programs {
             } catch (LawFailure lost) {
                 return lost.Message;
             }
-            fixed (byte* m = machine) {
-                got = native.Call("main", (long)m, args[0], args[1], args[2]);
-            }
-            if (want != got) {
-                return $"main({string.Join(", ", args)}) is {want}, and the code gives {got}";
-            }
-            var at = memory.AsSpan().CommonPrefixLength(machine);
-            if (at < memory.Length) {
-                return $"main({string.Join(", ", args)}) leaves byte {at} {memory[at]}, and the code {machine[at]}";
+            foreach (var (code, how) in new[] { (native, "the code"), (inlined, "the inlined code") }) {
+                before.CopyTo(machine, 0);
+                fixed (byte* m = machine) {
+                    got = code.Call("main", (long)m, args[0], args[1], args[2]);
+                }
+                if (want != got) {
+                    return $"main({string.Join(", ", args)}) is {want}, and {how} gives {got}";
+                }
+                var at = memory.AsSpan().CommonPrefixLength(machine);
+                if (at < memory.Length) {
+                    return $"main({string.Join(", ", args)}) leaves byte {at} {memory[at]}, and {how} {machine[at]}";
+                }
             }
         }
         return null;

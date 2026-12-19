@@ -506,9 +506,15 @@ public static unsafe class GpuLinuxLaws {
             if (os.Frames("open", os.Table, area) == 0) {
                 throw new LawFailure("not run: no window or no Vulkan device for the node's Frames");
             }
+            // As the node runs them: the swapchain worker until finish asks it to end, and the platform thread's pump until
+            // the frame is done; this thread is the frame thread, then the platform thread's finish.
+            var pumping = true;
             var helpers = new[] {
-                new Thread(() => { while (os.Frames("swapchain", os.Table, area) != 0) { } }) { IsBackground = true },
-                new Thread(() => { while (os.Frames("platform", os.Table, area, 0) != 0) { } }) { IsBackground = true },
+                new Thread(() => {
+                    while (os.Frames("swapchain", os.Table, area) != 0) { }
+                    os.Frames("ended", area);
+                }) { IsBackground = true },
+                new Thread(() => { while (Volatile.Read(ref pumping)) { os.Frames("platform", os.Table, area, 0); } }) { IsBackground = true },
             };
             foreach (var t in helpers) {
                 t.Start();
@@ -531,10 +537,11 @@ public static unsafe class GpuLinuxLaws {
                 at = t;
             }
             var frames = *(ulong*)(area + 4096 + 192);
-            os.Frames("finish", os.Table, area);
-            foreach (var t in helpers) {
-                Assert.True(t.Join(5000), "the swapchain and platform threads end");
-            }
+            Volatile.Write(ref pumping, false);
+            Assert.True(helpers[1].Join(5000), "the platform pump ends");
+            os.Frames("ended", area);                     // the frame thread is done
+            os.Frames("finish", os.Table, area, 0, 2);    // the swapchain worker and the frame thread
+            Assert.True(helpers[0].Join(5000), "the swapchain worker ends at finish");
             Console.WriteLine($"switch: {frames} frames presented of {Frames}; drawn {string.Join(", ", held.Select(h => $"{h.Number} at frame {h.Frame}"))}; longest frame {longest:F1} ms");
             Assert.Equal(string.Join(" ", Enumerable.Range(1, Frames / Every)), string.Join(" ", held.Select(h => h.Number)), "every scene is drawn, in order, each once its frames in flight all draw it");
             Assert.True(held.Zip(held.Skip(1)).All(x => x.Second.Frame - x.First.Frame >= 3), "a scene is drawn only after three frames of it");
