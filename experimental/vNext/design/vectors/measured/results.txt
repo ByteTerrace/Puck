@@ -1,67 +1,111 @@
-The 4070 PC: Ryzen 7 7800X3D (Zen 4), 2026-12-19, other agents' work running; one processor, the highest.
+Ryzen 7 7800X3D (4070 PC), 2026-12-19. Sources at cc64177374a65e6a7628cfe1b193bdadc07fd4c9.
+From experimental/vNext run sh design/vectors/measured/build.sh. For GCC prefix the command with CC=gcc.
+The script builds only this C probe. Run out/vectors/pieces.exe again for another sample.
 
-## Windows 11 26300, clang 19.1.6, three runs
+plain and auto use the same source at -O3, with vectorization disabled only in plain.
+by16 and by32 are explicit 128- and 256-bit intrinsics at -O3 for x86-64-v3.
+v4 uses the 256-bit source with AVX-512 enabled and an explicit register compression and masked store.
+The last two rows test different designs. Scratch grants room for the entire input and ignores bytes after the count.
+Padded copies the short tail into a zeroed buffer. Both controls use the ordinary byte loop in the first two columns of the text test.
+
+Windows 11, clang 19.1.6. Three consecutive runs under puck lease quiet --settle 3.
+The lease excludes other leased builds and GPU work. Percent busy includes unrelated host work.
+
 processor 15; nanoseconds, the median of 61 turns and its 10th to 90th percentile
                             plain                     auto                      by16                      by32                      v4
-a line's end, 232 bytes on  55.2 (54.8 to 55.7)       55.2 (54.8 to 55.7)       7.08 (7.02 to 7.41)       3.94 (3.92 to 3.98)       3.82 (3.78 to 3.85)
-a text of 1 to 60 bytes     8.62 (8.54 to 9.28)       9.01 (8.98 to 9.08)       7.37 (7.35 to 7.42)       8.08 (8.01 to 8.13)       8.3 (8.23 to 8.3)
-64 hex digits               50.7 (50.5 to 51.2)       3.86 (3.83 to 3.91)       4.33 (4.28 to 4.37)       3.16 (3.09 to 3.19)       2.43 (2.38 to 2.44)
-below a limit, a number     0.27 (0.268 to 0.277)     0.27 (0.269 to 0.27)      0.147 (0.146 to 0.147)    0.0816 (0.0813 to 0.082)  0.0633 (0.0622 to 0.0648)
-cells, one of 32,768        0.716 (0.71 to 0.726)     0.0549 (0.0546 to 0.0553) 0.0795 (0.079 to 0.0805)  0.0513 (0.0509 to 0.0521) 0.0515 (0.0511 to 0.0521)
-bodies, one of 256          2.86 (2.85 to 2.88)       0.726 (0.726 to 0.729)    1.46 (1.46 to 1.47)       0.766 (0.751 to 0.766)    0.626 (0.601 to 0.626)
-  the arrays 8 bytes off    2.88 (2.87 to 2.89)       0.775 (0.772 to 0.787)    1.52 (1.51 to 1.53)       0.8 (0.797 to 0.824)      0.653 (0.65 to 0.674)
-  and with drag             4.05 (3.94 to 6.05)       2.73 (2.72 to 3)          2.67 (2.67 to 2.95)       1.33 (1.32 to 1.57)       0.94 (0.934 to 0.94)
-XXH3 of a page              205 (204 to 218)          304 (303 to 313)          102 (101 to 106)          71.7 (71.3 to 75.2)       69.9 (69.5 to 73.4)
-(below, dropped made zero)  0.268 (0.267 to 0.272)    0.268 (0.267 to 0.28)     0.18 (0.179 to 0.183)     0.105 (0.105 to 0.105)    0.0572 (0.0568 to 0.0584)
+a line's end, 201-264 on    55.1 (54.8 to 57.3)       54.9 (54.6 to 55.6)       6.36 (6.31 to 6.41)       3.71 (3.7 to 3.75)        3.37 (3.34 to 3.39)
+a text of 1 to 60 bytes     8.67 (8.54 to 8.76)       8.67 (8.54 to 8.76)       5.32 (5.27 to 5.52)       7.15 (5.71 to 7.2)        5.96 (5.93 to 6.03)
+64 hex digits               50.6 (50.3 to 61.4)       3.92 (3.87 to 4.46)       4.55 (4.52 to 5.32)       4.48 (4.42 to 5.55)       2.78 (2.77 to 3.03)
+below a limit, a number     0.632 (0.629 to 0.635)    0.632 (0.629 to 0.638)    0.476 (0.473 to 0.479)    0.412 (0.409 to 0.415)    0.11 (0.11 to 0.113)
+cells, one of 32,768        0.718 (0.711 to 0.962)    0.0549 (0.0544 to 0.0559) 0.0793 (0.0784 to 0.0839) 0.0511 (0.0507 to 0.0576) 0.0511 (0.0507 to 0.0599)
+bodies, one of 256          2.33 (2.31 to 2.35)       0.729 (0.729 to 0.735)    1.47 (1.47 to 1.48)       0.751 (0.748 to 0.757)    0.601 (0.58 to 0.604)
+  the arrays 8 bytes off    2.31 (2.31 to 2.33)       0.79 (0.778 to 0.797)     1.52 (1.51 to 1.53)       0.812 (0.803 to 0.818)    0.674 (0.653 to 0.674)
+  and with drag             3.8 (3.8 to 3.85)         2.7 (2.7 to 2.72)         2.65 (2.64 to 2.67)       1.31 (1.31 to 1.32)       0.928 (0.922 to 0.934)
+XXH3 of a page              219 (217 to 228)          67.8 (67.4 to 73.4)       102 (101 to 110)          68 (67.6 to 68.6)         69.9 (68.9 to 77)
+(below, private scratch)    0.269 (0.268 to 0.27)     0.268 (0.267 to 0.27)     0.177 (0.176 to 0.182)    0.0828 (0.0824 to 0.0847) 0.0614 (0.0595 to 0.0645)
+(short text, padded tail)   8.72 (8.59 to 11.9)       8.72 (8.59 to 11.6)       7.45 (7.4 to 8.76)        8.2 (8.06 to 9.79)        8.3 (8.23 to 10.1)
+every answer agreed; the machine was 51% busy with this and all else
+
+processor 15; nanoseconds, the median of 61 turns and its 10th to 90th percentile
+                            plain                     auto                      by16                      by32                      v4
+a line's end, 201-264 on    55.5 (55.2 to 64.6)       55.3 (55 to 64.1)         6.4 (6.35 to 6.71)        3.74 (3.72 to 3.76)       3.39 (3.37 to 3.42)
+a text of 1 to 60 bytes     9.28 (8.69 to 9.4)        9.28 (8.69 to 9.38)       5.49 (5.47 to 6.03)       5.88 (5.71 to 7.28)       6.01 (5.98 to 6.08)
+64 hex digits               50.6 (50.3 to 51.2)       3.91 (3.86 to 3.96)       4.58 (4.55 to 4.63)       3.28 (3.17 to 3.36)       2.67 (2.61 to 2.72)
+below a limit, a number     0.636 (0.63 to 0.641)     0.636 (0.633 to 0.642)    0.482 (0.481 to 0.484)    0.417 (0.415 to 0.42)     0.111 (0.111 to 0.113)
+cells, one of 32,768        0.717 (0.711 to 0.727)    0.0547 (0.0544 to 0.0551) 0.079 (0.0786 to 0.0799)  0.0509 (0.0505 to 0.0515) 0.0509 (0.0505 to 0.0515)
+bodies, one of 256          2.31 (2.29 to 2.33)       0.729 (0.726 to 0.729)    1.46 (1.46 to 1.47)       0.754 (0.751 to 0.754)    0.626 (0.601 to 0.626)
+  the arrays 8 bytes off    2.32 (2.3 to 2.33)        0.781 (0.775 to 0.793)    1.51 (1.5 to 1.52)        0.803 (0.8 to 0.815)      0.653 (0.65 to 0.674)
+  and with drag             3.81 (3.81 to 3.86)       2.72 (2.71 to 2.75)       2.66 (2.66 to 2.71)       1.31 (1.31 to 1.33)       0.934 (0.928 to 0.946)
+XXH3 of a page              222 (220 to 224)          63.9 (61.9 to 65)         103 (102 to 103)          64.1 (62.1 to 66)         65 (63.1 to 67)
+(below, private scratch)    0.272 (0.27 to 0.272)     0.271 (0.27 to 0.274)     0.179 (0.178 to 0.182)    0.0828 (0.0828 to 0.0832) 0.0599 (0.0595 to 0.0622)
+(short text, padded tail)   8.62 (8.08 to 8.81)       8.69 (8.57 to 8.81)       7.45 (7.4 to 7.5)         8.13 (8.03 to 8.2)        8.28 (8.23 to 8.35)
 every answer agreed; the machine was 41% busy with this and all else
-processor 15; nanoseconds, the median of 61 turns and its 10th to 90th percentile
-                            plain                     auto                      by16                      by32                      v4
-a line's end, 232 bytes on  54.9 (54.3 to 55.7)       55.1 (54.4 to 55.7)       7.04 (6.98 to 7.13)       3.93 (3.88 to 3.96)       3.8 (3.76 to 3.85)
-a text of 1 to 60 bytes     8.57 (8.54 to 8.76)       8.35 (8.33 to 8.79)       7.37 (7.37 to 7.57)       8.06 (8.03 to 8.25)       8.28 (8.23 to 8.47)
-64 hex digits               50.3 (50 to 50.6)         4.15 (4.13 to 4.17)       4.28 (4.24 to 4.32)       3.23 (3.17 to 3.27)       2.4 (2.36 to 2.42)
-below a limit, a number     0.267 (0.266 to 0.267)    0.267 (0.266 to 0.268)    0.145 (0.145 to 0.146)    0.0813 (0.0809 to 0.0813) 0.0652 (0.0641 to 0.0675)
-cells, one of 32,768        0.71 (0.704 to 0.714)     0.0546 (0.0542 to 0.0557) 0.079 (0.078 to 0.0797)   0.0511 (0.0505 to 0.0515) 0.0511 (0.0505 to 0.0515)
-bodies, one of 256          2.85 (2.84 to 2.87)       0.754 (0.723 to 0.757)    1.45 (1.45 to 1.46)       0.8 (0.76 to 0.803)       0.65 (0.623 to 0.653)
-  the arrays 8 bytes off    2.87 (2.86 to 2.89)       0.775 (0.775 to 0.778)    1.52 (1.51 to 1.53)       0.8 (0.797 to 0.845)      0.65 (0.635 to 0.653)
-  and with drag             4.01 (3.92 to 4.03)       2.71 (2.71 to 2.72)       2.66 (2.66 to 2.67)       1.32 (1.31 to 1.32)       0.934 (0.928 to 0.934)
-XXH3 of a page              205 (204 to 208)          304 (302 to 312)          101 (101 to 102)          71.1 (70.7 to 74.8)       69.5 (69.3 to 73)
-(below, dropped made zero)  0.266 (0.266 to 0.278)    0.266 (0.266 to 0.268)    0.179 (0.179 to 0.18)     0.109 (0.105 to 0.109)    0.0591 (0.0572 to 0.0603)
-every answer agreed; the machine was 33% busy with this and all else
-processor 15; nanoseconds, the median of 61 turns and its 10th to 90th percentile
-                            plain                     auto                      by16                      by32                      v4
-a line's end, 232 bytes on  55.2 (54.9 to 57)         55.2 (54.9 to 57.3)       7.08 (7.04 to 7.15)       3.94 (3.92 to 3.98)       3.82 (3.8 to 3.87)
-a text of 1 to 60 bytes     8.64 (8.64 to 8.69)       9.08 (9.08 to 9.13)       7.54 (7.42 to 7.59)       8.11 (8.08 to 8.13)       8.33 (8.33 to 8.35)
-64 hex digits               51 (50.6 to 51.8)         3.87 (3.85 to 3.93)       4.33 (4.3 to 4.38)        3.12 (3.09 to 3.25)       2.43 (2.39 to 2.45)
-below a limit, a number     0.269 (0.267 to 0.27)     0.269 (0.268 to 0.27)     0.146 (0.146 to 0.147)    0.0813 (0.0809 to 0.082)  0.0652 (0.0641 to 0.0668)
-cells, one of 32,768        0.714 (0.709 to 0.721)    0.0547 (0.0546 to 0.0551) 0.0793 (0.0788 to 0.0803) 0.0513 (0.0507 to 0.0519) 0.0513 (0.0509 to 0.0519)
-bodies, one of 256          2.88 (2.87 to 3.01)       0.735 (0.732 to 0.766)    1.47 (1.47 to 1.53)       0.754 (0.751 to 0.778)    0.601 (0.601 to 0.607)
-  the arrays 8 bytes off    2.89 (2.86 to 3.02)       0.784 (0.778 to 0.806)    1.52 (1.51 to 1.53)       0.806 (0.803 to 0.833)    0.659 (0.653 to 0.687)
-  and with drag             4.01 (3.95 to 4.06)       2.73 (2.72 to 2.73)       2.67 (2.66 to 2.87)       1.32 (1.31 to 1.57)       0.934 (0.934 to 0.946)
-XXH3 of a page              207 (204 to 209)          307 (305 to 314)          102 (102 to 106)          68.9 (68.6 to 71.7)       67.4 (67 to 70.3)
-(below, dropped made zero)  0.27 (0.268 to 0.272)     0.27 (0.267 to 0.272)     0.182 (0.18 to 0.184)     0.0999 (0.0938 to 0.105)  0.0549 (0.0546 to 0.0576)
-every answer agreed; the machine was 42% busy with this and all else
-## which loops the compiler took (auto)
-pieces.c:31:5: remark: loop not vectorized
-pieces.c:37:5: remark: vectorized loop (vectorization width: 32, interleaved count: 1)
-pieces.c:46:5: remark: loop not vectorized
-pieces.c:55:9: remark: vectorized loop (vectorization width: 32, interleaved count: 1)
-pieces.c:77:1: remark: vectorized loop (vectorization width: 4, interleaved count: 1)
-pieces.c:78:1: remark: vectorized loop (vectorization width: 4, interleaved count: 1)
-pieces.c:89:5: remark: loop not vectorized
 
-## WSL, Ubuntu 24.04, gcc 13.3, one run while Windows was 100% busy, which WSL does not see
 processor 15; nanoseconds, the median of 61 turns and its 10th to 90th percentile
                             plain                     auto                      by16                      by32                      v4
-a line's end, 232 bytes on  103 (96.4 to 129)         103 (98.1 to 155)         15.4 (14.4 to 19.1)       9.16 (8.63 to 10.2)       7.1 (6.59 to 8.37)
-a text of 1 to 60 bytes     19.6 (13.6 to 26.2)       14.4 (13.4 to 29.8)       8.07 (7.5 to 13.2)        9.32 (8.67 to 9.68)       9.43 (8.66 to 15.8)
-64 hex digits               46.5 (44 to 66.5)         45.6 (42.9 to 70.1)       9.45 (7.87 to 10.3)       6.04 (4.69 to 7.01)       6.19 (4.92 to 7.01)
-below a limit, a number     0.823 (0.735 to 1.09)     0.535 (0.42 to 0.591)     0.273 (0.222 to 0.301)    0.154 (0.12 to 0.173)     0.151 (0.117 to 0.178)
-cells, one of 32,768        1.38 (1.26 to 1.84)       0.0647 (0.0583 to 0.0684) 0.107 (0.0949 to 0.117)   0.0699 (0.062 to 0.0742)  0.0684 (0.0613 to 0.0723)
-bodies, one of 256          4.34 (3.62 to 4.58)       4.32 (3.55 to 4.59)       1.96 (1.82 to 2.12)       1.16 (1.02 to 1.29)       1.11 (1.02 to 1.17)
-  the arrays 8 bytes off    4.15 (3.66 to 4.54)       4.09 (3.65 to 4.42)       2.26 (2.08 to 2.47)       1.46 (1.25 to 1.56)       1.41 (1.27 to 1.48)
-  and with drag             8.06 (7.4 to 8.92)        7.99 (7.24 to 8.79)       2.97 (2.75 to 3.26)       1.65 (1.46 to 1.84)       1.58 (1.46 to 1.74)
-XXH3 of a page              700 (641 to 801)          398 (363 to 445)          256 (219 to 289)          125 (107 to 148)          125 (101 to 144)
-(below, dropped made zero)  0.83 (0.786 to 1.03)      0.53 (0.476 to 0.625)     0.276 (0.249 to 0.342)    0.185 (0.162 to 0.221)    0.161 (0.14 to 0.191)
-every answer agreed; the machine was 5% busy with this and all else
-## which loops the compiler took (auto)
-pieces.c:55:27: optimized: loop vectorized using 32 byte vectors
+a line's end, 201-264 on    55.6 (55.1 to 88.8)       55.1 (54.4 to 89.3)       6.4 (6.35 to 7.02)        3.74 (3.71 to 4.46)       3.44 (3.42 to 3.96)
+a text of 1 to 60 bytes     8.72 (8.57 to 9.42)       8.69 (8.57 to 9.4)        5.49 (5.3 to 5.54)        5.96 (5.74 to 7.2)        6.01 (5.98 to 6.1)
+64 hex digits               50.9 (50.5 to 52.1)       3.92 (3.88 to 4.09)       4.65 (4.57 to 4.76)       3.25 (3.2 to 3.31)        2.69 (2.65 to 2.77)
+below a limit, a number     0.633 (0.629 to 0.639)    0.635 (0.632 to 0.638)    0.479 (0.478 to 0.482)    0.414 (0.412 to 0.417)    0.111 (0.11 to 0.111)
+cells, one of 32,768        0.722 (0.716 to 0.733)    0.0549 (0.0547 to 0.0553) 0.0795 (0.0788 to 0.0803) 0.0513 (0.0509 to 0.0519) 0.0513 (0.0509 to 0.0519)
+bodies, one of 256          2.32 (2.3 to 2.33)        0.729 (0.726 to 0.735)    1.47 (1.46 to 1.48)       0.757 (0.754 to 0.76)     0.626 (0.604 to 0.629)
+  the arrays 8 bytes off    2.3 (2.28 to 2.36)        0.818 (0.79 to 0.824)     1.52 (1.5 to 1.55)        0.845 (0.815 to 0.851)    0.699 (0.638 to 0.708)
+  and with drag             3.83 (3.82 to 3.91)       2.72 (2.72 to 2.78)       2.67 (2.66 to 2.7)        1.33 (1.32 to 1.35)       0.94 (0.934 to 0.952)
+XXH3 of a page              216 (216 to 218)          68 (67.6 to 70.7)         101 (101 to 102)          68.4 (68 to 71.1)         69.9 (69.5 to 73.8)
+(below, private scratch)    0.268 (0.266 to 0.27)     0.268 (0.266 to 0.27)     0.177 (0.175 to 0.18)     0.0839 (0.0824 to 0.0847) 0.0637 (0.061 to 0.0645)
+(short text, padded tail)   8.84 (8.72 to 8.86)       8.81 (8.69 to 8.86)       7.74 (7.62 to 7.76)       8.28 (8.18 to 8.37)       8.5 (8.4 to 8.57)
+every answer agreed; the machine was 53% busy with this and all else
+
+Five earlier runs of that binary without the quiet lease, 17, 30, 28, 26 and 33% busy.
+Lowest and highest run medians in ns. Even at lower average load some turns took twice as long.
+                            plain           auto            by16            by32            v4
+
+a line's end, 201-264 on    55..56.3        54.8..55.3      6.32..6.37      3.69..3.72      3.34..3.37
+a text of 1 to 60 bytes     8.64..12.8      8.59..10.3      5.4..6.76       5.83..8.18      5.91..7.93
+64 hex digits               50.4..51.2      3.91..4.42      4.53..8.3       3.38..3.61      2.73..2.87
+below a limit, a number     0.623..0.861    0.623..0.861    0.47..0.931     0.406..0.821    0.108..0.201
+cells, one of 32,768        0.71..0.743     0.0549..0.0555  0.0784..0.079   0.0507..0.0509  0.0505..0.0509
+bodies, one of 256          2.28..3.4       0.723..0.928    1.45..1.6       0.748..0.931    0.623..0.775
+  the arrays 8 bytes off    2.3..2.43       0.781..0.793    1.5..1.52       0.803..0.815    0.65..0.671
+  and with drag             3.78..3.83      2.69..2.73      2.63..2.67      1.3..1.34       0.922..0.94
+XXH3 of a page              216..334        67..118         100..176        67.6..121       69.3..119
+(below, private scratch)    0.264..0.283    0.264..0.303    0.175..0.182    0.082..0.0835   0.0595..0.0763
+(short text, padded tail)   8.62..8.89      8.59..8.76      7.37..7.5       7.98..8.2       8.2..8.33
+
+Clang loop remarks for auto. Line 98 is the outer stripe loop. In llvm-objdump -d auto.o, page_auto contains vpshufd and vpmuludq on YMM registers inside it.
+
+pieces.c:32:5: remark: loop not vectorized [-Rpass-missed=loop-vectorize]
+pieces.c:40:5: remark: vectorized loop (vectorization width: 32, interleaved count: 1) [-Rpass=loop-vectorize]
+pieces.c:50:5: remark: loop not vectorized [-Rpass-missed=loop-vectorize]
+pieces.c:58:5: remark: loop not vectorized [-Rpass-missed=loop-vectorize]
+pieces.c:65:9: remark: vectorized loop (vectorization width: 32, interleaved count: 1) [-Rpass=loop-vectorize]
+pieces.c:87:1: remark: vectorized loop (vectorization width: 4, interleaved count: 1) [-Rpass=loop-vectorize]
+pieces.c:88:1: remark: vectorized loop (vectorization width: 4, interleaved count: 1) [-Rpass=loop-vectorize]
+pieces.c:98:5: remark: loop not vectorized [-Rpass-missed=loop-vectorize]
+
+Ubuntu 24.04 under WSL, GCC 13.3.0. One run. Its load counter covers the guest only. Windows was 10% busy before the builds and 21% after.
+
+processor 15; nanoseconds, the median of 61 turns and its 10th to 90th percentile
+                            plain                     auto                      by16                      by32                      v4
+a line's end, 201-264 on    58.6 (55 to 68.9)         57.7 (54.9 to 75.5)       6.47 (6.41 to 8.73)       4.56 (4.53 to 8.63)       4.57 (4.53 to 8.67)
+a text of 1 to 60 bytes     15 (13.6 to 23.5)         13.8 (12.7 to 21)         9.57 (8.98 to 10.1)       12.6 (9.63 to 14.2)       11.8 (9.11 to 13.9)
+64 hex digits               36.9 (35 to 39.7)         35.7 (35 to 41.8)         4.69 (4.65 to 6.28)       3.39 (3.31 to 4.64)       3.29 (3.2 to 4.53)
+below a limit, a number     0.631 (0.628 to 0.718)    0.619 (0.615 to 0.67)     0.476 (0.474 to 0.63)     0.401 (0.399 to 0.579)    0.114 (0.114 to 0.207)
+cells, one of 32,768        0.73 (0.715 to 0.81)      0.0495 (0.0491 to 0.0503) 0.0785 (0.0778 to 0.0796) 0.0494 (0.0489 to 0.0501) 0.0495 (0.0489 to 0.0582)
+bodies, one of 256          2.9 (2.33 to 4.19)        2.83 (2.36 to 4.35)       1.65 (1.34 to 2.1)        0.84 (0.707 to 1.25)      0.768 (0.718 to 1.14)
+  the arrays 8 bytes off    3.58 (2.42 to 4.49)       3.64 (2.44 to 4.38)       2.03 (1.46 to 2.36)       1.25 (0.876 to 1.5)       1.26 (0.844 to 1.43)
+  and with drag             6.83 (4.71 to 8.87)       7.08 (4.72 to 8.83)       2.7 (2.15 to 3)           1.53 (1.09 to 1.72)       1.46 (1.08 to 1.62)
+XXH3 of a page              255 (252 to 385)          135 (129 to 225)          105 (104 to 166)          79.6 (75.4 to 130)        79.4 (75.3 to 124)
+(below, private scratch)    0.332 (0.329 to 0.448)    0.423 (0.42 to 0.541)     0.151 (0.151 to 0.19)     0.0846 (0.0838 to 0.0995) 0.0934 (0.0893 to 0.135)
+(short text, padded tail)   13.5 (8.98 to 14.1)       13.5 (8.78 to 14.7)       6.82 (6.73 to 8.24)       7.89 (7.83 to 9.13)       7.91 (7.83 to 9.42)
+every answer agreed; the machine was 6% busy with this and all else
+
+pieces.c:65:27: optimized: loop vectorized using 32 byte vectors
+pieces.c:90:23: optimized: loop vectorized using 32 byte vectors
+
+Filter detail from llvm-objdump -d v4.o at below_v4
+  clang    vpcompressd to ymm1, then vmovdqu32 under k1
+  gcc      vpcompressd to ymm0, then vmovdqu32 under k2
+At 480fba3f0b5e13facc45c06291a0be1bed0eec45 the same GCC command kept vpmaskmovd after vpcompressd.
+That run (6% guest load) took 0.440 (0.439 to 0.443) ns/input by32 and 0.435 (0.435 to 0.501) v4.
+The explicit mask store above changes the v4 result. The two executables also differ in code placement.
