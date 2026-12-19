@@ -81,6 +81,7 @@ Of [abi.md](../abi.md): bytes.
 |---|---|---|
 | `no-worlds` | accept | a node with no world to run |
 | `recorded` | accept | a restarted node told to play a recording in the slice's seat |
+| `refuse-checkpoint-missing` | refuse ABI06 | the resumed slice's boot record without its checkpoint, its size agreeing |
 | `refuse-family` | refuse ABI06 | a family of 65 bytes |
 | `refuse-order` | refuse ABI06 | worlds out of order |
 | `refuse-padding` | refuse ABI06 | a byte after the family's name |
@@ -92,6 +93,7 @@ Of [abi.md](../abi.md): bytes.
 | `refuse-truncated` | refuse ABI06 | the slice's boot record cut inside its world |
 | `refuse-twice` | refuse ABI06 | one world listed twice |
 | `refuse-version` | refuse ABI06 | a boot record of version 2 |
+| `resumed` | accept | a restarted node told to resume the slice after tick 300 from checkpoint/slice |
 | `scheduled` | accept | a replay with two hot updates: the slice's recording, the constant edit at 301 and back at 450 |
 | `slice` | accept | a fresh node told to run the slice with its seat on a device |
 | `three-worlds` | accept | a node swapped in, whose run is export 3: two worlds of one family, then a zone |
@@ -187,6 +189,7 @@ Of [image.md](../image.md): bytes.
 | `refuse-magic` | refuse PKM02 | an image whose magic starts with Q |
 | `refuse-ordinal` | refuse PKM05 | export 0 numbered 1 |
 | `refuse-reserved` | refuse PKM10 | a reserved header byte set |
+| `refuse-short-bad-magic` | refuse PKM02 | hello cut inside its header, its magic starting with Q: the magic is read first |
 | `refuse-short-magic` | refuse PKM01 | hello cut before the version |
 | `refuse-target` | refuse PKM03 | target 2, which no image has |
 | `refuse-trailing` | refuse PKM11 | hello with four bytes after const |

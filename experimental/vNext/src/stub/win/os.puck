@@ -41,6 +41,9 @@ foreign win64 "kernel32.dll" {
   fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
   fn SetErrorMode(mode: u32) -> u32
   fn GetModuleFileNameA(module: ptr, path: ptr, size: u32) -> u32
+  fn GetCurrentProcessId() -> u32
+  fn CreateEventA(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
+  fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -411,6 +414,76 @@ export fn unix_seconds() -> u64 {
 
 // The calling thread's OS id, which the stub finds its thread record by.
 export fn thread_id() -> u64 { return u64(GetCurrentThreadId()) }
+
+// The quit (spec/abi.md §5, entry 28): 0 the word (u32, 1 once the process is asked to end), 8 the u32 the node rings
+// then (ptr, null for none), 16 whether the stub listens yet (u32), 20 whether its node has returned (u32).
+cell quitting
+
+export fn quit_cell() -> ptr { return address(quitting) }
+
+// Sets the word and rings the node's bell, once, from whichever of the ways in comes first.
+fn raise_quit() {
+  if exchange(u32, address(quitting), 1) != 0 { return }
+  let bell = load(ptr, address(quitting) + 8)
+  if u64(bell) != 0 {
+    add(u32, bell, 1)
+    WakeByAddressAll(bell)
+  }
+}
+
+foreign win64 {
+  // A console's Ctrl+C, Ctrl+Break, close, logoff or shutdown (SetConsoleCtrlHandler), on a thread the system starts. The
+  // system ends the process when a close, logoff or shutdown handler returns, so this one returns once the node has
+  // (quit_ended), or after ten seconds.
+  fn console_quit(kind: u32) -> i32 {
+    raise_quit()
+    let compare = stack(8)
+    store(u32, compare, 0)
+    if load(u32, address(quitting) + 20) == 0 { WaitOnAddress(address(quitting) + 20, compare, 4, 10000) }
+    return 1
+  }
+}
+
+// The thread that waits for the named event, which a launcher or a law sets.
+fn watch_quit(event: ptr) -> u32 {
+  if WaitForSingleObject(event, 0xFFFFFFFF) == 0 { raise_quit() }
+  return 0
+}
+
+// Listens for the quit, once per process: the console's events, and the event Local\puck-quit-<pid>. A stub that runs with
+// no console (the GUI subsystem's) has only the event.
+export fn listen_quit() {
+  if exchange(u32, address(quitting) + 16, 1) != 0 { return }
+  SetConsoleCtrlHandler(address(console_quit), 1)
+  let name = stack(64)
+  let prefix = "Local\\puck-quit-"
+  var n: u64 = 0
+  while load(u8, prefix + n) != 0 and n < 32 bound 32 {
+    store(u8, name + n, load(u8, prefix + n))
+    n = n + 1
+  }
+  let pid = GetCurrentProcessId()
+  var digits: u64 = 1
+  var rest = pid / 10
+  while rest != 0 bound 10 {
+    digits = wrap(digits + 1)
+    rest = rest / 10
+  }
+  var value = pid
+  for i in 0..digits bound 10 {
+    store(u8, name + wrap(n + digits - 1 - i), u8(48 + value % 10))
+    value = value / 10
+  }
+  store(u8, name + n + digits, 0)
+  let event = CreateEventA(null, 1, 0, name)
+  if u64(event) != 0 { thread(address(watch_quit), event, 65536) }
+}
+
+// The node has returned to the stub: a console handler waiting on it may let the system end the process.
+export fn quit_ended() {
+  exchange(u32, address(quitting) + 20, 1)
+  WakeByAddressAll(address(quitting) + 20)
+}
 
 // Wakes count waiters on at (0xFFFFFFFF: all).
 export fn wake(at: ptr, count: u32) {

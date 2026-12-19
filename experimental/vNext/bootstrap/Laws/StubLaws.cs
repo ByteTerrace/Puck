@@ -53,7 +53,7 @@ public static partial class StubLaws {
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> Linked = new(() => {
+    static readonly Shared<string> Linked = new("the stub, linked", () => {
         var dir = Fresh("program");
         var path = Path.Combine(dir, Windows ? "puck.exe" : "puck");
         var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
@@ -964,7 +964,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> Selector = new(() => {
+    static readonly Shared<string> Selector = new("the selector, linked", () => {
         var dir = Fresh("selector-program");
         var path = Path.Combine(dir, Windows ? "selector.exe" : "selector");
         string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"), Path.Combine(Src, "stub", "http.puck"),
@@ -1315,6 +1315,17 @@ public static partial class StubLaws {
         Says(Run("run", store, "--play", "slice", Hex(Digest.Of(switched))), 1, "refused INP21: the recording holds a switch; a recording holds commands only, so name the switch with --switch\n", "a recording holding a switch");
         Says(Run("run", store, "--play", "zone", absent), 1, "refused: the manifest names no world plan for the played family\n", "a family the manifest has no plan for");
         Assert.Equal(2, Run("run", store, "--switch", "5", plan).Exit, "--switch without --play is a usage error");
+        Assert.Equal(2, Run("run", store, "--from", plan).Exit, "--from without --play is a usage error");
+        var checkpoint = new Checkpoint(world, 0, 1, default, Digest.Of(worldPlan), default, Digest.Of("absent snapshot"u8));
+        void RefuseFrom(byte[] bytes, string message) {
+            Put(store, bytes);
+            Says(Run("run", store, "--play", "slice", absent, "--from", Hex(Digest.Of(bytes))), 1, message + "\n", "refused before run");
+        }
+        Says(Run("run", store, "--play", "slice", absent, "--from", plan), 1, $"refused: the checkpoint {plan} is not in the store, verified\n", "missing checkpoint");
+        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1");
+        RefuseFrom((checkpoint with { World = Slice.World }).Encode(), "refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world");
+        RefuseFrom((checkpoint with { Plan = Plans.Constant.Hash }).Encode(), $"refused: the checkpoint's plan {plan} is not in the store");
+        RefuseFrom(checkpoint.Encode(), $"refused: the checkpoint's snapshot {checkpoint.Snapshot} is not in the store");
         Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched by every refusal");
     }
 
@@ -1491,6 +1502,28 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// The stub's checks of an image before it maps one (src/stub/pkm.puck) refuse each image vector with the code
+    /// Formats' reader gives, in the reader's order: bad magic in fewer than the header's 128 bytes is PKM02, not PKM01.
+    /// </summary>
+    [Law("stub/pkm-check")]
+    public static void PkmCheck() {
+        var c = new Session().Compile([Files.Read(Src, Path.Combine(Src, "stub", "pkm.puck"))], false);
+        using var m = new MappedModules(c, "Pkm");
+        var dir = Path.Combine(Paths.Vectors, "image");
+        foreach (var file in Directory.GetFiles(dir, "*.hex").Order(StringComparer.Ordinal)) {
+            var bytes = Formats.Hex.ReadVector(File.ReadAllText(file));
+            uint want = 0;
+            try {
+                Pkm.Decode(bytes);
+            } catch (Refusal r) {
+                want = uint.Parse(r.Code[3..], System.Globalization.CultureInfo.InvariantCulture);
+            }
+            using var image = new Room(bytes);
+            Assert.Equal(want, (uint)m.Call("Pkm", "check", image, bytes.Length), $"image/{Path.GetFileNameWithoutExtension(file)}: the stub's refusal is the reader's");
+        }
+    }
+
+    /// <summary>
     /// The store (spec/channel.md §4): a put streams a file in while it hashes it and renames it into place; a read verifies;
     /// bytes changed on disk are refused; a put killed mid-write leaves no visible object.
     /// </summary>
@@ -1513,6 +1546,8 @@ public static partial class StubLaws {
         changed[12345] ^= 0x40;
         File.WriteAllBytes(path, changed);
         Says(Run("get", store, name), 1, $"refused PKM20: the bytes of {name} do not hash to it\n", "bytes changed on disk");
+        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "rewrite over the corrupt object");
+        Says(Run("get", store, name), 0, $"object {name} {bytes.Length} verified\n", "the store repaired the object");
         File.Delete(path);
         Says(Run("get", store, name), 1, "absent\n", "an object the store lacks");
 

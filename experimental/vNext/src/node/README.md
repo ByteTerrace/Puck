@@ -95,7 +95,7 @@ and the worker to finish before returning to the stub.
 | `offer(host, node, world, plan, release, at)` | the channel's poller | a plan to switch to at tick `at` or the first after it is ready. Returns false while an offer is pending or the boot schedule owns the slot |
 | `events()` | the os module's platform thread | the ring it puts device events in; null before `run` has begun |
 | `watch` `scene` `drawn` | the frame | below |
-| `stop(host, node)` | anyone | `run` returns 0 after the tick in hand |
+| `stop(host, node)` | anyone | `run` returns 0 after the tick in hand, each world checkpointed |
 
 A frame calls `watch(node, world, true)` once. Each frame, `scene(node, world, out)` gives the number of the plan to draw
 (0: none yet) with its present region, schema, frame program and rate. The frame pins a slot of that region
@@ -104,12 +104,28 @@ and only then may an older plan's memory go. A tick never waits for a frame: wit
 unpublished, and an undrawn plan only makes the next offer wait. `watch(node, world, false)` releases the frame's
 hold and wakes the worker even when no more frames will be drawn.
 
+## Quit and resume
+
+The stub's quit word (HostTable entry 28) is read at each turn of the tick thread, after its bell, and the stub rings the
+bell when it sets the word, so a quit wakes a node that has nothing due. The scheduler checks quit and stop before each
+due tick, even within a batch on a late wake (`node/quit-during-catch-up`). A quit, a window's close and `stop` end `run` the
+same way: once the worker and the platform have returned, each world that ticked in this run is kept as a checkpoint
+(`spec/input.md` §4) after the tick in hand: its arena's raw bytes, then the checkpoint naming them, both through
+`host.store`, and a log line `world <family> <id>: checkpoint <hash> after tick <t>`. A world of devices also gets the
+install record's line through `host.checkpoint` (entry 29); a replay's only the log line, which `--from` takes.
+
+A boot world with a checkpoint is prepared under the checkpoint's plan, its snapshot restored as the arena and checked (its
+layouts, `LAY10`, and its state hash), its chain, epoch and tick taken, and a replay's recording played on from the next
+tick, its scheduled switches at or before the checkpoint's tick behind it. It says `resumes after tick <t> from checkpoint
+<hash>`, and its plan is accepted at `t`. When the boot record names another plan for a world of devices (a release
+came while it was away), the world switches to it as from a channel offer, from `t + 1`. A checkpoint that does not restore
+is said with its refusal, and the world starts at its plan's genesis.
+
 ## What this node does not do yet
 
 - It refuses a plan with ports or exports (`NOD01`). Ports arrive only as `TickInput` records: no world reads another's arena.
 - It refuses a layout with a pool, a handle or a stream (`NOD02`), and a seat that is no `Stick` (`NOD03`).
 - It does not take over from a running node (`boot` reason 3, `NOD09`).
-- It writes no checkpoint, so after a restart (`boot` reason 2) a world keeps its identity and starts again at tick 0.
 - Reports and prepare bodies are unsigned and name node zero: the HostTable has no entry that signs with the node's key, and
   the boot record does not say who the node is.
 
@@ -128,8 +144,11 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD08` | the plan's code has no tick or migrate where it says |
 | `NOD09` | the boot record asks for a takeover |
 | `NOD10` | the boot record has more worlds than the table |
-| `NOD11` | the stub gave no thread for the worker |
+| `NOD11` | the stub gave no thread: for the worker, and the node does not start; or for the window, its swapchain or its frame, and the node ticks without a window |
 | `NOD12` | the OS gave no pages for the plan's code |
 | `NOD13` | the world went dormant before the switch |
 | `NOD14` | the store refused the prepare acknowledgement |
 | `NOD15` | a scheduled switch missed its prepare deadline |
+| `NOD16` | a checkpoint is not whole, or is another world's |
+| `NOD17` | a checkpoint's snapshot does not give its state hash |
+| `NOD18` | a checkpoint could not be stored as the node ended |

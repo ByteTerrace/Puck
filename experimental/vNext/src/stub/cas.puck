@@ -163,9 +163,21 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   object_path(root, name, path)
   if not Os.rename(temporary, path, false) {
     note("rename to", path)
-    Os.remove(temporary)
-    if has(root, name) { return 0 }
-    return 3
+    // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
+    // were lost. Keep a verified duplicate, or atomically repair a bad copy with the already synced bytes.
+    let view = stack(8)
+    let length = stack(8)
+    let existing = open_object(root, name, view, length)
+    if existing == 0 {
+      drop(load(ptr, view))
+      Os.remove(temporary)
+      return 0
+    }
+    if existing != 2 or not Os.rename(temporary, path, true) {
+      if existing == 2 { note("replace", path) }
+      Os.remove(temporary)
+      return 3
+    }
   }
   let objects = stack(1024)
   let n = Bytes.append(objects, 0, root)
@@ -226,17 +238,22 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
   return true
 }
 
-// Reads the named record <root>/<record> into buffer (capacity bytes); gives its length, or 0xFFFFFFFFFFFFFFFF if it is
-// missing or larger.
-export fn read_record(root: ptr, record: ptr, buffer: ptr, capacity: u64) -> u64 {
+// The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint
+// per identity (spec/release.md §4), even during a trial. The header including server fits in 512 bytes.
+const install_limit: u64 = 512 + 120 * (169 + 141)
+
+export fn install_fits(count: u64) -> bool { return count <= install_limit }
+
+// Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
+export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/")
-  Bytes.append(path, u32(min(p, 512) + 1), record)
+  Bytes.append(path, u32(min(p, 512) + 1), "install")
   let file = Os.open_read(path)
   if file == 0 { return 18446744073709551615 }
   let size = Os.file_size(file)
-  if size > capacity {
+  if not install_fits(size) {
     Os.close(file)
     return 18446744073709551615
   }
@@ -247,6 +264,16 @@ export fn read_record(root: ptr, record: ptr, buffer: ptr, capacity: u64) -> u64
     at = wrap(at + got)
   }
   Os.close(file)
+  if at != size { return 18446744073709551615 }
+  at = 0
+  // Nine header lines at most, then up to 120 world lines and 120 checkpoints.
+  for i in 0..249 {
+    if at == size { break }
+    let start = at
+    while at < size and wrap(at - start) < 169 and load(u8, buffer + at) != 10 bound 169 { at = wrap(at + 1) }
+    if at >= size or wrap(at - start) >= 169 { return 18446744073709551615 }
+    at = wrap(at + 1)
+  }
   if at != size { return 18446744073709551615 }
   return size
 }

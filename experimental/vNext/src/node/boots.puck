@@ -1,4 +1,5 @@
-// The boot record (spec/abi.md §1): what the stub tells the node each time it calls run.
+// The boot record (spec/abi.md §1): what the stub tells the node each time it calls run: a header, the worlds, each world's
+// scheduled switches, then each world's checkpoint.
 module Boots
 import Bytes
 
@@ -37,7 +38,7 @@ export fn good(boot: &Boot) -> bool {
     }
     offset = end
   }
-  return offset == u64(boot.bytes)
+  return wrap(offset + u64(boot.worlds) * 32) == u64(boot.bytes)
 }
 
 export fn reason(boot: &Boot) -> u32 { return boot.reason }
@@ -56,3 +57,6 @@ export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
   for j in 0..i bound 4294967295 { index = wrap(index + u64(Entry(world(boot, j)).switches)) }
   return world(boot, Boot(boot).worlds) + wrap(index * size(Scheduled))
 }
+
+// The checkpoint world i resumes from (spec/input.md §4), after every world's switches; zero: it starts at its plan's genesis.
+export fn checkpoint(boot: ptr, i: u32) -> ptr { return scheduled(boot, Boot(boot).worlds, 0) + u64(i) * 32 }

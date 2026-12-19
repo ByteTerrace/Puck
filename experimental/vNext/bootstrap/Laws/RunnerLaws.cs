@@ -75,6 +75,58 @@ static class RunnerLaws {
 
     static byte[]? leaked;
 
+    /// <summary>
+    /// A shared fixture's cost is its own: whichever law asks first, each law has the same verdict and took the same, and a fixture past its
+    /// own bounds is named with the law that asked. One made of another is charged for its own part.
+    /// </summary>
+    [Law("runner/fixtures-pay-for-themselves")]
+    static void Fixtures() {
+        const long MiB = 1L << 20;
+        string Run(params string[] order) {
+            var (held, peak) = (10 * MiB, 10 * MiB);
+            void Holds(long more, long kept = 0) {
+                held += more * MiB;
+                Thread.Sleep(60);
+                held -= (more - kept) * MiB;
+            }
+            var meter = new Meter(() => held, () => peak, () => { });
+            var node = new Shared<int>("the node", () => { Holds(100, 50); return 1; }, most: 112, keeps: 64) { Meter = meter };
+            var mapped = new Shared<int>("the node, mapped", () => { var n = node.Value; Holds(20, 10); return n + 1; }) { Meter = meter };
+            var huge = new Shared<int>("too much", () => { Holds(90, 0); return 1; }) { Meter = meter };
+            var leaky = new Shared<int>("a leak", () => { Holds(40, 30); return 1; }) { Meter = meter };
+            var broken = new Shared<int>("broken", () => throw new LawFailure("it cannot be made")) { Meter = meter };
+            var laws = new Dictionary<string, Law>(StringComparer.Ordinal) {
+                ["plain"] = new("plain", () => Holds(70)), ["asks"] = new("asks", () => { Holds(30); _ = node.Value; Holds(70); }), ["deeper"] = new("deeper", () => { _ = mapped.Value; Holds(60); _ = node.Value; Holds(70); }),
+                ["greedy"] = new("greedy", () => { _ = node.Value; Holds(85); }), ["leaks"] = new("leaks", () => { _ = node.Value; Holds(30, 26); }),
+                ["huge"] = new("huge", () => _ = huge.Value), ["leaky"] = new("leaky", () => _ = leaky.Value), ["broken"] = new("broken", () => _ = broken.Value),
+            };
+            using var output = new StringWriter();
+            // The runner sorts by name, and a name's first letter is its turn here.
+            Runner.Run([], order.Select((n, i) => laws[n] with { Name = $"{(char)('a' + i)}/{n}" }), output, meter);
+            return output.ToString();
+        }
+        static string Verdicts(string text) => string.Join('\n', text.Split(Environment.NewLine).Where(l => l.Contains('/', StringComparison.Ordinal) && !l.StartsWith("memory", StringComparison.Ordinal))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"[a-z]/| \([0-9.]+ ms\)|the [0-9]+ it began ", "")).Order(StringComparer.Ordinal));
+        string[] names = ["plain", "asks", "deeper", "greedy", "leaks"];
+        const string want = "FAIL greedy: it took 85 MiB above with, and its bound is 80; bound what it makes, or give it a larger Most and say why\n"
+            + "FAIL leaks: it leaks: 26 MiB stay held after it, and its bound is 24; free what it makes, or give it a larger Keeps and say why\npass asks\npass deeper\npass plain";
+        for (var first = 0; first < names.Length; first++) {
+            var text = Run([.. names[first..], .. names[..first]]);
+            Assert.Equal(want, Verdicts(text), $"{names[first]} first:\n{text}");
+        }
+        foreach (var name in names) {
+            var text = Run(name);
+            Assert.Equal(want.Split('\n').Single(l => l.Contains($" {name}", StringComparison.Ordinal)), Verdicts(text), $"{name} alone:\n{text}");
+        }
+        foreach (var (name, why) in new[] {
+            ("huge", "the fixture 'too much', which it was the first to ask for, took 90 MiB to make, and its bound is 80"),
+            ("leaky", "the fixture 'a leak', which it was the first to ask for, keeps 30 MiB, and its bound is 24"), ("broken", "it cannot be made"),
+        }) {
+            var text = Run(name, "plain");
+            Assert.True(text.Contains($"FAIL a/{name}", StringComparison.Ordinal) && text.Contains(why, StringComparison.Ordinal) && text.Contains("pass b/plain", StringComparison.Ordinal), $"{name}: {why} in\n{text}");
+        }
+    }
+
     [Law("runner/fast")]
     static void Fast() {
         Check(["--fast", "costly/", "spirv/", "elf/"], 0, "skip costly/check (slow)", "pass spirv/emit",
