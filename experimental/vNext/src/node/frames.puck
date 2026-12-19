@@ -116,12 +116,15 @@ fn prepare(host: Host, a: &Area) {
   if want == 0 or want == a.ready or want == a.refused or a.spare_free != 1 { return }
   let into: u32 = if a.drawing == 0 then 1 else 0
   exchange(u32, address(a.spare_free), 0)
+  let previous = a.gpu.drawing.programs[into].program
+  if previous != null { host.release(previous) }
   let length = stack(16)
   let bytes = host.object(address(a.digest), length)
   if Drawing.prepare(host, &a.gpu.device, &a.gpu.drawing, into, bytes, load(u64, length), a.present, address(a.schema)) == Drawing.Outcome.ready {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {
+    if bytes != null { host.release(bytes) }
     exchange(u64, address(a.refused), want)
     exchange(u32, address(a.spare_free), 1)
   }
@@ -376,6 +379,10 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     return false
   }
   Gpu.close(&a.gpu)
+  for k in 0..2 {
+    let bytes = a.gpu.drawing.programs[k].program
+    if bytes != null { host.release(bytes) }
+  }
   let closed = Os.close(host, address(a.os))
   exchange(Window, address(a.opened), Window.closed)
   return true

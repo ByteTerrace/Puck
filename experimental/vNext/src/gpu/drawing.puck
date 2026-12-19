@@ -175,7 +175,9 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   Vk.startShaderModuleCreateInfo(&Vk.ShaderModuleCreateInfo(info))
   Vk.ShaderModuleCreateInfo(info).codeSize = load(u64, length)
   Vk.ShaderModuleCreateInfo(info).pCode = code
-  return Vk.createShaderModule(&d.vk, &Vk.ShaderModuleCreateInfo(info), out) == Vk.Result.success
+  let made = Vk.createShaderModule(&d.vk, &Vk.ShaderModuleCreateInfo(info), out)
+  host.release(code)
+  return made == Vk.Result.success
 }
 
 /// What one vkCreateGraphicsPipelines is given.

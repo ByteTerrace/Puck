@@ -26,6 +26,8 @@ The worker fills the spare program slot after `Frames.spare_free`. It publishes 
 `Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer
 scene overtakes a prepared program before its first use, the frame returns that slot immediately. After three submissions
 of a program it did take, the frame thread releases the previous slot.
+The caller of `Drawing.prepare` keeps the program bytes until the slot is reused or closed. The node releases each
+store view then, or immediately on refusal. The shader bytes can go as soon as Vulkan returns from shader module creation.
 
 **Failed frames.** The frame thread retries recording into the same acquired image until submission consumes the semaphore.
 There is no second acquire, fence wait or handover in between. A failed attempt does not advance the node's count of frames in flight.

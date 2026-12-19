@@ -67,7 +67,7 @@ public static unsafe class OsLinuxLaws {
             *(nint*)(Table + HostTable.Offset(0)) = host.Body("log");
             *(nint*)(Table + HostTable.Offset(1)) = host.Body("now_ns");
             *(nint*)(Table + HostTable.Offset(2)) = host.Body("sym");
-            foreach (var (name, i) in new[] { ("object", 3), ("wait", 15), ("wake", 16), ("quiescent", 17) }) {
+            foreach (var (name, i) in new[] { ("object", 3), ("release", 6), ("wait", 15), ("wake", 16), ("quiescent", 17) }) {
                 Assert.Equal(name, HostTable.Entries[i].Name, $"HostTable entry {i}");
                 *(nint*)(Table + HostTable.Offset(i)) = host.Body(name);
             }
