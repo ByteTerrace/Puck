@@ -73,6 +73,7 @@ value or bits; vectors write `(a, b)`.
 | `%x = select %c, %a, %b` | `Select` | `%a` if scalar `bool` `%c`, else `%b` |
 | `%x = clamp %v, %lo, %hi` | `Clamp` | `min(max(v, lo), hi)` per lane |
 | `%x = convert T, %a` | `Conversion` | integer widening, `fixed32 → fixed64`, `snorm16 → fixed64`, saturating integer → fixed, numeric or `snorm16` → float, float → float |
+| `%x = raw T, %a` | `Conversion` | `fixed64` to its `i64` raw units or the reverse, clipping the excluded minimum, by lane |
 | `%x = round T, %a`, `floor T, %a` | `Conversion` | fixed → integer `T` (`spec/arithmetic.md` §2) |
 | `%x = narrow T, %a`, `wrap T, %a` | `Conversion` | `narrow` saturates `fixed64` to `fixed32` or integers to smaller or differently signed types. `wrap` reduces an integer modulo the target width. |
 | `%v = vec TxN, %a, …` | `Construct` | vector from scalar lanes |

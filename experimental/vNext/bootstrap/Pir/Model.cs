@@ -121,7 +121,7 @@ public sealed record Clamp(Value Result, Value X, Value Lo, Value Hi) : Instr {
 /// Conversions: <c>convert</c> is the exact or defined conversion for the pair; <c>round</c>/<c>floor</c> take a
 /// fixed value to an integer; <c>narrow</c> saturates and <c>wrap</c> keeps the low bits (spec/arithmetic.md).
 /// </summary>
-public enum ConvertOp { Convert, Round, Floor, Narrow, Wrap }
+public enum ConvertOp { Convert, Round, Floor, Narrow, Wrap, Raw }
 
 public sealed record Conversion(Value Result, ConvertOp Op, Value A) : Instr {
     public override IEnumerable<Value> Defines => [Result];

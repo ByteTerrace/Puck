@@ -357,6 +357,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => a,
         (ConvertOp.Convert, Kind.Ptr, _) or (ConvertOp.Convert, _, Kind.Ptr) => a,
         (ConvertOp.Round, _, _) => Int.Proved(IT(to), "round", Fixed.RoundToInt(FT(from), (long)a)),
+        (ConvertOp.Raw, _, _) => BigInteger.Max(-long.MaxValue, a),
         (ConvertOp.Floor, _, _) => Int.Proved(IT(to), "floor", Fixed.FloorToInt(FT(from), (long)a)),
         (ConvertOp.Narrow, Kind.Fixed64, Kind.Fixed32) => Fixed.ToFixed32((long)a),
         (ConvertOp.Narrow, _, _) => Int.Sat(IT(to), a),

@@ -43,6 +43,7 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 
 | From → to | Result |
 |---|---|
+| `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
 | `fixed64` or `fixed32` → integer `T`, `round` / `floor` | `RNE(raw / 2^16)` / `floor(raw / 2^16)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |

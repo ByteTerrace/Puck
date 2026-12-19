@@ -1229,6 +1229,12 @@ public sealed partial class Emitter {
             return;
         }
         switch (o.ConvertOp) {
+            case ConvertOp.Raw:
+                Into(Rax, x);
+                a.Move(R10, unchecked((ulong)-long.MaxValue));
+                a.Arith(Alu.Cmp, Rax, R10);
+                a.Select(Cc.Less, Rax, R10);
+                break;
             case ConvertOp.Convert when from == Kind.Snorm16:
                 // v × 65536 / 32767 = 2v + 2v / 32767, and the second term rounds to (|v| + 8192) >> 14 with v's sign.
                 Into(Rax, x);

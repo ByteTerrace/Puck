@@ -683,7 +683,7 @@ public sealed partial class Selector {
     /// <summary>A widening keeps its register: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
-        var same = c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
+        var same = c.Op == ConvertOp.Raw && from == Kind.Fixed64 || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
         if (same) {
             values[c.Result.Name] = x;
             return;

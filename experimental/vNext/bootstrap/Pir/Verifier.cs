@@ -485,6 +485,7 @@ public static class Verifier {
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
+                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64, Kind.I64) or (Kind.I64, Kind.Fixed64),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,

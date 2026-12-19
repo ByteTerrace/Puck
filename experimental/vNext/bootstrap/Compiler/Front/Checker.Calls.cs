@@ -26,7 +26,7 @@ public sealed partial class Checker {
         ["sha256_rnds2"] = [Ty.Words, Ty.Words, Ty.Words], ["sha256_msg1"] = [Ty.Words, Ty.Words], ["sha256_msg2"] = [Ty.Words, Ty.Words],
     };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
-        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
@@ -323,6 +323,13 @@ public sealed partial class Checker {
             case "min" or "max": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
+            }
+            case "raw" or "from_raw": {
+                var (from, to) = name == "raw" ? (Ty.Fixed64, Ty.I64) : (Ty.I64, Ty.Fixed64);
+                if (Arguments(s, [from]) is not [var a]) return UnknownValue;
+                BigInteger Clip(BigInteger x) => BigInteger.Max(-long.MaxValue, x);
+                return a is Literal ? Constant(to, Clip(a.Range.Low)) :
+                    new Cast(to, ConvertOp.Raw, a) { Range = new Range(Clip(a.Range.Low), Clip(a.Range.High), a.Range.ExcludesZero) };
             }
             case "sqrt" or "isqrt": {
                 var whole = name == "isqrt";

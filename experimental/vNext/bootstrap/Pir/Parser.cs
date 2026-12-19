@@ -476,7 +476,7 @@ public sealed class Parser {
                 var hi = Use();
                 return new Clamp(One(x.Type), x, lo, hi);
             }
-            case "convert" or "round" or "floor" or "narrow" or "wrap": {
+            case "raw" or "convert" or "round" or "floor" or "narrow" or "wrap": {
                 var type = Type();
                 Expect(",");
                 var a = Use();
