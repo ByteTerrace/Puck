@@ -2,7 +2,7 @@
 // surface, and the gamepad from evdev, chosen by capability (absolute X and Y and a south button), Steam Input's virtual
 // pad first when it is there. Every library is reached through the HostTable's sym (spec/abi.md §5) and called through
 // the System V thunks puckc generates for these declarations.
-module Linux implements Os
+raw module Linux implements Os
 
 foreign sysv {
   fn xcb_connect(display: ptr, screen: ptr) -> ptr

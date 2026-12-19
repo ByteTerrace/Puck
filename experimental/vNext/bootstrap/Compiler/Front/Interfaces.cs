@@ -64,7 +64,7 @@ public static class InterfaceChecker {
                 parameters.Add(TypeOf(p.Nodes[^1]));
             }
             var resultNode = f.Nodes.LastOrDefault(x => x.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType);
-            var result = resultNode is { } r && r.Span.Start > (f.Child(SyntaxKind.Parameters)?.Span.End ?? 0) ? TypeOf(r) : null;
+            var result = resultNode is { Tree: not null } r && r.Span.Start > (f.Child(SyntaxKind.Parameters)?.Span.End ?? 0) ? TypeOf(r) : null;
             if (!ok) {
                 continue;
             }
@@ -100,7 +100,7 @@ public static class InterfaceChecker {
             return null;
         }
         var (o, st) = (ModuleInterface.Class(operations), ModuleInterface.Class(stack));
-        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.Select(e => e with { Operations = o, Stack = st }).ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty);
+        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.Select(e => e with { Operations = o, Stack = st }).ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
         return new DeclaredInterface(name, platform, face, s);
     }
 
@@ -125,7 +125,7 @@ public static class InterfaceChecker {
             Require.That(h.Operations <= w.Operations && h.Stack <= w.Stack, "R010",
                 $"'{own.Module}.{h.Name}' is proved to 2^{h.Operations} operations and 2^{h.Stack} bytes of stack, and '{declared.Name}' bounds them at 2^{w.Operations} and 2^{w.Stack}; shorten it, or raise the interface's cost");
         }
-        return declared.Face;
+        return declared.Face.ForImplementation(own.Raw);
 
         static string Spelled(InterfaceExport e) => $"fn({string.Join(", ", e.Parameters)}) -> {(e.Result == Ty.None ? "()" : e.Result)}";
     }

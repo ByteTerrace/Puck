@@ -1,7 +1,7 @@
 /// What a channel publishes about a release (spec/release.md §1 and §2): the manifest and the signer's certificate,
 /// read in the one form each may have. Signatures and keys are checked here for how they are written; whether a
 /// signature holds is asked by the one who reads them.
-module Release
+raw module Release
 import Bytes
 import Http
 import P384

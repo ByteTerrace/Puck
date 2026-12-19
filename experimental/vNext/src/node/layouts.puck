@@ -1,6 +1,6 @@
 // A layout descriptor (spec/layout.md §4), read into memory the caller gives: its default image, and the check that bytes
 // from outside are values of its type (§8). Pools, handles and streams are refused (6002): the language makes none yet.
-module Layouts
+raw module Layouts
 import Bytes
 import Reader
 

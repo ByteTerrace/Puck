@@ -190,7 +190,7 @@ public static class FlowLaws {
 
     // What is wrong with a program: null when it does as the page reads, and "" when taking something out made it none: a break without its loop, or code never reached.
     static unsafe string? Fault(Node[] part, Node[] main, int seed) {
-        var sb = new StringBuilder("module Flow\nenum Six: u8 { k0 = 0 k1 = 1 k2 = 2 k3 = 3 k4 = 4 k5 = 5 }\n");
+        var sb = new StringBuilder("raw module Flow\nenum Six: u8 { k0 = 0 k1 = 1 k2 = 2 k3 = 3 k4 = 4 k5 = 5 }\n");
         sb.Append("fn count(p: ptr, k: u64) -> u64 {\nlet now = wrap(load(u64, p) * 33 + k)\nstore(u64, p, now)\nreturn now\n}\nfn note(p: ptr, k: u64) -> bool { return count(p = p, k = k) & 1 == 1 }\n");
         sb.Append("fn part(p: ptr, start: u64) -> u64 {\nvar n = start\n");
         new Writer(new Random(0)).Write(sb, part);

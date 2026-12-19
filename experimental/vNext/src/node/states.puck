@@ -1,5 +1,5 @@
 // The state hash (spec/layout.md §9): each 4 KiB block of an arena, then one hash over the blocks' and what they are the state of.
-module States
+raw module States
 import Xxh3
 
 // state_t of a world's arena after tick t, under the plan whose simulation digest is given, into the 16 bytes at out.

@@ -8,7 +8,7 @@ namespace Puck.Laws;
 // src/std, in the language: each module linked into a small program by puckc and checked against a reference.
 public static class StdLaws {
     const string Sha384Check = """
-        module Sha384Check
+        raw module Sha384Check takes Bytes, Gates, Os
         import Os
         import Bytes
         import Sha384
@@ -90,7 +90,7 @@ public static class StdLaws {
     }
 
     const string P384Check = """
-        module P384Check
+        raw module P384Check takes Gates, Os
         import Os
         import P384
         entry(start: ptr) -> u32 {

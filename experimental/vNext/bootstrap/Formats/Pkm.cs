@@ -39,11 +39,12 @@ public sealed record Pkm(
     Seq<PkmExport> Exports,
     uint UnwindRva,
     uint UnwindCount) {
+    public bool Raw { get; init; }
     public const int HeaderSize = 96;
     public const int Page = 4096;
     public const int ImportSize = 80;
     public const int ExportSize = 48;
-    public static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x50, 0x4B, 0x4D, 0x01];
+    public static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x50, 0x4B, 0x4D, 0x02];
 
     static ulong Pages(ulong bytes) => (bytes + Page - 1) / Page * Page;
     public uint ConstRva => checked((uint)Pages((uint)Text.Length));
@@ -51,7 +52,7 @@ public sealed record Pkm(
     public ulong Extent => BindingRva + Pages(8UL * (uint)Imports.Count);
 
     public byte[] Encode() {
-        var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(0).U32(1).U32(Page)
+        var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(Raw ? 1 : 0).U32(1).U32(Page)
             .D(Interface)
             .U32(Text.Length).U32(ConstRva).U32(Const.Length).U32(BindingRva)
             .U32(Imports.Count).U32(Exports.Count).U32(UnwindRva).U32(UnwindCount).Zeros(8);
@@ -67,9 +68,10 @@ public sealed record Pkm(
 
     public static Pkm Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PKM01", "image");
-        Require.That(r.Bytes(8, "magic").SequenceEqual(Magic), "PKM02", "magic is not PUCKPKM version 1; this is not a PKM image, or it is from a newer compiler");
+        Require.That(r.Bytes(8, "magic").SequenceEqual(Magic), "PKM02", "magic is not PUCKPKM version 2; rebuild the image with the current compiler");
         Header(r.U32("header size"), HeaderSize, "header size");
-        Header(r.U32("flags"), 0, "flags");
+        var flags = r.U32("flags");
+        Require.That(flags <= 1, "PKM03", $"header flags are {flags} but must be 0 or 1; rebuild the image with the current compiler");
         Header(r.U32("isa"), 1, "isa");
         Header(r.U32("page"), Page, "page");
         var iface = r.D("interface hash");
@@ -128,7 +130,7 @@ public sealed record Pkm(
         if (r.Remaining > 0) {
             throw new Refusal("PKM11", $"the image has {r.Remaining} bytes after its const section; nothing follows const, so remove them");
         }
-        var pkm = new Pkm(iface, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount);
+        var pkm = new Pkm(iface, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount) { Raw = flags == 1 };
         pkm.CheckUnwind();
         return pkm;
     }
@@ -167,6 +169,7 @@ public static class Binding {
         for (var e = 0; e < plan.Code.Count; e++) {
             var entry = plan.Code[e];
             var image = images(entry.Image);
+            Require.That(plan.Kind != PlanKind.World || !image.Raw, "PKM24", $"world code entry {e} is raw; use views and recompose");
             Require.That(entry.Slots.Count == image.Imports.Count, "PKM21", $"slot {entry.Slots.Count} of code entry {e} names nothing, which is not in the plan or has no export {image.Imports.Count}: the entry has {entry.Slots.Count} slots and its image {image.Imports.Count} imports; recompose the plan");
             for (var s = 0; s < entry.Slots.Count; s++) {
                 var slot = entry.Slots[s];

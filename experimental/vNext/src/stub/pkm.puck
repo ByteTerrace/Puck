@@ -1,12 +1,13 @@
 // PKM images (spec/image.md §2): the checks the stub makes before it maps one, in the reader's order
 // (bootstrap/Formats/Pkm.cs), each refusal given as its PKM number, and the fields the map reads.
-module Pkm
+raw module Pkm
 
-const magic: [u8; 8] = [80, 85, 67, 75, 80, 75, 77, 1]
+const magic: [u8; 8] = [80, 85, 67, 75, 80, 75, 77, 2]
 
 fn pages(n: u64) -> u64 { return (min(n, 0xFFFFFFFF) + 4095) / 4096 * 4096 }
 fn align16(n: u64) -> u64 { return (min(n, 0xFFFFFFFFFF) + 15) / 16 * 16 }
 
+export fn raw(image: ptr) -> bool { return load(u32, image + 12) == 1 }
 export fn text_size(image: ptr) -> u32 { return load(u32, image + 56) }
 export fn const_rva(image: ptr) -> u32 { return load(u32, image + 60) }
 export fn const_size(image: ptr) -> u32 { return load(u32, image + 64) }
@@ -41,7 +42,7 @@ export fn check(image: ptr, length: u64) -> u32 {
   }
   if length < 96 { return 1 }
   if load(u32, image + 8) != 96
-      or load(u32, image + 12) != 0
+      or load(u32, image + 12) > 1
       or load(u32, image + 16) != 1
       or load(u32, image + 20) != 4096 {
     return 3

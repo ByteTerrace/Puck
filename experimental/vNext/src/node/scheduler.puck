@@ -3,7 +3,7 @@
 // Two threads work here. run's own ticks every world: it seals TickInput, switches plans, hashes, chains and publishes.
 // The worker does what may take long: it prepares plans, retires them and writes reports. Each word they share has one
 // writer at a time, and the last word written hands the rest over. README.md draws the states and who writes what.
-module Scheduler
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Devices, Drawing, Frames, Gpu, Headless, Identities, Inputs, Layouts, Linux, Migrations, Pacer, Plans, Presents, Reader, Sha256, States, Swapchains, Vk, Win
 import Boots
 import Bytes
 import Devices
