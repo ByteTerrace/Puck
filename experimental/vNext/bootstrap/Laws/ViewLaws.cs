@@ -49,7 +49,7 @@ public static unsafe partial class ViewLaws {
 
     static readonly Shared<Native> Pieces = new("the pieces of design/views, linked", () => {
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Views");
-        var c = new Session().Compile([.. Directory.GetFiles(dir, "*.puck").Order(StringComparer.Ordinal).Select(f => new Source(Path.GetFileName(f), File.ReadAllText(f)))], false);
+        var c = new Session().Compile([.. Directory.GetFiles(dir, "*.puck").Append(Path.Combine(Paths.Root, "src", "std", "texts.puck")).Order(StringComparer.Ordinal).Select(f => new Source(Path.GetFileName(f), File.ReadAllText(f)))], false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         return Native.Enter([c.Modules["Pieces"].Pir!, c.Modules["Texts"].Pir!], ["head", "known", "measured", "judged", "events"]);
     });

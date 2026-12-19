@@ -1,5 +1,8 @@
-// What the pieces of design/views are made of: a cursor that moves over bytes, and a writer that says whether all of it fitted.
+// Text as views (spec/lang.md §11): a cursor that moves over bytes, and a writer that says whether all of it fitted. No OS.
 module Texts
+
+const hex: [u8; 16] = (48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102)
+
 export struct Cursor { rest: [u8] }
 export struct Writer { to: &[u8] used: u64 full: bool }
 
@@ -56,6 +59,42 @@ export fn put(w: &Writer, text: [u8]) {
   for i in 0..length(text) bound 4294967295 { room[i] = text[i] }
   w.used = used + length(text)
 }
+
+// Adds one byte.
+fn add(w: &Writer, c: u8) {
+  let to = w.to
+  let used = w.used
+  to[used] = c else {
+    w.full = true
+    return
+  }
+  w.used = used + 1
+}
+
+// Adds a number's decimal.
+export fn put_number(w: &Writer, value: u64) {
+  let digits = stack([u8; 20])
+  var first: u64 = 20
+  var left = value
+  for i in 0..20 {
+    first = u64(19 - i)
+    digits[first] = u8(48 + left % 10)
+    left = left / 10
+    if left == 0 { break }
+  }
+  for i in first..20 { add(&w, digits[i]) }
+}
+
+// Adds bytes as lowercase hex.
+export fn put_hex(w: &Writer, bytes: [u8]) {
+  for i in 0..length(bytes) bound 4294967295 {
+    let b = bytes[i]
+    add(&w, hex[b >> 4])
+    add(&w, hex[b & 15])
+  }
+}
+
+// All that was put, or none when some of it did not fit.
 export fn written(w: &Writer) -> [u8]? {
   if w.full { return none }
   let text = w.to[0..w.used] else { return none }
