@@ -116,6 +116,9 @@ checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's wo
                                   by WorldId, each once
 ```
 
+A record is at most 37,712 bytes: up to nine header lines, 120 world lines and 120 checkpoint lines, each line at most 168
+bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
+
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
 (`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
 gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
@@ -192,7 +195,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} key {key}; it was altered or signed by another key, so fetch it again` |
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
-| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
+| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, and for a record past its bounds `the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |

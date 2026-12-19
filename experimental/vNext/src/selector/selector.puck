@@ -211,7 +211,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
   for round in 0..16 {
     let count = Cas.read_install(root, record)
     if count == 18446744073709551615 {
-      say("refused: there is no install record\n")
+      say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
       return 1
     }
     let active = value_of(record, count, "active ")

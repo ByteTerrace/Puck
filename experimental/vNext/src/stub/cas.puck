@@ -244,6 +244,17 @@ const install_limit: u64 = 512 + 120 * (169 + 141)
 
 export fn install_fits(count: u64) -> bool { return count <= install_limit }
 
+// Whether <root>/install is there, for a caller of read_install to tell a record it refused from none (REL17).
+export fn install_present(root: ptr) -> bool {
+  let path = stack(1024)
+  let p = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(p, 512)), "/install")
+  let file = Os.open_read(path)
+  if file == 0 { return false }
+  Os.close(file)
+  return true
+}
+
 // Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
 export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let path = stack(1024)
