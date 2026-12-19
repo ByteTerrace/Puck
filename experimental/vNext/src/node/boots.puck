@@ -53,6 +53,6 @@ export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * 
 export fn switches(entry: &Entry) -> u32 { return entry.switches }
 export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
   var index = u64(k)
-  for j in 0..i bound 4294967295 { index = wrap(index + u64(switches(world(boot, j)))) }
-  return world(boot, worlds(boot)) + wrap(index * size(Scheduled))
+  for j in 0..i bound 4294967295 { index = wrap(index + u64(Entry(world(boot, j)).switches)) }
+  return world(boot, Boot(boot).worlds) + wrap(index * size(Scheduled))
 }
