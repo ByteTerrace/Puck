@@ -625,9 +625,7 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
   if not Cas.put_own(store_root(), snapshot, count, body + 143, made + 4) or not Cas.put_own(store_root(), body, 175, name, made) {
     if not told { refused_save() }
     store(u32, address(saves) + 8, 1)
-    if load(u32, made) == 0 or Cas.remove_object(store_root(), name) {
-      if load(u32, made + 4) != 0 { let gone = Cas.remove_object(store_root(), body + 143) }
-    }
+    // Either write may have mended a missing object of a checkpoint still in the record.
     return 1
   }
   if swap_if(u32, wanted, 1, 2) != 1 {
