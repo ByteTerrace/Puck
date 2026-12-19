@@ -115,7 +115,7 @@ public static unsafe class ProductLaws {
     }
 
     /// <summary>Calls a Puck-ABI function by way of the compiler's own inbound thunk: <c>call(f, a, b, c)</c>.</summary>
-    static readonly Lazy<Native> Trampoline = new(() => Native.Load(
+    static readonly Shared<Native> Trampoline = new("the door into Puck code of ProductLaws", () => Native.Load(
         "module t\n\nfn @call(%f: ptr, %a: ptr, %b: ptr, %c: ptr) -> (u32) effect node {\n  %r = callptr puck %f(%a, %b, %c) -> (u32)\n  return %r\n}\n", ["call"]));
 
     static uint Enter(nint f, nint a, nint b, nint c = 0) => (uint)Trampoline.Value.Call("call", f, a, b, c);

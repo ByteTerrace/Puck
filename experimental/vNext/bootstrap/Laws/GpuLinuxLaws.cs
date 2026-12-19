@@ -94,6 +94,7 @@ public static unsafe class GpuLinuxLaws {
             if (!NativeLibrary.TryLoad("libvulkan.so.1", out _)) {
                 throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
             }
+            _ = Laws.Gpu.Driver.Value;
             var t = Encoding.UTF8.GetBytes("puck gpu\0");
             title = (nint)NativeMemory.Alloc((nuint)t.Length);
             t.CopyTo(new Span<byte>((void*)title, t.Length));
@@ -133,7 +134,7 @@ public static unsafe class GpuLinuxLaws {
     /// colour, sampled at least 2 pixels inside the triangle (whose corners are at + 0.1 x (-0.5, -0.5), (0, 0.5),
     /// (0.5, -0.5)) and 10 pixels outside it.
     /// </summary>
-    [Law("gpu-linux/shape", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/shape", Slow = true)]
     public static void Shape() {
         using var s = new Session(320, 180);
         var (program, bytes) = SliceProgram();
@@ -198,7 +199,7 @@ public static unsafe class GpuLinuxLaws {
     /// frame thread never stalls past the 100 ms bound, and present_wait2's observations pace it at the display's rate.
     /// Under gamescope (GAMESCOPE_WAYLAND_DISPLAY set) the window keeps the output's size, so no rebuild is expected.
     /// </summary>
-    [Law("gpu-linux/present", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/present", Slow = true)]
     public static void Present() {
         using var s = new Session(640, 360);
         var (_, bytes) = SliceProgram();
@@ -346,7 +347,7 @@ public static unsafe class GpuLinuxLaws {
     /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also get
     /// scan-out timestamps (VK_EXT_present_timing's IMAGE_FIRST_PIXEL_OUT) and one rebuild per resize.
     /// </summary>
-    [Law("gpu-linux/gamescope", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/gamescope", Slow = true)]
     public static void Gamescope() {
         if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
             throw new LawFailure("not run: gamescope is not installed");
@@ -383,7 +384,7 @@ public static unsafe class GpuLinuxLaws {
     /// (spec/frame.md §4.1, frame/color-write-after-write), then the screen pass as the slice's. Read back after the
     /// view: the red, the first pass's green (kept by the load) and the second's blue, each within 1 per channel.
     /// </summary>
-    [Law("gpu-linux/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/resource-barriers", Slow = true)]
     public static void ResourceBarriers() {
         using var s = new Session(320, 180);
         var program = ResourceProgram();
@@ -449,7 +450,7 @@ public static unsafe class GpuLinuxLaws {
     /// The shape, resource-barriers, present and switch laws again under the Khronos validation layer with synchronization
     /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature).
     /// </summary>
-    [Law("gpu-linux/validated", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/validated", Slow = true)]
     public static void Validated() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
@@ -488,7 +489,7 @@ public static unsafe class GpuLinuxLaws {
     /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
     /// validation).
     /// </summary>
-    [Law("gpu-linux/switch", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/switch", Slow = true)]
     public static void Switch() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -572,7 +573,7 @@ public static unsafe class GpuLinuxLaws {
     /// and the caller asks again until it does; the area is released only after both helpers have ended. The area is
     /// mapped pages, released by munmap, so a helper that touches it after that crashes this law's child run.
     /// </summary>
-    [Law("gpu-linux/finish-slow-worker", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/finish-slow-worker", Slow = true)]
     public static void FinishSlowWorker() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -580,6 +581,7 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/finish-slow-worker")) {
             return;
         }
+        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var room = (nuint)os.Frames("room");
         var area = mmap(0, room, 3, 0x22, -1, 0);       // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS: zeroed
