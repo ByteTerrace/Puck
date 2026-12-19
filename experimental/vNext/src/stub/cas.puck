@@ -341,6 +341,9 @@ export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
 // Set once this process has said that the store's file system syncs no directory.
 cell said_unsynced
 
+// Whether a power cut may bring back a record this process replaced, for then nothing that only the older one names may go.
+export fn may_come_back() -> bool { return load(u32, address(said_unsynced)) != 0 }
+
 // Makes a rename into the directory at path durable. A file system that has no such operation says so, and the rename counts as done:
 // failing would make nothing safer, and no store could be kept there (spec/channel.md §4).
 fn sync_dir(path: ptr) -> bool {

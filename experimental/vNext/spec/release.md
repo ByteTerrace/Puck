@@ -153,10 +153,10 @@ Nothing of it reaches the simulation: a recording gives the same hashes whether 
 
 **What stays in the store and what goes.** The stub holds this rule too. Everything stays but a save made in play, and that goes only when all of this is so: this very process
 made its object, and did not find one of that name there, whole or damaged; two newer checkpoints of the world continue it; and the record
-no longer names it and is synced. Then the checkpoint is removed, and after it its snapshot. So a process never removes a save it found, a quit's, one set aside or
+no longer names it and is synced (where a directory cannot be synced, `EINVAL`, a power cut may bring back a record that does, so there nothing goes). Then the checkpoint is removed, and after it its snapshot. So a process never removes a save it found, a quit's, one set aside or
 another world's, and a kill between any two steps leaves something unused and never something missing. What a run that crashes leaves behind is the
 two saves its line named. A file that another program holds is tried again after the next save. Laws `node/save-minute`, `node/save-same-name`,
-`node/save-refused`, `stub/save-hundred`, `stub/save-found`, `stub/save-dropped`, `stub/fault-save`, and `stub/save-killed`: the real node killed a hundred times.
+`node/save-refused`, `stub/save-hundred`, `stub/save-found`, `stub/save-dropped`, `stub/save-unsynced`, `stub/fault-save`, and `stub/save-killed`: the real node killed a hundred times.
 
 **A world's checkpoints.** A world's three names are on one line because they change together, so no reader sees one without the others. A name
 it does not have is 64 zeros, left out at the line's end; a line of one name is a whole one, as records had before there were more. A

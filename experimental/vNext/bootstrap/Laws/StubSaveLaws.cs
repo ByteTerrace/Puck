@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using Puck.Compiler;
 using Puck.Formats;
+using Puck.Executables;
 
 namespace Puck.Laws;
 
@@ -190,13 +191,53 @@ public static partial class StubLaws {
     [Law("stub/fault-save", Slow = true, Most = 160, Within = 240)]
     public static void FaultSave() => FaultSaveAsync().GetAwaiter().GetResult();
 
+    /// <summary>
+    /// A save in play lets go of older ones because the record no longer names them. Where a directory cannot be synced a power cut may bring back the record
+    /// before that one, which does: such a store loses none of its saves.
+    /// </summary>
+    [Law("stub/save-unsynced", Slow = true, Most = 160)]
+    public static void SaveUnsynced() => SaveUnsyncedAsync().GetAwaiter().GetResult();
+
+    static async Task SaveUnsyncedAsync() {
+        var system = File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
+        foreach (var (head, answer) in new[] { ("export fn sync_dir(path: ptr) -> bool {", "false"), ("export fn cannot_sync_dir() -> bool {", "true") }) {
+            Assert.Equal(2, system.Split(head).Length, $"'{head}' is in the os module once");
+            system = system.Replace(head, $"{head}\n  if true {{ return {answer} }}\n ", StringComparison.Ordinal);
+        }
+        var bytes = File.ReadAllBytes(FaultyProgram("save-unsynced", "Stub", '-', StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux), system: system));
+        var a = (Hex: Hex(Digest.Of(bytes)), Bytes: bytes);
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes, SavesFour(), worlds: OneWorld);
+        var store = PlayedStore("save-unsynced", channel, a);
+        var before = InStore(store);
+        var first = RecordOf(store).Checkpoints.Single();
+        var ran = await Task.Run(() => RunExe(StubFile(store, a.Hex), "run", store));
+        Assert.True(ran.Exit == 0 && ran.Output.StartsWith("the store's file system cannot sync a directory (EINVAL), so a power cut may undo its last writes\n", StringComparison.Ordinal), $"the run; exit {ran.Exit}: {ran.Output}");
+        var line = RecordOf(store).Checkpoints.Single();
+        Assert.True(line.Checkpoint != first.Checkpoint && line.Older != first.Checkpoint, "the line has moved on");
+        var left = InStore(store);
+        Assert.True(left.IsSupersetOf(before), "what was there is there still");
+        Assert.Equal(4, left.Except(before).Count(n => new FileInfo(Path.Combine(store, "objects", n)).Length == Checkpoint.Size), "all four saves of the run are in the store, for a record that comes back to name");
+    }
+
     static async Task FaultSaveAsync() {
         var (_, a, _) = Faulty.Value;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes, SavesFour(), worlds: OneWorld);
+        var template = PlayedStore("fault-save-template", channel, a);
+        await Sweep("fault-save", template, "a", "khfd", (store, fault) => RunFaulty(fault, store, channel.At), async (store, _) => {
+            Assert.Equal(4, WholeLine(store, RecordOf(store).Checkpoints.Single()).Count(), "the line's checkpoints and their snapshots");
+            await LaunchAfter(store, channel.At, "release 1");
+            Assert.Equal(4, WholeLine(store, RecordOf(store).Checkpoints.Single()).Count(), "the same after the next launch");
+        });
+    }
+
+    /// <summary>The keeper, saving four times where it kept one checkpoint.</summary>
+    static string SavesFour() {
         var once = "if host.store(body + 55, 8, body + 143) == 0 and host.store(body, 175, digest) == 0 { host.checkpoint(world, from, digest) }";
         var keeper = Keeper(1);
         Assert.True(keeper.Contains(once, StringComparison.Ordinal), "the keeper checkpoints once");
-        await using var channel = new HostileChannel();
-        channel.Release(1, a.Bytes, keeper.Replace(once, """
+        return keeper.Replace(once, """
             let last = stack(32)
             let wanted = stack(8)
             for i in 0..32 { store(u8, last + i, load(u8, from + i)) }
@@ -205,13 +246,7 @@ public static partial class StubLaws {
               store(u32, wanted, 1)
               if host.save(body, last, body + 55, 8, wanted, digest) == 0 { for i in 0..32 { store(u8, last + i, load(u8, digest + i)) } }
             }
-            """, StringComparison.Ordinal), worlds: OneWorld);
-        var template = PlayedStore("fault-save-template", channel, a);
-        await Sweep("fault-save", template, "a", "khfd", (store, fault) => RunFaulty(fault, store, channel.At), async (store, _) => {
-            Assert.Equal(4, WholeLine(store, RecordOf(store).Checkpoints.Single()).Count(), "the line's checkpoints and their snapshots");
-            await LaunchAfter(store, channel.At, "release 1");
-            Assert.Equal(4, WholeLine(store, RecordOf(store).Checkpoints.Single()).Count(), "the same after the next launch");
-        });
+            """, StringComparison.Ordinal);
     }
 
     /// <summary>The node as it is but for how often it saves.</summary>

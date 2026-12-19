@@ -714,7 +714,7 @@ fn line_names(world: ptr, names: ptr) -> bool {
 // Removes what this process saved of the world as it played and its line, which is on the disk, no longer names. One that another program
 // holds is tried again at the next.
 fn forget(world: ptr) {
-  if load(ptr, address(saves)) == null { return }
+  if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
   let names = stack(96)
   if not line_names(world, names) { return }
   for i in 0..saves_most {
