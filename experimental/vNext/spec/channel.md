@@ -73,7 +73,9 @@ fetches it again and replaces it, whether or not the channel has a new head; wit
 
 The next launch alone in the store removes temporary files left by killed writers. The reserved names under `tmp` are
 `puck-` followed by 32 lowercase hex digits for a write or a 64-digit digest for a first install's executable (with `.exe` on Windows).
-Other names stay (law `stub/sweep-owns-files`). The cleaner holds `<store>/open` exclusively for the sweep. Each writer must
+Other names stay (law `stub/sweep-owns-files`). The cleaner holds `<store>/open` exclusively for the sweep. On a file
+system without locks (`spec/release.md` §4) nobody can know to be alone, so a launch takes only those last written more than a day before a file it
+makes there at that moment, by the file system's clock and not the machine's (law `stub/lockless-sweep`). Each writer must
 then hold a shared lock for the process lifetime. A process unable to join within half a second only reads until it can: each write tries to join again (law `stub/open-held`). Laws
 `stub/fault-update` and `stub/fault-install` kill, or refuse by a seam in the os module, every write in turn.
 An install makes the store's directory before it enters, so it too is in the store from its first write (law `stub/install-beside`).

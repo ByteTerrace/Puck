@@ -59,6 +59,19 @@ fn object_path(root: ptr, name: ptr, out: ptr) {
   Bytes.hex(out + min(m, 600), name, 32)
 }
 
+// Set once this process has said that the store's file system has no locks.
+cell said_lockless
+
+// A lock that was asked for: the file, or 0. A file system without locks says so, and the lock counts as held (spec/release.md §4): refusing
+// would lose every session there, and two copies at once on such a disk are rare.
+fn granted(file: u64) -> u64 {
+  if file != 0 and Os.cannot_lock() and exchange(u32, address(said_lockless), 1) == 0 {
+    let line = "the store's file system has no locks, so two copies of the game must not run from it at once\n"
+    Os.out(line, Bytes.length(line, 256))
+  }
+  return file
+}
+
 // Set while this process is not among those that hold <root>/open: it may read the store, and must never race a sweep of tmp.
 cell read_only
 
@@ -68,7 +81,7 @@ fn ensure(root: ptr) -> bool {
   if load(u32, address(read_only)) != 0 {
     // What held the store as this process entered it may be gone: join it now, for a world's checkpoint comes hours later (law stub/open-held).
     Bytes.append(path, u32(min(n, 512)), "/open")
-    if Os.share_file(path) == 0 { return note("share", path) }
+    if granted(Os.share_file(path)) == 0 { return note("share", path) }
     store(u32, address(read_only), 0)
     Bytes.append(path, 0, root)
   }
@@ -90,6 +103,18 @@ fn temporary_name(name: ptr) -> bool {
   return program and Bytes.unhex(scratch, name + 5, 32)
 }
 
+// Where nobody can know to be alone in the store, a live writer's file is told by its age: it was written to within a day. A file made here
+// and now says what the file system's clock shows, which may be a server's.
+fn sweep_old(root: ptr, tmp: ptr) {
+  let path = stack(1024)
+  if not temporary_path(root, path) { return }
+  let file = Os.open_new(path)
+  if file == 0 { return }
+  Os.close(file)
+  Os.remove_files(tmp, address(temporary_name), path)
+  Os.remove(path)
+}
+
 // Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
 // in the store to be writing there. <root>/open is held for that by one process alone, and then by every one that uses the store together.
 export fn enter(root: ptr) {
@@ -101,14 +126,14 @@ export fn enter(root: ptr) {
     let tmp = stack(1024)
     Bytes.append(tmp, 0, root)
     Bytes.append(tmp, u32(min(n, 512)), "/tmp")
-    Os.remove_files(tmp, address(temporary_name))
+    if Os.cannot_lock() { sweep_old(root, tmp) } else { Os.remove_files(tmp, address(temporary_name), null) }
     Os.close(alone)
   }
   let from = Os.now_ns()
-  var held = Os.share_file(path)
+  var held = granted(Os.share_file(path))
   while held == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(1)
-    held = Os.share_file(path)
+    held = granted(Os.share_file(path))
   }
   if held == 0 {
     note("share", path)
@@ -130,10 +155,10 @@ export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
   Bytes.append(path, u32(min(m, 520)), "/")
   Bytes.hex(path + min(m, 520) + 1, id, 32)
   store(u8, path + min(m, 520) + 65, 0)
-  var held = Os.lock_file(path)
+  var held = granted(Os.lock_file(path))
   while held == 0 and Os.in_use() and Os.now_ns() < until bound 4294967295 {
     Os.sleep_ms(10)
-    held = Os.lock_file(path)
+    held = granted(Os.lock_file(path))
   }
   if held != 0 { return 0 }
   if Os.in_use() { return 1 }
@@ -147,7 +172,7 @@ export fn take_trial(root: ptr) -> u64 {
   let path = stack(1024)
   let n = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(n, 512)), "/trial")
-  return Os.lock_file(path)
+  return granted(Os.lock_file(path))
 }
 
 // When a wait that begins now ends.
@@ -264,15 +289,21 @@ export fn may_follow(root: ptr, name: ptr) -> bool {
 // Ends a view open_object gave.
 export fn drop(view: ptr) { Os.release(view) }
 
-// Starts a writer in the 1,024 bytes at writer: a fresh temporary file under <root>/tmp.
-export fn begin(root: ptr, writer: ptr) -> bool {
-  if not ensure(root) { return false }
+// A fresh name under <root>/tmp, to path.
+fn temporary_path(root: ptr, path: ptr) -> bool {
   let random = stack(16)
   if not Os.random(random, 16) { return note("random for", root) }
-  let path = writer + 128
   let n = Bytes.append(path, 0, root)
   let m = Bytes.append(path, u32(min(n, 512)), "/tmp/puck-")
   Bytes.hex(path + min(m, 700), random, 16)
+  return true
+}
+
+// Starts a writer in the 1,024 bytes at writer: a fresh temporary file under <root>/tmp.
+export fn begin(root: ptr, writer: ptr) -> bool {
+  if not ensure(root) { return false }
+  let path = writer + 128
+  if not temporary_path(root, path) { return false }
   let file = Os.open_new(path)
   if file == 0 { return note("create", path) }
   store(u64, writer, file)
@@ -479,10 +510,10 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/lock")
   let from = Os.now_ns()
-  var lock = Os.lock_file(path)
+  var lock = granted(Os.lock_file(path))
   while lock == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(1)
-    lock = Os.lock_file(path)
+    lock = granted(Os.lock_file(path))
   }
   if lock == 0 {
     note("lock", path)
