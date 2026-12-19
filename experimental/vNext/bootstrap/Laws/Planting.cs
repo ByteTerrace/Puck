@@ -19,7 +19,8 @@ namespace Puck.Laws;
 /// run brings the copy back to the checkout;</item>
 /// <item>the copy's build has to give each library that the checkout's has, byte for byte (a build here is the same in every directory),
 /// before the first bug and again after each one is taken out; where one differs the run ends;</item>
-/// <item>a bug in C# has to change some library, or nothing was planted;</item>
+/// <item>a bug in C# has to change some library, or nothing was planted; one in the language has to check (<see cref="Refused"/>), or every law
+/// that compiles it would notice a program there is not;</item>
 /// <item>a law that fails is asked again, and has noticed only when it fails again: a program the system could not start is no one's bug.</item>
 /// </list>
 /// And it runs wrong machine code, so:
@@ -61,6 +62,7 @@ public static class Planting {
     const string Quick = "(quick)";
 
     const string Project = "bootstrap/Laws";
+    static readonly string[] Building = ["build", Project, "-c", "Release", "--nologo", "-v", "q"];
     static string Output(string root) => Path.Combine(root, "bootstrap", "Laws", "bin", "Release", "net11.0");
     static string Lists(string root) => Path.Combine(root, "bootstrap", "Laws", "planted");
 
@@ -117,8 +119,32 @@ public static class Planting {
         return (p.ExitCode, output.Result + errors.Result, late);
     }
 
-    internal static string? Build(string root) => Start(root, 600, "dotnet", "build", Project, "-c", "Release", "--nologo", "-v", "q") is { Exit: not 0 } b
+    /// <summary>Who takes the machine's build lease (puck lease) for each build, and for nothing else; null to build without.</summary>
+    static string? lease;
+
+    internal static string? Build(string root) => (lease is null ? Start(root, 600, "dotnet", Building) : Start(root, 4 * 3600, "puck", ["lease", "build", "--holder", lease, "--", "dotnet", .. Building])) is { Exit: not 0 } b
         ? b.Output.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.Ordinal))?.Trim() ?? "the build failed" : null;
+
+    /// <summary>What the compiler says against a source of a tree with what it is compiled with, the node or a stub or the selector; null when it checks, or is none of theirs.</summary>
+    /// <param name="text">What the source is taken to say, where that is not what the file does.</param>
+    /// <param name="session">A compiler that has met the other modules before, so that it checks only what changed.</param>
+    internal static string? Refused(string root, string file, string? text = null, Compiler.Session? session = null) {
+        IEnumerable<string> In(params string[] directories) => directories.Select(d => Path.Combine(root, "src", Path.Combine(d.Split('/')))).Where(Directory.Exists).SelectMany(d => Directory.GetFiles(d, "*.puck"));
+        var programs = new List<IEnumerable<string>> { In("node", "std", "os", "os/win", "os/linux", "gpu", "gpu/win", "gpu/linux") };
+        foreach (var platform in new[] { "win", "linux" }) {
+            programs.Add(In("std", "stub", "stub/" + platform, "stub/test-root"));
+            // The selector takes what it needs of the stub's.
+            programs.Add(In("std", "selector", "stub", "stub/" + platform).Where(f => Path.GetFileName(f) != "stub.puck"));
+        }
+        var at = Path.GetFullPath(Path.Combine(root, file));
+        foreach (var program in programs.Select(p => p.ToList()).Where(p => p.Contains(at, StringComparer.OrdinalIgnoreCase))) {
+            var c = (session ?? new Compiler.Session()).Check([.. program.Order(StringComparer.Ordinal).Select(f => new Compiler.Source(Path.GetRelativePath(root, f).Replace('\\', '/'), f.Equals(at, StringComparison.OrdinalIgnoreCase) && text is not null ? text : File.ReadAllText(f)))]);
+            if (!c.Succeeded) {
+                return $"{c.Diagnostics[0]}".Split('\n')[0].TrimEnd();
+            }
+        }
+        return null;
+    }
 
     /// <summary>
     /// What a run tries and finds, a line each, on the disk before anything goes on: <c>out/plant/journal-&lt;commit&gt;.txt</c>. A bug that has its
@@ -182,7 +208,7 @@ public static class Planting {
     }
 
     internal static int Run(string[] args) {
-        var (jobs, root, retry, room, lease) = (1, Paths.Root, false, 12 * 1024L, (string?)null);
+        var (jobs, root, retry, room) = (1, Paths.Root, false, 12 * 1024L);
         var words = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             if (args[i] == "--jobs") {
@@ -240,23 +266,6 @@ public static class Planting {
         string? unsound = null;
         var clock = Stopwatch.StartNew();
         void Room() => Await(room, Confined.Room, Console.WriteLine, () => Thread.Sleep(5000));
-        if (lease is not null) {
-            // Each bug is a run of its own under the machine's build lease, so others get their turn between two. The wait for memory is
-            // before the lease: what holds it may need the lease to end.
-            while (unsound is null && queue.TryDequeue(out var b)) {
-                Room();
-                var output = Start(root, 4 * 3600, "puck", ["lease", "build", "--holder", lease, "--", "dotnet", typeof(Planting).Assembly.Location, "--plant", "--in", root, "--room", "0", .. retry ? new[] { "--retry" } : [], Key(b)]).Output;
-                foreach (var line in output.Split('\n').Where(l => l.Contains($" {Key(b)} | ", StringComparison.Ordinal))) {
-                    Console.WriteLine(line.TrimEnd());
-                }
-                if (new Journal(root, commit).Known.TryGetValue(Key(b), out var judged)) {
-                    verdicts.Add(new(b, judged.Word is not ("noticed" or "harmless"), judged.Word, judged.Line, 0));
-                }
-                if (judged.Word is null || output.Split('\n').Any(l => l.StartsWith("FAIL ", StringComparison.Ordinal))) {
-                    unsound = output.Trim().Length == 0 ? "the leased run said nothing" : output.Trim();
-                }
-            }
-        }
         var threads = Enumerable.Range(0, Math.Min(jobs, queue.Count)).Select(n => new Thread(() => {
             try {
                 var tree = new Tree(root, n) { Journal = journal };
@@ -446,8 +455,10 @@ public static class Planting {
             var text = System.Text.Encoding.UTF8.GetString(bytes);
             (planted, trying) = ((path, bytes), b);
             File.WriteAllBytes(path, System.Text.Encoding.UTF8.GetBytes(text.Replace(b.Before, b.After, StringComparison.Ordinal)));
-            // The language's sources are compiled by the laws themselves.
-            return !path.EndsWith(".cs", StringComparison.Ordinal) ? null : Build(Root) is { } why ? ("NO BUILD", why)
+            if (path.EndsWith(".puck", StringComparison.Ordinal)) {
+                return Refused(Root, place) is { } problem ? ("NO BUILD", problem) : null;
+            }
+            return Build(Root) is { } why ? ("NO BUILD", why)
                 : Different().Count == 0 ? ("NO CHANGE", "the build is the checkout's, byte for byte, so nothing was planted") : null;
         }
 

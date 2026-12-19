@@ -123,7 +123,7 @@ laws: stub/
 bug: a manifest's sequence may stand still
 in: src/stub/stub.puck
 - if sequence <= last_sequence { return 16 }
-+ if sequence < last_sequence { return 16 }
++ if sequence == 18446744073709551615 or sequence < last_sequence { return 16 }
 laws: stub/ release/
 
 bug: a manifest one on need not name its parent

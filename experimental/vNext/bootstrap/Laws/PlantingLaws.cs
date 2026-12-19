@@ -13,6 +13,28 @@ public static class PlantingLaws {
         Console.WriteLine($"runner/planted-stand: {bugs.Count} bugs to plant, {bugs.Count(b => b.Harmless is not null)} of them known to change nothing that matters, {bugs.Count(b => b.Withheld is not null)} withheld");
     }
 
+    /// <summary>
+    /// Each bug in the language's own sources is a program that checks: one the compiler refuses is noticed by every law that compiles it, which
+    /// says nothing of them.
+    /// </summary>
+    [Law("runner/planted-checks", Slow = true, Most = 224, Keeps = 48)]  // a session with the node's and both stubs' modules, and the versions a bug makes of one
+    public static void Checks() {
+        var session = new Compiler.Session();
+        var (bugs, wrong, programs) = (0, new List<string>(), new HashSet<string>());
+        foreach (var b in Planting.Read(Paths.Root).Where(b => b.File.StartsWith("src/", StringComparison.Ordinal))) {
+            var place = Planting.Place(Paths.Root, b).File!;
+            var text = File.ReadAllText(Path.Combine(Paths.Root, place));
+            if (programs.Add(place) && Planting.Refused(Paths.Root, place, text, session) is { } own) {
+                throw new LawFailure($"{place} checks as it is, or this law shows nothing: {own}");
+            }
+            if (Planting.Refused(Paths.Root, place, text.Replace(b.Before, b.After, StringComparison.Ordinal), session) is { } problem) {
+                wrong.Add($"{b.List}: {b.Name}: {problem}");
+            }
+            bugs++;
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} of {bugs} planted bugs are no programs; write '+' lines that check: {string.Join("; ", wrong)}");
+    }
+
     const string Lists = """
         bug: the answer is another
         in: bootstrap/Laws/Answer.cs

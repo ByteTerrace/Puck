@@ -78,8 +78,8 @@ ends with 1 when any round failed: something for a machine with nothing else to 
 noticed. A bug that none noticed needs a law, or a line in the list that says why it changes nothing that matters (`harmless:`). It needs a clean
 tree whose laws are built, writes only under `out/plant`, and ends where the copy's libraries are not the checkout's byte for byte once
 a bug is out. A law that fails is asked again, and has noticed only when it fails again (`bootstrap/Laws/Planting.cs`; laws `runner/plant*`). On a machine that
-others use, `--lease <who>` takes `puck lease build` for each bug and gives it back between two; the list `gpu` wants a `puck lease gpu` around it instead, since
-some of its bugs show only in the windowed laws. All the lists take an hour or two, so they are run now and then. Law `runner/planted-stand` keeps them true to the sources.
+others use, `--lease <who>` takes `puck lease build` for each build and gives it back before the laws run; the list `gpu` wants a `puck lease gpu` around it as well,
+since some of its bugs show only in the windowed laws. All the lists take an hour or two, so they are run now and then. Law `runner/planted-stand` keeps them true to the sources.
 
 Machine code a planted compiler made can do anything, so each build and each run of the laws under a bug is a process of its own with bounds on its
 time, its processes and what it may commit (3 GiB) and write (4 GiB); one that reaches a bound is ended, and the bug counts as noticed
