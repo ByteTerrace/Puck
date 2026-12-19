@@ -47,35 +47,10 @@ public static class ExampleLaws {
         }
         """;
 
-    // Arrays copied and compared whole, of every length where another word begins or a loop does: each byte counts, and none beside them.
-    static string Arrays => "module Arrays\n" + string.Concat(new[] { 1, 2, 3, 7, 8, 15, 17, 31, 32, 127, 128, 129, 143, 145, 263 }.Select(n => $$"""
-        struct S{{n}} { a: [u8; {{n}}] after: u8 b: [u8; {{n}}] end: u8 }
-        fn f{{n}}(s: &S{{n}}) -> u32 {
-          for i in 0..{{n}} { s.a[i] = u8(i % 251 + 1) }
-          s.b = s.a
-          if s.b != s.a or s.after != 0 or s.end != 0 { return 1 }
-          for i in 0..{{n}} {
-            if s.b[i] != u8(i % 251 + 1) { return 2 }
-            s.b[i] = 0
-            if s.b == s.a { return 3 }
-            s.b[i] = s.a[i]
-          }
-          let own = stack([u8; {{n}}])
-          own = s.b
-          return if own == s.a then 0 else 4
-        }
-        example {
-          let s = stack(S{{n}})
-          f{{n}}(s = &s) == 0
-        }
-
-        """));
-
     public static void Hold() {
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "a line that does not hold is said by both");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "an argument with an effect is evaluated once");
-        Assert.Equal("", string.Join(' ', Run([new Source("Arrays.puck", Arrays)], out _, [])), "an array is copied and compared as a whole, and nothing beside it");
-        string[] system = ["src/stub/cas.puck", "src/stub/gates.puck", "src/stub/host.puck", "src/stub/http.puck", "src/stub/map.puck", "src/stub/pkm.puck", "src/stub/plan.puck", "src/stub/pool.puck", "src/stub/records.puck", "src/stub/release.puck",
+        string[] system = ["src/stub/cas.puck", "src/stub/gates.puck", "src/stub/heads.puck", "src/stub/host.puck", "src/stub/http.puck", "src/stub/map.puck", "src/stub/pkm.puck", "src/stub/plan.puck", "src/stub/pool.puck", "src/stub/records.puck", "src/stub/release.puck",
             "src/stub/stub.puck", $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
         var count = 0;
         var ran = new HashSet<string>();

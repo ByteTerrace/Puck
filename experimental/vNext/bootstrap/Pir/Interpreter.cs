@@ -276,6 +276,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     if (next.While is not null && vs[^1][0] == 0) {
                         break;
                     }
+                    if (l.Ends && iteration + 1 == l.Bound) {
+                        throw new Refusal("PIR07", $"loop continues after {l.Bound} turns despite 'ends'");
+                    }
                 }
                 for (var k = 0; k < l.Results.Count; k++) {
                     Set(l.Results[k], carried[k]);

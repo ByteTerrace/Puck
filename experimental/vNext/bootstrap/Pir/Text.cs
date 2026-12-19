@@ -274,7 +274,7 @@ public static class Printer {
                 if (l.Index) {
                     sb.Append(l.Body.Params[0]).Append(' ');
                 }
-                sb.Append("bound ").Append(l.Bound);
+                sb.Append("bound ").Append(l.Bound).Append(l.Ends ? " ends" : "");
                 if (carried.Count > 0) {
                     sb.Append(" carry(").Append(string.Join(", ", carried.Select((c, k) => $"{c}: {c.Type} = {l.Inits[k]}"))).Append(')');
                     sb.Append(" -> (").Append(string.Join(", ", l.Results.Select(r => r.Type))).Append(')');

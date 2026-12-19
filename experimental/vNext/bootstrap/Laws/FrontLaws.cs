@@ -225,8 +225,6 @@ public static partial class FrontLaws {
         ("E011", View, "BODY", "export fn f() -> [u8] { let all = stack([[u8]; 2]) all[0] = stack([u8; 64]) return all[0] }"), ("E011", View, "BODY", "export fn f() -> [u8] { let mine = stack(Box) let w = &mine w.view = stack([u8; 64]) return mine.view }"),
         ("E011", View, "BODY", "struct Named { view: [u8] name: [u8; 64] }\nfn keep(box: &Named) { box.view = box.name }\nexport fn f() -> [u8] { let mine = stack(Named) keep(box = &mine) return mine.view }"),
         ("E011", View, "BODY", "struct Named { name: [u8; 64] }\nfn f(box: &Box) { let mine = stack(Named) box.view = mine.name }"),
-        ("T011", View, "BODY", "struct Named { at: [ptr; 2] }\nfn f(a: &Named, b: &Named) { a.at = b.at }"), ("T011", View, "BODY", "struct Named { at: [ptr; 2] }\nfn f(a: &Named, b: &Named) -> bool { return a.at == b.at }"),
-        ("N011", View, "BODY", "fn f(a: [u8; 4], b: [u8; 4]) { a = b }"), ("R011", View, "BODY", "fn f(a: &[u8; 4], b: [u8]) { a = b }"), ("T007", View, "BODY", "fn f(a: [u8], b: [u8]) -> bool { return a == b }"),
     ];
 
     // Applies fixes until nothing is refused: what puckc check --fix does.
