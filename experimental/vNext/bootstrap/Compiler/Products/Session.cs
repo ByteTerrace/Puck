@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDictionary<string, ModuleProduct> Modules, IReadOnlyList<WorldProduct> Worlds, IReadOnlyList<string> Rebuilt, Stages Stages) {
     public bool Succeeded => Diagnostics.Count == 0;
 
-    /// <summary>What is wrong with the sources' documentation. It hinders no product, so a running world takes a save that has it.</summary>
+    /// <summary>What is wrong with the sources' documentation and examples. It hinders no product, so a running world takes a save that has it.</summary>
     public required IReadOnlyList<Diagnostic> Words { get; init; }
     public IReadOnlyList<Diagnostic> All => [.. Diagnostics, .. Words];
 
@@ -149,6 +149,9 @@ public sealed class Session {
         var words = new Diagnostics { Rewritten = rewritten };
         stages.Run("words", () => {
             trees.ForEach(t => Words.Check(t, faces, words));
+            foreach (var p in products.Values) {
+                words.AddRange(p.Aside);
+            }
             return 0;
         });
         var planned = new List<WorldProduct>();
@@ -257,7 +260,7 @@ public sealed class Session {
             return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
         }
         try {
-            var product = Builder.Build(symbol, full, imports, stages, implemented);
+            var product = Shown(Builder.Build(symbol, full, imports, stages, implemented));
             built[full] = product;
             order.Enqueue(full);
             if (migrates) {
@@ -279,7 +282,13 @@ public sealed class Session {
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
         ModuleProduct Placed(ModuleProduct p) => ReferenceEquals(p.Symbol!.Source, source) ? p
-            : built[p.BuildKey] = p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) };
+            : built[p.BuildKey] = Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) });
+
+        // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
+        ModuleProduct Shown(ModuleProduct p) {
+            var aside = new Diagnostics();
+            return p with { Examples = syntax.Child(SyntaxKind.Example) is null ? null : stages.Run("examples", () => Checker.Check(syntax, aside, imports, p.Symbol!.Previous, platforms, failed, names, true)), Aside = aside.All };
+        }
     }
 
     /// <summary>The last build key for a source with a migrate, used only after reaching its destination layout.</summary>

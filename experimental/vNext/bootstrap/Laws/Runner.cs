@@ -27,6 +27,7 @@ public static class Runner {
         Law[] laws = [
             .. Quick,
             new("front/refused", FrontLaws.Refused),
+            new("front/examples", ExampleLaws.Hold),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/record-every-byte", StubLaws.RecordEveryByte),
             new("gpu/edits", GpuEdits.Edits),

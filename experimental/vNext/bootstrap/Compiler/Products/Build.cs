@@ -53,6 +53,10 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     public Pkm? Code { get; init; }
     /// <summary>The checked module, when it was compiled here: where a composer's refusal points.</summary>
     public ModuleSymbol? Symbol { get; init; }
+    /// <summary>The module with its examples as functions, when it has any: what a test runs, and no product is made of.</summary>
+    public ModuleSymbol? Examples { get; init; }
+    /// <summary>What is wrong with the examples.</summary>
+    public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
     public bool Migrates => Migrate != Block.None;
     /// <summary>The declared interface this module implements, or null: its interface product is that one's.</summary>
     public string? Implements { get; init; }
@@ -62,7 +66,7 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 public static class Builder {
     /// <summary>
     /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
-    /// image depends on it, so its key does (spec/plan.md §1). Of its source it has what can change a product: the tokens, and where lines begin.
+    /// image depends on it, so its key does (spec/plan.md §1). Of its source it has what can change a product: the tokens but for examples, and where lines begin.
     /// </summary>
     public static Digest Key(Digest compiler, Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
         BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module))), compiler, BuildKey.Target, "",
@@ -70,7 +74,12 @@ public static class Builder {
 
     static string Told(Syntax module) {
         var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));
+        var examples = new Queue<Syntax>(module.All(SyntaxKind.Example));
         for (var i = module.First; i < module.End; i++) {
+            if (examples.TryPeek(out var e) && i == e.First) {
+                i = examples.Dequeue().End - 1;
+                continue;
+            }
             var t = tree.TokenAt(i);
             if (i > module.First) {
                 told.Append(tree.Source.Text.AsSpan(t.Start - t.Trivia, t.Trivia).Contains('\n') ? '\n' : ' ');

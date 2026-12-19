@@ -177,6 +177,9 @@ public sealed partial class Words {
             var head = item.Child(SyntaxKind.Block) is { } body ? item.Tree.Source.Slice(new Span(item.Span.Start, body.Span.Start)).TrimEnd() : item.Text;
             page.Append($"\n## {item.TextOf(item.Declared!.Value)}\n\n```puck\n{head}\n```\n");
             Say(Said(item));
+            if (module.Nodes.SkipWhile(n => n.First < item.End).FirstOrDefault() is { Tree: not null, Kind: SyntaxKind.Example } example) {
+                page.Append($"\n```puck\n{example.Text}\n```\n");
+            }
         }
         return page.ToString();
     }

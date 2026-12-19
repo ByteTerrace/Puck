@@ -161,6 +161,8 @@ public static partial class FrontLaws {
         ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
         ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
+        ("X001", Kinds, "export const most", "example { true }\nexport const most"), ("X001", Kinds, "{ return s.side }", "{ return s.side }\nexample { let a = most return }"),
+        ("X002", Kinds, "{ return s.side }", "{ return s.side }\ncell box\nfn far() -> ptr { return address(box) }\nexample { far() == null }"),
         ("D001", Kinds, "enum Phase: u32", "/// What a row does.\nenum Phase: u32"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),

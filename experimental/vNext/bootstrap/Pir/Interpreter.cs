@@ -18,6 +18,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
     /// <summary>Told of each fact that a run puts to a value, with the value: how a law learns which were tried, and how near their ends.</summary>
     public Action<Prove, BigInteger[]>? Tried { get; init; }
 
+    /// <summary>How many instructions a run may still take.</summary>
+    public long Steps { get; set; } = long.MaxValue;
+
     /// <summary>The address the first buffer takes.</summary>
     const int Frames = 1 << 30;
     /// <summary>The address of the first table or cell.</summary>
@@ -73,6 +76,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
+        if (--Steps < 0) {
+            throw new InvalidOperationException("it takes more steps than it was given");
+        }
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
         // An address is 64 bits and wraps as the processor's do (spec/pir.md §3.2).

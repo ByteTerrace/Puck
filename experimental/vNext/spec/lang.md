@@ -535,7 +535,25 @@ Every name in backticks has to be there: a parameter, a member beside it, a name
 the language. A word like `this_one` is a name, so it stands in backticks. CAPITALS are the system's, and free. So a renamed function is missed
 where it is told of.
 
-Documentation changes no product and no build key. A world that runs takes a save whose words are wrong, and says what is wrong; every other use
+An `example` stands directly after its function, and each of its lines holds:
+
+```puck
+module Pairs
+/// The larger of `a` and `b`.
+export fn most(a: u32, b: u32) -> u32 { return if a > b then a else b }
+
+example {
+  most(a = 2, b = 7) == 7
+  let same = most(a = 4, b = 4)
+  same == 4
+}
+```
+
+A line is a bool that has to be true, a `let`, or a call without a result; a `let` may end in `else { return }`, and then its value has to be there. An
+example runs alone: what it calls is its own module's, and reaches no host, foreign code, cell, other module or instruction that not every processor has.
+`puckc` checks it, and the laws run it, interpreted and as machine code.
+
+Words and examples change no product and no build key. A world that runs takes a save in which they are wrong, and says what is wrong; every other use
 of `puckc` refuses it.
 
 ## Diagnostics
@@ -567,6 +585,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
 | `D001` `D002` `D003` | a `///` on what no other module sees; a name in backticks that is not there; a name without them |
+| `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |

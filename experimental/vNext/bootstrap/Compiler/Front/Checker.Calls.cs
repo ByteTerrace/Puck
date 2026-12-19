@@ -171,7 +171,7 @@ public sealed partial class Checker {
         if (!Counted(s, e.Name, types.Count, types, e.Variadic, e.Names) || !ByName(s, e.Name, e.Names)) {
             return UnknownValue;
         }
-        Node(s.Span, $"'{e.Name}' is a foreign call");
+        Node(s.Span, $"'{e.Name}' is a foreign call", true);
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
             if (AbiOf(a.Type) is null or Kind.Float32) {
@@ -225,6 +225,7 @@ public sealed partial class Checker {
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
             current.OutsideGpu ??= (s.Span, $"'{symbol.Name}' of another module");
+            current.Beyond ??= $"it calls '{symbol.Name}' of another module";
             return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
         }
         var host = Bind(left, null);
@@ -246,7 +247,7 @@ public sealed partial class Checker {
         if (name == "sym" && !reachesOs) {
             return Bad("E009", member.Span, "only a program or an os module (one that implements a platform interface) loads libraries with host.sym; ask the os module for what it loads", Stand(s.Span, "null"));
         }
-        Node(s.Span, "it calls the host");
+        Node(s.Span, "it calls the host", true);
         var given = Arguments(s, want);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
@@ -285,7 +286,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (name == "xcr0") {
-            Node(s.Span, "it asks which processor state the OS enables");
+            Node(s.Span, "it asks which processor state the OS enables", true);
             return new ReadXcr0();
         }
         var args = ArgumentsOf(s);
@@ -356,12 +357,12 @@ public sealed partial class Checker {
             }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
                 var words = args.Select(w => Unwrapped(() => Coerce(Bind(w.Value, Ty.Words), Ty.Words, w.Value.Span))).ToArray();
-                Node(s.Span, "it runs an instruction not every processor has");
+                Node(s.Span, "it runs an instruction not every processor has", true);
                 return words.Any(w => w.Type.IsUnknown) ? UnknownValue : new ShaStep(name switch { "sha256_rnds2" => Sha256Op.Rnds2, "sha256_msg1" => Sha256Op.Msg1, _ => Sha256Op.Msg2 }, words);
             }
             case "cpuid": {
                 var asked = args.Select(x => Unwrapped(() => Coerce(Bind(x.Value, Ty.U32), Ty.U32, x.Value.Span))).ToArray();
-                Node(s.Span, "it asks which processor this is");
+                Node(s.Span, "it asks which processor this is", true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
             case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, Word(want, Flexible(first)))), first);
@@ -445,7 +446,7 @@ public sealed partial class Checker {
                     var near = Nearest.To(symbol, tables.Keys.Append(HostHash).Concat(module.Cells).Concat(functions.Keys));
                     return Bad("N008", first.Span, "only a table, a cell or a local function has an address", near is null ? Stand(s.Span, "null") : Replace(first.Span, near));
                 }
-                Node(s.Span, "it takes an address");
+                Node(s.Span, module.Cells.Contains(symbol) ? $"it reaches the cell '{symbol}'" : "it takes an address", module.Cells.Contains(symbol));
                 return new SymbolAddress(symbol);
             }
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);

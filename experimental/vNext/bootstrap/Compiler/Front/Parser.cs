@@ -12,7 +12,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass"];
+    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -293,6 +293,11 @@ public sealed class Parser {
                     Block();
                     Close(m, SyntaxKind.Migrate);
                     break;
+                case "example":
+                    Take();
+                    Block();
+                    Close(m, SyntaxKind.Example);
+                    break;
                 case "foreign":
                     Foreign();
                     break;
@@ -428,7 +433,7 @@ public sealed class Parser {
 
     /// <summary>An item's word where a block continues: the block's closing brace is missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
-        && (KindAt(1) == TokenKind.Name || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate"));
+        && (KindAt(1) == TokenKind.Name || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example"));
 
     void Struct(int m) {
         Take();

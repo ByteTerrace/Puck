@@ -47,6 +47,11 @@ export fn number(text: [u8]) -> u64? {
   return v
 }
 
+example {
+  let some = number(text = "1204") else { return }
+  some == 1204
+}
+
 // Adds a text whole or not at all. What did not fit is remembered, and written then has no answer.
 export fn put(w: &Writer, text: [u8]) {
   let to = w.to
