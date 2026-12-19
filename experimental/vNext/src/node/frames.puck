@@ -18,9 +18,12 @@ const opened: u64 = 0          // u32: 1 the window and the GPU are open, 2 they
 const quit: u64 = 4            // u32: the platform thread asks the swapchain worker to end
 const left: u64 = 8            // u32: how many of the frame and swapchain threads have ended
 const asked: u64 = 16          // u64: the scene number the frame wants prepared (frame thread)
-const ready: u64 = 24          // u64: the scene number prepared (swapchain thread)
-const program: u64 = 32        // ptr: the prepared frame program's bytes, a view of the store
-const program_length: u64 = 40 // u64
+const ready: u64 = 24          // u64: the scene number prepared (swapchain thread), written after ready_slot
+const ready_slot: u64 = 32     // u32: gpu's program slot it is prepared in
+const drawing: u64 = 36        // u32: the program slot the frame draws (frame thread), none before the first
+const drawing_number: u64 = 40 // u64: the scene number in it
+const spare_free: u64 = 104    // u32: 1 when the slot the frame does not draw is in no frame in flight (frame thread sets,
+                               // the swapchain thread clears when it prepares into it)
 const refused: u64 = 48        // u64: a scene number whose frame program gpu refused
 const present_bytes: u64 = 56  // u32: the asked scene's present fields' bytes
 const publication: u64 = 64    // u64: the newest publication the frame saw
@@ -67,6 +70,8 @@ export fn open(host: Host, area: ptr) -> bool {
     return false
   }
   store(u64, word(area, size_seen), Os.size(os(area)))
+  store(u32, word(area, drawing), none)
+  exchange(u32, word(area, spare_free), 1)
   exchange(u32, word(area, opened), 1)
   return true
 }
@@ -76,17 +81,20 @@ export fn open(host: Host, area: ptr) -> bool {
 export fn swapchain(host: Host, area: ptr) -> bool {
   if load(u32, word(area, quit)) != 0 { return false }
   let built = Gpu.work(host, gpu(area))
+  // Into the slot the frame does not draw, once no frame in flight uses it: never under execute.
   let want = load(u64, word(area, asked))
-  if want != 0 and want != load(u64, word(area, ready)) and want != load(u64, word(area, refused)) {
+  if want != 0 and want != load(u64, word(area, ready)) and want != load(u64, word(area, refused)) and load(u32, word(area, spare_free)) == 1 {
+    let into: u32 = if load(u32, word(area, drawing)) == 0 then 1 else 0
+    exchange(u32, word(area, spare_free), 0)
     let length = stack(16)
     store(u64, length, 0)
     let bytes = host.object(word(area, digest), length)
-    if bytes != null and Gpu.prepare(host, gpu(area), bytes, load(u64, length), load(u32, word(area, present_bytes)), word(area, schema)) == 0 {
-      store(ptr, word(area, program), bytes)
-      store(u64, word(area, program_length), load(u64, length))
+    if bytes != null and Gpu.prepare(host, gpu(area), into, bytes, load(u64, length), load(u32, word(area, present_bytes)), word(area, schema)) == 0 {
+      exchange(u32, word(area, ready_slot), into)
       exchange(u64, word(area, ready), want)
     } else {
       exchange(u64, word(area, refused), want)
+      exchange(u32, word(area, spare_free), 1)
     }
   }
   return true
@@ -120,7 +128,15 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
     store(u32, word(area, present_bytes), present)
     exchange(u64, word(area, asked), number)
   }
-  if load(u64, word(area, ready)) != number {
+  // The frame boundary: the newly prepared program is drawn from this frame on; the slot it leaves stays in the frames in
+  // flight until they are done.
+  let prepared = load(u64, word(area, ready))
+  if prepared == number and prepared != load(u64, word(area, drawing_number)) {
+    exchange(u32, word(area, drawing), load(u32, word(area, ready_slot)))
+    store(u64, word(area, drawing_number), prepared)
+    store(u64, word(area, shown), 0)
+  }
+  if load(u32, word(area, drawing)) == none {
     let woken = host.wait(word(area, quit), 0, 2000000)
     return load(u64, word(area, held))
   }
@@ -134,14 +150,16 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
   let alpha = u32(min(since / 1000 * u64(min(rate, 1000)) * 65536 / 1000000, 65536))
   let target = Gpu.begin_frame(host, gpu(area))
   if target != none {
-    let recorded = Gpu.execute(host, gpu(area), load(ptr, word(area, program)), region, alpha, target)
+    let recorded = Gpu.execute(host, gpu(area), load(u32, word(area, drawing)), if load(u64, word(area, drawing_number)) == number then region else null, alpha, target)
     let presented = Gpu.present(host, gpu(area))
     counted_frame(host, area, now, region, present, rate)
-    if load(u64, word(area, held)) != number {
+    if load(u64, word(area, held)) != load(u64, word(area, drawing_number)) {
       store(u64, word(area, shown), wrap(load(u64, word(area, shown)) + 1))
       if load(u64, word(area, shown)) >= frames_in_flight {
-        store(u64, word(area, held), number)
+        // every frame in flight draws the new program: the old slot and the old scene are the GPU's no longer
+        store(u64, word(area, held), load(u64, word(area, drawing_number)))
         store(u64, word(area, shown), 0)
+        exchange(u32, word(area, spare_free), 1)
       }
     }
   }
@@ -149,7 +167,8 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
 }
 
 /// Counts a presented frame, and every 300 says so in the log: frames: <n> in <ms> ms, call-to-call mean <us> us, longest
-/// <us> us, <k> over one refresh by 1 ms; shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw).
+/// <us> us, <k> over one refresh by 1 ms; shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h>
+/// builds <n> (the swapchain's).
 fn counted_frame(host: Host, area: ptr, now: u64, region: ptr, present: u32, rate: u32) {
   let before = load(u64, word(area, last_at))
   store(u64, word(area, last_at), now)
@@ -190,6 +209,13 @@ fn counted_frame(host: Host, area: ptr, now: u64, region: ptr, present: u32, rat
   at = signed(out, at, x)
   at = text(out, at, " ")
   at = signed(out, at, y)
+  let e = Gpu.extent(gpu(area))
+  at = text(out, at, "; extent ")
+  at = digits(out, at, e >> 32)
+  at = text(out, at, "x")
+  at = digits(out, at, e & 0xFFFFFFFF)
+  at = text(out, at, " builds ")
+  at = digits(out, at, u64(Gpu.swapchains_built(gpu(area))))
   host.log(out, u64(min(at, 500)))
   store(u64, word(area, counted), 0)
   store(u64, word(area, longest), 0)
