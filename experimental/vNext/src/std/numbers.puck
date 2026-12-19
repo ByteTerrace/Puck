@@ -294,3 +294,29 @@ example {
   let back = inverse(q = (0, 1, 0, 0))
   back.y == -1
 }
+
+fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 {
+  let xy = pair(a = (a.x, a.y), b = (b.x, b.y))
+  let zw = pair(a = (a.z, a.w), b = (b.z, b.w))
+  return rounded(product = sat(xy + zw))
+}
+
+// Hamilton product b*a. Each component rounds once.
+fn hamilton(a: fixed64x4, b: fixed64x4) -> fixed64x4 {
+  return (
+    dot4(a = b, b = (a.w, a.z, -a.y, a.x)),
+    dot4(a = b, b = (-a.z, a.w, a.x, a.y)),
+    dot4(a = b, b = (a.y, -a.x, a.w, a.z)),
+    dot4(a = b, b = (-a.x, -a.y, -a.z, a.w))
+  )
+}
+
+/// The rotation that applies `a` first and then `b`.
+export fn join(a: fixed64x4, b: fixed64x4) -> fixed64x4 {
+  return normalized(q = hamilton(a = a, b = b))
+}
+
+example {
+  let q = join(a = (1, 0, 0, 0), b = (0, 1, 0, 0))
+  q.z == -1
+}
