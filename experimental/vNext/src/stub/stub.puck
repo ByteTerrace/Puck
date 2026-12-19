@@ -943,6 +943,27 @@ fn same_value(a: ptr, a_count: u64, b: ptr, b_count: u64, key: ptr) -> bool {
 // rewritten; 0 to run the installed release (nothing new, or a head refused), 1 to run the accepted one, 2 when a new
 // stub for this platform is staged as the record's trial, for the selector to restart into.
 fn update(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32) -> u32 {
+  if not trial_waits(root) { return update_from(root, server, selected, plays, played, false) }
+  // Another copy of the game is trying it: the record is its to change until that is settled.
+  let trial = Cas.take_trial(root)
+  if trial == 0 { return 0 }
+  // Nobody is: it could not be placed or started when it was last to be tried. It stands until it can, or until a later release takes its place.
+  let code = update_from(root, server, selected, plays, played, true)
+  Os.close(trial)
+  return code
+}
+
+// Whether the line at value, 64 digits, names something.
+fn is_set(value: ptr) -> bool { return u64(value) != 0 and not Bytes.equal(value, "0000000000000000000000000000000000000000000000000000000000000000", 64) }
+
+fn trial_waits(root: ptr) -> bool {
+  let record = stack(65536)
+  let count = Cas.read_install(root, record)
+  return count != 18446744073709551615 and is_set(Cas.value(record, count, "trial "))
+}
+
+// The update; waiting says the trial the record may have is this program's to replace.
+fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, waiting: bool) -> u32 {
   let record = stack(65536)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 { return 0 }
@@ -950,9 +971,7 @@ fn update(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32) -> u32
   if u64(running) == 0 { return 0 }
   if load(u8, selected) != 0 and not Bytes.equal(selected, running, 64) { return 2 }
   Bytes.copy(selected, running, 64)
-  // Another copy of the game is trying a stub: the record is its to change until that is settled.
-  let staged_text = Cas.value(record, count, "trial ")
-  if u64(staged_text) == 0 or not Bytes.equal(staged_text, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return 0 }
+  if not waiting and is_set(Cas.value(record, count, "trial ")) { return 0 }
   let channel_text = Cas.value(record, count, "channel ")
   let manifest_text = Cas.value(record, count, "manifest ")
   let sequence_text = Cas.value(record, count, "sequence ")
@@ -992,7 +1011,7 @@ fn update(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32) -> u32
   if u64(tried) != 0 and Bytes.equal(last, accepted_name, 32) {
     say("head ")
     Os.out(number, digits)
-    say(" was tried and rolled back; running the installed release\n")
+    say(if is_set(Cas.value(record, count, "trial ")) then " waits to be tried; running the installed release\n" else " was tried and rolled back; running the installed release\n")
     return 0
   }
   let verdict = accept(root, server, channel, latest, size, last, last_sequence, m, null)

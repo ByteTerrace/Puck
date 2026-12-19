@@ -108,6 +108,39 @@ public static partial class StubLaws {
         Assert.True(refused.Exit != 0 && refused.Output.Contains(a.Hex, StringComparison.Ordinal), "the selector names the program it cannot start");
     }
 
+    /// <summary>
+    /// A trial this machine can never start (its program is taken away, or the system will not run it) costs its own release and no other: the
+    /// next head is taken over it, whether it brings a stub or not. A staged trial held every later update back, for as long as it did not start.
+    /// </summary>
+    [Law("stub/trial-never-starts", Slow = true, Most = 160)]
+    public static void TrialNeverStarts() => TrialNeverStartsAsync().GetAwaiter().GetResult();
+
+    static async Task TrialNeverStartsAsync() {
+        var (_, a, b) = Faulty.Value;
+        foreach (var again in new[] { false, true }) {
+            await using var channel = new HostileChannel();
+            channel.Release(1, a.Bytes);
+            var store = StoreAt($"never-starts-{again}", channel, a);
+            var second = channel.Release(2, b.Bytes, ReadyThen(2));
+            for (var launch = 0; launch < 2; launch++) {
+                // The first start of the launch that stages it is the active stub's, so its second is refused; after that, the first.
+                var ran = await RunFaulty(launch == 0 ? "sx2" : "sx1", store);
+                Assert.True(ran.Exit == 0 && ran.Output.Contains("could not start stub", StringComparison.Ordinal) && ran.Output.EndsWith("release 1\n", StringComparison.Ordinal), $"launch {launch + 1} plays the installed release: {ran}");
+                Assert.Equal((b.Hex, 0, second.Name), (RecordOf(store).Trial.ToString(), RecordOf(store).Attempts, RecordOf(store).Tried!.Value.Manifest), "and the trial waits");
+            }
+            channel.Release(3, again ? b.Bytes : a.Bytes, ReadyThen(3));
+            var next = await RunFaulty(again ? "none" : "sx1", store);
+            if (again) {
+                // The trial starts after all, and is the second release's; the launch after it takes the third.
+                Assert.True(next.Output.Contains(Promotion(b.Hex), StringComparison.Ordinal), $"a trial that starts is made: {next}");
+                next = await RunFaulty("none", store);
+            }
+            var record = RecordOf(store);
+            Assert.True(next.Exit == 0 && next.Output.EndsWith("release 3\n", StringComparison.Ordinal) && record is { Sequence: 3, Attempts: 0, Tried: null } && record.Trial.IsZero,
+                $"the next release is taken over a trial that cannot start: {next}then\n{record.Text}");
+        }
+    }
+
     [Law("stub/trial-exit", Slow = true)]
     public static void TrialExit() => TrialExitAsync().GetAwaiter().GetResult();
 

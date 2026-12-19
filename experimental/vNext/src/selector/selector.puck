@@ -299,10 +299,7 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attemp
 // try_stub, by one copy of the game at a time: <store>/trial, which the system lets go of when its holder ends, is held for as long as the
 // trial runs. The trial of another copy is neither made twice nor rolled back under it.
 fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attempted: bool, code: ptr) -> u32 {
-  let path = stack(1024)
-  let n = Bytes.append(path, 0, root)
-  Bytes.append(path, u32(min(n, 900)), "/trial")
-  let lock = Os.lock_file(path)
+  let lock = Cas.take_trial(root)
   if lock == 0 {
     say(if Os.in_use() then "another copy of the game is trying the new stub; running the active one\n" else "cannot lock the trial; running the active stub\n")
     return run_active

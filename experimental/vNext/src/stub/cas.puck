@@ -135,6 +135,15 @@ export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
   return 2
 }
 
+// Takes the record's trial for one program at a time: <root>/trial, which the system lets go of when its holder ends. The selector holds it
+// for as long as a trial runs, and an update while it looks for a release to put in a waiting trial's place. 0 when it cannot be had.
+export fn take_trial(root: ptr) -> u64 {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 512)), "/trial")
+  return Os.lock_file(path)
+}
+
 // When a wait that begins now ends.
 export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
 
@@ -538,16 +547,20 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
   let attempts = value(out, count, "attempts ")
   let current = value(out, count, "manifest ")
   if u64(trial) == 0 or u64(attempts) == 0 or u64(current) == 0 { return 0 }
+  store(u8, attempts, 48)
   if promote {
     let active = value(out, count, "active ")
     let previous = value(out, count, "previous ")
     if u64(active) == 0 or u64(previous) == 0 { return 0 }
     Bytes.copy(previous, active, 64)
     Bytes.copy(active, trial, 64)
-    Bytes.fill(trial, 48, 64)
-    store(u8, attempts, 48)
-    if u64(tried) == 0 { return count }
+    if u64(tried) == 0 {
+      Bytes.fill(trial, 48, 64)
+      return count
+    }
   }
+  // No trial outlives the release after it: one that never started (law stub/trial-never-starts) gives way to this one's, or to none.
+  if u64(staged) == 0 { Bytes.fill(trial, 48, 64) }
   var at = wrap(u64(number) - u64(record))
   if at >= count { return 0 }
   var tail = at
@@ -561,7 +574,6 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
   if u64(staged) != 0 {
     Bytes.hex(trial, staged, 32)
     store(u8, trial + 64, 10)
-    store(u8, attempts, 48)
     while at < count and load(u8, record + at) != 10 bound 20 { at = wrap(at + 1) }
     Bytes.copy(out + at, "\ntried ", 7)
     Bytes.hex(out + at + 7, manifest, 32)

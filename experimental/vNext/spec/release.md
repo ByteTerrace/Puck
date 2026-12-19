@@ -261,8 +261,9 @@ rollback clears the trial and leaves the line: the active stub goes on with its 
 This keeps two old failed releases from alternating forever. A delayed downloader checks the line again before staging
 (laws `stub/tried-sequence` and `stub/trial-during-download`). After an interrupted attempt, even a good release can be
 skipped until the publisher issues a successor, which may reuse that stub. Its record has no such line unless it stages a trial. A trial asks the channel for nothing, so a head that moves while it starts waits
-for the next launch, and no stub updates while another copy's trial stands in the record (laws `stub/trial-rollback-release` and
-`stub/trial-head-moves`).
+for the next launch, and no stub updates while another copy's trial runs (laws `stub/trial-rollback-release` and
+`stub/trial-head-moves`). A trial that stands because its program could not be placed or started holds back its own release only: an update
+that can hold `<store>/trial` looks past it, and the next head takes its place in the record (law `stub/trial-never-starts`).
 
 ## 5. The stub's own update
 
