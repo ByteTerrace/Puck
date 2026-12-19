@@ -24,6 +24,10 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     /// <summary>The longest wait a long-poll is held, in seconds (spec/channel.md §2).</summary>
     public const int MaxWait = 25;
 
+    /// <summary>How long a connection the server ends is still read, so that its last answer arrives (spec/channel.md §1).</summary>
+    static readonly TimeSpan Linger = TimeSpan.FromSeconds(5);
+
+    static readonly (string, string) Closing = ("Connection", "close");
     static readonly (string, string) Plain = ("Content-Type", "text/plain; charset=us-ascii");
     static readonly (string, string) Octet = ("Content-Type", "application/octet-stream");
     static readonly (string, string) Immutable = ("Cache-Control", "public, max-age=31536000, immutable");
@@ -85,10 +89,23 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
                 "CHN04" => c.LastHead.Contains("\r\ntransfer-encoding:", StringComparison.OrdinalIgnoreCase) ? 501 : 411,
                 _ => 400,
             };
-            await Quietly(Text(c, status, r.Message));
+            await Quietly(Text(c, status, r.Message, Closing));
         } catch (Exception) {
-            // The peer went away or the server stopped: the connection ends.
+            return;  // The peer went away or the server stopped: the connection ends.
         }
+        await Quietly(End(client));
+    }
+
+    /// <summary>
+    /// Ends a connection in stages (RFC 9112 §9.6): closing it over bytes not read sends a reset, which can destroy the
+    /// answer before the peer reads it. So the server closes its own side, and reads on until the peer closes or the time is up.
+    /// </summary>
+    async Task End(TcpClient client) {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        limit.CancelAfter(Linger);
+        var stream = client.GetStream();  // before the shutdown: after it the client counts as disconnected and gives none
+        client.Client.Shutdown(SocketShutdown.Send);
+        await stream.CopyToAsync(Stream.Null, limit.Token);
     }
 
     static async Task Quietly(Task send) {
@@ -103,7 +120,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     async Task<bool> Handle(HttpConnection c, HttpMessage request) {
         var length = request.ContentLength ?? 0;
         if (!request.IsRequest) {
-            await Text(c, 400, "the channel takes requests, not responses");
+            await Text(c, 400, "the channel takes requests, not responses", Closing);
             return false;
         }
         ChannelRoute.Route route;
@@ -219,7 +236,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     async Task<bool> Object(HttpConnection c, HttpMessage request, Digest name, long length) {
         if (request.Method == "PUT") {
             if (length > maxObject) {
-                await Text(c, 413, $"the object is {length} bytes, over this channel's {maxObject}-byte limit");
+                await Text(c, 413, $"the object is {length} bytes, over this channel's {maxObject}-byte limit", Closing);
                 return false;
             }
             var result = await store.PutAsync(name, c.Body(length), length, stop.Token);
@@ -394,7 +411,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
 
     async Task<byte[]?> TextBody(HttpConnection c, long length) {
         if (length > MaxText) {
-            await Text(c, 413, $"the body is {length} bytes, over the channel's {MaxText}-byte limit for texts");
+            await Text(c, 413, $"the body is {length} bytes, over the channel's {MaxText}-byte limit for texts", Closing);
             return null;
         }
         return await c.ReadBodyAsync(length, stop.Token);
