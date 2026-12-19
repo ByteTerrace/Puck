@@ -9,6 +9,7 @@ namespace Puck.Pir;
 public static class Literals {
     public static string Print(PType t, UInt128 bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
+        Kind.Ptr => "null",
         Kind.Fixed => Formats.Fixed.Shortest(FixedType.Fixed, (long)bits),
         Kind.Fixed32 => Formats.Fixed.Shortest(FixedType.Fixed32, (int)bits),
         Kind.F32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
@@ -38,6 +39,8 @@ public static class Literals {
         switch (t.Kind) {
             case Kind.Bool:
                 return text == "true" ? UInt128.One : text == "false" ? UInt128.Zero : null;
+            case Kind.Ptr:
+                return text == "null" ? UInt128.Zero : null;  // the one address that code may write down, which nothing lies at
             case Kind.Fixed or Kind.Fixed32:
                 if (!Formats.Fixed.IsLiteral(text)) {
                     return null;

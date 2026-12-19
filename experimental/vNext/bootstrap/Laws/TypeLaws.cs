@@ -236,6 +236,18 @@ public static unsafe class TypeLaws {
         Assert.Equal("Semaphore Submit", string.Join(' ', c.Modules["Vk"].Interface.Types.Select(t => ((Ty.Record)t).Name)), "what is not exported is not in it");
     }
 
+    /// <summary>Views and results that may not be there read back as they were: what they hold, whether they write, and the length a type says.</summary>
+    [Law("types/interface-of-views")]
+    public static void InterfaceOfViews() {
+        var c = Good("module Seen\nexport struct Cursor { rest: [u8] to: &[u16] }\nexport fn a(v: [u8]) -> u64 { return length(v) }\nexport fn b(v: &[u8]) -> u64 { return length(v) }\nexport fn c(v: [u8; 8]) -> u64 { return length(v) }\nexport fn d(v: [u8; 9]) -> u64 { return length(v) }\nexport fn e(v: [u16]) -> [u16]? { return none }\nexport fn f(v: [u16]) -> [u16] { return v }\nexport fn g(v: [u16]) -> u16? { return none }\nexport fn h(v: [u16]) -> u16 { return 0 }\nexport fn i(r: &Cursor) -> u64 { return length(r.rest) }\n");
+        var m = c.Modules["Seen"];
+        var read = ModuleInterface.Decode(m.Bytes[m.Interface.Hash]);
+        Assert.Equal(m.Interface.Hash, read.Hash, "the interface reads back");
+        Assert.True(read.Exports.Equals(m.Interface.Exports) && read.Types.Equals(m.Interface.Types), "its exports and types read back equal");
+        Assert.Equal("a:[u8]->u64 b:&[u8]->u64 c:[u8; 8]->u64 d:[u8; 9]->u64 e:[u16]->[u16]? f:[u16]->[u16] g:[u16]->u16? h:[u16]->u16 i:&Seen.Cursor->u64", string.Join(' ', read.Exports.Select(e => $"{e.Name}:{string.Join(',', e.Parameters)}->{e.Result}")), "each type says itself");
+        Assert.Equal("fn(ptr,u64)->u64 fn(ptr)->u64 fn(ptr,u64)->ptr,u64 fn(ptr,u64)->u16,bool", string.Join(' ', new[] { "b", "c", "e", "g" }.Select(n => read.Exports.First(e => e.Name == n).Signature.Text)), "what an image's records hash (spec/abi.md §1, §4)");
+    }
+
     // ---- images that disagree (spec/image.md §5)
 
     /// <summary>Binds one compile's image to another's, by the stub's own map and by its C# model: what the stub says, 0 or the number of a PKM code.</summary>

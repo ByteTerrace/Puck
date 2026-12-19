@@ -21,7 +21,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
-        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0,
+        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -65,7 +65,7 @@ public sealed partial class Checker {
         }
         return type is not Ty.Record r ? UnknownValue
             : ArgumentsOf(s) is [{ Name: null } only] && Unwrapped(() => Bind(only.Value, Ty.Ptr)) is var at && (at.Type == Ty.Ptr || at.Type.IsUnknown)
-            ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : Remembered(r, at, s.Span) : RecordValue(s, r);
+            ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : r.HoldsView ? Bad("T031", s.Span, $"{r} holds a view, and nobody made one at this address; claim([{r}], ...) says that somebody did", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span) : RecordValue(s, r);
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
@@ -92,7 +92,12 @@ public sealed partial class Checker {
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : new Invoke(new Callee.Local(f), args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Told(new Invoke(new Callee.Local(f), args), s);
+    }
+
+    Expr Told(Invoke call, Syntax s) {
+        said[call] = s.Span;
+        return call;
     }
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
@@ -319,9 +324,14 @@ public sealed partial class Checker {
                 return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
+            case "claim": return Claimed(s);
             case "load": {
                 var type = MemoryType(first);
-                var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
+                var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
+                if (type is not null && See(from) is { } bytes) {
+                    return Start(type, bytes, args[1].Value, first, Stand(s.Span, Zero(type))) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
+                }
+                var at = Coerce(from, Ty.Ptr, args[1].Value.Span);
                 Node(s.Span, "it reads memory");
                 return type is null || at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
             }
@@ -342,6 +352,7 @@ public sealed partial class Checker {
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
+            case "stack" when Buffered(s, first) is { } buffer: return buffer;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");
@@ -350,11 +361,21 @@ public sealed partial class Checker {
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
+            case "size" when first.Kind is not SyntaxKind.Name || locals.ContainsKey(first.Text): {
+                if (Lengths(first) is { } of) {
+                    return After(of.First, Scaled(of.Length, of.Type.Stride));
+                }
+                goto case "size";
+            }
             case "size": {
                 var type = TypeNamed(first) is { } named ? named
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
                 return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
+            }
+            case "address" when Lengths(first) is { } whole: {
+                Node(s.Span, "it takes an address");
+                return After(whole.First, whole.At);
             }
             case "address": {
                 if (PlaceOf(first) is { } place) {
@@ -379,7 +400,8 @@ public sealed partial class Checker {
                 Node(s.Span, "it takes an address");
                 return new SymbolAddress(symbol);
             }
-            case "length": return first.Kind != SyntaxKind.Text ? Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
+            case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
+            case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
         }

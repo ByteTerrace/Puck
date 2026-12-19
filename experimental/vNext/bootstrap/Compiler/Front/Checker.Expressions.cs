@@ -6,7 +6,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>What is known at a point of the code: proved ranges, what is assigned, and whether the point is reached.</summary>
-sealed class Flow {
+sealed partial class Flow {
     readonly Dictionary<(Variable Root, int Leaf), Range> ranges = [];
     readonly HashSet<Variable> assigned = [];
     public bool Dead { get; set; }
@@ -16,6 +16,9 @@ sealed class Flow {
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
         }
+        foreach (var (k, v) in facts) {
+            f.facts.Add(k, v);
+        }
         f.assigned.UnionWith(assigned);
         return f;
     }
@@ -24,7 +27,7 @@ sealed class Flow {
     public void Assign(Variable v) => assigned.Add(v);
 
     public Range Of(Place p) => p.Type.Scalar is { } t
-        ? p.Lane < 0 && ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : Range.Of(t)
+        ? p.Lane < 0 ? ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : p.Count == 1 ? Unproved(p.Root, p.Leaf) : Range.Of(t) : Range.Of(t)
         : default;
 
     public void Know(Place p, Range r) {
@@ -33,8 +36,15 @@ sealed class Flow {
         }
     }
 
+    /// <summary>A number is another now, and lies in this range; what it was is no fact about it.</summary>
+    public void Become(Place p, Range r) {
+        Drop(p.Root, p.Leaf);
+        Know(p, r);
+    }
+
     /// <summary>Forgets a variable's ranges: a loop may have changed it.</summary>
     public void Forget(Variable v) {
+        Drop(v);
         foreach (var k in ranges.Keys.Where(k => k.Root == v).ToList()) {
             ranges.Remove(k);
         }
@@ -51,6 +61,11 @@ sealed class Flow {
                 f.ranges.Add(k, v.Join(w));
             }
         }
+        foreach (var (k, v) in a.facts) {
+            if (b.facts.TryGetValue(k, out var w)) {
+                f.facts.Add(k, BigInteger.Min(v, w));
+            }
+        }
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
         return f;
     }
@@ -61,24 +76,31 @@ public sealed partial class Checker {
     /// <summary>Inside <c>wrap(...)</c>: integer + - * and conversions keep the low bits.</summary>
     bool wrapping;
 
+    /// <summary>A value. Where an else stands after it, what it reads or calls is settled here, in order.</summary>
     Expr Bind(Syntax s, Ty? want) {
-        var e = s.Kind switch {
-            SyntaxKind.Number => Number(s, want, false),
-            SyntaxKind.Text => String(s),
-            SyntaxKind.Name => Named(s),
-            SyntaxKind.Group => s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want),
-            SyntaxKind.Unary => Unary(s, want),
-            SyntaxKind.Binary => Binary(s, want, Mode.Proved),
-            SyntaxKind.Conditional => Conditional(s, want),
-            SyntaxKind.Select => Selected(s),
-            SyntaxKind.Element => Element(s),
-            SyntaxKind.Invoke => Call(s, want),
-            _ => UnknownValue,
-        };
+        var e = BindPlace(s, want);
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
-        return e;
+        return Settled(e, s.Span);
+    }
+
+    /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
+    Expr BindPlace(Syntax s, Ty? want) {
+        switch (s.Kind) {
+            case SyntaxKind.Number: return Number(s, want, false);
+            case SyntaxKind.Text: return String(s, want);
+            case SyntaxKind.Name: return Named(s, want);
+            case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
+            case SyntaxKind.Unary: return Unary(s, want);
+            case SyntaxKind.Binary: return Binary(s, want, Mode.Proved);
+            case SyntaxKind.Conditional: return Conditional(s, want);
+            case SyntaxKind.Select: return Selected(s);
+            case SyntaxKind.Element: return Element(s);
+            case SyntaxKind.Part: return PartOf(s);
+            case SyntaxKind.Invoke: return Call(s, want);
+            default: return UnknownValue;
+        }
     }
 
     // ---- literals
@@ -135,12 +157,16 @@ public sealed partial class Checker {
     /// <summary>A scalar constant from its value (an integer, a fixed's raw value, a bool's 0 or 1).</summary>
     static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
 
-    Expr String(Syntax s) {
+    Expr String(Syntax s, Ty? want) {
         var text = Unquote(s.Text);
         if (!strings.TryGetValue(text, out var name)) {
             name = $"text_{strings.Count}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (UInt128)b).ToArray()));
+        }
+        if (want is Ty.View { Element: var element } && element == Byte) {
+            current.Effect |= Effect.Sim;
+            return View(new Ty.View(Byte, false), new SymbolAddress(name), Number(System.Text.Encoding.UTF8.GetByteCount(text)));  // without the zero that ends it
         }
         Node(s.Span, "it takes the address of text");
         return new SymbolAddress(name);
@@ -259,8 +285,11 @@ public sealed partial class Checker {
 
     // ---- names and members
 
-    Expr Named(Syntax s) {
+    Expr Named(Syntax s, Ty? want) {
         var name = s.Text;
+        if (want is Ty.View && TableView(s) is { } table) {
+            return View(table.Type, table.At, table.Length);
+        }
         switch (name) {
             case "true" or "false": return Constant(Ty.Bool, name == "true" ? 1 : 0);
             case "null":
@@ -383,7 +412,7 @@ public sealed partial class Checker {
         if (ModuleNamed(s.Nodes[0])) {
             return Imported(s.Nodes[0].Text, s.Nodes[0].Span, Stand(s.Span, "0")) is { } face ? Exported(face, name, member.Span, s.Span) : UnknownValue;
         }
-        var from = Bind(s.Nodes[0], null);
+        var from = BindPlace(s.Nodes[0], null);
         return Member(from, name, member.Span, s.Span);
     }
 
@@ -453,7 +482,8 @@ public sealed partial class Checker {
                     placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
                 }
                 if (members.TryGetValue(name, out var member)) {
-                    return Remembered(member.Type, Past(place.At, member.Offset), span);
+                    var held = place.Only && member.Type is Ty.View { Writes: true } of ? of with { Writes = false } : member.Type;
+                    return place.Viewed ? Through(held, Past(place.At, member.Offset), place.Only) : Remembered(held, Past(place.At, member.Offset), span);
                 }
             }
             var i = r.Find(name);
@@ -475,7 +505,7 @@ public sealed partial class Checker {
             if (lane < 0 || lane >= v.Lanes) {
                 return Bad("N010", span, $"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}", Replace(span, "x"));
             }
-            return from is MemoryRead vector ? Remembered(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), span)
+            return from is MemoryRead vector ? vector.Viewed ? Through(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), span)
                 : Part(from, new Ty.Plain(v.Element), 0, 1, lane);
         }
         if (from.Type == Ty.Host) {
@@ -503,9 +533,12 @@ public sealed partial class Checker {
         }
         var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
         if ((ResolveTable(name, s.Nodes[0].Span) ?? ImportedTable(s.Nodes[0])) is not { } table) {
-            var from = Bind(s.Nodes[0], null);
-            if (from is MemoryRead { Type: Ty.Array array } place) {
+            var from = BindPlace(s.Nodes[0], null);
+            if (from is MemoryRead { Type: Ty.Array array, Viewed: false } place && failing is null) {
                 return Indexed(s, place, array);
+            }
+            if (See(from) is { } view) {
+                return ElementOf(s, view);
             }
             return from.Type.IsUnknown ? from : Bad("T020", s.Span, $"only a table is read by index, and this is {from.Type}", Replace(s.Span, s.Nodes[0].Text));
         }
@@ -554,19 +587,19 @@ public sealed partial class Checker {
     }
 
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
-    MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => Bind(s, null)) is MemoryRead m ? m : null;
+    MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => BindPlace(s, null)) is MemoryRead m ? m : null;
 
-    /// <summary>Whether an expression begins at a reference or a struct over an address, so what it names lies in memory, or would.</summary>
+    /// <summary>Whether an expression begins at a reference, a view or a struct over an address, so what it names lies in memory, or would.</summary>
     bool InMemory(Syntax s) {
         var root = s;
         while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
-        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
+        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
     }
 
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
-    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => Bind(s, null)).Type.IsUnknown;
+    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
 
     T Unwrapped<T>(Func<T> bind) {
         var saved = wrapping;
@@ -588,7 +621,13 @@ public sealed partial class Checker {
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
         if (op.Kind == TokenKind.Ampersand) {
+            if (inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) && BindPlace(inner, null) is var passed && See(passed) is { } seen) {
+                return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
+            }
             if (PlaceOf(inner) is { Type: Ty.Record target } place) {
+                if (place.Only) {
+                    return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
+                }
                 return new Retyped(new Ty.Ref(target), place.At);
             }
             return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
@@ -675,7 +714,7 @@ public sealed partial class Checker {
         var saved = flow;
         flow = flow.Clone();
         Narrow(left, and);
-        var right = Coerce(Bind(r, Ty.Bool), Ty.Bool, r.Span);
+        var right = Behind(() => Coerce(Bind(r, Ty.Bool), Ty.Bool, r.Span));
         flow = saved;
         return left.Type.IsUnknown || right.Type.IsUnknown ? UnknownValue : new Logic(and, left, right);
     }
@@ -891,7 +930,7 @@ public sealed partial class Checker {
             var saved = flow;
             flow = flow.Clone();
             Narrow(condition, truth);
-            var value = Bind(arm, type);
+            var value = Behind(() => Bind(arm, type));
             flow = saved;
             return value;
         }
@@ -928,6 +967,7 @@ public sealed partial class Checker {
                 break;
             case Comparison c when c.A.Type.Scalar is { IsFloat: false }: {
                 var op = truth ? c.Op : c.Op switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+                Compare(op, c.A, c.B);
                 var (a, b) = (c.A.Range, c.B.Range);
                 var (low, high) = (Range.Any.Low, Range.Any.High);
                 switch (op) {
@@ -974,6 +1014,9 @@ public sealed partial class Checker {
         }
         if (Same(e.Type, want)) {
             return e;
+        }
+        if (Fitted(e, want, span) is { } view) {
+            return view;
         }
         if (want == Ty.Ptr && (e.Type == Ty.Host || e.Type is Ty.Ref)) {
             return new Retyped(Ty.Ptr, e);

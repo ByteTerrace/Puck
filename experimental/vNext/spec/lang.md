@@ -442,6 +442,62 @@ Swift's `@unknown default`. Sets are Swift's option sets. Retiring a number with
 constants would serve for sets as well, and Vulkan's C header does that; but then a stage passes where an access is needed, and
 synchronization takes both, as bare `u64`s, side by side.
 
+### 11 · Views
+
+```puck
+module Fields
+export struct Cursor { rest: [u8] }
+
+// The text up to the next stop, which the cursor then passes; none without one.
+export fn until(r: &Cursor, stop: u8) -> [u8]? {
+  let text = r.rest
+  for i in 0..length(text) bound 4294967295 {
+    if text[i] == stop {
+      r.rest = text[i + 1..]
+      return text[0..i]
+    }
+  }
+  return none
+}
+export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
+  let count = load(u32, data) else { return 0 }
+  let line = stack(Cursor)
+  line.rest = data[4..] else { return 0 }
+  var total = count
+  while length(line.rest) > 0 bound 4294967295 {
+    let word = until(&line, 32) else { break }
+    total = wrap(total + u32(length(word)))
+  }
+  last[0] = u8(total & 255)
+  return total
+}
+```
+
+- **A view** `[T]` is an address and how many `T` lie there, and only reads them. `&[T]` writes them too, passes as a `[T]` of the same `T`, and is
+  passed on as `&last`. What is reached through a view that only reads only reads. `[T; 4]` has its length in its type, and any view proved to have 4 passes as one.
+- `length(v)` is its elements and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
+- **Where they come from.** Text, without the zero that ends it, a constant table, and an array in state or in a struct in memory. `stack([u8; 64])` is zeroed
+  memory of the function's own, and `stack(Cursor)` a struct there, as a reference to it. `claim([T], p, n)` is the author's word that `n` `T` lie at the address `p`, and
+  `address(v)` gives the address back. Nobody checks either, so both are node code.
+- `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
+  including `b`, and `v[a..]` the rest. `load(u32, v)` and `store(u32, v, x)` take the number that begins a view of bytes, at any address: a whole number, an enum or a set,
+  and nothing that some bytes are not, as a `bool`, a fraction, an address or a view.
+- **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue` where one does not. The
+  `else` answers for every access and call to its left, in order. Elsewhere, in a condition, an argument or behind an `and`, an access is proved.
+- **`T?`** is the result of a function that may have no answer, by `return none`. Such a call stands where an `else` does. Nothing else has that type.
+- **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one.
+  A comparison teaches it, `let x = y + k` that `x` is at most that, and a `for` that its counter is below the end it began with. What is at most `min(y, z)` is at most either. Numbers in memory
+  have no name; take one out by `let`. What stands in `wrap` or `sat` teaches nothing. An assignment forgets what was known of its name, a loop what was known of all that its body
+  assigns, and a loop's end teaches nothing, since its `bound` may have ended it.
+- **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` and nowhere else, so it has one origin.
+- **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
+- Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
+- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call
+  what only reads through views. Writing through one is node code.
+
+The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
+checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.
+
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
@@ -459,24 +515,27 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `S005` `S006` `S007` `S008` `S009` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
-| `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value; a pass without a part; imports in a circle |
+| `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
-| `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index on no table |
+| `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
 | `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
-| `T026` | a reference, `&` or `size` where no struct in memory is named |
+| `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
+| `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
+| `E011` | a view of a buffer that outlives its function |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
+| `R011` `R012` | an access not proved to lie in a view; a part that may end before it begins |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
-| `A010` | a `match` that says nothing for a name of its enum |
+| `A010` `A011` | a `match` that says nothing for a name of its enum; an `else` after a value that goes on |
 | `F001` `F002` `F003` `F004` `F005` | a name given to two fields, members or values; a retired name used; a name over 64 characters; a migrate that never runs; one migrate for two old layouts |
 | `W001` `W002` `W003` `W004` | a world without a rate; a rate that does not divide 50400; no such seat or port; no such input |
 | `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's or node's module that imports from the OS |

@@ -72,32 +72,33 @@ laws: stub/
 
 bug: a response head over its limit
 in: src/stub/http.puck
-- if end > 8192 { return 7 }
-+ if end > 16384 { return 7 }
+- if length(data) > 8192 { return 7 }
++ if length(data) > 16384 { return 7 }
 laws: stub/http stub/update channel/
 
 bug: a range with bytes after its total is taken
 in: src/stub/http.puck
-- if total == 18446744073709551615 or at != count { return false }
-+ if total == 18446744073709551615 { return false }
+-   if length(r.rest) != 0 { return false }
+-   to.first = first
++   to.first = first
 laws: stub/http stub/update channel/
 
 bug: a range that does not start where it was asked to
 in: src/stub/http.puck
-- if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last < first
-+ if load(u32, info + 4) & 8 == 0 or got_last < first
+- if not info.ranged or info.first != first or info.last < first
++ if not info.ranged or info.last < first
 laws: stub/http stub/update channel/
 
 bug: a chunked body is read as if it had a length
 in: src/stub/http.puck
-- if not bodiless and (load(u32, info + 4) & 2 != 0 or load(u32, info + 4) & 1 == 0) { return 4 }
-+ if not bodiless and load(u32, info + 4) & 1 == 0 { return 4 }
+- if not bodiless and (to.coded or not to.sized) { return 4 }
++ if not bodiless and not to.sized { return 4 }
 laws: stub/http stub/update channel/
 
 bug: an address's last part may be 256 and more
 in: src/stub/http.puck
-- if c != 58 or n > 255 { return false }
-+ if c != 58 or n > 999 { return false }
+- if n > 255 or not Texts.follows(
++ if n > 999 or not Texts.follows(
 laws: stub/http channel/
 
 bug: an object is kept under a name it does not hash to

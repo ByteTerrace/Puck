@@ -410,7 +410,7 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]);
+                var type = Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Replace(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
@@ -422,7 +422,7 @@ public sealed partial class Checker {
             }
         }
         if (ResultNode(f.Syntax) is { } r) {
-            f.Result = Type(r);
+            f.Result = r.Kind == SyntaxKind.MaybeType ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : Ty.Unknown : Type(r);
             if (f.Result.HoldsArray) {
                 Error("T011", r.Span, $"{f.Result} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(r.Span, "u32"));
                 f.Result = Ty.Unknown;
@@ -442,7 +442,7 @@ public sealed partial class Checker {
 
     static Syntax? ResultNode(Syntax s) {
         foreach (var n in s.Nodes) {
-            if (n.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType) {
+            if (IsType(n.Kind)) {
                 return n;
             }
         }
@@ -451,11 +451,17 @@ public sealed partial class Checker {
 
     /// <summary>Records what a type says of the function that holds it: a float, an address, or a type no shader has.</summary>
     static void Touch(Ty type, Span span, FunctionSymbol f) {
+        // A view answers for the address in it, so that holding one is no node's work.
+        if (type.HoldsView || type is Ty.Maybe { Of.HoldsView: true }) {
+            f.Effect |= Effect.Sim;
+        }
+        var viewed = (type as Ty.Maybe)?.Of ?? type;
+        viewed = viewed is Ty.View || viewed is Ty.Record { HoldsView: true } r && !r.Members.Any(m => !m.Type.HoldsView && m.Type.Parts.Any(p => p.Kind == Kind.Ptr)) ? viewed : null;
         foreach (var leaf in type.Leaves) {
             if (leaf.IsFloat) {
                 f.Effect |= Effect.Floats;
             }
-            if (leaf.Kind == Kind.Ptr) {
+            if (leaf.Kind == Kind.Ptr && viewed is null) {
                 f.Node ??= "it holds an address";
             }
             if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16)) {
@@ -540,6 +546,14 @@ public sealed partial class Checker {
     /// <summary>The type a value has in a signature (spec/abi.md §4), or null when it has none.</summary>
     public static AbiType? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
 
+    /// <summary>The values a type crosses a module boundary as: one, or two for a view and for a number that may not be there. Null where it does not cross.</summary>
+    public static AbiType[]? Crossing(Ty type) => type switch {
+        Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
+        Ty.Maybe { Of: Ty.View { Count: null } } => [AbiType.Ptr, AbiType.U64],
+        Ty.Maybe m => AbiOf(m.Of) is { } one and not AbiType.F32 ? [one, AbiType.Bool] : null,
+        _ => AbiOf(type) is { } single ? [single] : null,
+    };
+
     public static AbiType? AbiOf(PType t) => t.Kind switch {
         Kind.Bool => AbiType.Bool, Kind.I8 => AbiType.I8, Kind.I16 => AbiType.I16, Kind.I32 => AbiType.I32, Kind.I64 => AbiType.I64,
         Kind.U8 => AbiType.U8, Kind.U16 => AbiType.U16, Kind.U32 => AbiType.U32, Kind.U64 => AbiType.U64,
@@ -564,6 +578,9 @@ public sealed partial class Checker {
 
     /// <summary>A type that a state field or a struct's member may have: any other, or an array of one.</summary>
     Ty Stored(Syntax s) {
+        if (Viewed(s, false) is { } view) {
+            return view;
+        }
         if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
             return Type(s);
         }
@@ -603,6 +620,13 @@ public sealed partial class Checker {
     }
 
     Ty Type(Syntax s) {
+        if (Viewed(s, false) is { } view) {
+            return view;
+        }
+        if (s.Kind == SyntaxKind.MaybeType) {
+            Error("T032", s.Span, "only a function's result may have no answer; give the value, and a bool beside it where there may be none", Replace(s.Span, s.Nodes[0].Text));
+            return Ty.Unknown;
+        }
         if (s.Kind == SyntaxKind.ReferenceType) {
             var named = s.Nodes.Count > 0 ? s.Nodes[0].Text : "ptr";
             Error("T026", s.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(s.Span, named == "State" ? "ptr" : named));
@@ -764,6 +788,9 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.HoldsArray => "0",
         Ty.Enum e => $"{e}.{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
+        Ty.Maybe => "none",
+        Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
+        Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
         Ty.Record r => $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
@@ -886,8 +913,8 @@ public sealed partial class Checker {
             }
         }
         foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
-            foreach (var (callee, span) in f.Calls.Where(c => c.Callee.Node is not null || c.Callee.OutsideGpu is not null)) {
-                var why = callee.Node ?? $"it uses {callee.OutsideGpu!.Value.Type}";
+            foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
+                var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {callee.OutsideGpu!.Value.Type}");
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and f32 only", Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls) {
@@ -920,11 +947,11 @@ public sealed partial class Checker {
     }
 
     void Exportable(FunctionSymbol f) {
-        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && AbiOf(p.Type) is null)) {
+        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && Crossing(p.Type) is null)) {
             Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
-        if (f.Result != Ty.None && !f.Result.IsUnknown && AbiOf(f.Result) is null) {
-            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+        if (f.Result != Ty.None && !f.Result.IsUnknown && Crossing(f.Result) is null) {
+            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number or one view, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
     }
 }

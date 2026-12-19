@@ -117,6 +117,10 @@ public sealed partial class Checker {
             Introduce(p);
         }
         f.Body = Statements(block, f.Result);
+        if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
+            Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, problem, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
+        }
+        said.Clear();
         if (!flow.Dead && f.Result != Ty.None) {
             // A last call that gives what the function does is most plainly its result.
             var fix = f.Body.Count == block.Nodes.Count && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
@@ -159,8 +163,15 @@ public sealed partial class Checker {
             }
             if (s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
-            } else if (Statement(s, result, mine) is { } made) {
-                list.Add(made);
+            } else {
+                var made = Statement(s, result, mine);
+                if (before is { } checks) {
+                    list.AddRange(checks);
+                    before = null;
+                }
+                if (made is not null) {
+                    list.Add(made);
+                }
             }
         }
         foreach (var v in mine) {
@@ -169,10 +180,33 @@ public sealed partial class Checker {
         return list.ToArray();
     }
 
+    /// <summary>Where each call, return and write of the code being checked stands, for what is only known once all of it is.</summary>
+    readonly Dictionary<object, Span> said = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>What the statement just checked runs before itself.</summary>
+    List<Statement>? before;
+
+    /// <summary>Binds what a let or an assignment keeps. With an else after it, what it reaches is checked there and then, and the else leaves where it is not (spec/lang.md §11).</summary>
+    T Asking<T>(Syntax s, Ty result, Func<T> bind) {
+        if (s.Child(SyntaxKind.Block) is not { } block) {
+            return bind();
+        }
+        var (saved, savedAhead, savedFailing) = (flow, ahead, failing);
+        (ahead, failing, flow) = (null, null, flow.Clone());
+        var otherwise = Statements(block, result);
+        if (!flow.Dead) {
+            Error("A011", block.Span, "this else goes on, and what stands before it has no value then; leave by return, break or continue", Insert(block.Span.End - 1, loops > 0 ? " break " : result == Ty.None ? " return " : $" return {Zero(result)} "));
+        }
+        (flow, ahead, failing) = (saved, [], otherwise);
+        var made = bind();
+        (before, ahead, failing) = (ahead, savedAhead, savedFailing);
+        return made;
+    }
+
     Statement? Statement(Syntax s, Ty result, List<Variable> mine) {
         switch (s.Kind) {
-            case SyntaxKind.Let or SyntaxKind.Var: return Local(s, mine);
-            case SyntaxKind.Assign: return Assign(s);
+            case SyntaxKind.Let or SyntaxKind.Var: return Asking(s, result, () => Local(s, mine));
+            case SyntaxKind.Assign: return Asking(s, result, () => Assign(s));
             case SyntaxKind.If: return If(s, result);
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);
@@ -203,7 +237,7 @@ public sealed partial class Checker {
             Error("T011", typed!.Value.Span, $"{type} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
-        Syntax? valueNode = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType)).Select(x => (Syntax?)x).LastOrDefault();
+        Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
             value = Bind(v, type);
@@ -217,8 +251,8 @@ public sealed partial class Checker {
         if (value is { Type: { HoldsArray: true } whole }) {
             Error("T011", valueNode!.Value.Span, $"{whole} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
-        } else if (value is { Type: Ty.Ref }) {
-            Error("T026", valueNode!.Value.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(valueNode!.Value.Span, "0"));
+        } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
+            Error("T026", valueNode!.Value.Span, $"a var may name another place on another way through the code, and {place} names one for good; keep it by let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
             value = UnknownValue;
         }
         if (value is { Type: var none } && none == Ty.None) {
@@ -238,9 +272,27 @@ public sealed partial class Checker {
         return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
     }
 
+    /// <summary>A number has this value now, and is at most what that is.</summary>
+    void Become(Place p, Expr value) {
+        flow.Become(p, value.Range);
+        Learn(new Read(p), 0, value);
+    }
+
     Store Written(Place p, Expr value) {
         if (p.Type.Scalar is { IsFloat: false }) {
-            flow.Know(p, value.Range);
+            Become(p, value);
+        } else if (p.Type is Ty.View { Count: null } && p.Count == 2) {
+            var (length, whole) = (new Place(p.Root, p.Leaf + 1, 1, -1, Ty.U64), value);
+            while (whole is Sequence q) {
+                whole = q.Then;
+            }
+            // A call or a read of memory says nothing of its length but what any view's may be.
+            var given = whole is Build { Parts: { Count: 2 } parts } ? parts[1] : whole is Read r ? ReadPlace(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }) : null;
+            if (given is null) {
+                flow.Become(length, ((Ty.View)p.Type).Lengths);
+            } else {
+                Become(length, given);
+            }
         } else {
             flow.Forget(p.Root);
         }
@@ -252,7 +304,7 @@ public sealed partial class Checker {
             return null;
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
-        if (left.Kind != SyntaxKind.Name && PlaceOf(left) is { } memory) {
+        if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
             return Remember(memory, left, right);
         }
         if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
@@ -286,13 +338,22 @@ public sealed partial class Checker {
 
     /// <summary>An assignment to a place in memory, through a reference or a struct over an address.</summary>
     Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
+        if (place.Only) {
+            Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
+        }
         if (place.Type.HoldsArray) {
             Error("T011", left.Span, $"{place.Type} holds an array, so it is not assigned whole; assign its members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         Node(left.Span, "it writes memory");
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
-        return value.Type.IsUnknown ? null : new MemoryWrite(place.Type, place.At, value);
+        if (value.Type.IsUnknown) {
+            return null;
+        }
+        var write = new MemoryWrite(place.Type, place.At, value);
+        said[write] = right.Span;
+        return write;
     }
 
     /// <summary>What an assignment writes: a state field in a tick or migrate, or a var, or a part of one.</summary>
@@ -537,6 +598,9 @@ public sealed partial class Checker {
         } else {
             bound = (long)BigInteger.Max(1, trips);
         }
+        // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
+        var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
+        Become(Whole(stop), end);
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
@@ -546,6 +610,7 @@ public sealed partial class Checker {
         // It steps by one from its first value, and PIR's loop stops at the bound whatever the end says (spec/pir.md §3.1).
         var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
+        Learn(new Read(Whole(counter)), 1, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;
         Retire(counter);
@@ -571,6 +636,22 @@ public sealed partial class Checker {
         Expr? value = null;
         if (s.Nodes.Count > 0) {
             var node = s.Nodes[^1];
+            if (result is Ty.Maybe maybe) {
+                flow.Dead = true;
+                if (node is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null) {
+                    flow.Dead = true;
+                    return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
+                        : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
+                }
+                var given = Coerce(Bind(node, maybe.Of), maybe.Of, node.Span);
+                flow.Dead = true;
+                if (given.Type.IsUnknown) {
+                    return null;
+                }
+                var gives = new Leave(new Build(maybe, maybe.Of is Ty.View ? new[] { given } : [given, Constant(Ty.Bool, 1)]));
+                said[gives] = node.Span;
+                return gives;
+            }
             if (result == Ty.None) {
                 Error("T022", node.Span, "this code gives no value, so nothing takes this one", Stand(node.Span, ""));
                 return null;
@@ -581,7 +662,12 @@ public sealed partial class Checker {
             Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", Insert(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
-        return value is { Type.IsUnknown: true } ? null : new Leave(value);
+        if (value is { Type.IsUnknown: true }) {
+            return null;
+        }
+        var leave = new Leave(value);
+        said[leave] = s.Nodes.Count > 0 ? s.Nodes[^1].Span : s.Span;
+        return leave;
     }
 
     /// <summary>An expression that ends a block of statements: a call, or a value that only <c>return</c> gives (spec/lang.md §4).</summary>
@@ -611,7 +697,17 @@ public sealed partial class Checker {
             }
             var args = ArgumentsOf(call);
             var type = MemoryType(args[0].Value);
-            var at = Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span);
+            var at = Storing(call.Span, () => Bind(args[1].Value, Ty.Ptr));
+            if (type is not null && See(at) is { } bytes) {
+                if (!bytes.Type.Writes) {
+                    Error("N011", args[1].Value.Span, $"{bytes.Type} only reads; take &[u8] to write", Stand(call.Span, ""));
+                    return null;
+                }
+                var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
+                current.Node ??= "it writes memory";
+                return Start(type, bytes, args[1].Value, args[0].Value, Stand(call.Span, "")) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
+            }
+            at = Coerce(at, Ty.Ptr, args[1].Value.Span);
             var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
             if (where is Where.Tick or Where.Migrate or Where.Shader) {
                 Error(where == Where.Shader ? "E003" : "E002", call.Span, $"store writes memory, which {(where == Where.Shader ? "shaders" : "simulation")} cannot reach; assign a state field", Stand(call.Span, ""));

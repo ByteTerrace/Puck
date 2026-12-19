@@ -12,7 +12,7 @@ public static class EffectLaws {
         ("%x = const f32 1", "floats present node gpu"), ("%x = load u32, %p + 0", "sim present node"), ("store %one, %p + 0", "sim present node"),
         ("%x = const u64 1", Cpu), ("%x = const fixed 1", Cpu), ("%x = lookup u32, @t, %one", Cpu), ("%x = rem %two, %two", Cpu), ("%x = rem %one, %one", $"{Cpu} gpu"),
         ("%x = mul.wide %w, %w", Cpu), ("%x = clmul %w, %w", Cpu), ("%x = crc32 %one, %w", Cpu), ("%x, %y = add.carry %w, %w, %no", Cpu),
-        ("%x = stack 16", Node), ("%x = address @t", Node), ("%x = address @c", Node), ("%x = convert u64, %p", Node), ("%x = convert ptr, %w", Node),
+        ("%x = const ptr null", Cpu), ("%x = address @t", "sim present node"), ("%x = stack 16", Node), ("%x = address @c", Node), ("%x = convert u64, %p", Node), ("%x = convert ptr, %w", Node),
         ("%x = atomic.add u32, %p + 0, %one", Node), ("%x = callptr puck %p() -> (u32)", Node), ("%x = cpuid %one, %one", Node), ("%x = xcr0", Node),
         ("%x = sha256.rnds2 %v, %v, %v", Node), ("%x = sha256.msg1 %v, %v", Node), ("%x = sha256.msg2 %v, %v", Node),
     ];
@@ -61,11 +61,11 @@ public static class EffectLaws {
     // ---- the language
 
     [Flags]
-    enum Fact { None = 0, Floats = 1, Node = 2, Wide = 4 }
+    enum Fact { None = 0, Floats = 1, Node = 2, Wide = 4, Views = 8 }
 
     /// <summary>A number from a number, and what it does beside.</summary>
     static readonly (string Of, Fact Does)[] Does = [
-        ("$ & 7", Fact.None), ("if f32($) > 0.5 then 1 else 0", Fact.Floats), ("if f32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, null) & 1)", Fact.Node),
+        ("$ & 7", Fact.None), ("if f32($) > 0.5 then 1 else 0", Fact.Floats), ("if f32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, four) & 1)", Fact.Views), ("i32(load(u32, null) & 1)", Fact.Node),
         ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(vec4<u32>, null).x & 1)", Fact.Node), ("i32(cpuid(0, 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
         ("i32(sha256_rnds2((1, 2, 3, 4), (1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg1((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg2((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node),
         ("if f32($) > 0.5 then i32(load(u32, null) & 1) else 0", Fact.Floats | Fact.Node),
@@ -93,7 +93,7 @@ public static class EffectLaws {
                     program += $"state {{ n: i32 = 0 }}\n{text.Replace("$", Reached(chain, of, argument), StringComparison.Ordinal)}\n";
                     var (floats, node) = (reached.HasFlag(Fact.Floats), reached.HasFlag(Fact.Node));
                     // Its own code is told of both, a call of the worse.
-                    var want = caller == "shader" ? outside || node || reached.HasFlag(Fact.Wide) ? "E003" : ""
+                    var want = caller == "shader" ? outside || node || (reached & (Fact.Wide | Fact.Views)) != 0 ? "E003" : ""
                         : floats && node && chain.Length == 0 ? "E001 E002" : node ? "E002" : floats ? "E001" : "";
                     want = wider ? $"E010 {want}".Trim() : want;
                     var c = FrontLaws.Compile(program);
@@ -103,6 +103,8 @@ public static class EffectLaws {
             }
         }
     }
+
+    const string Table = "const four: [u8; 4] = (1, 2, 3, 4)\n";
 
     static string Reached(Hop[] chain, string of, string argument) {
         var last = chain.Length - 1;
@@ -120,11 +122,11 @@ public static class EffectLaws {
             }
             var declared = chain[i] != Hop.Import;
             done += (declared ? $"interface I{i} {{\n  fn f{i}(a: i32) -> i32{(chain[i] == Hop.Pure ? " pure" : "")}\n  cost {{ operations {65536 << 2 * i}, stack {256 << 2 * i} KiB }}\n}}\n" : "")
-                + $"module M{i}{(declared ? $" implements I{i}" : "")}\n{imports}{module}export {function}";
+                + $"module M{i}{(declared ? $" implements I{i}" : "")}\n{imports}{Table}{module}export {function}";
             wider |= chain[i] == Hop.Pure && (does & (Fact.Node | Fact.Floats)) != 0;
             does = chain[i] switch { Hop.Pure => Fact.None, Hop.Interface => Fact.Node, _ => does };
             (imports, module, outside) = ($"import {(declared ? "I" : "M")}{i}\n", "", true);
         }
-        return ($"{done}module Main\n{imports}{module}", does, outside, wider);
+        return ($"{done}module Main\n{imports}{Table}{module}", does, outside, wider);
     }
 }

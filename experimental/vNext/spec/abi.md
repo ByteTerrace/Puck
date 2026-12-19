@@ -26,6 +26,7 @@ registers the way ISA 1 builds on System V's; the layout rules and PIR are alrea
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9`, in argument order among integer arguments |
 | `f32` arguments (presentation code only) | `xmm0`–`xmm7`, in order among float arguments |
 | `i128` and `u128` | two integer arguments or results each, the low word first. They pass between the functions of one module; a signature (§4) has neither |
+| Views (`lang.md` §11) | a `[T]` is two integer arguments, its address and then its length, and a `[T; N]` its address alone. As a result it is `rax` and `rdx`, and a length of 2^64 − 1, which no view has, says that there is none. A number that may not be there has its `bool` in `rdx`. A view's length at an export is the caller's promise, which its checker kept; nothing asks again |
 | Further arguments | on the stack, 8 bytes each, in argument order: the first at `[rsp + 8]` on entry |
 | Results | integer or pointer in `rax` (a second in `rdx`); `f32` in `xmm0` (a second in `xmm1`). A function called only inside its module may give more: each further one has the next 8-byte slot above the stack arguments, which its caller makes |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by whoever produces them; `bool` is 0 or 1 |
@@ -172,7 +173,8 @@ thunks its `os` module generates over addresses from `host.sym`.
 ## 4. Signatures and their hashes
 
 A signature's text is `fn(` its argument types joined by `,` `)->` and its result type, or `()` for none, with the types
-`i8 i16 i32 i64 u8 u16 u32 u64 bool f32 ptr`, no spaces: `fn(ptr,u64)->u32`, `fn()->()`. A foreign signature prefixes its
+`i8 i16 i32 i64 u8 u16 u32 u64 bool f32 ptr`, no spaces: `fn(ptr,u64)->u32`, `fn()->()`. A Puck function that gives two
+lists both, `fn(ptr,u64)->ptr,u64`. A foreign signature prefixes its
 convention: `win64 fn(ptr,u32,u64,i64)->i64`, `sysv fn(ptr)->i32`, and a variadic one ends its arguments with `,...`.
 
 ```

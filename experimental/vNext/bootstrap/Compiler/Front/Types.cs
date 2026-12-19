@@ -25,6 +25,21 @@ public abstract record Ty {
     /// <summary>A parameter that names a struct in memory: its address, in an ABI and in PIR.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
 
+    /// <summary>
+    /// <c>[T]</c>: where some elements lie and how many, which it only reads; <c>&[T]</c> writes them too (spec/lang.md §11). With a
+    /// <see cref="Count"/> its length is in its type, and it is its address alone.
+    /// </summary>
+    public sealed record View(Ty Element, bool Writes, int? Count = null) : Ty {
+        /// <summary>The most bytes a view has, whoever makes it: a loop over it is never longer than a loop may be (spec/pir.md §3.1), and no sum of two lengths wraps.</summary>
+        public const long Most = uint.MaxValue;
+        public override string ToString() => $"{(Writes ? "&" : "")}[{Element}{(Count is { } n ? $"; {n}" : "")}]";
+        public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
+        /// <summary>What its length may be.</summary>
+        public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
+    }
+    /// <summary><c>T?</c>: the result of a function that may have no answer, and nothing else's type.</summary>
+    public sealed record Maybe(Ty Of) : Ty { public override string ToString() => $"{Of}?"; }
+
     /// <summary>A struct's member. Its name is its identity in state that outlives an edit (spec/layout.md §5).</summary>
     public sealed record Member(string Name, Ty Type, Seq<string> Was);
 
@@ -64,6 +79,8 @@ public abstract record Ty {
         Array a => a with { Element = a.Element.Homed(module) },
         Table t => t with { Element = t.Element.Homed(module) },
         Ref r => new Ref((Record)r.Target.Homed(module)),
+        View v => v with { Element = v.Element.Homed(module) },
+        Maybe m => new Maybe(m.Of.Homed(module)),
         _ => this,
     };
 
@@ -89,14 +106,33 @@ public abstract record Ty {
         Enum e => [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
         _ when this == Host || this is Ref => [PType.Ptr],
+        View { Count: not null } => [PType.Ptr],
+        View => [PType.Ptr, PType.Of(Kind.U64)],
+        // A view's length says that there is none, since no view has all ones; anything else has a bool beside it.
+        Maybe { Of: View } m => m.Of.Leaves,
+        Maybe m => [.. m.Of.Leaves, PType.Bool],
         _ => [],
     };
 
     /// <summary>Whether it is or holds an array, so it is no value: PIR's values are scalars and vectors.</summary>
     public bool HoldsArray => this is Array || (this is Record r && r.Members.Any(m => m.Type.HoldsArray));
 
+    /// <summary>Whether it is or holds a view.</summary>
+    public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);
+
+    /// <summary>
+    /// A view whose elements hold views, or whose type says its length; or a reference. It names one place for good, so it stands in a parameter or a
+    /// let and nowhere else: what lies there is a buffer of the function or its caller's, whichever way the code ran (spec/lang.md §11).
+    /// </summary>
+    public bool IsPlace => this is Ref or View { Count: not null } || (this is View v && v.Element.HoldsView);
+
+    /// <summary>Whether every pattern of bits is one of its values, so that bytes may become it.</summary>
+    public bool IsTotal => this switch {
+        Plain p => p.Type.IsInt, Enum => true, Array a => a.Element.IsTotal, Record r => r.Members.All(m => m.Type.IsTotal), _ => false,
+    };
+
     /// <summary>Whether some part of it was already refused, so it has no layout.</summary>
-    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
+    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is View v && v.Element.IsBroken) || (this is Maybe m && m.Of.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
 
     /// <summary>Every scalar and vector type in it, through its arrays: what it may hold, not its values.</summary>
     public IEnumerable<PType> Parts => this switch {
@@ -123,6 +159,7 @@ public abstract record Ty {
     /// <summary>The same for any memory of node code's, where a struct may also hold addresses, as the u64 each is.</summary>
     public LType InMemory() => this switch {
         Plain { Type.Kind: Kind.Ptr } => LType.Of(Formats.Scalar.U64),
+        View { Count: null } => new StructType([new Field("at", LType.Of(Formats.Scalar.U64)), new Field("length", LType.Of(Formats.Scalar.U64))]),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.InMemory())).ToArray()),
         Array a => new ArrayType(a.Element.InMemory(), a.Count),
         _ => ToLayout(),
