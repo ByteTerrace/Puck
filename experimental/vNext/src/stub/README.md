@@ -29,9 +29,11 @@ word rings the bell the node gave, so the node ends at once, checkpointing its w
 
 `Cas.write_record` is the one way a record (the install record, a staged stub, the selector's copy) is replaced. On Windows
 the os module renames with POSIX semantics, so a reader that shares deletion is no obstacle, and `Cas` waits up to half a
-second for one that does not, then refuses (`REL23`, `spec/release.md` §4). A trial's promotion never waits on the tick
-thread: `ready` tries once, the thread's later waits try every 100 ms, and `settle` a last time once the node has returned.
-Laws `stub/record-held`, `stub/promote-held`, `stub/checkpoint-held` and `stub/selector-held`.
+second for one that does not, then refuses (`REL23`, `spec/release.md` §4). `ready` touches no file: it starts
+the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`
+tries a last time. Laws `stub/record-held`, `stub/promote-held`, `stub/checkpoint-held`, `stub/selector-held`,
+`stub/ready-no-files` (what `ready`, `wait` and `quiescent` can reach, by the stub's calls) and `stub/ready-time`. On the Surface
+(i7-1255U, 2026-12-18) `ready` takes 23 to 29 us, the record held or free.
 
 ## Measurement (M3)
 

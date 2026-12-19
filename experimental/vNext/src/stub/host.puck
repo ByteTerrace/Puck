@@ -27,8 +27,8 @@ cell state
 cell run
 
 // pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each),
-// 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32), 24 whether its promotion is
-// still to be made (u32), 32 when to try it again (u64, ns), 40 the OS thread that called ready and tries it (u64).
+// 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32), 24 the promotion
+// (u32: 0 none to make, 1 the promoter's, 2 settle's, once the node ends), 28 the install record's lock (u32: 0 free).
 cell pools
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
@@ -338,26 +338,9 @@ fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   seen(record)
   if u64(record) != 0 { exchange(u32, record + 4, 4) }
   reclaim()
-  let result = if unpromoted() then wait_promoting(at, expected, timeout) else Os.wait_u32(at, expected, timeout)
+  let result = Os.wait_u32(at, expected, timeout)
   if u64(record) != 0 { exchange(u32, record + 4, 1) }
   return result
-}
-
-// A wait on the thread that owes the promotion: it wakes between tries, so even a node that sleeps for good is promoted.
-fn wait_promoting(at: ptr, expected: u32, timeout: u64) -> u32 {
-  var left = timeout
-  promote_again()
-  while unpromoted() bound 4294967295 {
-    let part = min(left, promotion_interval)
-    let result = Os.wait_u32(at, expected, part)
-    if result != 2 { return result }
-    promote_again()
-    if left != 18446744073709551615 {
-      left = sat(left - part)
-      if left == 0 { return 2 }
-    }
-  }
-  return Os.wait_u32(at, expected, left)
 }
 
 // 16 wake: wakes count waiters on the address.
@@ -423,51 +406,77 @@ export fn mark_trial() { store(u32, address(pools) + 16, 1) }
 
 // 27 ready: the node is healthy, its worlds started and its first tick done. A trial stub promotes itself in the install
 // record (spec/release.md §5): active becomes the trial, previous the old active, the trial and its attempts cleared.
-// Otherwise, and on any later call, it does nothing. This is the node's tick thread, so ready tries once; while another
-// program holds the record, the thread's waits try again (promote_again), and the stub a last time when the node has
-// returned (settle): a promotion lost here would have the next launch roll a healthy trial back.
+// Otherwise, and on any later call, it does nothing. The node calls it on its tick thread, which touches no file: a thread
+// of the stub's makes the promotion, and tries again while another program holds the record, for a promotion lost would
+// have the next launch roll a healthy trial back. Where no thread starts, settle makes it.
 fn ready() {
   if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
   store(u32, address(pools) + 20, 1)
-  if promote(0) { return }
-  refused_record("this stub stays a trial until the record can be replaced, and tries again while it runs")
-  store(u64, address(pools) + 32, wrap(Os.now_ns() + promotion_interval))
-  store(u64, address(pools) + 40, Os.thread_id())
   exchange(u32, address(pools) + 24, 1)
+  Os.thread(address(promoter), address(pools), 65536)
 }
 
-// Between two tries of a promotion: each costs the tick thread one open of the record while a program holds it.
-const promotion_interval: u64 = 100000000
-
-// Whether the calling thread owes the promotion.
-fn unpromoted() -> bool { return add(u32, address(pools) + 24, 0) != 0 and load(u64, address(pools) + 40) == Os.thread_id() }
-
-fn promote_again() {
-  let now = Os.now_ns()
-  if not unpromoted() or now < load(u64, address(pools) + 32) { return }
-  store(u64, address(pools) + 32, wrap(now + promotion_interval))
-  if Cas.held(store_root(), "install") or not promote(0) { return }
-  exchange(u32, address(pools) + 24, 0)
+// The promoter's thread: each try waits for the record as every writer does (Cas.write_record), and says REL23 when that
+// was not enough; between tries it rests 0.5 s, then twice as long each time up to 8 s. It ends once the promotion is made
+// or the node has ended.
+fn promoter(given: ptr) -> u32 {
+  var rest: u64 = 500000000
+  while add(u32, address(pools) + 24, 0) == 1 bound 4294967295 {
+    lock_record()
+    if add(u32, address(pools) + 24, 0) == 1 {
+      if promote() {
+        exchange(u32, address(pools) + 24, 0)
+      } else {
+        refused_record("this stub stays a trial until the record can be replaced, and tries again while it runs")
+      }
+    }
+    unlock_record()
+    Os.wait_u32(address(pools) + 24, 1, rest)
+    rest = min(wrap(rest * 2), 8000000000)
+  }
+  return 0
 }
 
-// The node has returned for good: the promotion's last try, with the store's patience.
+// One thread at a time reads the install record and replaces it.
+fn lock_record() {
+  while exchange(u32, address(pools) + 28, 1) != 0 bound 4294967295 { Os.wait_u32(address(pools) + 28, 1, 18446744073709551615) }
+}
+
+fn unlock_record() {
+  exchange(u32, address(pools) + 28, 0)
+  Os.wake(address(pools) + 28, 1)
+}
+
+// The node is ending: a promotion still to be made is settle's from here, so the promoter starts no other try.
+fn stop_promoter() {
+  if exchange(u32, address(pools) + 24, 0) == 0 { return }
+  exchange(u32, address(pools) + 24, 2)
+  Os.wake(address(pools) + 24, 0xFFFFFFFF)
+}
+
+// The node has returned for good: the promotion's last try.
 export fn settle() {
-  if exchange(u32, address(pools) + 24, 0) == 0 or promote(Cas.patience_ns()) { return }
-  refused_record("this stub is still a trial, so the next launch runs the active stub")
+  stop_promoter()
+  lock_record()
+  if exchange(u32, address(pools) + 24, 0) != 0 and not promote() {
+    refused_record("this stub is still a trial, so the next launch runs the active stub")
+  }
+  unlock_record()
 }
 
-// REL23: a record the store could not replace, why, and what follows.
+// REL23: a record the store could not replace, why, and what follows, in one write, for the node logs beside it.
 fn refused_record(consequence: ptr) {
-  Os.out("refused REL23: the install record could not be replaced (", 57)
-  Os.out(Cas.failure(), Bytes.length(Cas.failure(), 4096))
-  Os.out("); ", 3)
-  Os.out(consequence, Bytes.length(consequence, 256))
-  Os.out("\n", 1)
+  let line = stack(4096)
+  var n = Bytes.append(line, 0, "refused REL23: the install record could not be replaced (")
+  n = Bytes.append(line, u32(min(n, 64)), Cas.failure())
+  n = Bytes.append(line, u32(min(n, 2400)), "); ")
+  n = Bytes.append(line, u32(min(n, 2403)), consequence)
+  n = Bytes.append(line, u32(min(n, 2700)), "\n")
+  Os.out(line, min(n, 4095))
 }
 
-// Makes this trial the active stub in the install record, waiting up to patience ns for a program that holds it; true once
-// there is nothing left to do.
-fn promote(patience: u64) -> bool {
+// Makes this trial the active stub in the install record, which the caller has locked; true once there is nothing left to do.
+fn promote() -> bool {
   let record = stack(4096)
   let count = Cas.read_record(store_root(), "install", record, 4095)
   if count == 18446744073709551615 { return false }
@@ -512,7 +521,7 @@ fn promote(patience: u64) -> bool {
     }
     at = wrap(end + 1)
   }
-  return Cas.replace_record(store_root(), "install", out, length, patience)
+  return Cas.write_record(store_root(), "install", out, length)
 }
 
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
@@ -522,6 +531,14 @@ fn quit() -> ptr { return Os.quit_cell() }
 // in place of the one it had, the lines sorted by WorldId after the world lines, and the record replaced atomically; 0 ok,
 // 1 no record or it could not be written, 2 no world line has that WorldId (a replay's world keeps none).
 fn checkpoint(world: ptr, digest: ptr) -> u32 {
+  stop_promoter()      // the node checkpoints as it ends
+  lock_record()
+  let code = keep_checkpoint(world, digest)
+  unlock_record()
+  return code
+}
+
+fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
   let record = stack(4096)
   let count = Cas.read_record(store_root(), "install", record, 4095)
   if count == 18446744073709551615 { return 1 }

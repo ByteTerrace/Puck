@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -18,7 +19,7 @@ public static partial class StubLaws {
         return InstallRecord.Parse(reader.ReadToEnd());
     }
 
-    // Ready, then asleep until the quit rings: no tick ever comes to try again in.
+    // Ready, then asleep until the quit rings.
     const string ReadyThenAsleep = """
           host.ready()
           host.log("ready", 5)
@@ -58,32 +59,142 @@ public static partial class StubLaws {
                     var said = Said(p, l => l == "ready");
                     Assert.True(said.Contains("ready"), $"{name}: the node runs; it said:\n{string.Join('\n', said)}");
                     var blocked = Windows && !share.HasFlag(FileShare.Delete);
-                    Assert.Equal(blocked ? a.Hex : b.Hex, Peek(store).Active.ToString(), $"{name}: the active stub while the record is read");
-                    Assert.Equal(blocked ? 1 : 0, said.Count(l => l.StartsWith("refused REL23: ", StringComparison.Ordinal)), $"{name}: refusals logged:\n{string.Join('\n', said)}");
+                    static bool Refused(string l) => l.StartsWith("refused REL23: ", StringComparison.Ordinal);
+                    void Promoted(string when) => Assert.True(SpinWait.SpinUntil(() => Peek(store).Active.ToString() == b.Hex, 5000), $"{name}: promoted within 5 s {when}");
+                    if (blocked) {
+                        said = Said(p, Refused);
+                        Assert.True(said.Any(Refused), $"{name}: REL23 is logged; it said:\n{string.Join('\n', said)}");
+                        Assert.Equal(a.Hex, Peek(store).Active.ToString(), $"{name}: the active stub while the record is held");
+                    } else {
+                        Promoted("under the reader");
+                    }
                     Assert.Equal(before, new StreamReader(held).ReadToEnd(), $"{name}: the reader reads the record it opened");
                     if (release) {
                         held.Dispose();
-                        var watch = Stopwatch.StartNew();
-                        while (Peek(store).Active.ToString() != b.Hex) {
-                            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"{name}: promoted within 5 s of the reader's end");
-                            Thread.Sleep(20);
-                        }
+                        Promoted("of the reader's end");
                     }
                     var ending = Stopwatch.StartNew();
                     var rest = Quit(p);
                     Assert.True(ending.Elapsed < TimeSpan.FromSeconds(5), $"{name}: the stub ends in {ending.Elapsed.TotalSeconds:0.0} s, within Windows' 5 s for a closing program");
                     var lost = blocked && !release;
-                    Assert.Equal(lost ? 1 : 0, rest.Count(l => l.StartsWith("refused REL23: ", StringComparison.Ordinal)), $"{name}: refusals at the end:\n{string.Join('\n', rest)}");
-                    if (lost) {
-                        Assert.Equal(before, new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete)).ReadToEnd(), $"{name}: the record is as it was");
-                    } else {
-                        var r = Peek(store);
-                        Assert.Equal((b.Hex, a.Hex, Digest.Zero, 0), (r.Active.ToString(), r.Previous.ToString(), r.Trial, r.Attempts), $"{name}: the trial is active, the old stub previous");
+                    Assert.Equal(lost ? 1 : 0, rest.Count(l => Refused(l) && l.EndsWith("the next launch runs the active stub", StringComparison.Ordinal)), $"{name}: the last refusal:\n{string.Join('\n', rest)}");
+                    using (var now = new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete))) {
+                        if (lost) {
+                            Assert.Equal(before, now.ReadToEnd(), $"{name}: the record is as it was");
+                        } else {
+                            var r = InstallRecord.Parse(now.ReadToEnd());
+                            Assert.Equal((b.Hex, a.Hex, Digest.Zero, 0), (r.Active.ToString(), r.Previous.ToString(), r.Trial, r.Attempts), $"{name}: the trial is active, the old stub previous");
+                        }
                     }
                 } finally {
                     Killed(p);
                 }
                 Assert.Equal(0, Directory.GetFiles(Path.Combine(store, "tmp")).Length, $"{name}: nothing left in tmp");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The tick thread touches no file for a promotion: what ready, wait and quiescent can reach, through every call in the
+    /// stub, is named here in full, and none of it opens, reads, writes or renames anything. (ready starts the promoter, which
+    /// is an address and no call.)
+    /// </summary>
+    [Law("stub/ready-no-files")]
+    public static void ReadyNoFiles() {
+        NoFiles(ExecutablePlatform.Windows, ["CloseHandle", "CreateThread", "GetCurrentThreadId", "GetLastError", "RtlDeleteFunctionTable", "Sleep", "VirtualAlloc", "VirtualFree", "WaitOnAddress"], "CreateFileA");
+        // syscall: gettid and futex, the only numbers os.thread_id and os.wait_u32 give it
+        NoFiles(ExecutablePlatform.Linux, ["__errno_location", "madvise", "mmap", "mprotect", "munmap", "nanosleep", "pthread_attr_init", "pthread_attr_setstacksize", "pthread_create", "pthread_detach", "syscall"], "open");
+    }
+
+    static void NoFiles(ExecutablePlatform platform, string[] free, string opens) {
+        var c = new Compiler.Session().Compile([.. StubFiles(platform).Select(f => new Compiler.Source(Path.GetRelativePath(Src, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        // Every foreign function the body reaches, with the calls that lead there.
+        Dictionary<string, string> Reached(string function) {
+            var (seen, found) = (new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal));
+            void Walk(string module, string name, string path) {
+                if (!seen.Add($"{module}.{name}")) {
+                    return;
+                }
+                var pir = c.Modules[module].Pir!;
+                foreach (var instruction in Pir.Rewrite.All(pir.Functions.Single(f => f.Name == name).Body)) {
+                    Assert.True(instruction is not Pir.CallPointer, $"{path} calls through a pointer, which this law cannot follow");
+                    if (instruction is not Pir.Call call) {
+                        continue;
+                    }
+                    if (pir.Functions.Any(f => f.Name == call.Callee)) {
+                        Walk(module, call.Callee, $"{path} > {call.Callee}");
+                    } else if (pir.Externals.SingleOrDefault(e => e.Name == call.Callee) is { } e) {
+                        if (c.Modules.ContainsKey(e.Library)) {
+                            Walk(e.Library, e.Symbol, $"{path} > {e.Library}.{e.Symbol}");
+                        } else {
+                            found.TryAdd(e.Symbol, path);
+                        }
+                    }
+                }
+            }
+            Walk("Host", function, function);
+            return found;
+        }
+        var others = new List<string>();
+        foreach (var function in new[] { "ready", "wait", "quiescent" }) {
+            var reached = Reached(function);
+            Console.WriteLine($"{platform}: {function} reaches {string.Join(", ", reached.Keys.Order(StringComparer.Ordinal))}");
+            others.AddRange(reached.Where(r => !free.Contains(r.Key)).Select(r => $"{r.Key} by {r.Value}"));
+        }
+        Assert.True(others.Count == 0, $"{platform}: a file call, or one this law must learn is none: {string.Join("; ", others)}");
+        var writer = Reached("promoter");
+        Assert.True(writer.ContainsKey(opens), $"the walk sees the promoter's file calls: {string.Join(", ", writer.Keys)}");
+    }
+
+    /// <summary>
+    /// What the promotion costs the thread that called ready, with the record free and held: ready itself, and 200 waits of
+    /// 1 ms beside the promoter's tries. A record; the bar is that ready returns long before the half second a held record costs.
+    /// </summary>
+    [Law("stub/ready-time", Slow = true)]
+    public static void ReadyTime() => ReadyTimeAsync().GetAwaiter().GetResult();
+
+    static async Task ReadyTimeAsync() {
+        var (a, b) = (StubA, StubB);
+        // run's body, then a function whose last brace is the one Installed puts after run's.
+        const string run = """
+              let word = stack(8)
+              store(u32, word, 0)
+              let before = host.now_ns()
+              host.ready()
+              let after = host.now_ns()
+              say(host, wrap(after - before))
+              for i in 0..200 {
+                let from = host.now_ns()
+                let woken = host.wait(word, 0, 1000000)
+                let to = host.now_ns()
+                say(host, wrap(to - from))
+              }
+              return 0
+            }
+            fn say(host: Host, value: u64) {
+              let text = stack(20)
+              var rest = value
+              for i in 0..20 {
+                store(u8, text + (19 - u64(i)), u8(48 + rest % 10))
+                rest = rest / 10
+              }
+              host.log(text, 20)
+            """;
+        foreach (var held in new[] { false, true }) {
+            var (store, _, server, _) = await Installed("ready-time", run, a.Hex, b.Hex, a, b);
+            await using (server) {
+                var install = Path.Combine(store, "install");
+                File.WriteAllText(install, File.ReadAllText(install).Replace("attempts 0", "attempts 1", StringComparison.Ordinal));
+                using var reader = held ? Hold(install, FileShare.Read) : null;
+                var ran = Run("run", store, "--trial");
+                Assert.Equal(0, ran.Exit, $"the node ends: {ran.Output[..Math.Min(400, ran.Output.Length)]}");
+                var ns = ran.Output.Split('\n').Where(l => l.Length > 0 && l.All(char.IsAsciiDigit)).Select(double.Parse).ToArray();
+                Assert.Equal(201, ns.Length, "ready's time and each wait's");
+                var waits = ns[1..].Order().ToArray();
+                Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"the record {(held ? "held" : "free")}: ready {ns[0] / 1e3:0.0} us; 1 ms waits: median {waits[100] / 1e6:0.000} ms, p99 {waits[198] / 1e6:0.000}, longest {waits[^1] / 1e6:0.000}"));
+                Assert.Equal(Windows && held, ran.Output.Contains("refused REL23: ", StringComparison.Ordinal), "the promoter was refused only under the reader");
+                Assert.True(ns[0] < 100e6, $"ready took {ns[0] / 1e6:0.0} ms");
             }
         }
     }

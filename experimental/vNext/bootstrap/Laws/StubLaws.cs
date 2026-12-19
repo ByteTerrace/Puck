@@ -1067,8 +1067,8 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// A trial that crashes before ready is rolled back, and the active stub runs; a node that crashes after ready has
-    /// already promoted its stub, and a crash is not the stub's to roll back.
+    /// A trial that crashes before ready is rolled back, and the active stub runs; a node that crashes a second
+    /// after ready has had its stub promoted by the promoter's thread, and that crash is not the stub's to roll back.
     /// </summary>
     [Law("stub/selector-crash", Slow = true)]
     public static void SelectorCrash() => SelectorCrashAsync().GetAwaiter().GetResult();
@@ -1084,7 +1084,7 @@ public static partial class StubLaws {
             Assert.Equal((a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the record after the crash");
         }
         var b = StubB;
-        var (late, _, lateServer, _) = await Installed("selector-crash-after-ready", "  host.ready()\n  return load(u32, ptr(u64(8)))", a.Hex, b.Hex, a, b);
+        var (late, _, lateServer, _) = await Installed("selector-crash-after-ready", "  host.ready()\n  let word = stack(8)\n  store(u32, word, 0)\n  let woken = host.wait(word, 0, 1000000000)\n  return load(u32, ptr(u64(8)))", a.Hex, b.Hex, a, b);
         await using (lateServer) {
             var ran = Select(late);
             Assert.True(ran.Exit != 0 && ran.Output == "", $"a node that crashes after ready ends the run (exit {ran.Exit}, '{ran.Output}')");

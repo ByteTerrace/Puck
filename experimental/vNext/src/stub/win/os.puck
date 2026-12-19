@@ -173,14 +173,6 @@ export fn in_use() -> bool {
   return code == 32 or code == 5
 }
 
-// Whether path can be replaced now, as far as its other readers go: asks for the right to delete it, and deletes nothing.
-export fn replaceable(path: ptr) -> bool {
-  let file = handle(CreateFileA(path, 0x10000, 7, null, 3, 0x80, null))
-  if file == 0 { return not in_use() }
-  CloseHandle(ptr(file))
-  return true
-}
-
 // After a rename the directory is durable already on Windows (see rename); Linux syncs it.
 export fn sync_dir(path: ptr) -> bool { return true }
 

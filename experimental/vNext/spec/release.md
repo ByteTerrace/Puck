@@ -151,13 +151,23 @@ times each, the same every time):
 So the store renames with POSIX semantics and then flushes the file: the reader goes on reading the old bytes, and the
 next one to open the name gets the new. `ReplaceFileW` does no more and needs the old file to exist. (`MoveFileEx`
 remains for a file system without those semantics.) Under a reader that does not share deletion nothing works until it
-lets go, so a writer tries again every 10 ms for up to half a second and then refuses with `REL23`, the old record whole:
-Windows gives a closing program 5 s, and a quit may replace the record five times (a promotion and four worlds'
-checkpoint lines), so this spends at most half of it waiting. Every record and every staged stub is written this way.
-A promotion (§5's acknowledgement) runs on the node's tick thread, which must not wait: `host.ready` tries once, says
-`REL23` if it could not, and then tries every 100 ms for as long as the node runs and once more, with the half second,
-after it returns. Only a program that holds the record through all of that leaves the stub a trial, which the next
-launch rolls back; the log says so.
+lets go, so a writer tries again every 10 ms for up to half a second and then refuses with `REL23`, the old record whole.
+Every record and every staged stub is written this way.
+
+The half second comes from the time a closing program has. Windows ends it 5 s after a console's close, logoff or shutdown
+event (`SPI_GETHUNGAPPTIMEOUT` and `SPI_GETWAITTOKILLTIMEOUT`, 5,000 ms by default:
+[HandlerRoutine, Timeouts](https://learn.microsoft.com/en-us/windows/console/handlerroutine#timeouts)), and a window may delay
+`WM_ENDSESSION` as long
+([Shutdown changes for Windows Vista](https://learn.microsoft.com/en-us/windows/win32/shutdown/shutdown-changes-for-windows-vista)).
+In that time a quit may wait for a promotion's try under way, write four worlds' checkpoint lines and try the promotion
+once more: six waits, 3 s at most, with 2 s left for the work. A user may set the system's times shorter.
+
+The acknowledgement of a trial touches no file on the node's thread: `host.ready` only starts a thread of the stub's, the
+promoter, which makes it. Each try that fails says `REL23`; the promoter rests 0.5 s after the first and
+twice as long after each next, up to 8 s, until the node ends, and the stub tries a last time once it has returned. One lock
+covers each reading and replacement of the record by the promoter, `host.checkpoint` and that last try. Only a program that
+holds the record through all of that, or a crash before a try succeeds, leaves the stub a trial, which the next launch
+rolls back; the log says so.
 
 With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
 shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a

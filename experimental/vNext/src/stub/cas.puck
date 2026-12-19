@@ -194,28 +194,12 @@ export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
   return finish(writer, root, name)
 }
 
-// How long a record's writer waits for another program to let go of the old file (spec/release.md §4): Windows ends a
-// closing program after 5 s, in which a quit may replace the install record five times (a promotion and four worlds'
-// checkpoint lines), so a half second each leaves half of it for the work itself.
+// How long a record's writer waits for another program to let go of the old file (spec/release.md §4 derives it).
 const patience: u64 = 500000000
-
-export fn patience_ns() -> u64 { return patience }
 
 // Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
 // synced (spec/release.md §4). While another program holds the old file against it, it tries again until its patience ends.
-export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool { return replace_record(root, record, bytes, count, patience) }
-
-// Whether another program holds the named record open so that it cannot be replaced now.
-export fn held(root: ptr, record: ptr) -> bool {
-  let path = stack(1024)
-  let p = Bytes.append(path, 0, root)
-  Bytes.append(path, u32(min(p, 512)), "/")
-  Bytes.append(path, u32(min(p, 512) + 1), record)
-  return not Os.replaceable(path)
-}
-
-// write_record with the caller's patience in nanoseconds; 0 tries once.
-export fn replace_record(root: ptr, record: ptr, bytes: ptr, count: u64, wait: u64) -> bool {
+export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
   if not ensure(root) { return false }
   let random = stack(16)
   if not Os.random(random, 16) { return note("random for", root) }
@@ -238,7 +222,7 @@ export fn replace_record(root: ptr, record: ptr, bytes: ptr, count: u64, wait: u
   Bytes.append(path, u32(min(p, 512) + 1), record)
   let from = Os.now_ns()
   var renamed = Os.rename(temporary, path, true)
-  while not renamed and Os.in_use() and wrap(Os.now_ns() - from) < wait bound 4294967295 {
+  while not renamed and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(10)
     renamed = Os.rename(temporary, path, true)
   }
