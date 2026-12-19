@@ -135,6 +135,10 @@ public static class Runner {
                 (left, floor) = (settled - floor, settled);
             }
             try {
+                if (Desktop.Mine) {
+                    Desktop.LetGo();
+                    throw new LawFailure($"it still has the desktop; dispose its turn, on the thread that took it{(thrown is null ? "" : $" (and it failed: {thrown.Message})")}");
+                }
                 if (thrown is not null) {
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
                 }

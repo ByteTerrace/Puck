@@ -78,6 +78,70 @@ static class RunnerLaws {
     static byte[]? leaked;
 
     /// <summary>
+    /// Memory that is there for a moment as a law ends, such as a background compile's, is gone later. Were the next laws still measured from
+    /// the level it made, so much of what they leak and take would not be seen.
+    /// </summary>
+    [Law("runner/floor-falls")]
+    static void FloorFalls() {
+        const long MiB = 1L << 20;
+        var held = 10 * MiB;
+        void Holds(long more, long kept) {
+            held += more * MiB;
+            Thread.Sleep(60);
+            held -= (more - kept) * MiB;
+        }
+        Law[] laws = [
+            new("a/ends-busy", () => held += 8 * MiB), new("b/idle", () => held -= 8 * MiB), new("c/leaks", () => Holds(26, 26)),
+            new("d/ends-busy", () => held += 8 * MiB), new("e/idle", () => held -= 8 * MiB), new("f/takes", () => Holds(85, 0)),
+        ];
+        using var output = new StringWriter();
+        Runner.Run([], laws, output, new Meter(() => held, () => 0, () => { }));
+        var text = output.ToString();
+        Assert.True(text.Contains("FAIL c/leaks", StringComparison.Ordinal) && text.Contains("it leaks: 26 MiB", StringComparison.Ordinal), text);
+        Assert.True(text.Contains("FAIL f/takes", StringComparison.Ordinal) && text.Contains("it took 85 MiB", StringComparison.Ordinal), text);
+    }
+
+    /// <summary>The meter counts what this process has had given to it, so a system short of memory that takes pages away from it changes nothing.</summary>
+    [Law("runner/meter-under-pressure")]
+    static unsafe void Pressure() {
+        const nuint Bytes = 48u << 20;
+        var before = Meter.Own.Settled();
+        var at = Native.Memory.Allocate(Bytes);
+        try {
+            new Span<byte>((void*)at, (int)Bytes).Fill(7);
+            static double MiB(long bytes) => bytes / 1048576.0;
+            var held = Meter.Own.Held - before;
+            Assert.True(Math.Abs(MiB(held) - 48) < 4, $"48 MiB written are held: {MiB(held):0.0}");
+            var resident = Resident();
+            PageOut(at, Bytes);
+            var left = Resident();
+            if (left > resident - (24L << 20)) {
+                throw new LawFailure($"not run: the system took back only {MiB(resident - left):0.0} of 48 MiB when asked to (no swap?)");
+            }
+            Assert.True(Math.Abs(MiB(Meter.Own.Held - before) - 48) < 4, $"and held still, with {MiB(resident - left):0.0} MiB of it out of memory: {MiB(Meter.Own.Held - before):0.0}");
+        } finally {
+            Native.Memory.Free(at, Bytes);
+        }
+    }
+
+    static long Resident() {
+        using var p = Process.GetCurrentProcess();
+        return p.WorkingSet64;
+    }
+
+    /// <summary>Asks the system to put pages out of memory: MADV_PAGEOUT on Linux (madvise(2)), and on Windows the whole working set.</summary>
+    static void PageOut(nint at, nuint bytes) {
+        if (OperatingSystem.IsWindows()) {
+            _ = K32EmptyWorkingSet(-1);
+        } else {
+            _ = madvise(at, bytes, 21);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern int K32EmptyWorkingSet(nint process);
+    [System.Runtime.InteropServices.DllImport("libc")] static extern int madvise(nint at, nuint bytes, int advice);
+
+    /// <summary>
     /// A shared fixture's cost is its own: whichever law asks first, each law has the same verdict and took the same, and a fixture past its
     /// own bounds is named with the law that asked. One made of another is charged for its own part.
     /// </summary>
@@ -174,7 +238,7 @@ static class RunnerLaws {
         } catch (LawFailure e) when (e.NotRun) {
             taken = false;
         }
-        Assert.True(!taken, "a law does not take the desktop while another program has it");
+        Assert.True(!taken, $"a law does not take the desktop while another program has it{(holder.HasExited ? $"; that program ended with {holder.ExitCode}" : "")}");
         Ends(holder);
         using (Desktop.Turn(TimeSpan.FromSeconds(20))) {
             Ends(Outsider(500, "busy"));

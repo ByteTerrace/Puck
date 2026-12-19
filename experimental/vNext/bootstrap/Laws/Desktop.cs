@@ -11,8 +11,12 @@ public static class Desktop {
     const string Name = "puck-vnext-laws-desktop";
     static readonly TimeSpan Patience = TimeSpan.FromMinutes(5);
 
-    /// <summary>Turns this thread holds: a law may take the desktop again inside its own.</summary>
+    /// <summary>Turns this thread holds, since a law may take the desktop again inside its own, and the first of them.</summary>
     [ThreadStatic] static int held;
+    [ThreadStatic] static Held? first;
+
+    /// <summary>Whether this thread has the desktop now.</summary>
+    public static bool Mine => held > 0;
 
     /// <summary>Waits for the desktop and holds it until disposed, on one thread.</summary>
     public static IDisposable Turn(TimeSpan? wait = null) {
@@ -41,13 +45,26 @@ public static class Desktop {
             throw;
         }
         held = 1;
-        return new Held(own);
+        return first = new Held(own);
+    }
+
+    /// <summary>Gives the desktop back for a law that kept it.</summary>
+    internal static void LetGo() {
+        held = 1;
+        first!.Dispose();
     }
 
     sealed class Held(Mutex? own) : IDisposable {
+        bool given;
+
         public void Dispose() {
+            if (given) {
+                return;
+            }
+            given = true;
             held--;
             if (own is not null) {
+                first = null;
                 try {
                     if (Windows.Beside) {
                         Windows.Give();
