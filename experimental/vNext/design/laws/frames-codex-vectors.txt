@@ -1,0 +1,28 @@
+bug: FC40 decode a switch by returning the invalid previous half as current
+in: bootstrap/Formats/StateHash.cs
+- return slot with { Previous = previous, Current = r.Bytes(presentSize, "current half").ToArray() };
++ return slot with { Previous = previous, Current = slot.Flags == 0 ? previous : r.Bytes(presentSize, "current half").ToArray() };
+laws: present/after-switch
+
+bug: FC41 emit no barriers
+in: bootstrap/Formats/FrameProgram.cs
+- w.U32(p.Barriers.Count);
+-             foreach (var b in p.Barriers) {
+-                 w.U32(b.Resource).U32(b.Before).U32(b.After);
+-             }
++ w.U32(0);
+laws: frame/color-write-after-write
+
+bug: FC42 stall the message pump on system key down
+in: src/os/win/win.puck
+- if peek(load(ptr, os + peek_fn), msg, hwnd, 0, 0, 1) == 0 { break }
++ if peek(load(ptr, os + peek_fn), msg, hwnd, 0, 0, 1) == 0 { break }
++     if load(u32, msg + 8) == 0x104 { let woken = host.wait(os + closing, 0, 350000000) }
+laws: os-win/alt
+
+bug: FC43 stop rendering for two seconds just after the first frame report
+in: src/node/frames.puck
+- let gap = sat(load(u64, mine + r_began) - load(u64, last + r_began))
++ if load(u64, mine + r_id) == 315 { let woken = host.wait(word(area, quit), 0, 2200000000) }
++   let gap = sat(load(u64, mine + r_began) - load(u64, last + r_began))
+laws: os-win/resizing
