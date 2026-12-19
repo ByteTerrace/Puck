@@ -39,6 +39,10 @@ activation tick without a switch in the input stream.
 | 1 ready | the worker | a generation is whole, and may switch at tick `at` or the first after it |
 | 2 switched, 3 refused at its tick | the tick thread | the worker reports it, then sets 0 |
 
+Before acknowledging an update the worker reserves a retirement place for the running generation. A refusal gives
+the place back. After a switch the old generation keeps it until reclaimed. Each time the worker wakes it reclaims
+across the whole table before admitting offers, so a later world can free a place for an earlier one.
+
 A **generation** is a plan in memory: its index and seats' types in the scratch pool, its arena and present region in the
 worlds pool, its code in the stub's code pool. A world has three places for one. Its sealed inputs and `TickEnv`s lie beside
 them in a ring, which the next plan takes over when it fits, so a world takes exactly the `cpu need` its composer gave
@@ -61,8 +65,8 @@ A frame calls `watch(node, world, true)` once. Each frame, `scene(node, world, o
 (0: none yet) with its present region, schema, frame program and rate. The frame pins a slot of that region
 (`presents.puck`), draws, and unpins it. When the GPU is done with every older scene it calls `drawn(host, node, world, number)`,
 and only then may an older plan's memory go. A tick never waits for a frame: with every other slot pinned the tick goes
-unpublished, and an undrawn plan only makes the next offer wait. After `watch(node, world, false)` no frame holds a plan, and
-what was held goes when the worker next wakes.
+unpublished, and an undrawn plan only makes the next offer wait. `watch(node, world, false)` releases the frame's
+hold and wakes the worker even when no more frames will be drawn.
 
 ## What this node does not do yet
 

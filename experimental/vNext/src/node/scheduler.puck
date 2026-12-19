@@ -78,8 +78,12 @@ state {
 }
 
 // Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit,
-// 40 the event ring once initialized.
+// 40 the event ring once initialized, 48 the frame callback's wake function.
 cell pools
+
+// watch has no Host argument. Keep the wake callback (HostTable v1 entry 16, spec/abi.md §5) in the binding.
+foreign puck { fn wake(address_word: ptr, count: u32) }
+fn bind_wake(table: ptr) { store(ptr, address(pools) + 48, load(ptr, table + 56 + 16 * 8)) }
 
 struct Kit { plan: ptr program: ptr sealed: ptr }
 struct Live { tape: ptr length: u64 }
@@ -900,6 +904,13 @@ struct Scene { region: ptr schema: ptr frame: ptr present: u32 rate: u32 }
 
 export fn watch(node: &State, i: u32, on: bool) {
   let was = exchange(u32, address(node.worlds[min(i, worlds_most - 1)].watched), if on then 1 else 0)
+  if was != 0 and not on {
+    let signal = load(ptr, address(pools) + 48)
+    if signal != null {
+      let rung = add(u32, address(node.work), 1)
+      wake(signal, address(node.work), 1)
+    }
+  }
 }
 
 export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
@@ -970,6 +981,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     return false
   }
   Devices.open(devices())
+  bind_wake(host)
   store(ptr, address(pools) + 40, devices())
   if table != worlds_most or Boots.worlds(boot) > worlds_most {
     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
