@@ -31,6 +31,99 @@ public static class NodeAdmissionLaws {
         Assert.Equal(1UL, h.Call(Scheduler, "offer", h.Table, h.Block, i, names, names + 32, at), $"world {i} takes the offer");
     }
 
+    [Law("front/host-interface")]
+    public static unsafe void HostInterface() {
+        const string source = """
+            module Probe
+            export fn digest() -> ptr { return address(host_interface_hash) }
+            export fn octet(i: u32) -> u8 { return host_interface_hash[min(i, 31)] }
+            """;
+        static Compiled Compile(string text) => new Session().Compile([new Source("host.puck", text)], false);
+        using var probe = new MappedModules(Compile(source), "Probe");
+        var expected = HostTable.InterfaceHash.Bytes;
+        Assert.Bytes(expected, new ReadOnlySpan<byte>((void*)probe.Call("Probe", "digest"), 32), "the built-in table names the ABI puckc uses");
+        for (var i = 0; i < 32; i++) {
+            Assert.Equal(expected[i], (byte)probe.Call("Probe", "octet", i), $"host interface byte {i}");
+        }
+        foreach (var (body, code) in new[] {
+            ("const host_interface_hash: u32 = 0", "N002"),
+            ("fn past() -> u8 { return host_interface_hash[32] }", "R005"),
+            ("tick { let byte = host_interface_hash[0] }", "E002"),
+        }) {
+            var c = Compile($"module Probe\n{body}\n");
+            Assert.Equal(code, string.Join(" ", c.Diagnostics.Select(d => d.Code)), body);
+        }
+    }
+
+    // Record the world's tick counters at the instant of the real call, including duplicate calls the stub ignores.
+    [Law("node/ready")]
+    public static unsafe void Ready() {
+        const string source = """
+            module Probe
+            cell seen
+            export fn observe(a: ptr, b: ptr) {
+              store(ptr, address(seen), a)
+              store(ptr, address(seen) + 8, b)
+            }
+            export fn ready() {
+              store(u64, address(seen) + 16, load(u64, load(ptr, address(seen))))
+              store(u64, address(seen) + 24, load(u64, load(ptr, address(seen) + 8)))
+              let was = add(u32, address(seen) + 32, 1)
+            }
+            export fn result() -> ptr { return address(seen) }
+            """;
+        foreach (var both in new[] { true, false }) {
+            using var probe = new MappedModules(new Session().Compile([new Source("ready.puck", source)], false), "Probe");
+            using var h = Host();
+            var ids = new[] { Slice.World, Digest.Of("another world"u8) }.Order().ToArray();
+            probe.Call("Probe", "observe", h.Place("worlds[0]/tick").At, h.Place("worlds[1]/tick").At);
+            var entry = HostTable.Entries.ToList().FindIndex(e => e.Name == "ready");
+            *(nint*)(h.Table + HostTable.Offset(entry)) = probe.Address("Probe", "ready");
+            h.Start(Boot(Recorded(h, ids[0], 5), Recorded(h, ids[1], both ? 3 : 0)));
+            h.Settle();
+            Stop(h);
+            var seen = (ulong*)probe.Call("Probe", "result");
+            Assert.Equal(both ? (1UL, 1UL, 1UL) : (0UL, 0UL, 0UL), (seen[2], seen[3], seen[4]), "ready once at the first completed ticks, never if a world did not tick");
+            var events = (nint)h.Call(Scheduler, "events");
+            Assert.True(events != 0 && *(uint*)events == 1024, "the node initializes ring capacity before the first pump");
+        }
+    }
+
+    [Law("node/trial", Slow = true)]
+    public static void Trial() {
+        using var store = new StoreDirectory();
+        store.Put(Node.Products.Concat(Slices.First.Products));
+        var slice = Slices.First.Worlds.Single().Plan.Encode();
+        var node = Product.Plan.Encode();
+        var active = Digest.Of("active"u8);
+        var trial = Digest.Of("trial"u8);
+        var zero = Digest.Zero;
+        var platform = OperatingSystem.IsWindows() ? "win" : "linux";
+        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {store.Put(node)} {node.Length}\nworld slice {store.Put(slice)} {slice.Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
+        var path = Path.Combine(store.Path, "install");
+        File.WriteAllText(path, $"puck-install 1\nchannel test\nactive {active}\nprevious {zero}\ntrial {trial}\nattempts 1\nmanifest {manifest}\nsequence 1\n");
+        using var p = StubLaws.Start("run", store.Path, "--trial");
+        try {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (!p.HasExited && timer.Elapsed.TotalSeconds < 20) {
+                using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(file);
+                var record = InstallRecord.Parse(reader.ReadToEnd());
+                if (record.Active == trial) {
+                    Assert.Equal((active, zero, 0, 1), (record.Previous, record.Trial, record.Attempts, record.Worlds.Count), "the trial is promoted with its world installed");
+                    return;
+                }
+                Thread.Sleep(10);
+            }
+            throw new LawFailure($"the running slice did not promote its stub within 20 seconds, exited={p.HasExited}");
+        } finally {
+            if (!p.HasExited) {
+                p.Kill(true);
+                p.WaitForExit(10_000);
+            }
+        }
+    }
+
     [Law("node/boot-refusal")]
     public static void BootRefusal() {
         using var h = Host();
