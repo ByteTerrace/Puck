@@ -128,7 +128,9 @@ fn blocks_inside(plan: ptr, from: u64, end: u64) -> bool {
   var at = from
   if wrap(at + 4) > end { return false }
   let blocks = load(u32, plan + at)
-  if blocks > 65536 { return false }
+  let arena = u64(arena_size(plan))
+  if blocks > 65536 or arena == 0 or arena % 4096 != 0 { return false }
+  var previous: u64 = 0
   at = wrap(at + 4)
   for b in 0..blocks bound 65536 {
     if wrap(at + 2) > end { return false }
@@ -140,6 +142,11 @@ fn blocks_inside(plan: ptr, from: u64, end: u64) -> bool {
       if wrap(at + 2) > end { return false }
       at = text(plan, at)
     }
+    if wrap(at + 52) > end { return false }
+    let offset = u64(load(u32, plan + at + 32))
+    let extent = u64(load(u32, plan + at + 36))
+    if offset % 64 != 0 or offset < previous or offset + extent > arena { return false }
+    previous = offset + extent
     at = wrap(at + 52)
     for list in 0..2 {
       if wrap(at + 4) > end { return false }
