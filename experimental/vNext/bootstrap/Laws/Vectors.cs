@@ -93,8 +93,9 @@ public static partial class VectorFiles {
         File.WriteAllText(ProductLaws.NamesPath, ProductLaws.NamesText(), new UTF8Encoding(false));
         Directory.CreateDirectory(GpuCallLaws.Directory);
         File.WriteAllText(Path.Combine(GpuCallLaws.Directory, "sessions.txt"), GpuCallLaws.Recorded(), new UTF8Encoding(false));
+        File.WriteAllText(AbiLaws.HostPath, AbiLaws.HostText(), new UTF8Encoding(false));
         VectorIndex.Write();
-        return n + 4;
+        return n + 5;
     }
 
     static string HexText(Vector v) {

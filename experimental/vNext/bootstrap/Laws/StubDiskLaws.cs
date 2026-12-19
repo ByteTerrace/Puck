@@ -95,6 +95,82 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>
+    /// A file system without flock says so (ENOLCK, ENOSYS or EOPNOTSUPP), and the lock counts as held (spec/release.md §4): the update is made and
+    /// tried, the world is played on and its checkpoint kept, and each program says one line. What another program is writing under tmp stays,
+    /// for there nobody can know to be alone. A lock refused for any other reason still costs the write.
+    /// </summary>
+    [Law("stub/no-flock", Slow = true, Most = 160)]
+    public static void NoFlock() => NoFlockAsync().GetAwaiter().GetResult();
+
+    static async Task NoFlockAsync() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: flock is Linux's");
+        }
+        var os = File.ReadAllText(Path.Combine(Src, "stub", "linux", "os.puck"));
+        const string call = "sys_flock(file, operation) == 0", line = "the store's file system has no locks, so two copies of the game must not run from it at once";
+        Assert.Equal(2, os.Split(call).Length, $"'{call}' is in the os module once");
+        foreach (var (what, code, plays) in new[] { ("ENOLCK", 37, true), ("ENOSYS", 38, true), ("EOPNOTSUPP", 95, true), ("EACCES", 13, false), ("EIO", 5, false) }) {
+            var system = os.Replace(call, "failing() == 0", StringComparison.Ordinal) + $"\n\nfn failing() -> i32 {{\n  store(i32, sys_errno(), {code})\n  return -1\n}}\n";
+            (string Hex, byte[] Bytes) Named(string path) => (Hex(Digest.Of(File.ReadAllBytes(path))), File.ReadAllBytes(path));
+            var selector = FaultyProgram("lockless-selector", "Selector", '-', SelectorFiles, system: system);
+            var a = Named(FaultyProgram("lockless-a", "Stub", '-', StubFiles(ExecutablePlatform.Linux), system: system));
+            var b = Named(FaultyProgram("lockless-b", "Stub", '-', ReleaseFiles(ExecutablePlatform.Linux), RootModule([.. Convert.FromHexString(Releases.Root), 2]), system));
+            await using var channel = new HostileChannel();
+            channel.Release(1, a.Bytes, Keeper(1), worlds: OneWorld);
+            var store = PlayedStore("no-flock", channel, a);
+            channel.Release(2, b.Bytes, Keeper(2), worlds: OneWorld);
+            var writing = Path.Combine(Directory.CreateDirectory(Path.Combine(store, "tmp")).FullName, "puck-" + new string('a', 32));
+            File.WriteAllText(writing, "what another program is writing");
+            var before = RecordOf(store).Text;
+            var ran = await Task.Run(() => RunExe(selector, store));
+            var said = ran.Output.Split('\n').Count(l => l == line);
+            Assert.True(File.Exists(writing), $"{what}: another program's temporary file stays");
+            if (plays) {
+                Assert.True(ran.Exit == 0 && ran.Output.Split('\n').Contains("release 2"), $"{what}: the update is made and tried; exit {ran.Exit}: {ran.Output}");
+                Assert.Equal((b.Hex, 6ul), (Hex(RecordOf(store).Active), KeptTick(store)), $"{what}: the trial is kept, and the tick played");
+                Assert.Equal(3, said, $"{what}: the selector and the two stubs say it once each: {ran.Output}");
+            } else {
+                Assert.True(ran.Exit == 0 && ran.Output.Split('\n').Contains("release 1") && RecordOf(store).Text == before && said == 0, $"{what}: the installed release plays, and nothing is written without the lock; exit {ran.Exit}: {ran.Output}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Where no lock can say that nobody else is in the store, a launch takes from tmp only what is the updater's by name and was last written more
+    /// than a day ago, by the file system's clock and not the machine's (spec/channel.md §4): what a live writer has there is younger.
+    /// </summary>
+    [Law("stub/lockless-sweep", Slow = true, Most = 160)]
+    public static void LocklessSweep() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: flock is Linux's");
+        }
+        var os = File.ReadAllText(Path.Combine(Src, "stub", "linux", "os.puck"));
+        const string flock = "sys_flock(file, operation) == 0", time = "load(u64, status + 88)";
+        Assert.Equal(2, os.Split(flock).Length, $"'{flock}' is in the os module once");
+        Assert.Equal(2, os.Split(time).Length, $"'{time}' is in the os module once");
+        // The second file system's clock is ten years behind the machine's.
+        foreach (var (what, clock) in new[] { ("the machine's clock", time), ("a server's clock", $"wrap({time} - 315360000)") }) {
+            var system = os.Replace(flock, "failing() == 0", StringComparison.Ordinal).Replace(time, clock, StringComparison.Ordinal) + "\n\nfn failing() -> i32 {\n  store(i32, sys_errno(), 37)\n  return -1\n}\n";
+            var selector = FaultyProgram("sweeping-selector", "Selector", '-', SelectorFiles, system: system);
+            var store = Fresh("lockless-sweep");
+            var tmp = Directory.CreateDirectory(Path.Combine(store, "tmp")).FullName;
+            string Made(string name, double hours) {
+                var path = Path.Combine(tmp, name);
+                File.WriteAllText(path, name);
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-hours));
+                return name;
+            }
+            string Ours(char digit, int digits) => "puck-" + new string(digit, digits);
+            string[] stay = [Made(Ours('a', 32), 0), Made(Ours('b', 32), 23), Made(Ours('c', 64), 23), Made("player.txt", 48), Made("puck-notes", 24 * 400)];
+            _ = Made(Ours('d', 32), 48);
+            _ = Made(Ours('e', 64), 25);
+            var ran = RunExe(selector, store);
+            Assert.Equal(string.Join(' ', stay.Order(StringComparer.Ordinal)), string.Join(' ', Directory.GetFiles(tmp).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal)),
+                $"by {what}, what is ours and older than a day goes and nothing else; it said {ran.Output}");
+        }
+    }
+
     [LawSource]
     static IEnumerable<Law> PlantedDisk() {
         if (Environment.GetEnvironmentVariable(DiskVariable) == "1") {
