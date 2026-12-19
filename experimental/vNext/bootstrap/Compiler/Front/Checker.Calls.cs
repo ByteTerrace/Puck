@@ -323,14 +323,12 @@ public sealed partial class Checker {
                 Turned(first, Uses.Writes);
                 return new Draw(read.At);
             }
-            case "wrap": {
-                var saved = wrapping;
-                wrapping = true;
-                var value = Bind(first, want);
-                wrapping = saved;
-                return value;
+            case "wrap" or "sat": {
+                var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
+                if (value.Type.Pir is not { } t || !(t.IsFixed || t.IsFloat) || name == "wrap" && t.Kind == Kind.Unit64) return value;
+                var why = t.IsFixed ? $"{value.Type} already saturates" : $"{value.Type} is floating point";
+                return Bad("T019", s.Span, $"{why}, and {name} is for whole numbers{(name == "wrap" ? " or unit64" : "")}", Replace(s.Span, $"({first.Text})"));
             }
-            case "sat": return Saturated(s, first, want);
             case "clamp": return Unwrapped(() => Clamped(s, args, want));
             case "min" or "max": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
@@ -602,7 +600,7 @@ public sealed partial class Checker {
                     return name is "round" or "floor" ? Rounded(inner, name, x, want, Mode.Sat) : Conversion(inner, name, x, Mode.Sat);
                 }
             }
-            return Bad("T019", s.Span, "sat takes one +, -, *, abs or conversion, since a sum that saturates twice is not the sum saturated", Replace(s.Span, inner.Text));
+            return Bad("T019", s.Span, "sat takes one +, -, *, abs or conversion giving whole numbers", Replace(s.Span, inner.Text));
         });
     }
 

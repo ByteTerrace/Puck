@@ -716,9 +716,10 @@ public sealed partial class Checker {
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
     bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
 
-    T Unwrapped<T>(Func<T> bind) {
+    T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
+    T WithWrapping<T>(bool wrap, Func<T> bind) {
         var saved = wrapping;
-        wrapping = false;
+        wrapping = wrap;
         var value = bind();
         wrapping = saved;
         return value;
