@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -799,6 +800,8 @@ public static partial class StubLaws {
             ("a zero r", m1.Replace(signature, "signature ecdsa-p384-sha384 " + new string('0', 96) + signature[^96..], StringComparison.Ordinal), false),
             ("an extra line", m1 + "signer " + new string('0', 64) + "\n", false),
             ("a compressed key", cert.Replace("key ecdsa-p384-sha384 04", "key ecdsa-p384-sha384 02", StringComparison.Ordinal), true),
+            ("a key off the curve", cert.Replace(Line(cert, "key ").Split(' ')[2], "04" + new string('0', 192), StringComparison.Ordinal), true),
+            ("a root off the curve", cert.Replace(Line(cert, "root ").Split(' ')[2], "04" + new string('0', 190) + "01", StringComparison.Ordinal), true),
             ("channels out of order", cert.Replace("channels main,test", "channels test,main", StringComparison.Ordinal), true),
             ("a channel twice", cert.Replace("channels main,test", "channels main,main", StringComparison.Ordinal), true),
             ("a not-after with a leading zero", cert.Replace("not-after ", "not-after 0", StringComparison.Ordinal), true),
@@ -857,12 +860,12 @@ public static partial class StubLaws {
         Says(Run("run", store), 0, "release 1\n", "the installed release, offline");
 
         var m2 = await publisher.PublishAsync(R(2, stub));
-        Says(Run("run", store, at), 0, $"accepted head 2 {Hex(m2.Name)} (signatures not yet verified: std.crypto)\nrelease 2\n", "the next head");
+        Says(Run("run", store, at), 0, $"accepted head 2 {Hex(m2.Name)}\nrelease 2\n", "the next head");
         Assert.Equal((m2.Name, 2ul), (Record().Manifest, Record().Sequence), "the record names the accepted head");
         Says(Run("run", store, at), 0, "release 2\n", "an unchanged head: nothing to do");
         var m3 = await publisher.PublishAsync(R(3, stub));
         var m4 = await publisher.PublishAsync(R(4, stub));
-        Says(Run("run", store, at), 0, $"accepted head 4 {Hex(m4.Name)} (signatures not yet verified: std.crypto)\nrelease 4\n", "two heads ahead: the walk back to 2");
+        Says(Run("run", store, at), 0, $"accepted head 4 {Hex(m4.Name)}\nrelease 4\n", "two heads ahead: the walk back to 2");
         Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), "the record names head 4");
 
         async Task Head(Manifest m) {
@@ -891,6 +894,32 @@ public static partial class StubLaws {
             new Certificate(Signatures.PublicKey(Releases.SignerSecret), channels, notAfter, Releases.Root, P384Signature.PlaceholderHex).Text), Releases.RootSecret).Text);
         await Refused("REL12", Signed(R(5, stub), m4, Cert(["main"], 1830297600), Releases.SignerSecret), "a certificate for another channel");
         await Refused("REL13", Signed(R(5, stub), m4, Cert(["test"], 1000), Releases.SignerSecret), "a certificate past its time");
+
+        // The signatures (std.P384): another key's, one signed byte changed, a certificate its root did not sign.
+        var r5a = R(5, stub);
+        var good5 = Signed(r5a, m4, Releases.Cert, Releases.SignerSecret);
+        var composed = new Publisher(client, "test", Releases.Cert, Releases.SignerSecret).Compose(r5a, m4);
+        await Refused("REL14", composed with { Signature = Convert.ToHexStringLower(EcdsaP384.Sign(ReleaseToolLaws.OwnerSecret, Encoding.ASCII.GetBytes(composed.SigningInput))) }, "another key's signature");
+        var nodeLine = good5.Text.Split('\n').First(l => l.StartsWith($"node {mine} ", StringComparison.Ordinal));
+        var size = ulong.Parse(nodeLine.Split(' ')[3], System.Globalization.CultureInfo.InvariantCulture);
+        await Refused("REL14", Manifest.Parse(good5.Text.Replace(nodeLine, nodeLine[..^nodeLine.Split(' ')[3].Length] + (size + 1), StringComparison.Ordinal)), "one signed byte changed");
+        var unsignedCert = Certificate.Parse(new Certificate(Signatures.PublicKey(Releases.SignerSecret), new[] { "test" }, 1830297600, Releases.Root, P384Signature.PlaceholderHex).Text);
+        var notByRoot = unsignedCert with { Signature = Convert.ToHexStringLower(EcdsaP384.Sign(ReleaseToolLaws.OwnerSecret, Encoding.ASCII.GetBytes(unsignedCert.SigningInput))) };
+        await Refused("REL14", Signed(R(5, stub), m4, notByRoot, Releases.SignerSecret), "a certificate its root did not sign");
+
+        // Encodings the server would not serve: a high-s twin and an r out of range, given by a server that answers once.
+        var orderHex = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973";
+        var order = BigInteger.Parse("0" + orderHex, System.Globalization.NumberStyles.HexNumber);
+        var sHex = good5.Signature[96..];
+        var twinS = (order - BigInteger.Parse("0" + sHex, System.Globalization.NumberStyles.HexNumber)).ToString("x96", System.Globalization.CultureInfo.InvariantCulture)[^96..];
+        foreach (var (code, text, what) in new[] {
+            ("REL19", good5.Text.Replace(sHex, twinS, StringComparison.Ordinal), "the signature's high-s twin"),
+            ("REL20", good5.Text.Replace(good5.Signature[..96], orderHex, StringComparison.Ordinal), "an r out of range"),
+        }) {
+            var output = await Serve(_ => $"HTTP/1.1 200 OK\r\nETag: \"{Hex(Digest.Of(Encoding.ASCII.GetBytes(text)))}\"\r\nContent-Length: {text.Length}\r\n\r\n{text}", p => Run("run", store, $"127.0.0.1:{p}").Output);
+            Assert.Equal($"refused {code}; running the installed release\nrelease 4\n", output, what);
+            Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), $"{what}: the record unchanged");
+        }
         var r5 = R(5, stub);
         var m5 = Signed(r5, m4, Releases.Cert, Releases.SignerSecret);
         var image5 = Path.Combine(dir, "server", "objects", Hex(Digest.Of(r5.Objects[0])));
@@ -906,7 +935,7 @@ public static partial class StubLaws {
             await serverStore.PutAsync(p);
         }
         await Head(m6);
-        Says(Run("run", store, at), 2, $"accepted head 6 {Hex(m6.Name)} (signatures not yet verified: std.crypto)\nstaged stub {Hex(Digest.Of(newer))}; restarting into it\n", "a new stub for this platform");
+        Says(Run("run", store, at), 2, $"accepted head 6 {Hex(m6.Name)}\nstaged stub {Hex(Digest.Of(newer))}; restarting into it\n", "a new stub for this platform");
         Assert.Bytes(newer, File.ReadAllBytes(Path.Combine(store, "stubs", Hex(Digest.Of(newer)), Windows ? "puck.exe" : "puck")), "the staged stub");
         var staged = Record();
         Assert.Equal((m6.Name, 6ul, Digest.Of(newer), 0), (staged.Manifest, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head, and the new stub as its trial");

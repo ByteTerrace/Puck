@@ -25,6 +25,7 @@ import Host
 import Root
 import Pool
 import Release
+import P384
 
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
@@ -489,12 +490,11 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
   return written
 }
 
-// HOLE, until std.crypto's P-384 lands: whether the 96-byte signature r ‖ s verifies over the count bytes at signed under
-// the 97-byte key. Until then every well-encoded signature passes, so a latest is trusted for its certificate chain's
-// names, root, channel and expiry only, and the stub says so when it accepts one.
-fn verified(signed: ptr, count: u64, signature: ptr, key: ptr) -> bool { return true }
+// Whether the 96-byte signature r ‖ s verifies over the count bytes at signed under the 97-byte key (ECDSA P-384 with
+// SHA-384, std.P384).
+fn verified(signed: ptr, count: u64, signature: ptr, key: ptr) -> bool { return P384.verify(signed, count, signature, key) }
 
-// Fetches an object into the store unless it is there: 0, 120 for bytes that do not hash to its accepted_name (PKM20), 200 when
+// Fetches an object into the store unless it is there: 0, 120 for bytes that do not hash to its name (PKM20), 200 when
 // the channel gave none.
 fn present(root: ptr, server: ptr, accepted_name: ptr) -> u32 {
   if Cas.has(root, accepted_name) { return 0 }
@@ -504,7 +504,7 @@ fn present(root: ptr, server: ptr, accepted_name: ptr) -> u32 {
   return 200
 }
 
-// Step 2 of spec/release.md §3 for a parsed manifest m (its text at text): its certificate fetched by its accepted_name, signed by
+// Step 2 of spec/release.md §3 for a parsed manifest m (its text at text): its certificate fetched by its name, signed by
 // the stub's root (REL11), listing the channel (REL12), not expired (REL13), and both signatures verifying (REL14).
 fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
   let fetched = present(root, server, m + 56)
@@ -525,7 +525,7 @@ fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
   return refusal
 }
 
-// spec/release.md §3 for the latest's size bytes at latest against the last verified manifest (last, last_sequence): 0 to
+// spec/release.md §3 for the head's size bytes at head against the last verified manifest (last, last_sequence): 0 to
 // accept it, 255 when it is that manifest (nothing to do), a REL number, 120 for a closure object that is not its line
 // (PKM20) or 200 when the channel gave an object the walk or the closure needs no bytes.
 fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr) -> u32 {
@@ -585,7 +585,7 @@ fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequen
     if (length > 5 and Bytes.equal(latest + start, "node ", 5) and Bytes.equal(latest + start + 5, mine, p) and load(u8, latest + start + 5 + p) == 32)
       or (length > 5 and Bytes.equal(latest + start, "stub ", 5) and Bytes.equal(latest + start + 5, mine, p) and load(u8, latest + start + 5 + p) == 32) { wanted = true }
     if wanted {
-      // The hash is the field after the kind and the accepted_name (or after "object"); the size is the line's last field.
+      // The hash is the field after the kind and the name (or after "object"); the size is the line's last field.
       var at = if is_object then hash_at else start
       if not is_object {
         var spaces: u32 = 0
@@ -615,7 +615,7 @@ fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequen
   return 0
 }
 
-// The install record with manifest and sequence the accepted latest's, and with a trial stub when one is staged.
+// The install record with manifest and sequence the accepted head's, and with a trial stub when one is staged.
 fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial: ptr, out: ptr) -> u64 {
   var length: u64 = 0
   var at: u64 = 0
@@ -659,8 +659,8 @@ fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial
   return length
 }
 
-// The update (spec/release.md §3 and §5): the channel's latest, accepted, its closure fetched, the install record
-// rewritten; 0 to run the installed release (nothing new, or a latest refused), 1 to run the accepted one, 2 when a new
+// The update (spec/release.md §3 and §5): the channel's head, accepted, its closure fetched, the install record
+// rewritten; 0 to run the installed release (nothing new, or a head refused), 1 to run the accepted one, 2 when a new
 // stub for this platform is staged as the record's trial, for the selector to restart into.
 fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   let record = stack(4096)
@@ -751,7 +751,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   say_number(load(u64, m + 16))
   say(" ")
   say_hex(accepted_name, 32)
-  say(" (signatures not yet verified: std.crypto)\n")
+  say("\n")
   if staged {
     say("staged stub ")
     say_hex(m + 240, 32)
