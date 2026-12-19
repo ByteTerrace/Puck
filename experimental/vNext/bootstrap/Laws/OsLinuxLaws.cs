@@ -287,8 +287,20 @@ public static unsafe class OsLinuxLaws {
                 h = NativeLibrary.TryLoad(l, out var loaded) ? loaded : 0;
                 Libraries[l] = h;
             }
+            if (l == "libc.so.6" && s == "open" && OnlyPads is not null) {
+                return (nint)(delegate* unmanaged<nint, int, uint, int>)&OpenOwnPads;
+            }
             return h != 0 && NativeLibrary.TryGetExport(h, s, out var a) ? a : 0;
         }
+    }
+
+    /// <summary>The event devices os.linux may open, while a law names any: a machine under Steam has pads of its own, and Steam's
+    /// comes before a law's (the Deck's is always there).</summary>
+    static int[]? OnlyPads;
+
+    [UnmanagedCallersOnly] static int OpenOwnPads(nint path, int flags, uint mode) {
+        var p = Marshal.PtrToStringUTF8(path)!;
+        return OnlyPads is { } own && p.StartsWith("/dev/input/event", StringComparison.Ordinal) && !own.Contains(int.Parse(p[16..], System.Globalization.CultureInfo.InvariantCulture)) ? -1 : open(p, flags);
     }
 
     static void RequireX() {
@@ -368,10 +380,42 @@ public static unsafe class OsLinuxLaws {
     /// <summary>A uinput gamepad: two sticks (ABS_X, ABS_Y, ABS_RX, ABS_RY over min..max) and the face buttons.</summary>
     internal sealed class Pad : IDisposable {
         readonly int fd;
+        readonly bool own = true;
         public string Name { get; }
+        /// <summary>The value of an axis pushed full right or down.</summary>
+        public int Full { get; }
+
+        /// <summary>
+        /// The pad a node on this machine reads: Steam's virtual pad where Steam has made one, which comes before any a law makes
+        /// (os.linux takes the first), written to through its own event device, else one made as Steam makes it.
+        /// </summary>
+        public static Pad Steam(string name) {
+            var theirs = File.ReadAllText("/proc/bus/input/devices").Split("\n\n")
+                .Where(b => b.Contains("Vendor=28de Product=11ff", StringComparison.Ordinal))
+                .Select(b => System.Text.RegularExpressions.Regex.Match(b, @"H: Handlers=.*\bevent(\d+)")).Where(m => m.Success)
+                .Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).Order().ToArray();
+            if (theirs.Length > 0) {
+                return new Pad(theirs[0]);
+            }
+            var made = new Pad(name, 0x28DE, 0x11FF, 0, 255);
+            Await(name);
+            return made;
+        }
+
+        Pad(int index) {
+            own = false;
+            Name = $"/dev/input/event{index}";
+            fd = open(Name, 0x802);             // O_RDWR | O_NONBLOCK
+            if (fd < 0) {
+                throw new LawFailure($"not run: Steam's virtual pad {Name} cannot be opened for writing (errno {Marshal.GetLastPInvokeError()})");
+            }
+            var info = stackalloc int[6];
+            Check(ioctl(fd, 0x80184540, (nint)info), "EVIOCGABS(ABS_X)");
+            Full = info[2];
+        }
 
         public Pad(string name, ushort vendor, ushort product, int min, int max) {
-            Name = name;
+            (Name, Full) = (name, max);
             fd = open("/dev/uinput", 0x801);    // O_WRONLY | O_NONBLOCK
             if (fd < 0) {
                 throw new LawFailure($"not run: /dev/uinput cannot be opened for writing (errno {Marshal.GetLastPInvokeError()})");
@@ -422,7 +466,11 @@ public static unsafe class OsLinuxLaws {
         }
 
         public void Dispose() {
-            ioctl(fd, 0x5502, 0);              // UI_DEV_DESTROY
+            if (own) {
+                ioctl(fd, 0x5502, 0);          // UI_DEV_DESTROY
+            } else {
+                Emit(3, 0, 0);                 // Steam's stays, its stick let go
+            }
             closefd(fd);
         }
     }
@@ -462,6 +510,7 @@ public static unsafe class OsLinuxLaws {
         var (gi, si) = (Await(generic.Name), Await(steam.Name));
         using var os = new Loaded();
         var n = Text("puck os.linux input", out var title);
+        OnlyPads = [gi, si];
         try {
             Assert.Equal(0L, os.Call("open", os.Table, os.Os, 320, 180, title, n), "open");
             Assert.True(*(int*)(os.Os + os.Field("pad_fd")) >= 0, "a pad was opened");
@@ -487,6 +536,7 @@ public static unsafe class OsLinuxLaws {
             Assert.Equal("1:0=32767 1:1=-16320 1:3=128 2:304=1 2:304=0", string.Join(" ", pad.Select(e => $"{e.Kind}:{e.Code}={e.Value}")), "the pad's events in the ring, in order");
             Console.WriteLine($"input: Steam's virtual pad event{si} read over the generic event{gi}; {pad.Count} events, {pad[^1].Ms - pad[0].Ms} ms apart end to end");
         } finally {
+            OnlyPads = null;
             os.Call("close", os.Table, os.Os);
             Native.Memory.Free(title, 4096);
         }
@@ -655,17 +705,9 @@ public static unsafe class OsLinuxLaws {
             Assert.Equal(rate, (ulong)os.Call("display_refresh", os.Table, os.Os), "read again after the resize, the same mode");
             Assert.Equal(1u, *(uint*)(os.Os + os.Field("display_dirty")) == 0 ? 1u : 0u, "and cached again");
             var said = $"display: {num}/{den} = {hz:F4} Hz, {cycle} ns a refresh; variable {variable}";
-            var xrandr = Run("xrandr", "--verbose");
-            if (xrandr is { } x) {
-                var lines = x.Split('\n');
-                var at = Array.FindIndex(lines, l => l.Contains("*current", StringComparison.Ordinal));
-                if (at >= 0) {
-                    var clock = double.Parse(System.Text.RegularExpressions.Regex.Match(lines[at], @"([0-9.]+)MHz").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) * 1e6;
-                    double Total(string line) => double.Parse(System.Text.RegularExpressions.Regex.Match(line, @"total\s+(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                    var xr = clock / (Total(lines[at + 1]) * Total(lines[at + 2]));
-                    said += $"; xrandr's current mode {xr:F4} Hz";
-                    Assert.True(Math.Abs(xr - hz) < 0.0005, $"display_refresh is RandR's current mode: {hz:F4} Hz against xrandr's {xr:F4}");
-                }
+            if (Mode() is { } xr) {
+                said += $"; xrandr's current mode {xr:F4} Hz";
+                Assert.True(Math.Abs(xr - hz) < 0.0005, $"display_refresh is RandR's current mode: {hz:F4} Hz against xrandr's {xr:F4}");
             }
             var nested = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"));
             var kscreen = nested ? null : Run("kscreen-doctor", "-o");      // KDE's report is of KWin's outputs, not gamescope's
@@ -684,6 +726,21 @@ public static unsafe class OsLinuxLaws {
             Native.Memory.Free(title, 4096);
         }
     }
+
+    /// <summary>RandR's current mode as xrandr reads it, in Hz (its dot clock over htotal x vtotal); null where there is none or no xrandr.</summary>
+    internal static double? Mode() {
+        var lines = Run("xrandr", "--verbose")?.Split('\n') ?? [];
+        var at = Array.FindIndex(lines, l => l.Contains("*current", StringComparison.Ordinal));
+        if (at < 0 || at + 2 >= lines.Length) {
+            return null;
+        }
+        double Number(string line, string pattern) => double.Parse(System.Text.RegularExpressions.Regex.Match(line, pattern).Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return Number(lines[at], @"([0-9.]+)MHz") * 1e6 / (Number(lines[at + 1], @"total\s+(\d+)") * Number(lines[at + 2], @"total\s+(\d+)"));
+    }
+
+    /// <summary>The rate a nested gamescope is asked for: this display's, since on a 90 Hz one a nested 60 Hz gives 45 (2026-12-19, the
+    /// Deck: frames 22.2 ms apart); 60 where it is not known.</summary>
+    internal static string NestedRate() => Math.Round(Mode() ?? 60).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     static string? Run(string tool, params string[] args) {
         try {

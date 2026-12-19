@@ -256,6 +256,7 @@ public static unsafe class GpuLinuxLaws {
             var gaps = new List<double>();
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var last = started;
+            ulong began = 0;
             var shown = 0;
             var handoverFrames = new List<int>();
             var handed = 0u;
@@ -275,14 +276,18 @@ public static unsafe class GpuLinuxLaws {
                     presented.Add($"{at >> 32}x{at & 0xFFFFFFFF}");
                     shown++;
                 }
-                var now = System.Diagnostics.Stopwatch.GetTimestamp();
-                gaps.Add((now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                last = now;
-                if (gaps[^1] > 25 && t != 0xFFFFFFFF) {
-                    // where a long frame's time went (spec/frame.md §5): its record's parts, the pacer's skips and its clock
-                    var row = (nint)s.Os.Gpu("record", s.Gpu, 0);
+                last = System.Diagnostics.Stopwatch.GetTimestamp();
+                // A frame's time is from the start of the one before to its own, as the node reports it (spec/frame.md §5): what
+                // follows a queued present, the handover of a new swapchain, is late for no refresh unless it delays the next start.
+                var row = (nint)s.Os.Gpu("record", s.Gpu, 0);
+                var start = t == 0xFFFFFFFF ? 0 : *(ulong*)(row + GpuPaceLaws.O("k_began"));
+                gaps.Add(start == 0 || began == 0 ? 0 : (start - began) / 1e6);
+                began = start == 0 ? began : start;
+                if (gaps[^1] > 25) {
+                    // where a long one went: the parts of the frame before, then what lay between, the pacer's skips and its clock
+                    var before = (nint)s.Os.Gpu("record", s.Gpu, 1);
                     string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait", "handover"];
-                    stalls.Add($"frame {f} took {gaps[^1]:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: *(uint*)(row + GpuPaceLaws.O("k_slot") + i * 4) / 1e6)).Where(x => x.Ms > 0.5).Select(x => $"{x.name} {x.Ms:F1}")) +
+                    stalls.Add($"frame {f} took {gaps[^1]:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: *(uint*)(before + GpuPaceLaws.O("k_slot") + i * 4) / 1e6)).Where(x => x.Ms > 0.5).Select(x => $"{x.name} {x.Ms:F1}")) +
                         $"; between {*(ulong*)(row + GpuPaceLaws.O("k_between")) / 1e6:F1}, skipped {*(uint*)(row + GpuPaceLaws.O("k_skipped"))}, lead {*(uint*)(row + GpuPaceLaws.O("k_lead")) / 1e6:F2}, clock {(uint)s.Os.Gpu("clock_source", s.Gpu)}, cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3}");
                 }
                 // the clock that timed each frame, read eight presents later when its first pixel is in (spec/frame.md §5, §6)
@@ -402,7 +407,7 @@ public static unsafe class GpuLinuxLaws {
             throw new LawFailure("not run: no session for gamescope to nest in");
         }
         var runner = Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll");
-        var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", "60", "--", "dotnet", runner, "gpu-linux/present", "gpu-linux/shape", "os-linux/"]) {
+        var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", OsLinuxLaws.NestedRate(), "--", "dotnet", runner, "gpu-linux/present", "gpu-linux/shape", "os-linux/"]) {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
         using var p = System.Diagnostics.Process.Start(start)!;
