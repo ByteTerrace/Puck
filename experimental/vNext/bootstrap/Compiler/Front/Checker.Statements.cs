@@ -141,7 +141,15 @@ public sealed partial class Checker {
         (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
     }
 
+    /// <summary>A local or a parameter where it is named, and once where it is declared.</summary>
+    void Local(Variable v, Span at) {
+        if (v.Kind is VariableKind.Local or VariableKind.Parameter) {
+            Noted(at, "local", $"{v.Span.Start}", v.Name, Uses.Reads);
+        }
+    }
+
     void Introduce(Variable v) {
+        Local(v, v.Span);
         if (Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
             locals.Add(v.Name, v);
         }
@@ -483,6 +491,7 @@ public sealed partial class Checker {
             Error("N001", root.Span, $"nothing is named '{name}' here" + (near is null ? "; 'var' makes a new value" : $"; did you mean '{near}'?"), near is null ? Insert(statement.Span.Start, "var ") : Replace(root.Span, near));
             return null;
         }
+        Local(v, root.Span);
         if (v.Type.IsUnknown) {
             return null;  // what it is was refused where it is declared
         }

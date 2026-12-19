@@ -7,7 +7,7 @@ laws are its callers.
 ```
 puckc check <path>... [--fix] [--json]    puckc build <path>... [--out dir]     puckc compose <path>... [--out dir]
 puckc convert <path>...                   puckc format <path>... [--check]          puckc reference <path>... [--and <path>...]... [--out dir] [--all]
-puckc ask <name> [<path>...]
+puckc ask <name> [<path>...]              puckc rename <name> <new> [<path>...]
 puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|windows [--subsystem gui|console] [--out file]
 ```
 
@@ -17,6 +17,13 @@ never guesses, and what is left it reports. Give it the sources that go together
 
 `ask` says what the checker knows of a name: `puckc ask Bytes.copy`, `copy`, a type, a field, an enum's member, a module. It gives its line and
 words, what it does and calls, and every use by file, function and line. Without paths it reads the programs listed here and each world.
+
+`rename` gives a name another wherever the checker resolved it, over the same programs: `puckc rename Views.copy put`, a module, a type, a field
+(`Plans.Plan.arena`), an enum's member, a constant, a parameter (`Views.copy.from`, which every call names), an interface's function with all that implement
+it, or a local by its place (`inputs.puck:83:9`). Names between backticks in comments go along. What a world saves keeps its old name after `from`
+(`spec/layout.md` §5), and a system's function is still called by its own. The sources have to check afterwards, with the machine code they had, byte for byte, or
+nothing is written; so the checker refuses a name that is taken. It lists the lines of pages and laws to look at. Run again, it finds nothing to do, so a
+commit says the line (`Run: puckc rename ...`) and whoever merges it runs it first.
 
 `reference` writes a page for each module of the programs given, each program after an `--and`: what it exports and what is said of it, its effect, what
 each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. From `experimental/vNext`:
