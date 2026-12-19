@@ -1,45 +1,24 @@
-// The pacer (spec/frame.md §6): when each frame starts. It is given times, in host.now_ns's clock, and gives times. It knows nothing of where
-// they come from: a swapchain is a number from 0 to 3, its display what its surface said of it, and its clock one of two, the first pixels it
-// reports or the moments its presents took effect. So a law runs it alone.
+// The pacer (spec/frame.md §6): when each frame starts. It is given times, in host.now_ns's clock, and gives times: when the display last
+// refreshed (Os) and when a wait for a present came back. It knows nothing of where they come from, so a law runs it alone.
 //
-// The frame thread runs all of it and writes every field, but where a field says otherwise.
+// The frame thread runs all of it and writes every field.
 module Pacer
 
-export const none: u32 = 0xFFFFFFFF
 export const timeout: u64 = 100000000         // the longest the frame thread waits for one thing (spec/frame.md §5): 100 ms
-
 export const wait_slack: u64 = 1000000        // host.wait ends at most this late (spec/abi.md §5)
-const margin: u64 = 4000000                   // the lead over the median cost: a late wake-up (1 ms), a dearer frame, and the flip's own 0.3 ms
-const late_step: u64 = 1000000                // and how much more after a frame came too late for its refresh
-const lead_step: u64 = 50000                  // how fast the lead follows, ns a frame: the world is drawn for the start, so this is motion too
-export const settle_frames: u64 = 8           // how many of a new swapchain's first frames are not judged
-const cycle_least: u64 = 1000000              // the cycles a display can have, 1000 Hz to 10 Hz; another is no cycle, and says nothing
-const cycle_most: u64 = 100000000
-const behind_panel: u64 = 300000              // how far over the shortest cycle a variable display's target is
-const grid_spread: u64 = 500000               // how far a trusted first pixel may lie off its refresh
+const late_step: u64 = 1000000                // how much longer the lead is after a frame that came too late for its refresh
+const behind_panel: u64 = 300000              // how far over the shortest cycle a variable display's frames start
+const epoch: u64 = 64                         // the presents whose least lag counts as lately
+const second: u64 = 1000000000                // what a lag is kept plus, so that one before its refresh is a number too; one of more than that is none
 
-/// What places the refreshes for the pacer.
-export enum Clock: u32 {
-  nothing = 0
-  pixels = 1             // the surface's own reports of first pixels
-  returns = 2            // when waits for a present came back
+/// What Os.last_refresh says of the display, 24 bytes.
+export struct Refresh {
+  at: u64                // when it last refreshed
+  cycle: u64             // ns between refreshes, the shortest where they vary; 0 when the system does not say, and then nothing here counts
+  varies: u64            // whether they vary, 0 or 1
 }
 
-/// What became of a time given to the pacer: used, or why not. The first of a clock's that is early, not later or off the grid ends the
-/// swapchain's trust in that clock.
-export enum Verdict: u32 {
-  used = 0
-  early = 1              // before its frame's start
-  not_later = 2          // than the time of the present before it, or later than the next one's
-  off_grid = 3           // of the display's refreshes
-  unused = 254           // it says what is known, or the better clock serves
-  untrusted = 255        // an earlier one was refused
-}
-
-/// How a display refreshes.
-export enum Refresh: u32 { unknown = 0 fixed = 1 variable = 2 }
-
-/// What one present cost the frame thread and when it was seen (spec/frame.md §5), 128 bytes.
+/// What one present cost the frame thread (spec/frame.md §5), 128 bytes.
 export struct Record {
   id: u64                // the present's
   began: u64             // when its frame began
@@ -49,94 +28,48 @@ export struct Record {
   submit: u32            // ending the commands and submitting,
   present: u32           // in the call that presents,
   wait: u32              // in the wait for an earlier present,
+  release: u32           // releasing swapchains,
   handover: u32          // and in the swapchain's handover
   waited: i32            // that wait's result, 0 when the present took effect
-  done: u64              // when the GPU had drawn it, 0 until that is reported
-  seen: u64              // when its first pixel was seen, by the clock named below, 0 until then
-  start: u64             // when it was to start, the moment it was drawn for
-  skipped: u32           // starts skipped before it, to empty the queue
-  lead: u32              // ns: how long before its refresh it was to start, 0 where no clock placed it
   gate: u32              // ns: waiting for a destroyed swapchain
-  reports: u32           // ns: from the end of the wait to the handover: polling reports, releasing swapchains
+  start: u64             // when it was to start, the moment it was drawn for
+  holds: u64             // the refresh it is believed to be seen at, 0 where none is known
+  refresh: u64           // the display's last refresh when its start was chosen
   world: u64             // the world's time it showed, in 1/65536ths of a tick, 0 with no slot
   between: u64           // ns: outside begin_frame to present since the last one: the wait for its start, and the caller's own
   lost: u64              // ns: in tries since then that had no image to draw
   tries: u32             // how many of them
-  source: Clock          // what gave its first pixel
-  rest: u64              // 0, so that a present's record is found by a shift
-}
-
-/// What a swapchain's surface says of its display, and how its clocks have fared. The swapchain worker begins one with its swapchain, before the
-/// frame thread has either; from then on it is the frame thread's.
-export struct Display {
-  cycle: u64             // ns between refreshes, the shortest where they vary; 0 not known
-  interval: u64          // the cycle on a fixed display, 2^64 - 1 on a variable one, 0 not known
-  reports: bool          // whether it says when first pixels are seen
-  pixels: Verdict        // why its first pixels are not trusted, used while they are
-  returns: Verdict       // and the moments its presents took effect
-  newest: u32            // the newest present whose time passed the check, its id's low 32 bits, of the clock in use
-  last: u64              // that time, which the next is checked against; 0 with none
+  rest: u32              // 0, so that a present's record is found by a shift
+  presented: u64         // when it had been presented
 }
 
 export struct Block {
-  displays: [Display; 4] // one a swapchain
-  current: u32           // the swapchain presented to, none before the first
-  waits: bool            // whether it can be waited for that a present takes effect; set at open
+  display: Refresh
   presented: u64         // the last present's id
-  mode: u64              // the display mode's cycle (Os), 0 not known; the platform thread's, one atomic write
-  quiet: u32             // always 0: what the frame thread sleeps on
-  start: u64             // when the last frame was to start, which is the moment it was drawn for
-  target: u64            // the interval kept, ns; 0 when no cycle is known, and frames start at once
-  anchor: u64            // the newest time of the clock in use, which fixes where the refreshes fall
+  first: u64             // the first id of the swapchain presented to
+  seen: u64              // the newest present known to have taken effect,
+  asked: u64             // and when the one after it was last found not to have
+  start: u64             // when the next frame is to start,
+  holds: u64             // and the refresh it is for
   lead: u64              // how long before a refresh a frame starts
-  goal: u64              // the lead the costs ask for, which lead moves to
-  extra: u64             // ns added to the lead, for frames that came too late for their refresh
-  locked: bool           // whether the last start was placed on a clock's refresh grid, or its phase was free
-  behind: u32            // refreshes the newest judged frame waited behind others; the next starts are skipped for them
-  drained: u32           // how many the last skip was for, until a frame after it is seen
-  failed: u32            // skips that changed nothing, so the compositor holds frames that long itself
-  judge_from: u64        // the first present whose wait is judged
-  clear: bool            // whether a frame of this swapchain waited behind none, so one that does came too late
-  late: u32              // how many did
-  done: u64              // the newest present known to have taken effect
-  measured: u64          // the cycle the returns measure (the median of gaps, provisional from the first), 0 until one is in
-  gapped: u32            // how many intervals gaps has had
-  prior: u64             // the present whose return came last,
-  prior_at: u64          // and when it came
-  gaps: [u64; 16]        // the last intervals between the returns of consecutive presents, ns
+  least: u64             // the least lag from a refresh to the return that says a present was seen there, of the last epoch,
+  lately: u64            // and of this one; both plus a second, 0 with none
   left: u64              // when the last frame or try ended, 0 before the first
   between: u64           // since the last present, what its record's between, lost and tries will say
   lost: u64
   tries: u32
+  quiet: u32             // always 0: what the frame thread sleeps on
+  waits: bool            // whether it can be waited for that a present takes effect; set at open
   records: [Record; 64]  // present n's at n mod 64
 }
 
-// ---- what it is told
-
-/// The platform thread: the display mode's refresh cycle, ns (Os, for the window's monitor), where the surface says none; 0 not known.
-export fn mode_cycle(p: &Block, cycle: u64) { let was = exchange(u64, address(p.mode), cycle) }
-
-/// The swapchain worker: display k is a new swapchain's. The same window is most likely on the same display, so until this one's surface says,
-/// it is what the one before it was.
-export fn begin_display(p: &Block, k: u32, before: u32) {
-  p.displays[k & 3].cycle = if before == none then 0 else p.displays[before & 3].cycle
-  p.displays[k & 3].interval = if before == none then 0 else p.displays[before & 3].interval
-  p.displays[k & 3].reports = false
-  p.displays[k & 3].pixels = Verdict.used
-  p.displays[k & 3].returns = Verdict.used
-  p.displays[k & 3].newest = 0
-  p.displays[k & 3].last = 0
-}
-
-/// Frames go to swapchain k from here on. Windows composes a new one's first frames and then gives them to the display itself, so they are not
-/// judged.
-export fn switch_to(p: &Block, k: u32) {
-  p.current = k
-  p.behind = 0
-  p.drained = 0
-  p.failed = 0
-  p.clear = false
-  p.judge_from = wrap(p.presented + settle_frames)
+/// Frames go to another swapchain from here on.
+export fn switch_to(p: &Block) {
+  p.first = wrap(p.presented + 1)
+  p.seen = p.presented
+  p.asked = 0
+  p.least = 0
+  p.lately = 0
 }
 
 // ---- the records
@@ -144,20 +77,16 @@ export fn switch_to(p: &Block, k: u32) {
 /// A frame begins: its record is emptied and says when, what came before it, and when it was to start.
 export fn begin_record(p: &Block, began: u64) {
   if p.left != 0 { p.between = wrap(p.between + sat(began - p.left)) }
-  fill_record(&p, &p.records[wrap(p.presented + 1) & 63], began)
-}
-
-fn fill_record(p: &Block, r: &Record, began: u64) {
-  let words = address(r.id)
+  let r = wrap(p.presented + 1) & 63
+  let words = address(p.records[r].id)
   for i in 0..size(Record) / 8 { store(u64, words + i * 8, 0) }
-  r.began = began
-  r.between = p.between
-  r.lost = p.lost
-  r.tries = p.tries
-  r.start = p.start
-  // the lead only for a start a clock placed: a frame started with its phase free is not judged (judge)
-  r.lead = if p.locked then u32(min(p.lead, 0xFFFFFFFF)) else 0
-  if p.judge_from == wrap(p.presented + 1) { r.skipped = p.drained }
+  p.records[r].began = began
+  p.records[r].between = p.between
+  p.records[r].lost = p.lost
+  p.records[r].tries = p.tries
+  p.records[r].start = p.start
+  p.records[r].holds = p.holds
+  p.records[r].refresh = p.display.at
 }
 
 /// The frame had no image to draw.
@@ -175,271 +104,92 @@ export fn end_record(p: &Block, now: u64) {
   p.tries = 0
 }
 
-// ---- its clock
-
-/// What the clock is for the current swapchain: its first pixels, while they pass the check; else the returns, where there are any; else none.
-export fn clock_source(p: &Block) -> Clock {
-  if p.current == none { return Clock.nothing }
-  if p.displays[p.current & 3].reports and p.displays[p.current & 3].pixels == Verdict.used { return Clock.pixels }
-  return if p.waits and p.displays[p.current & 3].returns == Verdict.used then Clock.returns else Clock.nothing
-}
-
-/// A first pixel that swapchain k reported for present id: the clock while each is later than its frame's start, later than the one before it and
-/// earlier than the one after, and, on a fixed display, a whole number of cycles from the newest trusted one within the grid's tolerance. The
-/// first that is not ends the swapchain's trust until it is rebuilt.
-export fn first_pixel(p: &Block, k: u32, id: u64, seen: u64) -> Verdict {
-  if p.displays[k & 3].pixels != Verdict.used { return Verdict.untrusted }
-  let why = checked(&p, &p.displays[k & 3], &p.records[id & 63], id, seen)
-  if why == Verdict.unused { return Verdict.used }
-  if why != Verdict.used {
-    p.displays[k & 3].pixels = why
-    // the returns, if it has them, are checked from their own first
-    p.displays[k & 3].last = 0
-    p.displays[k & 3].newest = 0
-    return why
-  }
-  clocked(&p, &p.records[id & 63], id, seen, Clock.pixels)
-  return Verdict.used
-}
-
-/// The moment present id of swapchain k took effect: a wait for it that waited and returned then. The clock where k's first pixels are not reported
-/// or not trusted, while the returns pass the same check; those of consecutive presents also measure the cycle.
-export fn took_effect(p: &Block, k: u32, id: u64, at: u64) -> Verdict {
-  p.done = max(p.done, id)
-  if p.displays[k & 3].reports and p.displays[k & 3].pixels == Verdict.used { return Verdict.unused }
-  if p.displays[k & 3].returns != Verdict.used { return Verdict.untrusted }
-  let why = checked(&p, &p.displays[k & 3], &p.records[id & 63], id, at)
-  if why == Verdict.unused { return Verdict.used }
-  if why != Verdict.used {
-    p.displays[k & 3].returns = why
-    return why
-  }
-  if id == wrap(p.prior + 1) and at > p.prior_at {
-    let gap = wrap(at - p.prior_at)
-    if gap >= 2000000 and gap <= 100000000 {
-      p.gaps[p.gapped & 15] = gap
-      p.gapped = wrap(p.gapped + 1)
-      // provisional from the first interval, so the pacer keeps a cycle from the third frame and never fills the queue first
-      p.measured = median(address(p.gaps), min(p.gapped, 16))
-    }
-  }
-  p.prior = id
-  p.prior_at = at
-  clocked(&p, &p.records[id & 63], id, at, Clock.returns)
-  return Verdict.used
-}
-
-/// The check a clock's time for present id passes, against the newest of the same clock that passed: later than its frame's start; later than the
-/// time of an earlier present and earlier than a later one's; and, where the display refreshes by a known cycle, a whole number of cycles from it
-/// within the grid's tolerance. It is the newest now if it passes and its present is; unused when it is that present's time again.
-fn checked(p: &Block, o: &Display, r: &Record, id: u64, at: u64) -> Verdict {
-  let last = o.last
-  let ahead = wrap(i32(wrap(u32(id & 0xFFFFFFFF) - o.newest)))   // > 0: a later present than the newest
-  if r.id == id and at <= r.start { return Verdict.early }
-  if last != 0 and ahead == 0 { return Verdict.unused }
-  if last != 0 and (ahead > 0 and at <= last or ahead < 0 and at >= last) { return Verdict.not_later }
-  let cycle = if refreshes(&p) then paced_cycle(&p) else 0
-  if last != 0 and off_grid(cycle, if ahead > 0 then wrap(at - last) else wrap(last - at)) { return Verdict.off_grid }
-  if last == 0 or ahead > 0 {
-    o.last = at
-    o.newest = u32(id & 0xFFFFFFFF)
-  }
-  return Verdict.used
-}
-
-/// Whether an interval between two times of a display that refreshes by cycle (0: not known) is off its refreshes: further from a whole number
-/// k >= 1 of cycles than grid_spread, 0.5 ms, plus 0.1 % of the interval, and never within a quarter cycle of the middle between two refreshes
-/// (spec/frame.md §6 derives them).
-fn off_grid(cycle: u64, interval: u64) -> bool {
-  if cycle == 0 { return false }
-  let k = max(wrap(interval + cycle / 2) / cycle, 1)
-  let whole = wrap(k * cycle)
-  let off = if interval > whole then wrap(interval - whole) else wrap(whole - interval)
-  return off > min(wrap(grid_spread + interval / 1000), cycle / 4)
-}
-
-/// A time the clock gave for present id: its record's, the anchor that places the refreshes, and the judging of how long its frame waited.
-fn clocked(p: &Block, r: &Record, id: u64, seen: u64, source: Clock) {
-  let mine = r.id == id
-  if mine {
-    r.seen = seen
-    r.source = source
-  }
-  p.anchor = max(p.anchor, seen)
-  if mine and id >= p.judge_from { judge(&p, r.lead, id, sat(seen - r.start)) }
-}
-
-/// A frame on a fixed display should be seen at the first refresh after its lead. One seen whole refreshes later waited behind others: presents
-/// that began a swapchain before it was paced, or one that missed its refresh. The queue does not empty by itself while a frame comes every
-/// refresh, so the pacer skips as many starts, once, and sees what that changed. Where it changed nothing twice the compositor holds frames that
-/// long itself, and the pacer asks again only after twice as many frames. Each late frame adds to the lead, which then sheds half of that in
-/// about 45 seconds at 60 Hz.
-fn judge(p: &Block, lead: u32, id: u64, latency: u64) {
-  // a frame started with the phase free (no clock placed it: its record's lead is 0) was late by its phase, not behind others;
-  // and none is judged by a provisional cycle
-  if lead == 0 or not cycle_settled(&p) { return }
-  let cycle = paced_cycle(&p)
-  if not refreshes(&p) or cycle == 0 { return }
-  let behind = u32(min(sat(wrap(latency + cycle / 2) - p.lead) / max(cycle, 1), 8))
-  let drained = p.drained
-  p.drained = 0
-  if drained != 0 and behind >= drained {
-    let failed = min(wrap(p.failed + 1), 16)
-    p.failed = failed
-    if failed > 1 {
-      p.judge_from = wrap(id + (u64(30) << u64(failed)))
-      return
-    }
-  }
-  if behind == 0 { p.clear = true }
-  if behind != 0 and p.clear {
-    p.late = wrap(p.late + 1)
-    p.extra = min(wrap(p.extra + late_step), cycle)
-    p.clear = false
-  }
-  p.behind = behind
-}
-
-// ---- the cycle
-
-/// A cycle a display can have, 1000 Hz to 10 Hz, else 0: another is no display's and says nothing (gpu/pace-bounds).
-fn in_range(cycle: u64) -> u64 { return if cycle < cycle_least or cycle > cycle_most then 0 else cycle }
-
-/// What the current swapchain's surface says of its display: its refresh cycle in ns, the shortest one where the refresh is variable, or 0 where
-/// it does not say.
-export fn display_cycle(p: &Block) -> u64 { return if p.current == none then 0 else p.displays[p.current & 3].cycle }
-
-/// And how it refreshes.
-export fn display_mode(p: &Block) -> Refresh {
-  if p.current == none { return Refresh.unknown }
-  let interval = p.displays[p.current & 3].interval
-  return if interval == 0 then Refresh.unknown else if interval == 0xFFFFFFFFFFFFFFFF then Refresh.variable else Refresh.fixed
-}
-
-/// The display's mode where the surface gives a cycle a display can have, else unknown.
-fn shown_mode(p: &Block) -> Refresh { return if in_range(display_cycle(&p)) == 0 then Refresh.unknown else display_mode(&p) }
-
-/// The cycle the pacer keeps to, the best it knows: the display's (its shortest where it is variable); else the returns' measure once eight
-/// intervals are in, while they pass the check; else the display mode's (Os). A measure of fewer intervals is no cycle (two intervals' jitter
-/// makes it faster or slower than the display, which fills the queue or repeats a frame), nor is a measure of returns that failed the check. 0
-/// when none is known, and then present n - 1 holds the queue one deep until a cycle is (queue_depth); each only where it is a cycle a display
-/// can have.
-export fn paced_cycle(p: &Block) -> u64 {
-  if shown_mode(&p) != Refresh.unknown { return display_cycle(&p) }
-  let measured = if clock_source(&p) == Clock.returns and p.gapped >= 8 then in_range(p.measured) else 0
-  return if measured != 0 then measured else in_range(p.mode)
-}
-
-/// Whether the cycle is known well enough to judge a frame late by it: the display's, the Os mode's, or the returns' measure of eight intervals or
-/// more. A provisional measure of fewer paces frames but judges none: its error (two intervals' jitter) puts a frame a refresh late that was not.
-fn cycle_settled(p: &Block) -> bool {
-  return shown_mode(&p) != Refresh.unknown or in_range(p.mode) != 0 or clock_source(&p) == Clock.returns and p.gapped >= 8
-}
-
-/// Whether frames are paced to refreshes: a fixed display, or one that says nothing but whose cycle is known otherwise.
-fn refreshes(p: &Block) -> bool {
-  let mode = shown_mode(&p)
-  return mode == Refresh.fixed or mode == Refresh.unknown and paced_cycle(&p) != 0
-}
-
-/// How many presents may wait: while no cycle is known frames start at once, so present n - 1 bounds the queue, one deep: the first two returns
-/// then give a provisional cycle, and the queue the pacer takes over holds one present, not two to drain (gpu/startup-paced). Else n - 2 does,
-/// where the pacer has not emptied it.
-export fn queue_depth(p: &Block) -> u64 { return if paced_cycle(&p) == 0 or not p.locked then 1 else 2 }
-
 // ---- the next start
 
-/// The next frame's start, given the time now. Frames start a target apart: the cycle where the display refreshes by it, each as late before a
-/// refresh as its cost allows where the clock places the refreshes, and a cycle after the last where nothing does; a little over the shortest
-/// cycle where the display is variable; at once where no cycle is known. A start that has passed is not made up: the frame takes the next one.
-/// However wrong what it was told, a frame waits two targets and the starts it skips, and no longer.
+/// The next frame's start, given the time now: a lead before the first refresh it can still make that the present before it does not hold. On a
+/// variable display, a little over the shortest cycle after the last. At once where the system says nothing of the display: the present waited
+/// for then paces (waits_for). However wrong what it was told, a frame waits two cycles and no longer.
 export fn next_start(p: &Block, now: u64) -> u64 {
-  let was_locked = p.locked
-  let cycle = paced_cycle(&p)
-  let mode = shown_mode(&p)
-  let fixed_ = refreshes(&p)
-  let target = if mode == Refresh.variable then wrap(cycle + behind_panel) else if fixed_ then cycle else 0
-  p.target = target
-  // The last start is not ahead of now, but for the moment a wait may end early. Whatever else is here counts from now.
-  let last = min(p.start, wrap(now + target))
-  var at = now
-  if mode == Refresh.variable { at = max(now, wrap(last + target)) }
-  var most = wrap(now + 2 * target)
-  p.locked = false
-  if fixed_ and cycle != 0 {
-    move_lead(&p, cycle)
-    // where no clock passes its check the phase is free: a cycle after the last start. Where one places the refreshes, the
-    // start is the first on their grid at least half a cycle after the last: on the grid that is a cycle after it, and when
-    // the phase is first locked from a free start the interval may be short, so the lock costs no refresh (gpu/startup-paced)
-    let anchor = if clock_source(&p) == Clock.nothing then 0 else p.anchor
-    p.locked = anchor != 0
-    // The first start on the grid has a lead of half a cycle, and lead_step then brings it to the goal: a free start came just
-    // after a flip, so the next refresh but one is at most 2 cycles away, and half a cycle before it keeps the interval within
-    // 1.5 cycles and the frame alone in the queue (gpu/startup-paced, from settlement).
-    if anchor != 0 and not was_locked {
-      p.lead = min(max(cycle / 2, p.goal), cycle)
-      // a newly locked phase is judged as a new swapchain is (switch_to): from settle_frames on, once the queue has come to it
-      p.judge_from = max(p.judge_from, wrap(p.presented + settle_frames + 1))
-    }
-    at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2))
-    let start = wrap(anchor - p.lead)     // one start; the others are whole cycles from it
-    if anchor != 0 and start <= at { at = wrap(at + (cycle - 1 - wrap(at - start + cycle - 1) % max(cycle, 1))) }
-    let behind = p.behind
-    if behind != 0 {
-      at = wrap(at + u64(min(behind, 8)) * cycle)
-      most = wrap(most + u64(min(behind, 8)) * cycle)
-      p.behind = 0
-      p.drained = behind
-      p.judge_from = wrap(p.presented + 1)
-    }
+  let cycle = p.display.cycle
+  let before = p.presented & 63
+  p.start = now
+  p.holds = 0
+  if cycle == 0 { return now }
+  if p.display.varies != 0 {
+    p.start = max(now, min(wrap(p.records[before].start + cycle + behind_panel), wrap(now + 2 * cycle)))
+    return p.start
   }
-  // However wrong what it was told, a frame waits two targets and the starts it skips, and no longer.
-  at = min(at, most)
-  p.start = at
-  return at
+  // Half a cycle, and more after each frame that came too late for its refresh. What was added halves in 47 s at 60 Hz, so frames that need
+  // more than half a cycle still miss one now and then: the GPU's own time (two timestamps in a frame's commands) belongs here as the least lead.
+  p.lead = min(max(p.lead, cycle / 2), cycle)
+  let made = wrap(now + p.lead)
+  let next = wrap(made + (cycle - 1 - wrap(made - p.display.at + cycle - 1) % max(cycle, 1)))
+  // No more than one further: a queue is two presents at most (waits_for), and what is believed may be wrong.
+  p.holds = if wrap(p.records[before].holds + cycle / 2) > next then wrap(next + cycle) else next
+  p.start = wrap(p.holds - p.lead)
+  return p.start
 }
 
-/// The lead's goal, from the last frames' costs, every 16 frames, and one step towards it.
-fn move_lead(p: &Block, cycle: u64) {
-  if p.presented & 15 == 0 or p.goal == 0 {
-    let extra = p.extra
-    p.extra = sat(extra - extra / 256)
-    p.goal = min(wrap(median_cost(&p) + margin + extra), cycle)
+/// What a wait for present id, the one after the newest seen, said: from when, to when, and whether the present had taken effect by then. One that
+/// had already when it was asked did so since it was last found not to have, or was presented; the middle is taken where that is under half a cycle.
+export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
+  if not done {
+    p.asked = now
+    return
   }
-  let goal = p.goal
-  let lead = p.lead
-  p.lead = if lead == 0 then goal else if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step))
+  let since = if wrap(now - from) >= 100000 then now else max(p.asked, p.records[id & 63].presented)
+  if wrap(now - since) < p.display.cycle { took_effect(&p, id, since, now) }
+  p.seen = max(p.seen, id)
+  p.asked = 0
 }
 
-/// The median of the last frames' costs, from the moment each was to start until the GPU had drawn it. A frame may start a little early, so a cost
-/// may be 0.
-fn median_cost(p: &Block) -> u64 {
-  let costs = stack(512)
-  var n: u32 = 0
-  for i in 0..64 {
-    if p.records[i].done != 0 {
-      store(u64, costs + u64(min(n, 63)) * 8, sat(p.records[i].done - p.records[i].start))
-      n = wrap(n + 1)
+/// Present id took effect. How long a return comes after its refresh is the system's own (KWin: 10.7 ms of 16.7), so it is judged by the least
+/// lag seen lately: one later by cycles, rounded, was seen that many refreshes after the one it was believed to hold, and those behind it after it.
+fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
+  let cycle = p.display.cycle
+  let r = id & 63
+  if cycle == 0 or p.display.varies != 0 or p.records[r].id != id or p.records[r].holds == 0 { return }
+  let lag = wrap(at + second - p.records[r].holds)
+  if lag > 2 * second { return }
+  let late = if p.least == 0 then 0 else wrap(sat(lag - wrap(p.least + wrap(at - since))) + cycle / 2) / max(cycle, 1)
+  if late != 0 {
+    p.lead = wrap(p.lead + late_step)
+    p.records[r].holds = wrap(p.records[r].holds + late * cycle)
+    for i in 1..8 {
+      let after = wrap(id + u64(i))
+      let held = wrap(p.records[wrap(after - 1) & 63].holds + cycle)
+      if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held { p.records[after & 63].holds = held }
+    }
+    // the frame that waits for its start, too, where that is less than a cycle off
+    if wrap(p.start + cycle - at) < wrap(2 * cycle) and wrap(p.records[p.presented & 63].holds + cycle / 2) > p.holds {
+      p.holds = wrap(p.holds + cycle)
+      p.start = wrap(p.start + cycle)
     }
   }
-  return median(costs, min(n, 64))
+  p.lately = if p.lately == 0 then lag else min(p.lately, lag)
+  p.least = if p.least == 0 then lag else min(p.least, lag)
 }
 
-/// Of the first n numbers at samples, a u64 each, the one with nearest half of them below it; 0 of none.
-fn median(samples: ptr, n: u32) -> u64 {
-  var best: u64 = 0
-  var least: u32 = 0xFFFFFFFF
-  for i in 0..n bound 64 {
-    let mine = load(u64, samples + u64(i) * 8)
-    var below: u32 = 0
-    for j in 0..n bound 64 { if load(u64, samples + u64(j) * 8) < mine { below = wrap(below + 1) } }
-    let off = max(sat(below - n / 2), sat(n / 2 - below))
-    if off < least {
-      least = off
-      best = mine
-    }
+/// A frame was presented as id, now: no refresh before that shows it. What is remembered from frame to frame ages.
+export fn presented(p: &Block, id: u64, now: u64) {
+  p.presented = id
+  p.records[id & 63].presented = now
+  let holds = p.records[id & 63].holds
+  if holds != 0 and now > holds { p.records[id & 63].holds = wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle) }
+  p.lead = wrap(p.lead - sat(p.lead - p.display.cycle / 2) / 4096)
+  if id % epoch == 0 and p.lately != 0 {
+    p.least = p.lately
+    p.lately = 0
   }
-  return best
+}
+
+/// The present to wait for after the last one, which bounds the queue, 0 for none. A swapchain's first four are waited for themselves, so that
+/// the queue is empty and a lag seen that is no late frame's; then the one two before it, and as many more as the lag has cycles, or the one before it where that
+/// wait is all that paces.
+export fn waits_for(p: &Block) -> u64 {
+  let back: u64 = if p.presented < wrap(p.first + 4) then 0 else if p.display.cycle == 0 then 1 else 2 + min(sat(p.least - second) / max(p.display.cycle, 1), 4)
+  let id = sat(p.presented - back)
+  return if p.waits and id >= p.first then id else 0
 }
 
 /// Sleeps until a frame's start.

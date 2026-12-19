@@ -7,7 +7,6 @@ import Drawing
 import Gpu
 import Pacer
 import Swapchains
-import Timing
 import Vk
 import Desktop
 
@@ -112,23 +111,14 @@ struct Report {
   suboptimal_acquires: u32
   suboptimal_presents: u32
   lost_presents: u32
-  returned: u32
-  returns: [Timing.Returned; 64]
-  domain: u64                            // the clock of the last swapchain's first pixels, as it numbers it,
-  clock: u32                             // and as Vulkan does
-  domain_count: u32
-  domains: [u32; 16]
-  domain_ids: [u64; 16]
   events: u64                            // how many device events came
   event: [u64; 512]                      // two words each
   ended: u64                             // when the last frame did
   handed: [u32; most_frames]             // the handovers after each frame
   costs: [Pacer.Record; most_frames]     // what present n cost, from n = 1
   cycle: u64
-  mode: u32
+  varies: u64
   lead: u64
-  skips_failed: u32
-  late: u32
 }
 
 /// The scratch pool: what must lie on a cache line first, then the GPU modules' block, which says its own size, and the report.
@@ -146,7 +136,7 @@ export fn worker(host: Host, n: &State, argument: u64) -> u32 {
   let at = ptr(n.memory)
   if argument == 1 {
     while n.stopping == 0 bound 1000000 {
-      Swapchains.work(host, &Memory(at).gpu.device, &Memory(at).gpu.swapchains, &Memory(at).gpu.pacer, Memory(at).gpu.timeline)
+      Swapchains.work(host, &Memory(at).gpu.device, &Memory(at).gpu.swapchains, Memory(at).gpu.timeline)
     }
     n.stopped = 1
   } else {
@@ -342,29 +332,11 @@ fn keep(g: &Gpu.Block, out: &Report) {
   out.suboptimal_acquires = g.suboptimal_acquires
   out.suboptimal_presents = g.suboptimal_presents
   out.lost_presents = g.lost_presents
-  out.returned = g.timing.returned
-  for i in 0..64 { out.returns[i] = g.timing.returns[i] }
   if test == 3 { keep_costs(&g.pacer, &out, 0) }
-  out.cycle = Pacer.display_cycle(&g.pacer)
-  out.mode = u32(Pacer.display_mode(&g.pacer))
+  out.cycle = g.pacer.display.cycle
+  out.varies = g.pacer.display.varies
   out.lead = g.pacer.lead
-  out.skips_failed = g.pacer.failed
-  out.late = g.pacer.late
-  if g.device.features & Device.Features.present_timing != Device.Features.none { keep_clock(&g.device, &g.swapchains.chains[k], &out) }
 }
-
-/// The clock its first pixels are told in, and those the swapchain offers.
-fn keep_clock(d: &Device.Block, c: &Swapchains.Chain, out: &Report) {
-  out.domain = c.timing.domain
-  out.clock = wrap(u32(i32(c.timing.clock)))
-  let said = stack(size(Vk.SwapchainTimeDomainPropertiesEXT))
-  Vk.startSwapchainTimeDomainPropertiesEXT(&Vk.SwapchainTimeDomainPropertiesEXT(said))
-  Vk.SwapchainTimeDomainPropertiesEXT(said).timeDomainCount = 16
-  Vk.SwapchainTimeDomainPropertiesEXT(said).pTimeDomains = address(out.domains)
-  Vk.SwapchainTimeDomainPropertiesEXT(said).pTimeDomainIds = address(out.domain_ids)
-  if Vk.getSwapchainTimeDomainPropertiesEXT(&d.vk, c.handle, &Vk.SwapchainTimeDomainPropertiesEXT(said), null) == Vk.Result.success {
-    out.domain_count = Vk.SwapchainTimeDomainPropertiesEXT(said).timeDomainCount
-  }
 }
 
 fn drive(host: Host, n: &State) -> u32 {

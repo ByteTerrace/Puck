@@ -69,22 +69,18 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
-    /// <summary>
-    /// The refresh of the display the window is on, from Windows, for the drivers whose Vulkan surface says nothing of it (Intel's).
-    /// DWM's own rate is the other witness, where the desk has one monitor. Windows has no call that says whether variable refresh
-    /// is on, so the mode is not known.
-    /// </summary>
+    /// <summary>The cycle of the display the window is on. DWM's own rate is the other witness, where the desk has one monitor.</summary>
     [Law("os-win/display", Slow = true)]
     public static void Display() {
         using var desk = WinDesk.Watch();
         Assert.True(desk.Wait(() => desk.Log.Any(l => l.StartsWith("display ", StringComparison.Ordinal)), 5000), $"Os answers; the log: {Last(desk)}");
-        var said = desk.Log.First(l => l.StartsWith("display ", StringComparison.Ordinal)).Split(' ');
-        double Number(int i) => double.Parse(said[i], System.Globalization.CultureInfo.InvariantCulture);
-        var cycle = 1000 * Number(2) / Number(1);
+        var cycle = double.Parse(desk.Log.First(l => l.StartsWith("display ", StringComparison.Ordinal)).Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture) / 1e6;
+        if (cycle == 0) {
+            throw new LawFailure("not run: Os.last_refresh does not know on Windows yet");
+        }
         var dwm = WinDesk.Composition();
-        Console.WriteLine($"display: {said[1]}/{said[2]} a second, {cycle:F4} ms, variable {said[3]}; DWM composes every {dwm:F4} ms; {WinDesk.Monitors} monitor(s)");
+        Console.WriteLine($"display: {cycle:F4} ms; DWM composes every {dwm:F4} ms; {WinDesk.Monitors} monitor(s)");
         Assert.True(cycle is > 1 and < 100, $"a cycle a display can have: {cycle} ms");
-        Assert.Equal("0", said[3], "Windows does not say whether variable refresh is on");
         if (WinDesk.Monitors == 1) {
             Assert.True(Math.Abs(cycle - dwm) < dwm / 500, $"the cycle is the desktop's to a fifth of a percent: {cycle} ms, and DWM's {dwm} ms");
         }
@@ -372,27 +368,22 @@ public static class WinDeskLaws {
         return (Number(" us, longest ", " us, "), (int)Number(" waiting for ", " starts, ") - 1, Number(" tries with no image, ", " elsewhere"));
     }
 
-    /// <summary>
-    /// The node on a gpu without present timing or present_wait2, as Intel's Windows driver leaves it: the pacer has the display
-    /// mode's cycle from Os and no clock. With mute Os says nothing either, and the pacer has no target.
-    /// </summary>
-    internal static Compiler.Compiled Silent(bool mute = false) {
-        const string Statistics = "  if has(&e, Vk.KHR_pipeline_executable_properties())", Told = "  Pacer.mode_cycle(&a.gpu.pacer, ";
+    /// <summary>The node on a gpu without present_wait2, as Intel's Windows driver leaves it.</summary>
+    internal static Compiler.Compiled Silent() {
+        const string Statistics = "  if has(&e, Vk.KHR_pipeline_executable_properties())";
         var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
-            .Select(s => s.Path.EndsWith("device.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Statistics, "  d.features = d.features & ~(Features.present_wait | Features.present_timing)\n" + Statistics, StringComparison.Ordinal))
-                : mute && s.Path.EndsWith("frames.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Told, "  let untold = max(u64(0), ", StringComparison.Ordinal)) : s)], true);
+            .Select(s => s.Path.EndsWith("device.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Statistics, "  d.features = d.features & ~Features.present_wait\n" + Statistics, StringComparison.Ordinal)) : s)], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         Assert.True(node.Modules["Device"].Image != MappedModules.Node.Value.Modules["Device"].Image, "the device is the law's own");
-        Assert.Equal(mute, node.Modules["Frames"].Image != MappedModules.Node.Value.Modules["Frames"].Image, "and Frames where Os is silent too");
         return node;
     }
 
     [Law("os-win/minimized", Slow = true)]
     public static void Minimized() => Minimized(null);
 
-    /// <summary>os-win/minimized where neither Vulkan nor Os says anything of the display, so no target spaces the tries.</summary>
+    /// <summary>os-win/minimized where nothing is known of the display, so that nothing spaces the tries.</summary>
     [Law("os-win/minimized-silent", Slow = true, Most = 120)]  // it compiles the node anew: 59 to 80 MiB alone
-    public static void MinimizedSilent() => Minimized(Silent(mute: true));
+    public static void MinimizedSilent() => Minimized(Silent());
 
     static void Minimized(Compiler.Compiled? node) {
         using var desk = WinDesk.Slice(through: node);

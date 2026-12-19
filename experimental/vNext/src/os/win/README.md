@@ -42,13 +42,13 @@ The node owns dead zones, seats and bindings.
 
 ## The display
 
-`display_refresh` is the active path's `refreshRate` from
+`last_refresh` does not know yet: D3DKMTGetScanLine will say when. The cycle (`display_refresh`) is the active path's `refreshRate` from
 [QueryDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig) for the monitor the
 window is mostly on, read again when that changes or Windows sends WM_DISPLAYCHANGE. Under Windows 11's dynamic refresh rate
 it is the [virtual rate](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_info), which is
 the one applications [are kept to](https://learn.microsoft.com/en-us/windows/win32/directcomp/compositor-clock/compositor-clock).
 DWM's own timing is [of the desktop as a whole](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo),
-so it only checks this in `os-win/display`. `display_variable` is not known: DXGI says whether
+so it only checks this in `os-win/display`. DXGI says whether
 [tearing is supported](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays), which is not
 whether variable refresh is on, and no query of the desktop's configuration says it either.
 
@@ -75,10 +75,7 @@ The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the inst
 asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.
 
 `gpu-win/present` is the pacing law ([frame §6](../../../spec/frame.md)). It presents 300 frames, requests 800×450 and
-960×540 at frames 90 and 180, and reads each frame's record: when it was due, when it started, what each part of it cost,
-when the GPU had drawn it and when its first pixel was seen. The display is what the swapchain's surface says of it, fixed or
-variable, and its cycle. From 24 frames after the start and each resize, no start may be over 1.5 targets after the last and
-motion must be even to a millisecond, in one session of three. Windows draws a window that another covers, even in part, along
+960×540 at frames 90 and 180, and reads each frame's record: when it was due, when it started and what each part of it cost. From 24 frames after the start and each resize, no start may be over 1.5 targets after the last, in one session of three. Windows draws a window that another covers, even in part, along
 another path, so the law raises its own, watches its middle and corners, and says `not run: window covered by <title>`.
 
 The [desk laws](../../../bootstrap/Laws/WinDeskLaws.cs) use a window as a person does, through `SendInput` and, where

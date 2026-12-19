@@ -4,7 +4,6 @@
 // The rest of the GPU's work has a module each, and each keeps its memory in a block that it exports:
 //   Device      Vulkan's instance, the device, its commands and what it can do; only a lost surface changes after open
 //   Swapchains  built and retired by the swapchain worker, handed over at a frame boundary
-//   Timing      what Vulkan says of when frames are seen, told to the pacer
 //   Pacer       when each frame starts; it knows no Vulkan
 //   Drawing     frame programs, prepared by the worker and recorded by the frame thread
 //   Vk          Vulkan's own names, written by bootstrap/Vulkan from Khronos's registry
@@ -14,9 +13,9 @@
 module Gpu
 import Device
 import Drawing
+import Os
 import Pacer
 import Swapchains
-import Timing
 import Vk
 
 const none: u32 = 0xFFFFFFFF
@@ -40,7 +39,6 @@ export struct Fenced { fence: u64 chain: u32 }
 export struct Block {
   device: Device.Block
   swapchains: Swapchains.Block
-  timing: Timing.Block
   pacer: Pacer.Block
   drawing: Drawing.Block
   pool: u64                          // of every command buffer
@@ -77,19 +75,17 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
     close(&g)
     return Device.Opened.no_objects
   }
-  Timing.open(&g.timing)
-  g.pacer.current = none
   g.pacer.waits = g.device.features & Device.Features.present_wait != Device.Features.none
   g.swapchains.current = none
   g.swapchains.pending = none
-  let k = Swapchains.build(&g.device, &g.swapchains, &g.pacer, none, true)
+  let k = Swapchains.build(&g.device, &g.swapchains, none, true)
   if k == none {
     close(&g)
     return Device.Opened.no_swapchain
   }
   g.swapchains.current = k
   g.swapchains.built = 1
-  Pacer.switch_to(&g.pacer, k)
+  Pacer.switch_to(&g.pacer)
   return Device.Opened.ready
 }
 
@@ -178,17 +174,40 @@ fn spent(host: Host, g: &Block) -> u32 {
   return took
 }
 
-/// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). While it waits, where the current
-/// swapchain's first pixels are not reported or not trusted, it waits for its oldest present that has not taken effect, and that return is the
-/// pacer's clock.
+/// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). While it waits, it waits for the oldest
+/// present not known to have taken effect, whose return may move the start; and at the start it asks once more.
 export fn pace(host: Host, g: &Block) -> u64 {
-  let at = Pacer.next_start(&g.pacer, host.now_ns())
-  let k = g.swapchains.current
-  if g.swapchains.built == 1 and not g.swapchains.replacing and k != none {
-    Timing.observe(host, &g.device, &g.timing, g.swapchains.chains[k & 3].handle, &g.pacer, k, at)
+  if not Os.last_refresh(host, g.device.os, address(g.pacer.display)) or g.pacer.display.cycle > Pacer.timeout { g.pacer.display.cycle = 0 }
+  var at = Pacer.next_start(&g.pacer, host.now_ns())
+  let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
+  let whole = g.pacer.display.cycle != 0 and g.swapchains.built == 1 and not g.swapchains.replacing
+  for i in 0..3 {
+    if whole and seen_next(host, &g, sat(at - wrap(host.now_ns() + margin))) {
+      at = g.pacer.start
+      continue
+    }
+    Pacer.sleep(host, &g.pacer, at)
+    if not whole or not seen_next(host, &g, 0) or g.pacer.start == at { break }
+    at = g.pacer.start
   }
-  Pacer.sleep(host, &g.pacer, at)
   return at
+}
+
+/// Whether the oldest present not known to have taken effect has, after so long at most.
+fn seen_next(host: Host, g: &Block, ns: u64) -> bool {
+  return g.pacer.waits and g.pacer.seen < g.pacer.presented and wait_seen(host, &g, wrap(g.pacer.seen + 1), ns) == Vk.Result.success
+}
+
+/// Waits so long at most for a present of the current swapchain to take effect (vkWaitForPresent2KHR), and tells the pacer.
+fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
+  let info = stack(size(Vk.PresentWait2InfoKHR))
+  Vk.startPresentWait2InfoKHR(&Vk.PresentWait2InfoKHR(info))
+  Vk.PresentWait2InfoKHR(info).presentId = id
+  Vk.PresentWait2InfoKHR(info).timeout = ns
+  let from = host.now_ns()
+  let said = Vk.waitForPresent2KHR(&g.device.vk, g.swapchains.chains[g.swapchains.current & 3].handle, &Vk.PresentWait2InfoKHR(info))
+  if id > g.pacer.seen { Pacer.waited(&g.pacer, id, from, host.now_ns(), said == Vk.Result.success) }
+  return said
 }
 
 /// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences and the timeline (never waits on them), acquires an
@@ -217,7 +236,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   }
   if g.swapchains.pending != none {
     Swapchains.take_built(&g.swapchains)
-    Pacer.switch_to(&g.pacer, g.swapchains.current)
+    Pacer.switch_to(&g.pacer)
   }
   if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
   Vk.getSemaphoreCounterValue(&g.device.vk, g.timeline, address(g.completed))
@@ -305,11 +324,11 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
   g.state = SlotState.submitted
   r.submit = spent(host, &g)
   let shown = present_image(host, &g, &r, &c, id, &Presentation(stack(size(Presentation))))
-  bound_queue(host, &g, &r, &c, id, g.swapchains.current)
-  // A replaced swapchain still reports its last presents, until it is released.
-  for i in 0..4 { poll(host, &g, &g.swapchains.chains[i], i) }
+  let earlier = Pacer.waits_for(&g.pacer)
+  if earlier != 0 { r.waited = i32(wait_seen(host, &g, earlier, Pacer.timeout)) }
+  r.wait = spent(host, &g)
   Swapchains.release(&g.swapchains, id)
-  r.reports = spent(host, &g)
+  r.release = spent(host, &g)
   if g.swapchains.rebuild != Swapchains.Ask.nothing {
     let asked = exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.nothing)
     hand_over(host, &g, asked)
@@ -354,7 +373,6 @@ fn semaphore_at(i: &Vk.SemaphoreSubmitInfo, semaphore: u64, stages: Vk.PipelineS
 struct Presentation {
   info: Vk.PresentInfoKHR
   number: Vk.PresentId2KHR
-  request: Timing.Request
   fence_info: Vk.SwapchainPresentFenceInfoKHR
   id: u64
   fence: u64
@@ -372,8 +390,6 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
     a.number.pPresentIds = address(a.id)
     tail = Vk.append(tail, address(a.number))
   }
-  let timed = Timing.ask(&c.timing, &a.request)
-  if timed { tail = Vk.append(tail, address(a.request.timings)) }
   let fenced = g.free_count != 0
   if fenced {
     g.free_count = wrap(g.free_count - 1)
@@ -392,7 +408,7 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   let said = Vk.queuePresentKHR(&g.device.vk, g.device.queue, &a.info)
   r.present = spent(host, &g)
   r.id = id
-  g.pacer.presented = id
+  Pacer.presented(&g.pacer, id, g.part_began)
   c.last = id
   if fenced {
     // The worker reads outstanding only after release. The frame thread alone adds and collects fences.
@@ -400,15 +416,13 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
     g.fenced[g.fenced_count & 31] = Fenced(fence = a.fence, chain = g.swapchains.current)
     g.fenced_count = wrap(g.fenced_count + 1)
   }
-  Timing.sent(&g.timing, id, g.swapchains.current)
-  return presented(&g, &c, said, timed)
+  return presented(&g, &c, said)
 }
 
 /// Counts a present and what the driver said of it. Whether the image is presented.
-fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result, timed: bool) -> bool {
+fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
   g.frames = wrap(g.frames + 1)
   let shown = said == Vk.Result.success or said == Vk.Result.suboptimal_khr
-  if timed and shown { c.timing.queries = wrap(c.timing.queries + 1) }
   if said == Vk.Result.suboptimal_khr {
     g.suboptimal_presents = wrap(g.suboptimal_presents + 1)
     Swapchains.suboptimal(&g.swapchains, &c)
@@ -419,26 +433,6 @@ fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result, timed: bool) -> b
     Swapchains.out_of_date(&g.swapchains)
   }
   return shown
-}
-
-/// An earlier present bounds the queue where pace has not emptied it: n - 2, or n - 1 while the phase is free (Pacer.queue_depth). One that went to
-/// another swapchain is not waited for. A wait that waited returned when that present took effect: a time for the pacer's clock, where it reads
-/// them.
-fn bound_queue(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, k: u32) {
-  let depth = Pacer.queue_depth(&g.pacer)
-  if not g.pacer.waits or id <= depth or not Timing.went_to(&g.timing, wrap(id - depth), k) { return }
-  let waited = Timing.wait_for(&g.device, c.handle, wrap(id - depth), Pacer.timeout)
-  r.wait = spent(host, &g)
-  r.waited = i32(waited)
-  if waited != Vk.Result.success { return }
-  Timing.returned(host, &g.pacer, k, wrap(id - depth), host.now_ns(), u64(r.wait))
-  Timing.note(&g.timing, wrap(id - depth), host.now_ns())
-}
-
-/// Reads what a swapchain's surface has reported, where its presents asked.
-fn poll(host: Host, g: &Block, c: &Swapchains.Chain, k: u32) {
-  if c.state == Swapchains.State.free or c.released != 0 or c.timing.queries == 0 { return }
-  Timing.poll(host, &g.device, &g.timing, c.handle, &c.timing, &g.pacer, k)
 }
 
 /// What one frame can wait for, pace to the end of present, in ns: pace's wait for the start (four timeouts at most), a destroy under way

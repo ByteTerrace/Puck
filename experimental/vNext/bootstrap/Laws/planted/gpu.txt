@@ -1,64 +1,120 @@
 # The gpu module (src/gpu). Its windowed laws (gpu-win/) need the desktop, and the gpu lease round the whole run.
 
-bug: the pacer locks at a quarter of a cycle
-in: src/gpu/
-- if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2)
-+ if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 4)
+bug: a start aims at a refresh the present before it holds
+in: src/gpu/pacer.puck
+- then wrap(next + cycle) else next
++ then next else next
+laws: gpu/pace
+
+bug: no return is ever late
+in: src/gpu/pacer.puck
+- let late = if p.least == 0 then 0 else
++ let late = if p.least != 0 then 0 else
+laws: gpu/pace
+
+bug: any return later than the least is a refresh late
+in: src/gpu/pacer.puck
+- wrap(at - since))) + cycle / 2) / max(cycle, 1)
++ wrap(at - since))) + cycle - 1) / max(cycle, 1)
+laws: gpu/pace
+
+bug: late frames do not lengthen the lead
+in: src/gpu/pacer.puck
+- p.lead = wrap(p.lead + late_step)
++ p.lead = wrap(p.lead + 0)
+laws: gpu/pace
+
+bug: what late frames added to the lead stays
+in: src/gpu/pacer.puck
+- p.display.cycle / 2) / 4096)
++ p.display.cycle / 2) / 4096 / 4096)
+laws: gpu/pace
+
+bug: a swapchain's first frames queue
+in: src/gpu/pacer.puck
+- if p.presented < wrap(p.first + 4) then 0
++ if p.presented < p.first then 0
+laws: gpu/pace
+
+bug: the queue may be three deep
+in: src/gpu/pacer.puck
+- then 1 else 2 + min(
++ then 1 else 3 + min(
+laws: gpu/pace
+
+bug: where nothing is known the queue is two deep
+in: src/gpu/pacer.puck
+- if p.display.cycle == 0 then 1 else
++ if p.display.cycle == 0 then 2 else
+laws: gpu/pace
+
+bug: a return that was in when asked for says nothing
+in: src/gpu/pacer.puck
+- if wrap(now - since) < p.display.cycle {
++ if wrap(now - since) < 1 {
+laws: gpu/pace
+
+bug: the presents behind a late one are believed on time
+in: src/gpu/pacer.puck
+- if after <= p.presented and wrap(
++ if after < id and wrap(
+laws: gpu/pace
+
+bug: the frame that waits for its start does not learn
+in: src/gpu/pacer.puck
+-       p.start = wrap(p.start + cycle)
+-     }
++     }
+laws: gpu/pace
+
+bug: the least lag is for ever
+in: src/gpu/pacer.puck
+- if id % epoch == 0 and
++ if id % epoch == epoch and
+laws: gpu/pace
+
+bug: a variable display's frames start at its shortest cycle
+in: src/gpu/pacer.puck
+- .start + cycle + behind_panel)
++ .start + cycle)
+laws: gpu/pace
+
+bug: a frame waits three cycles
+in: src/gpu/pacer.puck
+- wrap(now + 2 * cycle)))
++ wrap(now + 3 * cycle)))
+laws: gpu/pace
+
+bug: a frame's record does not say when it began
+in: src/gpu/pacer.puck
+-   p.records[r].began = began
+-   p.records[r].between = p.between
++   p.records[r].between = p.between
 laws: gpu/
 
-bug: a first pixel off the grid is trusted
-in: src/gpu/
-- return off > min(wrap(grid_spread + interval / 1000), cycle / 4)
-+ return off > cycle / 4
+bug: the report counts no refreshes
+in: src/node/frames.puck
+- sat(mine.refresh - last.refresh)
++ sat(last.refresh - mine.refresh)
 laws: gpu/
 
-bug: a first pixel before its frame's start is trusted
-in: src/gpu/
-- if r.id == id and at <= r.start { return Verdict.early }
-+ if r.id == id and at == r.start { return Verdict.early }
-laws: gpu/
+bug: the frame thread asks for the display once
+in: src/gpu/gpu.puck
+- if not Os.last_refresh(
++ if g.pacer.display.cycle == 0 and not Os.last_refresh(
+laws: gpu/ gpu-linux/present
 
-bug: a late report moves the anchor back
-in: src/gpu/
-- p.anchor = max(p.anchor, seen)
-+ p.anchor = seen
-laws: gpu/
+bug: the last refresh is a millisecond early
+in: src/os/linux/linux.puck
+- load(u64, ask + 16) * 1000))
++ load(u64, ask + 16) * 1000 - 1000000))
+laws: os-linux/display
 
-bug: a clock that failed is read again
-in: src/gpu/
-- if p.displays[k & 3].pixels != Verdict.used { return Verdict.untrusted }
-+ if p.displays[k & 3].pixels == Verdict.untrusted { return Verdict.untrusted }
-laws: gpu/
-
-bug: a cycle no display can have is kept
-in: src/gpu/
-- return if cycle < cycle_least or cycle > cycle_most then 0 else cycle }
-+ return if cycle > cycle_most then 0 else cycle }
-laws: gpu/
-
-bug: the lead jumps to its goal
-in: src/gpu/
-- if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step))
-+ goal
-laws: gpu/
-
-bug: a frame waits three targets
-in: src/gpu/
-- var most = wrap(now + 2 * target)
-+ var most = wrap(now + 3 * target)
-laws: gpu/
-
-bug: the measured cycle is the shortest of the gaps
-in: src/gpu/
-- let off = max(sat(below - n / 2), sat(n / 2 - below))
-+ let off = below
-laws: gpu/
-
-bug: a frame's record does not say which clock timed it
-in: src/gpu/
-- r.source = source
-+ r.source = Clock.nothing
-laws: gpu/ gpu-win/present
+bug: the cycle leaves out the blanking
+in: src/os/linux/linux.puck
+- u64(load(u16, ask + 46)) *
++ u64(load(u16, ask + 40)) *
+laws: os-linux/display
 
 bug: the shape is drawn before its image is ready
 in: src/gpu/

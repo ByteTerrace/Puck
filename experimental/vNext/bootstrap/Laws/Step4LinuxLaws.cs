@@ -13,11 +13,11 @@ namespace Puck.Laws;
 /// sees is the node's log on the stub's output: its frame reports (frames.puck) every 300 frames.
 /// </summary>
 public static partial class Step4LinuxLaws {
-    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over (?:one refresh by 1 ms|1\.5 targets); shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
+    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes more than frames; shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
     // Up to the target and no further: what follows names the clock the pacer trusts, in as many words as there are clocks.
-    [GeneratedRegex(@"; display \w+ \d+ us, target (\d+) us, ")]
+    [GeneratedRegex(@"; display \w+ (\d+) us, ")]
     private static partial Regex PaceTarget();
 
     sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds, int TargetUs);
@@ -174,7 +174,7 @@ public static partial class Step4LinuxLaws {
             Assert.True(Wait(() => reports.Count >= 5, 20_000), $"two more reports after the resize; the log: {string.Join(" | ", lines)}");
             var resized = reports[^1];
             foreach (var r in reports) {
-                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Late} over one refresh by 1 ms; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}; extent {r.Width}x{r.Height}, {r.Builds} swapchains built");
+                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Late} refreshes more than frames; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}; extent {r.Width}x{r.Height}, {r.Builds} swapchains built");
             }
             Assert.Equal((960, 540), (resized.Width, resized.Height), "the swapchain follows the window to 960 x 540");
             Assert.True(resized.Builds > moved.Builds, $"the worker rebuilt it ({moved.Builds}, then {resized.Builds} swapchains built)");
@@ -297,10 +297,10 @@ public static partial class Step4LinuxLaws {
         File.WriteAllText(Path.Combine(store.Path, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n"));
     }
 
-    /// <summary>The pacer's targets are RandR's current mode, where it gives one.</summary>
+    /// <summary>The cycle the pacer is told is RandR's current mode's, where it gives one.</summary>
     static void OfTheDisplay(List<int> targets) {
         var mode = OsLinuxLaws.Mode();
-        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's target is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
+        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's cycle is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
     }
 
     /// <summary>step4/linux nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>

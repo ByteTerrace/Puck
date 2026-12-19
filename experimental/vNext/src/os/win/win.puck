@@ -454,7 +454,7 @@ export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32
 /// monitor's device. Under Windows 11's dynamic refresh rate that is the virtual rate, which Windows keeps applications to
 /// (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too, and the slower of them counts. DWM's timing would
 /// not do: it is of the desktop, whichever monitor the window is on.
-export fn display_refresh(host: Host, os: ptr) -> u64 {
+fn display_refresh(host: Host, os: ptr) -> u64 {
   let hwnd = ptr(host.handle_get(load(u32, os + handle)))
   if hwnd == null { return 0 }
   let on = monitor_of(load(ptr, os + monitor_fn), hwnd, 2)       // MONITOR_DEFAULTTONEAREST
@@ -507,8 +507,5 @@ fn read_refresh(host: Host, on: ptr) -> u64 {
   return (top << 32) | bottom
 }
 
-/// Not known. Windows documents no call that says whether variable refresh is on for a monitor. DXGI says whether tearing is
-/// supported (CheckFeatureSupport, DXGI_FEATURE_PRESENT_ALLOW_TEARING), which is not that, and the desktop's queries
-/// (QueryDisplayConfig's flags, DisplayConfigGetDeviceInfo's types in wingdi.h) have dynamic refresh rate and colour, and nothing
-/// of variable refresh.
-export fn display_variable(host: Host, os: ptr) -> u32 { return 0 }
+/// Not known yet: D3DKMTGetScanLine will say when, and display_refresh, which nothing calls until then, the cycle.
+export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool { return false }

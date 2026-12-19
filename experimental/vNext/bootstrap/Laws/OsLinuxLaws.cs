@@ -674,51 +674,34 @@ public static unsafe class OsLinuxLaws {
         }
     }
     /// <summary>
-    /// Os.display_refresh on Linux is RandR's mode for the window's monitor, as a reduced rational, the same that
-    /// 'xrandr --verbose' reads as the current mode (its dot clock over htotal x vtotal); under KWin's XWayland that mode is
-    /// XWayland's for its wl_output and within 0.2% of KDE's for the output. display_variable is 0 (not known) where no
-    /// gamescope sets STEAM_GAMESCOPE_VRR_ENABLED. Both stay what they were after the window is resized (a ConfigureNotify
-    /// makes them read again) and the second ask is the cached answer.
+    /// Os.last_refresh beside the kernel's own count of the display's refreshes, read by the law: each time it gives is the last one's, its
+    /// cycle is the time between them, measured over a second, to a thousandth, and both hold after the window is resized.
     /// </summary>
     [Law("os-linux/display", Slow = true)]
     public static void Display() {
         RequireX();
+        using var display = new GpuLinuxLaws.Refreshes();
         using var os = new Loaded();
         var n = Text("puck display", out var title);
         try {
             Assert.Equal(0L, os.Call("open", os.Table, os.Os, 640, 360, title, n), "open");
-            var rate = (ulong)os.Call("display_refresh", os.Table, os.Os);
-            var variable = os.Call("display_variable", os.Table, os.Os);
-            Assert.True(rate != 0, "RandR gives the window's monitor's mode");
-            var (num, den) = (rate >> 32, rate & 0xFFFFFFFF);
-            var hz = (double)num / den;
-            var cycle = (den * 1_000_000_000UL + num / 2) / num;
-            Assert.Equal(1UL, System.Numerics.BigInteger.GreatestCommonDivisor(num, den) == 1 ? 1UL : 0UL, $"the rational is reduced ({num}/{den})");
-            Assert.Equal(rate, (ulong)os.Call("display_refresh", os.Table, os.Os), "a second ask gives the same");
-            os.Call("request_size", os.Table, os.Os, 800, 450);
-            for (var i = 0; i < 50; i++) {
+            var said = stackalloc ulong[3];
+            var first = display.Read()!.Value;
+            for (var i = 0; i < 100; i++) {
+                if (i == 50) {
+                    os.Call("request_size", os.Table, os.Os, 800, 450);
+                }
                 os.Call("pump", os.Table, os.Os, os.Ring);
+                var before = display.Read()!.Value;
+                Assert.Equal(1L, os.Call("last_refresh", os.Table, os.Os, (long)said) & 1, "Os says when the display last refreshed");
+                var after = display.Read()!.Value;
+                Assert.True(said[0] >= before.At && said[0] <= after.At, $"ask {i}: the last refresh was at {said[0]}, and the kernel's from {before.At} to {after.At}");
                 Thread.Sleep(10);
             }
-            Assert.Equal(rate, (ulong)os.Call("display_refresh", os.Table, os.Os), "read again after the resize, the same mode");
-            Assert.Equal(1u, *(uint*)(os.Os + os.Field("display_dirty")) == 0 ? 1u : 0u, "and cached again");
-            var said = $"display: {num}/{den} = {hz:F4} Hz, {cycle} ns a refresh; variable {variable}";
-            if (Mode() is { } xr) {
-                said += $"; xrandr's current mode {xr:F4} Hz";
-                Assert.True(Math.Abs(xr - hz) < 0.0005, $"display_refresh is RandR's current mode: {hz:F4} Hz against xrandr's {xr:F4}");
-            }
-            var nested = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"));
-            var kscreen = nested ? null : Run("kscreen-doctor", "-o");      // KDE's report is of KWin's outputs, not gamescope's
-            if (kscreen is { } k && System.Text.RegularExpressions.Regex.Match(System.Text.RegularExpressions.Regex.Replace(k, @"\x1b\[[0-9;]*m", ""), @"@([0-9.]+)\*") is { Success: true } star) {
-                var kde = double.Parse(star.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                said += $"; KDE's mode {kde:F2} Hz ({(hz - kde) / kde * 100:+0.000;-0.000}%)";
-                Assert.True(Math.Abs(hz - kde) / kde < 0.002, $"within 0.2% of KDE's mode for the output: {hz:F4} Hz against {kde:F2}");
-            }
-            Assert.True(variable is 0 or 1 or 2, $"display_variable is 0, 1 or 2 ({variable})");
-            if (!nested) {
-                Assert.Equal(0L, variable, "no gamescope here: variable refresh is not known");
-            }
-            Console.WriteLine(said);
+            var last = display.Read()!.Value;
+            var cycle = (last.At - first.At) / (double)(last.Count - first.Count);
+            Console.WriteLine($"display: {said[1]} ns a refresh, measured {cycle:F0} over {last.Count - first.Count}; {(said[2] == 0 ? "fixed" : "variable")}");
+            Assert.True(said[2] != 0 || Math.Abs(said[1] - cycle) < cycle / 1000, $"the cycle is the time between refreshes: {said[1]} ns, and {cycle:F0} measured");
         } finally {
             os.Call("close", os.Table, os.Os);
             Native.Memory.Free(title, 4096);
