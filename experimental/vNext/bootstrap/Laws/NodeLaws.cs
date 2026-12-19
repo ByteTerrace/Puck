@@ -178,6 +178,32 @@ public static unsafe partial class NodeLaws {
         Assert.Equal((3, 1), (h.Views, h.Mapped), "at the end it holds the plan that runs with its code and its seat's type, and the recording: nothing of the plan it left");
     }
 
+    // ---- the tick thread's clock
+
+    /// <summary>
+    /// A tick begins when it is due however long the one before it took: the thread waits from when its work ended, not from when its turn began. Each tick of
+    /// a recording takes 3 ms here, and one takes 40, after which those that came due run at once and the next ones are on time again.
+    /// </summary>
+    [Law("node/tick-on-time")]
+    public static void TickOnTime() {
+        using var h = Host(Slices.First);
+        var recording = h.Store.Put(Record(Slice.World, 300).Encode());
+        var begins = new List<ulong>();
+        h.Logged = line => {
+            if (line.Contains(": tick ", StringComparison.Ordinal)) {
+                begins.Add(h.Now);
+                h.Work(begins.Count == 100 ? 40_000_000UL : 3_000_000);
+            }
+        };
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, recording)));
+        h.Settle();
+        Stop(h);
+        Assert.Equal(300, begins.Count, "the ticks of the recording");
+        var late = begins.Select((at, i) => (Tick: i + 1, By: (long)(at - begins[0]) - (i * 1_000_000_000L / 60))).Where(x => x.Tick is <= 100 or > 110).ToList();
+        var wrong = late.Where(x => Math.Abs(x.By) > 1).ToList();   // a due time is a whole nanosecond
+        Assert.True(wrong.Count == 0, $"{wrong.Count} of {late.Count} ticks do not begin when due; the first, tick {wrong.FirstOrDefault().Tick}, is off by {wrong.FirstOrDefault().By} ns");
+    }
+
     // ---- switch: slice step 6 without its frame
 
     /// <summary>

@@ -1449,7 +1449,9 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     }
     next = min(next, save_play(host, &node, now, next))
     host.quiescent()
-    if next > now { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - now)) }
+    // The turn's ticks took time, so the clock is read again: from the turn's own start, the wait would end late by all of it.
+    let done = host.now_ns()
+    if next > done { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - done)) }
   }
   while node.ended < 2 bound 4294967295 {
     let rung = node.bell

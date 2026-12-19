@@ -260,6 +260,14 @@ public sealed unsafe class NodeHost : IDisposable {
         clock += nanoseconds;
     }
 
+    /// <summary>What the thread that calls it does takes this long in virtual time: for <see cref="Logged"/>, which runs on the node's threads.</summary>
+    public void Work(ulong nanoseconds) {
+        lock (gate) {
+            Assert.True(!real, "real work takes its own time");
+            clock += nanoseconds;
+        }
+    }
+
     public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false) {
         real = realTime;
         plan = product.Plan;

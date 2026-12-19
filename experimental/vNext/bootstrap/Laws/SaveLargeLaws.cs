@@ -111,7 +111,7 @@ public static class SaveLargeLaws {
     [Law("measure/tick-parts", Slow = true, Most = 256, Keeps = 128, Within = 200)]
     public static void TickParts() {
         static string Mark(int i) => $"  store(u64, parts + {i * 8}, host.now_ns())\n";
-        (string, string)[] edits = [
+        var node = Node([
             ("fn compute(w: &World, g: &Generation, t: u64, input: ptr, length: u64, applied: bool, flags: u32) {\n", "fn compute(host: Host, w: &World, g: &Generation, t: u64, input: ptr, length: u64, applied: bool, flags: u32) {\n  let parts = stack(80)\n" + Mark(1)),
             ("  compute(&w, &w.generations[running], t, out, length, true, 1)\n", "  compute(host, &w, &w.generations[running], t, out, length, true, 1)\n"),
             ("    compute(&w, &a, t, out, length, false, 1)\n", "    compute(host, &w, &a, t, out, length, false, 1)\n"),
@@ -131,15 +131,12 @@ public static class SaveLargeLaws {
             ("    advance(host, &node, &w)\n  }\n", "    w.told = host.now_ns()\n    let begun = w.told\n    advance(host, &node, &w)\n    told(host, \"late \", sat(now - next), sat(begun - next))\n  }\n"),
             ("struct World {\n", "struct World {\n  told: u64\n"),
             ("fn saves() -> ptr {", "fn told(host: Host, what: ptr, a: u64, b: u64) {\n  let line = stack(128)\n  var at = add_number(line, add_text(line, 0, what), a)\n  at = add_number(line, add_text(line, at, \" \"), b)\n  host.log(line, min(at, 127))\n}\n\nfn saves() -> ptr {"),
-        ];
-        var node = Node(edits);
-        var fresh = Node([.. edits, ("if next > now { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - now)) }",
-            "let late = host.now_ns()\n    if next > late { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - late)) }")]);
-        Assert.True(node.Succeeded && fresh.Succeeded, string.Join("\n", node.Diagnostics.Concat(fresh.Diagnostics)));
+        ]);
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         var large = Large();
         Rule(large.Modules["ground"].Pir!);
-        foreach (var (name, world, run) in new[] { ("the slice", Slices.First, node), ("4 MiB", large, node), ("the slice, the clock read before the wait", Slices.First, fresh), ("4 MiB, the clock read before the wait", large, fresh) }) {
-            using var desk = WinDesk.Slice(world, run);
+        foreach (var (name, world) in new[] { ("the slice", Slices.First), ("4 MiB", large) }) {
+            using var desk = WinDesk.Slice(world, node);
             int Reports() => desk.Log.Count(l => l.StartsWith("frames: ", StringComparison.Ordinal));
             desk.Wait(() => Reports() >= 1, 30_000);
             var from = desk.Log.Length;
