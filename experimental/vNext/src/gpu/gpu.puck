@@ -129,7 +129,8 @@ const observed: u64 = 14336    // 64 present observations, 16 each: present id, 
 const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
-const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in host ns
+const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
+const scan_domains: u64 = 16384 // corresponding clock and swapchain serial, u32 each
 
 // a chain
 const c_handle: u64 = 0
@@ -141,8 +142,9 @@ const c_released: u64 = 24     // the frame thread has waited its last present (
 const c_state: u64 = 28        // 0 free, 1 live, 2 retiring
 const c_last: u64 = 32         // its last present's id
 const c_asked: u64 = 232       // the driver has called it SUBOPTIMAL and a rebuild was asked
-const c_has_domain: u64 = 236  // an id of zero can itself be a valid domain
-const c_domain: u64 = 240      // swapchain-specific time domain id for the clock now_ns reads
+const c_clock: u64 = 236       // VkTimeDomainKHR, or 0 when no timing is requested
+const c_domain: u64 = 240      // swapchain-specific time domain id
+const c_serial: u64 = 248      // distinguishes local clocks even when the chain index is reused
 const c_images: u64 = 40
 const c_views: u64 = 104
 const c_semaphores: u64 = 168
@@ -693,7 +695,8 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_released, 0)
   store(u64, c + c_last, 0)
   store(u32, c + c_asked, 0)
-  store(u32, c + c_has_domain, 0)
+  store(u32, c + c_clock, 0)
+  store(u32, c + c_serial, wrap(load(u32, gpu + builds) + 1))
   store(u64, c + c_domain, 0)
   if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
   store(u32, c + c_state, 1)
@@ -702,8 +705,8 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
 }
 
 /// VkPresentTimingInfoEXT, VUID 12400: use an id this swapchain returned, never a time domain enum.
-/// CLOCK_MONOTONIC (1) and QUERY_PERFORMANCE_COUNTER (3) are the host clocks. VkPresentStageTimeEXT
-/// is in nanoseconds on both. Without either clock there is no host timestamp to request.
+/// Prefer CLOCK_MONOTONIC (1) or QUERY_PERFORMANCE_COUNTER (3). PRESENT_STAGE_LOCAL_EXT
+/// is mandatory and gives intervals only within this swapchain's IMAGE_FIRST_PIXEL_OUT stage.
 fn timing_domain(gpu: ptr, c: ptr) {
   let d = dev(gpu)
   if timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), 16) != 0 { return }
@@ -719,10 +722,10 @@ fn timing_domain(gpu: ptr, c: ptr) {
   let n = min(load(u32, props + 16), 16)
   for i in 0..n bound 16 {
     let clock = load(u32, domains + u64(i) * 4)
-    if clock == 1 or clock == 3 {
+    if clock == 1 or clock == 3 or clock == 1000208000 {
       store(u64, c + c_domain, load(u64, ids + u64(i) * 8))
-      store(u32, c + c_has_domain, 1)
-      return
+      store(u32, c + c_clock, clock)
+      if clock != 1000208000 { return }
     }
   }
 }
@@ -758,6 +761,9 @@ fn poll_scanout(gpu: ptr, c: ptr) {
       let at = gpu + scanned + u64(o & 63) * 16
       store(u64, at, load(u64, t + 16))
       store(u64, at + 8, load(u64, st + 8))
+      let source = gpu + scan_domains + u64(o & 63) * 8
+      store(u32, source, load(u32, c + c_clock))
+      store(u32, source + 4, load(u32, c + c_serial))
       store(u32, gpu + scanouts, wrap(o + 1))
     }
   }
@@ -961,7 +967,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   store(u32, signals + 48, 1000314005)
   store(u64, signals + 64, load(u64, gpu + timeline))
   store(u64, signals + 72, id)
-  store(u64, signals + 80, 0x10000)
+  store(u64, signals + 80, 0x400)
   let cbi = stack(32)
   zero(cbi, 32)
   store(u32, cbi, 1000314006)
@@ -999,7 +1005,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   zero(timing_info, 48)
   let timings = stack(32)
   zero(timings, 32)
-  if load(u32, c + c_has_domain) != 0 {
+  if load(u32, c + c_clock) != 0 {
     store(u32, timing_info, 1000208004)
     store(u64, timing_info + 32, load(u64, c + c_domain))
     store(u32, timing_info + 40, 4)                // IMAGE_FIRST_PIXEL_OUT
@@ -1069,7 +1075,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       }
     }
   }
-  if load(u32, c + c_has_domain) != 0 { poll_scanout(gpu, c) }
+  if load(u32, c + c_clock) != 0 { poll_scanout(gpu, c) }
   // a retiring swapchain whose last present has been waited on is the worker's to destroy
   for j in 0..4 {
     let o = chain(gpu, u32(j))

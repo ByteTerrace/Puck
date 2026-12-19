@@ -247,6 +247,7 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   }
   for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
   for i in 0..256 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
+  for i in 0..64 { store(u64, out + 6400 + i * 8, load(u64, gpu + 16384 + i * 8)) }
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
   Gpu.close(host, gpu)
   host.release(p)

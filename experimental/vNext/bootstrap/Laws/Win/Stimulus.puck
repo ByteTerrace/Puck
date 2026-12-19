@@ -16,7 +16,10 @@ export fn post(host: Host, window: ptr, message: u32, w: u64, l: u64) -> bool {
 }
 export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
   // A covered client DC can return the occluder's pixel. Raise just this test window without activation.
-  position(host.sym("user32.dll", "SetWindowPos"), window, ptr(u64(0xFFFFFFFFFFFFFFFF)), 0, 0, 0, 0, 0x13)
+  if position(host.sym("user32.dll", "SetWindowPos"), window, ptr(u64(0xFFFFFFFFFFFFFFFF)), 64, 64, 0, 0, 0x11) == 0 {
+    host.log("position failed", 15)
+    return 0xFFFFFFFF
+  }
   let point = stack(8)
   store(i32, point, x)
   store(i32, point + 4, y)
