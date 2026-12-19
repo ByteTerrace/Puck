@@ -1,4 +1,4 @@
-// A node for the Windows laws. The law appends 'test' (1 window, 2 shape, 3 present, 4 input) and
+// A node for the Windows laws. The law appends 'test' (1 window, 2 shape, 3 present, 4 input, 5 barriers) and
 // 'program' (the digest from the composed plan). The stub supplies every address including the gates.
 module Driver
 import Os
@@ -283,6 +283,19 @@ fn drive(host: Host, arena: ptr) -> u32 {
     if Os.request_size(host, w, 800, 450) != 0 { return 0 }
     drain(host, gpu)
     store(u64, out + 40, Os.size(w))
+    // SetWindowPos can deliver WM_SIZE before the first pump installs this window's ring.
+    // Both windows share the class gate. Closing the second must leave the first callable.
+    let other = stack(4096)
+    let events = stack(1088)
+    store(u32, events, 64)
+    if Os.open(host, other, 320, 240, "Second", 6) != 0 { return 0 }
+    if Os.request_size(host, other, 512, 288) != 0 { return 0 }
+    Os.pump(host, other, events)
+    for i in 0..min(load(u64, events + 8), 64) bound 64 {
+      let e = events + 64 + i * 16
+      if load(u32, e) == 0x10007 { store(u32, out + 208, load(u32, e + 8)) }
+    }
+    if Os.close(host, other) != 0 { return 0 }
   }
   if not Desktop.post(host, window, 16, 0, 0) { return 0 }
   drain(host, gpu)

@@ -103,6 +103,7 @@ public static partial class StubLaws {
         Assert.Equal(1u, r.Word(8), "one WM_SIZE event");
         Assert.Equal((800u << 16) | 450, r.Word(12), "event dimensions");
         Assert.Equal((800UL << 32) | 450, r.Long(40), "resized client");
+        Assert.Equal((512u << 16) | 288, r.Word(208), "second window resized before first pump");
     }
 
     [Law("gpu-win/shape", Slow = true)]
