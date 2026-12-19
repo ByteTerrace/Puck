@@ -10,7 +10,7 @@
 //   Vk          Vulkan's own names, written by bootstrap/Vulkan from Khronos's registry
 // A thread calls the module whose work it does with the blocks that work touches, so a call says what it may write.
 //
-// The frame thread creates nothing, destroys nothing, and waits only for its own pacing, the bounded handover and a destroy under way.
+// The frame thread creates nothing, destroys nothing, and bounds its waits (frame_bound_ns).
 module Gpu
 import Device
 import Drawing
@@ -210,12 +210,15 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   // A timed-out handover still owns current until built, so no late answer can overtake a retry.
   if g.state != SlotState.submitted { return begin_view(&g, &g.swapchains.chains[g.swapchains.current & 3], &s) }
   if g.swapchains.built == 0 { return false }
+  collect_fences(&g, &g.device)    // even while replacing: a retired chain may hold the last place
   if g.swapchains.replacing {
     hand_over(host, &g, Swapchains.Ask.rebuild)
     return false
   }
-  if g.swapchains.pending != none and Swapchains.take_built(&g.swapchains) { Pacer.switch_to(&g.pacer, g.swapchains.current) }
-  collect_fences(&g, &g.device)
+  if g.swapchains.pending != none {
+    Swapchains.take_built(&g.swapchains)
+    Pacer.switch_to(&g.pacer, g.swapchains.current)
+  }
   if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
   Vk.getSemaphoreCounterValue(&g.device.vk, g.timeline, address(g.completed))
   if Vk.waitForFences(&g.device.vk, 1, address(s.done), 1, Pacer.timeout) != Vk.Result.success { return false }

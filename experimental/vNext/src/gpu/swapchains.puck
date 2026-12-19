@@ -26,7 +26,7 @@ export struct Chain {
   height: u32
   state: State                       // live and free are the worker's to write, retiring the frame thread's
   outstanding: u32                   // its presents whose fences have not signalled; the worker reads it (atomic)
-  released: u32                      // 1 once its last present has been waited for: it is the worker's to destroy (atomic)
+  released: u32                      // frame publishes after two later presents, worker also checks outstanding
   asked: bool                        // frame thread, once per chain on SUBOPTIMAL
   last: u64                          // its last present's id
   timing: Timing.Chain
@@ -103,9 +103,9 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
   let made = Vk.createSwapchainKHR(&d.vk, &Vk.SwapchainCreateInfoKHR(info), address(c.handle))
   if made != Vk.Result.success { return made }
   c.surface = d.surface
-  let images = stack(4)
-  store(u32, images, most_images)
-  let got = Vk.getSwapchainImagesKHR(&d.vk, c.handle, images, address(c.images))
+  c.count = most_images
+  let got = Vk.getSwapchainImagesKHR(&d.vk, c.handle, address(c.count), address(c.images))
+  let images = c.count
   c.count = 0
   if got != Vk.Result.success {
     clear(&d, &c)
@@ -113,7 +113,7 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
   }
   let semaphore = stack(size(Vk.SemaphoreCreateInfo))
   Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(semaphore))
-  for i in 0..min(load(u32, images), most_images) bound 8 {
+  for i in 0..min(images, most_images) bound 8 {
     if not Device.make_view(&d, c.images[i], d.format, Vk.ImageAspectFlags.color, address(c.views[i])) {
       clear(&d, &c)
       return Vk.Result.not_ready
@@ -254,14 +254,14 @@ export fn enter_frame(host: Host, s: &Block) -> bool {
   return false
 }
 
-/// Takes the worker's new swapchain, if it has built one, at this frame boundary: the one before it retires. Whether there was one.
-export fn take_built(s: &Block) -> bool {
-  let next = s.pending
-  if next == none { return false }
+/// The frame accepts the worker's published chain. The worker may destroy its predecessor only after release.
+export fn take_built(s: &Block) {
+  let old = s.current & 3
+  exchange(State, address(s.chains[old].state), State.retiring)
+  // Repeated loss before the first acquire can fill every place without any present to call release.
+  if s.chains[old].last == 0 { exchange(u32, address(s.chains[old].released), 1) }
+  s.current = s.pending
   s.pending = none
-  if s.current != none { s.chains[s.current & 3].state = State.retiring }
-  s.current = next
-  return true
 }
 
 /// The driver called this swapchain suboptimal: one rebuild is asked for it, whatever its extent (Mesa's xcb WSI says it again of the swapchain
@@ -287,7 +287,7 @@ export fn handover(host: Host, s: &Block, how: Ask) {
   }
 }
 
-/// A replaced swapchain whose last present has been waited for, since present id follows two others, is the worker's to destroy.
+/// After two later presents the frame thread stops polling the replaced chain. Its completion still belongs to retire.
 export fn release(s: &Block, id: u64) {
   for i in 0..4 {
     if s.chains[i].state == State.retiring and s.chains[i].last <= wrap(id - 2) { exchange(u32, address(s.chains[i].released), 1) }
