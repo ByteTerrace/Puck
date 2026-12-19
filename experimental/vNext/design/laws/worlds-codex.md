@@ -76,7 +76,9 @@ Windows Release at b85da5b1b1, selected by exact name with `--fast`, gave 230 pa
 
 ## Repeating the checks
 
-Copy [worlds-codex.txt](worlds-codex.txt) to `bootstrap/Laws/planted/` in a scratch checkout. Build Release and run Puck.Laws `--plant --jobs 1 worlds-codex`. My stock run (W01–06) stopped before planting on a clean failure in `x86/last-word-over-the-edge`. The fallback may credit a different law. Its list omits m2, lease, recording, prepare, report and state prefixes (Planting.cs:54).
+Copy [worlds-codex.txt](worlds-codex.txt) to `bootstrap/Laws/planted/` in a scratch checkout. Build Release and run Puck.Laws `--plant --jobs 1 worlds-codex`. The fallback may credit a different law. Its list omits m2, lease, recording, prepare, report and state prefixes (Planting.cs:54).
+
+My stock run (W01–06) stopped before planting on a clean failure in `x86/last-word-over-the-edge`. I reproduced the eight-byte frame for 2,048 one-MiB buffers at 557439ee74. The same confined law passed at 5a2a595a2c after merging the compiler team's fix 63759ccc7b. The worlds experiments below predate that merge.
 
 All 44 changes passed the targeted laws. I used a temporary caller of Planting’s Read, Tree.Ready, Plant and TakeOut. Each batch first passed clean. For each change I ran just the listed names via Confined.Run with PUCK_LAWS_PLANTED=1 and repeated `--law NAME --require NAME`, requiring exit zero and the full count. W01–06 ran at 4c6d034301, W07–16/19–21/23 at 5b86e0f9b5, W17–18/25–27/30–33 at 377111c01e, W01 again and W22/24/28–29/34–36 at f1e632231b, W37–42 at 0aece89ae4 and W43–44 at 242c7f0ebb. Only review files differ. Runner.cs:204 sets allocation deltas to zero during planting. W32 reads a separate process. W01 also passed node/memory’s explicit allocation checks and node/snapshot. W24 also passed m2/replay.
 
