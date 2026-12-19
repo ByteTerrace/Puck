@@ -93,6 +93,9 @@ public sealed unsafe class StubCode : IDisposable {
 
     public ulong Call(string function, params long[] args) => code.Puck(function, args);
 
+    /// <summary>A cell of its host module.</summary>
+    public nint Cell(string name) => code.Cell(name);
+
     /// <summary>An entry of its table, by name.</summary>
     public nint Entry(string name) => *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name)));
 

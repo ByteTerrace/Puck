@@ -94,6 +94,9 @@ the same ring. The platform keeps pumping while the frame finishes its last pres
 worker stops. It closes the GPU before destroying the window. The tick thread waits for both the platform
 and the worker to finish before returning to the stub.
 
+On Linux a lost X connection (the server ended it, or died) is a window close too: the log says so in one line, the worlds keep
+their checkpoints and `run` returns 0 (`step4/x-gone`).
+
 ## What other threads call
 
 | Export | Caller | |
