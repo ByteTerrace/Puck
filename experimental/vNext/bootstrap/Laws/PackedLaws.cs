@@ -166,6 +166,5 @@ public static unsafe class PackedLaws {
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         Agree(c.Modules["V"].Pir!, "f", 64, 30, 9, "the language's vectors");
         Agree(Inliner.Run(c.Modules["V"].Pir!, ["f"]), "f", 64, 30, 9, "inlined");
-        Assert.Equal("E002", string.Join(' ', FrontLaws.Compile("module M\nstate { a: i32 = 0 }\ntick { a = i32(load(vec4<u32>, null).x & 1) }\n").Diagnostics.Select(d => d.Code).Distinct()), "a tick reads no memory");
     }
 }

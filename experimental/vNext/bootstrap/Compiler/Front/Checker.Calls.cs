@@ -160,9 +160,9 @@ public sealed partial class Checker {
             var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, export.Parameters, export.Result, false, export.Effect, default);
             Use(symbol);
             current.OutsideCalls.Add((symbol, s.Span));
-            if (export.Effect == Effect.Node) {
-                current.Node ??= (s.Span, $"it calls '{symbol.Name}', which is node code");
-            }
+            current.Effect |= export.Effect;
+            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
+            current.OutsideGpu ??= (s.Span, $"'{symbol.Name}' of another module");
             return args is null ? UnknownValue : new Invoke(new Callee.Outside(symbol), args);
         }
         var host = Bind(left, null);
@@ -276,7 +276,6 @@ public sealed partial class Checker {
                 if (where == Where.Shader) {
                     return Bad("E003", s.Span, "clmul multiplies two u64, and shaders have bool, i32, u32 and f32 only; push what it gives", Stand(s.Span, "0"));
                 }
-                current.OutsideGpu ??= (s.Span, "clmul");
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {
                     return UnknownValue;
                 }
@@ -566,9 +565,6 @@ public sealed partial class Checker {
         if (a.Type is Ty.Enum e && scalar != PType.Ptr) {
             a = a is Literal known ? new Literal(e.Number, known.Lanes) { Range = known.Range } : new Retyped(e.Number, a) { Range = a.Range };
         }
-        if (scalar.IsFloat) {
-            Floats(s.Span, s.Span, "0");
-        }
         var t = a.Type.Pir;
         var to = new Ty.Plain(scalar with { Lanes = t?.Lanes ?? 1 });
         if (to == a.Type) {
@@ -630,8 +626,7 @@ public sealed partial class Checker {
             if (where == Where.Shader) {
                 return Bad("E005", s.Span, "a shader reads state only through the push block; show it there", Replace(s.Span, inner.Text));
             }
-            Floats(s.Span, s.Span, inner.Text);
-            return UnknownValue;
+            return Bad("E001", s.Span, $"shown gives a float to a push block, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
         var saved = where;
         where = Where.Tick;  // the argument names live state, as the tick sees it

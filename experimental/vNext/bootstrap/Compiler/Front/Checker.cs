@@ -453,10 +453,10 @@ public sealed partial class Checker {
     static void Touch(Ty type, Span span, FunctionSymbol f) {
         foreach (var leaf in type.Leaves) {
             if (leaf.IsFloat) {
-                f.Float ??= span;
+                f.Effect |= Effect.Floats;
             }
             if (leaf.Kind == Kind.Ptr) {
-                f.Node ??= (span, "it holds an address");
+                f.Node ??= "it holds an address";
             }
             if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16)) {
                 f.OutsideGpu ??= (span, Ty.Spell(leaf));
@@ -499,7 +499,7 @@ public sealed partial class Checker {
                     // One image serves both platforms, so its inbound thunk would have to be chosen at map time too: not in v1.
                     Error("E008", n.Span, $"'{symbol.Name}' would be entered by foreign code in the platform's C convention, which v1 does not make; declare the callback in the os module with its platform's convention (sysv or win64)", Stand(conventionToken!.Value.Span, "sysv"));
                 }
-                symbol.Node = (n.Span, "foreign code enters it");
+                symbol.Node = "foreign code enters it";
                 continue;
             }
             functions.Remove(symbol.Name);
@@ -858,17 +858,14 @@ public sealed partial class Checker {
     // ---- effects, inferred (choice 20)
 
     void Effects() {
-        // A function is node code when its body is, or when it calls node code; the reason travels with it.
+        // A function does what those it calls do, and why it is node code travels with it.
         for (var changed = true; changed;) {
             changed = false;
             foreach (var f in module.Functions) {
                 foreach (var (callee, span) in f.Calls) {
-                    if (callee.Node is not null && f.Node is null) {
-                        f.Node = (span, $"it calls '{callee.Name}', which is node code");
-                        changed = true;
-                    }
-                    if (callee.Float is not null && f.Float is null) {
-                        f.Float = span;
+                    if (!f.Effect.HasFlag(callee.Effect)) {
+                        f.Effect |= callee.Effect;
+                        f.Node ??= callee.Node is null ? null : $"it calls '{callee.Name}', which is node code";
                         changed = true;
                     }
                     if (callee.OutsideGpu is { } o && f.OutsideGpu is null) {
@@ -878,24 +875,19 @@ public sealed partial class Checker {
                 }
             }
         }
-        foreach (var f in module.Functions) {
-            f.Effect = f.Node is null ? Effect.Pure : Effect.Node;
-        }
         foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
-            foreach (var (callee, span) in f.Calls) {
-                if (callee.Node is { } node) {
-                    Error("E002", span, $"a {f.Name} cannot call '{callee.Name}': {node.What}, and simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(callee.Result)));
-                } else if (callee.Float is not null) {
-                    Error("E001", span, $"a {f.Name} cannot call '{callee.Name}', which uses floats: simulation gives the same bits on every machine", Stand(span, Zero(callee.Result)));
+            foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
+                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code", c.Span)))) {
+                if (effect == Effect.Node) {
+                    Error("E002", span, $"a {f.Name} cannot call '{name}': {node}, and simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(result)));
+                } else if (effect.HasFlag(Effect.Floats)) {
+                    Error("E001", span, $"a {f.Name} cannot call '{name}', which uses floats: simulation gives the same bits on every machine", Stand(span, Zero(result)));
                 }
-            }
-            foreach (var (callee, span) in f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Node)) {
-                Error("E002", span, $"a {f.Name} cannot call '{callee.Name}', which is node code: simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(callee.Result)));
             }
         }
         foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls.Where(c => c.Callee.Node is not null || c.Callee.OutsideGpu is not null)) {
-                var why = callee.Node is { } node ? node.What : $"it uses {callee.OutsideGpu!.Value.Type}";
+                var why = callee.Node ?? $"it uses {callee.OutsideGpu!.Value.Type}";
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and f32 only", Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls) {

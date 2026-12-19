@@ -209,18 +209,21 @@ Law `x86/sha256-steps` makes FIPS 180-4's digest from the reference and runs the
 
 ## 4. Effects and the verifier
 
-The effect is written on each function (the front end infers it from the block it came from, choice 20). What each
-allows:
+The effect is written on each function: the front end infers it from the block it came from, the function's own code and
+whatever that calls (choice 20). It is the set of what the function does, and **a function may call one whose effect its own
+holds**. An export's effect is in its module's interface, so what stands behind an import is held to the same rule.
 
-| Effect | Types | Memory | May call |
+| Effect | Holds | Types | Memory |
 |---|---|---|---|
-| `sim` | no floats | `load store offset index lookup` on its `ptr` parameters | `sim`, `pure` (a pure function that uses floats is refused, `PIR08`) |
-| `present` | all | `load store offset index lookup` | `present`, `pure` |
-| `gpu` | `bool i32 u32 f32 f16` and their vectors | none; push blocks in stage entries | `gpu`, `pure` |
-| `node` | all | all | anything but `gpu` |
-| `pure` | all | none but `lookup` | `pure` |
+| `pure` | nothing | no floats | none but `lookup` |
+| `sim` | memory | no floats | `load store offset index lookup` on its `ptr` parameters |
+| `floats` | floats | all | none but `lookup` |
+| `present` | memory and floats | all | as `sim` |
+| `node` | all that a CPU does | all | all |
+| `gpu` | floats, and what only a GPU does | `bool i32 u32 f32 f16` and their vectors | none; push blocks in stage entries |
 
-A foreign external is callable from `node` only; a Puck external carries its export's effect and follows the table.
+A foreign external's effect is `node`. A `gpu` function's calls are inlined, so it calls nothing outside its module, and what it
+reaches keeps to its row at every depth. Law `pir/effects` asks every effect about every instruction and every other effect.
 
 `Verifier.Verify` checks, and refuses with:
 
@@ -233,10 +236,10 @@ A foreign external is callable from `node` only; a Puck external carries its exp
 | `PIR05` | each region ends in its one terminator of the right kind, and nothing follows it |
 | `PIR06` | `yield`, `next`, `return` and calls give the right number and types of values |
 | `PIR07` | every loop has a static bound, between 1 and 2^32 − 1 |
-| `PIR08` | the effect allows each type and memory access, and a `sim` function calls no `pure` function that uses floats |
-| `PIR09` | calls name a defined, non-entry function of an effect the caller's allows (§4's table), and nothing recurses |
+| `PIR08` | the effect allows each type and memory access |
+| `PIR09` | calls name a defined, non-entry function of an effect that the caller's holds, and nothing recurses |
 | `PIR10` | stage entries: effect `gpu`, every parameter and result bound as §5 allows, the push block declared and read by its members' names and types, its offsets those of the gpu layout rule |
-| `PIR11` | the GPU subset, including every transitively called `pure` helper: no signed `rem`, no type outside it |
+| `PIR11` | the GPU subset, including every function it reaches: no signed `rem`, no type outside it |
 | `PIR12` | names of functions and push blocks are unique in the module |
 | `PIR13` | each divisor, shift count and table index is a constant or proved in range (§3.3) |
 
