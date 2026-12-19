@@ -146,6 +146,9 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         return m;
     }
 
+    /// <summary>spec/release.md §3 step 1: a head is of the channel it was asked for.</summary>
+    public void IsOf(string channel) => Require.That(Channel == channel, "REL31", $"head {Name} is of channel '{Channel}', not '{channel}'; the server answers for another channel, so refuse it and report");
+
     public enum Outcome { Accept, Resume, Walk }
 
     /// <summary>

@@ -783,13 +783,16 @@ fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
   return refusal
 }
 
-// spec/release.md §3 for the head's size bytes at head against the last verified manifest (last, last_sequence): 0 to
+// spec/release.md §3 for the head of channel, its size bytes at latest, against the last verified manifest (last, last_sequence): 0 to
 // accept it, 255 when it is that manifest (nothing to do), a REL number, 120 for a closure object that is not its line
 // (PKM20) or 200 when the channel gave an object the walk or the closure needs no bytes.
-fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr, pinned: ptr) -> u32 {
+fn accept(root: ptr, server: ptr, channel: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr, pinned: ptr) -> u32 {
   let lines = Os.reserve(1048576)
   let parsed = Release.manifest(latest, size, lines, 65536, platform_name(), m)
   if parsed != 0 { return parsed }
+  // The head is of the channel asked for (REL31): a server may answer with another channel's, rightly signed.
+  let asked = Bytes.length(channel, 33)
+  if load(u64, m + 8) != asked or not Bytes.equal(latest + load(u64, m), channel, asked) { return 31 }
   // The first install: the head's stub for this platform must be the digest pinned out of band, checked before
   // anything is fetched; there is no last manifest to follow.
   if u64(pinned) != 0 and (load(u32, m + 280) == 0 or not Bytes.equal(m + 240, pinned, 32)) { return 230 }
@@ -961,7 +964,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let size = load(u64, info + 8)
   let m = stack(512)
-  let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
+  let verdict = accept(root, server, channel, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
   if verdict != 0 {
     if verdict == 120 { say("refused PKM20") }
@@ -1051,7 +1054,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let size = load(u64, info + 8)
   let m = stack(512)
   let zero = stack(32)
-  let verdict = accept(root, server, latest, size, zero, 0, m, own)
+  let verdict = accept(root, server, channel, latest, size, zero, 0, m, own)
   if verdict != 0 {
     if verdict == 230 { say("refused: the head's stub for this platform is not the pinned digest\n") }
     if verdict == 120 { say("refused PKM20\n") }

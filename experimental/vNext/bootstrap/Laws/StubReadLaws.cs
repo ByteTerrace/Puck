@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
+using Puck.Channel;
+using Puck.Crypto;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -122,6 +125,35 @@ public static partial class StubLaws {
             root += string.Concat(Enumerable.Repeat("/.", (177 - root.Length) / 2));
             var (exit, output) = RunProgram(Selector, root, new string('x', 1023));
             Assert.True(exit == 0 && RecordOf(store).Active.ToString() == b.Hex, $"the healthy trial is active: exit {exit:x}, {output}");
+        }
+    }
+    /// <summary>
+    /// A head is of the channel it was asked for (spec/release.md §3, REL31), for the first install and for each update: a server that answers with
+    /// another channel's, signed by a key that may sign both, changes nothing.
+    /// </summary>
+    [Law("stub/head-channel", Slow = true)]
+    public static void HeadChannel() => HeadChannelAsync().GetAwaiter().GetResult();
+
+    static async Task HeadChannelAsync() {
+        var a = StubA;
+        var (store, m1, server, at) = await Installed("head-channel", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, new string('0', 64), a);
+        await using (server) {
+            var serverStore = new Channel.Store(Path.Combine(Path.GetDirectoryName(store)!, "server"));
+            async Task Head(Manifest m) {
+                await serverStore.PutAsync(Encoding.ASCII.GetBytes(m.Text));
+                serverStore.WriteRecord("heads/test", Encoding.ASCII.GetBytes($"{m.Name}\n"), replace: true);
+            }
+            Manifest Main(Manifest m) => Signatures.Sign(m with { Channel = "main" }, Releases.Cert, Releases.SignerSecret);
+            await Head(Main(m1 with { Sequence = 2, Parent = m1.Name }));
+            Says(Run("run", store, at), 0, "refused REL31; running the installed release\nrelease 1\n", "an update to main's head, asked for test's");
+            Assert.Equal((m1.Name, 1ul), (RecordOf(store).Manifest, RecordOf(store).Sequence), "the record is as it was");
+
+            await Head(Main(m1));
+            var fresh = Path.Combine(Path.GetDirectoryName(store)!, "fresh");
+            Says(Select("install", fresh, at, "test", a.Hex), 1, "refused REL31\nrefused: the first install's head was not accepted\n", "a first install from main's head");
+            Assert.True(!File.Exists(Path.Combine(fresh, "install")), "and no record is written");
+            await Head(m1);
+            Says(Select("install", fresh, at, "test", a.Hex), 0, $"installed head 1 {Hex(m1.Name)}\ninstalled stub {a.Hex}\n", "test's own head");
         }
     }
 }

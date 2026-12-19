@@ -83,7 +83,8 @@ written. Only an accepted install keeps the stub under `stubs/<hash>/`.
 A node holds the last verified manifest's name and sequence in its install record (§4). It accepts a fetched head `H`
 only if, in order:
 
-1. `H` parses canonically (`REL01`–`REL09`, `REL18`–`REL20`).
+1. `H` parses canonically (`REL01`–`REL09`, `REL18`–`REL20`), and `H.channel` is the channel asked for (`REL31`): a key may sign for
+   several, so a signature does not say which one a server answered with. The first install asks this too.
 2. The certificate `H.signer` names verifies under the stub's root, lists `H.channel`, and has not expired
    (`REL11`–`REL13`, `REL21` for an invalid point), and `H.signature` verifies under its key (`REL14`).
 3. `H.sequence > last`, and either `H.sequence = last + 1` with `H.parent = last's name`, or the node walks `parent`
@@ -300,6 +301,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL28` | `{program} was not signed: {why}`, with what SignTool said |
 | `REL29` | `the signing settings {path}: {why}` |
 | `REL30` | `stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>` |
+| `REL31` | `head {hash} is of channel '{got}', not '{asked}'; the server answers for another channel, so refuse it and report` |
 
 ## Vectors
 

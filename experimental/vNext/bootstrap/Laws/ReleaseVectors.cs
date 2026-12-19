@@ -158,6 +158,8 @@ public static class ReleaseLaws {
         var fork = m2 with { Parent = Digest.Of([1]) };
         Assert.Refuses("REL15", () => fork.Follows(m1.Name, 1), "a head whose parent is not the last verified");
         Assert.Equal(Manifest.Outcome.Walk, (m2 with { Sequence = 5 }).Follows(m1.Name, 1), "a head three ahead walks its parents back");
+        m1.IsOf("test");
+        Assert.Refuses("REL31", () => m1.IsOf("main"), "test's head, asked for main's");
         Releases.Cert.Allows(Releases.Root, "test", 1_800_000_000);
         Assert.Refuses("REL11", () => Releases.Cert.Allows(Signatures.PublicKey(Releases.NodeSecret), "test", 0), "another root");
         Assert.Refuses("REL12", () => Releases.Cert.Allows(Releases.Root, "deck", 0), "a channel the certificate does not list");
