@@ -56,11 +56,13 @@ public static class Fixed {
     public static long Mul(FixedType t, long a, long b) =>
         Saturate(t, RoundDiv((Int128)Check(t, a) * Check(t, b), One));
 
+    internal static Refusal ByZero(string op) => new("FIX02", $"division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant");
+
     public static long Div(FixedType t, long a, long b) {
         Check(t, a);
         Check(t, b);
         if (b == 0) {
-            throw new Refusal("FIX02", "division by zero: the divisor of div must be proved non-zero; guard it with 'if b != 0' or divide by a constant");
+            throw ByZero("div");
         }
         Int128 n = (Int128)a * One;
         Int128 d = b;
@@ -254,20 +256,20 @@ public static class Int {
     public static BigInteger Div(IntType t, BigInteger a, BigInteger b) {
         In(t, a);
         In(t, b);
-        Divisible(t, a, b);
+        Divisible(t, "div", a, b);
         return a / b;  // BigInteger division truncates toward zero
     }
 
     public static BigInteger Rem(IntType t, BigInteger a, BigInteger b) {
         In(t, a);
         In(t, b);
-        Divisible(t, a, b);
+        Divisible(t, "rem", a, b);
         return a - a / b * b;
     }
 
-    static void Divisible(IntType t, BigInteger a, BigInteger b) {
+    static void Divisible(IntType t, string op, BigInteger a, BigInteger b) {
         if (b == 0) {
-            throw new Refusal("FIX02", "division by zero: the divisor of div must be proved non-zero; guard it with 'if b != 0' or divide by a constant");
+            throw Fixed.ByZero(op);
         }
         if (Signed(t) && a == MinOf(t) && b == -1) {
             throw new Refusal("FIX07", $"{Name(t)} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN, or use div.sat");

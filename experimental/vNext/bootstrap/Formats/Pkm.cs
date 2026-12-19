@@ -106,7 +106,8 @@ public sealed record Pkm(
                 Require.That(ii.IsZero && !sig.IsZero && ord % 16 == 0 && win64 % 16 == 0 && ord < textSize && win64 < textSize && ord != win64, "PKM13",
                     $"platform import {i} names its System V thunk at {ord} and its Win64 thunk at {win64}, which are not two 16-aligned functions inside text, or it names an interface or no signature; rebuild the image");
             } else {
-                Require.That(win64 == 0, "PKM10", $"import {i}'s reserved bytes are not zero; padding and reserved bytes are always zero");
+                var half = $"import {i}'s second half";
+                Require.That(win64 == 0, "PKM10", $"{half} is not zero; padding and reserved bytes are always zero");
             }
             imports.Add(new PkmImport((ImportKind)kind, ii, sig, ord, win64));
         }
