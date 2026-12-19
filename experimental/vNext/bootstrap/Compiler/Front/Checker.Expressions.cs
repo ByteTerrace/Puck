@@ -105,7 +105,11 @@ public sealed partial class Checker {
             Cast c => !Four(c) && !Four(c.A),
             _ => true,
         };
-        return quick || where is Where.Shader ? e : Bad("T034", s.Span, product
+        if (quick || where == Where.Shader) return e;
+        if (Acts(s)) {
+            return Bad("T034", s.Span, "splitting this into four lanes would repeat a call; save its result with let first", Stand(s.Span, Zero(e.Type)));
+        }
+        return Bad("T034", s.Span, product
             ? "four u64 are multiplied at once where each is below 4294967296, and these are not proved to be; mask them, or write the lanes"
             : "no instruction does this to four u64 at once; write the lanes", Replace(s.Span, $"({string.Join(", ", Enumerable.Range(0, 4).Select(k => Laned(s, k)))})"));
     }
