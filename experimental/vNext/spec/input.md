@@ -212,6 +212,34 @@ The refusal reason is one or more printable ASCII bytes (0x20–0x7e). Use the d
 description when the local detail contains other characters. Check the wire alphabet before decoding text
 so replacement characters cannot change the bytes being verified (`INP12`).
 
+## 7. Device events
+
+An os module's platform thread puts raw device events into one ring, and the node's tick thread takes them at each tick's
+boundary. The node makes each world's seat commands from them, for the layout the world declares (the plan's seats); an
+os module knows nothing of seats. The ring is the node's memory, 64-aligned: a header, then `capacity` events.
+
+```
+0   u32  capacity      a power of two
+4   u32  0
+8   u64  written       events the platform thread has written, ever
+16  u64  read          events the node has read, ever
+24  40 bytes, zero
+64  events[capacity]   event n lies at n mod capacity: {u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}
+```
+
+The platform thread writes the event and then `written`; the node reads the event and then writes `read`. A plain aligned
+store releases and a plain load acquires (`spec/pir.md` §3.4), so neither waits. With `written - read = capacity` the
+platform drops the event.
+
+| Kind | Code | Value |
+|---|---|---|
+| 1 pad axis | 0 left x, 1 left y, 3 right x, 4 right y | −32767 to 32767 |
+| 2 pad button | the Linux evdev key, on every OS: `0x130` (south) to `0x13f` | 1 down, 0 up |
+| 7 window | 1 size; 2 close | size: width × 2¹⁶ + height; close: 0 |
+
+`device` is the platform's name for the device, constant while it is connected. The node numbers pads in the order they
+are first heard from, and seat `n` takes pad `n`. A `Stick` takes the left axes, and bit `code − 0x130` of `buttons`.
+
 ## Refusals
 
 | Code | Text |

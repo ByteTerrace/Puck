@@ -328,6 +328,209 @@ public static unsafe class NodeLaws {
         Stop(h);
     }
 
+    // ---- the world table
+
+    /// <summary>
+    /// Four worlds at once, with their own plans, rates and recordings, one of which the channel lacks a plan for: each of the
+    /// others ticks as the model says it would alone, one of them through a switch; and the refused one leaves its place.
+    /// </summary>
+    [Law("node/worlds")]
+    public static void Worlds() {
+        var first = Slices.First.Worlds.Single();
+        var constant = Slices.Constant.Worlds.Single();
+        var slow = Slices.Edit("rate 60", "rate 30").Worlds.Single();
+        Assert.Equal(30u, slow.Plan.Rate, "a slower world");
+        using var h = Host(Slices.First, Slices.Constant);
+        h.Store.Put(slow.Bytes);
+        var ids = new[] { "a", "b", "c", "d" }.Select(n => Digest.Of(System.Text.Encoding.ASCII.GetBytes($"world {n}"))).Order().ToArray();
+        var recordings = new[] { 300, 200, 250 }.Select((n, i) => Record(ids[i], n)).ToArray();
+        var seen = new List<Seen>[3];
+        seen[0] = Follow(h, 0);
+        var times = new List<ulong>();
+        seen[1] = Follow(h, 1, t => {
+            times.Add(h.Now);
+            if (t is 50 or 130) {
+                Assert.True(Offer(h, 1, (t == 50 ? constant : slow).Plan.Hash, t == 50 ? 120u : 160u), "one world takes an offer, and later one that slows it");
+            }
+        });
+        seen[2] = Follow(h, 2);
+        var together = 0;
+        h.Between += () => together += h.Number("worlds[0]/tick") is > 20 and < 290 && h.Number("worlds[2]/tick") == h.Number("worlds[0]/tick") / 2 ? 1 : 0;
+        h.Start(Boot(
+            new BootWorld("slice", first.Plan.Hash, ids[0], h.Store.Put(recordings[0].Encode())), new BootWorld("slice", first.Plan.Hash, ids[1], h.Store.Put(recordings[1].Encode())),
+            new BootWorld("slice", slow.Plan.Hash, ids[2], h.Store.Put(recordings[2].Encode())), new BootWorld("slice", Digest.Of("no plan"u8), ids[3], Digest.Zero)));
+        h.Settle();
+        Same(Model(ids[0], recordings[0], new Leg(0, first, "0.004")), seen[0], h);
+        Same(Model(ids[1], recordings[1], new Leg(0, first, "0.004"), new Leg(120, constant, "0.006"), new Leg(160, slow, "0.004")), seen[1], h);
+        foreach (var (t, step) in times.Zip(times.Skip(1), (a, b) => b - a).Select((d, i) => (Tick: i + 2, Step: d))) {
+            var period = 1_000_000_000ul / (t <= 161 ? 60u : 30u);
+            Assert.True(step >= period - 1 && step <= period + 1, $"tick {t} comes {step} ns after the last, at the rate of the plan that ran it ({period})");
+        }
+        Same(Model(ids[2], recordings[2], new Leg(0, slow, "0.004")), seen[2], h);
+        Assert.True(together > 50, $"the slower world ticks every other tick of the faster ({together} times seen)");
+        Assert.Equal("3 3 3 0", string.Join(' ', Enumerable.Range(0, 4).Select(i => h.Number($"worlds[{i}]/state"))), $"three worlds dormant at their recordings' ends, and one place empty;\n{string.Join('\n', h.Log)}");
+        Assert.Equal(new Report(ids[3], default, 0, Release, Digest.Of("no plan"u8), false, null, Reported(h, 3).Split("prepare ")[1].TrimEnd('\n')).SigningInput(), Reported(h, 3), "the refused world's report");
+        Stop(h);
+    }
+
+    /// <summary>
+    /// A plan the world has left stays in memory, with its code and its last snapshot, until the frame that watches it has
+    /// drawn a newer one: then it goes, and an offer that waited for its place is prepared. With no frame it goes at once.
+    /// </summary>
+    [Law("node/frame-holds")]
+    public static void FrameHolds() {
+        var slices = new[] { Slices.First, Slices.Constant, Slices.Edit("0.004", "0.005"), Slices.Edit("0.004", "0.007") };
+        var plans = slices.Select(c => c.Worlds.Single()).ToArray();
+        using var h = Host(slices);
+        using var scene = new Room(32);
+        (ulong Number, nint Region) Scene() => (h.Call(Entry, "scene", h.Block, 0, scene), *(nint*)scene.At);
+        void Drawn(ulong number) => h.Call(Entry, "drawn", h.Table, h.Block, 0, (long)number);
+        nint region = 0;
+        var seen = Follow(h, 0, t => {
+            switch (t) {
+                case 1:
+                    h.Call(Entry, "watch", h.Block, 0, 1);
+                    (var number, region) = Scene();
+                    Assert.Equal(1UL, number, "the first scene");
+                    Drawn(1);
+                    Assert.True(Offer(h, 0, plans[1].Plan.Hash, 10), "a second plan");
+                    break;
+                case 30:
+                    Assert.Equal((2, 3UL), (h.Mapped, h.Number("worlds[0]/generations[0]/state")), "twenty ticks after the switch both plans stand, the first retiring");
+                    Assert.Equal(9UL, ReadSlot(region, 16)?.Tick ?? 0, "and its last snapshot is there to draw");
+                    Assert.True(Offer(h, 0, plans[2].Plan.Hash, 0), "a third plan is offered");
+                    break;
+                case 50:
+                    Assert.Equal((2, plans[1].Plan.Hash), (h.Mapped, Running(h, 0)), "it waits: one plan retires at a time");
+                    Assert.Equal(2UL, Scene().Number, "the frame turns to the second");
+                    Drawn(2);
+                    break;
+                case 60:
+                    Assert.Equal(plans[2].Plan.Hash, Running(h, 0), "the first went, and the third was prepared and runs");
+                    Assert.Equal(2, h.Mapped, "beside the second, which the frame may still draw");
+                    h.Call(Entry, "watch", h.Block, 0, 0);
+                    Assert.True(Offer(h, 0, plans[3].Plan.Hash, 0), "a fourth");
+                    break;
+                case 80:
+                    Assert.Equal((plans[3].Plan.Hash, 1), (Running(h, 0), h.Mapped), "with no frame watching, what is left goes at once");
+                    break;
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", plans[0].Plan.Hash, Slice.World, h.Store.Put(Record(Slice.World, 90).Encode()))));
+        h.Settle();
+        Assert.Equal(91, seen.Count, "every tick ran");
+        Stop(h);
+    }
+
+    // ---- seats from devices, and the clock
+
+    /// <summary>
+    /// A world with no recording plays the pad: events put in the node's ring as an os module puts them, some between ticks and
+    /// some many to a tick, are each tick's command. Time is the clock's here: a second of it is sixty ticks, and the
+    /// node sleeps between them.
+    /// </summary>
+    [Law("node/devices")]
+    public static void Played() {
+        var first = Slices.First.Worlds.Single();
+        using var h = Host(Slices.First);
+        var rng = new Random(9);
+        var (x, y, buttons) = (0, 0, 0);
+        var inputs = new List<TickInput>();
+        TickInput Expected(ulong t) {
+            var command = new byte[6];
+            BinaryPrimitives.WriteInt16LittleEndian(command, (short)x);
+            BinaryPrimitives.WriteInt16LittleEndian(command.AsSpan(2), (short)y);
+            BinaryPrimitives.WriteUInt16LittleEndian(command.AsSpan(4), (ushort)buttons);
+            return TickInput.Empty(t) with { Commands = command.All(b => b == 0) ? Seq<Command>.Empty : new[] { new Command(0, command) } };
+        }
+        var seen = Follow(h, 0, t => {
+            if (t == 1) {
+                inputs.Add(Expected(1));
+            }
+            var ring = (nint)h.Call(Entry, "events");
+            for (var k = rng.Next(5); k > 0; k--) {
+                var (button, down, value) = (rng.Next(16), rng.Next(2), rng.Next(-32767, 32768));
+                switch (rng.Next(4)) {
+                    case 0: (x, _) = (value, DeviceRing.Put(ring, 1, 0, 5, value)); break;
+                    case 1: (y, _) = (value, DeviceRing.Put(ring, 1, 1, 5, value)); break;
+                    case 2: (buttons, _) = (down == 1 ? buttons | (1 << button) : buttons & ~(1 << button), DeviceRing.Put(ring, 2, 0x130 + button, 5, down)); break;
+                    default:
+                        // Let go of everything.
+                        (x, y, _, _) = (0, 0, DeviceRing.Put(ring, 1, 0, 5, 0), DeviceRing.Put(ring, 1, 1, 5, 0));
+                        for (; buttons != 0; buttons &= buttons - 1) {
+                            DeviceRing.Put(ring, 2, 0x130 + System.Numerics.BitOperations.TrailingZeroCount(buttons), 5, 0);
+                        }
+                        break;
+                }
+            }
+            if (t < 400) {
+                inputs.Add(Expected(t + 1));
+            } else {
+                h.Call(Entry, "stop", h.Table, h.Block);
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", first.Plan.Hash, Slice.World, Digest.Zero)));
+        Assert.Equal(0u, h.Finish(), "stop ends the node");
+        Same(Model(Slice.World, new Recording(Slice.World, inputs.ToArray()), new Leg(0, first, "0.004")), seen, h);
+        Assert.True(inputs.Count(i => i.Commands.Count == 0) is > 5 and < 300, $"{inputs.Count(i => i.Commands.Count == 0)} of {inputs.Count} ticks at rest");
+    }
+
+    [Law("node/real-time", Slow = true)]
+    public static void RealTime() {
+        using var h = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products), true);
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (h.Number("worlds[0]/state") != 2) {
+            h.Check();
+            Assert.True(watch.ElapsedMilliseconds < 20_000, "the world starts within 20 s");
+            Thread.Sleep(1);
+        }
+        (ulong Tick, double At) Now() => (h.Number("worlds[0]/tick"), watch.Elapsed.TotalSeconds);
+        var from = Now();
+        Thread.Sleep(2000);
+        var to = Now();
+        var rate = (to.Tick - from.Tick) / (to.At - from.At);
+        Assert.True(Math.Abs(rate - 60) < 1.5, $"{rate:0.00} ticks a second");
+        Stop(h);
+    }
+
+    /// <summary>
+    /// The stub itself, as a person starts it: 'puck run' over a store with a release of this node and the slice, and an install
+    /// record that has no world yet. The stub makes the world's identity, maps the node plan and calls run with its own
+    /// HostTable, threads and waits; the node maps the world's plan through it, starts the world and reports it.
+    /// </summary>
+    [Law("node/stub-program", Slow = true)]
+    public static void StubProgram() {
+        var slice = Slices.First.Worlds.Single().Plan;
+        using var store = new StoreDirectory();
+        store.Put(MappedModules.Node.Value.Products.Concat(Slices.First.Products));
+        store.Put(Product.Plan.Encode());
+        store.Put(slice.Encode());
+        var zero = new string('0', 64);
+        var platform = OperatingSystem.IsWindows() ? "win" : "linux";
+        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {Product.Plan.Hash} {Product.Plan.Encode().Length}\nworld slice {slice.Hash} {slice.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
+        var install = Path.Combine(store.Path, "install");
+        File.WriteAllText(install, $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n");
+        using var p = StubLaws.Start("run", store.Path);
+        try {
+            var line = p.StandardOutput.ReadLineAsync();
+            Assert.True(line.Wait(20_000), "the node says something within 20 s");
+            var world = InstallRecord.Parse(File.ReadAllText(install)).Worlds.Single();
+            Assert.Equal($"world slice {world.World.ToString()[..8]}: accepted 0", line.Result ?? $"nothing, and the stub ended with {(p.WaitForExit(5000) ? p.ExitCode : -1)}", "the node's first line");
+            var report = new Report(world.World, default, 0, manifest, slice.Hash, true, 0, "").SigningInput();
+            Assert.True(store.Has(Digest.Of(System.Text.Encoding.ASCII.GetBytes(report))), $"the report is in the store:\n{report}");
+            var before = p.TotalProcessorTime;
+            Thread.Sleep(2000);
+            p.Refresh();
+            Assert.True(!p.HasExited, "the node runs on");
+            var busy = (p.TotalProcessorTime - before).TotalMilliseconds / 2000;
+            Assert.True(busy < 0.25, $"it sleeps between ticks ({busy:0.0%} of a processor)");
+        } finally {
+            p.Kill(true);
+            p.WaitForExit(10_000);
+        }
+    }
+
     // ---- snapshot: what a frame reads, from a thread of its own
 
     /// <summary>The frame's read of a present region (spec/layout.md §10), and its slot left pinned when asked.</summary>

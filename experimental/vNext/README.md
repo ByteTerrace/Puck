@@ -16,7 +16,8 @@ build or port it from here.
 - [Independent probes](design/probes-spec/README.md) exercise the wire formats, PIR, form A and an added-field switch.
 - `SpirV` lowers verified PIR to SPIR-V. `Executables` writes the stub's ELF64 and PE32+ programs.
   `Crypto` and `Channel` provide signatures, publishing and the store.
-  `src/` (code in the language) and `worlds/` come later, from the pieces.
+- `src/`: the code in the language. `stub` is the program the OS starts, [`node`](src/node/README.md) runs the worlds, `os` and
+  `gpu` are the platform and the frame's executor, and `std` is what they share. `worlds/slice` is the first world.
 
 ## Build and laws
 

@@ -68,7 +68,7 @@ struct World {
 
 state {
   worlds: [World; 4] = 0
-  sticks: [u64; 4] = 0
+  pads: [u64; 6] = 0
   bell: u32 = 0    // rung for the tick thread
   work: u32 = 0    // rung for the worker
   control: u32 = 0 // 0 run, 1 stop
@@ -497,7 +497,7 @@ fn seal(node: &State, w: &World, g: &Generation, out: ptr, t: u64, switched: boo
     end = list + count
     w.played = wrap(u64(after) + 6 - u64(tape))
   } else {
-    end = Devices.commands(address(node.sticks), index(&g), list)
+    end = Devices.commands(address(node.pads), index(&g), list)
   }
   let length = Inputs.finish(out, end)
   return if Inputs.check(out, length, t, index(&g)) == 0 then length else 0
@@ -851,10 +851,8 @@ fn offered(host: Host, node: &State, w: &World, plan: ptr, from_release: ptr, at
   return true
 }
 
-// The os module's platform thread: one raw device event (devices.puck). False when the ring is full.
-export fn event(host: Host, kind: u32, device: u32, a: u32, b: u32) -> bool {
-  return Devices.push(devices(), kind, device, host.now_ns(), a, b)
-}
+// Where the os module's platform thread puts raw device events (spec/input.md §7), or null before the node has begun.
+export fn events() -> ptr { return if load(ptr, address(pools) + 16) == null then null else devices() }
 
 // Ends the node: run returns 0 once the tick in hand and the worker are done.
 export fn stop(host: Host, node: &State) {
@@ -938,6 +936,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     log(host, "BUD04 the node's scratch pool could not be committed")
     return false
   }
+  Devices.open(devices())
   if table != worlds_most or Boots.worlds(boot) > worlds_most {
     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
     return false
@@ -970,7 +969,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   while node.control == 0 bound 4294967295 {
     let rung = node.bell
     let now = host.now_ns()
-    Devices.take(devices(), address(node.sticks))
+    Devices.take(devices(), address(node.pads))
     var next = never
     for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now)) }
     host.quiescent()
