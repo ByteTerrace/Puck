@@ -12,7 +12,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "export", "foreign", "cell", "entry", "pass"];
+    static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -223,9 +223,8 @@ public sealed class Parser {
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
             var f = Mark();
-            if (Is("fn")) {
-                Take();
-                DeclaredName("the function", "f");
+            if (Is("fn") || Is("positional")) {
+                Fn("the function", "f");
                 Parameters();
                 Result();
                 if (Is("node") || Is("pure")) {
@@ -281,7 +280,7 @@ public sealed class Parser {
                 case "state":
                     State();
                     break;
-                case "const" or "struct" or "enum" or "set" or "fn" or "export":
+                case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
                 case "tick":
@@ -344,14 +343,22 @@ public sealed class Parser {
                 Enum(m);
                 break;
             default:
-                Keyword("fn");
-                DeclaredName("the function", "f");
+                Fn("the function", "f");
                 Parameters();
                 Result();
                 Block();
                 Close(m, SyntaxKind.Function);
                 break;
         }
+    }
+
+    /// <summary><c>fn name</c>, or <c>positional fn name</c> of one that is called by its arguments' places.</summary>
+    void Fn(string what, string example) {
+        if (Is("positional")) {
+            Take();
+        }
+        Keyword("fn");
+        DeclaredName(what, example);
     }
 
     /// <summary><c>retired a, b</c>: names that were fields or members here and are never used again.</summary>
@@ -514,7 +521,7 @@ public sealed class Parser {
         Accept(TokenKind.String);
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
-            if (!Is("fn")) {
+            if (!Is("fn") && !Is("positional")) {
                 if (StartsItem()) {
                     break;
                 }
@@ -522,8 +529,7 @@ public sealed class Parser {
                 continue;
             }
             var f = Mark();
-            Take();
-            DeclaredName("the foreign function", "Function");
+            Fn("the foreign function", "Function");
             Parameters();
             Result();
             if (Is("as")) {

@@ -115,7 +115,10 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     public bool Exported => Operator is { Kind: TokenKind.Name } first && TextOf(first) == "export";
 
     /// <summary>The name a module's item declares: the one after its word.</summary>
-    public Token? Declared => Token(TokenKind.Name, Exported ? 2 : 1);
+    public Token? Declared => Token(TokenKind.Name, (Exported ? 2 : 1) + (Positional ? 1 : 0));
+
+    /// <summary>Whether a function takes its arguments by their places: <c>positional fn max(...)</c>.</summary>
+    public bool Positional => Token(TokenKind.Name, Exported ? 1 : 0) is { } t && TextOf(t) == "positional";
 
     /// <summary>Whether a direct child is the word <paramref name="word"/>.</summary>
     public bool Has(string word) {

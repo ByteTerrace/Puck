@@ -4,10 +4,11 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc check | convert | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
+        puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc build <path>... [--out <dir>]       compile the modules to images, interfaces and shaders, by hash
         puckc compose <path>... [--out <dir>]     build, then plan each world; a plan already in <dir> is migrated from
         puckc serve <path>... [--out <dir>]       stay, watch the sources, and compose on every save
@@ -37,7 +38,7 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        if (args.Length == 0 || args[0] is not ("check" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("check" or "convert" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -76,6 +77,14 @@ public static class Program {
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         if (verb == "check") {
             return Check(sources, root, fix, json);
+        }
+        if (verb == "convert") {
+            var (converted, left) = Session.Convert(sources);
+            foreach (var (was, now) in sources.Zip(converted).Where(p => p.First.Text != p.Second.Text)) {
+                File.WriteAllText(Path.Combine(root, was.Path), now.Text, new UTF8Encoding(false));
+                Console.WriteLine($"converted {now.Path}");
+            }
+            return left.Count == 0 ? 0 : Report(left, false);
         }
         if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);

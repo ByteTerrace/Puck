@@ -485,7 +485,7 @@ public sealed partial class Checker {
             Error("N005", dll.Span, "a Puck call through a pointer takes its address at the call site; remove the library", Stand(dll.Span, ""));
         }
         foreach (var f in s.All(SyntaxKind.ForeignFunction)) {
-            if (f.Token(TokenKind.Name, 1) is not { } n || !Declare(f.TextOf(n), "a foreign function", n.Span)) {
+            if (f.Declared is not { } n || !Declare(f.TextOf(n), "a foreign function", n.Span)) {
                 continue;
             }
             var symbol = new FunctionSymbol(f.TextOf(n), f) { Inbound = convention };
@@ -510,12 +510,15 @@ public sealed partial class Checker {
             }
             functions.Remove(symbol.Name);
             module.Functions.Remove(symbol);
+            if (library is null && symbol.Parameters.FirstOrDefault(p => p.Name == "at") is { } taken) {
+                Error("N002", taken.Span, $"'at' names the address that a call of '{symbol.Name}' goes to; names are distinct", Replace(taken.Span, "at2"));
+            }
             var renamed = f.Has("as");
             var first = f.Token(TokenKind.String);
             var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
             externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed && first is { } a ? Unquote(f.TextOf(a)) : symbol.Name,
                 versioned is { } v ? Unquote(f.TextOf(v)) : null, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
-                variadic is not null, Effect.Node, n.Span));
+                variadic is not null, Effect.Node, n.Span) { Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
         }
     }
 

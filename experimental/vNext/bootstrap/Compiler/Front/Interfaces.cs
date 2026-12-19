@@ -28,7 +28,7 @@ public static class InterfaceChecker {
         var exports = new List<InterfaceExport>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var f in s.All(SyntaxKind.InterfaceFunction)) {
-            if (f.Token(TokenKind.Name, 1) is not { } n) {
+            if (f.Declared is not { } n) {
                 continue;
             }
             var fname = f.TextOf(n);
@@ -56,7 +56,7 @@ public static class InterfaceChecker {
             // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
             var effect = !f.Has("pure") ? Effect.Node : parameters.Append(result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
             var signature = new Signature(Convention.Puck, parameters.Select(p => Checker.AbiOf(p!)!.Value).ToArray(), result is null ? null : Checker.AbiOf(result));
-            exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0));
+            exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0) { Names = f.Positional ? (Seq<string>?)null : parameterNodes.Select(p => Checker.NameOf(p, 0) ?? "").ToArray() });
         }
         var cost = s.Child(SyntaxKind.Cost);
         if (cost is null) {

@@ -110,7 +110,7 @@ tick {
     break
   }
   pos = pos + lever.dir * 0.01
-  pos.y = within(pos.y, Reach(low = -best, high = best))
+  pos.y = within(x = pos.y, reach = Reach(low = -best, high = best))
   count = wrap(count + 1)
 }
 ```
@@ -124,6 +124,9 @@ tick {
   unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
 - **Functions:** `clamp min max abs round floor`, and a type's name converts: `fixed64(n)`, `fixed32(x)`, which saturates, `u8(n)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
+- **Calls** name every argument, in the order the function declares them: `Bytes.copy(to = p, from = q, count = 8)`. A function whose
+  arguments need no telling apart is declared `positional fn`, and then takes no names; a variadic foreign one is always so. What the language
+  has itself goes by place, but for `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and the SHA-256 steps. A type stands first and has no name.
 - **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` asks `c` before each round and runs at
   most `N`, so it never asks more than `N` times, and a `for` whose length is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
@@ -131,7 +134,7 @@ tick {
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
   low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed64` always saturates and needs neither.
 - **Whole products, and longer numbers.** `mul_wide(a, b)` is all of a product: a `u128` of two `u64`, an `i128` of two `i64`.
-  `add_carry(a, b, carry)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a, b, borrow)` gives
+  `add_carry(a =, b =, carry =)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a =, b =, borrow =)` gives
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
   cost nothing to take.
 - **A product without carries.** `clmul(a, b)` takes two `u64` and returns a `u128`. Each argument gives a bare integer literal
@@ -155,17 +158,17 @@ module Long
 export fn add(a: ptr, b: ptr, to: ptr) -> bool {
   var carry = false
   for i in 0..4 {
-    let word = add_carry(load(u64, a + i * 8), load(u64, b + i * 8), carry)
+    let word = add_carry(a = load(u64, a + i * 8), b = load(u64, b + i * 8), carry = carry)
     store(u64, to + i * 8, word.sum)
     carry = word.carry
   }
   return carry
 }
 export fn subtract(a: ptr, b: ptr, to: ptr) -> bool {
-  let w0 = sub_borrow(load(u64, a), load(u64, b), false)
-  let w1 = sub_borrow(load(u64, a + 8), load(u64, b + 8), w0.borrow)
-  let w2 = sub_borrow(load(u64, a + 16), load(u64, b + 16), w1.borrow)
-  let w3 = sub_borrow(load(u64, a + 24), load(u64, b + 24), w2.borrow)
+  let w0 = sub_borrow(a = load(u64, a), b = load(u64, b), borrow = false)
+  let w1 = sub_borrow(a = load(u64, a + 8), b = load(u64, b + 8), borrow = w0.borrow)
+  let w2 = sub_borrow(a = load(u64, a + 16), b = load(u64, b + 16), borrow = w1.borrow)
+  let w3 = sub_borrow(a = load(u64, a + 24), b = load(u64, b + 24), borrow = w2.borrow)
   store(u64, to, w0.difference)
   store(u64, to + 8, w1.difference)
   store(u64, to + 16, w2.difference)
@@ -211,32 +214,32 @@ foreign win64 {
 }
 entry(start: ptr) -> u32 {
   let written = stack(8)
-  let out = GetStdHandle(Words.output())
-  if WriteFile(out, "hello, puck", u32(length("hello, puck")), written, null) == 0 { return 1 }
+  let out = GetStdHandle(which = Words.output())
+  if WriteFile(file = out, bytes = "hello, puck", count = u32(length("hello, puck")), written = written, overlapped = null) == 0 { return 1 }
   return load(u32, written) & 1
 }
 
 module Words
 export fn output() -> u32 { return 4294967285 }
-fn line(host: Host) { host.log("ready", length("ready")) }
+fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
 ```
 
 - `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
   function's own, at most 1 MiB per buffer. On x86-64 the entire frame including saved registers, return address and outgoing slots
   must fit a signed 32-bit byte count (`R008`). `"text"` is the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
   64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
-- **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and `swap_if(u64, p, expected, x)`
-  writes it only over `expected`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was
+- **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and
+  `swap_if(u64, at = p, expected = e, value = x)` writes it only over `e`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was
   there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
   do plain stores: write a block, then `store` the word that says it is ready, and whoever `load`s that word sees the block. Only a
   `load` may be seen before an earlier `store`; where that matters, make the store an `exchange` (`pir.md` §3.4).
 - **Four words at once:** `load(u32x4, p)` and `store(u32x4, p, v)` read and write 16 bytes, lowest lane first, at any address.
-  The operators and `bswap` work by lane, and `(a.y, a.z, a.w, b.x)` puts lanes together. `sha256_rnds2(hgdc, feba, words)`,
-  `sha256_msg1(a, b)` and `sha256_msg2(a, b)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
-  `cpuid(leaf, subleaf)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
+  The operators and `bswap` work by lane, and `(a.y, a.z, a.w, b.x)` puts lanes together. `sha256_rnds2(hgdc =, feba =, words =)`,
+  `sha256_msg1(words =, next =)` and `sha256_msg2(words =, last =)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
+  `cpuid(leaf =, subleaf =)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
   none of these, so its answer never rests on the processor.
 - In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
-  (bit 27 of `cpuid(1, 0).z`). See `abi.md` §1 for the AVX test.
+  (bit 27 of `cpuid(leaf = 1, subleaf = 0).z`). See `abi.md` §1 for the AVX test.
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
   and references to structs. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
@@ -246,7 +249,7 @@ fn line(host: Host) { host.log("ready", length("ready")) }
 - `foreign win64`, `foreign sysv` or `foreign c` declares foreign functions (`abi.md` §2); `c` is the platform's C convention,
   for C APIs reached through pointers, and one image calls it on either platform. With a library, an executable imports them
   (`as "symbol"` and `version "GLIBC_2.34"` may follow one); without one, the call's first argument is the function's
-  address, `callback(p, 1)`. One with a body is entered by foreign code, and `address(window)` is what the OS is given. A last
+  address, `callback(at = p, value = 1)`, and no parameter of its own is an `at`. One with a body is entered by foreign code, and `address(window)` is what the OS is given. A last
   `...` parameter makes it variadic.
 - `entry` makes the module a program: it takes the platform's start value (the PEB on Windows, the address of `argc` on Linux)
   and gives the exit code.
@@ -265,7 +268,7 @@ fn log(bytes: ptr, count: u64) {
 }
 export fn launch(target: ptr, host: ptr, arena: ptr, boot: ptr) -> u32 {
   store(ptr, host + 56, address(log))
-  return run(target, host, arena, boot)
+  return run(at = target, host = host, arena = arena, boot = boot)
 }
 ```
 
@@ -303,12 +306,12 @@ fn take(seat: &Seat, name: ptr) {
 export fn run(host: Host, desk: &State, boot: ptr) -> u32 {
   for i in 0..4 {
     if desk.seats[i].taken == 0 {
-      take(&desk.seats[i], boot + 24)
+      take(seat = &desk.seats[i], name = boot + 24)
       break
     }
   }
   desk.rounds = wrap(desk.rounds + 1)
-  host.log(address(desk.seats[0].name), size(Seat))
+  host.log(text = address(desk.seats[0].name), length = size(Seat))
   return Seat(boot + 24).taken
 }
 ```
@@ -367,12 +370,12 @@ module Linux implements Os
 foreign sysv {
   fn create(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
-export fn vulkan(host: Host) -> ptr { return host.sym("libvulkan.so.1", "vkGetInstanceProcAddr") }
+export fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1", symbol = "vkGetInstanceProcAddr") }
 export fn scale(x: u64) -> u64 { return wrap(x * 2) }
 
 module Gpu
 import Os
-export fn loader(host: Host) -> ptr { return Os.vulkan(host) }
+export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 ```
 
 - Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
@@ -408,8 +411,8 @@ export fn wait(work: &Vk.Submit, semaphore: u64) {
   work.count = min(1, Vk.most)
 }
 export fn run(desk: &State, queue: ptr, entry: ptr) -> bool {
-  wait(&desk.frame.submit, 7)
-  match submit(entry, queue, &desk.frame.submit) {
+  wait(work = &desk.frame.submit, semaphore = 7)
+  match submit(at = entry, queue = queue, work = &desk.frame.submit) {
     success { desk.frame.phase = Phase.busy }
     not_ready { return false }
     device_lost { desk.frame.phase = Phase.idle }
@@ -465,7 +468,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   line.rest = data[4..] else { return 0 }
   var total = count
   while length(line.rest) > 0 bound 4294967295 {
-    let word = until(&line, 32) else { break }
+    let word = until(r = &line, stop = 32) else { break }
     total = wrap(total + u32(length(word)))
   }
   last[0] = u8(total & 255)
@@ -526,6 +529,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
+| `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |

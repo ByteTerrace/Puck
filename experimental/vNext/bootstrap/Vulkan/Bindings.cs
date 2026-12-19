@@ -278,7 +278,7 @@ public sealed class Bindings {
 
             """);
         foreach (var name in Listed("structures").Where(n => TypeValue(n) is not null)) {
-            s.Append($"export fn start{Own(name)}(s: &{Own(name)}) {{\n  clear(&s, size({Own(name)}))\n  s.sType = StructureType.{ValueName("VkStructureType", TypeValue(name)!)}\n}}\n");
+            s.Append($"export fn start{Own(name)}(s: &{Own(name)}) {{\n  clear(p = &s, bytes = size({Own(name)}))\n  s.sType = StructureType.{ValueName("VkStructureType", TypeValue(name)!)}\n}}\n");
         }
         s.Append("""
 
@@ -317,16 +317,16 @@ public sealed class Bindings {
         foreach (var name in Listed("instance")) {
             var (result, parameters) = registry.Command(name);
             var loader = parameters[0].Type is not ("VkInstance" or "VkPhysicalDevice" or "VkDevice");
-            Wrapper(s, name, result, parameters, "i: &Instance", "VkInstance", "i.handle", $"vkGetProcAddr(i.getInstanceProcAddr, {(loader ? "null" : "i.handle")}, \"{name}\")");
+            Wrapper(s, name, result, parameters, "i: &Instance", "VkInstance", "i.handle", $"vkGetProcAddr(at = i.getInstanceProcAddr, scope = {(loader ? "null" : "i.handle")}, pName = \"{name}\")");
         }
         s.Append("\n/// A device and the addresses of its commands, which loadDevice looks up once.\nexport struct Device");
         Braced(s, [.. new[] { "handle: ptr" }, .. groups.SelectMany(g => g.Value).Select(c => $"{Call(c)}: ptr")]);
         foreach (var (key, commands) in groups) {
             var extension = key.Split(':') is [_, var e] ? e : null;
             s.Append(extension is null ? "\nexport fn loadDevice(d: &Device, i: &Instance, device: ptr) {\n  d.handle = device\n" : $"\n/// The commands of {extension}, for a device that has it enabled.\nexport fn loadDevice{extension[2..]}(d: &Device, i: &Instance) {{\n");
-            s.Append("  let get = vkGetProcAddr(i.getInstanceProcAddr, i.handle, \"vkGetDeviceProcAddr\")\n");
+            s.Append("  let get = vkGetProcAddr(at = i.getInstanceProcAddr, scope = i.handle, pName = \"vkGetDeviceProcAddr\")\n");
             foreach (var c in commands) {
-                s.Append($"  d.{Call(c)} = vkGetProcAddr(get, d.handle, \"{c}\")\n");
+                s.Append($"  d.{Call(c)} = vkGetProcAddr(at = get, scope = d.handle, pName = \"{c}\")\n");
             }
             s.Append("}\n");
         }
@@ -342,8 +342,8 @@ public sealed class Bindings {
     /// <summary>A command as the engine calls it: the handle it is of comes from where its address does, and its allocator is null.</summary>
     void Wrapper(StringBuilder s, string name, string result, IReadOnlyList<Declared> parameters, string of, string owner, string handle, string address) {
         bool Given(Declared p) => p.Type != "VkAllocationCallbacks" && !(p.Type == owner && p.Pointers == 0);
-        var passed = parameters.Select(p => p.Type == "VkAllocationCallbacks" ? "null" : !Given(p) ? handle : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name));
+        var passed = parameters.Select(p => $"{Word(p.Name)} = " + (p.Type == "VkAllocationCallbacks" ? "null" : !Given(p) ? handle : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name)));
         s.Append($"export fn {Call(name)}({string.Join(", ", [of, .. parameters.Where(Given).Select(p => $"{Word(p.Name)}: {ParameterType(p)}")])}){Gives(result)} {{ ")
-            .Append($"{(result == "void" ? "" : "return ")}{name}({string.Join(", ", [address, .. passed])}) }}\n");
+            .Append($"{(result == "void" ? "" : "return ")}{name}({string.Join(", ", [$"at = {address}", .. passed])}) }}\n");
     }
 }
