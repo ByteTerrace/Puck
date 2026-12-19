@@ -652,7 +652,7 @@ public static unsafe class OsLinuxLaws {
     }
     /// <summary>
     /// os.linux's block is declared, not hand-placed: struct OsBlock, which the compiler lays out by the state rule
-    /// (spec/layout.md §2). It fits the 4096 bytes the node gives (Frames' os block), every member has its own aligned
+    /// (spec/layout.md §2). It fits what the node gives (Frames' area, os), every member has its own aligned
     /// place, and the laws read members by name through that placement.
     /// </summary>
     [Law("os-linux/block")]
@@ -664,8 +664,9 @@ public static unsafe class OsLinuxLaws {
         Assert.True(symbol.Structs.ContainsKey("OsBlock"), "os.linux declares struct OsBlock");
         var (size, offsets) = symbol.Placement("OsBlock");
         var members = symbol.Structs["OsBlock"].Members;
-        Console.WriteLine($"block: OsBlock is {size} bytes of 4096; {string.Join(", ", members.Select(m => $"{m.Name} {offsets[m.Name]}"))}");
-        Assert.True(size <= 4096, $"OsBlock fits the node's 4096-byte os block ({size} bytes)");
+        var room = new Layouts(MappedModules.Node.Value, "Frames", "Area").SizeOf("os");
+        Console.WriteLine($"block: OsBlock is {size} bytes of {room}; {string.Join(", ", members.Select(m => $"{m.Name} {offsets[m.Name]}"))}");
+        Assert.True(size <= room, $"OsBlock fits the {room} bytes the node gives it ({size} bytes)");
         Assert.Equal(members.Count, offsets.Count, "every member is placed");
         var spans = members.Select(m => (m.Name, At: offsets[m.Name], Size: Measure.Of(m.Type.InMemory(), LayoutRule.State).Size)).OrderBy(x => x.At).ToList();
         Assert.True(spans.Zip(spans.Skip(1)).All(x => x.First.At + x.First.Size <= x.Second.At), $"no two members overlap: {string.Join(", ", spans.Select(s => $"{s.Name} {s.At}+{s.Size}"))}");

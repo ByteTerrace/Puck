@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Puck.Compiler;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -214,6 +215,24 @@ public static unsafe class GpuCallLaws {
             }
         }
         Console.WriteLine($"calls: {want.Length} lines in {Sessions.Length} sessions");
+    }
+
+    /// <summary>
+    /// The memory the GPU modules get is the compiler's to know: the node's Frames gives whole pages that hold its area, whose GPU block is as large as
+    /// its modules' blocks are, and a block that grows makes the area grow with it and no one else's number wrong.
+    /// </summary>
+    [Law("gpu/block")]
+    public static void Blocks() {
+        var now = GpuStandIn.Sources.Value;
+        var grown = GpuStandIn.Compile(s => s.Path.EndsWith("timing.puck", StringComparison.Ordinal) ? new Source(s.Path, s.Text.Replace("pixels: [Pixel; 64]", "pixels: [Pixel; 6400]", StringComparison.Ordinal)) : s);
+        var (area, more) = (new Layouts(now, "Frames", "Area"), new Layouts(grown, "Frames", "Area"));
+        Assert.Equal(area.Size + (6336 * new Layouts(now, "Timing", "Pixel").Size), more.Size, "the area grows by what a module's block did");
+        foreach (var (c, layout) in new[] { (now, area), (grown, more) }) {
+            using var frames = new MappedModules(c, "Stage", "Frames");
+            Assert.Equal((ulong)((layout.Size + 4095) / 4096 * 4096), frames.Call("Frames", "room"), "and Frames.room gives the pages that hold it");
+        }
+        var parts = new Layouts(now, "Gpu", "Block");
+        Console.WriteLine($"gpu block: {parts.Size} bytes, of them {string.Join(", ", new[] { "device", "swapchains", "timing", "pacer", "drawing" }.Select(p => $"{p} {parts.SizeOf(p)}"))}; the node's area {area.Size}");
     }
 
     /// <summary>

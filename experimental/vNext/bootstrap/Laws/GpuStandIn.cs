@@ -74,12 +74,15 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         export fn display_variable(host: Host, os: ptr) -> u32 { return 0 }
         """;
 
-    static readonly Shared<Compiled> Sources = new("the GPU modules over a stand-in Os", () => {
-        var c = new Session().Compile([.. MappedModules.Sources("src/gpu"), .. new[] { "src/os/os.puck", "src/std/bytes.puck", "src/node/frames.puck" }
-            .Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f))), new Source("stage.puck", Os)], false);
+    /// <summary>The GPU modules and the node's Frames over the stand-in Os, each source as an edit leaves it.</summary>
+    public static Compiled Compile(Func<Source, Source>? edit = null) {
+        var c = new Session().Compile([.. MappedModules.Sources("src/gpu").Concat(new[] { "src/os/os.puck", "src/std/bytes.puck", "src/node/frames.puck" }
+            .Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f)))).Append(new Source("stage.puck", Os)).Select(edit ?? (s => s))], false);
         Assert.True(c.Succeeded, $"the GPU modules compile:\n{string.Join("\n", c.Diagnostics)}");
         return c;
-    });
+    }
+
+    public static Shared<Compiled> Sources { get; } = new("the GPU modules over a stand-in Os", () => Compile());
 
     public GpuStandIn(Machine machine) {
         this.machine = machine;
