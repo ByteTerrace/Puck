@@ -984,16 +984,19 @@ public sealed partial class Emitter {
         a.Move(R10, R11);
         a.Multiply(R10, R11);
         a.Arith(Alu.Sub, Rax, R10);
-        // Accept 0..2r for floor, -r..r for nearest. Keep the original r for both tests.
-        if (!whole) a.Arith(Alu.Add, Rax, R11);
-        a.Address(R10, new Mem(R11, -1));
-        a.Arith(Alu.Cmp, Rax, 0);
-        a.Select(Cc.GreaterEqual, R10, R11);
-        a.Address(R11, new Mem(R11, 0, R11));
+        // Truncation can never overshoot the nearest root: the estimate's error is
+        // less than 1/2. Floor alone needs a decrement when the residual is negative.
+        if (whole) {
+            a.Address(R10, new Mem(R11, -1));
+            a.Arith(Alu.Cmp, Rax, 0);
+            a.Select(Cc.GreaterEqual, R10, R11);
+            a.Address(R11, new Mem(R11, 0, R11));
+        }
+        // Increment above r for nearest, above 2r for floor.
         a.Arith(Alu.Cmp, Rax, R11);
         a.SetByte(Cc.Greater, Rax);
         a.Extend(Rax, Rax, 1, false);
-        a.Arith(Alu.Add, Rax, R10);
+        a.Arith(Alu.Add, Rax, whole ? R10 : R11);
         Write(o.Defines[0], Rax);
     }
 
