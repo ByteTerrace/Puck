@@ -72,12 +72,13 @@ public sealed partial class Checker {
     /// <summary>What an expression is as a view: a view, or an array in memory, which is one of itself. Null where it is neither.</summary>
     Seen? See(Expr e) {
         if (e is MemoryRead { Type: Ty.Array array } place) {
-            return new(new Ty.View(array.Element, !place.Only, (uint)array.Count), place.At, Number(array.Count), null);
+            e = View(new Ty.View(array.Element, !place.Only, (uint)array.Count), place.At, Number(array.Count));
         }
         if (e.Type is not Ty.View type) {
             return null;
         }
-        if (e is Build { Parts: var parts }) {
+        // A projection may discard either part. Only split them if neither needs to run first.
+        if (e is Build { Eager: true, Parts: var parts }) {
             return new(type, parts[0], parts.Count > 1 ? parts[1] : Number(type.Count!.Value), null);
         }
         Statement? first = null;
@@ -296,10 +297,16 @@ public sealed partial class Checker {
             : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
             return UnknownValue;
         }
+        // The start gives both the address and the length. Read it once, after the source and before the end.
+        Statement? start = null;
+        if (!a.Eager) {
+            (start, a) = Keep(a);
+        }
         var none = a is Literal { Range.High.IsZero: true };
         var length = none ? b : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
             : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Max(0, b.Range.High - a.Range.Low)) };
-        return View(v.Type with { Count = null }, After(before, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride))), length);
+        var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
+        return After(before, After(start, part));
     }
 
     /// <summary>What <c>[...]</c> stands after: a view, an array in memory, or a table, which is a view that only reads.</summary>
