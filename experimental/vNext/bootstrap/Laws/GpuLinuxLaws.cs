@@ -460,7 +460,7 @@ public static unsafe class GpuLinuxLaws {
     /// <summary>The newest record measures the wait, the return names the earlier present it waited for (Timing.blocked).</summary>
     internal static (ulong Id, ulong At)? BlockedReturn(Places g) {
         var record = $"pacer.records[{g["pacer.presented"] & 63}]";
-        if (g["timing.returned"] is > 0 and var observations && g[$"{record}.wait"] >= 100_000) {
+        if (g["timing.returned"] is > 0 and var observations && g[$"{record}.wait"] >= 100_000 && g[$"{record}.waited"] == 0) {
             var newest = $"timing.returns[{(observations - 1) & 63}]";
             return (g[$"{newest}.id"], g[$"{newest}.at"]);
         }
