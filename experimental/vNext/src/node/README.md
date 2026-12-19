@@ -172,7 +172,7 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD12` | the OS gave no pages for the plan's code |
 | `NOD13` | the world went dormant before the switch |
 | `NOD14` | the store refused the prepare acknowledgement |
-| `NOD15` | a scheduled switch missed its prepare deadline |
+| `NOD15` | a scheduled switch was not prepared in time; a world that plays a recording waits for it instead |
 | `NOD16` | a checkpoint is not whole, or is another world's |
 | `NOD17` | a checkpoint's snapshot does not give its state hash |
 | `NOD18` | a checkpoint could not be stored as the node ended |
