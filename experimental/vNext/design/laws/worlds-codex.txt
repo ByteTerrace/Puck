@@ -273,6 +273,13 @@ laws: stub/retired-count
 
 bug: W39 the last frame never manages to take a slot
 in: bootstrap/Laws/NodeLaws.cs
-- ReadSlot(region, bytes, true);
-+ Console.WriteLine("failed to take slot");
+- static PresentSlot? ReadSlot(nint region, int bytes, bool keep = false) {
++ static PresentSlot? ReadSlot(nint region, int bytes, bool keep = false) {
++         if (keep) { Console.WriteLine("failed to take slot"); return null; }
 laws: node/snapshot
+
+bug: W40 resume every checkpoint a tick too early
+in: src/node/scheduler.puck
+- let t = if checkpoint == null then 0 else load(u64, held + 55)
++ let t = if checkpoint == null then 0 else sat(load(u64, held + 55) - 1)
+laws: stub/quit-installed
