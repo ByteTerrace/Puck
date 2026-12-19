@@ -303,6 +303,23 @@ public static unsafe class GpuCallLaws {
         });
         Array.Sort(times);
         Assert.Equal(1L, Frame(), "the scene is drawn");
+        // A frame comes once in 16 ms, and what ran meanwhile has the processor's caches: here 8 MiB of other memory, read between two frames.
+        const int Cold = 4000, Other = 8 << 20;
+        var (cold, sum) = (new double[Cold], 0L);
+        var other = (byte*)s.Room(Other);
+        AgainstClang.Pinned(() => {
+            for (var i = 0; i < Cold; i++) {
+                for (var at = 0; at < Other; at += 64) {
+                    sum += other[at];
+                }
+                var from = System.Diagnostics.Stopwatch.GetTimestamp();
+                Frame();
+                cold[i] = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalNanoseconds;
+            }
+        });
+        Array.Sort(cold);
+        Assert.Equal(0L, sum, "the other memory is read");
+        Console.WriteLine($"after other work has the caches it costs {cold[(Cold / 10)..(Cold * 9 / 10)].Average():F0} ns (the mean of the middle 80 of 100)");
         Console.WriteLine($"a frame of the slice costs the engine's own code {times[Batches / 2]:F0} ns (the 10th to the 90th of 100 batches: {times[Batches / 10]:F0} to {times[Batches * 9 / 10]:F0})");
     }
 }
