@@ -65,7 +65,22 @@ export fn open(host: Host, d: &Block, os: ptr) -> Opened {
 /// The same window on a fresh Vulkan surface, at open or after VK_ERROR_SURFACE_LOST_KHR.
 export fn new_surface(host: Host, d: &Block) -> bool {
   d.surface = Os.surface(host, d.os, d.instance.handle, d.instance.getInstanceProcAddr)
-  return d.surface != 0
+  if d.surface == 0 { return false }
+  if d.vk.handle == null or compatible(&d, &Formats(stack(size(Formats)))) { return true }
+  Vk.destroySurfaceKHR(&d.instance, d.surface)
+  d.surface = 0
+  return false
+}
+
+/// The session keeps its queue, pipelines and timing mode. A replacement must still support all three.
+fn compatible(d: &Block, a: &Formats) -> bool {
+  if Vk.getPhysicalDeviceSurfaceSupportKHR(&d.instance, d.physical, d.family, d.surface, address(a.presents)) != Vk.Result.success { return false }
+  if a.presents == 0 or not formats(&d, &a) { return false }
+  if first_of(&a, d.format, Vk.Format.undefined) == Vk.Format.undefined { return false }
+  let wanted = d.features & (Features.present_wait | Features.present_timing)
+  if wanted == Features.none { return true }
+  let timing = wanted & Features.present_timing != Features.none
+  return surface_features(&d, timing, &SurfaceCall(stack(size(SurfaceCall)))) == wanted
 }
 
 /// The end of it: everything made from the device is gone by now.
@@ -182,13 +197,15 @@ struct SurfaceCall {
 /// The features that the device has, and the surface where it matters.
 fn find_features(d: &Block, e: &Extensions) {
   let maintained = d.features & Features.surface_maintenance != Features.none
-  if maintained and has(&e, Vk.KHR_present_id2()) and has(&e, Vk.KHR_present_wait2()) { ask_surface(&d, &e, &SurfaceCall(stack(size(SurfaceCall)))) }
+  if maintained and has(&e, Vk.KHR_present_id2()) and has(&e, Vk.KHR_present_wait2()) {
+    d.features = d.features | surface_features(&d, has(&e, Vk.EXT_present_timing()), &SurfaceCall(stack(size(SurfaceCall))))
+  }
   if maintained and has(&e, Vk.EXT_swapchain_maintenance1()) { d.features = d.features | Features.maintenance }
   if has(&e, Vk.KHR_pipeline_executable_properties()) { d.features = d.features | Features.statistics }
 }
 
 /// present_id2 and present_wait2 only where the surface reports both, and then present_timing where it reports first pixels.
-fn ask_surface(d: &Block, e: &Extensions, a: &SurfaceCall) {
+fn surface_features(d: &Block, timing: bool, a: &SurfaceCall) -> Features {
   Vk.startPhysicalDeviceSurfaceInfo2KHR(&a.info)
   a.info.surface = d.surface
   Vk.startSurfaceCapabilities2KHR(&a.capabilities)
@@ -198,11 +215,11 @@ fn ask_surface(d: &Block, e: &Extensions, a: &SurfaceCall) {
   var tail = Vk.append(address(a.capabilities), address(a.id))
   tail = Vk.append(tail, address(a.wait))
   tail = Vk.append(tail, address(a.timing))
-  if Vk.getPhysicalDeviceSurfaceCapabilities2KHR(&d.instance, d.physical, &a.info, &a.capabilities) != Vk.Result.success { return }
-  if a.id.presentId2Supported == 0 or a.wait.presentWait2Supported == 0 { return }
-  d.features = d.features | Features.present_wait
+  if Vk.getPhysicalDeviceSurfaceCapabilities2KHR(&d.instance, d.physical, &a.info, &a.capabilities) != Vk.Result.success { return Features.none }
+  if a.id.presentId2Supported == 0 or a.wait.presentWait2Supported == 0 { return Features.none }
   let pixels = a.timing.presentStageQueries & Vk.PresentStageFlagsEXT.image_first_pixel_out != Vk.PresentStageFlagsEXT.none
-  if has(&e, Vk.EXT_present_timing()) and a.timing.presentTimingSupported != 0 and pixels { d.features = d.features | Features.present_timing }
+  if timing and a.timing.presentTimingSupported != 0 and pixels { return Features.present_wait | Features.present_timing }
+  return Features.present_wait
 }
 
 struct DeviceCall {
@@ -289,12 +306,16 @@ fn add_features(d: &Block, e: &Extensions, a: &DeviceCall, after: ptr) {
 
 // ---- the surface's format, images and memory
 
-struct Formats { count: u32 of: [Vk.SurfaceFormatKHR; 64] }
+struct Formats { presents: u32 count: u32 of: [Vk.SurfaceFormatKHR; 64] }
+
+fn formats(d: &Block, a: &Formats) -> bool {
+  a.count = 64
+  return i32(Vk.getPhysicalDeviceSurfaceFormatsKHR(&d.instance, d.physical, d.surface, address(a.count), address(a.of))) >= 0
+}
 
 /// B8G8R8A8_SRGB, else R8G8B8A8_SRGB, else B8G8R8A8_UNORM, in SRGB_NONLINEAR (spec/frame.md §1).
 fn choose_format(d: &Block, a: &Formats) -> bool {
-  a.count = 64
-  if i32(Vk.getPhysicalDeviceSurfaceFormatsKHR(&d.instance, d.physical, d.surface, address(a.count), address(a.of))) < 0 { return false }
+  if not formats(&d, &a) { return false }
   d.format = first_of(&a, Vk.Format.b8g8r8a8_srgb, first_of(&a, Vk.Format.r8g8b8a8_srgb, first_of(&a, Vk.Format.b8g8r8a8_unorm, Vk.Format.undefined)))
   return d.format != Vk.Format.undefined
 }
