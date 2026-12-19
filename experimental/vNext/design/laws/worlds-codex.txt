@@ -33,3 +33,120 @@ in: bootstrap/Laws/M2Evidence.cs
 - var text = string.Concat(lines.Select(l => l + "\n"));
 + var text = string.Empty;
 laws: m2/held-then-recorded
+
+bug: W07 forget install metadata after decoding
+in: bootstrap/Formats/Release.cs
+- r = r with { Worlds = worlds.ToArray(), Server = server, Checkpoints = checkpoints.ToArray() };
++ r = r with { Worlds = worlds.ToArray(), Server = null, Tried = null, Checkpoints = Seq<InstalledCheckpoint>.Empty };
+laws: release/install-server release/install-tried release/install-checkpoints release/install-aside
+
+bug: W08 every read fails while editing
+in: bootstrap/Compiler/Products/Serve.cs
+- using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
++ if (File.Exists(file)) throw new IOException("read failed");
++         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+laws: serve/shares
+
+bug: W09 lose every delete share on source files
+in: bootstrap/Compiler/Products/Serve.cs
+- FileAccess.Read, FileShare.ReadWrite | FileShare.Delete
++ FileAccess.Read, FileShare.ReadWrite
+laws: serve/shares
+
+bug: W10 log success but never publish watcher products
+in: bootstrap/Compiler/Products/Serve.cs
+- Files.Write(output, result);
++ _ = result.Worlds.Count;
+laws: serve/bad-first-save serve/truncate-then-write
+
+bug: W11 log invented save and stage times
+in: bootstrap/Compiler/Products/Serve.cs
+- in {Ms(total)} ms{sinceSave} ({stages})
++ in 0 ms, 0 ms from the save (wake 0, read 0, parse 0, check 0, lower 0, inline 0, x86-64 0, spir-v 0, image 0, compose 0, write 0)
+laws: serve/edits
+
+bug: W12 misreport the failed acknowledgement as a network failure
+in: src/node/scheduler.puck
+- failure = Refusal.unacknowledged
++ failure = Refusal.network
+laws: node/acknowledgement-write
+
+bug: W13 double the live tick period
+in: src/node/scheduler.puck
+- (w.tick - w.since) * 1000000000
++ (w.tick - w.since) * 2000000000
+laws: node/devices
+
+bug: W14 host clock stands still
+in: src/stub/host.puck
+- fn now_ns() -> u64 { return Os.now_ns() }
++ fn now_ns() -> u64 { return 0 }
+laws: stub/ready-time
+
+bug: W15 release text refuses with success exit
+in: src/stub/stub.puck
+- say_refusal("REL", code)
+-     return 1
+-   }
+-   let digest = stack(32)
++ say_refusal("REL", code)
++     return 0
++   }
++   let digest = stack(32)
+laws: stub/release-texts
+
+bug: W16 worker arguments lost at launch and resume
+in: src/stub/host.puck
+- store(u64, record + 8, argument)
++ store(u64, record + 8, 0)
+laws: stub/park
+
+bug: W17 omit every simulated full disk fault
+in: bootstrap/Laws/StubFaultLaws.cs
+- if mode == 100 and not grows { return 0 }
++ if mode == 100 { return 0 }
+laws: stub/fault-full-disk stub/world-hundred
+
+bug: W18 lose all faults beyond the first step
+in: bootstrap/Laws/StubFaultLaws.cs
+- if now < at or (now > at and mode != 100) { return 0 }
++ if at > 1 or now < at or (now > at and mode != 100) { return 0 }
+laws: stub/fault-update
+
+bug: W19 ignore all writes of M2 provenance
+in: bootstrap/Laws/M2Evidence.cs
+- ("commit", Commit()),
++ ("commit", "unknown (no git)"),
+laws: m2/one-compiler
+
+bug: W20 forget the maximum long poll
+in: bootstrap/Channel/ChannelServer.cs
+- return Math.Min(seconds, MaxWait);
++ return seconds;
+laws: channel/head-long-poll
+
+bug: W21 send no server argument to the trial
+in: src/selector/selector.puck
+- run_stub(path, root, server, true, staged)
++ run_stub(path, root, null, true, staged)
+laws: stub/selector-long-server
+
+bug: W22 never retry a failed promotion while running
+in: src/stub/host.puck
+- Os.wait_u32(address(pools) + 24, 1, rest)
++ Os.wait_u32(address(pools) + 24, 1, 18446744073709551615)
+laws: stub/install-held-win
+
+bug: W23 wrong reason for a missing product
+in: src/node/scheduler.puck
+- unpublished { return " a product is neither in the store nor on the channel; publish the plan's whole closure" }
++ unpublished { return " a device is missing" }
+laws: node/refusals node/worlds
+
+bug: W24 stop replay without going dormant
+in: src/node/scheduler.puck
+- w.state = WorldState.dormant
+-     ring_worker(host, &node)
+-     log_world(host, &w, "its recording is played, and it is dormant")
++ stop(host, &node)
+laws: m2/replay stub/play-trace
