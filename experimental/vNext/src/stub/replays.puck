@@ -40,7 +40,7 @@ export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
   let good = playable(root = root, text = text, play = &play, tape = opened.rest, plan = to.plan)
   if good {
     let identity = &Identities.Recorded(address(opened.rest)).identity
-    Bytes.copy(to = address(to.identity), from = address(identity), count = size(Identities.Identity))
+    to.identity = identity
     to.recording = play.recording
     to.newer = play.from
     to.switches = min(play.switches, 16)
@@ -101,10 +101,10 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
   }
   let bytes = address(opened.rest)
   let id = stack([u8; 32])
-  Identities.world(of = &of, out = address(id))
+  Identities.world(of = &of, out = id)
   let saved = &Identities.Checkpoint(bytes)
   var good = false
-  if not Identities.is_checkpoint(bytes = bytes, count = length(opened.rest), id = address(id)) {
+  if not Identities.is_checkpoint(bytes = opened.rest, id = id) {
     Terminal.say(
       text = "refused INP01: the checkpoint is none, or is another world's than the recording's; resume a replay from a checkpoint of its world\n",
     )

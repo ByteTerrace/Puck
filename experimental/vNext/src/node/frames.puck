@@ -324,8 +324,15 @@ fn report_slot(l: &Line, region: ptr, present: u32) {
   let slot = Presents.pin(region = region, count = present)
   let there = slot != null and present >= 16
   let tick = if slot != null then Presents.Slot(slot).tick else 0
-  let x = if there then load(i64, Presents.after(slot = slot, count = present)) else 0
-  let y = if there then load(i64, Presents.after(slot = slot, count = present) + 8) else 0
+  var x: i64 = 0
+  var y: i64 = 0
+  if there {
+    let shown = Presents.after(slot = slot, count = present)
+    if length(shown) >= 16 {
+      x = load(i64, shown)
+      y = load(i64, shown[8..])
+    }
+  }
   if slot != null { Presents.unpin(slot = slot) }
   digits(l = &l, n = tick)
   text(l = &l, words = " pos ")

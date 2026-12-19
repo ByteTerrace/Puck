@@ -282,7 +282,7 @@ fn log(host: Host, words: ptr) { host.log(text = words, length = Bytes.length(te
 fn log_world(host: Host, w: &World, words: ptr) {
   let line = stack(512)
   var at = add_text(out = line, at = 0, words = "world ")
-  let family = Identities.family_length(of = &w.identity)
+  let family = length(Identities.family(of = &w.identity))
   Bytes.copy(to = line + at, from = address(w.identity.family), count = family)
   at = add_text(out = line, at = wrap(at + family), words = " ")
   Bytes.hex(to = line + at, from = address(w.id), count = 4)
@@ -709,8 +709,7 @@ fn compute(w: &World, g: &Generation, t: u64, input: [u8], applied: bool, flags:
   // no memory of their own. With both other slots held, this tick goes unpublished and nothing waits.
   let slot = Presents.open(region = region(g = &g), count = g.present)
   if slot != null {
-    let half = claim(&[u8], Presents.before(slot = slot), u64(g.present))
-    Plans.copies(list = p.shown, source = state, to = half)
+    Plans.copies(list = p.shown, source = state, to = Presents.before(slot = slot, count = g.present))
   }
   Plans.copies(list = p.previous, source = state, to = state)
   if applied { Inputs.apply(input = input, p = &p, arena = state) } else { Inputs.neutral(p = &p, arena = state) }
@@ -718,16 +717,8 @@ fn compute(w: &World, g: &Generation, t: u64, input: [u8], applied: bool, flags:
   hash_state(w = &w, g = &g, t = t, out = w.hash)
   chain_next(w = &w, g = &g, t = t, input = input)
   if slot != null {
-    let half = claim(&[u8], Presents.after(slot = slot, count = g.present), u64(g.present))
-    Plans.copies(list = p.shown, source = state, to = half)
-    Presents.publish(
-      region = region(g = &g),
-      slot = slot,
-      count = g.present,
-      t = t,
-      schema = address(g.schema),
-      flags = flags,
-    )
+    Plans.copies(list = p.shown, source = state, to = Presents.after(slot = slot, count = g.present))
+    Presents.publish(region = region(g = &g), slot = slot, count = g.present, t = t, schema = g.schema, flags = flags)
   }
   mark(m = &w.marks[t & 63], w = &w, t = t)
   w.tick = t
@@ -991,15 +982,12 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
 // The worker owns the offer slot until the last scheduled request has gone through the usual prepare path.
 fn queue_boot(w: &World, i: u32, remaining: u32) {
   if remaining != 0 {
-    let boot = load(ptr, address(pools) + 56)
-    let item = Boots.scheduled(
-      boot = boot,
-      i = i,
-      k = wrap(Boots.Entry(Boots.world(boot = boot, i = i)).switches - remaining),
-    )
-    Bytes.copy(to = address(w.offer.plan), from = address(Boots.Scheduled(item).plan), count = 32)
-    Bytes.copy(to = address(w.offer.release), from = address(Boots.Boot(boot).manifest), count = 32)
-    w.offer.at = Boots.Scheduled(item).at
+    let boot = &Boots.Boot(load(ptr, address(pools) + 56))
+    let entry = &Boots.entries(boot = &boot)[i] else { return }
+    let next = &Boots.switches_of(boot = &boot, entry = &entry)[wrap(entry.switches - remaining)] else { return }
+    w.offer.plan = next.plan
+    w.offer.release = boot.manifest
+    w.offer.at = next.at
   }
   w.scheduled = remaining
 }
@@ -1077,10 +1065,9 @@ fn crowded(node: &State) -> bool {
 // One whose newer checkpoint does not restore goes on from the older, and one with neither does not start: nothing here begins a world again
 // that a player has played (spec/input.md §4, Resume).
 fn first_plan(host: Host, node: &State, w: &World, i: u32) {
-  let boot = load(ptr, address(pools) + 56)
-  let entry = Boots.world(boot = boot, i = i)
-  let resumes = not Bytes.blank(from = address(Boots.Entry(entry).newer), count = 32)
-  let checkpoint = if w.older == 0 then address(Boots.Entry(entry).newer) else address(Boots.Entry(entry).older)
+  let entry = &Boots.entries(boot = &Boots.Boot(load(ptr, address(pools) + 56)))[i] else { return }
+  let resumes = not Views.blank(of = entry.newer)
+  let checkpoint = if w.older == 0 then address(entry.newer) else address(entry.older)
   w.unwhole = 0
   let code = started(host = host, node = &node, w = &w, i = i, checkpoint = if resumes then checkpoint else null)
   if code == Refusals.Why.none {
@@ -1130,7 +1117,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
       code = code,
       after = "",
     )
-  } else if w.older == 0 and not Bytes.blank(from = address(Boots.Entry(entry).older), count = 32) {
+  } else if w.older == 0 and not Views.blank(of = entry.older) {
     say_start(
       host = host,
       w = &w,
@@ -1181,7 +1168,8 @@ fn say_start(host: Host, w: &World, before: ptr, name: ptr, between: ptr, code: 
 // Makes a boot world's first generation, from the boot record's plan at genesis or from a checkpoint's plan, snapshot,
 // chain and tick (spec/input.md §4), and hands it to the tick thread; or gives the refusal with nothing left behind.
 fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refusals.Why {
-  let boot = load(ptr, address(pools) + 56)
+  let boot = &Boots.Boot(load(ptr, address(pools) + 56))
+  let entry = &Boots.entries(boot = &boot)[i] else { return Refusals.Why.checkpoint }
   let held = stack(Identities.Checkpoint)
   let name = stack(32)
   Bytes.copy(to = name, from = address(w.offer.plan), count = 32)
@@ -1243,22 +1231,22 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
     }
   }
   settle(w = &w, r = &w.rings[0], g = &Generation(g), fresh = true)
-  if Bytes.blank(from = address(w.recording), count = 32) and Boots.record(boot = &Boots.Boot(boot)) {
+  if Views.blank(of = w.recording) and Boots.record(boot = &boot) {
     start_keeping(host = host, node = &node, w = &w, resumed = checkpoint != null)
   }
   mark(m = &w.marks[t & 63], w = &w, t = t)
   // The scheduled switches still ahead of it.
-  let total = Boots.Entry(Boots.world(boot = boot, i = i)).switches
-  var past: u32 = 0
-  for n in 0..total bound 4294967295 {
-    if Boots.Scheduled(Boots.scheduled(boot = boot, i = i, k = n)).at <= t { past = wrap(past + 1) }
+  let switches = Boots.switches_of(boot = &boot, entry = &entry)
+  var ahead = entry.switches
+  for n in 0..length(switches) bound 4294967295 {
+    if switches[n].at <= t { ahead = wrap(ahead - 1) }
   }
-  queue_boot(w = &w, i = i, remaining = wrap(total - past))
+  queue_boot(w = &w, i = i, remaining = ahead)
   // A world of devices whose release now names another plan than its checkpoint's switches to it as the channel's offer would.
   if checkpoint != null
-      and Bytes.blank(from = address(w.recording), count = 32)
+      and Views.blank(of = w.recording)
       and not Bytes.equal(a = address(w.offer.plan), b = name, count = 32) {
-    Bytes.copy(to = address(w.offer.release), from = address(Boots.Boot(boot).manifest), count = 32)
+    w.offer.release = boot.manifest
     w.offer.at = wrap(t + 1)
     w.offer.asked = wrap(w.offer.taken + 1)
   }
@@ -1279,12 +1267,12 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
 // A checkpoint (spec/input.md §4) of this world, whole, into held. 0, or the refusal.
 fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: &Identities.Checkpoint) -> Refusals.Why {
   let view = stack(8)
-  let length = stack(8)
-  let code = saved(host = host, w = &w, name = checkpoint, view = view, length = length)
+  let count = stack(8)
+  let code = saved(host = host, w = &w, name = checkpoint, view = view, length = count)
   if code != Refusals.Why.none { return code }
   let bytes = load(ptr, view)
-  let whole = Identities.is_checkpoint(bytes = bytes, count = load(u64, length), id = address(w.id))
-  if whole { Bytes.copy(to = address(held), from = bytes, count = size(Identities.Checkpoint)) }
+  let whole = Identities.is_checkpoint(bytes = claim([u8], bytes, min(load(u64, count), 4294967295)), id = w.id)
+  if whole { held = Identities.Checkpoint(bytes) }
   host.release(object = bytes)
   return if whole then Refusals.Why.none else Refusals.Why.checkpoint
 }
@@ -1605,24 +1593,22 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     store(ptr, address(save_pool), null)
   }
   host.seal()
-  for i in 0..min(Boots.Boot(boot).worlds, worlds_most) {
-    enter(
-      w = &node.worlds[i],
-      entry = &Boots.Entry(Boots.world(boot = boot, i = i)),
-      from_release = address(Boots.Boot(boot).manifest),
-    )
+  let record = &Boots.Boot(boot)
+  for i in 0..min(record.worlds, worlds_most) {
+    let entry = &Boots.entries(boot = &record)[i] else { break }
+    enter(w = &node.worlds[i], entry = &entry, from_release = record.manifest)
   }
   ring_worker(host = host, node = &node)
   return true
 }
 
 // A world of the boot record takes its place in the table, to be prepared.
-fn enter(w: &World, entry: &Boots.Entry, from_release: ptr) {
+fn enter(w: &World, entry: &Boots.Entry, from_release: [u8; 32]) {
   w.offer.plan = entry.plan
-  Identities.world(of = &entry.identity, out = address(w.id))
-  Bytes.copy(to = address(w.identity), from = address(entry.identity), count = size(Identities.Identity))
+  Identities.world(of = &entry.identity, out = w.id)
+  w.identity = entry.identity
   w.recording = entry.recording
-  Bytes.copy(to = address(w.release), from = from_release, count = 32)
+  w.release = from_release
   w.state = WorldState.preparing
 }
 
