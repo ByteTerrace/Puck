@@ -772,6 +772,18 @@ public static class X64Programs {
             sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {Spelled(ps[i])}"))}{(memory ? ", %far: i64" : "")}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
             scope.AddRange(names.Zip(ps));
             Block(40);
+            if (self) {
+                // Both signs, at the limits of the biased product and of the rounded result.
+                var by = new long[] { 1, 2, 32768, 65535, 65536, 65537 }[rng.Next(6)];
+                var limit = by <= 2 ? (BigInteger)long.MaxValue - 32768 : (BigInteger)long.MaxValue * Fixed.One + 32767;
+                var edge = (long)BigInteger.Min(long.MaxValue, limit / by + rng.Next(-1, 2));
+                string Real(long x) => Fixed.Shortest(Kind.Fixed64, x);
+                var sign = Def("bool", $"lt %{names[0]}, %{Def("i64", "const i64 0")}");
+                var x = Def("fixed64", $"select %{sign}, %{Def("fixed64", $"const fixed64 {Real(-edge)}")}, %{Def("fixed64", $"const fixed64 {Real(edge)}")}");
+                var proved = Def("fixed64", $"prove %{x}, {Real(-edge)}, {Real(edge)}");
+                var product = Def("fixed64", $"mul %{proved}, %{Def("fixed64", $"const fixed64 {Real(by)}")}");
+                Line($"store %{product}, %self + 496");
+            }
             Line(End("return", rs));
             sb.Append("}\n");
         }

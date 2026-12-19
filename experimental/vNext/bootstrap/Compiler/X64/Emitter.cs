@@ -984,6 +984,9 @@ public sealed partial class Emitter {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         var narrow = o.Kind == Kind.Fixed32;
         switch (o.Arith) {
+            case Arith.Add or Arith.Sub when o.Fits == Operation.FixedFit.Result:
+                IntegerArith(o);
+                return;
             case Arith.Add or Arith.Sub:
                 Into(Rax, x);
                 With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, Rax, y);
@@ -1011,14 +1014,21 @@ public sealed partial class Emitter {
                     });
                 }
                 break;
-            case Arith.Mul when narrow:
-                Into(Rax, x);
-                a.Multiply(Rax, Read(y, R10));
-                RoundHalfToEven();
-                a.Arith(Alu.Add, Rax, R10);
-                a.Shifted(Shift.ArithmeticRight, Rax, 16);
-                Limit(Rax, -int.MaxValue, int.MaxValue, true);
-                break;
+            case Arith.Mul when narrow || o.Fits == Operation.FixedFit.Product: {
+                var d = Target(o.Defines[0], Rax);
+                if (!y.IsConstant || !ByConstant(o, d, x, y.Constant, true)) {
+                    d = Rax;
+                    Into(d, x);
+                    a.Multiply(d, Read(y, R10));
+                }
+                RoundHalfToEven(d);
+                a.Shifted(Shift.ArithmeticRight, d, 16);
+                if (o.Fits == Operation.FixedFit.Check) {
+                    Limit(d, -int.MaxValue, int.MaxValue, true);
+                }
+                Write(o.Defines[0], d);
+                return;
+            }
             case Arith.Mul: {
                 Into(Rax, x);                                          // rdx:rax = the exact product
                 if (y.IsMemory) {
@@ -1026,11 +1036,17 @@ public sealed partial class Emitter {
                 } else {
                     a.MultiplyWide(Read(y, R11), true);
                 }
-                RoundHalfToEven();
-                a.Arith(Alu.Add, Rax, R10);
+                RoundHalfToEven(Rax);
                 a.Arith(Alu.Adc, Rdx, 0);
+                var high = o.Fits == Operation.FixedFit.Check ? R11 : Rdx;
+                a.Move(high, Rdx);
+                a.Shifted(Shift.Left, high, 48);
+                a.Shifted(Shift.Right, Rax, 16);
+                a.Arith(Alu.Or, Rax, high);
+                if (o.Fits == Operation.FixedFit.Result) {
+                    break;
+                }
                 a.Move(R10, Rdx);
-                a.ShiftRightDouble(Rax, Rdx, 16);
                 a.Shifted(Shift.ArithmeticRight, R10, 63);
                 a.Shifted(Shift.ArithmeticRight, Rdx, 15);             // bits 79 to 127 of the product are all its sign,
                 var (over, done) = (a.NewLabel(), a.NewLabel());
@@ -1049,15 +1065,10 @@ public sealed partial class Emitter {
         Write(o.Defines[0], Rax);
     }
 
-    /// <summary>
-    /// r10 = what to add to rax before dropping its low 16 bits: 0x7FFF, and one more when the kept part is odd. That
-    /// carries exactly when the dropped part is over half, or is half and the kept part odd.
-    /// </summary>
-    void RoundHalfToEven() {
-        a.Move(R10, Rax);
-        a.Shifted(Shift.Right, R10, 16);
-        a.And32(R10, 1);
-        a.Arith(Alu.Add, R10, 0x7FFF);
+    /// <summary>Add half less one, and one more when the kept part is odd. Carry goes into the high word.</summary>
+    void RoundHalfToEven(Gpr low) {
+        a.BitTest(low, 16);
+        a.Arith(Alu.Adc, low, 0x7FFF);
     }
 
     /// <summary>

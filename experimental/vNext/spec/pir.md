@@ -123,7 +123,7 @@ verifier checks only matching integer or fixed types and `lo ≤ hi` (`PIR04`).
 
 | Text | Record | Meaning |
 |---|---|---|
-| `%d = prove %b, lo, hi[, nonzero]` | `Prove` | `%d` aliases `%b` and lies in `[lo, hi]` (per lane, raw values for `fixed64`), non-zero when marked |
+| `%d = prove %b, lo, hi[, nonzero]` | `Prove` | `%d` aliases `%b` and lies in `[lo, hi]` (per lane, raw values for fixed types), non-zero when marked |
 
 A fixed bound is written as a fixed literal and compared in raw units. The fact holds only where `%d` is visible,
 so a proof inside a guard cannot escape its arm. The interpreter checks it on execution (`PIR13`). The verifier
@@ -133,7 +133,9 @@ uses only constants and `prove` results to check these conditions (`PIR13`).
 - A shift count must lie in `[0, w − 1]` and a table index in `[0, count − 1]`.
 
 The compiler can emit plain `add`, `sub` and `mul` even for `.sat` and `.wrap` when it proves the result fits.
-It also proves the range of `neg`, `abs`, `round` and `floor` and the order of integer and fixed clamp bounds.
+For fixed arithmetic, operand ranges may rule out saturation of the sum, difference or rounded product.
+A product computed in one word must also fit before scaling, including its rounding bias.
+The compiler also proves the range of `neg`, `abs`, `round` and `floor` and the order of integer and fixed clamp bounds.
 
 ### 3.4 Words that threads share
 

@@ -592,7 +592,7 @@ public sealed class Lowering {
                         if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && (o.B.Range.Low <= -1 && o.B.Range.High >= -1 || o.Op == Arith.Rem && o.A.Range.Low >= 0)) {
                             a = Proved(a, o.A, true);
                         }
-                        if (o.Mode == Mode.Sat) {
+                        if (o.Mode == Mode.Sat || t.IsFixed && o.Op is Arith.Add or Arith.Sub or Arith.Mul) {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
                     }
