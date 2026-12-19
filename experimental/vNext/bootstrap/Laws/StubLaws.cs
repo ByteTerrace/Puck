@@ -29,6 +29,20 @@ public static partial class StubLaws {
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub", platform == ExecutablePlatform.Windows ? "win" : "linux"), "*.puck"))
             .Order(StringComparer.Ordinal);
 
+    /// <summary>A stub's executable for a platform, linked in-process from its sources with the root module given.</summary>
+    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource) {
+        var root = Src;
+        var sources = ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck")
+            .Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/root.puck", rootSource)).ToList();
+        var c = new Session().Compile(sources, false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
+        return platform == ExecutablePlatform.Windows ? PeWriter.Write(image) : ElfWriter.Write(image);
+    }
+
+    /// <summary>A root module holding the 97-byte point given, as src/stub/root.puck does.</summary>
+    internal static string RootModule(byte[] point) => $"module Root\nconst key: [u8; 97] = ({string.Join(", ", point)})\nexport fn point() -> ptr {{ return address(key) }}\n";
+
     /// <summary>The laws' stub: a release stub's sources with the public test root.</summary>
     static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
         ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(Src, "stub", "test-root", "root.puck"));
@@ -112,13 +126,13 @@ public static partial class StubLaws {
 
     static string Hex(Digest d) => d.ToString();
 
-    static Compiled Compile(string text) {
+    internal static Compiled Compile(string text) {
         var c = new Session().Compile([new Source("node.puck", text)], false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         return c;
     }
 
-    static byte[] ImageOf(Compiled c, string module) => c.Products.First(p => p.Key == c.Modules[module].Image).Value;
+    internal static byte[] ImageOf(Compiled c, string module) => c.Products.First(p => p.Key == c.Modules[module].Image).Value;
 
     static void Put(string store, byte[] bytes) {
         var objects = Path.Combine(store, "objects");
@@ -199,10 +213,12 @@ public static partial class StubLaws {
         Says(Run("image", store, name), 0, "hello from a mapped module, through the HostTable\n", "puck image");
     }
 
-    static readonly LayoutDescriptor Empty = new(LayoutRule.State, new StructType());
+    internal static readonly LayoutDescriptor Empty = new(LayoutRule.State, new StructType());
 
     /// <summary>A node plan: entry block 1 at arena offset 64 runs code entry 0's export run.</summary>
-    static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal) {
+    static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal) => NodePlan(code, runOrdinal, Os);
+
+    internal static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal, PlanOs os) {
         var blocks = new Block[] {
             new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
             new("node", Seq<string>.Empty, Empty.Hash, 64, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
@@ -212,11 +228,11 @@ public static partial class StubLaws {
             MaxRetiring = 2,
             Pools = new NodePool[] { new("code", 16 << 20), new("scratch", 4 << 20) },
         };
-        return new Plan(PlanKind.Node, Os, "node", 60, 4096, 1, runOrdinal, code, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
+        return new Plan(PlanKind.Node, os, "node", 60, 4096, 1, runOrdinal, code, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
             Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget);
     }
 
-    static string Table(Digest d) => string.Join(", ", d.Bytes.ToArray());
+    internal static string Table(Digest d) => string.Join(", ", d.Bytes.ToArray());
 
     /// <summary>
     /// Two node plans: the first's run calls Lib through a function slot, counts in its data cell, marks its arena block,
@@ -524,14 +540,14 @@ public static partial class StubLaws {
     }
 
     /// <summary>A world plan of two code entries whose instances name them crosswise: instance 1 is entry 1, instance 2 entry 0.</summary>
-    static byte[] WorldPlan(byte[] imageA, byte[] imageB) {
+    internal static byte[] WorldPlan(byte[] imageA, byte[] imageB) {
         var blocks = new Block[] {
             new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
             new("b", Seq<string>.Empty, Empty.Hash, 64, 64, 1, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
             new("a", Seq<string>.Empty, Empty.Hash, 128, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
         };
         var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty);
-        return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, 0, 0,
+        return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, Block.None, Block.None,
             new[] { new CodeEntry(Digest.Of(imageA), Seq<CodeSlot>.Empty), new CodeEntry(Digest.Of(imageB), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1, 2 },
             Seq<Copy>.Empty, Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget).Encode();
     }
