@@ -26,7 +26,7 @@ import Cas
 // request waits for silence in all, and each byte that comes gives back the time a byte takes at 4 KiB/s, up to silence again. So
 // a server that stops ends the request after 10 s, one slower than 4 KiB/s a little later, and one that keeps its pace never.
 const silence: u64 = 10000000000
-const per_byte: u64 = 244140
+
 
 fn buffer(c: ptr) -> ptr { return c + 64 }
 
@@ -91,7 +91,7 @@ fn request(c: ptr, server: ptr, path: ptr, extra: ptr, held: u64) -> bool {
     Os.close_socket(s)
     return false
   }
-  store(u64, c + 24, sat(silence + held))
+  store(u64, c + 24, sat(load(u64, c + 24) + held))
   return true
 }
 
@@ -100,7 +100,9 @@ fn more(c: ptr) -> bool {
   if filled == 16384 { return false }
   let got = Os.receive(load(u64, c), buffer(c) + filled, 16384 - filled, c + 24)
   if got == 0 { return false }
-  store(u64, c + 24, max(load(u64, c + 24), min(sat(load(u64, c + 24) + min(got, 16384) * per_byte), silence)))
+  // The server stopped holding the poll. No unused part of Prefer: wait carries into the response.
+  let credit = min(got, 16384) * 1000000000 / 4096
+  store(u64, c + 24, min(sat(load(u64, c + 24) + credit), silence))
   store(u64, c + 8, filled + min(got, 16384 - filled))
   return true
 }
@@ -268,6 +270,7 @@ export fn text_most() -> u64 { return 1048576 }
 // one of more than most bytes is refused before any is written. With chunk 0 it is one request; otherwise ranged requests of chunk
 // bytes each (206 and Content-Range checked), resumable by design.
 export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u32 {
+  if most > object_most() { return 12 }
   let c = stack(16448)
   let info = stack(128)
   let path = stack(80)
@@ -354,6 +357,7 @@ export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capaci
 // with wait > 0 the long-poll (Prefer: wait). Gives 0 for a 200 (the manifest in buffer, its length at info + 8 and its
 // name at info + 40), 304 when the head is still known, else as above.
 export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, capacity: u64, info: ptr) -> u32 {
+  if Bytes.length(channel, 33) > 32 { return 5 }
   let c = stack(16448)
   let path = stack(128)
   var p = put(path, 0, "/c/")
@@ -362,6 +366,7 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
   let extra = stack(256)
   var n: u64 = 0
   if u64(known) != 0 {
+    if Bytes.length(known, 65) != 64 or not Bytes.unhex(stack(32), known, 32) { return 3 }
     n = put(extra, n, "If-None-Match: \"")
     n = put(extra, n, known)
     n = put(extra, n, "\"\r\n")
@@ -390,7 +395,11 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
 // it, 9 when the store's is damaged and there is no other, 11 when the store has it and cannot read it now.
 export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: ptr) -> u32 {
   let held = Cas.open_object(root, name, view, count)
-  if held == 0 { return 0 }
+  if held == 0 {
+    if load(u64, count) <= most { return 0 }
+    Cas.drop(load(ptr, view))
+    return 12
+  }
   if held == 3 { return 11 }
   if u64(server) == 0 { return if held == 1 then 404 else 9 }
   let code = object(server, root, name, most, 0)

@@ -50,7 +50,7 @@ public static partial class StubLaws {
         Assert.Equal(512, Root(512).Length, "the longest root");
         if (Windows) {
             // Windows takes no path over 260 characters here, so what refuses this one is the OS, and says so.
-            Assert.True(Run("put", Root(512), file).Output.StartsWith("refused: the store's write failed (mkdir ", StringComparison.Ordinal), "a root of 512 bytes is the OS's to refuse");
+            Assert.True(Run("put", Root(512), file).Output.StartsWith("refused: the store's write failed (share ", StringComparison.Ordinal), "a root of 512 bytes is the OS's to refuse");
         } else {
             Assert.Equal(0, Run("put", Root(512), file).Exit, "a root of 512 bytes");
             Assert.True(Directory.Exists(Path.Combine(dir, "store", "objects")) && !Directory.Exists(Path.Combine(dir, "objects")), "its object is in it");
@@ -92,7 +92,7 @@ public static partial class StubLaws {
         var whole = Node("module Whole\n" + Marks, "Whole", p => Entry(p, 4096, 4032, 64));
         Says(Run("plan", store, Hex(whole.Name)), 0, "marked its block\n", "a block that ends where its arena does");
         var past = Node("module Past\n" + Marks, "Past", p => Entry(p, 4096, 4032, 128));
-        Says(Run("plan", store, Hex(past.Name)), 1, "refused: the entry block lies outside the arena\n", "a block that ends past its arena");
+        Says(Run("plan", store, Hex(past.Name)), 1, "refused: the node plan is not one this platform runs (3)\n", "a block that ends past its arena");
 
         (Digest Name, Plan Plan) Swapping(string module, Digest next) => Node($$"""
             module {{module}}

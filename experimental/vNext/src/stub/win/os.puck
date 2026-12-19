@@ -205,8 +205,10 @@ export fn sync_dir(path: ptr) -> bool { return true }
 
 export fn remove(path: ptr) -> bool { return DeleteFileA(path) != 0 }
 
-// Removes every file in the directory at path, which is at most 700 bytes long; one that another program holds stays.
-export fn remove_files(path: ptr) {
+foreign puck { fn owned_file(name: ptr) -> bool }
+
+// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
+export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
   var n: u64 = 0
   while n < 700 and load(u8, path + n) != 0 bound 700 {
@@ -220,7 +222,7 @@ export fn remove_files(path: ptr) {
   let search = FindFirstFileA(name, found)
   if u64(search) == 18446744073709551615 { return }
   for i in 0..4294967295 bound 4294967295 {
-    if load(u32, found) & 0x10 == 0 {
+    if load(u32, found) & 0x10 == 0 and owned_file(owned, found + 44) {
       for k in 0..260 {
         store(u8, name + n + 1 + u64(k), load(u8, found + 44 + u64(k)))
         if load(u8, found + 44 + u64(k)) == 0 { break }
@@ -464,11 +466,12 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
 }
 
 // Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
-// arguments), its standard handles this process's, and waits for it; its exit code, or 0xFFFFFFFF if it could not
+// arguments), its standard handles this process's, and waits for it; its exit code, or 0x100000000 if it could not
 // start. A crash gives the exception's code (0xC0000005 and the like).
-export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
+export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   // The command line: the path and each argument, quoted.
-  let line = reserve_line()
+  let line = reserve(32768)
+  if u64(line) == 0 { return 0x100000000 }
   var at: u64 = 0
   at = quote(line, at, path)
   var from = arguments
@@ -489,7 +492,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   SetErrorMode(3)
   if CreateProcessA(path, line, null, null, 1, 0, null, null, startup, information) == 0 {
     release(line)
-    return 0xFFFFFFFF
+    return 0x100000000
   }
   WaitForSingleObject(load(ptr, information), 0xFFFFFFFF)
   let code = stack(8)
@@ -497,10 +500,8 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   CloseHandle(load(ptr, information))
   CloseHandle(load(ptr, information + 8))
   release(line)
-  return load(u32, code)
+  return u64(load(u32, code))
 }
-
-fn reserve_line() -> ptr { return reserve(32768) }
 
 fn Bytes_length(text: ptr) -> u64 {
   var n: u64 = 0

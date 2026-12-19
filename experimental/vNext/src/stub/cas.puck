@@ -1,5 +1,5 @@
 // The stub's local store (spec/channel.md §4, spec/abi.md §5 object, fetch, store), laid out as bootstrap/Channel's Store:
-// objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/<random> while it hashes,
+// objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/puck-<random> while it hashes,
 // keeps the bytes only if they hash to the name, makes them durable, then renames them into place, so a reader never sees
 // a partial or wrong object and an interrupted write leaves none. Named records (the install record) are written the same
 // way and renamed over their old file. Paths are ASCII with '/', which both platforms take. A refusal names the
@@ -48,8 +48,10 @@ export fn failure() -> ptr {
 
 // Every path of a store is made in 1,024 bytes, its root the first 512 of them: a longer root would be cut there, and name another
 // directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
-export fn root_fits(root: ptr) -> bool { return Bytes.length(root, 513) <= 512 }
-export fn root_refused() -> ptr { return "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n" }
+export fn root_fits(root: ptr) -> bool { return load(u8, root) != 0 and Bytes.length(root, 513) <= 512 }
+export fn root_refused(root: ptr) -> ptr {
+  return if load(u8, root) == 0 then "refused: the store's path is empty\n" else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
+}
 
 fn object_path(root: ptr, name: ptr, out: ptr) {
   let n = Bytes.append(out, 0, root)
@@ -57,7 +59,11 @@ fn object_path(root: ptr, name: ptr, out: ptr) {
   Bytes.hex(out + min(m, 600), name, 32)
 }
 
+// A launch that could not join the store may still read it, but must never race a sweep of tmp.
+cell read_only
+
 fn ensure(root: ptr) -> bool {
+  if load(u32, address(read_only)) != 0 { return false }
   let path = stack(1024)
   let n = Bytes.append(path, 0, root)
   if not Os.make_dir(path) { return note("mkdir", path) }
@@ -66,6 +72,16 @@ fn ensure(root: ptr) -> bool {
   Bytes.append(path, u32(min(n, 512)), "/tmp")
   if not Os.make_dir(path) { return note("mkdir", path) }
   return true
+}
+
+// Recognize only our two temporary names. Even a mistaken store argument must leave other files alone.
+fn temporary_name(name: ptr) -> bool {
+  if not Bytes.equal(name, "puck-", 5) { return false }
+  let length = Bytes.length(name, 74)
+  let scratch = stack(32)
+  if length == 37 { return Bytes.unhex(scratch, name + 5, 16) }
+  let program = if Os.platform() == 2 then length == 69 else length == 73 and Bytes.equal(name + 69, ".exe", 4)
+  return program and Bytes.unhex(scratch, name + 5, 32)
 }
 
 // Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
@@ -79,7 +95,7 @@ export fn enter(root: ptr) {
     let tmp = stack(1024)
     Bytes.append(tmp, 0, root)
     Bytes.append(tmp, u32(min(n, 512)), "/tmp")
-    Os.remove_files(tmp)
+    Os.remove_files(tmp, address(temporary_name))
     Os.close(alone)
   }
   let from = Os.now_ns()
@@ -87,6 +103,10 @@ export fn enter(root: ptr) {
   while held == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(1)
     held = Os.share_file(path)
+  }
+  if held == 0 {
+    note("share", path)
+    store(u32, address(read_only), 1)
   }
 }
 
@@ -236,7 +256,7 @@ export fn begin(root: ptr, writer: ptr) -> bool {
   if not Os.random(random, 16) { return note("random for", root) }
   let path = writer + 128
   let n = Bytes.append(path, 0, root)
-  let m = Bytes.append(path, u32(min(n, 512)), "/tmp/")
+  let m = Bytes.append(path, u32(min(n, 512)), "/tmp/puck-")
   Bytes.hex(path + min(m, 700), random, 16)
   let file = Os.open_new(path)
   if file == 0 { return note("create", path) }
@@ -303,14 +323,26 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       return 3
     }
   }
-  let objects = stack(1024)
-  let n = Bytes.append(objects, 0, root)
-  Bytes.append(objects, u32(min(n, 512)), "/objects")
-  if not Os.sync_dir(objects) {
-    note("fsync directory", objects)
-    return 3
+  return if sync_move(root, path) then 0 else 3
+}
+
+// fsync(2) after rename: the source directory and the destination from its leaf through the store root.
+// path is the writer's scratch path, no longer needed after this call.
+fn sync_move(root: ptr, path: ptr) -> bool {
+  let n = Bytes.length(root, 513)
+  let tmp = stack(1024)
+  Bytes.append(tmp, 0, root)
+  Bytes.append(tmp, u32(min(n, 512)), "/tmp")
+  if not Os.sync_dir(tmp) { return note("fsync directory", tmp) }
+  var at = Bytes.length(path, 1024)
+  while at > n bound 1024 {
+    at = wrap(at - 1)
+    if load(u8, path + at) == 47 {
+      store(u8, path + at, 0)
+      if not Os.sync_dir(path) { return note("fsync directory", path) }
+    }
   }
-  return 0
+  return true
 }
 
 // Abandons a writer: its temporary file is removed.
@@ -333,16 +365,20 @@ export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
 // Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
 // synced (spec/release.md §4). While another program holds the old file against it, it tries again until its patience ends.
 export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
-  if not ensure(root) { return false }
-  let random = stack(16)
-  if not Os.random(random, 16) { return note("random for", root) }
-  let temporary = stack(1024)
-  let n = Bytes.append(temporary, 0, root)
-  let m = Bytes.append(temporary, u32(min(n, 512)), "/tmp/")
-  Bytes.hex(temporary + min(m, 700), random, 16)
-  let file = Os.open_new(temporary)
-  if file == 0 { return note("create", temporary) }
-  let written = Os.write(file, bytes, count) and Os.sync(file)
+  return write_named(root, record, bytes, count, false)
+}
+
+// Give a program its execute bit before the durable rename. A kill cannot strand a correctly named non-executable.
+export fn write_program(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
+  return write_named(root, record, bytes, count, true)
+}
+
+fn write_named(root: ptr, record: ptr, bytes: ptr, count: u64, program: bool) -> bool {
+  let writer = stack(1024)
+  if not begin(root, writer) { return false }
+  let file = load(u64, writer)
+  let temporary = writer + 128
+  let written = Os.write(file, bytes, count) and (not program or Os.make_executable(temporary)) and Os.sync(file)
   if not written { note("write and fsync", temporary) }
   Os.close(file)
   if not written {
@@ -364,8 +400,24 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
     Os.remove(temporary)
     return false
   }
-  if not Os.sync_dir(root) { return note("fsync directory", root) }
-  return true
+  return sync_move(root, path)
+}
+
+// One staging path for a first install, a repair and an update.
+export fn place(root: ptr, hex: ptr, bytes: ptr, count: u64) -> bool {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 512)), "/stubs")
+  if not Os.make_dir(path) { return note("mkdir", path) }
+  let relative = stack(96)
+  Bytes.copy(relative, "stubs/", 6)
+  Bytes.copy(relative + 6, hex, 64)
+  store(u8, relative + 70, 0)
+  Bytes.append(path, u32(min(n, 512)), "/")
+  Bytes.append(path, u32(min(n, 512)) + 1, relative)
+  if not Os.make_dir(path) { return note("mkdir", path) }
+  Bytes.append(relative, 70, if Os.platform() == 2 then "/puck" else "/puck.exe")
+  return write_program(root, relative, bytes, count)
 }
 
 // The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint line
@@ -383,25 +435,37 @@ fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
   return write_record(root, "install", bytes, count)
 }
 
-// Set once a wait for the record's lock has run out, so a program that is ending waits for a stuck holder once and not at each write.
-cell impatient
-
-// Replaces the install record that a caller read (before) with the one it made of it (after): 0; 1 when the store refused; 2 when the
-// record is no longer the one read, for another copy of the game replaced it, and nothing is written: read it again and begin again.
-// <root>/lock, which the system lets go of when its holder ends, keeps two copies from doing this at once. One that holds it longer
-// than a record is waited for is stuck, and the record is replaced without it.
+// Replace only the record the caller read. 0 kept, 1 refused, 2 changed (read again). A null before means first install.
+// A timeout says nothing about whether the holder will resume. Nobody compares or publishes without the lock.
 export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr, after_count: u64) -> u32 {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/lock")
   let from = Os.now_ns()
   var lock = Os.lock_file(path)
-  while lock == 0 and Os.in_use() and load(u32, address(impatient)) == 0 bound 4294967295 {
-    if wrap(Os.now_ns() - from) >= patience { store(u32, address(impatient), 1) }
+  while lock == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(1)
     lock = Os.lock_file(path)
   }
+  if lock == 0 {
+    note("lock", path)
+    return 1
+  }
   var code: u32 = 1
+  if u64(before) == 0 {
+    Bytes.append(path, u32(min(p, 512)), "/install")
+    let existing = open_file(path)
+    if existing == 0 and Os.absent() {
+      code = if write_install(root, after, after_count) then 0 else 1
+    } else {
+      if existing != 0 {
+        Os.close(existing)
+        code = 2
+      } else { note("open", path) }
+    }
+    Os.close(lock)
+    return code
+  }
   let current = Os.reserve(65536)
   if u64(current) == 0 {
     note("reserve for", path)
@@ -415,7 +479,7 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
     }
     Os.release(current)
   }
-  if lock != 0 { Os.close(lock) }
+  Os.close(lock)
   return code
 }
 
@@ -433,6 +497,92 @@ fn install_present(root: ptr) -> bool {
   if file == 0 { return false }
   Os.close(file)
   return true
+}
+
+// A nonempty value on a complete line. Both programs read the same validated install fields.
+export fn value(text: ptr, count: u64, key: ptr) -> ptr {
+  let k = Bytes.length(key, 64)
+  var at: u64 = 0
+  while at < count bound 1048576 {
+    if wrap(count - at) > wrap(k + 1) and Bytes.equal(text + at, key, k) { return text + at + k }
+    while at < count and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  return null
+}
+
+// Check field widths before anyone copies a hash, changes attempts or takes a sequence from tried.
+fn fits_line(line: ptr, n: u64) -> bool {
+  let hash = stack(32)
+  if n >= 7 and Bytes.equal(line, "active ", 7) { return n == 71 and Bytes.unhex(hash, line + 7, 32) }
+  if n >= 6 and Bytes.equal(line, "trial ", 6) { return n == 70 and Bytes.unhex(hash, line + 6, 32) }
+  if n >= 9 and (Bytes.equal(line, "previous ", 9) or Bytes.equal(line, "manifest ", 9)) { return n == 73 and Bytes.unhex(hash, line + 9, 32) }
+  if n >= 9 and Bytes.equal(line, "attempts ", 9) { return n == 10 and (load(u8, line + 9) == 48 or load(u8, line + 9) == 49) }
+  if n >= 9 and Bytes.equal(line, "sequence ", 9) { return Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 }
+  if n >= 6 and Bytes.equal(line, "tried ", 6) {
+    return n > 71 and Bytes.unhex(hash, line + 6, 32) and load(u8, line + 70) == 32 and Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615
+  }
+  if n >= 8 and Bytes.equal(line, "channel ", 8) { return n > 8 and n <= 40 }
+  if n >= 7 and Bytes.equal(line, "server ", 7) { return n > 7 and n <= 28 }
+  return true
+}
+
+// A release change leaves the identities and checkpoints byte for byte. The fixed fields are edited in the copy.
+// Only sequence and tried vary in width. Move their suffix once, including the newline after the last number.
+export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged: ptr, promote: bool, out: ptr) -> u64 {
+  let number = value(record, count, "sequence ")
+  let tried = value(record, count, "tried ")
+  if u64(number) == 0 or count > install_limit { return 0 }
+  Bytes.copy(out, record, count)
+  let trial = value(out, count, "trial ")
+  let attempts = value(out, count, "attempts ")
+  let current = value(out, count, "manifest ")
+  if u64(trial) == 0 or u64(attempts) == 0 or u64(current) == 0 { return 0 }
+  if promote {
+    let active = value(out, count, "active ")
+    let previous = value(out, count, "previous ")
+    if u64(active) == 0 or u64(previous) == 0 { return 0 }
+    Bytes.copy(previous, active, 64)
+    Bytes.copy(active, trial, 64)
+    Bytes.fill(trial, 48, 64)
+    store(u8, attempts, 48)
+    if u64(tried) == 0 { return count }
+  }
+  var at = wrap(u64(number) - u64(record))
+  if at >= count { return 0 }
+  var tail = at
+  while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
+  if u64(tried) != 0 {
+    if u64(tried) != u64(record + tail + 7) { return 0 }
+    tail = wrap(tail + 72)
+    while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
+  }
+  if tail >= count { return 0 }
+  if u64(staged) != 0 {
+    Bytes.hex(trial, staged, 32)
+    store(u8, trial + 64, 10)
+    store(u8, attempts, 48)
+    while at < count and load(u8, record + at) != 10 bound 20 { at = wrap(at + 1) }
+    Bytes.copy(out + at, "\ntried ", 7)
+    Bytes.hex(out + at + 7, manifest, 32)
+    store(u8, out + at + 71, 32)
+    at = wrap(at + 72)
+  } else {
+    if promote {
+      Bytes.copy(current, tried, 64)
+    } else {
+      Bytes.hex(current, manifest, 32)
+      store(u8, current + 64, 10)
+    }
+  }
+  let n = if promote then wrap(tail - wrap(u64(tried + 65) - u64(record))) else Bytes.decimal(out + at, sequence)
+  if n > 19 { return 0 }
+  if promote { Bytes.copy(out + at, tried + 65, n) }
+  at = wrap(at + n)
+  let rest = wrap(count - tail)
+  if wrap(at + rest) > install_limit { return 0 }
+  Bytes.copy(out + at, record + tail, rest)
+  return wrap(at + rest)
 }
 
 // Reads install into a 64 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
@@ -467,7 +617,7 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     if at == size { break }
     let start = at
     while at < size and wrap(at - start) < 271 and load(u8, buffer + at) != 10 bound 271 { at = wrap(at + 1) }
-    if at >= size or wrap(at - start) >= 271 { break }
+    if at >= size or wrap(at - start) >= 271 or not fits_line(buffer + start, wrap(at - start)) { break }
     at = wrap(at + 1)
   }
   if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {

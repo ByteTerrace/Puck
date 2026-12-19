@@ -58,15 +58,23 @@ public static partial class StubLaws {
     /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
+    // A cold link compiles std, both store readers and this OS's bindings together. On Windows this took
+    // 80–81 MiB in stub/copies-record, keeping 7–8 MiB. release/signature reached 83 MiB with its own link.
+    const int LinkMost = 96;
+
+    /// <summary>The same unsigned program goes to SignTool, the release tool and Defender.</summary>
+    internal static readonly Shared<byte[]> OwnerStub = new("the release's Windows stub", () =>
+        StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), LinkMost);
+
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
+    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)), LinkMost);
 
     /// <summary>The release after it: the same root with one more byte compiled in, the release's number, and on Windows its version.</summary>
     static readonly Shared<string> LinkedNext = new("the next release's stub, linked", () => {
         var root = Path.Combine(Fresh("next-root"), "root.puck");
         File.WriteAllText(root, RootModule([.. Convert.FromHexString(Releases.Root), 2]));
         return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root), "0.0.2.0");
-    });
+    }, LinkMost);
 
     static string Link(string name, IEnumerable<string> files, string version = "0.0.1.0") {
         var dir = Fresh(name);
@@ -1167,7 +1175,7 @@ public static partial class StubLaws {
         var blocked = new List<string>();
         foreach (var (name, bytes, args) in new (string, byte[], string[])[] {
             ("stub", StubA.Bytes, ["run", store]), ("next stub", StubB.Bytes, ["run", store]),
-            ("release's stub", StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), ["run", store]),
+            ("release's stub", OwnerStub.Value, ["run", store]),
             ("selector", File.ReadAllBytes(LinkedSelector.Value), [store]),
         }) {
             var path = Path.Combine(dir, $"{Hex(Digest.Of(bytes))}.exe");
@@ -1751,7 +1759,7 @@ public static partial class StubLaws {
         File.WriteAllText(Path.Combine(broken, "tmp"), "not a directory");
         var refused = Run("put", broken, file);
         Assert.Equal(1, refused.Exit, "a put into a broken store");
-        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
+        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/puck-[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
 
         var big = Path.Combine(dir, "big");
         string bigName;

@@ -36,6 +36,7 @@ cell pools
 
 // trying: the 64 digits of the stub on trial when this one started as it, for promote to promote no other.
 cell trying
+cell trying_head
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
@@ -446,12 +447,11 @@ fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 fn cpu() -> u64 { return Cpu.features() }
 
 // This stub runs as the install record's trial (the selector started it with --trial).
-export fn mark_trial(root: ptr) {
+export fn mark_trial(record: ptr, count: u64) {
   store(u32, address(pools) + 16, 1)
-  let record = stack(65536)
-  let count = Cas.read_install(root, record)
-  if count == 18446744073709551615 { return }
-  let trial = value_of(record, count, "trial ")
+  let tried = Cas.value(record, count, "tried ")
+  if u64(tried) != 0 { Bytes.copy(address(trying_head), tried, 64) }
+  let trial = Cas.value(record, count, "trial ")
   if u64(trial) != 0 { Bytes.copy(address(trying), trial, 64) }
 }
 
@@ -544,74 +544,17 @@ fn promote_once() -> u32 {
   let record = stack(65536)
   let count = Cas.read_install(store_root(), record)
   if count == 18446744073709551615 { return 1 }
-  let active = value_of(record, count, "active ")
-  let trial = value_of(record, count, "trial ")
+  let active = Cas.value(record, count, "active ")
+  let trial = Cas.value(record, count, "trial ")
   if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return 0 }
   // This stub's trial was rolled back and another staged: that one is not this one's to promote.
-  if load(u8, address(trying)) != 0 and not Bytes.equal(trial, address(trying), 64) { return 0 }
-  let tried = value_of(record, count, "tried ")
+  if not Bytes.equal(trial, address(trying), 64) { return 0 }
+  let tried = Cas.value(record, count, "tried ")
+  if (u64(tried) == 0) != (load(u8, address(trying_head)) == 0) { return 0 }
+  if u64(tried) != 0 and not Bytes.equal(tried, address(trying_head), 64) { return 0 }
   let out = stack(65536)
-  var length: u64 = 0
-  var at: u64 = 0
-  while at < count and length <= 65536 - 271 bound 250 {
-    var end = at
-    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
-    let line = record + at
-    let size = min(wrap(end - at), 270)
-    let to = out + length
-    if u64(tried) != 0 {
-      if size > 6 and Bytes.equal(line, "tried ", 6) {
-        at = wrap(end + 1)
-        continue
-      }
-      if size > 9 and Bytes.equal(line, "manifest ", 9) {
-        Bytes.copy(to, "manifest ", 9)
-        Bytes.copy(to + 9, tried, 64)
-        store(u8, to + 73, 10)
-        length = length + 74
-        at = wrap(end + 1)
-        continue
-      }
-      if size > 9 and Bytes.equal(line, "sequence ", 9) {
-        Bytes.copy(to, "sequence ", 9)
-        var digits: u64 = 0
-        while digits < 20 and load(u8, tried + 65 + digits) != 10 bound 20 { digits = digits + 1 }
-        Bytes.copy(to + 9, tried + 65, digits)
-        store(u8, to + 9 + digits, 10)
-        length = length + 10 + min(digits, 20)
-        at = wrap(end + 1)
-        continue
-      }
-    }
-    if size > 7 and Bytes.equal(line, "active ", 7) {
-      Bytes.copy(to, "active ", 7)
-      Bytes.copy(to + 7, trial, 64)
-      store(u8, to + 71, 10)
-      length = length + 72
-    } else {
-      if size > 9 and Bytes.equal(line, "previous ", 9) {
-        Bytes.copy(to, "previous ", 9)
-        Bytes.copy(to + 9, active, 64)
-        store(u8, to + 73, 10)
-        length = length + 74
-      } else {
-        if size > 6 and Bytes.equal(line, "trial ", 6) {
-          Bytes.copy(to, "trial 0000000000000000000000000000000000000000000000000000000000000000\n", 71)
-          length = length + 71
-        } else {
-          if size > 9 and Bytes.equal(line, "attempts ", 9) {
-            Bytes.copy(to, "attempts 0\n", 11)
-            length = length + 11
-          } else {
-            Bytes.copy(to, line, size)
-            store(u8, to + size, 10)
-            length = length + size + 1
-          }
-        }
-      }
-    }
-    at = wrap(end + 1)
-  }
+  let length = Cas.version(record, count, null, 0, null, true, out)
+  if length == 0 { return 1 }
   let replaced = Cas.replace_install(store_root(), record, count, out, length)
   if replaced != 0 { return replaced }
   let line = stack(96)
@@ -747,16 +690,4 @@ fn say_checkpoint(before: ptr, name: ptr, world: ptr, after: ptr) {
   Bytes.hex(line + n, world, 4)
   n = Bytes.append(line, u32(n + 8), after)
   Os.out(line, min(n, 511))
-}
-
-// The value after "key " on a line of the count bytes at text, or null.
-fn value_of(text: ptr, count: u64, key: ptr) -> ptr {
-  let k = Bytes.length(key, 64)
-  var at: u64 = 0
-  while at < count bound 4096 {
-    if wrap(count - at) > wrap(k + 64) and Bytes.equal(text + at, key, k) { return text + at + k }
-    while at < count and load(u8, text + at) != 10 bound 4096 { at = wrap(at + 1) }
-    at = wrap(at + 1)
-  }
-  return null
 }

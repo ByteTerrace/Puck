@@ -40,7 +40,10 @@ after writing a fresh checkpoint over a corrupt snapshot.
 
 ## Records under a reader
 
-`Cas.write_record` is the one way a record (the install record, a staged stub, the selector's copy) is replaced. On Windows
+The selector and stub use `Cas.replace_install` for every install record write, including the first.
+`Cas.write_named` publishes the record and programs by the same rename. A failed lock acquisition refuses a write.
+The player can still run an existing release from a read-only store. The order and recovery cases are in
+[release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `bootstrap/Laws/StubRecoveryLaws.cs`. On Windows
 the os module renames with POSIX semantics, so a reader that shares deletion is no obstacle, and `Cas` waits up to half a
 second for one that does not, then refuses (`REL23`, `spec/release.md` §4). `ready` touches no file: it starts
 the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`
@@ -73,8 +76,8 @@ the bound; a row without one rests on the code named.
 | | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
 | | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
-| | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan (`stub/plan-bounds`) |
-| | a plan's arena and entry block | the arena's pages | the block lies in it whole, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
+| | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan (`stub/plan-bounds`), and each block inside the arena (`stub/map-arena`) |
+| | a plan's arena and entry block | the arena's pages | `Plan.check` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
 | | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; a checkpoint is 175 bytes |
 | | unwind rows to look up (`map`) | 4,096 of 8 bytes | `Map.unwind_pcs` stops there |
