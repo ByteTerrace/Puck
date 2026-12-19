@@ -31,6 +31,15 @@ public static partial class StubLaws {
             text = Once(head, $"{head}\n  let fate = step(\"{name}\", {(name is "create" or "write" or "mkdir" ? "true" : "false")}){half}\n  if fate == 1 {{ return {refused} }}\n ");
         }
         text = Once("export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
+        // Independent of the write sweep, pause a replacement or refuse a particular reservation or child start.
+        foreach (var (head, condition, action) in new[] {
+            (Writes[3].Head, "replace and special(112)", "out(\"paused\\n\", 7) sleep_ms(3000)"),
+            ("export fn reserve(bytes: u64) -> ptr {", "bytes == 1048576 and special(109)", "return null"),
+            ("export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {", "special(120)", "return 0xFFFFFFFF"),
+            ("export fn sync_dir(path: ptr) -> bool {", "special(121)", "var i: u64 = 0 while i < 1024 and load(u8, path + i) != 0 bound 1024 { i = i + 1 } out(path, i) out(\"\\n\", 1)"),
+        }) {
+            text = Once(head, $"{head}\n  if {condition} {{ {action} }}\n ");
+        }
         var (foreign, body) = Windows
             ? ("foreign win64 \"kernel32.dll\" {\n  fn GetEnvironmentVariableA(name: ptr, buffer: ptr, size: u32) -> u32\n  fn TerminateProcess(process: ptr, code: u32) -> i32\n",
                 "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(\"PUCK_FAULT\", buffer, 64) }\nfn end_now() { TerminateProcess(GetCurrentProcess(), 77) }\nfn refuse() { SetLastError(112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(ptr(file), bytes, u32(min(count, 1048576)), stack(8), null) }\n")
@@ -43,6 +52,12 @@ public static partial class StubLaws {
 
             cell steps
             {{body}}
+            cell calls
+            fn special(mode: u8) -> bool {
+              let text = stack(64)
+              if asked(text) != 3 or load(u8, text) != {{(int)who}} or load(u8, text + 1) != mode { return false }
+              return mode == 121 or wrap(add(u32, address(calls), 1) + 49) == u32(load(u8, text + 2))
+            }
             // c: the wall clock says this many seconds, and nothing fails.
             fn told_clock() -> u64 {
               let text = stack(64)
@@ -56,7 +71,7 @@ public static partial class StubLaws {
               let text = stack(64)
               let n = asked(text)
               if n < 3 or n > 20 or (load(u8, text) != {{(int)who}} and load(u8, text) != 42) { return 0 }
-              if load(u8, text + 1) == 99 { return 0 }
+              if load(u8, text + 1) == 99 or load(u8, text + 1) > 107 { return 0 }
               var at: u32 = 0
               for i in 2..n bound 20 { at = wrap(at * 10 + u32(load(u8, text + i)) - 48) }
               let now = wrap(add(u32, address(steps), 1) + 1)
