@@ -44,7 +44,9 @@ Write whole or decimal numbers without suffixes. Context supplies the type. Simu
 
 Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. A stage calls the functions of its module, and those of an imported one, where all that they use is `bool`, `i32`, `u32` or `float32` and they read no memory: their code goes into the shader. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
 
-A vertex may give more than its place: `vertex(i: vertex_index) -> (position, ink: float32x3, cell: u32)` returns a tuple of that many values, and `fragment(ink: float32x3, cell: u32) -> color0` takes the same names and types in the same order. A `float32` or a vector of them reaches a fragment as a mixture of its triangle's three, true under perspective; an `i32` or a `u32` is that of the triangle's first vertex. `discard` in a fragment's own block leaves it without a colour, and what was there stays.
+A vertex may give more than its place: `vertex(i: vertex_index) -> (position, ink: float32x3, cell: u32)` returns a tuple of that many values, and `fragment(ink: float32x3, cell: u32) -> color0` takes the same names and types in the same order. A `float32` or a vector of them reaches a fragment as a mixture of its triangle's three, true under perspective; an `i32` or a `u32` is that of the triangle's first vertex. `discard` in a fragment's own block leaves it without a colour, and what was there stays; the rest of the block is still computed, so it saves no work.
+
+`screen_size` in a stage's own block is how many pixels wide and high the picture is, a `float32x2`.
 
 ### 2 · Narrowing and renaming
 

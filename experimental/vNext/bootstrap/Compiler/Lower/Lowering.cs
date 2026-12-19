@@ -57,7 +57,7 @@ public sealed class Lowering {
         }
         var pushes = new List<PushBlock>();
         if (module.Pass is { } pass) {
-            if (pass.Shown(module.State!).Size > 0) {
+            if (Pushes(pass)) {
                 pushes.Add(Frame);
             }
             foreach (var (f, stage) in new[] { (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
@@ -74,8 +74,11 @@ public sealed class Lowering {
         };
     }
 
-    /// <summary>What the executor pushes (spec/frame.md §3): the words where what a pass shows begins, now and a tick before, and how far between them the frame lies.</summary>
-    static readonly PushBlock Frame = new("frame", 12, new PushMember[] { new(0, "now", PType.U32), new(4, "before", PType.U32), new(8, "between", PType.Float32) });
+    /// <summary>What the executor pushes (spec/frame.md §3): the words where what a pass shows begins, now and a tick before, how far between them the frame lies, and the picture's size.</summary>
+    static readonly PushBlock Frame = new("frame", 20, new PushMember[] {
+        new(0, "now", PType.U32), new(4, "before", PType.U32), new(8, "between", PType.Float32), new(12, "width", PType.Float32), new(16, "height", PType.Float32),
+    });
+    bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State!).Size > 0;
 
     /// <summary>Where a field lies in the bytes that are copied for the pass.</summary>
     int ShownAt(int field) => module.Pass!.Shown(module.State!).Fields.First(f => f.Field == field).Offset;
@@ -144,7 +147,7 @@ public sealed class Lowering {
             ParamBindings = bindings.ToArray(),
             ResultBindings = stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : new Binding?[] { Binding.At(0) },
             Stage = stage,
-            Push = pass.Shown(module.State!).Size > 0 ? Frame.Name : null,
+            Push = Pushes(pass) ? Frame.Name : null,
         };
     }
 
@@ -773,6 +776,10 @@ public sealed class Lowering {
                     var top = Emit(v => new Compare(v, Cmp.Eq, i, one), "top", PType.Bool);
                     var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.Float32, Bits(-0.5f))), "y", PType.Float32);
                     return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.Float32, 2))];
+                }
+                case ScreenSize: {
+                    var sides = new[] { "width", "height" }.Select(n => Emit(v => new PushLoad(v, Frame.Name, n), n, PType.Float32)).ToArray();
+                    return [Emit(v => new Construct(v, sides), "size", PType.Vec(Kind.Float32, 2))];
                 }
                 case Sampled s: {
                     var from = Placed(s);
