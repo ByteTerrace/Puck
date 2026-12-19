@@ -127,7 +127,7 @@ public static partial class StubLaws {
         var output = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit(60_000)) {
             p.Kill(true);
-            throw new LawFailure($"puck {string.Join(' ', args)} did not exit within a minute");
+            throw new LawFailure($"puck {string.Join(' ', args)} did not exit within a minute: {(output.Wait(5000) ? output.Result : "")}");
         }
         return new Ran(p.ExitCode, output.GetAwaiter().GetResult());
     }

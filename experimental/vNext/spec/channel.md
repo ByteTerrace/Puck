@@ -55,6 +55,11 @@ Compare-and-swap, as HTTP's conditional PUT:
 A client streams an object into its store while hashing it and keeps it only if the hash equals the name
 (`spec/abi.md` §5, `fetch`).
 
+The stub asks the channel before it launches, so no server may hold a launch. A request is given up once its waits come to 10 s, and
+each byte that arrives gives back the time it takes at 4 KiB/s, never past 10 s in all; a long-poll adds its own wait. Only time spent
+waiting counts, at most 100 ms for one wait, so neither a clock nor a suspended process ends a request. The launch then runs the
+installed release (law `stub/silent-channel`).
+
 The store flushes each temporary file before installing an object or named record. On Linux it also calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
 the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law

@@ -66,6 +66,10 @@ foreign win64 "ws2_32.dll" {
   fn send(s: u64, bytes: ptr, count: i32, flags: i32) -> i32
   fn recv(s: u64, bytes: ptr, count: i32, flags: i32) -> i32
   fn closesocket(s: u64) -> i32
+  fn ioctlsocket(s: u64, command: u32, value: ptr) -> i32
+  fn getsockopt(s: u64, level: i32, name: i32, value: ptr, length: ptr) -> i32
+  fn WSAPoll(sockets: ptr, count: u32, milliseconds: i32) -> i32
+  fn WSAGetLastError() -> i32
 }
 
 export fn platform() -> u32 { return 1 }
@@ -226,8 +230,12 @@ export fn commit_pages(at: ptr, bytes: u64) -> bool { return u64(VirtualAlloc(at
 // Returns committed pages to their reservation (MEM_DECOMMIT): their contents are gone.
 export fn decommit_pages(at: ptr, bytes: u64) { VirtualFree(at, bytes, 0x4000) }
 
-// Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0.
-export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
+// No socket call here blocks on a peer: each waits in ready for as long as its caller's patience lasts, the nanoseconds (u64)
+// its pointer names, which the waits use up.
+
+// Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0 when it could not, when
+// patience ended or once the process is asked to end.
+export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
   if load(u32, address(network)) == 0 {
     let data = stack(512)
     if WSAStartup(0x0202, data) != 0 { return 0 }
@@ -243,26 +251,66 @@ export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
   store(u8, to + 5, u8((ipv4 >> 16) & 255))
   store(u8, to + 6, u8((ipv4 >> 8) & 255))
   store(u8, to + 7, u8(ipv4 & 255))
-  if connect(s, to, 16) != 0 {
+  let yes = stack(8)
+  store(u32, yes, 1)
+  if ioctlsocket(s, 0x8004667E, yes) != 0 {        // FIONBIO
     closesocket(s)
     return 0
+  }
+  if connect(s, to, 16) != 0 {
+    let failed = stack(8)
+    let length = stack(8)
+    store(i32, failed, 0)
+    store(i32, length, 4)
+    // WSAEWOULDBLOCK: done once the socket is writable, then SO_ERROR says how
+    if WSAGetLastError() != 10035 or not ready(s, 0x10, patience) or getsockopt(s, 0xFFFF, 0x1007, failed, length) != 0 or load(i32, failed) != 0 {
+      closesocket(s)
+      return 0
+    }
   }
   return s
 }
 
-export fn send_all(s: u64, bytes: ptr, count: u64) -> bool {
+// Waits until the socket is ready for events (POLLIN 0x300, POLLOUT 0x10) in WSAPoll slices of 50 ms or less, reading the quit word
+// between them: true when it is (or the peer is gone, which the call after says), false on a failure, once patience has run out
+// or once the process is asked to end. A slice costs the patience the time it took and at most 100 ms, so a
+// process that was suspended has waited no longer than it ran.
+fn ready(s: u64, events: u16, patience: ptr) -> bool {
+  let one = stack(16)
+  store(u64, one, s)
+  for slice in 0..4294967295 bound 4294967295 {
+    if load(u32, address(quitting)) != 0 or load(u64, patience) == 0 { return false }
+    store(u16, one + 8, events)
+    store(u16, one + 10, 0)
+    let from = now_ns()
+    let got = WSAPoll(one, 1, i32(min(load(u64, patience) / 1000000 + 1, 50)))
+    if got < 0 { return false }
+    store(u64, patience, wrap(load(u64, patience) - min(load(u64, patience), min(wrap(now_ns() - from), 100000000))))
+    if got > 0 { return true }
+  }
+  return false
+}
+
+// Sends all count bytes; false on a failure, once patience has run out or once the process is asked to end.
+export fn send_all(s: u64, bytes: ptr, count: u64, patience: ptr) -> bool {
   var at: u64 = 0
   while at < count bound 4294967295 {
     let part = min(wrap(count - at), 1048576)
     let done = send(s, bytes + at, i32(part), 0)
-    if done <= 0 { return false }
-    at = wrap(at + u64(done))
+    if done < 0 and WSAGetLastError() == 10035 {   // WSAEWOULDBLOCK: wait until it can take more
+      if not ready(s, 0x10, patience) { return false }
+    } else {
+      if done <= 0 { return false }
+      at = wrap(at + u64(done))
+    }
   }
   return true
 }
 
-// Receives up to count bytes; gives how many, 0 when the peer closed or on failure.
-export fn receive(s: u64, buffer: ptr, count: u64) -> u64 {
+// Receives up to count bytes; gives how many, 0 when the peer closed, on failure, once patience has run out or once the process
+// is asked to end.
+export fn receive(s: u64, buffer: ptr, count: u64, patience: ptr) -> u64 {
+  if not ready(s, 0x300, patience) { return 0 }
   let part = min(count, 1048576)
   let got = recv(s, buffer, i32(part), 0)
   if got <= 0 { return 0 }

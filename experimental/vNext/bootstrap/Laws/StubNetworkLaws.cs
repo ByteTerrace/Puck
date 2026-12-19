@@ -1,0 +1,88 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// The stub's update against a channel that fails or lies (spec/release.md §3): whatever the network does, the launch runs a
+/// whole, verified release, in a bounded time.
+/// </summary>
+public static partial class StubLaws {
+    /// <summary>A store installed at the channel's head as it is now, with the server in its record and this machine's stub under stubs/.</summary>
+    static string StoreAt(string name, HostileChannel channel, (string Hex, byte[] Bytes) stub, string more = "") {
+        var store = Path.Combine(Fresh(name), "store");
+        foreach (var b in channel.Objects) {
+            Put(store, b);
+        }
+        PutStub(store, stub);
+        var zero = new string('0', 64);
+        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nserver {channel.At}\nactive {stub.Hex}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {channel.Head!.Name}\nsequence {channel.Head.Sequence}\n{more}");
+        return store;
+    }
+
+    static string StubFile(string store, string hex) => Path.Combine(store, "stubs", hex, Windows ? "puck.exe" : "puck");
+
+    static void PutStub(string store, (string Hex, byte[] Bytes) stub) {
+        var path = StubFile(store, stub.Hex);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, stub.Bytes);
+        if (!OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    static (Ran Ran, TimeSpan Took) Timed(params string[] args) {
+        var watch = Stopwatch.StartNew();
+        var ran = Run(args);
+        return (ran, watch.Elapsed);
+    }
+
+    /// <summary>
+    /// A channel that takes the connection and goes silent, before its answer or inside an object, and one that gives an object a
+    /// byte at a time, hold a launch for no more than the stub's patience: it then runs the installed release, and the record and the
+    /// store are as they were.
+    /// </summary>
+    [Law("stub/silent-channel", Slow = true)]
+    public static void SilentChannel() => SilentChannelAsync().GetAwaiter().GetResult();
+
+    static async Task SilentChannelAsync() {
+        var a = StubA;
+        async Task One(string what, Func<string, NetworkStream, CancellationToken, Task<bool>> answer) {
+            await using var channel = new HostileChannel();
+            channel.Release(1, a.Bytes);
+            var store = StoreAt("silent-" + what, channel, a);
+            var before = File.ReadAllText(Path.Combine(store, "install"));
+            channel.Release(2, a.Bytes);
+            channel.Answer = answer;
+            var (ran, took) = await Task.Run(() => Timed("run", store));
+            Console.WriteLine($"{what}: {took.TotalSeconds:0.0} s: {ran.Output.TrimEnd().Replace("\n", " | ", StringComparison.Ordinal)}");
+            Assert.True(ran.Exit == 0 && ran.Output.EndsWith("running the installed release\nrelease 1\n", StringComparison.Ordinal), $"{what}: the installed release runs; exit {ran.Exit}: {ran.Output}");
+            Assert.True(took < TimeSpan.FromSeconds(15), $"{what}: the launch took {took.TotalSeconds:0.0} s");
+            Assert.Equal(before, File.ReadAllText(Path.Combine(store, "install")), $"{what}: the record");
+            Assert.True(!Directory.Exists(Path.Combine(store, "tmp")) || Directory.GetFiles(Path.Combine(store, "tmp")).Length == 0, $"{what}: nothing left in tmp");
+        }
+        async Task Silence(CancellationToken end) => await Task.Delay(Timeout.Infinite, end);
+        await Task.WhenAll(
+            One("no-answer", async (_, _, end) => { await Silence(end); return true; }),
+            One("half-an-object", async (path, stream, end) => {
+                if (!path.StartsWith("/o/", StringComparison.Ordinal)) {
+                    return false;
+                }
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhalf"u8.ToArray(), end);
+                await Silence(end);
+                return true;
+            }),
+            One("a-trickle", async (path, stream, end) => {
+                if (!path.StartsWith("/o/", StringComparison.Ordinal)) {
+                    return false;
+                }
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n"u8.ToArray(), end);
+                while (true) {
+                    await stream.WriteAsync("x"u8.ToArray(), end);
+                    Thread.Sleep(20);
+                }
+            }));
+    }
+}

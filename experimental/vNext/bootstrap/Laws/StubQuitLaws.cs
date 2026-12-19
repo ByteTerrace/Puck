@@ -402,15 +402,12 @@ public static partial class StubLaws {
     }
     /// <summary>
     /// A quit while the stub waits on the channel: 'puck run <store> <server>' asks the channel for its head before it
-    /// launches, and a channel that takes the connection and never answers leaves it in its receive. SIGTERM then ends it
-    /// within two seconds, with 0, whichever thread the kernel gives the signal to: the quit ends the receive, not only the
-    /// node (spec/abi.md §5 entry 28).
+    /// launches, and a channel that takes the connection and never answers leaves it in its receive. SIGTERM, or Windows' quit
+    /// event, then ends it within two seconds, with 0, whichever thread the kernel gives the signal to: the quit ends the receive,
+    /// not only the node (spec/abi.md §5 entry 28).
     /// </summary>
     [Law("stub/quit-in-receive", Slow = true)]
     public static void QuitInReceive() {
-        if (OperatingSystem.IsWindows()) {
-            throw new LawFailure("not run: the receive's quit is Linux's (a signal); Windows' is the quit event");
-        }
         var (root, _, _) = NodeStore("quit-in-receive");
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
@@ -429,13 +426,11 @@ public static partial class StubLaws {
             }
             Assert.True(!held.IsEmpty, "the stub connects to the channel");
             Thread.Sleep(1000);                          // in its receive, for a head that never comes
-            using (var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!) {
-                kill.WaitForExit();
-            }
+            RequestQuit(p.Id);
             var quit = Stopwatch.StartNew();
             var ended = p.WaitForExit(2_000);
-            Console.WriteLine($"quit-in-receive: SIGTERM 1 s into the channel's receive: {(ended ? $"exited {p.ExitCode} after {quit.ElapsedMilliseconds} ms" : "still running 2 s after")}");
-            Assert.True(ended, "the stub ends within 2 s of SIGTERM while it waits on the channel");
+            Console.WriteLine($"quit-in-receive: the quit 1 s into the channel's receive: {(ended ? $"exited {p.ExitCode} after {quit.ElapsedMilliseconds} ms" : "still running 2 s after")}");
+            Assert.True(ended, "the stub ends within 2 s of the quit while it waits on the channel");
             Assert.Equal(0, p.ExitCode, "and exits 0");
         } finally {
             Killed(p);
@@ -455,17 +450,19 @@ public static partial class StubLaws {
           if Os.argument(start, 1, mode, 32) == 18446744073709551615 or Os.argument(start, 2, port_text, 32) == 18446744073709551615 { return 9 }
           let port = u32(min(Bytes.number(port_text, Bytes.length(port_text, 20)), 65535))
           Os.listen_quit()
+          let patience = stack(8)
+          store(u64, patience, 18446744073709551615)
           if Bytes.equal(mode, "connect", 8) {
             Os.out("ready\n", 6)
-            let s = Os.connect_tcp(0x7F000001, port)
+            let s = Os.connect_tcp(0x7F000001, port, patience)
             Os.out(if s == 0 then "no connection\n" else "connected\n", if s == 0 then 14 else 10)
             return 0
           }
-          let s = Os.connect_tcp(0x7F000001, port)
+          let s = Os.connect_tcp(0x7F000001, port, patience)
           if s == 0 { return 8 }
           let bytes = Os.reserve(67108864)
           Os.out("ready\n", 6)
-          let sent = Os.send_all(s, bytes, 67108864)
+          let sent = Os.send_all(s, bytes, 67108864, patience)
           Os.out(if sent then "sent\n" else "not sent\n", if sent then 5 else 9)
           return 0
         }

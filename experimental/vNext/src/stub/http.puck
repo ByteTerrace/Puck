@@ -19,7 +19,15 @@ import Os
 import Bytes
 import Cas
 
-// A connection is 16,448 bytes: 0 the socket (u64), 8 bytes buffered (u64), 16 bytes consumed (u64), 64 the buffer.
+// A connection is 16,448 bytes: 0 the socket (u64), 8 bytes buffered (u64), 16 bytes consumed (u64), 24 the patience left (u64,
+// nanoseconds), 64 the buffer.
+//
+// The server's word is nothing, its silence included: a launch asks the channel before it runs, so no server may hold it. A
+// request waits for silence in all, and each byte that comes gives back the time a byte takes at 4 KiB/s, up to silence again. So
+// a server that stops ends the request after 10 s, one slower than 4 KiB/s a little later, and one that keeps its pace never.
+const silence: u64 = 10000000000
+const per_byte: u64 = 244140
+
 fn buffer(c: ptr) -> ptr { return c + 64 }
 
 fn put(to: ptr, at: u64, text: ptr) -> u64 { return Bytes.append(to, u32(min(at, 3800)), text) }
@@ -59,12 +67,14 @@ fn endpoint(server: ptr, ipv4: ptr, port: ptr) -> bool {
   return false
 }
 
-// Connects and sends a GET of path with Host and the extra header lines (each ending CRLF, or an empty string).
-fn request(c: ptr, server: ptr, path: ptr, extra: ptr) -> bool {
+// Connects and sends a GET of path with Host and the extra header lines (each ending CRLF, or an empty string); the server may
+// hold its answer for held nanoseconds beyond the connection's patience (the long-poll).
+fn request(c: ptr, server: ptr, path: ptr, extra: ptr, held: u64) -> bool {
   let ipv4 = stack(8)
   let port = stack(8)
   if not endpoint(server, ipv4, port) { return false }
-  let s = Os.connect_tcp(load(u32, ipv4), load(u32, port))
+  store(u64, c + 24, silence)
+  let s = Os.connect_tcp(load(u32, ipv4), load(u32, port), c + 24)
   if s == 0 { return false }
   store(u64, c, s)
   store(u64, c + 8, 0)
@@ -77,18 +87,20 @@ fn request(c: ptr, server: ptr, path: ptr, extra: ptr) -> bool {
   n = put(text, n, "\r\n")
   n = put(text, n, extra)
   n = put(text, n, "\r\n")
-  if not Os.send_all(s, text, n) {
+  if not Os.send_all(s, text, n, c + 24) {
     Os.close_socket(s)
     return false
   }
+  store(u64, c + 24, sat(silence + held))
   return true
 }
 
 fn more(c: ptr) -> bool {
   let filled = min(load(u64, c + 8), 16384)
   if filled == 16384 { return false }
-  let got = Os.receive(load(u64, c), buffer(c) + filled, 16384 - filled)
+  let got = Os.receive(load(u64, c), buffer(c) + filled, 16384 - filled, c + 24)
   if got == 0 { return false }
+  store(u64, c + 24, max(load(u64, c + 24), min(sat(load(u64, c + 24) + min(got, 16384) * per_byte), silence)))
   store(u64, c + 8, filled + min(got, 16384 - filled))
   return true
 }
@@ -256,7 +268,7 @@ export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
   object_path(path, name)
   if not Cas.begin(root, writer) { return 11 }
   if chunk == 0 {
-    if not request(c, server, path, "") { return abandon(writer, 8) }
+    if not request(c, server, path, "", 0) { return abandon(writer, 8) }
     let refusal = head(c, info)
     if refusal != 0 { return done(c, writer, refusal) }
     if load(u32, info) != 200 { return done(c, writer, load(u32, info)) }
@@ -274,7 +286,7 @@ export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
       n = put(extra, n, "-")
       n = wrap(n + Bytes.decimal(extra + min(n, 96), last))
       put(extra, n, "\r\n")
-      if not request(c, server, path, extra) { return abandon(writer, 8) }
+      if not request(c, server, path, extra, 0) { return abandon(writer, 8) }
       let refusal = head(c, info)
       if refusal != 0 { return done(c, writer, refusal) }
       if load(u32, info) != 206 { return done(c, writer, load(u32, info)) }
@@ -315,7 +327,7 @@ export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capaci
   n = put(extra, n, "-")
   n = wrap(n + Bytes.decimal(extra + min(n, 96), last))
   put(extra, n, "\r\n")
-  if not request(c, server, path, extra) { return 8 }
+  if not request(c, server, path, extra, 0) { return 8 }
   let refusal = head(c, info)
   if refusal != 0 {
     close(c)
@@ -351,7 +363,7 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
     n = wrap(n + Bytes.decimal(extra + min(n, 200), u64(wait)))
     put(extra, n, "\r\n")
   }
-  if not request(c, server, path, extra) { return 8 }
+  if not request(c, server, path, extra, u64(wait) * 1000000000) { return 8 }
   let refusal = head(c, info)
   if refusal != 0 {
     close(c)
