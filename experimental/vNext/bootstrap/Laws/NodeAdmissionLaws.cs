@@ -104,18 +104,25 @@ public static class NodeAdmissionLaws {
         File.WriteAllText(path, $"puck-install 1\nchannel test\nactive {active}\nprevious {zero}\ntrial {trial}\nattempts 1\nmanifest {manifest}\nsequence 1\n");
         using var p = StubLaws.Start("run", store.Path, "--trial");
         try {
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            while (!p.HasExited && timer.Elapsed.TotalSeconds < 20) {
+            var line = p.StandardOutput.ReadLineAsync();
+            Assert.True(line.Wait(20_000), "the trial logs its first world");
+            Assert.True(line.Result?.EndsWith(": accepted 0", StringComparison.Ordinal) == true,
+                $"the trial accepts the world, got {line.Result ?? (p.WaitForExit(5000) ? $"exit {p.ExitCode}" : "no log")}");
+            InstallRecord Read() {
                 using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var reader = new StreamReader(file);
-                var record = InstallRecord.Parse(reader.ReadToEnd());
+                return InstallRecord.Parse(reader.ReadToEnd());
+            }
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (!p.HasExited && timer.Elapsed.TotalSeconds < 20) {
+                var record = Read();
                 if (record.Active == trial) {
                     Assert.Equal((active, zero, 0, 1), (record.Previous, record.Trial, record.Attempts, record.Worlds.Count), "the trial is promoted with its world installed");
                     return;
                 }
                 Thread.Sleep(10);
             }
-            throw new LawFailure($"the running slice did not promote its stub within 20 seconds, exited={p.HasExited}");
+            throw new LawFailure(p.HasExited ? $"trial stub exited with {p.ExitCode}" : "the running slice did not promote its stub within 20 seconds");
         } finally {
             if (!p.HasExited) {
                 p.Kill(true);
