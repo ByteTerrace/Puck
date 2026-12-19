@@ -346,9 +346,11 @@ public static unsafe class NodeLaws {
         var recordings = new[] { 300, 200, 250 }.Select((n, i) => Record(ids[i], n)).ToArray();
         var seen = new List<Seen>[3];
         seen[0] = Follow(h, 0);
+        var times = new List<ulong>();
         seen[1] = Follow(h, 1, t => {
-            if (t == 50) {
-                Assert.True(Offer(h, 1, constant.Plan.Hash, 120), "one world takes an offer");
+            times.Add(h.Now);
+            if (t is 50 or 130) {
+                Assert.True(Offer(h, 1, (t == 50 ? constant : slow).Plan.Hash, t == 50 ? 120u : 160u), "one world takes an offer, and later one that slows it");
             }
         });
         seen[2] = Follow(h, 2);
@@ -359,11 +361,64 @@ public static unsafe class NodeLaws {
             new BootWorld("slice", slow.Plan.Hash, ids[2], h.Store.Put(recordings[2].Encode())), new BootWorld("slice", Digest.Of("no plan"u8), ids[3], Digest.Zero)));
         h.Settle();
         Same(Model(ids[0], recordings[0], new Leg(0, first, "0.004")), seen[0], h);
-        Same(Model(ids[1], recordings[1], new Leg(0, first, "0.004"), new Leg(120, constant, "0.006")), seen[1], h);
+        Same(Model(ids[1], recordings[1], new Leg(0, first, "0.004"), new Leg(120, constant, "0.006"), new Leg(160, slow, "0.004")), seen[1], h);
+        foreach (var (t, step) in times.Zip(times.Skip(1), (a, b) => b - a).Select((d, i) => (Tick: i + 2, Step: d))) {
+            var period = 1_000_000_000ul / (t <= 161 ? 60u : 30u);
+            Assert.True(step >= period - 1 && step <= period + 1, $"tick {t} comes {step} ns after the last, at the rate of the plan that ran it ({period})");
+        }
         Same(Model(ids[2], recordings[2], new Leg(0, slow, "0.004")), seen[2], h);
         Assert.True(together > 50, $"the slower world ticks every other tick of the faster ({together} times seen)");
         Assert.Equal("3 3 3 0", string.Join(' ', Enumerable.Range(0, 4).Select(i => h.Number($"worlds[{i}]/state"))), $"three worlds dormant at their recordings' ends, and one place empty;\n{string.Join('\n', h.Log)}");
         Assert.Equal(new Report(ids[3], default, 0, Release, Digest.Of("no plan"u8), false, null, Reported(h, 3).Split("prepare ")[1].TrimEnd('\n')).SigningInput(), Reported(h, 3), "the refused world's report");
+        Stop(h);
+    }
+
+    /// <summary>
+    /// A plan the world has left stays in memory, with its code and its last snapshot, until the frame that watches it has
+    /// drawn a newer one: then it goes, and an offer that waited for its place is prepared. With no frame it goes at once.
+    /// </summary>
+    [Law("node/frame-holds")]
+    public static void FrameHolds() {
+        var slices = new[] { Slices.First, Slices.Constant, Slices.Edit("0.004", "0.005"), Slices.Edit("0.004", "0.007") };
+        var plans = slices.Select(c => c.Worlds.Single()).ToArray();
+        using var h = Host(slices);
+        using var scene = new Room(32);
+        (ulong Number, nint Region) Scene() => (h.Call(Entry, "scene", h.Block, 0, scene), *(nint*)scene.At);
+        void Drawn(ulong number) => h.Call(Entry, "drawn", h.Table, h.Block, 0, (long)number);
+        nint region = 0;
+        var seen = Follow(h, 0, t => {
+            switch (t) {
+                case 1:
+                    h.Call(Entry, "watch", h.Block, 0, 1);
+                    (var number, region) = Scene();
+                    Assert.Equal(1UL, number, "the first scene");
+                    Drawn(1);
+                    Assert.True(Offer(h, 0, plans[1].Plan.Hash, 10), "a second plan");
+                    break;
+                case 30:
+                    Assert.Equal((2, 3UL), (h.Mapped, h.Number("worlds[0]/generations[0]/state")), "twenty ticks after the switch both plans stand, the first retiring");
+                    Assert.Equal(9UL, ReadSlot(region, 16)?.Tick ?? 0, "and its last snapshot is there to draw");
+                    Assert.True(Offer(h, 0, plans[2].Plan.Hash, 0), "a third plan is offered");
+                    break;
+                case 50:
+                    Assert.Equal((2, plans[1].Plan.Hash), (h.Mapped, Running(h, 0)), "it waits: one plan retires at a time");
+                    Assert.Equal(2UL, Scene().Number, "the frame turns to the second");
+                    Drawn(2);
+                    break;
+                case 60:
+                    Assert.Equal(plans[2].Plan.Hash, Running(h, 0), "the first went, and the third was prepared and runs");
+                    Assert.Equal(2, h.Mapped, "beside the second, which the frame may still draw");
+                    h.Call(Entry, "watch", h.Block, 0, 0);
+                    Assert.True(Offer(h, 0, plans[3].Plan.Hash, 0), "a fourth");
+                    break;
+                case 80:
+                    Assert.Equal((plans[3].Plan.Hash, 1), (Running(h, 0), h.Mapped), "with no frame watching, what is left goes at once");
+                    break;
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", plans[0].Plan.Hash, Slice.World, h.Store.Put(Record(Slice.World, 90).Encode()))));
+        h.Settle();
+        Assert.Equal(91, seen.Count, "every tick ran");
         Stop(h);
     }
 

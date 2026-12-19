@@ -53,7 +53,8 @@ A frame calls `watch(node, world, true)` once. Each frame, `scene(node, world, o
 (0: none yet) with its present region, schema, frame program and rate. The frame pins a slot of that region
 (`presents.puck`), draws, and unpins it. When the GPU is done with every older scene it calls `drawn(host, node, world, number)`,
 and only then may an older plan's memory go. A tick never waits for a frame: with every other slot pinned the tick goes
-unpublished, and an undrawn plan only makes the next offer wait.
+unpublished, and an undrawn plan only makes the next offer wait. After `watch(node, world, false)` no frame holds a plan, and
+what was held goes when the worker next wakes.
 
 ## What this node does not do yet
 
