@@ -398,7 +398,7 @@ public static class NodeAdmissionLaws {
             Assert.True(switched.Length == 1 && switched[0] is 5 or 10, $"world {i} switches at its named tick or the first one after a frame leaves, got [{string.Join(", ", switched)}]");
         }
     }
-}
+
     // Delay the candidate's actual fetch on the host clock while tick four passes on the tick thread.
     [Law("node/replay-late-fetch")]
     public static unsafe void ReplayLateFetch() {
@@ -439,5 +439,4 @@ public static class NodeAdmissionLaws {
         Assert.Equal((1, 3, 0UL), (h.Mapped, h.Views, h.Number("worlds[0]/reserved")), "the late plan gives back its resources");
         Assert.Equal(Digest.Zero, h.Digest("worlds[0]/prepared"), "a plan fetched after its deadline never acknowledges ready");
     }
-
-    [Law("front/host-interface")]
+}
