@@ -52,9 +52,14 @@ validation startup in all three child workloads.
 
 The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the installed slice via `puck run`,
 asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.
-The Scheduler and pacing laws raise their own windows for the measurement. The pacing law records 300 calls,
-requests 800×450 and 960×540 at frames 90 and 180, and measures refresh with
-[DwmGetCompositionTimingInfo](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo).
-Like `gpu-linux/present`, it excludes the first call and counts intervals over one refresh plus 1 ms and
-over 1.5 refreshes. The latter is a missed-vblank estimate. The law separately reports host wait completions
-and consecutive first-pixel intervals on each swapchain, where available. See [frame §6](../../../spec/frame.md).
+
+`gpu-win/present` is the pacing law ([frame §6](../../../spec/frame.md)). It presents 300 frames, requests 800×450 and
+960×540 at frames 90 and 180, and reads each frame's record: when it was due, when it started, what each part of it cost,
+when the GPU had drawn it and when its first pixel was seen. The display is what the swapchain's surface says of it, fixed or
+variable, and its cycle. From 24 frames after the start and each resize, no start may be over 1.5 targets after the last and
+motion must be even to a millisecond, in one session of three. Windows draws a window that another covers, even in part, along
+another path, so the law raises its own, watches its middle and corners, and says `not run: window covered by <title>`.
+
+The [desk laws](../../../bootstrap/Laws/WinDeskLaws.cs) use a window as a person does, through `SendInput` and, where
+[ViGEmBus](https://github.com/nefarius/ViGEmBus) is installed, a virtual Xbox 360 controller plugged in and out. `os-win/motion`
+runs the slice at 40 ticks a second and reads from the `frames:` reports how evenly the world moves on the screen.

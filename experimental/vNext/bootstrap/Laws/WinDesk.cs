@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using Puck.Compiler;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -59,13 +60,14 @@ public sealed unsafe partial class WinDesk : IDisposable {
     }
 
     /// <summary>The installed slice, as a player starts it: the Scheduler ticks it and gpu presents it.</summary>
-    public static WinDesk Slice() {
+    public static WinDesk Slice(Compiled? other = null) {
         Needs();
         var node = MappedModules.Node.Value;
         var plan = node.Worlds.Single(w => w.World == "Windows").Plan;
-        var world = Slices.First.Worlds.Single().Plan;
+        var slice = other ?? Slices.First;
+        var world = slice.Worlds.Single().Plan;
         var store = new StoreDirectory();
-        store.Put(node.Products.Concat(Slices.First.Products));
+        store.Put(node.Products.Concat(slice.Products));
         var release = new Manifest("test", 1, default, new[] { new Role("linux", default, 0), new Role("win", default, 0) },
             new[] { new Role("win", plan.Hash, (ulong)plan.Encode().Length) },
             new[] { new Role("slice", world.Hash, (ulong)world.Encode().Length) }, Seq<Product>.Empty, default, P384Signature.PlaceholderHex);

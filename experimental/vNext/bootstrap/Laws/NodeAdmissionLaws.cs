@@ -380,7 +380,7 @@ public static class NodeAdmissionLaws {
                     if (stopWatching) {
                         h.Call(Scheduler, "watch", h.Block, world, 0);
                     } else {
-                        using var scene = new Room(32);
+                        using var scene = new Room(40);
                         var number = h.Call(Scheduler, "scene", h.Block, world, scene);
                         h.Call(Scheduler, "drawn", h.Table, h.Block, world, (long)number);
                     }

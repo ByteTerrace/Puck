@@ -111,7 +111,7 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
     let t = Gpu.begin_frame(host, gpu)
     if t != 0xFFFFFFFF {
       let alpha: u32 = if test == 3 then (f * 655) % 65536 else 32768
-      if Gpu.execute(host, gpu, 0, gpu + region, alpha, t) != 0 { return 1 }
+      if Gpu.execute(host, gpu, 0, gpu + region, wrap((load(u64, gpu + region + 72) << 16) + u64(alpha)), t) != 0 { return 1 }
       let r = Gpu.present(host, gpu)
       if r != 0 and r != 2 { return 2 }
       if r == 2 { store(u32, out + 212, wrap(load(u32, out + 212) + 1)) }
@@ -179,7 +179,7 @@ fn views(host: Host, gpu: ptr) -> bool {
     store(u32, r + 116, if i == 0 then 1 else 0)
     store(i64, r + 144, 32768)
     store(i64, r + 152, 32768)
-    if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, 0, r, 32768, 16) != 0 { return false }
+    if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, 0, r, 7 * 65536 + 32768, 16) != 0 { return false }
     if test == 5 and Gpu.copy_resource(host, gpu, 0, 0, 1) != 0 { return false }
     let pixels = Gpu.end_view(host, gpu)
     if pixels == null { return false }
