@@ -187,6 +187,43 @@ public static unsafe class CodeQuality {
     }
 
     /// <summary>
+    /// The node's state hash (src/node/states.puck) over arenas of 4 KiB and 4 MiB, as a tick takes it: a record of scale, not a bar.
+    /// Both sides must agree.
+    /// </summary>
+    [Law("measure/state-hash", Slow = true)]
+    public static void StateHashes() {
+        var node = MappedModules.Node.Value.Modules;
+        var std = StdModules();
+        var data = new byte[4 << 20];
+        new Random(4096).NextBytes(data);
+        var names = new byte[64];
+        new Random(64).NextBytes(names);
+        var state = new byte[32];
+        using var native = Native.Enter([node["States"].Pir!, std["Sha256"], std["Cpu"]], ["hash"]);
+        var hash = (delegate* unmanaged<nint, ulong, nint, nint, uint, nint, void>)native.Entry("hash");
+        fixed (byte* d = data, n = names, s = state) {
+            var (arena, world, plan, to) = ((nint)d, (nint)n, (nint)n + 32, (nint)s);
+            foreach (var (size, calls) in new[] { (4096, 200), (4 << 20, 1) }) {
+                Console.WriteLine($"  the state hash of {size >> 10} KiB: {N(Each(calls, () => hash(world, 77, plan, arena, (uint)size / 4096, to)))}");
+                Assert.Equal(StateHash.Compute(new Digest(names.AsSpan(0, 32)), 77, new Digest(names.AsSpan(32)), data.AsSpan(0, size)), new Digest(state), $"the C# reference's state over {size} bytes");
+            }
+        }
+    }
+
+    /// <summary>Microseconds a call, from trials of some calls each after a warm-up: the median, with the 10th and 90th percentile.</summary>
+    static (double Median, double Low, double High) Each(int calls, Action run) {
+        for (var warm = 0; warm < 3 * calls; warm++) { run(); }
+        var us = Enumerable.Range(0, Trials).Select(_ => {
+            var start = Stopwatch.GetTimestamp();
+            for (var k = 0; k < calls; k++) { run(); }
+            return Stopwatch.GetElapsedTime(start).TotalMicroseconds / calls;
+        }).Order().ToArray();
+        return (us[Trials / 2], us[Trials / 10], us[Trials - 1 - (Trials / 10)]);
+    }
+
+    static string N((double Median, double Low, double High) t) => string.Create(CultureInfo.InvariantCulture, $"{t.Median:0.00} us ({t.Low:0.00} to {t.High:0.00})");
+
+    /// <summary>
     /// std's SHA-256 over one 4 KiB block and its P-384 verification, as a program links them, beside .NET's (the platform's
     /// own, with the processor's SHA instructions): a record of scale, not a bar. Both sides must agree.
     /// </summary>
@@ -195,16 +232,6 @@ public static unsafe class CodeQuality {
         var std = StdModules();
         var data = new byte[4096];
         new Random(4096).NextBytes(data);
-        static (double Median, double Low, double High) Each(int calls, Action run) {
-            for (var warm = 0; warm < 3 * calls; warm++) { run(); }
-            var us = Enumerable.Range(0, Trials).Select(_ => {
-                var start = Stopwatch.GetTimestamp();
-                for (var k = 0; k < calls; k++) { run(); }
-                return Stopwatch.GetElapsedTime(start).TotalMicroseconds / calls;
-            }).Order().ToArray();
-            return (us[Trials / 2], us[Trials / 10], us[Trials - 1 - (Trials / 10)]);
-        }
-        static string N((double Median, double Low, double High) t) => string.Create(CultureInfo.InvariantCulture, $"{t.Median:0.00} us ({t.Low:0.00} to {t.High:0.00})");
         var (ours, theirs) = (new byte[32], new byte[32]);
         fixed (byte* d = data, o = ours) {
             var (at, to) = ((nint)d, (nint)o);

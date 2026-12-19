@@ -14,6 +14,7 @@ import Migrations
 import Plans
 import Presents
 import Sha256
+import States
 
 // A plan a world runs, may run next, or ran: in memory until it is retired.
 struct Generation {
@@ -466,22 +467,7 @@ fn mapped(host: Host, g: &Generation) -> u32 {
 // ---- hashes (spec/layout.md §9, spec/input.md §3)
 
 fn hash_state(w: &World, g: &Generation, t: u64, out: ptr) {
-  let context = stack(112)
-  let digest = stack(32)
-  let blocks = g.arena / 4096
-  store(u64, digest, t)
-  store(u32, digest + 8, blocks)
-  Sha256.begin(context)
-  Sha256.update(context, "puck.state.v1", 14)
-  Sha256.update(context, address(w.id), 32)
-  Sha256.update(context, digest, 8)
-  Sha256.update(context, address(g.simulation), 32)
-  Sha256.update(context, digest + 8, 4)
-  for i in 0..blocks bound 1048576 {
-    Sha256.hash(arena(&g) + u64(i) * 4096, 4096, digest)
-    Sha256.update(context, digest, 32)
-  }
-  Sha256.finish(context, out)
+  States.hash(address(w.id), t, address(g.simulation), arena(&g), g.arena / 4096, out)
 }
 
 fn chain_first(w: &World, g: &Generation) {

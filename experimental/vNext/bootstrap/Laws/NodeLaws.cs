@@ -480,6 +480,41 @@ public static unsafe partial class NodeLaws {
         Assert.True(inputs.Count(i => i.Commands.Count == 0) is > 5 and < 300, $"{inputs.Count(i => i.Commands.Count == 0)} of {inputs.Count} ticks at rest");
     }
 
+    /// <summary>
+    /// What a tick of the slice costs the node: its input sealed, the tick, the state hash, the chain and the present slot. Time is
+    /// virtual, so each wake has one tick due or eight; the difference of the two over seven is a tick without the wake. A record, not a bar.
+    /// </summary>
+    [Law("measure/node-tick", Slow = true)]
+    public static void TickCost() {
+        using var h = Host(Slices.First);
+        List<double>[] took = [[], []];
+        var (left, was, many) = (0L, 0UL, false);
+        h.Between += () => {
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (h.Number("worlds[0]/state") != 2) {
+                return;
+            }
+            var tick = h.Number("worlds[0]/tick");
+            if (was >= 2000) {
+                Assert.Equal(many ? 8UL : 1UL, tick - was, "the ticks of one wake");
+                took[many ? 1 : 0].Add(System.Diagnostics.Stopwatch.GetElapsedTime(left, now).TotalMicroseconds);
+            }
+            if (tick >= 40_000) {
+                h.Call(Entry, "stop", h.Table, h.Block);
+                return;
+            }
+            (was, many) = (tick, !many);
+            if (many) {
+                h.Delay(8 * 1_000_000_000UL / 60);
+            }
+            left = System.Diagnostics.Stopwatch.GetTimestamp();
+        };
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
+        Assert.Equal(0u, h.Finish(), $"run returns 0; its log:\n{string.Join('\n', h.Log)}");
+        var ticks = took[1].Order().Zip(took[0].Order(), (eight, one) => (eight - one) / 7).ToArray();
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  a tick of the slice in the node: {ticks[ticks.Length / 2]:0.00} us ({ticks[ticks.Length / 10]:0.00} to {ticks[ticks.Length * 9 / 10]:0.00}), from {ticks.Length} wakes of eight ticks and as many of one"));
+    }
+
     [Law("node/real-time", Slow = true)]
     public static void RealTime() {
         using var h = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products), true);
