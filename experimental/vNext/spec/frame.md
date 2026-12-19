@@ -102,7 +102,10 @@ Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`.
 With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
 `FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size. The executor (`drawing.puck`)
 has room for 64 sources a pass and 1024 present bytes.
-At prepare it checks only that it never reads outside the program: its bytes come by their hash, from a signed release.
+At prepare the executor checks the header, each pass and its source table against the remaining bytes,
+then the entire constants table. Each constant source must fit that table. Compute `from + 4 × count`
+in 64 bits before limiting the copy to the push block. The program stays pinned as long as the slot uses it.
+The executor trusts the composer for the other field rules. Program bytes come by hash from a signed release.
 
 ## 5. The frame thread
 
