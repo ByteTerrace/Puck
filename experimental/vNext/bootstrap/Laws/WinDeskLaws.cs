@@ -1,0 +1,134 @@
+namespace Puck.Laws;
+
+/// <summary>src/os/win used as a person uses it: real mouse, keys and text, a pad plugged in and out, and the window dragged.</summary>
+public static class WinDeskLaws {
+    // Kinds and codes of spec/input.md §7, without the pointer's moves and the window's sizes.
+    static string Seen(WinDesk desk, int from = 0) => string.Join(" ", desk.Events.Skip(from).Where(e => e is not { Kind: 5, Code: 0 } and not { Kind: 7 }));
+    static string Last(WinDesk desk) => string.Join(" | ", desk.Log.TakeLast(8));
+
+    [Law("os-win/pad", Slow = true)]
+    public static void Pad() {
+        using var desk = WinDesk.Watch();
+        for (var round = 0; round < 2; round++) {
+            var from = desk.Events.Length;
+            uint device;
+            using (var pad = new WinDesk.Pad()) {
+                pad.Set(0x1001, left: 255, lx: 32767, ly: 32767);
+                Assert.True(desk.Wait(() => desk.Events.Skip(from).Any(e => e is { Kind: 2, Code: 0x130 }), 5000), $"a pad plugged in is heard from; the log: {Last(desk)}");
+                device = desk.Events[^1].Device;
+                Assert.Equal($"1:0@{device}=32767 1:1@{device}=-32767 1:2@{device}=32767 2:544@{device}=1 2:304@{device}=1", Seen(desk, from), "the held pad");
+                from = desk.Events.Length;
+                pad.Set(0x8000, right: 255, rx: -32768, ry: -32768);
+                Assert.True(desk.Wait(() => desk.Events.Skip(from).Any(e => e is { Kind: 2, Code: 0x134 }), 1000), "the pad changes");
+                Assert.Equal($"1:0@{device}=0 1:1@{device}=0 1:3@{device}=-32767 1:4@{device}=32767 1:2@{device}=0 1:5@{device}=32767 2:544@{device}=0 2:304@{device}=0 2:308@{device}=1",
+                    Seen(desk, from), "the pad's next state");
+                from = desk.Events.Length;
+            }
+            Assert.True(desk.Wait(() => desk.Events.Skip(from).Any(e => e is { Kind: 2, Code: 0x134, Value: 0 }), 5000), "unplugging is noticed");
+            Assert.Equal($"1:3@{device}=0 1:4@{device}=0 1:5@{device}=0 2:308@{device}=0", Seen(desk, from), "an unplugged pad lets go of what it held");
+        }
+        desk.Close();
+    }
+
+    [Law("os-win/keys", Slow = true)]
+    public static void Keys() {
+        using var desk = WinDesk.Watch();
+        desk.Activate();
+        var from = desk.Events.Length;
+        desk.Key('W', true);
+        desk.Key('W', false);
+        desk.Type("é🙂");
+        WinDesk.Mouse(0x800, data: unchecked((uint)-120));
+        Assert.True(desk.Wait(() => desk.Events.Skip(from).Any(e => e is { Kind: 5, Code: 1 }), 2000), $"the wheel arrives; the log: {Last(desk)}");
+        Console.WriteLine(Seen(desk, from));
+        desk.Close();
+    }
+
+    [Law("os-win/focus", Slow = true)]
+    public static void Focus() {
+        using var desk = WinDesk.Watch();
+        using var other = WinDesk.Watch();
+        other.Place(900, 120);
+        desk.Activate();
+        desk.Key('W', true);
+        Assert.True(desk.Wait(() => Seen(desk).Contains("3:87@0=1", StringComparison.Ordinal), 2000), "W goes down");
+        other.Activate();
+        other.Key('W', false);
+        Assert.True(desk.Wait(() => Seen(desk).Contains("3:87@0=0", StringComparison.Ordinal), 1000), $"a window that loses the keyboard lets go of its keys; events: {Seen(desk)}");
+        other.Close();
+        desk.Close();
+    }
+
+    [Law("os-win/buttons", Slow = true)]
+    public static void Buttons() {
+        using var desk = WinDesk.Watch();
+        desk.Activate();
+        var from = desk.Events.Length;
+        desk.Move(desk.Middle);
+        WinDesk.Mouse(2);
+        desk.Move(desk.Caption);
+        WinDesk.Mouse(4);
+        Assert.True(desk.Wait(() => Seen(desk, from).Contains("6:1@0=0", StringComparison.Ordinal), 1000), $"a button released outside the client is released; events: {Seen(desk, from)}");
+        desk.Close();
+    }
+
+    // DefWindowProc answers Alt and F10 with the window menu's own message loop, which returns only at the next key or click.
+    [Law("os-win/alt", Slow = true)]
+    public static void Alt() {
+        foreach (var key in new ushort[] { 0x12, 0x79 }) {
+            using var desk = WinDesk.Watch();
+            desk.Activate();
+            desk.Key(key, true);
+            desk.Key(key, false);
+            Thread.Sleep(300);
+            using var pad = new WinDesk.Pad();
+            pad.Set(0x1000);
+            Assert.True(desk.Wait(() => desk.Events.Any(e => e is { Kind: 2, Code: 0x130 }), 3000), $"key 0x{key:x} does not stop the pad; the log: {string.Join(" | ", desk.Log.TakeLast(8))}");
+            desk.Close();
+        }
+    }
+
+    // And a drag of the frame with the mover's loop, until the button is released.
+    [Law("os-win/drag", Slow = true)]
+    public static void Drag() {
+        using var desk = WinDesk.Watch();
+        using var pad = new WinDesk.Pad();
+        pad.Set(0x1000);
+        Assert.True(desk.Wait(() => desk.Events.Any(e => e is { Kind: 2, Code: 0x130 }), 5000), "the pad is heard from");
+        desk.Activate();
+        desk.Move(desk.Caption);
+        WinDesk.Mouse(2);
+        for (var i = 0; i < 20; i++) {
+            WinDesk.Mouse(1, 4, 2);
+            Thread.Sleep(16);
+        }
+        pad.Set(0x2000);
+        var heard = desk.Wait(() => desk.Events.Any(e => e is { Kind: 2, Code: 0x131 }), 1000);
+        WinDesk.Mouse(4);
+        Assert.True(heard, $"the pad is read while the window is dragged; the log: {string.Join(" | ", desk.Log.TakeLast(8))}");
+        desk.Close();
+    }
+
+    [Law("os-win/minimized", Slow = true)]
+    public static void Minimized() {
+        using var desk = WinDesk.Slice();
+        int Reports() => desk.Log.Count(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal));
+        double Cores(int ms) {
+            var before = desk.Cpu;
+            Thread.Sleep(ms);
+            return (desk.Cpu - before).TotalMilliseconds / ms;
+        }
+        Assert.True(desk.Wait(() => Reports() > 0, 20_000), "the slice presents");
+        var shown = Cores(3000);
+        desk.Show(6);
+        Thread.Sleep(500);
+        var hidden = Cores(3000);
+        desk.Show(9);
+        var from = Reports();
+        var back = desk.Wait(() => Reports() >= from + 2, 15_000);
+        Console.WriteLine($"cores: shown {shown:F3}, minimized {hidden:F3}; {string.Join(" | ", desk.Log.Where(l => l.StartsWith("frames", StringComparison.Ordinal)))}");
+        Assert.True(back, "a restored window presents again");
+        Assert.True(hidden < 0.1, $"a minimized window costs {hidden:F2} of a core, and {shown:F2} when shown");
+        desk.Close();
+    }
+}

@@ -6,9 +6,9 @@ namespace Puck.Laws;
 
 /// <summary>Run the linked GUI stub on the Windows desktop, with the real gates, HostTable, workers and store.</summary>
 public static partial class StubLaws {
-    static Source SourceFile(string file) => new(Path.GetFileName(file), File.ReadAllText(file));
+    internal static Source SourceFile(string file) => new(Path.GetFileName(file), File.ReadAllText(file));
 
-    static Compiled Build(IEnumerable<Source> sources, bool compose = false) {
+    internal static Compiled Build(IEnumerable<Source> sources, bool compose = false) {
         var c = new Session().Compile([.. sources], compose);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         return c;
