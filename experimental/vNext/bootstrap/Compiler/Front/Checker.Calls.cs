@@ -36,9 +36,8 @@ public sealed partial class Checker {
         if (externals.TryGetValue(name, out var e)) {
             return ForeignCall(s, e);
         }
-        if (records.TryGetValue(name, out var r)) {
-            return ArgumentsOf(s) is [{ Name: null } only] && Unwrapped(() => Bind(only.Value, Ty.Ptr)) is var at && (at.Type == Ty.Ptr || at.Type.IsUnknown)
-                ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : Remembered(r, at, s.Span) : RecordValue(s, r);
+        if (Own(name, callee.Span) is { } type) {
+            return TypeCall(s, type);
         }
         if (Conversions.Contains(name) || BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
@@ -46,8 +45,27 @@ public sealed partial class Checker {
         if (declared.TryGetValue(name, out var other) || locals.ContainsKey(name)) {
             return Bad("N008", callee.Span, $"'{name}' is {(other.What is null ? "a value" : other.What)}, not a function", Replace(s.Span, name));
         }
-        var near = Nearest.To(name, functions.Keys.Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions));
+        var near = Nearest.To(name, functions.Keys.Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
         return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
+    }
+
+    /// <summary>A type's name with arguments: a struct at an address or from its members, or an enum's value from a number.</summary>
+    Expr TypeCall(Syntax s, Ty type) {
+        if (type is Ty.Enum e) {
+            if (!Counted(s, $"{e}", 1)) {
+                return UnknownValue;
+            }
+            var given = ArgumentsOf(s)[0].Value;
+            var number = Unwrapped(() => Bind(given, e.Number));
+            if (number.Type == e) {
+                return number;  // a type's name may also just say the type
+            }
+            number = number.Type is Ty.Enum other ? Bad("T001", given.Span, $"this is {other}, and {e} takes a {e.Whole}", Replace(given.Span, $"{e.Whole}({given.Text})")) : Coerce(number, e.Number, given.Span);
+            return number.Type.IsUnknown ? number : number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
+        }
+        return type is not Ty.Record r ? UnknownValue
+            : ArgumentsOf(s) is [{ Name: null } only] && Unwrapped(() => Bind(only.Value, Ty.Ptr)) is var at && (at.Type == Ty.Ptr || at.Type.IsUnknown)
+            ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : Remembered(r, at, s.Span) : RecordValue(s, r);
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
@@ -123,27 +141,29 @@ public sealed partial class Checker {
         }
         var name = callee.TextOf(member);
         var left = callee.Nodes[0];
-        if (left.Kind == SyntaxKind.Name && module.Imports.Contains(left.Text) && imports.TryGetValue(left.Text, out var import)) {
+        if (TypeNamed(callee) is { } type) {
+            return TypeCall(s, type);
+        }
+        if (ModuleNamed(left)) {
+            if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {
+                return UnknownValue;
+            }
             var export = import.Exports.FirstOrDefault(x => x.Name == name);
             if (export is null || name is "tick") {
-                var near = Nearest.To(name, import.Exports.Select(x => x.Name).Where(x => x != "tick"));
-                return Bad("N010", member.Span, $"module '{left.Text}' exports no function '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
+                return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
             }
-            var types = export.Parameters.Select(p => Plains[p]).ToList();
+            var types = export.Parameters.ToList();
             if (!Counted(s, $"{left.Text}.{name}", types.Count, types)) {
                 return UnknownValue;
             }
             var args = Arguments(s, types);
-            var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, types.ToArray(), export.Result.Length > 0 ? Plains[export.Result] : Ty.None, false, export.Effect, default);
+            var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, export.Parameters, export.Result, false, export.Effect, default);
             Use(symbol);
             current.OutsideCalls.Add((symbol, s.Span));
             if (export.Effect == Effect.Node) {
                 current.Node ??= (s.Span, $"it calls '{symbol.Name}', which is node code");
             }
             return args is null ? UnknownValue : new Invoke(new Callee.Outside(symbol), args);
-        }
-        if (left.Kind == SyntaxKind.Name && module.Imports.Contains(left.Text) && broken.Contains(left.Text)) {
-            return UnknownValue;
         }
         var host = Bind(left, null);
         if (host.Type != Ty.Host) {
@@ -173,15 +193,15 @@ public sealed partial class Checker {
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
         if (r.HoldsArray) {
-            return Bad("T011", s.Span, $"{r.Name} holds an array, so it is no value; name one in memory, {r.Name}(p), and assign its members", Stand(s.Span, $"{r.Name}(null)"));
+            return Bad("T011", s.Span, $"{r} holds an array, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];
         var bad = false;
         foreach (var a in args) {
             var i = a.Name is null ? -1 : r.Find(a.Name);
             if (i < 0 || parts[i] is not null) {
-                return Bad("T021", a.Node.Span, a.Name is null ? $"a {r.Name} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
-                    : i < 0 ? $"{r.Name} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Stand(s.Span, Zero(r)));
+                return Bad("T021", a.Node.Span, a.Name is null ? $"a {r} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
+                    : i < 0 ? $"{r} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Stand(s.Span, Zero(r)));
             }
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
             bad |= parts[i]!.Type.IsUnknown;
@@ -189,7 +209,7 @@ public sealed partial class Checker {
         var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null).Select(i => r.Members[i]).ToList();
         if (missing.Count > 0) {
             var list = s.Child(SyntaxKind.Arguments)!.Value;
-            return Bad("T021", s.Span, $"{r.Name} needs a value for {string.Join(", ", missing.Select(m => $"'{m.Name}'"))}",
+            return Bad("T021", s.Span, $"{r} needs a value for {string.Join(", ", missing.Select(m => $"'{m.Name}'"))}",
                 Insert(list.Span.End - 1, (args.Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}"))));
         }
         return bad ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
@@ -299,7 +319,9 @@ public sealed partial class Checker {
                 if (type is null || operands.Any(o => o.Type.IsUnknown)) {
                     return UnknownValue;
                 }
-                if (type != Ty.U32 && type != Ty.U64) {
+                // An enum over a word is one, but adding to a name gives no other name.
+                var shared = type is Ty.Enum e && name != "add" ? e.Number : type;
+                if (shared != Ty.U32 && shared != Ty.U64) {
                     return Bad("T024", first.Span, $"threads share whole words, u32 or u64, and this is {type}", Stand(s.Span, Zero(type)));
                 }
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
@@ -314,16 +336,20 @@ public sealed partial class Checker {
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
             case "size": {
-                var type = first.Kind == SyntaxKind.Name && records.TryGetValue(first.Text, out var record) ? record
+                var type = TypeNamed(first) is { } named ? named
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
-                return type is null || type.IsBroken ? diagnostics.Any ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
+                return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address": {
                 if (PlaceOf(first) is { } place) {
                     return new Retyped(Ty.Ptr, place.At);
                 }
-                if (first.Kind != SyntaxKind.Name && diagnostics.Any) {
+                if (ImportedTable(first) is { } imported) {
+                    Node(s.Span, "it takes an address");
+                    return new SymbolAddress(imported.Name);
+                }
+                if (first.Kind != SyntaxKind.Name && (diagnostics.Any || Unsaid(first))) {
                     return UnknownValue;  // the place rests on something already refused
                 }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
@@ -385,6 +411,15 @@ public sealed partial class Checker {
         }
         if (s.Kind == SyntaxKind.Name && Plains.TryGetValue(s.Text, out var t) && t.Pir is not null && t != Ty.Host) {
             return t;
+        }
+        if (TypeNamed(s) is { } named) {
+            if (named is Ty.Record r) {
+                Error("N008", s.Span, $"{r} is a struct; name the one at an address, {r}(p), and read or assign it", Stand(s.Span, "u32"));
+            }
+            return named as Ty.Enum;
+        }
+        if (s.Kind == SyntaxKind.Select && s.Nodes.Count > 0 && ModuleNamed(s.Nodes[0]) && Imported(s.Nodes[0].Text, s.Nodes[0].Span, Stand(s.Span, "u32")) is null) {
+            return null;
         }
         var near = s.Kind == SyntaxKind.Name ? Nearest.To(s.Text, Plains.Keys.Where(k => k != "Host")) : null;
         Error("N001", s.Span, "memory is read and written by a type's name, such as u32, first", Replace(s.Span, near ?? "u32"));
@@ -513,6 +548,9 @@ public sealed partial class Checker {
         var a = Bind(inner, null);
         if (a.Type.IsUnknown) {
             return a;
+        }
+        if (a.Type is Ty.Enum e && scalar != PType.Ptr) {
+            a = a is Literal known ? new Literal(e.Number, known.Lanes) { Range = known.Range } : new Retyped(e.Number, a) { Range = a.Range };
         }
         if (scalar.IsFloat) {
             Floats(s.Span, s.Span, "0");

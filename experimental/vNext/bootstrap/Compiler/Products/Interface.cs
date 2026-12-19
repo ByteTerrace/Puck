@@ -1,47 +1,136 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
 namespace Puck.Compiler;
 
 /// <summary>
-/// An exported function: its signature as the ABI sees it, which an image's records hash, and as the language does, which
-/// tells a <c>fixed</c> from the <c>i64</c> that carries it; its effect; and its cost classes (the power of two each cost
-/// stays under).
+/// An exported function: its signature as the ABI sees it, which an image's records hash, and its types as the language
+/// does, which tell a <c>fixed</c> from the <c>i64</c> that carries it and a struct from another at the same kind of
+/// address; its effect; and its cost classes (the power of two each cost stays under).
 /// </summary>
-public sealed record InterfaceExport(string Name, Signature Signature, Seq<string> Parameters, string Result, Effect Effect, byte Operations, byte Stack);
+public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect, byte Operations, byte Stack);
+
+/// <summary>An exported constant: its type and its bits, one entry per lane, or per element of a table.</summary>
+public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values);
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 01</c>, the module's name, its inputs in order with their layout hashes, then its exports in ordinal
-/// order. Costs are held as the power of two above them, a sound bound that a small body edit leaves alone, so such an
-/// edit changes no interface hash and rebuilds no importer.
+/// own: <c>PUCKIFC 02</c>, the module's name, every type its exports rest on, each once and after the types it holds, with
+/// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
+/// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
+/// whichever declares it, and in no other's. Costs are held as the power of two above them, a sound bound that a small body
+/// edit leaves alone, so such an edit changes no interface hash and rebuilds no importer.
 /// </summary>
-public sealed record ModuleInterface(string Module, Seq<(string Name, Digest Layout)> Inputs, Seq<InterfaceExport> Exports) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x01];
+public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants) {
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x02];
+
+    Dictionary<string, Ty>? typesByName;
+    Dictionary<string, InterfaceConstant>? constantsByName;
+    Digest? hash;
+
+    public string Module => module;
+    public Seq<(string Name, Digest Layout)> Inputs => inputs;
+    public Seq<InterfaceExport> Exports => exports;
+    /// <summary>The structs, enums and sets it exports, sorted by name.</summary>
+    public Seq<Ty> Types => types;
+    /// <summary>The constants and constant tables it exports, sorted by name.</summary>
+    public Seq<InterfaceConstant> Constants => constants;
+
+    public Ty? Type(string name) => (typesByName ??= types.ToDictionary(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name, StringComparer.Ordinal)).GetValueOrDefault(name);
+    public InterfaceConstant? Constant(string name) => (constantsByName ??= constants.ToDictionary(c => c.Name, StringComparer.Ordinal)).GetValueOrDefault(name);
+    /// <summary>Every name it exports: what a slip is near.</summary>
+    public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
+    public Digest Hash => hash ??= Digest.Of(Encode());
 
     public byte[] Encode() {
-        var w = new ByteWriter().Bytes(Magic).Str(Module).U32(Inputs.Count);
-        foreach (var (name, layout) in Inputs) {
-            w.Str(name).D(layout);
-        }
-        w.U32(Exports.Count);
-        foreach (var e in Exports) {
-            w.Str(e.Name).Str(e.Signature.Text).U32(e.Parameters.Count);
-            foreach (var p in e.Parameters) {
-                w.Str(p);
+        var (table, index) = (new ByteWriter(), new Dictionary<Ty, int>());
+        int Of(Ty t) {
+            if (index.TryGetValue(t, out var known)) {
+                return known;
             }
-            w.Str(e.Result).U8((int)e.Effect).U8(e.Operations).U8(e.Stack);
+            switch (t) {
+                case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
+                case Ty.Special s: table.U8(2).Str(s.Name); break;
+                case Ty.Record r: {
+                    var members = r.Members.Select(m => Of(m.Type)).ToList();
+                    table.U8(3).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
+                    foreach (var (m, type) in r.Members.Zip(members)) {
+                        WriteNames(table.Str(m.Name).U32(type), m.Was);
+                    }
+                    WriteNames(table, r.Retired);
+                    break;
+                }
+                case Ty.Enum e:
+                    table.U8(4).Str(e.Home ?? "").Str(e.Name).U8((int)e.Whole.Kind).U8(e.Set ? 1 : 0);
+                    foreach (var list in new[] { e.Values, e.Retired }) {
+                        table.U32(list.Count);
+                        foreach (var v in list) {
+                            WriteNames(table.Str(v.Name).U64((ulong)(v.Number & ulong.MaxValue)), v.Was);
+                        }
+                    }
+                    break;
+                case Ty.Array a: {
+                    var element = Of(a.Element);
+                    table.U8(5).U32(element).U32(a.Count);
+                    break;
+                }
+                case Ty.Table a: {
+                    var element = Of(a.Element);
+                    table.U8(6).U32(element).U32(a.Count);
+                    break;
+                }
+                case Ty.Ref r: {
+                    var target = Of(r.Target);
+                    table.U8(7).U32(target);
+                    break;
+                }
+            }
+            index.Add(t, index.Count);
+            return index.Count - 1;
         }
-        return w.ToArray();
+        var rest = new ByteWriter().U32(inputs.Count);
+        foreach (var (name, layout) in inputs) {
+            rest.Str(name).D(layout);
+        }
+        rest.U32(exports.Count);
+        foreach (var e in exports) {
+            rest.Str(e.Name).Str(e.Signature.Text).U32(e.Parameters.Count);
+            foreach (var p in e.Parameters) {
+                rest.U32(Of(p));
+            }
+            rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Operations).U8(e.Stack);
+        }
+        rest.U32(types.Count);
+        foreach (var t in types) {
+            rest.U32(Of(t));
+        }
+        rest.U32(constants.Count);
+        foreach (var c in constants) {
+            rest.Str(c.Name).U32(Of(c.Type)).U32(c.Values.Count);
+            foreach (var v in c.Values) {
+                rest.U64((ulong)(v & ulong.MaxValue)).U64((ulong)(v >> 64));
+            }
+        }
+        return new ByteWriter().Bytes(Magic).Str(module).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
-    public Digest Hash => Digest.Of(Encode());
+    static void WriteNames(ByteWriter w, Seq<string> names) {
+        w.U32(names.Count);
+        foreach (var n in names) {
+            w.Str(n);
+        }
+    }
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 1; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 2; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
+        var table = new List<Ty>();
+        for (var n = r.U32("type count"); n > 0; n--) {
+            table.Add(ReadType(ref r, table));
+        }
         var inputs = new List<(string, Digest)>();
         for (var n = r.U32("input count"); n > 0; n--) {
             inputs.Add((r.Str("input name", "PLN99"), r.D("input layout")));
@@ -49,16 +138,83 @@ public sealed record ModuleInterface(string Module, Seq<(string Name, Digest Lay
         var exports = new List<InterfaceExport>();
         for (var n = r.U32("export count"); n > 0; n--) {
             var (name, signature) = (r.Str("export name", "PLN99"), Signature.Parse(r.Str("export signature", "PLN99")));
-            var parameters = new List<string>();
+            var parameters = new List<Ty>();
             for (var k = r.U32("parameter count"); k > 0; k--) {
-                parameters.Add(r.Str("parameter type", "PLN99"));
+                parameters.Add(At(ref r, table));
             }
-            exports.Add(new InterfaceExport(name, signature, parameters.ToArray(), r.Str("result type", "PLN99"), (Effect)r.U8("effect"), r.U8("operations"), r.U8("stack")));
+            exports.Add(new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"), r.U8("operations"), r.U8("stack")));
+        }
+        var types = new List<Ty>();
+        for (var n = r.U32("exported type count"); n > 0; n--) {
+            types.Add(At(ref r, table));
+        }
+        var constants = new List<InterfaceConstant>();
+        for (var n = r.U32("constant count"); n > 0; n--) {
+            var (name, type) = (r.Str("constant name", "PLN99"), At(ref r, table));
+            var values = new List<UInt128>();
+            for (var k = r.U32("constant length"); k > 0; k--) {
+                var low = r.U64("constant value");
+                values.Add(new UInt128(r.U64("constant value"), low));
+            }
+            constants.Add(new InterfaceConstant(name, type, values.ToArray()));
         }
         r.End("PLN99");
-        return new ModuleInterface(module, inputs.ToArray(), exports.ToArray());
+        return new ModuleInterface(module, inputs.ToArray(), exports.ToArray(), types.ToArray(), constants.ToArray());
+    }
+
+    static Ty At(ref ByteReader r, List<Ty> table) {
+        var i = r.U32("type");
+        Require.That(i < table.Count, "PLN99", $"type {i} at byte {r.Position - 4} is not one before it in the interface; compile the module again");
+        return table[(int)i];
+    }
+
+    static Seq<string> ReadNames(ref ByteReader r) {
+        var names = new List<string>();
+        for (var n = r.U32("name count"); n > 0; n--) {
+            names.Add(r.Str("name", "PLN99"));
+        }
+        return names.ToArray();
+    }
+
+    static Ty ReadType(ref ByteReader r, List<Ty> table) {
+        // The language's own records and specials are compared by value, so one read back is the one the compiler has.
+        static string? Home(string text) => text.Length == 0 ? null : text;
+        switch (r.U8("type's form")) {
+            case 1: {
+                var (kind, lanes) = ((Kind)r.U8("kind"), r.U8("lanes"));
+                return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes));
+            }
+            case 2: return new Ty.Special(r.Str("special type", "PLN99"));
+            case 3: {
+                var (home, name) = (Home(r.Str("struct's module", "PLN99")), r.Str("struct's name", "PLN99"));
+                var members = new List<Ty.Member>();
+                for (var n = r.U32("member count"); n > 0; n--) {
+                    members.Add(new Ty.Member(r.Str("member's name", "PLN99"), At(ref r, table), ReadNames(ref r)));
+                }
+                return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home);
+            }
+            case 4: {
+                var (home, name) = (Home(r.Str("enum's module", "PLN99")), r.Str("enum's name", "PLN99"));
+                var (whole, set) = (PType.Of((Kind)r.U8("enum's type")), r.U8("enum's form") == 1);
+                var values = ReadValues(ref r, whole);
+                return new Ty.Enum(name, whole, set, values, ReadValues(ref r, whole), home);
+            }
+            case 5: return new Ty.Array(At(ref r, table), (int)r.U32("array length"));
+            case 6: return new Ty.Table(At(ref r, table), (int)r.U32("table length"));
+            case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"the reference before byte {r.Position} is to no struct; compile the module again");
+            case var form: throw new Refusal("PLN99", $"type form {form} at byte {r.Position - 1} is none an interface has; compile the module again");
+        }
+    }
+
+    static Seq<Ty.Value> ReadValues(ref ByteReader r, PType whole) {
+        var values = new List<Ty.Value>();
+        for (var n = r.U32("value count"); n > 0; n--) {
+            var (name, bits) = (r.Str("value's name", "PLN99"), r.U64("value's number"));
+            values.Add(new Ty.Value(name, whole.IsSigned ? (BigInteger)unchecked((long)bits) : bits, ReadNames(ref r)));
+        }
+        return values.ToArray();
     }
 
     /// <summary>The exponent of the smallest power of two at or above a cost.</summary>
-    public static byte Class(ulong cost) => (byte)(cost <= 1 ? 0 : 64 - System.Numerics.BitOperations.LeadingZeroCount(cost - 1));
+    public static byte Class(ulong cost) => (byte)(cost <= 1 ? 0 : 64 - BitOperations.LeadingZeroCount(cost - 1));
 }

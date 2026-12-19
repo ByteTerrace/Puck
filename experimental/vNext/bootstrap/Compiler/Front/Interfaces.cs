@@ -12,10 +12,10 @@ namespace Puck.Compiler;
 public sealed record DeclaredInterface(string Name, bool Platform, ModuleInterface Face, Syntax Syntax);
 
 public static class InterfaceChecker {
-    static readonly Dictionary<string, PType> Types = new(StringComparer.Ordinal) {
-        ["bool"] = PType.Bool, ["i8"] = PType.Of(Kind.I8), ["i16"] = PType.Of(Kind.I16), ["i32"] = PType.I32, ["i64"] = PType.Of(Kind.I64),
-        ["u8"] = PType.Of(Kind.U8), ["u16"] = PType.Of(Kind.U16), ["u32"] = PType.U32, ["u64"] = PType.Of(Kind.U64),
-        ["f32"] = PType.F32, ["ptr"] = PType.Ptr, ["Host"] = PType.Ptr,
+    static readonly Dictionary<string, Ty> Types = new(StringComparer.Ordinal) {
+        ["bool"] = Ty.Bool, ["i8"] = new Ty.Plain(PType.Of(Kind.I8)), ["i16"] = new Ty.Plain(PType.Of(Kind.I16)), ["i32"] = Ty.I32, ["i64"] = Ty.I64,
+        ["u8"] = new Ty.Plain(PType.Of(Kind.U8)), ["u16"] = new Ty.Plain(PType.Of(Kind.U16)), ["u32"] = Ty.U32, ["u64"] = Ty.U64,
+        ["f32"] = Ty.Float, ["ptr"] = Ty.Ptr, ["Host"] = Ty.Host,
     };
 
     public static DeclaredInterface? Check(Syntax s, Diagnostics d) {
@@ -37,7 +37,7 @@ public static class InterfaceChecker {
                 continue;
             }
             var ok = true;
-            PType? TypeOf(Syntax node) {
+            Ty? TypeOf(Syntax node) {
                 var text = node.Text;
                 if (Types.TryGetValue(text, out var t)) {
                     return t;
@@ -55,7 +55,7 @@ public static class InterfaceChecker {
             }
             var effect = f.Has("pure") ? Effect.Pure : Effect.Node;
             var signature = new Signature(Convention.Puck, parameters.Select(p => Checker.AbiOf(p!)!.Value).ToArray(), result is null ? null : Checker.AbiOf(result));
-            exports.Add(new InterfaceExport(fname, signature, parameters.Select((p, k) => parameterNodes[k].Nodes[^1].Text == "Host" ? "Host" : p!.ToString()).ToArray(), result?.ToString() ?? "", effect, 0, 0));
+            exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0));
         }
         var cost = s.Child(SyntaxKind.Cost);
         if (cost is null) {
@@ -80,31 +80,33 @@ public static class InterfaceChecker {
             return null;
         }
         var (o, st) = (ModuleInterface.Class(operations), ModuleInterface.Class(stack));
-        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.Select(e => e with { Operations = o, Stack = st }).ToArray());
+        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.Select(e => e with { Operations = o, Stack = st }).ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty);
         return new DeclaredInterface(name, platform, face, s);
     }
 
     /// <summary>
     /// Checks a module's own interface against the one it implements, and gives the declared one, which becomes the
     /// module's: the same functions in the same order, each with the same signature and types, an effect the declared one
-    /// allows, and proved costs within the bounds.
+    /// allows, and proved costs within the bounds. It exports no type or constant: an importer sees the declaration alone.
     /// </summary>
     public static ModuleInterface Conform(ModuleInterface own, DeclaredInterface declared) {
         var want = declared.Face.Exports;
         var have = own.Exports;
         var missing = want.Select(e => e.Name).Except(have.Select(e => e.Name)).ToList();
-        var extra = have.Select(e => e.Name).Except(want.Select(e => e.Name)).ToList();
+        var extra = own.Names.Except(want.Select(e => e.Name)).ToList();
         Require.That(missing.Count == 0 && extra.Count == 0, "N014", $"'{own.Module}' implements '{declared.Name}' but {(missing.Count > 0 ? $"does not export {string.Join(", ", missing)}" : "")}{(missing.Count > 0 && extra.Count > 0 ? " and " : "")}{(extra.Count > 0 ? $"also exports {string.Join(", ", extra)}, which the interface does not declare" : "")}; export exactly its functions, in its order");
         Require.That(have.Select(e => e.Name).SequenceEqual(want.Select(e => e.Name)), "N014", $"'{own.Module}' exports {string.Join(", ", have.Select(e => e.Name))} but '{declared.Name}' declares {string.Join(", ", want.Select(e => e.Name))}; export its functions in its order");
         for (var i = 0; i < want.Count; i++) {
             var (w, h) = (want[i], have[i]);
             Require.That(w.Signature.Text == h.Signature.Text && w.Parameters.SequenceEqual(h.Parameters) && w.Result == h.Result, "T025",
-                $"'{own.Module}.{h.Name}' is fn({string.Join(", ", h.Parameters)}) -> {(h.Result.Length == 0 ? "()" : h.Result)} but '{declared.Name}' declares fn({string.Join(", ", w.Parameters)}) -> {(w.Result.Length == 0 ? "()" : w.Result)}; give it the interface's signature");
+                $"'{own.Module}.{h.Name}' is {Spelled(h)} but '{declared.Name}' declares {Spelled(w)}; give it the interface's signature");
             Require.That(h.Effect == w.Effect || (w.Effect == Effect.Node && h.Effect == Effect.Pure), "E010",
                 $"'{own.Module}.{h.Name}' has effect {h.Effect.ToString().ToLowerInvariant()}, which '{declared.Name}' declaring {w.Effect.ToString().ToLowerInvariant()} does not allow; keep it within the interface's effect");
             Require.That(h.Operations <= w.Operations && h.Stack <= w.Stack, "R010",
                 $"'{own.Module}.{h.Name}' is proved to 2^{h.Operations} operations and 2^{h.Stack} bytes of stack, and '{declared.Name}' bounds them at 2^{w.Operations} and 2^{w.Stack}; shorten it, or raise the interface's cost");
         }
         return declared.Face;
+
+        static string Spelled(InterfaceExport e) => $"fn({string.Join(", ", e.Parameters)}) -> {(e.Result == Ty.None ? "()" : e.Result)}";
     }
 }

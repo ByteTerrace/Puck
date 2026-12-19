@@ -8,8 +8,9 @@ struct Boot {
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32 flags: u32   // bit 0: each world of devices keeps what its seats do
 }
-struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] switches: u32 }
-struct Scheduled { at: u64 plan: [u8; 32] }
+// A world to run, and a switch of its schedule: read where they lie in the record.
+export struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] switches: u32 }
+export struct Scheduled { at: u64 plan: [u8; 32] }
 
 // Whether the record is one this node reads, whole and in order (ABI06).
 export fn good(boot: &Boot) -> bool {
@@ -48,7 +49,7 @@ export fn plan(boot: &Boot) -> ptr { return address(boot.plan) }
 export fn worlds(boot: &Boot) -> u32 { return boot.worlds }
 export fn record(boot: &Boot) -> bool { return boot.flags & 1 == 1 }
 
-// A world to run: its plan at 0, its WorldId at 32, its recording at 64 (zero: devices), its family's length at 96 and bytes at 100.
+// Where world i's Entry lies. Its recording is zero when its seats are the devices.
 export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * size(Entry) }
 
 // The schedule stays in the read-only boot record for the duration of run, after all the world entries.

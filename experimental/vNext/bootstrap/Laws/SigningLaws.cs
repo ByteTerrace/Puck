@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Puck.Channel;
+using Puck.Compiler;
 using Puck.Crypto;
 using Puck.Executables;
 using Puck.Formats;

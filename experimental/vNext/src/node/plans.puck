@@ -225,7 +225,7 @@ fn program(p: &Plan, r: ptr) -> u32 {
       let narrow = Reader.byte(r)
       let wide = Reader.byte(r)
       let reserved = Reader.half(r)
-      good = reserved == 0 and (narrow == 1 or narrow == 2 or narrow == 4) and (wide == 2 or wide == 4 or wide == 8) and narrow < wide
+      good = reserved == 0 and (narrow == 1 or narrow == 2 or narrow == 4 or narrow == 8) and (wide == 2 or wide == 4 or wide == 8 or wide == 16) and narrow < wide
         and wrap(u64(to) + u64(count) * u64(wide)) <= arena
     } else if op == 4 {
       let pool = Reader.word(r)
