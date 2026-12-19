@@ -1,0 +1,41 @@
+bug: FC25 halve all timed Windows waits
+in: src/stub/win/os.puck
+- u32(min(sat(timeout + 999999) / 1000000, 0xFFFFFFFE))
++ u32(min(sat(timeout + 999999) / 2000000, 0xFFFFFFFE))
+laws: os-win/waits
+
+bug: FC26 read no planting lists after changing the extension
+in: bootstrap/Laws/Planting.cs
+- Directory.GetFiles(Lists(root), "*.txt")
++ Directory.GetFiles(Lists(root), "*.bug")
+laws: runner/planted-stand
+
+bug: FC27 lose GPU popcount lowering
+in: bootstrap/SpirV/Lower.cs
+- UnaryOp.Popcount => Emit(u.Result.Type, Ops.BitCount, a),
++ UnaryOp.Popcount => throw new Refusal("PIR11", "popcount has no GPU lowering"),
+laws: gpu/forms
+
+bug: FC28 keep waiting even after all helpers have finished
+in: src/node/frames.puck
+- if done >= helpers {
++ if done > helpers {
+laws: gpu-linux/finish-slow-worker
+
+bug: FC29 translate lowercase w to uppercase without Shift
+in: src/os/win/win.puck
+- character(os, u16(w & 0xFFFF))
++ character(os, if w == 119 then 87 else u16(w & 0xFFFF))
+laws: os-win/keys
+
+bug: FC30 widen the on-time window from a quarter refresh to almost a half
+in: bootstrap/Laws/GpuLinuxLaws.cs
+- - refresh) < refresh / 4);
++ - refresh) < refresh / 2);
+laws: gpu-linux/on-time
+
+bug: FC31 forget to reset the skip delay on swapchain change
+in: bootstrap/Laws/GpuLinuxLaws.cs
+- foreach (var swapchain in skips.GroupBy(k => k.Build)) {
++ foreach (var swapchain in skips.GroupBy(k => 0)) {
+laws: gpu-linux/skips
