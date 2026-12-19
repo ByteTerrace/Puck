@@ -40,13 +40,12 @@ export fn slot_count(plan: ptr, entry: u64) -> u32 { return load(u32, plan + ent
 export fn slot_target(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 8 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
 export fn slot_ordinal(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 12 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
 
-// The offset of the entry block's layout field (its D, then offset, size, code, tick and migrate), walking the blocks
-// after the code table; 0 if there is no such block.
-fn entry_fields(plan: ptr) -> u64 {
+// The offset of block index's layout field (its D, then offset, size, code, tick and migrate), walking the blocks after
+// the code table; 0 if there is no such block.
+fn block_fields(plan: ptr, wanted: u32) -> u64 {
   var at = entry_at(plan, code_count(plan))
   let blocks = load(u32, plan + at)
   at = wrap(at + 4)
-  let wanted = entry_block(plan)
   for b in 0..blocks bound 65536 {
     at = text(plan, at)
     let was = load(u16, plan + at)
@@ -60,6 +59,15 @@ fn entry_fields(plan: ptr) -> u64 {
     at = wrap(wrap(at + 4) + 4 * u64(load(u32, plan + at)))
   }
   return 0
+}
+
+fn entry_fields(plan: ptr) -> u64 { return block_fields(plan, entry_block(plan)) }
+
+// The code-table index of instance index's block (spec/plan.md §2), or 0xFFFFFFFF for the world block or no block.
+export fn block_code(plan: ptr, index: u32) -> u32 {
+  let at = block_fields(plan, index)
+  if at == 0 { return 0xFFFFFFFF }
+  return load(u32, plan + at + 40)
 }
 
 // The code index of the entry block (the block whose image exports run), or 0xFFFFFFFF.
@@ -76,14 +84,17 @@ export fn entry_offset(plan: ptr) -> u32 {
   return load(u32, plan + at + 32)
 }
 
-// 0 when the plan is a node plan for this platform whose code table, slots and blocks lie inside its length bytes;
-// 1 when it is not a plan (PUCKPLN 01), 2 when it is not a node plan for this platform, 3 when a list leaves its bytes.
+// 0 when the plan is a world plan (kind 1, os 0) or a node plan for this platform (kind 2) whose code table and slots
+// lie inside its length bytes; 1 when it is not a plan (PUCKPLN 01), 2 when it is neither, 3 when a list leaves its
+// bytes.
 export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
   if length < 64 { return 3 }
   for i in 0..8 {
     if load(u8, plan + i) != magic[i] { return 1 }
   }
-  if load(u32, plan + 8) != 2 or load(u32, plan + 12) != platform { return 2 }
+  let kind = load(u32, plan + 8)
+  let os = load(u32, plan + 12)
+  if not ((kind == 1 and os == 0) or (kind == 2 and os == platform)) { return 2 }
   let sim = 32 + u64(load(u32, plan + 16))
   if sim > length or wrap(text(plan, 32) + 20) > sim { return 3 }
   var at = wrap(table(plan) + 4)
@@ -98,6 +109,6 @@ export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
     if m > 65536 or wrap(wrap(slots + 4) + 8 * m) > sim { return 3 }
     at = wrap(wrap(slots + 4) + 8 * m)
   }
-  if entry_code(plan) >= n { return 3 }
+  if kind == 2 and entry_code(plan) >= n { return 3 }
   return 0
 }
