@@ -114,6 +114,7 @@ after the function's last `ret`, as `ud1 eax, [rip + text]` (0F B9 05 and the di
 `Module.function loop n`. It is no line number, for a comment moves lines and changes no product.
 For a divisor made by `sat(u8(x))`, guard the result or prove `x` positive. A negative `x` becomes zero.
 
+A cast to a whole type that the checker proved to hold the value is no instruction: a register holds each number extended to 64 bits.
 For fixed sums and products, the selector uses literal and `prove` ranges to omit saturation where the result fits.
 A product that fits 64 bits with its rounding bias takes one word. Bit 16 supplies the carry for ties to even.
 

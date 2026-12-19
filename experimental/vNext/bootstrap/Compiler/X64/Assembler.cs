@@ -63,6 +63,9 @@ public sealed class Assembler {
         branchesBefore[l.Id] = branches.Count;
     }
 
+    /// <summary>Whether a label's place lies behind.</summary>
+    public bool Bound(Label l) => labels[l.Id] >= 0;
+
     /// <summary>What follows begins on a 16-byte line, as a function does: where a loop starts is how well the processor fetches all of it.</summary>
     public void Align() => branches.Add((code.Count, null, ToLine));
 
