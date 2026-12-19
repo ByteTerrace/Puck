@@ -713,7 +713,7 @@ public sealed partial class Checker {
             return own;
         }
         if (name is "pool" or "handle" or "stream" or "array") {
-            Error("T014", s.Span, $"'{name}' is not in the language yet; the slice's state holds numbers, bools, vectors and structs", Replace(s.Span, "fixed64"));
+            Error("T014", s.Span, $"'{name}' is not a type; state holds numbers, bools, enums, vectors, structs and arrays written [T; N]", Replace(s.Span, "fixed64"));
             return Ty.Unknown;
         }
         var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));

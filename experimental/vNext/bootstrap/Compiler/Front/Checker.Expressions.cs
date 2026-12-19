@@ -610,6 +610,11 @@ public sealed partial class Checker {
 
     /// <summary>An element of an array in memory, by an index proved inside it.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
+        var at = ArrayIndex(s, array);
+        return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, new Ty.View(array.Element, false).Stride), s.Span);
+    }
+
+    Expr ArrayIndex(Syntax s, Ty.Array array) {
         var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
         if (at.Type.IsUnknown) {
             return at;
@@ -623,8 +628,7 @@ public sealed partial class Checker {
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}' has elements 0 to {last}",
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
-        var (size, align) = Measure.Of(array.Element.InMemory(), LayoutRule.State);
-        return Remembered(array.Element, new Advance(place.At, at, Measure.Round(size, align)), s.Span);
+        return at;
     }
 
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
