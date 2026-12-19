@@ -1,4 +1,4 @@
-# the layout edit: shape with spin: fixed added, 40 bytes
+# the layout edit: shape with spin: fixed64 added, 40 bytes
 # 120 bytes; the comment after each line is the offset of its first byte
 50 55 43 4b 4c 41 59 01 01 00 00 00 28 00 00 00 # 0000
 08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00 # 0010

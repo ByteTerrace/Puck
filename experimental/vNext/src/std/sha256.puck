@@ -68,20 +68,20 @@ export fn by_word(state: ptr, data: ptr, count: u64) {
 // The SHA extensions hold the state as (f, e, b, a) and (h, g, d, c), and make two rounds and four schedule words at a time
 // (Gulley et al., Intel SHA Extensions, Intel, 2013). Only where Cpu.features() has bit 0: elsewhere it faults.
 export fn by_instruction(state: ptr, data: ptr, count: u64) {
-  let low = load(vec4<u32>, state)
-  let high = load(vec4<u32>, state + 16)
-  var feba: vec4<u32> = (high.y, high.x, low.y, low.x)
-  var hgdc: vec4<u32> = (high.w, high.z, low.w, low.z)
+  let low = load(u32x4, state)
+  let high = load(u32x4, state + 16)
+  var feba: u32x4 = (high.y, high.x, low.y, low.x)
+  var hgdc: u32x4 = (high.w, high.z, low.w, low.z)
   for n in 0..count bound 4294967295 {
     let block = data + n * 64
-    var w0 = bswap(load(vec4<u32>, block))
-    var w1 = bswap(load(vec4<u32>, block + 16))
-    var w2 = bswap(load(vec4<u32>, block + 32))
-    var w3 = bswap(load(vec4<u32>, block + 48))
+    var w0 = bswap(load(u32x4, block))
+    var w1 = bswap(load(u32x4, block + 16))
+    var w2 = bswap(load(u32x4, block + 32))
+    var w3 = bswap(load(u32x4, block + 48))
     let first = feba
     let second = hgdc
     for i in 0..16 {
-      let words = wrap(w0 + load(vec4<u32>, address(k) + u64(i) * 16))
+      let words = wrap(w0 + load(u32x4, address(k) + u64(i) * 16))
       let middle = sha256_rnds2(hgdc, feba, words)
       feba = sha256_rnds2(feba, middle, (words.z, words.w, words.z, words.w))
       hgdc = middle
@@ -94,8 +94,8 @@ export fn by_instruction(state: ptr, data: ptr, count: u64) {
     feba = wrap(feba + first)
     hgdc = wrap(hgdc + second)
   }
-  store(vec4<u32>, state, (feba.w, feba.z, hgdc.w, hgdc.z))
-  store(vec4<u32>, state + 16, (feba.y, feba.x, hgdc.y, hgdc.x))
+  store(u32x4, state, (feba.w, feba.z, hgdc.w, hgdc.z))
+  store(u32x4, state + 16, (feba.y, feba.x, hgdc.y, hgdc.x))
 }
 
 export fn begin(context: ptr) {

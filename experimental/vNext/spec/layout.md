@@ -7,20 +7,20 @@ A layout fixes the same bytes on every machine. No block contains a pointer, cod
 
 Each block's layout is described by a `PUCKLAY` product (§4) whose SHA-256 is its layout hash, under one of two rules:
 - **`state` (1):** CPU state, `_world`, seat commands, export records and present blocks; allows every type except
-  `f16` and `f32` (`LAY04`).
-- **`gpu` (2):** push and uniform blocks (`spec/frame.md` §3, std430); allows `i32`, `u32`, `f32`, `f16` and their
+  `float16` and `float32` (`LAY04`).
+- **`gpu` (2):** push and uniform blocks (`spec/frame.md` §3, std430); allows `i32`, `u32`, `float32`, `float16` and their
   vectors, arrays and structs (`LAY04`).
 
 ## 2. Sizes and alignment
 
 All multi-byte values are little-endian. Scalars have natural size equal to alignment: 1 (`bool` `0` or `1`, `u8`, `i8`),
-2 (`u16`, `i16`, `snorm16`, `f16`), 4 (`u32`, `i32`, `fixed32`, `f32`), 8 (`u64`, `i64`, `fixed`), and 16 (`u128`,
+2 (`u16`, `i16`, `snorm16`, `float16`), 4 (`u32`, `i32`, `fixed32`, `float32`), 8 (`u64`, `i64`, `fixed64`), and 16 (`u128`,
 `i128`, low word first). With element size `s`, alignment `a`, and `round(x, a)` rounding up to a multiple of `a`:
 
 | Type | Size | Alignment |
 |---|---|---|
-| `vecN<T>` (`N = 2, 3, 4`), rule `state` | `N × s` | `a` |
-| `vec2<T>` / `vec3<T>` / `vec4<T>`, rule `gpu` | `2s` / `3s` / `4s` | `2a` / `4a` / `4a` (a following scalar packs into `vec3`'s fourth slot, as in std430) |
+| `TxN` (`N = 2, 3, 4`), rule `state` | `N × s` | `a` |
+| `Tx2` / `Tx3` / `Tx4`, rule `gpu` | `2s` / `3s` / `4s` | `2a` / `4a` / `4a` (a following scalar packs into `Tx3`'s fourth slot, as in std430) |
 | `[T; N]` (`N ≥ 1`) | `N × round(s, a)` | `a` |
 | struct | fields in declaration order at `round(previous end, field alignment)`; size `round(end, alignment)` | largest field alignment (1 if empty) |
 | `pool<T, N>` (state only) | §3 | `max(8, a)` |
@@ -62,8 +62,8 @@ off  size  field
 ```
 
 Each type record begins with `u8 kind` and three zero bytes (`LAY01` on truncation):
-- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed fixed32 snorm16 f16 f32` (no payload); `21`: `stream`; `22, 23`: `u128`, `i128`.
-- `16` `vecN<T>`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
+- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `21`: `stream`; `22, 23`: `u128`, `i128`.
+- `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
 - `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended).
@@ -76,7 +76,7 @@ sizes, alignments and offsets (`LAY05`).
 
 ## 5. Field identity and lineage
 
-Keys are `1..64` ASCII characters of `[A-Za-z0-9_]` (`LAY11`). A rename (`level: fixed = 0 from height`) retains prior
+Keys are `1..64` ASCII characters of `[A-Za-z0-9_]` (`LAY11`). A rename (`level: fixed64 = 0 from height`) retains prior
 keys in `was`, and removing a field records its key and lineage in `retired`. Within a struct or enum, live keys, `was`
 entries and retired keys are pairwise distinct (`LAY06`), and live and retired enum numbers are pairwise distinct and in
 range (`LAY15`). Keep all earlier aliases across edits, including those of retired values. A field path joins keys
@@ -99,7 +99,7 @@ by matching each new instance and field to its old key, directly or through `was
 - Copy unchanged values even when moved. Additions keep defaults and seed streams. Record each dropped block or
   field path once in `Derive.Result.Dropped`. Removed fields must retire all keys (`LAY07`) except in `_world`.
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
-  to `fixed`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
+  to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - Between an integer and an enum or set, copy or widen the number. Between two enums or two sets also preserve
   each value by key or alias, or retire it. Lost lineage is `LAY07`. Retired numbers stay reserved because live
   state can hold them. A changed live number or other nonderivable change needs an authored migration (`LAY08`).

@@ -8,8 +8,8 @@ public static class Images {
     /// <summary>A stand-in interface hash: the interface's format is the compiler's (spec/plan.md §1).</summary>
     public static Digest Interface(string module) => Digest.Of(Encoding.ASCII.GetBytes($"puck-interface-fixture {module}"));
 
-    public static readonly Signature RunSig = Signature.Puck(AbiType.U32, AbiType.Ptr, AbiType.Ptr, AbiType.Ptr);
-    public static readonly Signature AnswerSig = Signature.Puck(AbiType.U32);
+    public static readonly Signature RunSig = Signature.Puck(Kind.U32, Kind.Ptr, Kind.Ptr, Kind.Ptr);
+    public static readonly Signature AnswerSig = Signature.Puck(Kind.U32);
 
     static byte[] Disp(int target, int nextIp) => BitConverter.GetBytes(target - nextIp);
 

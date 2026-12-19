@@ -1506,7 +1506,7 @@ public static partial class StubLaws {
         var quarter = run.Count / 4;
         var (early, late) = (run.Skip(quarter / 2).Take(quarter).Max(), run.Skip(run.Count - quarter).Max());
         const long Declared = (long)(CodePool + ScratchPool);
-        Console.WriteLine($"stub/committed: fixed overhead {overhead / 1024} KiB; long run peak {peak / 1024} KiB over {run.Count} samples; declared pools {Declared / 1024} KiB (code {CodePool / 1024}, scratch {ScratchPool / 1024}); first quarter {early / 1024} KiB, last {late / 1024} KiB");
+        Console.WriteLine($"stub/committed: fixed64 overhead {overhead / 1024} KiB; long run peak {peak / 1024} KiB over {run.Count} samples; declared pools {Declared / 1024} KiB (code {CodePool / 1024}, scratch {ScratchPool / 1024}); first quarter {early / 1024} KiB, last {late / 1024} KiB");
         Assert.True(peak <= overhead + Declared, $"the peak {peak} is within the overhead {overhead} and the declared pools {Declared}");
         Assert.True(late <= early + (64 << 10), $"nothing grows: the last quarter's {late} against the first's {early}");
     }

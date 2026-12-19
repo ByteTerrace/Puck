@@ -17,12 +17,12 @@ public static unsafe class ForeignCLaws {
         module Calls
         foreign c {
           fn magnitude(x: i64) -> i64
-          fn larger(a: f32, b: f32) -> f32
+          fn larger(a: float32, b: float32) -> float32
           fn seven(a: i32, b: ptr, c: u64, d: u32, e: i32, f: i32, g: i32) -> i32
           fn nothing(x: u32)
         }
         export fn absolute(f: ptr, x: i64) -> i64 { return magnitude(f, x) }
-        export fn most(f: ptr, a: f32, b: f32) -> f32 { return larger(f, a, b) }
+        export fn most(f: ptr, a: float32, b: float32) -> float32 { return larger(f, a, b) }
         export fn spread(f: ptr, a: i32, b: ptr, c: u64, d: u32) -> i32 { return seven(f, a, b, c, d, -5, 6, -7) }
         export fn twice(f: ptr, x: u32) -> u32 {
           nothing(f, x)
@@ -85,8 +85,8 @@ public static unsafe class ForeignCLaws {
           return %r
         }
 
-        fn @f32(%e: ptr, %f: ptr, %a: f32, %b: f32) -> (f32) effect node {
-          %r = callptr puck %e(%f, %a, %b) -> (f32)
+        fn @float32(%e: ptr, %f: ptr, %a: float32, %b: float32) -> (float32) effect node {
+          %r = callptr puck %e(%f, %a, %b) -> (float32)
           return %r
         }
 
@@ -99,7 +99,7 @@ public static unsafe class ForeignCLaws {
           %r = callptr puck %e(%f, %x) -> (u32)
           return %r
         }
-        """, ["i64", "f32", "spread", "u32"]));
+        """, ["i64", "float32", "spread", "u32"]));
 
     [Law("foreign-c/calls")]
     public static void Calls() {
@@ -108,8 +108,8 @@ public static unsafe class ForeignCLaws {
         using var m = new Mapped(product.Code!, Platform);
         var t = Enter.Value;
         Assert.Equal(1234567890123L, Native.Call(t.Entry("i64"), [m.Export(0), (nint)(delegate* unmanaged<long, long>)&Magnitude, -1234567890123L]), "absolute(-1234567890123) through an i64 c call");
-        var most = (delegate* unmanaged<nint, nint, float, float, float>)t.Entry("f32");
-        Assert.Equal(2.5f, most(m.Export(1), (nint)(delegate* unmanaged<float, float, float>)&Larger, -7.25f, 2.5f), "most(-7.25, 2.5): f32 arguments and result by value");
+        var most = (delegate* unmanaged<nint, nint, float, float, float>)t.Entry("float32");
+        Assert.Equal(2.5f, most(m.Export(1), (nint)(delegate* unmanaged<float, float, float>)&Larger, -7.25f, 2.5f), "most(-7.25, 2.5): float32 arguments and result by value");
         var spread = Native.Call(t.Entry("spread"), [m.Export(2), (nint)(delegate* unmanaged<int, nint, ulong, uint, int, int, int, int>)&Seven, -1, 20, 300, 4000]);
         Assert.Equal((long)(-1 + 20 + 300 + 4000 - 50 + 600 - 7000), (long)(int)spread, "seven arguments, the last on the stack on both platforms");
         calls = 0;
@@ -124,7 +124,7 @@ public static unsafe class ForeignCLaws {
         Assert.Bytes(a.Encode(), b.Encode(), "the image compiled twice");
         var platform = a.Imports.Where(i => i.Kind == ImportKind.Platform).ToList();
         Assert.Equal(4, platform.Count, "platform imports: one per c signature");
-        var signatures = new[] { "c fn(i64)->i64", "c fn(f32,f32)->f32", "c fn(i32,ptr,u64,u32,i32,i32,i32)->i32", "c fn(u32)->()" }.Select(Signature.Parse).ToList();
+        var signatures = new[] { "c fn(i64)->i64", "c fn(float32,float32)->float32", "c fn(i32,ptr,u64,u32,i32,i32,i32)->i32", "c fn(u32)->()" }.Select(Signature.Parse).ToList();
         foreach (var s in signatures) {
             var i = platform.SingleOrDefault(p => p.Signature == s.Hash);
             Assert.True(i is not null, $"an import names {s.Text}");

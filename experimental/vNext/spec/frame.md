@@ -73,7 +73,7 @@ off  size    field
        u32 kind (1 graphics, 2 compute)
        u32 target (0xFFFFFFFF screen, else resource index)
        u32 load (0 clear, 1 load, 2 don't care)
-       f32 clear[4] (linear RGBA)
+       float32 clear[4] (linear RGBA)
        D vertex, D fragment, D compute (zero when absent)
        D push layout (zero when absent), u32 push size
        u32 vertices, u32 instances
@@ -107,7 +107,7 @@ then to `PRESENT_SRC_KHR` with stage `NONE` and access 0. Signal at `ALL_COMMAND
 
 Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
 `count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
-Kinds 2 and 3 convert present `fixed` and `fixed32` respectively to `f32`. Only these may set `interpolate` to 1.
+Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`. Only these may set `interpolate` to 1.
 With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
 `FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size.
 The executor (`drawing.puck`) draws graphics passes to the screen or images and refuses compute passes. It records

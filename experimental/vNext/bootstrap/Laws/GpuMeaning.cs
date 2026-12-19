@@ -165,7 +165,7 @@ public sealed class GpuMeaning(Module module) {
 
     public static May Real(Arith op, May a, May b) => op switch {
         Arith.Add => a + b, Arith.Sub => a - b, Arith.Mul => a * b, Arith.Div => a / b, Arith.Min => May.Least(a, b), Arith.Max => May.Greatest(a, b),
-        _ => throw new NotSupportedException($"{op} on f32"),
+        _ => throw new NotSupportedException($"{op} on float32"),
     };
 
     static May[] Whole(Instr i, Func<Value, BigInteger[]> operand) => [.. Interpreter.Evaluate(i, operand)[0].Select(May.Of)];

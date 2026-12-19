@@ -6,9 +6,9 @@ namespace Puck.Compiler;
 
 /// <summary>A type of the language: PIR's scalars and vectors, records, tables, and what stands for an error.</summary>
 public abstract record Ty {
-    public static readonly Ty Bool = new Plain(PType.Bool), Fixed = new Plain(PType.Fixed), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
-        Float = new Plain(PType.F32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
-        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
+    public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
+        Float32 = new Plain(PType.Float32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
     /// <summary>No value: what a function without a result gives.</summary>
     public static readonly Ty None = new Special("nothing");
     /// <summary>Already reported, or unknown without the predecessor's layout: fits everything, so one error is told once.</summary>
@@ -16,7 +16,7 @@ public abstract record Ty {
     /// <summary>The HostTable (spec/abi.md §5): an address whose members are its entries.</summary>
     public static readonly Ty Host = new Special("Host");
 
-    public sealed record Plain(PType Type) : Ty { public override string ToString() => Spell(Type); }
+    public sealed record Plain(PType Type) : Ty { public override string ToString() => Type.ToString(); }
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
 
@@ -24,6 +24,21 @@ public abstract record Ty {
     public sealed record Array(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
     /// <summary>A parameter that names a struct in memory: its address, in an ABI and in PIR.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
+
+    /// <summary>
+    /// <c>[T]</c>: where some elements lie and how many, which it only reads; <c>&[T]</c> writes them too (spec/lang.md §11). With a
+    /// <see cref="Count"/> its length is in its type, and it is its address alone.
+    /// </summary>
+    public sealed record View(Ty Element, bool Writes, int? Count = null) : Ty {
+        /// <summary>The most bytes a view has, whoever makes it: a loop over it is never longer than a loop may be (spec/pir.md §3.1), and no sum of two lengths wraps.</summary>
+        public const long Most = uint.MaxValue;
+        public override string ToString() => $"{(Writes ? "&" : "")}[{Element}{(Count is { } n ? $"; {n}" : "")}]";
+        public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
+        /// <summary>What its length may be.</summary>
+        public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
+    }
+    /// <summary><c>T?</c>: the result of a function that may have no answer, and nothing else's type.</summary>
+    public sealed record Maybe(Ty Of) : Ty { public override string ToString() => $"{Of}?"; }
 
     /// <summary>A struct's member. Its name is its identity in state that outlives an edit (spec/layout.md §5).</summary>
     public sealed record Member(string Name, Ty Type, Seq<string> Was);
@@ -64,6 +79,8 @@ public abstract record Ty {
         Array a => a with { Element = a.Element.Homed(module) },
         Table t => t with { Element = t.Element.Homed(module) },
         Ref r => new Ref((Record)r.Target.Homed(module)),
+        View v => v with { Element = v.Element.Homed(module) },
+        Maybe m => new Maybe(m.Of.Homed(module)),
         _ => this,
     };
 
@@ -89,14 +106,33 @@ public abstract record Ty {
         Enum e => [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
         _ when this == Host || this is Ref => [PType.Ptr],
+        View { Count: not null } => [PType.Ptr],
+        View => [PType.Ptr, PType.Of(Kind.U64)],
+        // A view's length says that there is none, since no view has all ones; anything else has a bool beside it.
+        Maybe { Of: View } m => m.Of.Leaves,
+        Maybe m => [.. m.Of.Leaves, PType.Bool],
         _ => [],
     };
 
     /// <summary>Whether it is or holds an array, so it is no value: PIR's values are scalars and vectors.</summary>
     public bool HoldsArray => this is Array || (this is Record r && r.Members.Any(m => m.Type.HoldsArray));
 
+    /// <summary>Whether it is or holds a view.</summary>
+    public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);
+
+    /// <summary>
+    /// A view whose elements hold views, or whose type says its length; or a reference. It names one place for good, so it stands in a parameter or a
+    /// let and nowhere else: what lies there is a buffer of the function or its caller's, whichever way the code ran (spec/lang.md §11).
+    /// </summary>
+    public bool IsPlace => this is Ref or View { Count: not null } || (this is View v && v.Element.HoldsView);
+
+    /// <summary>Whether every pattern of bits is one of its values, so that bytes may become it.</summary>
+    public bool IsTotal => this switch {
+        Plain p => p.Type.IsInt, Enum => true, Array a => a.Element.IsTotal, Record r => r.Members.All(m => m.Type.IsTotal), _ => false,
+    };
+
     /// <summary>Whether some part of it was already refused, so it has no layout.</summary>
-    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
+    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is View v && v.Element.IsBroken) || (this is Maybe m && m.Of.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
 
     /// <summary>Every scalar and vector type in it, through its arrays: what it may hold, not its values.</summary>
     public IEnumerable<PType> Parts => this switch {
@@ -105,14 +141,10 @@ public abstract record Ty {
         _ => Leaves,
     };
 
-    /// <summary>A type as the source spells it.</summary>
-    public static string Spell(PType t) => !t.IsVector ? PType.Name(t.Kind)
-        : t.Kind == Kind.Fixed ? $"vec{t.Lanes}" : t.Kind == Kind.F32 ? $"f32x{t.Lanes}" : $"vec{t.Lanes}<{PType.Name(t.Kind)}>";
-
     /// <summary>The layout of a type that state, a command or a push block holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
         Plain p => Verifier.ToLayout(p.Type),
-        Enum e => new EnumType(System.Enum.Parse<Scalar>(e.Whole.Kind.ToString()), e.Set, Laid(e.Values), Laid(e.Retired)),
+        Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no layout"),
@@ -122,7 +154,8 @@ public abstract record Ty {
 
     /// <summary>The same for any memory of node code's, where a struct may also hold addresses, as the u64 each is.</summary>
     public LType InMemory() => this switch {
-        Plain { Type.Kind: Kind.Ptr } => LType.Of(Formats.Scalar.U64),
+        Plain { Type.Kind: Kind.Ptr } => LType.Of(Kind.U64),
+        View { Count: null } => new StructType([new Field("at", LType.Of(Kind.U64)), new Field("length", LType.Of(Kind.U64))]),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.InMemory())).ToArray()),
         Array a => new ArrayType(a.Element.InMemory(), a.Count),
         _ => ToLayout(),
@@ -130,16 +163,14 @@ public abstract record Ty {
 
     /// <summary>A predecessor's field type, from its descriptor: what <c>old.name</c> is.</summary>
     public static Ty FromLayout(LType t) => t switch {
-        ScalarType s => new Plain(PType.Of(KindOf(s.Kind))),
-        VecType v => new Plain(PType.Vec(KindOf(v.Element), v.Count)),
-        EnumType e => new Enum("old", PType.Of(KindOf(e.Whole)), e.Set, Named(e.Values), Named(e.Retired), null),
+        ScalarType s => new Plain(PType.Of(s.Kind)),
+        VecType v => new Plain(PType.Vec(v.Element, v.Count)),
+        EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null),
         StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
         _ => Unknown,
     };
 
     static Seq<Value> Named(Seq<EnumValue> values) => values.Select(v => new Value(v.Key, v.Number, v.Was)).ToArray();
-
-    static Kind KindOf(Scalar s) => System.Enum.Parse<Kind>(s.ToString());
 }
 
 /// <summary>
@@ -154,15 +185,15 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     /// <summary>Everything a scalar of the type can hold.</summary>
     public static Range Of(PType t) => t.Kind switch {
         Kind.Bool => new(0, 1),
-        Kind.Fixed => new(-Formats.Fixed.Max(FixedType.Fixed), Formats.Fixed.Max(FixedType.Fixed)),
-        Kind.Fixed32 => new(-Formats.Fixed.Max(FixedType.Fixed32), Formats.Fixed.Max(FixedType.Fixed32)),
+        Kind.Fixed64 => new(-Formats.Fixed.Max(Kind.Fixed64), Formats.Fixed.Max(Kind.Fixed64)),
+        Kind.Fixed32 => new(-Formats.Fixed.Max(Kind.Fixed32), Formats.Fixed.Max(Kind.Fixed32)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
         _ when t.IsInt => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
         _ => Any,
     };
 
-    public static IntType IntOf(PType t) => Enum.Parse<IntType>(t.Kind.ToString());
+    public static Kind IntOf(PType t) => t.Kind;
 
     public bool ExcludesZero => NotZero || Low > 0 || High < 0;
     public bool Within(Range r) => Low >= r.Low && High <= r.High;
@@ -225,7 +256,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     }
 
     /// <summary>The results of a fixed operation on raw ranges: each is monotonic in each operand, so corners bound it.</summary>
-    public static Range Fixed(Arith op, FixedType t, Range a, Range b) => op switch {
+    public static Range Fixed(Arith op, Kind t, Range a, Range b) => op switch {
         Pir.Arith.Add => Corners(a, b, (x, y) => Formats.Fixed.Add(t, (long)x, (long)y)),
         Pir.Arith.Sub => Corners(a, b, (x, y) => Formats.Fixed.Sub(t, (long)x, (long)y)),
         Pir.Arith.Mul => Corners(a, b, (x, y) => Formats.Fixed.Mul(t, (long)x, (long)y)),

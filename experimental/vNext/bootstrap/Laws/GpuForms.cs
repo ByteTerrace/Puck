@@ -82,7 +82,7 @@ public static class GpuForms {
             string Lane(int k) {
                 var from = (place % 2 == 0 ? "a" : "b", (k + (place / 2)) % 4);
                 switch (type.Kind) {
-                    case Kind.F32:
+                    case Kind.Float32:
                         return Def($"extract %d, {(k + place) % 4}");
                     case Kind.Bool:
                         return Def($"ne {Def($"and {Def($"extract %{from.Item1}, {from.Item2}")}, {Def($"const u32 {1 << k}")}")}, {Def("const u32 0")}");
@@ -99,9 +99,9 @@ public static class GpuForms {
         var out0 = f.Result.Kind == Kind.Bool ? results.Select(r => Def($"select {r}, {Def("const u32 3")}, {Def("const u32 5")}")).ToList() : results;
         string Give(Kind k, params Kind[] also) {
             var mine = f.Result.Kind == k || also.Contains(f.Result.Kind) ? out0 : [];
-            return Def($"vec vec4<{Word(k)}>, {string.Join(", ", mine.Concat(Enumerable.Range(0, 4 - mine.Count).Select(_ => Def($"const {Word(k)} 0"))).ToArray())}");
+            return Def($"vec {Word(k)}x4, {string.Join(", ", mine.Concat(Enumerable.Range(0, 4 - mine.Count).Select(_ => Def($"const {Word(k)} 0"))).ToArray())}");
         }
-        var (words, integers, reals) = (Give(Kind.U32, Kind.Bool), Give(Kind.I32), Give(Kind.F32));
+        var (words, integers, reals) = (Give(Kind.U32, Kind.Bool), Give(Kind.I32), Give(Kind.Float32));
         sb.Append($"  return {words}, {integers}, {reals}\n");
         return sb.Append("}\n").ToString();
     }

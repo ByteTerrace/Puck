@@ -8,8 +8,8 @@ laws: x86/ products/
 
 bug: a table's wide elements are written short
 in: bootstrap/Compiler/X64/Linker.cs
-- BitConverter.GetBytes(v).AsSpan(0, Selector.Size(t.Element.Kind))
-+ BitConverter.GetBytes(v).AsSpan(0, Math.Min(8, Selector.Size(t.Element.Kind)))
+- BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size)
++ BitConverter.GetBytes(v).AsSpan(0, Math.Min(8, t.Element.Kind.Size))
 laws: x86/
 
 bug: tables are not aligned

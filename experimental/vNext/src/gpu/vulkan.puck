@@ -109,7 +109,7 @@ export set SwapchainCreateFlagsKHR: u32 { none = 0 present_id_2 = 0x40 present_w
 
 export struct ClearValue { color: ClearColorValue }
 
-export struct ClearColorValue { float32: [f32; 4] }
+export struct ClearColorValue { float32: [float32; 4] }
 
 export struct PipelineExecutableStatisticValueKHR { u64: u64 }
 
@@ -201,7 +201,7 @@ export struct Extent3D { width: u32 height: u32 depth: u32 }
 
 export struct Rect2D { offset: Offset2D extent: Extent2D }
 
-export struct Viewport { x: f32 y: f32 width: f32 height: f32 minDepth: f32 maxDepth: f32 }
+export struct Viewport { x: float32 y: float32 width: float32 height: float32 minDepth: float32 maxDepth: float32 }
 
 export struct CommandPoolCreateInfo { sType: StructureType pNext: ptr flags: CommandPoolCreateFlags queueFamilyIndex: u32 }
 
@@ -275,11 +275,11 @@ export struct PipelineViewportStateCreateInfo {
 
 export struct PipelineRasterizationStateCreateInfo {
   sType: StructureType pNext: ptr flags: u32 depthClampEnable: u32 rasterizerDiscardEnable: u32 polygonMode: i32 cullMode: u32 frontFace: i32
-  depthBiasEnable: u32 depthBiasConstantFactor: f32 depthBiasClamp: f32 depthBiasSlopeFactor: f32 lineWidth: f32
+  depthBiasEnable: u32 depthBiasConstantFactor: float32 depthBiasClamp: float32 depthBiasSlopeFactor: float32 lineWidth: float32
 }
 
 export struct PipelineMultisampleStateCreateInfo {
-  sType: StructureType pNext: ptr flags: u32 rasterizationSamples: SampleCountFlags sampleShadingEnable: u32 minSampleShading: f32 pSampleMask: ptr
+  sType: StructureType pNext: ptr flags: u32 rasterizationSamples: SampleCountFlags sampleShadingEnable: u32 minSampleShading: float32 pSampleMask: ptr
   alphaToCoverageEnable: u32 alphaToOneEnable: u32
 }
 
@@ -289,7 +289,7 @@ export struct PipelineColorBlendAttachmentState {
 }
 
 export struct PipelineColorBlendStateCreateInfo {
-  sType: StructureType pNext: ptr flags: u32 logicOpEnable: u32 logicOp: i32 attachmentCount: u32 pAttachments: ptr blendConstants: [f32; 4]
+  sType: StructureType pNext: ptr flags: u32 logicOpEnable: u32 logicOp: i32 attachmentCount: u32 pAttachments: ptr blendConstants: [float32; 4]
 }
 
 export struct PipelineDynamicStateCreateInfo { sType: StructureType pNext: ptr flags: u32 dynamicStateCount: u32 pDynamicStates: ptr }

@@ -20,7 +20,7 @@ public static class SourcePrograms {
 
     sealed class Generator(Random rng, bool walks) {
         static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
-        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed", "fixed", "fixed32", "bool", "vec2", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
+        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed64", "fixed64", "fixed32", "bool", "fixed64x2", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
         /// <summary>The enums and the set by name: Phase is the module's own, and the others its neighbour's.</summary>
         public Dictionary<string, Names> Named { get; } = [];
         /// <summary>Whether the code being written is the neighbour's, which names its own types bare and knows no others.</summary>
@@ -45,8 +45,8 @@ public static class SourcePrograms {
         /// <summary>A type or a constant as the code being written names it.</summary>
         string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" ? "Kit." + name : name;
 
-        static BigInteger Low(string whole) => Int.MinOf(Enum.Parse<IntType>(whole, true));
-        static BigInteger High(string whole) => Int.MaxOf(Enum.Parse<IntType>(whole, true));
+        static BigInteger Low(string whole) => Int.MinOf(Kinds.Named(whole)!.Value);
+        static BigInteger High(string whole) => Int.MaxOf(Kinds.Named(whole)!.Value);
 
         /// <summary>Names with distinct numbers: some in a row, some the ends of the type, and some anywhere.</summary>
         Names Numbered(int count) {
@@ -98,11 +98,11 @@ public static class SourcePrograms {
             var have = scope.Where(v => v.Type == type).Select(v => v.Name).ToList();
             if (deep <= 0 || rng.Next(5) == 0) {
                 return have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : type switch {
-                    "bool" => Pick("true", "false"), "fixed" or "fixed32" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
+                    "bool" => Pick("true", "false"), "fixed64" or "fixed32" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
                     "i8" => Pick("0", "1", "-1", "5", "-128", "127"), "i16" => Pick("0", "1", "-1", "300", "-32768", "32767"), "u16" => Pick("0", "1", "255", "65535"),
                     "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
                     "Hue" or "Phase" or "Mask" => Any(type), "Duo" => $"{Said("Duo")}(hue = {Any("Hue")}, n = {Pick("0", "-1", "7")}, mask = {Any("Mask")})",
-                    "vec2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
+                    "fixed64x2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
                     "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
             }
@@ -110,9 +110,9 @@ public static class SourcePrograms {
             if (type is "u32" or "u64" && rng.Next(6) == 0) {
                 return rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")}({V(type)}, {V(type)})" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")}({V(type)})";
             }
-            if (memory && rng.Next(6) == 0 && type is "i64" or "i32" or "fixed" or "u64" or "Pair" or "u8") {
+            if (memory && rng.Next(6) == 0 && type is "i64" or "i32" or "fixed64" or "u64" or "Pair" or "u8") {
                 return type switch {
-                    "i64" => $"Room(p).seats[{V("u32")}]", "i32" => $"Room(p).pairs[{V("u32")}].n", "fixed" => $"Room(p).pairs[{V("u32")}].f", "u64" => $"Room(p).pairs[{V("u32")}].w", "u8" => $"load(u8, p + {rng.Next(64)})", _ => $"Room(p).pairs[{V("u32")}]",
+                    "i64" => $"Room(p).seats[{V("u32")}]", "i32" => $"Room(p).pairs[{V("u32")}].n", "fixed64" => $"Room(p).pairs[{V("u32")}].f", "u64" => $"Room(p).pairs[{V("u32")}].w", "u8" => $"load(u8, p + {rng.Next(64)})", _ => $"Room(p).pairs[{V("u32")}]",
                 };
             }
             if (memory && rng.Next(5) == 0 && type is "Hue" or "Phase" or "Duo") {
@@ -123,13 +123,13 @@ public static class SourcePrograms {
             if (rng.Next(12) == 0 && type is "u32" or "i16") {
                 return type == "u32" ? Said("most") : $"{Said("weights")}[{V("u32")}]";
             }
-            if (rng.Next(9) == 0 && type is "i32" or "fixed" or "u64") {
-                return type == "i32" ? $"({V(kit || rng.Next(2) == 0 ? "Duo" : "Pair")}).n" : kit ? Value(type, 0) : type == "u64" ? $"({V("Pair")}).w" : rng.Next(3) == 0 ? $"({V("Pair")}).f" : $"({V("vec2")}).{Pick("x", "y")}";
+            if (rng.Next(9) == 0 && type is "i32" or "fixed64" or "u64") {
+                return type == "i32" ? $"({V(kit || rng.Next(2) == 0 ? "Duo" : "Pair")}).n" : kit ? Value(type, 0) : type == "u64" ? $"({V("Pair")}).w" : rng.Next(3) == 0 ? $"({V("Pair")}).f" : $"({V("fixed64x2")}).{Pick("x", "y")}";
             }
             return type switch {
-                "vec2" => rng.Next(9) switch {
-                    0 or 1 => $"({V("fixed")}, {V("fixed")})", 2 => $"({V("vec2")} * {V("fixed")})", 3 => $"{Pick("min", "max")}({V("vec2")}, {V("vec2")})", 4 => $"clamp({V("vec2")}, (-4, -1), (4, 1))",
-                    5 => $"(if {V("bool")} then {V("vec2")} else {V("vec2")})", 6 => Pick($"(-{V("vec2")})", $"abs({V("vec2")})"), 7 => $"({V("vec2")} / {V("fixed")})", _ => $"({V("vec2")} {Pick("+", "-")} {V("vec2")})",
+                "fixed64x2" => rng.Next(9) switch {
+                    0 or 1 => $"({V("fixed64")}, {V("fixed64")})", 2 => $"({V("fixed64x2")} * {V("fixed64")})", 3 => $"{Pick("min", "max")}({V("fixed64x2")}, {V("fixed64x2")})", 4 => $"clamp({V("fixed64x2")}, (-4, -1), (4, 1))",
+                    5 => $"(if {V("bool")} then {V("fixed64x2")} else {V("fixed64x2")})", 6 => Pick($"(-{V("fixed64x2")})", $"abs({V("fixed64x2")})"), 7 => $"({V("fixed64x2")} / {V("fixed64")})", _ => $"({V("fixed64x2")} {Pick("+", "-")} {V("fixed64x2")})",
                 },
                 "Hue" or "Phase" => rng.Next(kit ? 5 : 7) switch {
                     0 or 1 => $"(if {V("bool")} then {V(type)} else {V(type)})", 2 => $"{Said(type)}({V(Named[type].Whole)})", 3 => $"{(type == "Hue" ? Said("hues") : "phases")}[{V("u32")}]",
@@ -139,22 +139,22 @@ public static class SourcePrograms {
                     0 => $"(if {V("bool")} then {V("Mask")} else {V("Mask")})", 1 => $"{Said("Mask")}({V(Named["Mask"].Whole)})", 2 => $"(~{V("Mask")})", 3 => $"({V("Duo")}).mask", _ => $"({V("Mask")} {Pick("&", "|", "^")} {V("Mask")})",
                 },
                 "Duo" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Duo")} else {V("Duo")})" : $"{Said("Duo")}(hue = {V("Hue")}, n = {V("i32")}, mask = {V("Mask")})",
-                "Pair" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Pair")} else {V("Pair")})" : $"Pair(n = {V("i32")}, f = {V("fixed")}, w = {V("u64")})",
+                "Pair" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Pair")} else {V("Pair")})" : $"Pair(n = {V("i32")}, f = {V("fixed64")}, w = {V("u64")})",
                 "bool" => rng.Next(7) switch {
                     5 => Pick(kit ? ["Hue", "Mask"] : ["Hue", "Phase", "Mask"]) is var e ? $"({V(e)} {Pick("==", "!=")} {V(e)})" : "", 6 => $"({V("Mask")} & {V("Mask")} {Pick("==", "!=")} {Said("Mask")}.none)",
                     4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
                     0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
-                    _ => Pick([.. Whole, "i32", "u32", "fixed", "fixed", "fixed32"]) is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
+                    _ => Pick([.. Whole, "i32", "u32", "fixed64", "fixed64", "fixed32"]) is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
                 },
-                "fixed" => rng.Next(10) switch {
-                    0 => $"clamp({V("fixed")}, -4, 4)", 1 => $"({V("fixed")} / {V("fixed")})", 2 => $"fixed({V(Pick(Whole))})", 3 => $"abs({V("fixed")})",
-                    4 => $"(if {V("bool")} then {V("fixed")} else {V("fixed")})", 5 => $"{Pick("min", "max")}({V("fixed")}, {V("fixed")})", 6 => $"(-{V("fixed")})", 7 => $"wide({V("fixed32")})",
-                    _ => $"({V("fixed")} {Pick("+", "-", "*")} {V("fixed")})",
+                "fixed64" => rng.Next(10) switch {
+                    0 => $"clamp({V("fixed64")}, -4, 4)", 1 => $"({V("fixed64")} / {V("fixed64")})", 2 => $"fixed64({V(Pick(Whole))})", 3 => $"abs({V("fixed64")})",
+                    4 => $"(if {V("bool")} then {V("fixed64")} else {V("fixed64")})", 5 => $"{Pick("min", "max")}({V("fixed64")}, {V("fixed64")})", 6 => $"(-{V("fixed64")})", 7 => $"fixed64({V("fixed32")})",
+                    _ => $"({V("fixed64")} {Pick("+", "-", "*")} {V("fixed64")})",
                 },
                 // Nothing is computed in a fixed32: it is widened first (T005).
                 "fixed32" => rng.Next(6) switch {
                     0 => $"clamp({V("fixed32")}, -4, 4)", 1 => $"{Pick("min", "max")}({V("fixed32")}, {V("fixed32")})", 2 => $"(if {V("bool")} then {V("fixed32")} else {V("fixed32")})", 3 => $"abs({V("fixed32")})",
-                    _ => $"narrow({V("fixed")})",
+                    _ => $"fixed32({V("fixed64")})",
                 },
                 _ => rng.Next(18) switch {
                     16 => Pick(kit ? ["Hue", "Mask"] : ["Hue", "Phase", "Mask"]) is var of ? Pick($"{type}({V(of)})", $"wrap({type}({V(of)}))", $"sat({type}({V(of)}))") : "",
@@ -163,9 +163,9 @@ public static class SourcePrograms {
                         $"(if {whole}({n}) {Pick("<", "<=")} {rng.Next(1, 6)}{(whole[0] == 'i' ? $" and {whole}({n}) >= {rng.Next(-1, 2)}" : "")} then primes[{whole}({n})] else {V(type)})",
                     0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
-                    7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed")})", 8 when type == "u32" => $"primes[{V("u32")}]",
+                    7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed64")})", 8 when type == "u32" => Pick($"primes[{V("u32")}]", $"crc32({V("u32")}, {V("u64")})"),
                     8 when type == "u128" => $"{Pick("mul_wide", "clmul")}({V("u64")}, {V("u64")})", 8 when type == "i128" => $"mul_wide({V("i64")}, {V("i64")})",
-                    8 when type == "u64" => $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed")}))",
+                    8 when type == "u64" => $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed64")}))",
                     9 or 10 => Pick([.. Whole.Where(w => w != type)]) is var from ? Pick($"{type}({V(from)})", $"wrap({type}({V(from)}))", $"sat({type}({V(from)}))") : "",
                     11 => $"clamp({V(type)}, 1, 100)", 12 => $"clamp({V(type)}, {V(type)}, {V(type)})", 13 => type[0] == 'i' ? Pick($"abs({V(type)})", $"(-{V(type)})") : $"(~{V(type)})",
                     _ => $"({V(type)} {Pick("+", "-", "*")} {V(type)})",
@@ -239,7 +239,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(5) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).seats[{Value("u32", 2)}] = {Value("i64", 2)}", 1 => $"Room(p).pairs[{Value("u32", 2)}].n = {Value("i32", 2)}", 2 => $"Room(p).pairs[{Value("u32", 1)}] = {Value("Pair", 2)}",
-                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 1)}, {Value("u64", 1)})",
+                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 1)}, {Value("u64", 1)})",
                 });
                 return;
             }
@@ -294,8 +294,8 @@ public static class SourcePrograms {
                 default: {
                     var targets = scope.Where(v => v.Mutable).ToList();
                     var (name, type, _) = targets[rng.Next(targets.Count)];
-                    if (type is "vec2" or "Pair" or "Duo" && rng.Next(2) == 0) {
-                        var (part, of) = type switch { "vec2" => (Pick("x", "y"), "fixed"), "Duo" => Pick("hue", "n", "mask") is var d ? (d, d switch { "hue" => "Hue", "n" => "i32", _ => "Mask" }) : default, _ => Pick("n", "f", "w") is var m ? (m, m switch { "n" => "i32", "f" => "fixed", _ => "u64" }) : default };
+                    if (type is "fixed64x2" or "Pair" or "Duo" && rng.Next(2) == 0) {
+                        var (part, of) = type switch { "fixed64x2" => (Pick("x", "y"), "fixed64"), "Duo" => Pick("hue", "n", "mask") is var d ? (d, d switch { "hue" => "Hue", "n" => "i32", _ => "Mask" }) : default, _ => Pick("n", "f", "w") is var m ? (m, m switch { "n" => "i32", "f" => "fixed64", _ => "u64" }) : default };
                         Line($"{name}.{part} = {Value(of, 3)}");
                         break;
                     }
@@ -373,9 +373,9 @@ public static class SourcePrograms {
             // Past 16 names a match looks for its arm by halving.
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
-            sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed w: u64 }\nstruct Given { value: i64 odd: bool }\n");
+            sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
             sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
-                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "vec2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\n");
+                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\n");
             sb.Append($"const primes: [u32; 5] = (2, 3, 5, 7, 11)\nconst phases: [Phase; 3] = ({Any("Phase")}, {Any("Phase")}, {Any("Phase")})\nfn none(v: i32) {{ let same = v }}\n");
             if (walks) {
                 sb.Append("struct Item { flags: u32 value: u32 kind: u8 step: u32 score: i64 }\nfn raise(item: &Item, by: u32) { if item.flags & 1 == 0 { item.value = wrap(item.value + by + item.step) } }\n");
@@ -410,7 +410,7 @@ public static class SourcePrograms {
         }
     }
 
-    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "vec2"), ("q", "Pair"),
+    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("q", "Pair"),
         ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
     /// <summary>Every scalar of a program's state, or of the struct its node code is given, and where it lies.</summary>
@@ -419,9 +419,9 @@ public static class SourcePrograms {
         IEnumerable<(int, PType)> Of(int at, string type) => named.TryGetValue(type, out var of) ? Of(at, of.Whole) : type switch {
             "Duo" => Of(at + duo.Offsets["hue"], "Hue").Concat(Of(at + duo.Offsets["n"], "i32")).Concat(Of(at + duo.Offsets["mask"], "Mask")),
             "bool" => [(at, PType.Bool)],
-            "vec2" => [(at, PType.Fixed), (at + 8, PType.Fixed)],
-            "Pair" => [(at + pair.Offsets["n"], PType.I32), (at + pair.Offsets["f"], PType.Fixed), (at + pair.Offsets["w"], PType.Of(Kind.U64))],
-            _ => [(at, PType.Of(Enum.Parse<Kind>(type, true)))],
+            "fixed64x2" => [(at, PType.Fixed64), (at + 8, PType.Fixed64)],
+            "Pair" => [(at + pair.Offsets["n"], PType.I32), (at + pair.Offsets["f"], PType.Fixed64), (at + pair.Offsets["w"], PType.Of(Kind.U64))],
+            _ => [(at, PType.Of(Kinds.Named(type)!.Value))],
         };
         var leaves = Fields.SelectMany(f => Of(ticks ? product.State.Locate(f.Name).Offset : product.Symbol.Placement("Room").Offsets[f.Name], f.Type));
         if (ticks) {
@@ -436,8 +436,8 @@ public static class SourcePrograms {
     /// an end of its type; or any.
     /// </summary>
     static BigInteger Start(Random rng, PType t, IReadOnlyList<BigInteger> said) {
-        var (low, high) = t.Kind == Kind.Bool ? (0, 1) : t.IsFixed ? (-Formats.Fixed.Max(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32), Formats.Fixed.Max(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32))
-            : (Int.MinOf(Enum.Parse<IntType>(t.Kind.ToString())), Int.MaxOf(Enum.Parse<IntType>(t.Kind.ToString())));
+        var (low, high) = t.Kind == Kind.Bool ? (0, 1) : t.IsFixed ? (-Formats.Fixed.Max(t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32), Formats.Fixed.Max(t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32))
+            : (Int.MinOf(t.Kind), Int.MaxOf(t.Kind));
         var v = rng.Next(5) switch {
             0 => low, 1 => high,
             2 or 3 when said.Count > 0 => (said[rng.Next(said.Count)] * (t.IsFixed ? 65536 : 1)) + rng.Next(-1, 2),

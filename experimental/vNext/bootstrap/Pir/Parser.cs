@@ -251,17 +251,8 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
-        if (t.Text is "vec2" or "vec3" or "vec4") {
-            Expect("<");
-            var e = Take(T.Word, "a scalar type");
-            Expect(">");
-            return PType.Vec(Scalar(e), t.Text[3] - '0');
-        }
-        return PType.Of(Scalar(t));
+        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed64, fixed32, snorm16, float16, float32, ptr, or x2 to x4 after one for a vector)", t.Text);
     }
-
-    static Kind Scalar(Token t) => Enum.TryParse<Kind>(t.Text, ignoreCase: true, out var k) && PType.Name(k) == t.Text
-        ? k : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed, fixed32, snorm16, f16, f32, ptr, vecN<...>)", t.Text);
 
     PushBlock Push() {
         Expect("push");
@@ -404,11 +395,11 @@ public sealed class Parser {
                 }
                 return new Const(One(type), lanes.ToArray());
             }
-            case "clmul": {
+            case "clmul" or "crc32": {
                 var x = Use();
                 Expect(",");
                 var y = Use();
-                return new MultiplyWide(One(PType.Of(Kind.U128)), x, y, true);
+                return op.Text == "clmul" ? new MultiplyWide(One(PType.Of(Kind.U128)), x, y, true) : new Checksum(One(PType.Of(Kind.U32)), x, y);
             }
             case "add" or "sub" or "mul" or "div" or "rem" or "min" or "max" or "and" or "or" or "xor" or "shl" or "shr" or "rotl" or "rotr": {
                 var mode = Mode.Proved;
