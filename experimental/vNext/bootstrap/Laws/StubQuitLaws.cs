@@ -152,6 +152,7 @@ public static partial class StubLaws {
         string[] play = ["run", root, "--play", "slice", Hex(Digest.Of(tape)), "--switch", "25", Hex(edit.Plan.Hash)];
         string[] from = [];
         var start = 0;
+        var late = new Random(25);    // a quit is asked up to 40 ms after the line that prompts it, as a person's comes
         foreach (var cut in new[] { 1, 24, 25, 40, 40 }) {
             var until = cut == 40 ? prefix + "its recording is played, and it is dormant" : Line(model[cut]);
             using var p = Start([.. play, .. from]);
@@ -160,6 +161,8 @@ public static partial class StubLaws {
                 Assert.True(lines.Contains(until), $"the replay reaches {until}; it said:\n{string.Join('\n', lines.TakeLast(5))}");
                 if (cut == 40) {
                     Thread.Sleep(50); // let the tick thread enter the indefinite wait
+                } else {
+                    Thread.Sleep(late.Next(0, 40));
                 }
                 lines.AddRange(Quit(p));
                 if (start > 0) {
