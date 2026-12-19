@@ -211,8 +211,24 @@ public static unsafe class GpuLinuxLaws {
     /// frame thread never stalls past the 100 ms bound, and present_wait2's observations pace it at the display's rate.
     /// Under gamescope (GAMESCOPE_WAYLAND_DISPLAY set) the window keeps the output's size, so no rebuild is expected.
     /// </summary>
+    /// <remarks>
+    /// The game has no JIT, and this law's own code has: .NET replaces a method some 0.3 s after it first ran, and stops every thread to do it, which on
+    /// a busy machine held a frame for up to 20 ms, mostly at frames 16 to 22. So the law runs in a child that compiles each method once, fully
+    /// (<see cref="ChildRun"/>), and a short session, which judges nothing, has it all compiled before the one that is measured.
+    /// </remarks>
     [Law("gpu-linux/present", Slow = true)]
     public static void Present() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        if (InChild("gpu-linux/present")) {
+            return;
+        }
+        Presented(30, [(8, 800, 450), (16, 960, 540)], false);
+        Presented(300, [(90, 800, 450), (180, 960, 540)], true);
+    }
+
+    static void Presented(int Frames, (int At, uint W, uint H)[] asks, bool judged) {
         using var s = new Session(640, 360);
         var (_, bytes) = SliceProgram();
         var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
@@ -231,7 +247,6 @@ public static unsafe class GpuLinuxLaws {
             }) { Name = "swapchain worker", IsBackground = true };
             var platform = new Thread(() => {
                 var step = 0;
-                (int At, uint W, uint H)[] asks = [(90, 800, 450), (180, 960, 540)];
                 while (Volatile.Read(ref quit) == 0) {
                     s.Os.Call("pump", s.Os.Table, s.Os.Os, s.Os.Ring);
                     foreach (var e in s.Os.Drain()) {
@@ -249,17 +264,29 @@ public static unsafe class GpuLinuxLaws {
             }) { Name = "platform", IsBackground = true };
             worker.Start();
             platform.Start();
-            const int Frames = 300;
             var gaps = new List<double>();
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var last = started;
             ulong began = 0;
+            var skips = new List<(int Frame, ulong Id, uint Count, uint Build)>();   // starts the pacer skipped, and the swapchain it was on
+            var latency = new Dictionary<ulong, double>();                           // a present's first pixel after its start, ms, once its clock says
+            var pixels = new Dictionary<ulong, (ulong Ns, int Frame)>();             // and the pixel itself
+            var frameOf = new Dictionary<ulong, int>();
+            var waits = new Dictionary<ulong, (ulong Ns, int Frame)>();              // when a present took effect, where the wait for it blocked until then
             var shown = 0;
             var handoverFrames = new List<int>();
             var handed = 0u;
             var sources = new Dictionary<uint, int>();
             var stalls = new List<string>();
             var presented = new HashSet<string>();
+            void Seen(int back) {
+                var old = (nint)s.Os.Gpu("record", s.Gpu, back);
+                if (*(ulong*)(old + GpuPaceLaws.O("k_seen")) is > 0 and var pixel) {
+                    var id = *(ulong*)(old + GpuPaceLaws.O("k_id"));
+                    latency[id] = (pixel - (double)*(ulong*)(old + GpuPaceLaws.O("k_start"))) / 1e6;
+                    pixels[id] = (pixel, frameOf.GetValueOrDefault(id, -1));
+                }
+            }
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
                 // the frame thread waits for its start, as the node's does (frames.puck): the pacer, not the wait for n - 2, paces
@@ -273,6 +300,11 @@ public static unsafe class GpuLinuxLaws {
                     presented.Add($"{at >> 32}x{at & 0xFFFFFFFF}");
                     shown++;
                 }
+                if (t != 0xFFFFFFFF && *(uint*)(s.Gpu + 216) is > 0 and var observations
+                    && *(uint*)((nint)s.Os.Gpu("record", s.Gpu, 0) + GpuPaceLaws.O("k_wait")) >= 100_000) {   // gpu.puck's blocked: one that returned sooner says when it was asked
+                    var newest = s.Gpu + 14336 + 16 * (nint)((observations - 1) & 63);
+                    waits.TryAdd(*(ulong*)newest, (*(ulong*)(newest + 8), frameOf.GetValueOrDefault(*(ulong*)newest, -1)));
+                }
                 last = System.Diagnostics.Stopwatch.GetTimestamp();
                 // A frame's time is from the start of the one before to its own, as the node reports it (spec/frame.md §5): what
                 // follows a queued present, the handover of a new swapchain, is late for no refresh unless it delays the next start.
@@ -280,7 +312,12 @@ public static unsafe class GpuLinuxLaws {
                 var start = t == 0xFFFFFFFF ? 0 : *(ulong*)(row + GpuPaceLaws.O("k_began"));
                 gaps.Add(start == 0 || began == 0 ? 0 : (start - began) / 1e6);
                 began = start == 0 ? began : start;
-                if (gaps[^1] > 25) {
+                if (start != 0 && *(uint*)(row + GpuPaceLaws.O("k_skipped")) is > 0 and var count) {
+                    skips.Add((f, *(ulong*)(row + GpuPaceLaws.O("k_id")), count, *(uint*)(s.Gpu + 200)));
+                }
+                frameOf[*(ulong*)(row + GpuPaceLaws.O("k_id"))] = f;
+                Seen(32);
+                if (gaps[^1] > 1.35 * (ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6 && gaps[^1] > 5) {
                     // where a long one went: the parts of the frame before, then what lay between, the pacer's skips and its clock
                     var before = (nint)s.Os.Gpu("record", s.Gpu, 1);
                     string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait", "handover"];
@@ -301,16 +338,23 @@ public static unsafe class GpuLinuxLaws {
                     handed = h;
                 }
             }
+            for (var back = 0; back < 32; back++) {
+                Seen(back);
+            }
             var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            var out_ = judged ? Console.Out : TextWriter.Null;
             string[] clocks = ["nothing", "IMAGE_FIRST_PIXEL_OUT", "present_wait2's returns"];
-            Console.WriteLine($"clock: {string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"{(k.Key < clocks.Length ? clocks[k.Key] : $"source {k.Key}")} for {k.Value} frames"))}; paced cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3} ms");
+            out_.WriteLine($"clock: {string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"{(k.Key < clocks.Length ? clocks[k.Key] : $"source {k.Key}")} for {k.Value} frames"))}; paced cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3} ms");
             foreach (var stall in stalls) {
-                Console.WriteLine("stall: " + stall);
+                out_.WriteLine("stall: " + stall);
             }
             Thread.Sleep(200);          // the worker retires what the last frames released
             Volatile.Write(ref quit, 1);
             worker.Join();
             platform.Join();
+            if (!judged) {
+                return;
+            }
             var g = s.Gpu;
             var (frames, builds, retired, skipped, handovers) = (*(ulong*)(g + 192), *(uint*)(g + 200), *(uint*)(g + 204), *(uint*)(g + 208), *(uint*)(g + 212));
             var extent = (ulong)s.Os.Gpu("extent", g);
@@ -339,9 +383,21 @@ public static unsafe class GpuLinuxLaws {
                 : observedIntervals.Count > 10 ? (observedIntervals[observedIntervals.Count / 2], "present_wait2's median interval")
                 : (target, "nothing measured it: the frame thread's target");
             Console.WriteLine($"display: {(variable is null ? "VRR unknown" : variable.Value ? "variable refresh" : "fixed refresh")} ({how}); frames measured against {refresh:F3} ms ({source}); present timing refreshDuration {refreshDuration} ns, refreshInterval {refreshInterval} ns");
-            // a frame past that period by more than 1 ms, and whether it is a stall (1.5 periods) or follows a handover
+            // a frame past that period by more than 1 ms, and whether it is a stall (1.5 periods, and one more for each start the pacer
+            // skipped before it) or follows a handover
             var late = gaps.Select((ms, i) => (ms, i)).Skip(1).Where(x => x.ms > refresh + 1).ToList();
-            var missed = late.Count(x => x.ms > refresh * 1.5);
+            // A start that comes late is no refresh missed when its frame was still shown one refresh after the one before: the queue covered it.
+            // Only a frame seen to be so is excused; one whose times nothing gave exactly counts as missed.
+            var long_ = late.Where(x => x.ms > refresh * (1.5 + skips.Where(k => k.Frame == x.i).Sum(k => (double)k.Count))).Select(x => x.i).ToList();
+            var covered = long_.Where(f => OnTime(f, refresh, pixels) || OnTime(f, refresh, waits)).ToList();
+            var missed = long_.Count - covered.Count;
+            Console.WriteLine($"late starts whose frame was shown on time all the same: {(covered.Count == 0 ? "none" : string.Join(" ", covered.Select(f => $"{f}:{gaps[f]:F1}")))}");
+            var (unallowed, queue) = Skips(skips, latency, refresh);
+            Console.WriteLine($"skipped to empty the queue: {(queue.Count == 0 ? "none" : string.Join("; ", queue))}");
+            // what the display did, where its clock said: a skip that helps leaves its frame one refresh after the one before, so a
+            // longer interval is a frame that came late for its refresh, and is what the pacer skips for
+            var shownLate = pixels.Keys.Order().Where(id => pixels.ContainsKey(id - 1)).Select(id => (pixels[id].Frame, Ms: (pixels[id].Ns - (double)pixels[id - 1].Ns) / 1e6)).Where(x => x.Ms > refresh * 1.5).ToList();
+            Console.WriteLine($"presented frames shown more than a refresh after the one before, of {pixels.Count} whose first pixel a clock gave: {(shownLate.Count == 0 ? "none" : string.Join(" ", shownLate.Select(x => $"{x.Frame}:{x.Ms:F1}")))}");
             var afterHandover = late.Count(x => handoverFrames.Any(hf => x.i >= hf && x.i <= hf + 2));
             var ns = Math.Min(*(uint*)(g + 232), 64u);
             var scans = Enumerable.Range(0, (int)ns).Select(i => (Id: *(ulong*)(g + 15360 + 16 * i), Ns: *(ulong*)(g + 15360 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
@@ -353,13 +409,14 @@ public static unsafe class GpuLinuxLaws {
             Console.WriteLine($"present{(gamescope ? " (under gamescope)" : $" (under {compositor})")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
                 $"frames over one refresh by more than 1 ms: {late.Count} [{string.Join(" ", late.Select(x => $"{x.i}:{x.ms:F1}"))}], {missed} of them missed vblanks (over 1.5 refreshes), {afterHandover} within two frames of a handover (handovers at frames {string.Join(" ", handoverFrames)}); {builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
                 $"present observations {n}, interval median {(intervals.Count > 0 ? intervals[intervals.Count / 2] : 0):F2} ms; scan-out timestamps {ns} (IMAGE_FIRST_PIXEL_OUT), interval median {(scanIntervals.Count > 0 ? scanIntervals[scanIntervals.Count / 2] : 0):F2} ms, min {(scanIntervals.Count > 0 ? scanIntervals[0] : 0):F2}, max {(scanIntervals.Count > 0 ? scanIntervals[^1] : 0):F2}, the last {lag:F0} ms before now; sizes: {string.Join(", ", sizes)}; features 0x{s.Features:x}");
-            Assert.True(frames >= Frames - 10, $"frames presented: {frames} of {Frames}");
+            Assert.True(frames >= (ulong)(Frames - 10), $"frames presented: {frames} of {Frames}");
             Assert.True(sorted[^1] < 150, $"the frame thread never stalls past its bounds: the longest frame took {sorted[^1]:F1} ms");
             Assert.Equal(2, sizes.Count, "two size events");
             Assert.Equal((960UL, 540UL), (extent >> 32, extent & 0xFFFFFFFF), "the swapchain follows the window to its last size");
             Assert.Equal(builds - 1, retired, "every replaced swapchain retired");
             Assert.True(handovers <= 2 * 2, $"the frame thread handed over {handovers} times for 2 resizes: at most twice a resize (the size event's check, the driver's ask), never again for one swapchain's SUBOPTIMAL");
             Assert.Equal(0, missed, "no missed vblank");
+            Assert.True(unallowed.Count == 0, $"starts are skipped only as spec/frame.md §6 allows: {string.Join("; ", unallowed)}");
             if (gamescope) {
                 Assert.True((s.Features & 16) != 0, "under gamescope the WSI layer gives present timing with IMAGE_FIRST_PIXEL_OUT");
             }
@@ -387,6 +444,73 @@ public static unsafe class GpuLinuxLaws {
         }
     }
 
+    /// <summary>Whether the frame's present is known to have taken effect one refresh after the present before it, by times of one source.</summary>
+    internal static bool OnTime(int frame, double refresh, Dictionary<ulong, (ulong Ns, int Frame)> shown) =>
+        shown.Any(x => x.Value.Frame == frame && shown.TryGetValue(x.Key - 1, out var before) && Math.Abs((x.Value.Ns - (double)before.Ns) / 1e6 - refresh) < refresh / 4);
+
+    /// <summary>The rule that excuses a late start, on presents made up for it: only a frame seen one refresh after the one before is on time.</summary>
+    [Law("gpu-linux/on-time")]
+    public static void OnTimeRule() {
+        static bool Judged(params (ulong Id, double Ms, int Frame)[] shown) => OnTime(12, 16.7, shown.ToDictionary(x => x.Id, x => ((ulong)(x.Ms * 1e6), x.Frame)));
+        Assert.True(Judged((12, 100, 11), (13, 116.9, 12)), "shown one refresh after the one before");
+        Assert.True(!Judged((12, 100, 11), (13, 133.4, 12)), "two refreshes after: one passed without a new frame");
+        Assert.True(!Judged((12, 100, 11), (13, 104, 12)), "no refresh after: these times are not the display's");
+        Assert.True(!Judged((13, 116.7, 12)), "nothing says when the one before was shown");
+        Assert.True(!Judged((11, 83.3, 10), (12, 100, 11), (14, 133.4, 13)), "nothing says when it was shown");
+        Assert.True(!Judged((11, 100, 10), (13, 116.7, 12)), "a present between the two has no time, so one refresh holds two");
+    }
+
+    /// <summary>The rule gpu-linux/present holds the pacer's skips to, on runs made up for it: each bound is passed and broken.</summary>
+    [Law("gpu-linux/skips")]
+    public static void SkipRule() {
+        List<string> Broken(params (ulong Id, uint Count, double Before, double After)[] runs) {
+            var latency = new Dictionary<ulong, double>();
+            foreach (var (id, _, before, after) in runs) {
+                (latency[id - 1], latency[id]) = (before, after);
+            }
+            return Skips([.. runs.Select(k => ((int)k.Id, k.Id, k.Count, 1u))], latency, 11.1).Unallowed;
+        }
+        Assert.Equal(0, Broken((20, 1, 16, 5), (26, 1, 16, 5), (32, 1, 16, 5)).Count, "skips that helped may follow each other");
+        Assert.Equal(0, Broken((20, 1, 16, 16), (26, 1, 16, 16), (146, 1, 16, 16), (386, 1, 16, 16)).Count, "after two that changed nothing, 120 frames, then 240");
+        Assert.Equal(1, Broken((20, 1, 16, 16), (26, 1, 16, 16), (145, 1, 16, 16)).Count, "119 frames after the second is too soon");
+        Assert.Equal(1, Broken((20, 1, 16, 16), (26, 1, 16, 16), (146, 1, 16, 16), (385, 1, 16, 16)).Count, "239 frames after the third is too soon");
+        Assert.Equal(0, Broken((20, 8, 100, 5)).Count, "eight starts");
+        Assert.Equal(1, Broken((20, 9, 100, 5)).Count, "nine starts are too many");
+    }
+
+    /// <summary>
+    /// The starts the pacer skipped to empty the queue, held to spec/frame.md §6: it skips once and sees what that changed. Where it
+    /// changed nothing twice on one swapchain the compositor holds frames that long, and it asks again only 120 frames after, then
+    /// 240 and so on. Whether a skip changed anything is read here from the frames' own latency, start to first pixel, across it, and
+    /// not from the pacer's count; one whose latency no clock gave counts neither way. Gives what breaks the rule, and each skip.
+    /// </summary>
+    internal static (List<string> Unallowed, List<string> All) Skips(List<(int Frame, ulong Id, uint Count, uint Build)> skips, Dictionary<ulong, double> latency, double refresh) {
+        var (unallowed, all) = (new List<string>(), new List<string>());
+        foreach (var swapchain in skips.GroupBy(k => k.Build)) {
+            var futile = 0;
+            ulong last = 0;
+            foreach (var (frame, id, count, _) in swapchain.OrderBy(k => k.Id)) {
+                var wait = futile < 2 ? 0 : 30UL << futile;
+                if (id - last < wait) {
+                    unallowed.Add($"frame {frame} skipped {count}, {id - last} frames after the last of {futile} skips that changed nothing, where {wait} must pass");
+                }
+                if (count > 8) {
+                    unallowed.Add($"frame {frame} skipped {count} starts, and eight are the most");
+                }
+                var before = Enumerable.Range(1, 16).Select(k => id - (ulong)k).Where(latency.ContainsKey).Select(k => (double?)latency[k]).FirstOrDefault();
+                var after = Enumerable.Range(0, 16).Select(k => id + (ulong)k).Where(latency.ContainsKey).Select(k => (double?)latency[k]).FirstOrDefault();
+                if (before is null || after is null) {
+                    all.Add($"frame {frame} {count}, and no clock said what it changed");
+                    continue;
+                }
+                var helped = before - after > refresh / 2;
+                (futile, last) = helped ? (futile, last) : (futile + 1, id);
+                all.Add($"frame {frame} {count}, start to first pixel {before:F1} then {after:F1} ms, {(helped ? "which helped" : "which changed nothing")}");
+            }
+        }
+        return (unallowed, all);
+    }
+
     /// <summary>
     /// The window, input and gpu laws again, nested in gamescope (the compositor of SteamOS's Gaming Mode) through its
     /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also get
@@ -403,8 +527,8 @@ public static unsafe class GpuLinuxLaws {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: no session for gamescope to nest in");
         }
-        var lines = ChildRun.Of([.. ChildRun.Only("gpu-linux/present", "gpu-linux/shape"), "os-linux/"], under: ["/usr/bin/gamescope", "-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", OsLinuxLaws.NestedRate(), "--"]).Lines;
-        var mine = lines.Where(l => l.StartsWith("present", StringComparison.Ordinal) || l.StartsWith("display:", StringComparison.Ordinal) || l.StartsWith("pass ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
+        var lines = ChildRun.Of([.. ChildRun.Only("gpu-linux/present", "gpu-linux/shape"), "os-linux/"], start => start.Environment[ChildVariable] = "1", ["/usr/bin/gamescope", "-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", OsLinuxLaws.NestedRate(), "--"]).Lines;
+        var mine = lines.Where(l => l.StartsWith("present", StringComparison.Ordinal) || l.StartsWith("skipped ", StringComparison.Ordinal) || l.StartsWith("late starts ", StringComparison.Ordinal) || l.StartsWith("stall: ", StringComparison.Ordinal) || l.StartsWith("display:", StringComparison.Ordinal) || l.StartsWith("pass ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
         foreach (var l in mine) {
             Console.WriteLine("gamescope: " + l);
         }
@@ -519,7 +643,8 @@ public static unsafe class GpuLinuxLaws {
             }
         });
         return (child, [.. child.Lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) || l.StartsWith("Validation Warning", StringComparison.Ordinal))],
-            child.Lines.Count(l => l.Contains("VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT", StringComparison.Ordinal)));
+            // each instance says what is on, older layers by the feature's name and 1.4.370 as an item of its list
+            child.Lines.Count(l => l.Contains("VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT", StringComparison.Ordinal) || l.Trim() == "- Synchronization"));
     }
 
     /// <summary>

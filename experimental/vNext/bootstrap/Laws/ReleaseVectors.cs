@@ -106,6 +106,15 @@ public static partial class VectorFiles {
         Source(ReleaseVectors);
     }
 
+    /// <summary>A manifest text with that many worlds in place of its own.</summary>
+    internal static string WithWorlds(string manifest, int count) {
+        var lines = manifest.Split('\n').ToList();
+        var at = lines.FindIndex(l => l.StartsWith("world ", StringComparison.Ordinal));
+        lines.RemoveAll(l => l.StartsWith("world ", StringComparison.Ordinal));
+        lines.InsertRange(at, Enumerable.Range(0, count).Select(i => $"world w{i:d3} {Digest.Of(BitConverter.GetBytes(i))} 1"));
+        return string.Join('\n', lines);
+    }
+
     static IEnumerable<Vector> ReleaseVectors() {
         const string D = "release";
         Vector Ok(string name, string text, string kind, string meaning) {
@@ -134,11 +143,21 @@ public static partial class VectorFiles {
         (lines[stubLinux], lines[stubLinux + 1]) = (lines[stubLinux + 1], lines[stubLinux]);
         yield return Bad("refuse-order", string.Join('\n', lines), "manifest", "REL06", "stub win listed before stub linux");
         yield return Bad("refuse-platform", m1.Replace("stub win ", "stub xbox "), "manifest", "REL07", "a stub for platform xbox, which v1 does not have (and which sorts after linux)");
+        yield return Bad("refuse-family", m1.Replace("world slice ", $"world {new string('a', 65)} "), "manifest", "REL01", "a world whose family is 65 bytes");
+        yield return Bad("refuse-worlds", WithWorlds(m1, 49), "manifest", "REL32", "49 worlds, and a launch takes 48");
         yield return Bad("refuse-parent", Releases.Second.Text.Replace($"parent {Releases.First.Name}", $"parent {new string('0', 64)}"), "manifest", "REL08", "sequence 2 with a zero parent");
         // CRLF bytes go in a .hex file: git normalizes line endings in .txt files (.gitattributes), which would erase the defect.
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };
         yield return Ok("install-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text, "install", "an install record that names its channel server, so the stub and the selector need no argument for it");
-        yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
+        yield return Ok("install-tried", (Releases.Install with { Tried = (Releases.Second.Name, 2) }).Text, "install", "an install record whose trial stub came with release 2: the active stub's release stays 1 until the trial is promoted");
+        var kept = Releases.Install.Worlds.OrderBy(w => w.World.ToString(), StringComparer.Ordinal).ToArray();
+        Digest K(string name) => Digest.Of(Encoding.ASCII.GetBytes("stand-in checkpoint " + name));
+        var checkpoints = Releases.Install with { Checkpoints = new[] { new InstalledCheckpoint(kept[0].World, K("newer")), new InstalledCheckpoint(kept[1].World, K("newer")) { Older = K("older") } } };
+        yield return Ok("install-checkpoints", checkpoints.Text, "install", "an install record that keeps one world's first checkpoint, and another's with the one it continued");
+        yield return Ok("install-aside", (checkpoints with { Checkpoints = new[] { new InstalledCheckpoint(kept[0].World, K("newer")) { Aside = K("aside") }, new InstalledCheckpoint(kept[1].World, K("newer")) { Older = K("older"), Aside = K("aside") } } }).Text, "install", "an install record with a checkpoint of each world set aside, one of them beside none older");
+        yield return Bad("refuse-checkpoint-zero", checkpoints.Text.Replace($" {K("older")}\n", $" {Digest.Zero}\n"), "install", "REL17", "a checkpoint line that ends in zeros");
+        yield return Bad("refuse-checkpoint-world", checkpoints.Text.Replace($"checkpoint {kept[0].World}", $"checkpoint {new string('0', 64)}"), "install", "REL17", "a checkpoint of a world the record does not have");
+        yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 3"), "install", "REL17", "attempts 3");
         yield return Bad("refuse-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text.Replace("server 127.0.0.1:7311", "server localhost:7311"), "install", "REL17", "a server named by host name, not a.b.c.d:port");
         yield return Bad("refuse-nonce", Releases.Install.Text.Replace("a0000000000000000000000000000001", "a1"), "install", "REL03", "a nonce of one byte");
         yield return Bad("refuse-world-order", Releases.Install with { Worlds = Releases.Install.Worlds.Reverse().ToArray() } is var turned ? turned.Text : "", "install", "REL06", "the worlds out of nonce order");
@@ -158,6 +177,8 @@ public static class ReleaseLaws {
         var fork = m2 with { Parent = Digest.Of([1]) };
         Assert.Refuses("REL15", () => fork.Follows(m1.Name, 1), "a head whose parent is not the last verified");
         Assert.Equal(Manifest.Outcome.Walk, (m2 with { Sequence = 5 }).Follows(m1.Name, 1), "a head three ahead walks its parents back");
+        m1.IsOf("test");
+        Assert.Refuses("REL31", () => m1.IsOf("main"), "test's head, asked for main's");
         Releases.Cert.Allows(Releases.Root, "test", 1_800_000_000);
         Assert.Refuses("REL11", () => Releases.Cert.Allows(Signatures.PublicKey(Releases.NodeSecret), "test", 0), "another root");
         Assert.Refuses("REL12", () => Releases.Cert.Allows(Releases.Root, "deck", 0), "a channel the certificate does not list");
@@ -168,7 +189,9 @@ public static class ReleaseLaws {
     public static void Selector() {
         var r = Releases.Install;
         var (launch, trial, next) = r.Select();
-        Assert.True(trial && launch == r.Trial && next.Attempts == 1, "a fresh trial is launched once, after writing attempts 1");
+        Assert.True(trial && launch == r.Trial && next.Attempts == 1, "a fresh trial is launched after writing attempts 1");
+        (launch, trial, next) = next.Select();
+        Assert.True(trial && launch == r.Trial && next.Attempts == 2, "one that was marked and never began is launched once more, after writing attempts 2");
         var (again, trial2, cleared) = next.Select();
         Assert.True(!trial2 && again == r.Active && cleared.Trial.IsZero, "a trial that never acknowledged falls back to the active stub, and the trial is cleared");
         var healthy = next.Healthy();

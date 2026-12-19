@@ -11,7 +11,7 @@ world or an empty recording leaves a trial unpromoted. The device ring has capac
 | Module | What it does |
 |---|---|
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
-| `plans` `layouts` `migrations` `inputs` `boots` | read the spec's formats and run what they describe |
+| `plans` `layouts` `migrations` `inputs`, and `std`'s `boots` | read the spec's formats and run what they describe |
 | `presents` | the present region's slots (`spec/layout.md` §10) |
 | `states` | the state hash (`spec/layout.md` §9) |
 | `devices` | the platform's event ring, and seats' commands from it (`spec/input.md` §7) |
@@ -94,6 +94,9 @@ the same ring. The platform keeps pumping while the frame finishes its last pres
 worker stops. It closes the GPU before destroying the window. The tick thread waits for both the platform
 and the worker to finish before returning to the stub.
 
+On Linux a lost X connection (the server ended it, or died) is a window close too: the log says so in one line, the worlds keep
+their checkpoints and `run` returns 0 (`step4/x-gone`).
+
 ## What other threads call
 
 | Export | Caller | |
@@ -125,7 +128,8 @@ layouts, `LAY10`, and its state hash), its chain, epoch and tick taken, and a re
 tick, its scheduled switches at or before the checkpoint's tick behind it. It says `resumes after tick <t> from checkpoint
 <hash>`, and its plan is accepted at `t`. When the boot record names another plan for a world of devices (a release
 came while it was away), the world switches to it as from a channel offer, from `t + 1`. A checkpoint that does not restore
-is said with its refusal, and the world starts at its plan's genesis.
+is said with its refusal, and the world resumes after the one it continued, or does not start: never at genesis
+(`spec/input.md` §4, Resume). One another program holds is asked for again for 15 s.
 
 ## What this node does not do yet
 
@@ -147,7 +151,7 @@ without words does not compile. The readers give their spec's other codes as num
 | `NOD02` | a layout holds a pool, handle or stream, or nests deeper than sixteen |
 | `NOD03` | no device reaches a seat's layout |
 | `NOD04` | the recording was made in another world |
-| `NOD05` `NOD06` | a product is not on the channel; the network failed |
+| `NOD05` `NOD06` | a product is neither in the store nor on the channel; the network failed |
 | `NOD07` | the plan is another family's, or no world's |
 | `NOD08` | the plan's code has no tick or migrate where it says |
 | `NOD09` | the boot record asks for a takeover |
@@ -161,3 +165,5 @@ without words does not compile. The readers give their spec's other codes as num
 | `NOD17` | a checkpoint's snapshot does not give its state hash |
 | `NOD18` | a checkpoint could not be stored as the node ended |
 | `NOD19` | the window's helpers have not ended within what they wait on; the window stays open and finish is asked again |
+| `NOD20` | the store cannot read a product now: another program holds the file, or the store refused |
+| `NOD21` | the install record has a checkpoint that this run did not continue, and keeps it |

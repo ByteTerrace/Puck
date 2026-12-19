@@ -1,5 +1,5 @@
 # The HostTable v1 (spec/abi.md §5). `entry <i> <name> <signature> @<byte offset of its pointer>`, then the table's
-# size in bytes and its interface hash, SHA-256(tag("puck.host.v1") ‖ the text "<i> <name> <signature>\n"...).
+# size in bytes and its interface hash, SHA-256(tag("puck.host.v1") ‖ the text "<i> <name> <signature>\n"...). --write-vectors writes it.
 entry 0 = log fn(ptr,u64)->() @56
 entry 1 = now_ns fn()->u64 @64
 entry 2 = sym fn(ptr,ptr)->ptr @72
@@ -29,6 +29,6 @@ entry 25 = install fn(ptr,u64)->u32 @256
 entry 26 = cpu fn()->u64 @264
 entry 27 = ready fn()->() @272
 entry 28 = quit fn()->ptr @280
-entry 29 = checkpoint fn(ptr,ptr)->u32 @288
+entry 29 = checkpoint fn(ptr,ptr,ptr)->u32 @288
 size = 296
-hash = 5fe40b94a9e5749dcd80dcadce9e13b52fd6c96858ce75ed037c280175ca60ee
+hash = e1af725bc05903930b0b12e469cd550f5cd5b81694cacf35c33f4c90df95112b

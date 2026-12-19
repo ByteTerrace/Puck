@@ -1,5 +1,5 @@
 // The stub's local store (spec/channel.md §4, spec/abi.md §5 object, fetch, store), laid out as bootstrap/Channel's Store:
-// objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/<random> while it hashes,
+// objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/puck-<random> while it hashes,
 // keeps the bytes only if they hash to the name, makes them durable, then renames them into place, so a reader never sees
 // a partial or wrong object and an interrupted write leaves none. Named records (the install record) are written the same
 // way and renamed over their old file. Paths are ASCII with '/', which both platforms take. A refusal names the
@@ -46,15 +46,45 @@ export fn failure() -> ptr {
 // A writer is 1,024 bytes the caller owns: at 0 the file (u64), at 8 the count written (u64), at 16 the SHA-256 context
 // (112 bytes), at 128 the temporary file's path.
 
+// Every path of a store is made in 1,024 bytes, its root the first 512 of them: a longer root would be cut there, and name another
+// directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
+export fn root_fits(root: ptr) -> bool { return load(u8, root) != 0 and Bytes.length(root, 513) <= 512 }
+export fn root_refused(root: ptr) -> ptr {
+  return if load(u8, root) == 0 then "refused: the store's path is empty\n" else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
+}
+
 fn object_path(root: ptr, name: ptr, out: ptr) {
   let n = Bytes.append(out, 0, root)
   let m = Bytes.append(out, u32(min(n, 512)), "/objects/")
   Bytes.hex(out + min(m, 600), name, 32)
 }
 
+// Set once this process has said that the store's file system has no locks.
+cell said_lockless
+
+// A lock that was asked for: the file, or 0. A file system without locks says so, and the lock counts as held (spec/release.md §4): refusing
+// would lose every session there, and two copies at once on such a disk are rare.
+fn granted(file: u64) -> u64 {
+  if file != 0 and Os.cannot_lock() and exchange(u32, address(said_lockless), 1) == 0 {
+    let line = "the store's file system has no locks, so two copies of the game must not run from it at once\n"
+    Os.out(line, Bytes.length(line, 256))
+  }
+  return file
+}
+
+// Set while this process is not among those that hold <root>/open: it may read the store, and must never race a sweep of tmp.
+cell read_only
+
 fn ensure(root: ptr) -> bool {
   let path = stack(1024)
   let n = Bytes.append(path, 0, root)
+  if load(u32, address(read_only)) != 0 {
+    // What held the store as this process entered it may be gone: join it now, for a world's checkpoint comes hours later (law stub/open-held).
+    Bytes.append(path, u32(min(n, 512)), "/open")
+    if granted(Os.share_file(path)) == 0 { return note("share", path) }
+    store(u32, address(read_only), 0)
+    Bytes.append(path, 0, root)
+  }
   if not Os.make_dir(path) { return note("mkdir", path) }
   Bytes.append(path, u32(min(n, 512)), "/objects")
   if not Os.make_dir(path) { return note("mkdir", path) }
@@ -63,23 +93,141 @@ fn ensure(root: ptr) -> bool {
   return true
 }
 
-// Whether the store holds the object named by the 32 bytes at name.
+// Recognize only our two temporary names. Even a mistaken store argument must leave other files alone.
+fn temporary_name(name: ptr) -> bool {
+  if not Bytes.equal(name, "puck-", 5) { return false }
+  let length = Bytes.length(name, 74)
+  let scratch = stack(32)
+  if length == 37 { return Bytes.unhex(scratch, name + 5, 16) }
+  let program = if Os.platform() == 2 then length == 69 else length == 73 and Bytes.equal(name + 69, ".exe", 4)
+  return program and Bytes.unhex(scratch, name + 5, 32)
+}
+
+// Where nobody can know to be alone in the store, a live writer's file is told by its age: it was written to within a day. A file made here
+// and now says what the file system's clock shows, which may be a server's.
+fn sweep_old(root: ptr, tmp: ptr) {
+  let path = stack(1024)
+  if not temporary_path(root, path) { return }
+  let file = Os.open_new(path)
+  if file == 0 { return }
+  Os.close(file)
+  Os.remove_files(tmp, address(temporary_name), path)
+  Os.remove(path)
+}
+
+// Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
+// in the store to be writing there. <root>/open is held for that by one process alone, and then by every one that uses the store together.
+export fn enter(root: ptr) {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 512)), "/open")
+  let alone = Os.lock_file(path)
+  if alone != 0 {
+    let tmp = stack(1024)
+    Bytes.append(tmp, 0, root)
+    Bytes.append(tmp, u32(min(n, 512)), "/tmp")
+    if Os.cannot_lock() { sweep_old(root, tmp) } else { Os.remove_files(tmp, address(temporary_name), null) }
+    Os.close(alone)
+  }
+  let from = Os.now_ns()
+  var held = granted(Os.share_file(path))
+  while held == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
+    Os.sleep_ms(1)
+    held = granted(Os.share_file(path))
+  }
+  if held == 0 {
+    note("share", path)
+    store(u32, address(read_only), 1)
+  }
+}
+
+// Takes the world whose WorldId is at id for this process, for as long as it runs: <root>/worlds/<WorldId>, which the system lets go of when
+// its holder ends, however it ends. 0 taken; 1 when another process runs it, which is waited for until the time given (now_ns); 2 when the
+// store could not be asked, and failure says why.
+export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  let m = Bytes.append(path, u32(min(n, 512)), "/worlds")
+  if not Os.make_dir(path) {
+    note("mkdir", path)
+    return 2
+  }
+  Bytes.append(path, u32(min(m, 520)), "/")
+  Bytes.hex(path + min(m, 520) + 1, id, 32)
+  store(u8, path + min(m, 520) + 65, 0)
+  var held = granted(Os.lock_file(path))
+  while held == 0 and Os.in_use() and Os.now_ns() < until bound 4294967295 {
+    Os.sleep_ms(10)
+    held = granted(Os.lock_file(path))
+  }
+  if held != 0 { return 0 }
+  if Os.in_use() { return 1 }
+  note("lock", path)
+  return 2
+}
+
+// Takes the record's trial for one program at a time: <root>/trial, which the system lets go of when its holder ends. The selector holds it
+// for as long as a trial runs, and an update while it looks for a release to put in a waiting trial's place. 0 when it cannot be had.
+export fn take_trial(root: ptr) -> u64 {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 512)), "/trial")
+  return granted(Os.lock_file(path))
+}
+
+// When a wait that begins now ends.
+export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
+
+// A checkpoint line of the record, 'checkpoint <WorldId> <newer> [<older> [<set aside>]]' (spec/release.md §4), the size bytes at line without
+// its newline: its world's 64 digits, then the three names. Whether it is one; the names go to out, 32 bytes each, zeros for one it lacks.
+export fn checkpoint_line(line: ptr, size: u64, out: ptr) -> bool {
+  Bytes.fill(out, 0, 96)
+  if (size != 140 and size != 205 and size != 270) or not Bytes.equal(line, "checkpoint ", 11) { return false }
+  for k in 0..3 {
+    let at = 75 + 65 * u64(k)
+    if at >= size { break }
+    if load(u8, line + at) != 32 or not Bytes.unhex(out + 32 * u64(k), line + at + 1, 32) { return false }
+  }
+  return not Bytes.blank(out, 32)
+}
+
+// How long a record's writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
+const patience: u64 = 500000000
+
+// Opens a file of the store to read, or 0. Another program may have it open to itself for a moment (a scanner, a backup), which says
+// nothing of the file: the reader tries again until its patience ends, as a record's writer does.
+export fn open_file(path: ptr) -> u64 {
+  var file = Os.open_read(path)
+  let from = Os.now_ns()
+  while file == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
+    Os.sleep_ms(10)
+    file = Os.open_read(path)
+  }
+  return file
+}
+
+// Whether the store has a file for the object named by the 32 bytes at name, whole or not: only open_object says it is whole.
 export fn has(root: ptr, name: ptr) -> bool {
   let path = stack(1024)
   object_path(root, name, path)
-  let file = Os.open_read(path)
+  let file = open_file(path)
   if file == 0 { return false }
   Os.close(file)
   return true
 }
 
 // Reads the object whole into fresh read-write pages and checks its SHA-256 against its name (PKM20's check): 0 with the
-// pages' address at view and the length at count, 1 absent, 2 the bytes do not hash to the name, 3 the OS refused.
+// pages' address at view and the length at count, 1 absent, 2 the bytes do not hash to the name or the disk does not give them all, 3 the
+// OS refused: it is there, and cannot be read now.
 export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
   let path = stack(1024)
   object_path(root, name, path)
-  let file = Os.open_read(path)
-  if file == 0 { return 1 }
+  let file = open_file(path)
+  if file == 0 {
+    if Os.absent() { return 1 }
+    note("open", path)
+    return 3
+  }
   let size = Os.file_size(file)
   if size > 0x100000000 {
     note("size", path)
@@ -93,8 +241,20 @@ export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
     return 3
   }
   var at: u64 = 0
+  let from = Os.now_ns()
   while at < size bound 4294967295 {
     let got = Os.read(file, pages + at, wrap(size - at))
+    if got == 18446744073709551615 and Os.in_use() {
+      // Another program holds this part of it.
+      if wrap(Os.now_ns() - from) >= patience {
+        note("read", path)
+        Os.close(file)
+        Os.release(pages)
+        return 3
+      }
+      Os.sleep_ms(10)
+      continue
+    }
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }
@@ -129,15 +289,21 @@ export fn may_follow(root: ptr, name: ptr) -> bool {
 // Ends a view open_object gave.
 export fn drop(view: ptr) { Os.release(view) }
 
+// A fresh name under <root>/tmp, to path.
+fn temporary_path(root: ptr, path: ptr) -> bool {
+  let random = stack(16)
+  if not Os.random(random, 16) { return note("random for", root) }
+  let n = Bytes.append(path, 0, root)
+  let m = Bytes.append(path, u32(min(n, 512)), "/tmp/puck-")
+  Bytes.hex(path + min(m, 700), random, 16)
+  return true
+}
+
 // Starts a writer in the 1,024 bytes at writer: a fresh temporary file under <root>/tmp.
 export fn begin(root: ptr, writer: ptr) -> bool {
   if not ensure(root) { return false }
-  let random = stack(16)
-  if not Os.random(random, 16) { return note("random for", root) }
   let path = writer + 128
-  let n = Bytes.append(path, 0, root)
-  let m = Bytes.append(path, u32(min(n, 512)), "/tmp/")
-  Bytes.hex(path + min(m, 700), random, 16)
+  if not temporary_path(root, path) { return false }
   let file = Os.open_new(path)
   if file == 0 { return note("create", path) }
   store(u64, writer, file)
@@ -166,6 +332,21 @@ export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
   let digest = stack(32)
   Sha256.finish(writer + 16, digest)
   return install(writer, root, digest, name)
+}
+
+// Set once this process has said that the store's file system syncs no directory.
+cell said_unsynced
+
+// Makes a rename into the directory at path durable. A file system that has no such operation says so, and the rename counts as done:
+// failing would make nothing safer, and no store could be kept there (spec/channel.md §4).
+fn sync_dir(path: ptr) -> bool {
+  if Os.sync_dir(path) { return true }
+  if not Os.cannot_sync_dir() { return note("fsync directory", path) }
+  if exchange(u32, address(said_unsynced), 1) == 0 {
+    let line = "the store's file system cannot sync a directory (EINVAL), so a power cut may undo its last writes\n"
+    Os.out(line, Bytes.length(line, 256))
+  }
+  return true
 }
 
 fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
@@ -197,20 +378,34 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       Os.remove(temporary)
       return 0
     }
-    if existing != 2 or not Os.rename(temporary, path, true) {
-      if existing == 2 { note("replace", path) } else { let said = noted("rename to", path, refused) }
+    // With no object there, the file system may know no rename that refuses to replace (renameat2's EINVAL on NFS, on WSL's view of a
+    // Windows disk and on some of FUSE's). These bytes are the object's, so a rename that replaces is as right.
+    if (existing != 1 and existing != 2) or not Os.rename(temporary, path, true) {
+      if existing == 1 or existing == 2 { note(if existing == 2 then "replace" else "rename to", path) } else { let said = noted("rename to", path, refused) }
       Os.remove(temporary)
       return 3
     }
   }
-  let objects = stack(1024)
-  let n = Bytes.append(objects, 0, root)
-  Bytes.append(objects, u32(min(n, 512)), "/objects")
-  if not Os.sync_dir(objects) {
-    note("fsync directory", objects)
-    return 3
+  return if sync_move(root, path) then 0 else 3
+}
+
+// fsync(2) after rename: the source directory and the destination from its leaf through the store root.
+// path is the writer's scratch path, no longer needed after this call.
+fn sync_move(root: ptr, path: ptr) -> bool {
+  let n = Bytes.length(root, 513)
+  let tmp = stack(1024)
+  Bytes.append(tmp, 0, root)
+  Bytes.append(tmp, u32(min(n, 512)), "/tmp")
+  if not sync_dir(tmp) { return false }
+  var at = Bytes.length(path, 1024)
+  while at > n bound 1024 {
+    at = wrap(at - 1)
+    if load(u8, path + at) == 47 {
+      store(u8, path + at, 0)
+      if not sync_dir(path) { return false }
+    }
   }
-  return 0
+  return true
 }
 
 // Abandons a writer: its temporary file is removed.
@@ -230,22 +425,23 @@ export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
   return finish(writer, root, name)
 }
 
-// How long a record's writer waits for another program to let go of the old file (spec/release.md §4 derives it).
-const patience: u64 = 500000000
-
 // Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
 // synced (spec/release.md §4). While another program holds the old file against it, it tries again until its patience ends.
 export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
-  if not ensure(root) { return false }
-  let random = stack(16)
-  if not Os.random(random, 16) { return note("random for", root) }
-  let temporary = stack(1024)
-  let n = Bytes.append(temporary, 0, root)
-  let m = Bytes.append(temporary, u32(min(n, 512)), "/tmp/")
-  Bytes.hex(temporary + min(m, 700), random, 16)
-  let file = Os.open_new(temporary)
-  if file == 0 { return note("create", temporary) }
-  let written = Os.write(file, bytes, count) and Os.sync(file)
+  return write_named(root, record, bytes, count, false)
+}
+
+// Give a program its execute bit before the durable rename. A kill cannot strand a correctly named non-executable.
+export fn write_program(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
+  return write_named(root, record, bytes, count, true)
+}
+
+fn write_named(root: ptr, record: ptr, bytes: ptr, count: u64, program: bool) -> bool {
+  let writer = stack(1024)
+  if not begin(root, writer) { return false }
+  let file = load(u64, writer)
+  let temporary = writer + 128
+  let written = Os.write(file, bytes, count) and (not program or Os.make_executable(temporary)) and Os.sync(file)
   if not written { note("write and fsync", temporary) }
   Os.close(file)
   if not written {
@@ -267,18 +463,39 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
     Os.remove(temporary)
     return false
   }
-  if not Os.sync_dir(root) { return note("fsync directory", root) }
-  return true
+  return sync_move(root, path)
 }
 
-// The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint
-// per identity (spec/release.md §4), even during a trial. The header including server fits in 512 bytes.
-const install_limit: u64 = 512 + 120 * (169 + 141)
+// One staging path for a first install, a repair and an update.
+export fn place(root: ptr, hex: ptr, bytes: ptr, count: u64) -> bool {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 512)), "/stubs")
+  if not Os.make_dir(path) { return note("mkdir", path) }
+  let relative = stack(96)
+  Bytes.copy(relative, "stubs/", 6)
+  Bytes.copy(relative + 6, hex, 64)
+  store(u8, relative + 70, 0)
+  Bytes.append(path, u32(min(n, 512)), "/")
+  Bytes.append(path, u32(min(n, 512)) + 1, relative)
+  if not Os.make_dir(path) { return note("mkdir", path) }
+  Bytes.append(relative, 70, if Os.platform() == 2 then "/puck" else "/puck.exe")
+  return write_program(root, relative, bytes, count)
+}
+
+// The install record's bounds (spec/release.md §4). The selector and stub keep this many identities, including families absent from the current
+// release, each with one checkpoint line of three names, even during a trial. Lines are counted with their newline; the header is ten at most,
+// and with the server fits in 512 bytes.
+export const worlds_most: u32 = 120
+export const line_most: u64 = 271
+const world_line_most: u64 = 169
+export const lines_most: u32 = 10 + 2 * worlds_most
+const install_limit: u64 = 512 + u64(worlds_most) * (world_line_most + line_most)
 
 fn install_fits(count: u64) -> bool { return count <= install_limit }
 
-// Replaces the install record (write_record), unless it would be larger than read_install takes.
-export fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
+// Writes the install record (write_record), unless it would be larger than read_install takes.
+fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
   if not install_fits(count) {
     note_why("write", "install", ": it would be larger than an install record may be")
     return false
@@ -286,24 +503,166 @@ export fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
   return write_record(root, "install", bytes, count)
 }
 
-// Whether <root>/install is there, for a caller of read_install to tell a record it refused from none (REL17).
-export fn install_present(root: ptr) -> bool {
+// Replace only the record the caller read. 0 kept, 1 refused, 2 changed (read again). A null before means first install.
+// A timeout says nothing about whether the holder will resume. Nobody compares or publishes without the lock.
+export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr, after_count: u64) -> u32 {
+  let path = stack(1024)
+  let p = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(p, 512)), "/lock")
+  let from = Os.now_ns()
+  var lock = granted(Os.lock_file(path))
+  while lock == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
+    Os.sleep_ms(1)
+    lock = granted(Os.lock_file(path))
+  }
+  if lock == 0 {
+    note("lock", path)
+    return 1
+  }
+  var code: u32 = 1
+  if u64(before) == 0 {
+    Bytes.append(path, u32(min(p, 512)), "/install")
+    let existing = open_file(path)
+    if existing == 0 and Os.absent() {
+      code = if write_install(root, after, after_count) then 0 else 1
+    } else {
+      if existing != 0 {
+        Os.close(existing)
+        code = 2
+      } else { note("open", path) }
+    }
+    Os.close(lock)
+    return code
+  }
+  let current = Os.reserve(65536)
+  if u64(current) == 0 {
+    note("reserve for", path)
+  } else {
+    let count = read_install(root, current)
+    if count != 18446744073709551615 {
+      code = 2
+      if count == before_count and Bytes.equal(current, before, count) {
+        code = if write_install(root, after, after_count) then 0 else 1
+      }
+    }
+    Os.release(current)
+  }
+  Os.close(lock)
+  return code
+}
+
+// What the stub and the selector say when read_install gave none: the record is past its bounds (install_limit, and the lines read_install
+// takes), or there is none.
+export fn install_refusal(root: ptr) -> ptr {
+  return if install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n"
+}
+
+fn install_present(root: ptr) -> bool {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/install")
-  let file = Os.open_read(path)
+  let file = open_file(path)
   if file == 0 { return false }
   Os.close(file)
   return true
 }
 
-// Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
+// A nonempty value on a complete line. Both programs read the same validated install fields.
+export fn value(text: ptr, count: u64, key: ptr) -> ptr {
+  let k = Bytes.length(key, 64)
+  var at: u64 = 0
+  while at < count bound 1048576 {
+    if wrap(count - at) > wrap(k + 1) and Bytes.equal(text + at, key, k) { return text + at + k }
+    while at < count and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  return null
+}
+
+// Check field widths before anyone copies a hash, changes attempts or takes a sequence from tried.
+fn fits_line(line: ptr, n: u64) -> bool {
+  let hash = stack(32)
+  if n >= 7 and Bytes.equal(line, "active ", 7) { return n == 71 and Bytes.unhex(hash, line + 7, 32) }
+  if n >= 6 and Bytes.equal(line, "trial ", 6) { return n == 70 and Bytes.unhex(hash, line + 6, 32) }
+  if n >= 9 and (Bytes.equal(line, "previous ", 9) or Bytes.equal(line, "manifest ", 9)) { return n == 73 and Bytes.unhex(hash, line + 9, 32) }
+  if n >= 9 and Bytes.equal(line, "attempts ", 9) { return n == 10 and load(u8, line + 9) >= 48 and load(u8, line + 9) <= 50 }
+  if n >= 9 and Bytes.equal(line, "sequence ", 9) { return Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 }
+  if n >= 6 and Bytes.equal(line, "tried ", 6) {
+    return n > 71 and Bytes.unhex(hash, line + 6, 32) and load(u8, line + 70) == 32 and Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615
+  }
+  if n >= 8 and Bytes.equal(line, "channel ", 8) { return n > 8 and n <= 40 }
+  if n >= 7 and Bytes.equal(line, "server ", 7) { return n > 7 and n <= 28 }
+  return true
+}
+
+// A release change leaves the identities and checkpoints byte for byte. The fixed fields are edited in the copy.
+// Only sequence and tried vary in width. Move their suffix once, including the newline after the last number.
+export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged: ptr, promote: bool, out: ptr) -> u64 {
+  let number = value(record, count, "sequence ")
+  let tried = value(record, count, "tried ")
+  if u64(number) == 0 or count > install_limit { return 0 }
+  Bytes.copy(out, record, count)
+  let trial = value(out, count, "trial ")
+  let attempts = value(out, count, "attempts ")
+  let current = value(out, count, "manifest ")
+  if u64(trial) == 0 or u64(attempts) == 0 or u64(current) == 0 { return 0 }
+  store(u8, attempts, 48)
+  if promote {
+    let active = value(out, count, "active ")
+    let previous = value(out, count, "previous ")
+    if u64(active) == 0 or u64(previous) == 0 { return 0 }
+    Bytes.copy(previous, active, 64)
+    Bytes.copy(active, trial, 64)
+    if u64(tried) == 0 {
+      Bytes.fill(trial, 48, 64)
+      return count
+    }
+  }
+  // No trial outlives the release after it: one that never started (law stub/trial-never-starts) gives way to this one's, or to none.
+  if u64(staged) == 0 { Bytes.fill(trial, 48, 64) }
+  var at = wrap(u64(number) - u64(record))
+  if at >= count { return 0 }
+  var tail = at
+  while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
+  if u64(tried) != 0 {
+    if u64(tried) != u64(record + tail + 7) { return 0 }
+    tail = wrap(tail + 72)
+    while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
+  }
+  if tail >= count { return 0 }
+  if u64(staged) != 0 {
+    Bytes.hex(trial, staged, 32)
+    store(u8, trial + 64, 10)
+    while at < count and load(u8, record + at) != 10 bound 20 { at = wrap(at + 1) }
+    Bytes.copy(out + at, "\ntried ", 7)
+    Bytes.hex(out + at + 7, manifest, 32)
+    store(u8, out + at + 71, 32)
+    at = wrap(at + 72)
+  } else {
+    if promote {
+      Bytes.copy(current, tried, 64)
+    } else {
+      Bytes.hex(current, manifest, 32)
+      store(u8, current + 64, 10)
+    }
+  }
+  let n = if promote then wrap(tail - wrap(u64(tried + 65) - u64(record))) else Bytes.decimal(out + at, sequence)
+  if n > 19 { return 0 }
+  if promote { Bytes.copy(out + at, tried + 65, n) }
+  at = wrap(at + n)
+  let rest = wrap(count - tail)
+  if wrap(at + rest) > install_limit { return 0 }
+  Bytes.copy(out + at, record + tail, rest)
+  return wrap(at + rest)
+}
+
+// Reads install into a 64 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
 export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/")
   Bytes.append(path, u32(min(p, 512) + 1), "install")
-  let file = Os.open_read(path)
+  let file = open_file(path)
   if file == 0 {
     note("open", path)
     return 18446744073709551615
@@ -324,12 +683,11 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   Os.close(file)
   if at != size { return 18446744073709551615 }
   at = 0
-  // Nine header lines at most, then up to 120 world lines and 120 checkpoints.
-  for i in 0..249 {
+  for i in 0..lines_most {
     if at == size { break }
     let start = at
-    while at < size and wrap(at - start) < 169 and load(u8, buffer + at) != 10 bound 169 { at = wrap(at + 1) }
-    if at >= size or wrap(at - start) >= 169 { break }
+    while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most { at = wrap(at + 1) }
+    if at >= size or wrap(at - start) >= line_most or not fits_line(buffer + start, wrap(at - start)) { break }
     at = wrap(at + 1)
   }
   if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {

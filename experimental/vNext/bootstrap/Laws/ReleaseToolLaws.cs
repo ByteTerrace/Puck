@@ -44,7 +44,7 @@ public static class ReleaseToolLaws {
         }
         var owner = StubLaws.RootModule(Convert.FromHexString(OwnerRoot));
         var (stubWin, stubLinux) = (Path.Combine(dir, "puck.exe"), Path.Combine(dir, "puck"));
-        File.WriteAllBytes(stubWin, StubLaws.StubBytes(ExecutablePlatform.Windows, owner));
+        File.WriteAllBytes(stubWin, StubLaws.OwnerStub.Value);
         File.WriteAllBytes(stubLinux, StubLaws.StubBytes(ExecutablePlatform.Linux, owner));
         var (secret, cert) = (Path.Combine(dir, "signer.secret"), Path.Combine(dir, "signer.cert"));
         File.WriteAllBytes(secret, Releases.SignerSecret);
