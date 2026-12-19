@@ -90,14 +90,14 @@ public sealed class Diagnostics {
     public bool Full => all.Count == Most;
 
     /// <summary>Where the old forms of the language go that <c>puckc convert</c> writes anew; null for every other compile, which refuses them.</summary>
-    internal HashSet<(Source Source, Edit Edit)>? Rewritten { get; init; }
+    internal Dictionary<(Source Source, Span Of, string Code), Edit[]>? Rewritten { get; init; }
 
     /// <summary>An old form, whose fix is the new one: refused, or written anew. Either way the code means what it did.</summary>
     internal void Rewrite(string code, Source source, Span span, string problem, params Edit[] fix) {
         if (Rewritten is null) {
             Add(code, source, span, problem, fix);
         } else {
-            Rewritten.UnionWith(fix.Select(e => (source, e)));
+            Rewritten[(source, span, code)] = fix;
         }
     }
 

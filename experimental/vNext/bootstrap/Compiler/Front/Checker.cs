@@ -90,7 +90,12 @@ public sealed partial class Checker {
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
-    void Error(string code, Span span, string problem, params Edit[] fix) => diagnostics.Add(code, source, span, problem, fix);
+    /// <summary>What does not check. Nothing is said of a range past the first thing that could not be told, here or in a module this one imports: that is refused already.</summary>
+    void Error(string code, Span span, string problem, params Edit[] fix) {
+        if (!flow.Unsure || !(diagnostics.Any || broken.Count > 0) || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012")) {
+            diagnostics.Add(code, source, span, problem, fix);
+        }
+    }
     static Edit Replace(Span span, string text) => new(span, text);
     /// <summary>A fix that only makes the program check: the author's own code goes.</summary>
     static Edit Stand(Span span, string text) => new(span, text, true);
@@ -763,7 +768,11 @@ public sealed partial class Checker {
     }
 
     void TableValues(string name, Ty.Table t, Syntax s) {
-        var parts = s.Kind == SyntaxKind.Group ? s.Nodes : [s];
+        var parts = s.Kind is SyntaxKind.List or SyntaxKind.Group ? s.Nodes : [s];
+        if (s.Kind != SyntaxKind.List) {
+            var (open, close) = s.Kind == SyntaxKind.Group ? (new Span(s.Span.Start, s.Span.Start + 1), new Span(s.Span.End - 1, s.Span.End)) : (Span.At(s.Span.Start), Span.At(s.Span.End));
+            diagnostics.Rewrite("T016", source, s.Span, "an array is written [1, 2, 3]; parentheses group, and make vectors", Replace(open, "["), Replace(close, "]"));
+        }
         var element = t.Element;
         var values = parts.Select(p => ConstantExpression(p, element, $"table '{name}'") is Literal { Type.IsUnknown: false } l ? l.Lanes[0] : 0).ToArray();
         if (parts.Count != t.Count) {

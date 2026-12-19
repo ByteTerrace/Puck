@@ -554,6 +554,7 @@ public sealed partial class Checker {
         loops++;
         var statements = Statements(body, result);
         loops--;
+        before.Unsure |= flow.Unsure;
         flow = before;
         return statements;
     }

@@ -9,7 +9,7 @@ public enum SyntaxKind : byte {
     World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem, Node, Platform, Limit, NodeEntry,
     Interface, InterfaceFunction, Cost,
     Block, Let, Var, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Call, Value,
-    Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Part, Group,
+    Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Part, Group, List,
     NamedType, ArrayType, ViewType, ReferenceType, MaybeType,
     Missing, Error,
 }

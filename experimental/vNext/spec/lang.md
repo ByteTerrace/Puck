@@ -97,7 +97,7 @@ state {
   count: u32 = 0
   retired total
 }
-const limits: [fixed64; 3] = (0.25, 0.5, 1)  // a table: read by index
+const limits: [fixed64; 3] = [0.25, 0.5, 1]  // a table: read by index
 fn within(x: fixed64, reach: Reach) -> fixed64 {
   if x < reach.low { return reach.low }
   return min(x, reach.high)
@@ -121,7 +121,8 @@ tick {
   it one. A struct names its members. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
-  unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
+  unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
+  `(a + b) & c`. They group, and make vectors, `(x, y)`; an array is `[1, 2, 3]`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
 - **Functions:** `clamp min max abs round floor`, and a type's name converts: `fixed64(n)`, `fixed32(x)`, which saturates, `u8(n)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
 - **Calls** name every argument, in the order the function declares them: `Bytes.copy(to = p, from = q, count = 8)`. A function whose
@@ -392,7 +393,7 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 ```puck
 module Vk
 export const most: u32 = 3
-export const sizes: [u16; 3] = (4, 8, 300)
+export const sizes: [u16; 3] = [4, 8, 300]
 export enum Result: i32 { success = 0 not_ready = 1 device_lost = -4 }
 export set Access: u64 { none = 0 color_read = 0x80 color_write = 0x100 }
 export struct Wait { semaphore: u64 access: Access }
@@ -526,7 +527,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 |---|---|
 | `L001` `L002` `L003` | a character outside the language; a number with a suffix; an unclosed string |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
-| `S005` `S006` `S007` `S008` `S009` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix |
+| `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
@@ -534,7 +535,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
-| `T014` `T015` `T016` | a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
+| `T014` `T015` `T016` | a type not in the language yet; a constant of the wrong kind; a table of the wrong length, or not in brackets |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
 | `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |

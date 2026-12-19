@@ -1042,8 +1042,19 @@ public sealed class Parser {
         _ => 0,
     };
 
-    void Climb(int minimum) {
+    /// <summary>
+    /// Whether an operand of one operator has another at its top and no parentheses: <c>and</c> in <c>or</c>, and arithmetic or another of them in the
+    /// bitwise operators and the shifts. Languages read these in different orders, and readers with them.
+    /// </summary>
+    static bool Unclear(int op, int operand) => operand != 0 && operand != op && (op >> 8) switch { 1 => operand >> 8 == 2, >= 5 and <= 8 => operand >> 8 >= 5, _ => false };
+
+    void Parenthesized(Span operand) =>
+        diagnostics.Rewrite("S010", source, operand, "parentheses say which of two operators comes first", new Edit(Span.At(operand.Start), "("), new Edit(Span.At(operand.End), ")"));
+
+    /// <summary>Reads operators of at least this precedence, and gives the last one it took, which is at the top: its precedence and its token; 0 for a value without one.</summary>
+    int Climb(int minimum) {
         var m = Mark();
+        var (begin, top) = (tokens[at].Start, 0);
         Prefix();
         var compared = false;
         var right = Span.At(AfterPrevious);
@@ -1054,7 +1065,11 @@ public sealed class Parser {
                 p = Kind == TokenKind.Ampersand ? 2 : 1;
             }
             if (p == 0 || p < minimum) {
-                return;
+                return top;
+            }
+            var op = p << 8 | (int)Kind;
+            if (Unclear(op, top)) {
+                Parenthesized(new Span(begin, AfterPrevious));
             }
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
@@ -1070,8 +1085,12 @@ public sealed class Parser {
             }
             Take();
             var start = tokens[at].Start;
-            Climb(p + 1);
+            var operand = Climb(p + 1);
             right = new Span(Math.Min(start, AfterPrevious), AfterPrevious);
+            if (Unclear(op, operand)) {
+                Parenthesized(right);
+            }
+            top = op;
             Close(m, SyntaxKind.Binary);
         }
     }
@@ -1097,6 +1116,23 @@ public sealed class Parser {
 
     /// <summary>Whether the token stands on a later line than the one before it.</summary>
     bool OnNewLine => source.Text.AsSpan(tokens[at].Start - tokens[at].Trivia, tokens[at].Trivia).Contains('\n');
+
+    /// <summary>The token the call being read has its first argument at.</summary>
+    int firstArgument = -1;
+
+    /// <summary>Whether a '[' where a value may stand begins a type: it has a ';' of its own, or no ',' and is a call's first argument or called itself.</summary>
+    bool StartsType {
+        get {
+            var (i, level) = (at, 0);
+            do {
+                level += tokens[i].Kind is TokenKind.OpenParen or TokenKind.OpenBracket ? 1 : tokens[i].Kind is TokenKind.CloseParen or TokenKind.CloseBracket ? -1 : 0;
+                if (level == 1 && tokens[i].Kind is TokenKind.Semicolon or TokenKind.Comma) {
+                    return tokens[i].Kind == TokenKind.Semicolon;
+                }
+            } while (level > 0 && tokens[++i].Kind is not (TokenKind.End or TokenKind.OpenBrace or TokenKind.CloseBrace));
+            return level == 0 && (at == firstArgument || (at == firstArgument + 1 && tokens[at - 1].Kind == TokenKind.Ampersand) || tokens[i + 1] is { Kind: TokenKind.OpenParen, Trivia: 0 });
+        }
+    }
 
     /// <summary>
     /// A value and what follows it. Only a name is called, and its '(' stands on its line: a '(' on the next line begins
@@ -1128,10 +1164,21 @@ public sealed class Parser {
                 Expect(TokenKind.CloseParen, ")");
                 Close(m, SyntaxKind.Group);
                 break;
-            case TokenKind.OpenBracket:
+            case TokenKind.OpenBracket when StartsType:
                 // [Pair; n](v), and stack([u8; 64]): a type where a value stands, to make one or to be named.
                 Type();
                 callable = true;
+                break;
+            case TokenKind.OpenBracket:
+                Take();
+                while (Kind is not (TokenKind.CloseBracket or TokenKind.End)) {
+                    Expression();
+                    if (!Accept(TokenKind.Comma)) {
+                        break;
+                    }
+                }
+                Expect(TokenKind.CloseBracket, "]");
+                Close(m, SyntaxKind.List);
                 break;
             default:
                 Missing("a value", "0");
@@ -1178,6 +1225,7 @@ public sealed class Parser {
             Close(m, SyntaxKind.Arguments);
             return;
         }
+        firstArgument = at;
         while (Kind is not (TokenKind.End or TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
             var a = Mark();
             if (Kind == TokenKind.Name && KindAt(1) == TokenKind.Assign) {

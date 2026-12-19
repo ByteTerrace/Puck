@@ -49,14 +49,27 @@ public sealed class Session(Digest? compiler = null) {
     /// checker knows is written: an argument's name where it found the function. All of it at once, so a source is read and checked twice, whatever its size.
     /// </summary>
     public static (IReadOnlyList<Source> Sources, IReadOnlyList<Diagnostic> Left) Convert(IReadOnlyList<Source> sources) {
-        var rewritten = new HashSet<(Source Source, Edit Edit)>();
+        var rewritten = new Dictionary<(Source Source, Span Of, string Code), Edit[]>();
         new Session { rewritten = rewritten }.Check(sources);
-        var edits = rewritten.ToLookup(r => r.Source, r => r.Edit);
-        var now = sources.Select(s => edits[s].Any() ? new Source(s.Path, Diagnostics.Apply(s, [new Diagnostic("", s, default, "", [.. edits[s]])])) : s).ToList();
+        var edits = rewritten.SelectMany(r => r.Value.Select(e => (r.Key.Source, r.Key.Of, Edit: e))).ToLookup(r => r.Source);
+        var now = sources.Select(s => edits[s].Any() ? new Source(s.Path, Rewrite(s.Text, edits[s].Select(e => (e.Of, e.Edit)))) : s).ToList();
         return (now, new Session().Check(now).Diagnostics);
     }
 
-    HashSet<(Source, Edit)>? rewritten;
+    /// <summary>
+    /// A text with every edit made. Where several stand at one place, what ends there closes before anything opens, and of two parts that begin or end
+    /// together the larger is outside: <c>f(a + b ^ c)</c> becomes <c>f(x = (a + b) ^ c)</c>.
+    /// </summary>
+    static string Rewrite(string text, IEnumerable<(Span Of, Edit Edit)> edits) {
+        var (made, at) = (new System.Text.StringBuilder(), 0);
+        foreach (var (_, e) in edits.OrderBy(e => e.Edit.Span.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start ? -e.Of.Length : e.Of.Length)) {
+            made.Append(text, at, e.Span.Start - at).Append(e.Text);
+            at = e.Span.End;
+        }
+        return made.Append(text, at, text.Length - at).ToString();
+    }
+
+    Dictionary<(Source, Span, string), Edit[]>? rewritten;
 
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         stages ??= new Stages();

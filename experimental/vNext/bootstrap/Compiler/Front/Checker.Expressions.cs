@@ -10,9 +10,11 @@ sealed partial class Flow {
     readonly Dictionary<(Variable Root, int Leaf), Range> ranges = [];
     readonly HashSet<Variable> assigned = [];
     public bool Dead { get; set; }
+    /// <summary>Whether something on the way here could not be told, so that a range may be wider than it would be.</summary>
+    public bool Unsure { get; set; }
 
     public Flow Clone() {
-        var f = new Flow { Dead = Dead };
+        var f = new Flow { Dead = Dead, Unsure = Unsure };
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
         }
@@ -55,7 +57,7 @@ sealed partial class Flow {
         if (a.Dead || b.Dead) {
             return (a.Dead ? b : a).Clone();
         }
-        var f = new Flow();
+        var f = new Flow { Unsure = a.Unsure || b.Unsure };
         foreach (var (k, v) in a.ranges) {
             if (b.ranges.TryGetValue(k, out var w)) {
                 f.ranges.Add(k, v.Join(w));
@@ -82,6 +84,7 @@ public sealed partial class Checker {
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
+        flow.Unsure |= e.Type.IsUnknown;
         return Settled(e, s.Span);
     }
 
@@ -91,6 +94,8 @@ public sealed partial class Checker {
             case SyntaxKind.Number: return Number(s, want, false);
             case SyntaxKind.Text: return String(s, want);
             case SyntaxKind.Name: return Named(s, want);
+            case SyntaxKind.List: return want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
+                : Bad("T011", s.Span, $"an array is a constant's value, and this is a {want}{(want.Pir is { IsVector: true } ? "; parentheses make a vector" : "")}", Stand(s.Span, want.Pir is { IsVector: true } ? $"({s.Text[1..^1]})" : Zero(want)));
             case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
             case SyntaxKind.Unary: return Unary(s, want);
             case SyntaxKind.Binary: return Binary(s, want, Mode.Proved);
