@@ -113,7 +113,7 @@ public static partial class StubLaws {
 
     sealed class InstallLife(int seed, SortedDictionary<string, int> happened) {
         internal static readonly string[] Steps = ["launched", "launched offline", "a release", "a release", "a fault", "a fault", "a fault", "a start that fails", "a save damaged", "two saves away", "a stub damaged", "the record damaged", "held", "two copies", "two copies", "worlds that are not free",
-            "another copy in a download", "installed again", "a wrong clock"];
+            "another copy in a download", "installed again", "a wrong clock", "an older head"];
         /// <summary>What a disk or a kill must have done to some run, by what the run itself left behind.</summary>
         internal static readonly string[] Seen = ["an install cut short", "(killed)", "(refused by its disk)", "(a start cut short)", "(a trial rolled back)"];
 
@@ -140,6 +140,7 @@ public static partial class StubLaws {
         bool spent, doubt, may, cut;
         /// <summary>How often the newest, if it is bad, has run; and how many launches since it came were cut short, each of which may have it tried once more.</summary>
         int ill, cuts;
+        readonly List<Manifest> heads = [];
         HostileChannel channel = null!, gone = null!;
         string store = "", told = "";
 
@@ -178,10 +179,11 @@ public static partial class StubLaws {
             versions.Add(new(stub, good, families));
             var k = ++head;
             (spent, doubt, may, cut, ill, cuts) = (false, false, false, false, 0, 0);
-            channel.Release(k, Stub(stub).Bytes, good
+            // A bad one ends as well as it can, or as a program that could not be started seems to.
+            heads.Add(channel.Release(k, Stub(stub).Bytes, good
                 ? $"  host.ready()\n  let n = load(u32, boot + 88)\n  for i in 0..n bound 48 {{ play(host, boot + 96 + u64(i) * 168, boot + 96 + u64(n) * 168 + u64(i) * 64) }}\n  host.log(\"release {k}\", {$"release {k}".Length})\n  return 0"
-                : $"  host.log(\"bad {k}\", {$"bad {k}".Length})\n  return 0",
-                worlds: [.. families.Select(f => (f, OneWorld[0].Plan))], globals: Player);
+                : $"  host.log(\"bad {k}\", {$"bad {k}".Length})\n  return {(random.Next(2) == 0 ? 0 : Windows ? uint.MaxValue : 127u)}",
+                worlds: [.. families.Select(f => (f, OneWorld[0].Plan))], globals: Player));
         }
 
         /// <summary>The first install, cut short at any step and started again until it is done.</summary>
@@ -322,6 +324,11 @@ public static partial class StubLaws {
                     var past = random.Next(2) == 0;
                     await Launch(past ? "*c1" : "*c4102444800", online: past);           // in 2100 no certificate is valid, so no head is taken
                     break;
+                case "an older head":
+                    channel.Head = heads[random.Next(heads.Count)];
+                    await Launch(online: channel.Head == heads[^1]);
+                    channel.Head = heads[^1];
+                    break;
                 default:
                     await Launch();
                     break;
@@ -346,7 +353,7 @@ public static partial class StubLaws {
                 File.Delete(path);
             } else {
                 var changed = (byte[])bytes.Clone();
-                changed[random.Next(changed.Length)] ^= (byte)(1 << random.Next(8));
+                changed[random.Next(changed.Length)] ^= (byte)(1 << (random.Next(8) * random.Next(2)));      // the lowest bit makes a digit another
                 File.WriteAllBytes(path, random.Next(2) == 0 ? changed : bytes[..random.Next(bytes.Length)]);
             }
             var ran = await RunFaulty("none", store, channel.At);
@@ -381,6 +388,7 @@ public static partial class StubLaws {
             }
             if (!disturbed) {
                 Assert.Equal(0, ran.Exit, $"{told}: {ran.Output}");
+                Assert.True(!online || !ran.Output.Split('\n').Any(l => l.StartsWith("refused", StringComparison.Ordinal) && Lines(ran).All(n => !l.Contains(n.Id, StringComparison.Ordinal))), $"{told}: nothing is refused; {ran.Output}");
             }
             Runs(ran, online, disturbed, harmless);
             Plays(Lines(ran), disturbed, ran.Output, stopped);
