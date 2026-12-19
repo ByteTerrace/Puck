@@ -40,7 +40,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>A migrate assigns every field once, from <c>old</c> (spec/lang.md §2).</summary>
+    /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
         module.Migrate = f;
@@ -53,10 +53,10 @@ public sealed partial class Checker {
         }
         Code(f, b, Where.Migrate);
         // What type an unknown one has was refused elsewhere, and its assignment with it.
-        var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
+        var missing = module.Fields.Where(x => !x.Variable.Type.HoldsArray && !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
-            Error("A002", s.Operator!.Value.Span, $"a migrate assigns every field once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
+            Error("A002", s.Operator!.Value.Span, $"a migrate assigns each field without arrays once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
         }
     }
 
@@ -103,7 +103,13 @@ public sealed partial class Checker {
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
-        var lines = symbol.Fields.Select(f => $"  {f.Variable.Name} = {Carried(f, symbol, previous)}");
+        var lines = symbol.Fields.Select(f => {
+            if (!f.Variable.Type.HoldsArray) return $"  {f.Variable.Name} = {Carried(f, symbol, previous)}";
+            var old = previous.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
+            return f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.HoldsArray && Same(Ty.FromLayout(b.Element), a.Element)
+                ? $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = old.{old.Key}[i] }}"
+                : $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
+        });
         return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
     }
 
@@ -377,11 +383,22 @@ public sealed partial class Checker {
         return new Store(p, value);
     }
 
+    // Only the root on the left is writable. Its indices and every view still only read.
+    Span? writing;
+
     Statement? Assign(Syntax s) {
         if (s.Nodes.Count < 2) {
             return null;
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
+        if (where is Where.Tick or Where.Migrate && RootOf(left) is { Kind: SyntaxKind.Name } root
+            && Find(root.Text) is { Kind: VariableKind.State, Type.HoldsArray: true }) {
+            writing = root.Span;
+            var targetState = Storing(s.Span, () => Unwrapped(() => BindPlace(left, null)));
+            writing = null;
+            Turned(left, Uses.Writes);
+            return targetState is MemoryRead field ? Remember(field, left, right, state: true) : null;
+        }
         if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
             Turned(left, Uses.Writes);
             return Remember(memory, left, right);
@@ -402,7 +419,7 @@ public sealed partial class Checker {
         value = Coerce(value, p.Type, right.Span);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
-                Error("A002", s.Span, $"a migrate assigns every field once, whole; '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
+                Error("A002", s.Span, $"a migrate assigns each field without arrays once, whole, and '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
                 return null;
             }
         }
@@ -416,7 +433,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>An assignment to a place in memory, through a reference or a struct over an address.</summary>
-    Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
+    Statement? Remember(MemoryRead place, Syntax left, Syntax right, bool state = false) {
         if (place.Only) {
             Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
@@ -425,7 +442,7 @@ public sealed partial class Checker {
             Error("T011", left.Span, $"{place.Type} holds an array, so it is not assigned whole; assign its members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        Node(left.Span, "it writes memory");
+        if (!state) Node(left.Span, "it writes memory");
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
         if (value.Type.IsUnknown) {
             return null;

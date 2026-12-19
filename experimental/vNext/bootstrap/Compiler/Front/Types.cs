@@ -163,6 +163,7 @@ public abstract record Ty {
 
     /// <summary>A predecessor's field type, from its descriptor: what <c>old.name</c> is.</summary>
     public static Ty FromLayout(LType t) => t switch {
+        ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind)),
         VecType v => new Plain(PType.Vec(v.Element, v.Count)),
         EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null),
