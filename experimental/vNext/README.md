@@ -79,6 +79,8 @@ empty selection fails the gate. Missing prerequisites are allowed unless require
 
 `global.json` here applies when the current
 directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.
+Neither rolls forward: another SDK patch may compile the same source to other code, and so to another compiler
+(`spec/plan.md` §1, law `compiler/one-sdk`).
 
 When exporting the standalone tree, include its `.gitattributes`. This keeps C# and language sources and all text
 vectors LF even on Windows. A changed line ending changes a signed message or a compiler input.
