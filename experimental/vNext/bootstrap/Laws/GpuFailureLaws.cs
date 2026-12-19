@@ -127,6 +127,33 @@ public static unsafe partial class GpuCallLaws {
         Assert.Equal(1UL, w.Gpu["swapchains.current"], "drawing on its chain");
     }
 
+    [Law("gpu/lost-with-full-ring")]
+    public static void LostWithFullRing() {
+        using var w = new Window(new GpuStandIn.Machine { Acquires = new Dictionary<int, int> { [4] = -1000000000 } });
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Driver.Rung = w.Work;
+        w.Driver.HoldFences = true;
+        for (var i = 0; i < 3; i++) {
+            w.Resize();
+            w.Driver.Window = (960 + i, 540);
+            w.Frame();
+        }
+        Assert.Equal(4UL, w.Gpu["swapchains.builds"], "one chain in each place");
+        Assert.True(!w.Begin(), "lost surface and no room for a new chain");
+        w.Driver.HoldFences = false;
+        w.Driver.Clock += 100_000_000;
+        for (var i = 0; i < 3; i++) {
+            if (w.Begin()) {
+                w.Draw("view", 7);
+                Assert.True(w.Present(), "the new surface presents");
+                Assert.Equal(5UL, w.Gpu["swapchains.builds"], "the freed place holds the replacement");
+                return;
+            }
+            w.Work();
+        }
+        Assert.True(false, "the released chain's fence must still be polled during replacement");
+    }
+
     [Law("gpu/recheck-surface")]
     public static void RecheckSurface() {
         foreach (var query in new[] { "vkGetPhysicalDeviceSurfaceSupportKHR", "vkGetPhysicalDeviceSurfaceFormatsKHR", "vkGetPhysicalDeviceSurfaceCapabilities2KHR" }) {
