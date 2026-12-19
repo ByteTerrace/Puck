@@ -5,7 +5,8 @@ import Plans
 import Reader
 import Sha256
 
-struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
+// MigrateEnv (spec/abi.md §1): what a migrate is given, and where its refusal's reason goes.
+export struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 

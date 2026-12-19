@@ -1,0 +1,10 @@
+# an enum in a push block, which holds its number instead
+# defect: field e is an enum under the gpu rule
+# 106 bytes; the comment after each line is the offset of its first byte
+50 55 43 4b 4c 41 59 01 02 00 00 00 01 00 00 00 # 0000
+01 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00 # 0010
+02 00 00 00 18 00 00 00 00 00 00 00 00 00 00 00 # 0020
+02 00 00 00 01 00 61 03 00 00 00 00 00 00 00 00 # 0030
+00 01 00 62 04 00 00 00 00 00 00 00 00 00 00 00 # 0040
+12 00 00 00 01 00 00 00 01 00 65 01 00 65 01 00 # 0050
+00 00 00 00 00 00 00 00 00 00                   # 0060

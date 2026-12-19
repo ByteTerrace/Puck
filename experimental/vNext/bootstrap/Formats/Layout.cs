@@ -499,7 +499,7 @@ static class LayoutCodec {
     delegate LType Refer(uint index, string what);
 
     static EnumType ReadEnum(ref ByteReader r, LType whole) {
-        Require.That(whole is ScalarType, "LAY03", "an enum's whole type must be a scalar type record; list types children first");
+        Require.That(whole is ScalarType { Kind: >= Scalar.U8 and <= Scalar.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
         Require.That(form <= 1, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (values) or 1 (a set); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
