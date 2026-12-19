@@ -954,6 +954,14 @@ public sealed partial class Checker {
             var one = new Ty.Plain(t);
             return values.Count == 1 ? Constant(type, values[0]) : Vector(type, [.. values.Select(v => (Expr)Constant(one, v))]);
         }
+        if (op == Arith.Div && t.IsSigned && b.Range.Low <= 0 && b.Range.High >= -1) {
+            Outside(all, "quotient by what may lie on either side of zero", Stand(right, $"max({Text(right)}, 1)"));
+        }
+        if (op == Arith.Rem && t.IsSigned && !(a.Range.Low >= 0 && b.Range.Low > 0)) {
+            // GPUs differ on a remainder below zero, and agree on the quotient it is what is left of.
+            var same = $"wrap({Text(left)} - {Text(left)} / {Text(right)} * {Text(right)})";
+            Outside(all, "remainder of numbers that may lie below zero", a is Read or Literal && b is Read or Literal ? Replace(all, same) : Stand(all, same));
+        }
         return new Operate(type, op, checkedOp ? mode : Mode.Proved, a, b) { Range = range };
     }
 

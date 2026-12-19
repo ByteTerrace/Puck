@@ -217,14 +217,14 @@ Push blocks follow the `gpu` (std430) rule (`spec/layout.md` §2) and match the 
 
 Target 1 lowers the GPU subset directly to SPIR-V 1.6 (`spec/frame.md` §2), supporting `bool`, `i32`, `u32`, `float32` and
 their vectors (numeric types only across entry interfaces and push blocks). Target 1 refuses `float16`, saturating integer
-arithmetic, `bool` ordering and `prove` (`PIR11`), and requires constant integer divisors (non-zero, signed ≠ −1) and
-constant shift counts (`0…31`) in every lane.
+arithmetic and `bool` ordering (`PIR11`). What was proved of a divisor or a shift count it says in
+the code, by a `max`, a `min` or a mask, for the rules of a finished module see no proofs (`frame.md` §2). A signed divisor lies on one side of zero.
 
 | PIR | SPIR-V |
 |---|---|
 | `if` | `OpSelectionMerge` and `OpBranchConditional` select an arm. `OpPhi` joins results at the merge. |
 | `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
-| `add sub mul div min max` / `rem` (`u32` only) | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on signed `rem`) |
+| `add sub mul div min max` / `rem` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on a `rem` that may lie below zero) |
 | `rotl`, `rotr`, `bswap` | Mask counts by 31 and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
 | `popcount`, `lzcnt`, `tzcnt` | Use `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` respectively. Both finds return −1 for zero. |
 | `eq lt …` / `select` / `clamp` | `OpFOrd*`, `OpSLessThan`, `OpULessThan`, …; `OpSelect`; `GLSL.std.450` max then min (avoiding `Clamp` poison when `lo > hi`) |
