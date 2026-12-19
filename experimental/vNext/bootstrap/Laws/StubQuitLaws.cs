@@ -131,7 +131,7 @@ public static partial class StubLaws {
 
     /// <summary>Quit on both sides of a switch and while the replay has no tick due. Every relaunch reuses the full
     /// schedule, including the switch that must happen on the very first tick after a cut.</summary>
-    [Law("stub/quit-switch", Slow = true)]
+    [Law("stub/quit-switch", Alone = true, Slow = true)]
     public static void QuitSwitch() {
         using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-switch");
@@ -242,7 +242,7 @@ public static partial class StubLaws {
 
     /// <summary>An installed world's only checkpoint, damaged from outside the process: the node says why, the world does not start, and the
     /// record is as it was. Once its file is whole again, the world goes on from it.</summary>
-    [Law("stub/quit-refusals", Slow = true)]
+    [Law("stub/quit-refusals", Alone = true, Slow = true)]
     public static void QuitRefusals() {
         using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-refusals");
@@ -288,7 +288,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
-    [Law("stub/quit-many-worlds", Slow = true)]
+    [Law("stub/quit-many-worlds", Alone = true, Slow = true)]
     public static void QuitManyWorlds() {
         using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-many-worlds");

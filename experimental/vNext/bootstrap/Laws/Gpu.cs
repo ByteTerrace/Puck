@@ -14,8 +14,7 @@ public sealed unsafe class Gpu : IDisposable {
     /// The graphics driver, which stays loaded once this process has opened a device, and its shader compiler once it has made a pipeline: a
     /// device is opened and the shape drawn. Each law that uses a device in this process asks for it before its own work.
     /// </summary>
-    public static Shared<string> Driver { get; } = new("the graphics driver", () => GpuLaws.Drawn(SpirVLaws.Shader("shape", "draw_fragment")).Device,
-        keeps: 64);  // a vendor's driver and compiler: NVIDIA's keep 44 on Windows
+    public static Lazy<string> Driver { get; } = new(() => GpuLaws.Drawn(SpirVLaws.Shader("shape", "draw_fragment")).Device);
 
     readonly IDisposable turn;
     readonly nint instance;

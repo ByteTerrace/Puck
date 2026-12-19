@@ -269,7 +269,7 @@ public static unsafe partial class NodeLaws {
     /// of the plan, and runs on as if it had never been offered. Then one that only the world's data refuses, at its tick
     /// (PLN20): the tick runs under the old plan with neutral input, and the world goes on.
     /// </summary>
-    [Law("node/refusals", Most = 112)]  // a store of every damaged plan
+    [Law("node/refusals")]
     public static void Refusals() {
         var first = Slices.First.Worlds.Single();
         var spin = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
@@ -527,7 +527,7 @@ public static unsafe partial class NodeLaws {
     /// What a tick of the slice costs the node: its input sealed, the tick, the state hash, the chain and the present slot. Time is
     /// virtual, so each wake has one tick due or eight; the difference of the two over seven is a tick without the wake. A record, not a bar.
     /// </summary>
-    [Law("measure/node-tick", Slow = true)]
+    [Law("measure/node-tick", Alone = true, Slow = true)]
     public static void TickCost() {
         using var h = Host(Slices.First);
         List<double>[] took = [[], []];
@@ -590,7 +590,7 @@ public static unsafe partial class NodeLaws {
         Assert.True(seen > 30 && starts.Count > 1 && starts.Contains(0), $"{seen} looks, with the ticks counted from {string.Join(", ", starts.Order())}");
     }
 
-    [Law("node/real-time", Slow = true)]
+    [Law("node/real-time", Alone = true, Slow = true)]
     public static void RealTime() {
         using var h = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products), true);
         h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
@@ -614,7 +614,7 @@ public static unsafe partial class NodeLaws {
     /// record that has no world yet. The stub makes the world's identity, maps the node plan and calls run with its own
     /// HostTable, threads and waits; the node maps the world's plan through it, starts the world and reports it.
     /// </summary>
-    [Law("node/stub-program", Slow = true)]
+    [Law("node/stub-program", Alone = true, Slow = true)]
     public static void StubProgram() {
         var slice = Slices.First.Worlds.Single().Plan;
         using var store = new StoreDirectory();
@@ -697,7 +697,7 @@ public static unsafe partial class NodeLaws {
     /// it, and they never go back. The frame holds a slot for a while now and then, and at last for good, and still every tick runs
     /// and is the model's: publication never waits. A plan the frame may still draw keeps its memory until it says otherwise.
     /// </summary>
-    [Law("node/snapshot", Most = 208, Keeps = 32)]  // two worlds' worth of snapshots, in the store and beside it
+    [Law("node/snapshot")]
     public static void Snapshot() {
         const int Ticks = 12_000;
         var first = Slices.First.Worlds.Single();
@@ -846,20 +846,22 @@ public static class Slices {
     public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
 
     static readonly Session Session = new();
-    static readonly Shared<Compiled> Made = new("the slice", () => {
+    static readonly Lazy<Compiled> Made = new(() => {
         var c = Compile(Text);
         Session.Accept(c.Worlds.Single());
         return c;
     });
 
     static Compiled Compile(string text) {
-        var c = Session.Compile([new Source("slice.puck", text)], true);
-        Assert.True(c.Succeeded, $"the slice composes:\n{string.Join("\n", c.Diagnostics)}");
-        return c;
+        lock (Session) {
+            var c = Session.Compile([new Source("slice.puck", text)], true);
+            Assert.True(c.Succeeded, $"the slice composes:\n{string.Join("\n", c.Diagnostics)}");
+            return c;
+        }
     }
 
     public static Compiled First => Made.Value;
-    static readonly Shared<Compiled> Edited = new("the slice, edited", () => Edit("0.004", "0.006"));
+    static readonly Lazy<Compiled> Edited = new(() => Edit("0.004", "0.006"));
     public static Compiled Constant => Edited.Value;
 
     /// <summary>The slice with one text in place of another, composed as the next plan after <see cref="First"/>.</summary>

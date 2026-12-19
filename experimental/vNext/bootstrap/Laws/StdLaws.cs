@@ -388,7 +388,7 @@ public static class StdLaws {
     /// machine, each the median of 400 after 20 warm-up runs, printed with its spread. The bar it holds: the language's
     /// median within 20 times .NET's.
     /// </summary>
-    [Law("std/p384-bench", Slow = true)]
+    [Law("std/p384-bench", Alone = true, Slow = true)]
     public static void P384Bench() {
         var program = StubLaws.LinkProgram("p384-bench", P384Check);
         var dir = Path.GetDirectoryName(program)!;
@@ -465,7 +465,7 @@ public static class StdLaws {
     /// A record of scale (src/std/README.md): std's SHA-256 of one 4 KiB block, 2,000 runs after
     /// 200 warm-up, against .NET's SHA256 on the same bytes, printed with its spread; the digest checked against .NET's.
     /// </summary>
-    [Law("std/sha256-bench", Slow = true)]
+    [Law("std/sha256-bench", Alone = true, Slow = true)]
     public static void Sha256BenchLaw() {
         var program = StubLaws.LinkProgram("sha256-bench", Sha256Bench);
         var (exit, output) = StubLaws.RunProgram(program, "4096", "2200");
@@ -495,7 +495,7 @@ public static class StdLaws {
     /// SHA-384 of one 4 KiB block, 2,000 runs after 200 warm-up, against .NET's SHA384 on the same bytes, printed with its
     /// spread (src/std/README.md); the digest checked against .NET's.
     /// </summary>
-    [Law("std/sha384-bench", Slow = true)]
+    [Law("std/sha384-bench", Alone = true, Slow = true)]
     public static void Sha384BenchLaw() {
         var program = StubLaws.LinkProgram("sha384-bench", Sha256Bench.Replace("module Sha256Bench", "module Sha384Bench", StringComparison.Ordinal)
             .Replace("import Sha256", "import Sha384", StringComparison.Ordinal).Replace("Sha256.hash", "Sha384.hash", StringComparison.Ordinal)

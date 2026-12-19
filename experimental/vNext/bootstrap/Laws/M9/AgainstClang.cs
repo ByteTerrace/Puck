@@ -91,7 +91,7 @@ public static unsafe partial class AgainstClang {
         }
     }
 
-    [Law("measure/x86-against-clang", Slow = true)]
+    [Law("measure/x86-against-clang", Alone = true, Slow = true)]
     public static void Measure() {
         using var clang = Native.FromClang("clang");
         using var scalar = Native.FromClang("scalar");
@@ -107,7 +107,7 @@ public static unsafe partial class AgainstClang {
     }
 
     // Calibrate estimates for future passes with work the compiler actually does on this edit.
-    [Law("measure/x86-compile-cost", Slow = true)]
+    [Law("measure/x86-compile-cost", Alone = true, Slow = true)]
     public static void CompileCost() {
         var slice = FrontLaws.Compile(FrontLaws.Fixture("slice")).Modules["shape"].Pir!;
         var tick = slice.Functions.Single(f => f.Name == "tick");

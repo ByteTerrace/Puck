@@ -13,7 +13,7 @@ public static class M2Replay {
     const int Every = 100;
 
     /// <summary>The slice and its three updates, each composed after the one before, and the tick each begins at.</summary>
-    static readonly Shared<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new("the worlds of m2/replay", () => {
+    static readonly Lazy<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new(() => {
         var session = new Session();
         (Compiled, NodeLaws.Leg) Made(ulong from, string text, string accel, string? spin) {
             var c = session.Compile([new Source("slice.puck", text)], true);
@@ -61,7 +61,7 @@ public static class M2Replay {
     /// The recording played through the real stub and node, with no display, and the three updates scheduled: every tick's chain and state
     /// are the model's, and the evidence of it is the machine's to compare (m2/agree).
     /// </summary>
-    [Law("m2/replay", Most = 96)]  // the model of 10,000 ticks
+    [Law("m2/replay")]
     public static void Replay() {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();

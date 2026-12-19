@@ -6,8 +6,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// A program run inside bounds that hold whatever it does, for what may do anything: a planted compiler makes wrong machine code, the laws
-/// map it into their own process, and it reaches the OS through pointers and sizes that may be wrong. The collector's limit and a law's own
-/// bound see managed memory, and only once a law has ended.
+/// map it into their own process, and it reaches the OS through pointers and sizes that may be wrong. The collector limits only managed memory.
 ///
 /// On Windows the bounds are a job object's (learn.microsoft.com, "Job Objects"), which the program and every one it starts are in: what they
 /// commit together past the limit is refused by the system, they are few, and below normal in priority; all of them end when the run does, and

@@ -275,7 +275,7 @@ public static unsafe partial class GpuCallLaws {
     /// What a frame costs the engine's own code (pace to the end of present, through src/node/frames.puck), with a driver and a host that do
     /// nothing: the rest of a frame's time is theirs. A record and not a bar.
     /// </summary>
-    [Law("measure/gpu-frame", Slow = true)]
+    [Law("measure/gpu-frame", Alone = true, Slow = true)]
     public static void FrameCost() {
         const int Batches = 201, Batch = 500;
         using var s = new GpuStandIn(new GpuStandIn.Machine { Timing = true, Quiet = true }) { Records = false };
