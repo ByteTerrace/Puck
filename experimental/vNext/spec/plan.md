@@ -250,10 +250,5 @@ At the switch tick, a migration's data-dependent refusal uses `PLN20`: `the swit
 
 ## Vectors
 
-`spec/vectors/plan/`: the slice's world plan (one seat, one instance, its tick, one present field, a frame program
-reference), the same plan after the constant edit (one image hash differs; equal arena digests, so no migration), after
-the field edit (a derived migration: `copy` of `pos` and `vel`), the refused edit (no plan: the deriver's `LAY08`), a
-plan with two instances of one image under different bindings (two code entries), a node plan for Windows and one for
-Linux differing only in `os` and their `os` image, and refusals for `PLN01`–`PLN11` and `PLN99`; each accepted vector
-gives its plan hash, `sim_plan`, present schema and arena digest. `spec/vectors/source/` gives `source_hash` and
-`build_key` for small file sets, including the swapped-imports case.
+[`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals; each accepted one gives its plan hash, `sim_plan`, present schema and arena
+digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small file sets, including the swapped-imports case.

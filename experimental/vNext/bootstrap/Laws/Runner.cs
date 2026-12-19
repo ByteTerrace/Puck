@@ -166,7 +166,7 @@ public static class Runner {
         return failed == 0 ? 0 : 1;
     }
 
-    static IEnumerable<Law> Discover() {
+    internal static IEnumerable<Law> Discover() {
         foreach (var type in typeof(Runner).Assembly.GetTypes()) {
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)) {
                 if (method.GetCustomAttribute<LawAttribute>() is { } law) {

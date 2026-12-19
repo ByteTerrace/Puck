@@ -255,9 +255,6 @@ and swapchain only. A local timestamp cannot give a latency relative to `now_ns`
 
 ## Vectors
 
-`spec/vectors/frame/`: the slice's frame program (one graphics pass to the swapchain, clear `(0.05, 0.05, 0.08, 1)`,
-three vertices, the push block of `spec/vectors/layout/push-draw`, `at` interpolated from the present block, `size` and
-`color` constants), the same after the colour edit, and refusals for `FRM03`–`FRM07` and `FRM99`. The slice's two
-shaders as PIR text are in `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); their SPIR-V is P2's to emit, so the frame
-program vectors name them by stand-in digests until P2's back end publishes real ones.
-P2 checks `FRM01` with modules that violate a named GPU rule and `FRM08` with an invalid module sent to the validator.
+[`frame/`](vectors/README.md#frame): the slice's frame program, the same after the colour edit, and the refusals. The slice's two shaders as PIR text are in
+`bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the vectors name their SPIR-V by stand-in digests. `FRM01` is checked with modules that each
+break a named GPU rule, and `FRM08` with an invalid module sent to the validator.
