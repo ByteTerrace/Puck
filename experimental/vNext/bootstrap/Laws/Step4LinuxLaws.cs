@@ -231,6 +231,7 @@ public static partial class Step4LinuxLaws {
             }
         }
         var ticks = lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).ToList();
+        M2.Record($"slice-{first.Plan.Hash}", "step4/replay", ticks, ("world plan", first.Plan.Hash.ToString()), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
