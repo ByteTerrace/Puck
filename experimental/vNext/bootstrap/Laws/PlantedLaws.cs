@@ -125,6 +125,34 @@ public static class PlantedLaws {
         }
     }
 
+    /// <summary>Each table begins at a multiple of 16, whatever the size of the one before it: our own code reads at any address, and foreign code given one may not.</summary>
+    [Law("x86/tables-aligned")]
+    public static void TablesAligned() {
+        var module = Parser.Parse("""
+            module t
+            table @a u8 [1]
+            table @b u64 [2, 3, 4]
+            table @c u16 [5]
+            table @d u128 [6]
+            table @e u32 [7, 8, 9, 10, 11]
+            table @f u64 [12]
+
+            fn @at(%i: u32) -> (ptr, ptr, ptr, ptr, ptr, ptr) effect node {
+              %a = address @a
+              %b = address @b
+              %c = address @c
+              %d = address @d
+              %e = address @e
+              %f = address @f
+              return %a, %b, %c, %d, %e, %f
+            }
+            """);
+        Verifier.Verify(module);
+        var offsets = Linker.Compile(module, ["at"], false).TableOffsets;
+        Assert.Equal("a b c d e f", string.Join(' ', offsets.Keys.Order(StringComparer.Ordinal)), "the tables it places");
+        Assert.Equal("", string.Join(", ", offsets.Where(t => t.Value % 16 != 0).Select(t => $"{t.Key} at {t.Value}")), "tables that do not begin at a multiple of 16");
+    }
+
     /// <summary>
     /// A program that takes functions of one name from two libraries calls each through a slot of its own, and one function under two names
     /// through one. Windows knows a library by its name in any case, and Linux a symbol by its version.
