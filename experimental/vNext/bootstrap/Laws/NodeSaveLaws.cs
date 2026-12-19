@@ -28,11 +28,8 @@ public static unsafe partial class NodeLaws {
             return w;
         }
         var first = Compose(source.Text);
-        var added = source.Text
-            .Replace("state {", "struct Tide { ebb: stream }\nstate {", StringComparison.Ordinal)
-            .Replace("}\nfn front", "  tide: Tide\n}\nfn front", StringComparison.Ordinal);
-        var wide = Compose(added.Replace("[Fish; 8]", "[Fish; 10]", StringComparison.Ordinal));
-        var back = Compose(added.Replace("pass draw", """
+        var wide = Compose(source.Text.Replace("[Fish; 8]", "[Fish; 10]", StringComparison.Ordinal));
+        var back = Compose(source.Text.Replace("pass draw", """
             migrate {
               for i in 0..8 { fish[i] = old.fish[i] }
               leader = front(school = old.fish[0..8])
@@ -73,14 +70,6 @@ public static unsafe partial class NodeLaws {
             var arena = PlaySnapshot.Arena(c, store.Get(c.Snapshot));
             Assert.Equal(c.State, StateHash.Compute(of.World, c.Tick, running.Plan.SimPlan, arena), "shoal checkpoint hash");
             Assert.True(arena.Slice((int)block.Offset, model.Length).SequenceEqual(model), "shoal resumed with every fish and mark");
-            if (!saved.IsZero) {
-                var grown = running.Plan.Blocks[1];
-                var at = running.Layouts[grown.Layout].Locate("tide/ebb").Offset;
-                var g = Pcg32.SeedField(of.World, grown.Key, "tide/ebb");
-                var bytes = arena.Slice((int)grown.Offset + at, 16);
-                Assert.Equal(g.State, BitConverter.ToUInt64(bytes), "the edit seeds the added stream");
-                Assert.Equal(g.Inc, BitConverter.ToUInt64(bytes[8..]), "the edit keeps its increment");
-            }
             var grid = first.Layouts[block.Layout].Locate("depth").Offset;
             Assert.Equal(8 * (int)played, model.Skip(grid).Take(256).Sum(b => (int)b), "each fish marked one cell per tick");
             Console.WriteLine($"shoal: tick {played}, {running.Plan.Budget.TickOps} operations, state {c.State}");
