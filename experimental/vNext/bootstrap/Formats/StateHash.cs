@@ -41,13 +41,13 @@ public static class Restore {
     static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, LayoutDescriptor d) {
         switch (t) {
             case ScalarType s:
-                Scalar(s.Kind, b, at);
-                Cover(covered, at, Measure.ScalarSize(s.Kind));
+                Value(s.Kind, b, at);
+                Cover(covered, at, s.Kind.Size);
                 break;
             case VecType v:
                 for (var i = 0; i < v.Count; i++) {
-                    var size = Measure.ScalarSize(v.Element);
-                    Scalar(v.Element, b, at + i * size);
+                    var size = v.Element.Size;
+                    Value(v.Element, b, at + i * size);
                     Cover(covered, at + i * size, size);
                 }
                 break;
@@ -91,7 +91,7 @@ public static class Restore {
                 break;
             }
             case EnumType e:
-                Cover(covered, at, Measure.ScalarSize(e.Whole));  // any number: one without a name is a value too
+                Cover(covered, at, e.Whole.Size);  // any number: one without a name is a value too
                 break;
             case HandleType:
                 Cover(covered, at, 8);
@@ -110,18 +110,18 @@ public static class Restore {
 
     static void Cover(bool[] covered, int at, int n) => covered.AsSpan(at, n).Fill(true);
 
-    static void Scalar(Scalar s, ReadOnlySpan<byte> b, int at) {
-        switch (s) {
-            case Formats.Scalar.Bool when b[at] > 1:
+    static void Value(Kind k, ReadOnlySpan<byte> b, int at) {
+        switch (k) {
+            case Kind.Bool when b[at] > 1:
                 Fail(at, $"a bool holds {b[at]}");
                 break;
-            case Formats.Scalar.Fixed when BinaryPrimitives.ReadInt64LittleEndian(b[at..]) == long.MinValue:
-                Fail(at, "a fixed holds MIN, which is not a value");
+            case Kind.Fixed64 when BinaryPrimitives.ReadInt64LittleEndian(b[at..]) == long.MinValue:
+                Fail(at, "a fixed64 holds MIN, which is not a value");
                 break;
-            case Formats.Scalar.Fixed32 when BinaryPrimitives.ReadInt32LittleEndian(b[at..]) == int.MinValue:
+            case Kind.Fixed32 when BinaryPrimitives.ReadInt32LittleEndian(b[at..]) == int.MinValue:
                 Fail(at, "a fixed32 holds MIN, which is not a value");
                 break;
-            case Formats.Scalar.Snorm16 when BinaryPrimitives.ReadInt16LittleEndian(b[at..]) == short.MinValue:
+            case Kind.Snorm16 when BinaryPrimitives.ReadInt16LittleEndian(b[at..]) == short.MinValue:
                 Fail(at, "a snorm16 holds -32768, which is not a value");
                 break;
         }

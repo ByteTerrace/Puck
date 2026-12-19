@@ -2,11 +2,8 @@ using System.Diagnostics;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// This runner run by a law, in a child process: so a crash, another environment or a compositor around it is the child's. The asking law
-/// takes the desktop first and the child, which is told so, does not: it can neither wait for its own parent nor lose the turn to another checkout.
-/// </summary>
-internal sealed record ChildRun(string[] Lines, string Summary, int Exit) {
+/// <summary>A fresh process for a law. A parent that owns a desktop turn lends it to the child.</summary>
+internal sealed record ChildRun(string[] Lines, string Summary, int Exit, int Id) {
     /// <summary>Set for a child whose parent has the desktop for it: the parent's process.</summary>
     internal const string HasDesktop = "PUCK_LAWS_DESKTOP";
 
@@ -20,10 +17,11 @@ internal sealed record ChildRun(string[] Lines, string Summary, int Exit) {
 
     /// <summary>Runs it with these options, under a program if one is named, and gives what it said on both its outputs.</summary>
     public static ChildRun Of(string[] options, Action<ProcessStartInfo>? prepare = null, string[]? under = null) {
-        using var turn = Desktop.Turn();
+        using var turn = Watch.Current is { Alone: true } ? Desktop.Turn() : null;
         string[] command = [.. under ?? [], "dotnet", typeof(ChildRun).Assembly.Location, .. options];
         var start = new ProcessStartInfo(command[0], command[1..]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.Environment[HasDesktop] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (turn is not null) start.Environment[HasDesktop] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        else start.Environment.Remove(HasDesktop);
         // Most children measure time, and tiered compilation stops their threads to replace what has run a while (gpu-linux/present).
         start.Environment["DOTNET_TieredCompilation"] = "0";
         prepare?.Invoke(start);
@@ -31,6 +29,6 @@ internal sealed record ChildRun(string[] Lines, string Summary, int Exit) {
         var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
         p.WaitForExit();
         var lines = (output.Result + "\n" + errors.Result).Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
-        return new(lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode);
+        return new(lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode, p.Id);
     }
 }

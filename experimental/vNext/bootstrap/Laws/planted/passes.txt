@@ -75,8 +75,8 @@ laws: x86/
 
 bug: what a condition proves is read before it is asked
 in: bootstrap/Compiler/Front/Bound.cs
-- MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false; }
-+ MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => true; }
+- MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false;
++ MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => true;
 laws: x86/ front/
 
 bug: a sum that wraps counts the turns
@@ -94,8 +94,8 @@ laws: x86/loops-at-the-types-ends
 
 bug: a reversed loop exit compares floats by the inverse relation
 in: bootstrap/Compiler/X64/Machine.cs
-- case Compare c when when && c.A.Type.Kind == Kind.F32:
-+ case Compare c when when && c.A.Type.Kind == Kind.F32 && c.Op == Cmp.Eq:
+- case Compare c when when && c.A.Type.Kind == Kind.Float32:
++ case Compare c when when && c.A.Type.Kind == Kind.Float32 && c.Op == Cmp.Eq:
 laws: x86/unordered-loop-exits
 
 bug: a plain read can cross an atomic
@@ -129,3 +129,9 @@ in: bootstrap/Compiler/X64/Wide.cs
 +         a.MoveWord(high, Xmm.X14);
 +         a.HighWord(low, Xmm.X14);
 laws: x86/
+
+bug: a checksum's state is put where its word still is
+in: bootstrap/Compiler/X64/Wide.cs
+-         if (In(word, d) && !Is(state, d)) {
++         if (In(word, d) && Is(state, d)) {
+laws: front/crc32 x86/

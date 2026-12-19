@@ -142,7 +142,7 @@ public static class Linker {
             }
             tableOffsets.Add(t.Name, tables.Count);
             foreach (var v in t.Values) {
-                tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, Selector.Size(t.Element.Kind)));
+                tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size));
             }
         }
         return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
@@ -165,8 +165,8 @@ public static class Linker {
 
     /// <summary>A function's signature, for an export or an inbound thunk.</summary>
     public static Signature SignatureOf(Function f) {
-        AbiType Of(PType t) => !t.IsVector && Checker.AbiOf(t) is { } x ? x : throw new Refusal("ABI03", $"{t} cannot cross a foreign boundary in v1; pass a pointer to it instead");
-        return new Signature(Convention.Puck, f.Params.Select(p => Of(p.Type)).ToArray(), f.Results.Count == 0 ? null : Of(f.Results.Single()));
+        Kind Of(PType t) => !t.IsVector && Checker.AbiOf(t) is { } x ? x : throw new Refusal("ABI03", $"{t} cannot cross a foreign boundary in v1; pass a pointer to it instead");
+        return Signature.Of([.. f.Params.Select(p => Of(p.Type))], [.. f.Results.Select(Of)]);
     }
 
     /// <summary>
@@ -188,7 +188,7 @@ public static class Linker {
         }
         var imports = code.Imports.Select(e => {
             var (target, ordinal) = resolve(e);
-            return PkmImport.Function(target, new Signature(Convention.Puck, e.Params.Select(p => Checker.AbiOf(p)!.Value).ToArray(), e.Results.Count == 0 ? null : Checker.AbiOf(e.Results[0])).Hash, ordinal);
+            return PkmImport.Function(target, Signature.Of([.. e.Params.Select(p => Checker.AbiOf(p)!.Value)], [.. e.Results.Select(r => Checker.AbiOf(r)!.Value)]).Hash, ordinal);
         }).Concat((code.Platforms ?? []).Select(c => PkmImport.Platform(c.Hash, (uint)code.Function(Thunks.Outbound(c.On(Convention.SysV)).Name).Offset, (uint)code.Function(Thunks.Outbound(c.On(Convention.Win64)).Name).Offset)))
           .Concat(code.Cells.Select(_ => PkmImport.Cell())).ToArray();
         var platformSlots = (code.Platforms ?? []).Select(c => c.Text).ToList();

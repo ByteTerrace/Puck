@@ -47,9 +47,9 @@ public static unsafe class OsLinuxLaws {
             var entries = order.Select(m => new CodeEntry(Compiled.Modules[m].Image, Compiled.Modules[m].Code!.Imports.Select(Slot).ToArray())).ToList();
             var plan = Plans.Slice with { Code = entries.ToArray() };
             code = new ProductLaws.Mapping(plan, ProductLaws.Objects(Compiled));
-            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6", "call7", "call8", "call9"], new Dictionary<string, nint> {
+            host = Native.Load(StandIn.HostPir, StandIn.Doors, new Dictionary<string, nint> {
                 ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
-                ["host_now"] = (nint)(delegate* unmanaged<ulong>)&Now,
+                ["host_now_ns"] = (nint)(delegate* unmanaged<ulong>)&Now,
                 ["host_sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Sym,
                 ["host_object"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Object,
                 ["host_wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&Wait,
@@ -137,103 +137,6 @@ public static unsafe class OsLinuxLaws {
         }
     }
 
-    static string Conv => Native.Platform == Convention.Win64 ? "win64" : "sysv";
-
-    internal static string HostPir => $$"""
-        module host
-
-        extern @host_log {{Conv}} "test" "host_log" (ptr, u64) -> () effect node
-        extern @host_now {{Conv}} "test" "host_now" () -> (u64) effect node
-        extern @host_sym {{Conv}} "test" "host_sym" (ptr, ptr) -> (ptr) effect node
-        extern @host_object {{Conv}} "test" "host_object" (ptr, ptr) -> (ptr) effect node
-        extern @host_wait {{Conv}} "test" "host_wait" (ptr, u32, u64) -> (u32) effect node
-        extern @host_wake {{Conv}} "test" "host_wake" (ptr, u32) -> () effect node
-
-        fn @log(%p: ptr, %n: u64) -> () effect node {
-          call @host_log(%p, %n) -> ()
-          return
-        }
-
-        fn @now_ns() -> (u64) effect node {
-          %t = call @host_now() -> (u64)
-          return %t
-        }
-
-        fn @sym(%l: ptr, %s: ptr) -> (ptr) effect node {
-          %a = call @host_sym(%l, %s) -> (ptr)
-          return %a
-        }
-
-        fn @object(%d: ptr, %n: ptr) -> (ptr) effect node {
-          %a = call @host_object(%d, %n) -> (ptr)
-          return %a
-        }
-
-        fn @wait(%a: ptr, %e: u32, %t: u64) -> (u32) effect node {
-          %r = call @host_wait(%a, %e, %t) -> (u32)
-          return %r
-        }
-
-        fn @wake(%a: ptr, %n: u32) -> () effect node {
-          call @host_wake(%a, %n) -> ()
-          return
-        }
-
-        fn @quiescent() -> () effect node {
-          return
-        }
-
-        fn @call0(%f: ptr) -> (u64) effect node {
-          %r = callptr puck %f() -> (u64)
-          return %r
-        }
-
-        fn @call1(%f: ptr, %a: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a) -> (u64)
-          return %r
-        }
-
-        fn @call2(%f: ptr, %a: u64, %b: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b) -> (u64)
-          return %r
-        }
-
-        fn @call3(%f: ptr, %a: u64, %b: u64, %c: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b, %c) -> (u64)
-          return %r
-        }
-
-        fn @call4(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b, %c, %d) -> (u64)
-          return %r
-        }
-
-        fn @call5(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b, %c, %d, %e) -> (u64)
-          return %r
-        }
-
-        fn @call6(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b, %c, %d, %e, %g) -> (u64)
-          return %r
-        }
-
-        fn @call7(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h) -> (u64)
-          return %r
-        }
-
-        fn @call8(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64, %i: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h, %i) -> (u64)
-          return %r
-        }
-
-        fn @call9(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64, %i: u64, %j: u64) -> (u64) effect node {
-          %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h, %i, %j) -> (u64)
-          return %r
-        }
-        """;
-
     public static readonly List<string> Lines = [];
 
     [UnmanagedCallersOnly] static void Log(nint p, ulong n) {
@@ -284,86 +187,8 @@ public static unsafe class OsLinuxLaws {
                 h = NativeLibrary.TryLoad(l, out var loaded) ? loaded : 0;
                 Libraries[l] = h;
             }
-            if (l == "libc.so.6" && s == "open" && OnlyPads is not null) {
-                return (nint)(delegate* unmanaged<nint, int, uint, int>)&OpenOwnPads;
-            }
             return h != 0 && NativeLibrary.TryGetExport(h, s, out var a) ? a : 0;
         }
-    }
-
-    /// <summary>The event devices os.linux may open, while a law names any: a machine under Steam has pads of its own, and Steam's
-    /// comes before a law's (the Deck's is always there).</summary>
-    static int[]? OnlyPads;
-
-    [UnmanagedCallersOnly] static int OpenOwnPads(nint path, int flags, uint mode) {
-        var p = Marshal.PtrToStringUTF8(path)!;
-        return OnlyPads is { } own && p.StartsWith("/dev/input/event", StringComparison.Ordinal) && !own.Contains(int.Parse(p[16..], System.Globalization.CultureInfo.InvariantCulture)) ? -1 : open(p, flags);
-    }
-
-    static void RequireX() {
-        if (!OperatingSystem.IsLinux()) {
-            throw new LawFailure("not run: os.linux runs on Linux");
-        }
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
-            throw new LawFailure("not run: no X server (DISPLAY is not set)");
-        }
-    }
-
-    static long Text(string s, out nint at) {
-        var bytes = Encoding.UTF8.GetBytes(s + "\0");
-        at = Native.Memory.Allocate(4096);
-        bytes.CopyTo(new Span<byte>((void*)at, bytes.Length));
-        return bytes.Length - 1;
-    }
-
-    /// <summary>Pumps the platform's events until the condition holds or the time runs out.</summary>
-    static bool Pump(Loaded os, Func<bool> done, int ms) {
-        var until = Environment.TickCount64 + ms;
-        while (Environment.TickCount64 < until) {
-            os.Call("pump", os.Table, os.Os, os.Ring);
-            if (done()) {
-                return true;
-            }
-            Thread.Sleep(5);
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// The window, end to end through the HostTable: libxcb found by sym, a window opened and mapped, a resize asked of the
-    /// X server and seen as a size event in the ring and in size(), the close button's protocol registered, and the window
-    /// closed. The extension the gpu module needs for its surface is the xcb one.
-    /// </summary>
-    [Law("os-linux/window", Alone = true, Slow = true)]
-    public static void Window() {
-        RequireX();
-        using var os = new Loaded();
-        Assert.Equal("VK_KHR_xcb_surface", Marshal.PtrToStringUTF8((nint)os.Call("surface_extension")), "the surface extension");
-        Assert.True(os.Call("vulkan", os.Table) != 0, "vkGetInstanceProcAddr through host.sym");
-        var n = Text("puck os.linux", out var title);
-        try {
-            Assert.Equal(0L, os.Call("open", os.Table, os.Os, 640, 360, title, n), "open: 0 when the window opened");
-            var size = (ulong)os.Call("size", os.Os);
-            Assert.True(size >> 32 > 0 && (size & 0xFFFFFFFF) > 0, $"a size after open ({size >> 32} x {size & 0xFFFFFFFF})");
-            Pump(os, () => false, 200);
-            os.Drain();
-            Assert.Equal(0L, os.Call("request_size", os.Table, os.Os, 800, 450), "request_size");
-            var events = new List<(ushort Kind, ushort Code, uint Device, int Value, uint Ms)>();
-            var seen = Pump(os, () => {
-                events.AddRange(os.Drain());
-                return events.Any(e => e.Kind == 7 && e.Code == 1);
-            }, 3000);
-            Assert.True(seen, $"a size event in the ring after request_size; ring: {string.Join(", ", events)}");
-            var last = events.Last(e => e.Kind == 7 && e.Code == 1);
-            var after = (ulong)os.Call("size", os.Os);
-            Assert.Equal(((ulong)last.Value >> 16 & 0x7FFF, (ulong)last.Value & 0xFFFF), (after >> 32, after & 0xFFFFFFFF), "the event's size and size()");
-            Console.WriteLine($"window: opened 640 x 360 as {size >> 32} x {size & 0xFFFFFFFF}, asked 800 x 450, got {after >> 32} x {after & 0xFFFFFFFF}");
-            Assert.True(*(uint*)(os.Os + os.Field("delete_atom")) != 0, "WM_DELETE_WINDOW interned, so the close button closes");
-        } finally {
-            os.Call("close", os.Table, os.Os);
-            Native.Memory.Free(title, 4096);
-        }
-        Assert.True(*(nint*)os.Os == 0, "close disconnects");
     }
 
     // ---- a virtual pad through uinput, as Steam Input makes one
@@ -493,52 +318,6 @@ public static unsafe class OsLinuxLaws {
         throw new LawFailure($"uinput pad '{name}' got no evdev node in 3 s; devices: {string.Join(" | ", File.ReadAllText("/proc/bus/input/devices").Split("\n\n").Where(b => b.Contains("puck", StringComparison.Ordinal)).Select(b => b.Replace("\n", "; ", StringComparison.Ordinal)))}");
     }
 
-    /// <summary>
-    /// The gamepad by capability, one path: with a generic pad and Steam Input's virtual pad (28de:11ff) both present,
-    /// os.linux reads Steam's, as it would with Steam running and owning the physical pad; its sticks reach the ring
-    /// normalized over the device's own range (-32767..32767), its buttons as presses and releases, and the other pad's
-    /// events do not reach it at all.
-    /// </summary>
-    [Law("os-linux/input", Alone = true, Slow = true)]
-    public static void Input() {
-        RequireX();
-        using var generic = new Pad("puck law generic pad", 0x045E, 0x028E, -32768, 32767);
-        using var steam = new Pad("puck law Steam Virtual Gamepad", 0x28DE, 0x11FF, 0, 255);
-        var (gi, si) = (Await(generic.Name), Await(steam.Name));
-        using var os = new Loaded();
-        var n = Text("puck os.linux input", out var title);
-        OnlyPads = [gi, si];
-        try {
-            Assert.Equal(0L, os.Call("open", os.Table, os.Os, 320, 180, title, n), "open");
-            Assert.True(*(int*)(os.Os + os.Field("pad_fd")) >= 0, "a pad was opened");
-            Assert.Equal((uint)si, *(uint*)(os.Os + os.Field("pad_device")), $"the pad read is Steam's virtual pad (event{si}), not the generic one (event{gi})");
-            os.Call("pump", os.Table, os.Os, os.Ring);
-            os.Drain();
-            generic.Emit(3, 0, 32767);
-            generic.Emit(0, 0, 0);
-            steam.Emit(3, 0, 255);              // left stick: full right
-            steam.Emit(3, 1, 64);               // a quarter down from the top (evdev drops a write of the value it holds)
-            steam.Emit(3, 3, 128);              // right stick x: just past the middle of 0..255
-            steam.Emit(1, 0x130, 1);            // south down
-            steam.Emit(0, 0, 0);
-            steam.Emit(1, 0x130, 0);            // south up
-            steam.Emit(0, 0, 0);
-            var events = new List<(ushort Kind, ushort Code, uint Device, int Value, uint Ms)>();
-            Pump(os, () => {
-                events.AddRange(os.Drain());
-                return events.Count(e => e.Kind == 2) >= 2;
-            }, 2000);
-            var pad = events.Where(e => e.Kind is 1 or 2).ToList();
-            Assert.True(pad.All(e => e.Device == (uint)si), $"every pad event is from Steam's pad: {string.Join(", ", pad)}");
-            Assert.Equal("1:0=32767 1:1=-16320 1:3=128 2:304=1 2:304=0", string.Join(" ", pad.Select(e => $"{e.Kind}:{e.Code}={e.Value}")), "the pad's events in the ring, in order");
-            Console.WriteLine($"input: Steam's virtual pad event{si} read over the generic event{gi}; {pad.Count} events, {pad[^1].Ms - pad[0].Ms} ms apart end to end");
-        } finally {
-            OnlyPads = null;
-            os.Call("close", os.Table, os.Os);
-            Native.Memory.Free(title, 4096);
-        }
-    }
-
     // ---- the window's properties, read back as gamescope reads them
 
     [DllImport("libc", EntryPoint = "setenv")] static extern int setenv(string name, string value, int overwrite);
@@ -594,85 +373,312 @@ public static unsafe class OsLinuxLaws {
         }
     }
 
-    static (uint? Game, uint? Pid, long Read, string Value) OpenWith(string? steamGameId) {
-        if (steamGameId is null) {
-            unsetenv("SteamGameId");
-        } else {
-            setenv("SteamGameId", steamGameId, 1);
-        }
-        try {
-            using var os = new Loaded();
-            var buffer = Native.Memory.Allocate(4096);
-            var name = Native.Memory.Allocate(4096);
-            System.Text.Encoding.ASCII.GetBytes("SteamGameId\0").CopyTo(new Span<byte>((void*)name, 12));
-            var read = os.Call("environment", os.Table, name, buffer, 64);
-            var value = read == 0xFFFFFFFF ? "" : Marshal.PtrToStringUTF8(buffer)!;
-            var n = Text("puck steam game", out var title);
+    const int Capacity = 8;
+
+    /// <summary>
+    /// os.linux over a made-up machine (<see cref="XStandIn"/>) beside a model of what it owes the node, through random lives: a window opened and
+    /// asked for, sized, closed, destroyed or lost, displays and pads that come in every kind, a ring that is often full, and time. After every
+    /// pump the ring holds what the model says and no more; what the display is, and what the server and the files were left with, are the model's
+    /// too, and after the end nothing that was handed out is still held. The rules are spec/input.md §7's and os.puck's.
+    /// </summary>
+    [Law("os-linux/asked")]
+    public static void Asked() {
+        var layout = new Layouts(StandIn.Compiled, "Linux", "OsBlock");
+        Assert.True(layout.Size <= new Layouts(StandIn.Compiled, "Frames", "Area").SizeOf("os"), $"OsBlock's {layout.Size} bytes fit what the node gives it");
+        const int Lives = 400;
+        var seen = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        for (var life = 0; life < Lives; life++) {
+            var steps = new List<string>();
             try {
-                Assert.Equal(0L, os.Call("open", os.Table, os.Os, 320, 180, title, n), "open");
-                var window = *(uint*)(os.Os + os.Field("window"));
-                return (Cardinal(window, "STEAM_GAME"), Cardinal(window, "_NET_WM_PID"), read, value);
-            } finally {
-                os.Call("close", os.Table, os.Os);
-                Native.Memory.Free(title, 4096);
-                Native.Memory.Free(buffer, 4096);
-                Native.Memory.Free(name, 4096);
+                Live(new Random(life), layout.Size, steps);
+            } catch (LawFailure e) {
+                throw new LawFailure($"life {life}, after {string.Join(", ", steps.TakeLast(12))}: {e.Message}");
             }
-        } finally {
-            unsetenv("SteamGameId");
+            foreach (var step in steps.Select(step => step.Split(' ')[0])) {
+                seen[step] = seen.GetValueOrDefault(step) + 1;
+            }
+        }
+        Console.WriteLine($"asked: {Lives} lives; {string.Join(", ", seen.Select(x => $"{x.Key} {x.Value}"))}");
+    }
+
+    static void Live(Random r, int blockSize, List<string> steps) {
+        bool One(int of) => r.Next(of) == 0;
+        var id = r.NextInt64() & (One(2) ? 0xFFFFFF : long.MaxValue);
+        var game = One(3) ? null : (One(3) ? id & ~0xFF000000L | 0x02000000 : id).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        using var x = new XStandIn { Variable = game, Refused = One(20), HasRandr = !One(10), HasRandrLibrary = !One(10), SurfaceResult = One(8) ? -1 : 0 };
+        var (os, ring) = (x.Room(blockSize + 64), x.Room(64 + (16 * Capacity) + 64));
+        new Span<byte>((void*)(os + blockSize), 64).Fill(0xA5);
+        new Span<byte>((void*)(ring + 64 + (16 * Capacity)), 64).Fill(0xA5);
+        *(uint*)ring = Capacity;
+        long Os(string export, params long[] args) => x.Call("Linux", export, args);
+
+        // The cards of the kernel's and what is plugged into them stay; which display is lit, by which mode, and where it stands in the root, change.
+        static string Plug(int card, int crtc) => $"{(crtc == 1 ? "HDMI-A" : "DP")}-{(3 * card) + crtc + 1}";      // numbered over all cards, as the kernel does
+        foreach (var card in Enumerable.Range(0, 4).Where(_ => One(2))) {
+            x.Cards.Add(new() { Index = card, Crtcs = [.. Enumerable.Range(0, r.Next(1, 4)).Select(i => new XStandIn.Crtc { Id = 50u + (uint)i, Plug = Plug(card, i), Phase = (ulong)r.Next(1_000_000) })] });
+        }
+        void Displays() {
+            var lit = One(3) ? 1 : r.Next(0, 5);
+            foreach (var c in x.Cards.SelectMany(c => c.Crtcs).OrderBy(_ => r.Next())) {
+                c.Lit = lit-- > 0;
+                (c.Khz, c.Across, c.Down, c.Scans, c.Flags) = (One(12) ? 0 : (uint)r.Next(25_000, 1_200_000), (ushort)r.Next(700, 5000), (ushort)r.Next(500, 3000), (ushort)r.Next(3), (One(4) ? 0x10u : 0) | (One(4) ? 0x20u : 0) | 5);
+                c.Varies = One(3) ? null : One(2);
+            }
+            var names = x.Cards.SelectMany(c => c.Crtcs).Where(c => c.Lit && !One(6)).Select(c => c.Plug).Append("gamescope").OrderBy(_ => r.Next());
+            x.Monitors = [.. names.Take(r.Next(0, 5)).Select((name, i) => new XStandIn.Monitor(name, (short)(i * 1000), (short)r.Next(-300, 300), (ushort)r.Next(500, 1500), (ushort)r.Next(400, 1500), r.Next(3))).OrderBy(_ => r.Next())];
+        }
+        Displays();
+        foreach (var index in Enumerable.Range(0, 64).OrderBy(_ => r.Next()).Take(r.Next(4)).Order()) {
+            var steam = One(3);
+            (int, int) Range() => r.Next(4) switch { 0 => (0, 255), 1 => (-32768, 32767), 2 => (0, 0), _ => (int.MinValue, int.MaxValue) };
+            x.Pads.Add(new() { Index = index, Types = One(8) ? 3u : 0xB, Axes = One(8) ? 1u : 0x1B, South = !One(8), Vendor = (ushort)(steam ? 0x28DE : 0x45E), Product = (ushort)(steam && !One(4) ? 0x11FF : 0x28E), Ranges = [Range(), Range(), Range(), Range()] });
+        }
+
+        // ---- the window is opened
+        Assert.Equal("VK_KHR_xcb_surface", Marshal.PtrToStringUTF8((nint)Os("surface_extension")), "the surface's extension");
+        var (width, height) = (r.Next(1, 20000), r.Next(1, 20000));
+        var title = Encoding.UTF8.GetBytes("puck")[..r.Next(1, 5)];
+        x.Clock = (ulong)r.NextInt64(1_000_000_000, 1L << 50);
+        var opened = Os("open", x.Table, os, width, height, x.Room(title), title.Length);
+        steps.Add($"open {width}x{height}");
+        if (x.Refused) {
+            Assert.Equal((true, 0), (opened != 0, x.Held), "with no server, a refusal that holds nothing");
+            return;
+        }
+        Assert.Equal(0L, opened, "the window opens");
+        var started = x.Clock;
+        var (window, w) = x.Windows.Single();
+        Assert.Equal((Math.Min(width, 16384), Math.Min(height, 16384), 0, 1, XStandIn.Visual, 0x0A0A0Au), w.Made, "the window as it was made: its size, the root's depth, for input and output, the root's visual, black");
+        static string Hex(params uint[] words) => Convert.ToHexStringLower(XStandIn.Words(words));
+        var properties = new SortedDictionary<string, string>(StringComparer.Ordinal) {
+            ["WM_NAME"] = $"STRING/8:{Convert.ToHexStringLower(title)}", ["WM_PROTOCOLS"] = $"ATOM/32:{Hex(x.Atom("WM_DELETE_WINDOW"))}", ["_NET_WM_PID"] = $"CARDINAL/32:{Hex(XStandIn.Pid)}",
+        };
+        if (game is not null) {       // the low 24 bits are a Steam app's id; type 2, in the next 8, is a shortcut, whose id is the high half
+            var number = ulong.Parse(game, System.Globalization.CultureInfo.InvariantCulture);
+            properties["STEAM_GAME"] = $"CARDINAL/32:{Hex((number >> 24 & 0xFF) == 2 ? (uint)(number >> 32) : (uint)number & 0xFFFFFF)}";
+        }
+        Assert.Equal(string.Join(' ', properties), string.Join(' ', w.Properties.OrderBy(p => p.Key, StringComparer.Ordinal)), "what the window says of itself");
+        Assert.True(w.Mapped, "the window is shown");
+        var mine = x.Pads.FirstOrDefault(p => p.Is && p.Steam) ?? x.Pads.FirstOrDefault(p => p.Is);
+        Assert.Equal((mine is null ? 1 : 2) + x.Cards.Count, x.Held, "the connection is held, the cards, and one pad's file where there is a pad");
+        Assert.Equal(x.SurfaceResult == 0 ? XStandIn.Surface : 0, (ulong)Os("surface", x.Table, os, 0x77, Os("vulkan", x.Table)), "a surface, or 0 where there is none");
+
+        // ---- the model: what the node is owed
+        var (written, read) = (0UL, 0UL);
+        var owed = new Queue<(ushort Kind, ushort Code, uint Device, int Value)>();      // in the ring, unread
+        var pending = new List<(int Width, int Height)>();                               // sizes the server has told
+        var (asking, going) = (false, false);                                            // that it was asked to close, or is destroyed
+        var (asked, destroyed, told, logs) = (false, false, false, 0);
+        var sayings = new List<string>();
+        var display = Lit();                                                             // the one it is on, its cycle then, and whether it varied
+        var (cycle, varied, pumps) = (display?.Cycle ?? 0, display?.Varies ?? false, 0);
+        var changed = false;                                                             // and that the display may have changed
+
+        bool Put(ushort kind, ushort code, uint device, int value) {
+            if (owed.Count == Capacity) {
+                return false;
+            }
+            owed.Enqueue((kind, code, device, value));
+            written++;
+            return true;
+        }
+
+        void Pump() {
+            var before = written;
+            foreach (var (wide, high) in pending) {
+                if ((wide, high) != (width, height)) {
+                    (width, height) = (wide, high);
+                    Put(7, 1, 0, (wide & 0x7FFF) << 16 | high);
+                }
+            }
+            pending.Clear();
+            (asked, destroyed) = (asked || asking, destroyed || going);
+            var moving = changed;
+            (changed, asking, going) = (false, false, false);
+            if (!told && (asked || destroyed || x.Broken) && Put(7, 2, 0, 0)) {
+                if (destroyed || !asked) {
+                    sayings.Add(destroyed ? "another client destroyed the window" : "the X server's connection is gone");
+                    told = true;
+                }
+                asked = false;
+            }
+            foreach (var e in mine?.Events.Take(32).ToArray() ?? []) {
+                var (type, code, value) = (BitConverter.ToUInt16(e, 16), BitConverter.ToUInt16(e, 18), BitConverter.ToInt32(e, 20));
+                if (type == 3 && code is 0 or 1 or 3 or 4) {
+                    var (low, high) = mine!.Ranges[code - (code > 2 ? 1 : 0)];
+                    Put(1, code, (uint)mine.Index, high <= low ? 0 : (int)((Math.Clamp(value, (long)low, high) - low) * 65534 / ((long)high - low) - 32767));
+                } else if (type == 1 && code is >= 0x130 and < 0x140) {
+                    Put(2, code, (uint)mine!.Index, value);
+                }
+            }
+            var moved = Os("pump", x.Table, os, ring);
+            if (moving) {
+                display = Lit();
+                (cycle, varied) = (display?.Cycle ?? 0, display?.Varies ?? false);
+            }
+            pumps++;
+            Assert.True(written == before || moved != 0, "what came is said, so that the node is woken");
+            Assert.Equal((written, read), (*(ulong*)(ring + 8), *(ulong*)(ring + 16)), "events written and read");
+            for (var n = before; n < written; n++) {
+                var (at, e) = (ring + 64 + (16 * (nint)(n % Capacity)), owed.ElementAt((int)(n - read)));
+                Assert.Equal((e, (uint)((x.Clock - started) / 1_000_000)), ((*(ushort*)at, *(ushort*)(at + 2), *(uint*)(at + 4), *(int*)(at + 8)), *(uint*)(at + 12)), $"event {n}: kind, code, device and value, and the milliseconds since the window opened");
+            }
+            for (; logs < x.Lines.Count; logs++) {
+                Assert.True(logs < sayings.Count && x.Lines[logs].StartsWith("log " + sayings[logs], StringComparison.Ordinal), $"what is said once and no more: {x.Lines[logs]}");
+            }
+            Assert.Equal(sayings.Count, logs, "why the window is gone is said");
+        }
+
+        // The display the window is on: the one the monitor under its centre is named after, or the first monitor; else the only one that is lit.
+        XStandIn.Crtc? Lit() {
+            var at = x.Windows.TryGetValue(window, out var stands) ? (stands.X, stands.Y) : (0, 0);
+            var (cx, cy) = (at.Item1 + (width / 2), at.Item2 + (height / 2));
+            var on = !x.HasRandr || !x.HasRandrLibrary || x.Broken ? null : x.Monitors.FirstOrDefault(m => cx >= m.X && cx < m.X + m.Width && cy >= m.Y && cy < m.Y + m.Height) ?? x.Monitors.FirstOrDefault();
+            var lit = x.Cards.SelectMany(c => c.Crtcs).Where(c => c.Cycle > 0).ToList();
+            return lit.FirstOrDefault(c => c.Plug == on?.Name) ?? (lit.Count == 1 ? lit[0] : null);
+        }
+
+        void Display() {
+            var said = (ulong*)x.Room(32);
+            new Span<ulong>(said, 4).Fill(7);
+            var known = display is { Cycle: > 0 };        // and is still lit: what is not told yet, the kernel says
+            Assert.Equal(known, (Os("last_refresh", x.Table, os, (nint)said) & 0xFF) != 0, "whether the last refresh is known");
+            if (!known) {
+                Assert.Equal((7UL, 7UL, 7UL), (said[0], said[1], said[2]), "nothing is written where it is not");
+                return;
+            }
+            Assert.Equal(display!.Last(x.Clock), said[0], "when the display the window is on last refreshed");
+            Assert.True(Math.Abs(said[1] - cycle) < 100, $"its cycle: {said[1]} ns, and its mode's {cycle:F0}");
+            Assert.True(said[2] == (display.Varies == true ? 1UL : 0) || (pumps < 256 && said[2] == (varied ? 1UL : 0)), $"whether it varies, {display.Varies}, no later than 256 pumps after it changed: {said[2]}");
+            Assert.Equal(7UL, said[3], "and no more is written");
+        }
+
+        // ---- its life
+        for (var step = r.Next(10, 60); step > 0; step--) {
+            var standing = x.Windows.ContainsKey(window) && !x.Broken;
+            switch (r.Next(16)) {
+                case 0 or 1 when standing: {
+                    var (wide, high) = One(3) ? (x.Windows[window].Width, x.Windows[window].Height) : (r.Next(1, 16385), r.Next(1, 16385));
+                    steps.Add($"size {wide}x{high}");
+                    if (One(2)) {
+                        Os("request_size", x.Table, os, wide, high);
+                        Assert.Equal((wide, high), (x.Windows[window].Width, x.Windows[window].Height), "the size asked for reaches the server");
+                    } else {
+                        x.Configure(window, wide, high, r.Next(-200, 3500) - (wide / 2), r.Next(-300, 1500) - (high / 2));      // its centre on any of the displays, or on none
+                    }
+                    pending.Add((wide, high));
+                    changed = true;
+                    break;
+                }
+                case 2 when standing: {
+                    var close = One(2);
+                    steps.Add(close ? "ask-to-close" : "ping");
+                    x.Event(true, 33 | 0x80 | (32 << 8), window, x.Atom("WM_PROTOCOLS"), x.Atom(close ? "WM_DELETE_WINDOW" : "_NET_WM_PING"));
+                    asking |= close;
+                    break;
+                }
+                case 3 when standing && One(6):
+                    steps.Add("destroy");
+                    x.Destroy(window);
+                    going = true;
+                    break;
+                case 4 when One(6):
+                    steps.Add("lose");
+                    (x.Broken, changed, asking, going) = (true, false, false, false);
+                    pending.Clear();          // what it had not read is lost with it
+                    break;
+                case 5 when !x.Broken:
+                    steps.Add("redisplay");
+                    (varied, pumps) = (pumps < 256 ? varied : display?.Varies == true, 0);
+                    Displays();
+                    x.Redisplay(One(2));
+                    changed |= x.HasRandr && x.HasRandrLibrary;
+                    break;
+                case 6 when !x.Broken: {
+                    steps.Add("other");
+                    x.Event(true, x.Windows.ContainsKey(window) ? 12u : 0, window);       // an exposure, or an error
+                    break;
+                }
+                case 7 or 8 or 9 when x.Pads.Count > 0:
+                    steps.Add("pad");
+                    for (var n = One(6) ? 40 : r.Next(1, 4); n > 0; n--) {
+                        var type = r.Next(5) switch { 0 => 0, 1 or 2 => 1, _ => 3 };
+                        var code = type == 1 ? r.Next(0x12E, 0x142) : r.Next(0, 7);
+                        var e = new byte[24];
+                        BitConverter.TryWriteBytes(e.AsSpan(16), (ushort)type);
+                        BitConverter.TryWriteBytes(e.AsSpan(18), (ushort)code);
+                        BitConverter.TryWriteBytes(e.AsSpan(20), One(4) ? r.Next() : type == 1 ? r.Next(2) : r.Next(-40000, 40000));
+                        x.Pads[r.Next(x.Pads.Count)].Events.Enqueue(e);
+                    }
+                    break;
+                case 10:
+                    steps.Add("wait");
+                    x.Clock += (ulong)r.NextInt64(One(5) ? 5_000_000_000_000_000 : 100_000_000);
+                    break;
+                case 11 or 12 when owed.Count > 0: {
+                    var n = r.Next(1, owed.Count + 1);
+                    steps.Add($"read {n}");
+                    for (read += (ulong)n; n > 0; n--) {
+                        owed.Dequeue();
+                    }
+                    *(ulong*)(ring + 16) = read;
+                    break;
+                }
+                case 13:
+                    steps.Add("display");
+                    Display();
+                    break;
+                case 14 when display is not null: {
+                    (varied, display.Varies, pumps) = (pumps < 256 ? varied : display.Varies == true, One(2), 0);
+                    var many = One(4);
+                    steps.Add(many ? "vary-long" : "vary");
+                    for (var n = many ? 256 : 0; n > 0; n--) {
+                        Pump();
+                    }
+                    Display();
+                    break;
+                }
+                default:
+                    steps.Add("pump");
+                    Pump();
+                    Assert.Equal(((ulong)width << 32) | (uint)height, (ulong)Os("size", os), "the size it was last told");
+                    break;
+            }
+        }
+
+        // ---- and its end
+        var room = r.Next(0, 24);
+        var value = x.Room(room + 8);
+        new Span<byte>((void*)value, room + 8).Fill(0xA5);
+        var length = Os("environment", x.Table, x.Room("SteamGameId\0"u8), value, room);
+        var kept = game?[..Math.Min(game.Length, Math.Max(room - 1, 0))];
+        Assert.Equal(room == 0 || kept is null ? 0xFFFFFFFFL : kept.Length, length, "the length of the environment's value, or that it has none");
+        Assert.Equal(room == 0 || kept is null ? new string('¥', room + 8) : kept + "\0" + new string('¥', room + 7 - kept.Length), Encoding.Latin1.GetString((byte*)value, room + 8), "the value, ended, and nothing past it");
+        steps.Add("end");
+        foreach (var again in new[] { 1, 2 }) {
+            Assert.Equal(0L, Os("close", x.Table, os), "closed");
+            Assert.Equal((0, 0), (x.Held, x.Windows.Count), "replies, events, files, the connection and the window that are left");
+        }
+        Assert.Equal(0L, Os("last_refresh", x.Table, os, x.Room(32)) & 0xFF, "nothing is known of a display then");
+        Assert.True(new ReadOnlySpan<byte>((void*)(os + blockSize), 64).IndexOfAnyExcept((byte)0xA5) < 0 && new ReadOnlySpan<byte>((void*)(ring + 64 + (16 * Capacity)), 64).IndexOfAnyExcept((byte)0xA5) < 0, "nothing is written past the block or the ring");
+    }
+
+    static void RequireX() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: os.linux runs on Linux");
+        }
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: no X server (DISPLAY is not set)");
         }
     }
 
-    /// <summary>
-    /// Under Steam the window says which game it is: STEAM_GAME (CARDINAL), the 32-bit app id Steam launched it as, which
-    /// gamescope picks the game's window by and which Steam's overlay sets only for windows made through Xlib; and
-    /// _NET_WM_PID always. SteamGameId is a 64-bit game id (app id in bits 0-23, type in 24-31, and for a non-Steam
-    /// shortcut, type 2, the shortcut's app id in bits 32-63): a Steam app's STEAM_GAME is its app id, a shortcut's the
-    /// high half, never the low half's constant 0x02000000. With no SteamGameId the window has no STEAM_GAME, and
-    /// Os.environment says the name is not set.
-    /// </summary>
-    [Law("os-linux/steam-game", Alone = true, Slow = true)]
-    public static void SteamGame() {
-        RequireX();
-        var pid = (uint)Environment.ProcessId;
-        var without = OpenWith(null);
-        Assert.Equal(0xFFFFFFFFL, without.Read, "environment: SteamGameId is not set");
-        Assert.True(without.Game is null, $"no SteamGameId: no STEAM_GAME (got {without.Game})");
-        Assert.Equal((uint?)pid, without.Pid, "_NET_WM_PID is this process");
-        // A Steam app's id, and a non-Steam shortcut's game id: (0x80001234 << 32) | 0x02000000, launched by Steam as
-        // `SteamLaunch AppId=2147488308`, the id gamescope reads from the reaper and Steam's focus list carries.
-        foreach (var (id, want) in new[] { ("1145360", 1145360u), ("9223392051435929600", 0x80001234u) }) {
-            var with = OpenWith(id);
-            Assert.Equal(((long)id.Length, id), (with.Read, with.Value), "environment reads SteamGameId through libc");
-            Assert.Equal((uint?)want, with.Game, $"SteamGameId {id}: STEAM_GAME");
-            Assert.Equal((uint?)pid, with.Pid, "_NET_WM_PID");
-            Console.WriteLine($"steam-game: SteamGameId {id} gives STEAM_GAME {with.Game}, _NET_WM_PID {with.Pid}");
-        }
+    static long Text(string s, out nint at) {
+        var bytes = Encoding.UTF8.GetBytes(s + "\0");
+        at = Native.Memory.Allocate(4096);
+        bytes.CopyTo(new Span<byte>((void*)at, bytes.Length));
+        return bytes.Length - 1;
     }
-    /// <summary>
-    /// os.linux's block is declared, not hand-placed: struct OsBlock, which the compiler lays out by the state rule
-    /// (spec/layout.md §2). It fits what the node gives (Frames' area, os), every member has its own aligned
-    /// place, and the laws read members by name through that placement.
-    /// </summary>
-    [Law("os-linux/block")]
-    public static void Block() {
-        var root = Path.Combine(Paths.Root, "src");
-        var compiled = new Session().Compile([new("os.puck", File.ReadAllText(Path.Combine(root, "os", "os.puck"))), new("linux.puck", File.ReadAllText(Path.Combine(root, "os", "linux", "linux.puck")))], false);
-        Assert.True(compiled.Succeeded, string.Join("\n", compiled.Diagnostics));
-        var symbol = compiled.Modules["Linux"].Symbol!;
-        Assert.True(symbol.Structs.ContainsKey("OsBlock"), "os.linux declares struct OsBlock");
-        var (size, offsets) = symbol.Placement("OsBlock");
-        var members = symbol.Structs["OsBlock"].Members;
-        var room = new Layouts(MappedModules.Node.Value, "Frames", "Area").SizeOf("os");
-        Console.WriteLine($"block: OsBlock is {size} bytes of {room}; {string.Join(", ", members.Select(m => $"{m.Name} {offsets[m.Name]}"))}");
-        Assert.True(size <= room, $"OsBlock fits the {room} bytes the node gives it ({size} bytes)");
-        Assert.Equal(members.Count, offsets.Count, "every member is placed");
-        var spans = members.Select(m => (m.Name, At: offsets[m.Name], Size: Measure.Of(m.Type.InMemory(), LayoutRule.State).Size)).OrderBy(x => x.At).ToList();
-        Assert.True(spans.Zip(spans.Skip(1)).All(x => x.First.At + x.First.Size <= x.Second.At), $"no two members overlap: {string.Join(", ", spans.Select(s => $"{s.Name} {s.At}+{s.Size}"))}");
-        foreach (var name in new[] { "conn", "fn_poll", "fn_destroy", "started" }) {
-            Assert.Equal(0, offsets[name] % 8, $"{name} is 8-aligned");
-        }
-    }
+
     /// <summary>
     /// Os.last_refresh beside the kernel's own count of the display's refreshes, read by the law: each time it gives is the last one's, its
     /// cycle is the time between them, measured over a second, to a thousandth, and both hold after the window is resized.

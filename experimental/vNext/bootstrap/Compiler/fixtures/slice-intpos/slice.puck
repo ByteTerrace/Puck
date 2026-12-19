@@ -1,12 +1,12 @@
 module shape
 input steer: Stick
 state {
-  pos: vec2<i32> = (0, 0)
-  vel: vec2 = (0, 0)
+  pos: i32x2 = (0, 0)
+  vel: fixed64x2 = (0, 0)
 }
-const accel: fixed = 0.004  // per tick at full stick
-const drag: fixed = 0.9
-const unit: fixed = 0.0000152587890625  // 2^-16, the least step a fixed holds
+const accel: fixed64 = 0.004  // per tick at full stick
+const drag: fixed64 = 0.9
+const unit: fixed64 = 0.0000152587890625  // 2^-16, the least step a fixed64 holds
 tick {
   // Drag rounds to nearest, so 0.9 of a speed under 5 units is that speed again: one unit more toward rest brings every
   // speed to exactly 0 once the stick is let go (node/slice-rest).
@@ -14,9 +14,9 @@ tick {
   pos = clamp(sat(pos + sat(round(vel))), (-1, -1), (1, 1))
 }
 pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {
-  push { at: vec2<i32> = shown(pos), size: f32 = 0.1, color: f32x4 = (1, 0.6, 0.1, 1) }
+  push { at: i32x2 = shown(pos), size: float32 = 0.1, color: float32x4 = (1, 0.6, 0.1, 1) }
   vertex(i: vertex_index) -> position {
-    (corner(i) * size + f32(at), 0, 1)
+    (corner(i) * size + float32(at), 0, 1)
   }
   fragment -> color0 { color }
   draw 3

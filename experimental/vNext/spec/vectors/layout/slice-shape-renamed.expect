@@ -1,8 +1,8 @@
-meaning: the shape block after 'position: vec2 = (0, 0) from pos': key position, was [pos] (form A's lineage)
+meaning: the shape block after 'position: fixed64x2 = (0, 0) from pos': key position, was [pos] (form A's lineage)
 expect: accept
 sha256: fc7388477028f3355e783edc9c129226f991dbbcc7800e31907c507637931234
 rule: state
 size: 32
 align: 8
-fields: position@0:vec2<fixed> vel@16:vec2<fixed>
+fields: position@0:fixed64x2 vel@16:fixed64x2
 default-runs: 0

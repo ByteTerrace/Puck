@@ -114,7 +114,7 @@ public sealed class Bindings {
     }
 
     string Scalar(string type) => type switch {
-        "char" or "uint8_t" => "u8", "uint16_t" => "u16", "uint32_t" => "u32", "uint64_t" or "size_t" => "u64", "int8_t" => "i8", "int16_t" => "i16", "int32_t" or "int" => "i32", "int64_t" => "i64", "float" => "f32",
+        "char" or "uint8_t" => "u8", "uint16_t" => "u16", "uint32_t" => "u32", "uint64_t" or "size_t" => "u64", "int8_t" => "i8", "int16_t" => "i16", "int32_t" or "int" => "i32", "int64_t" => "i64", "float" => "float32",
         _ => registry.Category(type) switch {
             "basetype" => Scalar(registry.Layout(type).Size == 8 ? "uint64_t" : "uint32_t"),
             "handle" => registry.IsDispatchable(type) ? "ptr" : "u64",

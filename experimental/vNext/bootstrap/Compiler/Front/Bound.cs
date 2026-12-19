@@ -56,7 +56,16 @@ public sealed record TableRead(Ty Type, string Table, Expr At) : Expr(Type) { pu
 /// What memory holds at an address: <c>load(u32, p)</c>, or a place reached through a reference, such as
 /// <c>w.seats[i].score</c>. As a value it is read; an assignment, <c>&amp;</c> and <c>address</c> take the place itself.
 /// </summary>
-public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false; }
+public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false;
+    /// <summary>Whether what it was reached through only reads, so that it is never assigned.</summary>
+    public bool Only { get; init; }
+    /// <summary>Whether a view answers for the memory: reading it is no node's work then.</summary>
+    public bool Viewed { get; init; }
+}
+/// <summary>An address with what was proved so that it is reached: <c>A + Plus &lt;= B</c> for each. It makes no code; the law that doubts proofs asks each (<see cref="Lowering.Believed"/>).</summary>
+public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Plus, Expr B)> Facts) : Expr(At.Type) { public override bool Eager => At.Eager; }
+/// <summary>A value that some statements come before: what it reads twice is kept once, at its place in the order.</summary>
+public sealed record Sequence(Seq<Statement> First, Expr Then) : Expr(Then.Type) { public override bool Eager => false; }
 /// <summary>The same bits under another type: a reference or the host as the address it is, an enum as its number, and back.</summary>
 public sealed record Retyped(Ty Type, Expr A) : Expr(Type) { public override bool Eager => A.Eager; }
 /// <summary><c>exchange</c>, <c>add</c> and <c>swap_if</c>: a word read and written as one step.</summary>
@@ -67,6 +76,8 @@ public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
 /// <summary>The whole product of two words.</summary>
 public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
+/// <summary>CRC-32C of a state and eight bytes more.</summary>
+public sealed record ChecksumStep(Expr State, Expr Word) : Expr(Ty.U32) { public override bool Eager => State.Eager && Word.Eager; }
 /// <summary>One of the processor's SHA-256 steps, and what it says of itself: node code's, since not every processor gives the same.</summary>
 public sealed record ShaStep(Sha256Op Op, Seq<Expr> Words) : Expr(Ty.Words) { public override bool Eager => false; }
 public sealed record ProcessorQuery(Expr Leaf, Expr Subleaf) : Expr(Ty.Words) { public override bool Eager => false; }
@@ -75,7 +86,7 @@ public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => f
 /// <summary>a + b + in, or a - b - in, on u64: the word and what it carries out, as a record of the two.</summary>
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
 /// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
-public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.F32, 2))) { public override bool Eager => At.Eager; }
+public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
 public sealed record Shown(Place Place, Ty Type) : Expr(Type);
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
 
@@ -195,7 +206,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public static int OffsetOf(LayoutDescriptor layout, int field, int leaf, int lane = -1) {
         var (_, _, offsets) = Measure.Struct(layout.Root, layout.Rule);
         var at = offsets[field] + LeafOffset(layout.Root.Fields[field].Type, leaf, layout.Rule, out var type);
-        return lane < 0 ? at : at + lane * Measure.ScalarSize(((VecType)type).Element);
+        return lane < 0 ? at : at + lane * ((VecType)type).Element.Size;
     }
 
     /// <summary>The byte offset of a type's n-th scalar or vector.</summary>

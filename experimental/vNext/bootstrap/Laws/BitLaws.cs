@@ -155,13 +155,47 @@ public static unsafe class BitLaws {
         Assert.Equal(0x3412L, native.Call("half", 0x1234) & 0xFFFF, "a u16's bytes");
         foreach (var (body, code, mended) in new[] {
             ("fn f(x: i32) -> u32 { return rotl(x, 3) }", "T001", "rotl(u32(x), 3)"), ("fn f(x: u64, n: u32) -> u64 { return rotr(x, n) }", "T001", "rotr(x, u64(n))"),
-            ("fn f(x: i64) -> u64 { return popcount(x) }", "T001", "popcount(u64(x))"), ("fn f(x: fixed) -> u32 { return bswap(x) }", "T001", "return 0"),
+            ("fn f(x: i64) -> u64 { return popcount(x) }", "T001", "popcount(u64(x))"), ("fn f(x: fixed64) -> u32 { return bswap(x) }", "T001", "return 0"),
             ("fn f(x: u16) -> u32 { return lzcnt(x) }", "T001", "lzcnt(u32(x))"), ("fn f(x: u32) -> u32 { return rotl(x) }", "T018", "rotl(x, 0)"),
             // The count takes the word's type, so the fix converts the count and never the word.
             ("fn f(x: u32, n: i32) -> u32 { return rotl(x, n) }", "T001", "rotl(x, u32(n))"), ("fn f(x: u32, n: i32) -> u32 { return rotl(x, abs(max(n, 0))) }", "T001", "rotl(x, u32(abs(max(n, 0))))"),
         }) {
             var text = $"module M\n{body}\n";
             var c = FrontLaws.Compile(text);
+            Assert.Equal(code, c.Diagnostics[0].Code, $"{body}: {string.Join("\n", c.Diagnostics)}");
+            Assert.True(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics).Contains(mended, StringComparison.Ordinal), $"{body} mends to {mended}:\n{Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics)}");
+        }
+    }
+
+    /// <summary>crc32 in the language: RFC 3720's example by words, a constant, and the refusals.</summary>
+    [Law("front/crc32")]
+    public static void Checksums() {
+        var m = Lowered("""
+            module Sums
+            const first: u32 = crc32(0xFFFFFFFF, 0)
+            export fn rising(p: ptr) -> u32 {
+              var h: u32 = 0xFFFFFFFF
+              for i in 0..4 { h = crc32(h, load(u64, p + u64(i) * 8)) }
+              return ~h
+            }
+            export fn told() -> u32 { return first }
+            export fn kept(h: u32, x: u64) -> u32 { return crc32(h, u64(wrap(crc32(h, x) * h))) ^ h }
+            """);
+        using var native = Native.Load(m, ["rising", "told", "kept"]);
+        foreach (var x in Words(64, 50)) {
+            // The state is read again after each step, so the result may take the register that its word leaves, and not the state's.
+            var h = (uint)(x >> 7) | 1;
+            Assert.Equal((long)(BitOperations.Crc32C(h, (ulong)unchecked(BitOperations.Crc32C(h, x) * h)) ^ h), native.Call("kept", h, (long)x), $"crc32({h}, {x}), its state kept");
+        }
+        fixed (byte* p = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray()) {
+            Assert.Equal(0x46dd794eL, native.Call("rising", (nint)p), "the 32 bytes 0 to 31 (RFC 3720, appendix B.4)");
+        }
+        Assert.Equal((long)BitOperations.Crc32C(uint.MaxValue, 0UL), native.Call("told"), "a constant");
+        foreach (var (body, code, mended) in new[] {
+            ("fn f(h: u64, x: u64) -> u32 { return crc32(h, x) }", "T001", "crc32(u32(h), x)"), ("fn f(h: u32, x: u32) -> u32 { return crc32(h, x) }", "T001", "crc32(h, u64(x))"),
+            ("fn f(h: u32) -> u32 { return crc32(h) }", "T018", "crc32(h, 0)"), ("fn f(h: u32, x: u64) -> u64 { return crc32(h, x) }", "T001", "u64(crc32(h, x))"),
+        }) {
+            var c = FrontLaws.Compile($"module M\n{body}\n");
             Assert.Equal(code, c.Diagnostics[0].Code, $"{body}: {string.Join("\n", c.Diagnostics)}");
             Assert.True(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics).Contains(mended, StringComparison.Ordinal), $"{body} mends to {mended}:\n{Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics)}");
         }
@@ -239,12 +273,12 @@ public static unsafe class BitLaws {
     const string Pixels = """
         module bits
 
-        fn @whole(%at: f32) -> (u32) effect floats {
+        fn @whole(%at: float32) -> (u32) effect floats {
           %zero = const u32 0
           %one = const u32 1
           %n = loop bound 64 carry(%k: u32 = %zero) -> (u32) {
             %next = add %k, %one
-            %edge = convert f32, %next
+            %edge = convert float32, %next
             %more = lt %edge, %at
             %r = select %more, %next, %k
             next %r while %more
@@ -252,7 +286,7 @@ public static unsafe class BitLaws {
           return %n
         }
 
-        fn @bits(%pixel: vec4<f32> @frag_coord) -> (vec4<f32> @location(0)) effect gpu stage fragment {
+        fn @bits(%pixel: float32x4 @frag_coord) -> (float32x4 @location(0)) effect gpu stage fragment {
           %px = extract %pixel, 0
           %py = extract %pixel, 1
           %x = call @whole(%px) -> (u32)
@@ -312,9 +346,9 @@ public static unsafe class BitLaws {
           %t2 = shr %s7, %sixteen
           %b2 = and %t2, %byte
           %b3 = shr %s7, %high
-          %bytes = vec vec4<u32>, %b0, %b1, %b2, %b3
-          %f = convert vec4<f32>, %bytes
-          %scale = const f32 255
+          %bytes = vec u32x4, %b0, %b1, %b2, %b3
+          %f = convert float32x4, %bytes
+          %scale = const float32 255
           %color = div %f, %scale
           return %color
         }

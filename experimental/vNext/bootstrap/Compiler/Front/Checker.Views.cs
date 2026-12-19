@@ -1,0 +1,458 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// Views (spec/lang.md §11): addresses that carry their length. Every access is proved to lie inside, or the <c>let</c> or assignment it stands in has an
+/// <c>else</c>, which then runs where it does not: a check before the statement, after which what it found is known.
+/// </summary>
+public sealed partial class Checker {
+    /// <summary>What the statement being checked runs before itself: the checks of its <c>else</c>, and the values they are of.</summary>
+    List<Statement>? ahead;
+    /// <summary>What its <c>else</c> does, which leaves. Null where it has none, or stands behind a condition: there an access is proved.</summary>
+    Seq<Statement>? failing;
+
+    /// <summary>What was proved of the access being made, for the address it makes to carry.</summary>
+    readonly List<(Expr A, BigInteger Plus, Expr B)> proved = [];
+
+    /// <summary>A view as its two numbers. What gives both is kept in <see cref="First"/>, which runs before either.</summary>
+    readonly record struct Seen(Ty.View Type, Expr At, Expr Length, Statement? First);
+
+    static bool IsType(SyntaxKind k) => k is SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
+
+    // ---- types
+
+    /// <summary><c>[T]</c>, <c>&amp;[T]</c> and, where it may be a place, <c>[T; N]</c>; null where the syntax is none of them.</summary>
+    Ty? Viewed(Syntax s, bool place) {
+        var inner = s.Kind == SyntaxKind.ReferenceType && s.Nodes.Count > 0 ? s.Nodes[0] : s;
+        if (inner.Kind != SyntaxKind.ViewType && !(inner.Kind == SyntaxKind.ArrayType && (place || s.Kind == SyntaxKind.ReferenceType)) || inner.Nodes.Count == 0) {
+            return null;
+        }
+        var element = Stored(inner.Nodes[0]);
+        long? count = null;
+        if (inner.Kind == SyntaxKind.ArrayType && inner.Nodes.Count > 1 && (count = Whole(inner.Nodes[1], "a view's length")) is null || element.IsUnknown || element.IsBroken) {
+            return Ty.Unknown;
+        }
+        if (element == Ty.Host || element is Ty.Ref) {
+            Error("T026", inner.Nodes[0].Span, $"memory holds no {element}; a view is of numbers, structs or views", Replace(inner.Nodes[0].Span, "ptr"));
+            return Ty.Unknown;
+        }
+        var view = new Ty.View(element, s.Kind == SyntaxKind.ReferenceType);
+        if (count is { } n) {
+            if (n > view.Lengths.High) {
+                Error("R008", inner.Nodes[1].Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(inner.Nodes[1].Span, $"{view.Lengths.High}"));
+                return Ty.Unknown;
+            }
+            view = view with { Count = (uint)n };
+        }
+        return place || !view.IsPlace ? view : OutOfPlace(view, s.Span);
+    }
+
+    Ty OutOfPlace(Ty type, Span span) {
+        Error("T026", span, type is Ty.View { Count: not null } ? $"{type} says its length in its type, so a parameter holds it and nothing else; memory holds a view with its length, {((Ty.View)type) with { Count = null }}"
+            : $"{type} names one place for good, so it stands in a parameter or a let and nowhere else", Replace(span, type is Ty.View v && !v.Element.HoldsView ? $"{v with { Count = null }}" : "ptr"));
+        return Ty.Unknown;
+    }
+
+    /// <summary>The type that a <c>[T]</c> or a <c>[T; n]</c> names where a value stands, such as <c>stack([u8; 64])</c>: its element, and its count as written.</summary>
+    (Ty Element, Syntax? Count)? Made(Syntax s) {
+        if (s.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType) || s.Nodes.Count == 0) {
+            return null;
+        }
+        var element = Stored(s.Nodes[0]);
+        return element.IsUnknown || element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
+    }
+
+    // ---- a view as its parts
+
+    static Expr Number(BigInteger n) => Constant(Ty.U64, n);
+
+    /// <summary>What an expression is as a view: a view, or an array in memory, which is one of itself. Null where it is neither.</summary>
+    Seen? See(Expr e) {
+        if (e is MemoryRead { Type: Ty.Array array } place) {
+            var at = place.At.Type == Ty.Ptr ? place.At : new Retyped(Ty.Ptr, place.At);
+            e = View(new Ty.View(array.Element, !place.Only, (uint)array.Count), at, Number(array.Count));
+        }
+        if (e.Type is not Ty.View type) {
+            return null;
+        }
+        // A projection may discard either part. Only split them if neither needs to run first.
+        if (e is Build { Eager: true, Parts: var parts }) {
+            return new(type, parts[0], parts.Count > 1 ? parts[1] : Number(type.Count!.Value), null);
+        }
+        Statement? first = null;
+        if (e is not Read) {
+            (first, e) = Keep(e);
+        }
+        return new(type, Part(e, Ty.Ptr, 0, 1, -1), type.Count is { } n ? Number(n) : Part(e, Ty.U64, 1, 1, -1), first);
+    }
+
+    /// <summary>A value under a name of its own, so that it is made once, read often and known by name.</summary>
+    (Statement Store, Read Name) Keep(Expr e) {
+        var v = new Variable("kept", e.Type, VariableKind.Local, current.Syntax.Span);
+        flow.Assign(v);
+        return (Written(Whole(v), e), (Read)ReadPlace(Whole(v)));
+    }
+
+    static Expr After(Statement? first, Expr e) => first is null ? e : new Sequence(new[] { first }, e) { Range = e.Range };
+
+    static Expr View(Ty.View type, Expr at, Expr length) => new Build(type, type.Count is null ? new[] { at, length } : [at]);
+
+    /// <summary>A value where an <c>else</c> stands after it: what reads, calls or may have no answer happens now, in the order it is written.</summary>
+    Expr Settled(Expr e, Span span) {
+        if (e.Type is Ty.Maybe maybe) {
+            if (failing is null) {
+                return Bad("T032", span, $"this may have no answer, and nothing says what happens then; give the let or the assignment it stands in an else that leaves", Insert(span.End, " else { return }"));
+            }
+            var (store, name) = Keep(e);
+            ahead!.Add(store);
+            if (maybe.Of is Ty.View of) {
+                var length = new Read(new Place(name.Place.Root, 1, 1, -1, Ty.U64));
+                Fail(new Comparison(Cmp.Ne, length, Number(ulong.MaxValue)));
+                flow.Know(length.Place, of.Lengths);
+            } else {
+                Fail(Part(name, Ty.Bool, maybe.Of.Leaves.Count(), 1, -1));
+            }
+            return Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1);
+        }
+        if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.HoldsArray) {
+            return e;
+        }
+        var (kept, read) = Keep(e);
+        ahead!.Add(kept);
+        return read;
+    }
+
+    /// <summary>Goes to the <c>else</c> where this does not hold, and knows from then on that it does.</summary>
+    void Fail(Expr condition) {
+        ahead!.Add(new Branch(condition, Seq<Statement>.Empty, failing!));
+        Narrow(condition, true);
+    }
+
+    /// <summary>Binds what may not run: behind a condition, or once a turn. What it needs before itself goes with it, and an access in it is proved.</summary>
+    T Behind<T>(Func<T> bind) {
+        var (savedAhead, savedFailing) = (ahead, failing);
+        (ahead, failing) = (null, null);
+        var made = bind();
+        (ahead, failing) = (savedAhead, savedFailing);
+        return made;
+    }
+
+    // ---- what is known
+
+    /// <summary>A u64 as a name and a constant, where what it was made of is proved: what wraps or saturates is no fact (spec/lang.md §11).</summary>
+    static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type != Ty.U64 ? null : e switch {
+        Literal l => (default, l.Range.Low),
+        Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } => (new Term(root, p.Leaf), 0),
+        Sequence q => Linear(q.Then),
+        Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal by } o when Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
+        Operate { Mode: Mode.Proved, Op: Arith.Add, A: Literal by } o when Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
+        _ => null,
+    };
+
+    /// <summary>What a number is at most: itself, and each side of a least of two.</summary>
+    static IEnumerable<Expr> Over(Expr e) => e switch {
+        Sequence q => Over(q.Then),
+        Operate { Op: Arith.Min } m => [e, .. Over(m.A), .. Over(m.B)],
+        _ => [e],
+    };
+
+    /// <summary>Whether <c>a + k &lt;= b</c> is proved, by the two ranges alone or by what is known of their names. What has no name is at most the end of its range.</summary>
+    bool Proves(Expr a, BigInteger k, Expr b) {
+        var (y, q) = Linear(b) ?? (default, b.Range.Low);
+        return a.Range.High + k <= b.Range.Low || Over(a).Any(o => (Linear(o) ?? (default, o.Range.High)) is var (x, p) && flow.Proves(x, k + p - q, y));
+    }
+
+    /// <summary>Learns <c>a + k &lt;= b</c> from code that was gone past where it holds.</summary>
+    void Learn(Expr a, BigInteger k, Expr b) {
+        foreach (var o in Over(b)) {
+            if (Linear(a) is var (x, p) && Linear(o) is var (y, q)) {
+                flow.Learn(x, k + p - q, y);
+            }
+        }
+    }
+
+    /// <summary>What a comparison that holds says of the two sides together.</summary>
+    void Compare(Cmp op, Expr a, Expr b) {
+        if (op is Cmp.Lt or Cmp.Le or Cmp.Eq) {
+            Learn(a, op == Cmp.Lt ? 1 : 0, b);
+        }
+        if (op is Cmp.Gt or Cmp.Ge or Cmp.Eq) {
+            Learn(b, op == Cmp.Gt ? 1 : 0, a);
+        }
+    }
+
+    // ---- inside
+
+    /// <summary>An index, a count or an end as a u64 that is proved not to be less than nothing, under a name where an <c>else</c> will ask about it.</summary>
+    Expr? AsCount(Syntax s) {
+        var e = Unwrapped(() => Bind(s, Ty.U64));
+        if (e.Type.IsUnknown) {
+            return null;
+        }
+        if (e.Type.Scalar is not { IsInt: true, Width: <= 64 } t) {
+            Error("T001", s.Span, $"a view is reached by a whole number of at most 64 bits, and this is {e.Type}", e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
+            return null;
+        }
+        if (failing is not null && e is not (Literal or Read) && Linear(e) is null) {
+            var (store, name) = Keep(e);
+            ahead!.Add(store);
+            e = name;
+        }
+        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Replace(s.Span, $"max({s.Text}, 0)"))) {
+            return null;
+        }
+        var (low, high) = (BigInteger.Max(0, e.Range.Low), BigInteger.Max(0, e.Range.High));
+        return e.Type == Ty.U64 ? e : e is Literal ? Number(low) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = new Range(low, high) };
+    }
+
+    /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
+    bool Inside(Expr a, int k, Expr b, string code, Span span, Func<string> problem, Edit fix) {
+        if (Proves(a, k, b)) {
+            proved.Add((a, k, b));
+            return true;
+        }
+        if (failing is not null) {
+            Fail(new Comparison(k == 0 ? Cmp.Le : Cmp.Lt, a, b));
+            return true;
+        }
+        Error(code, span, problem(), unstored ?? fix);
+        return false;
+    }
+
+    /// <summary>What stands in for a statement that stores, while the place it stores in is bound: without the place there is nothing to do.</summary>
+    Edit? unstored;
+
+    T Storing<T>(Span statement, Func<T> bind) {
+        unstored = Stand(statement, "");
+        var made = bind();
+        unstored = null;
+        return made;
+    }
+
+    /// <summary>The address an access makes, with what was proved for it. A number that a call gives is not asked twice.</summary>
+    Expr Vouch(Expr at) {
+        var facts = proved.Where(f => Again(f.A) && Again(f.B) && !(f.A is Literal && f.B is Literal)).ToArray();
+        proved.Clear();
+        return facts.Length == 0 ? at : new Vouched(at, facts);
+    }
+
+    /// <summary>Whether a number may be worked out a second time: it is made of names and of memory, and of no call.</summary>
+    static bool Again(Expr e) => e switch {
+        Literal or Read => true, Operate o => Again(o.A) && Again(o.B), Cast c => Again(c.A), Pick p => Again(p.From), MemoryRead m => Again(m.At), Advance a => Again(a.From) && Again(a.By), Retyped r => Again(r.A),
+        Vouched v => Again(v.At), _ => false,
+    };
+
+    string Said(Expr e) => e.Range.Low == e.Range.High ? $"{e.Range.Low}" : $"from {e.Range.Low} to {e.Range.High}";
+
+    /// <summary><c>v[i]</c>, by an index proved inside or checked.</summary>
+    Expr ElementOf(Syntax s, Seen v) {
+        if (v.First is not null && failing is not null) {
+            ahead!.Add(v.First);
+            v = v with { First = null };
+        }
+        if (AsCount(s.Nodes[1]) is not { } i
+            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", Stand(s.Span, Zero(v.Type.Element)))) {
+            return UnknownValue;
+        }
+        return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
+    }
+
+    /// <summary>The same type without permission to write through any view it holds.</summary>
+    static Ty ReadOnly(Ty type) => type switch {
+        Ty.View v => new Ty.View(ReadOnly(v.Element), false, v.Count),
+        Ty.Array a => new Ty.Array(ReadOnly(a.Element), a.Count),
+        Ty.Record r when Writable(r) => r with { Members = r.Members.Select(m => m with { Type = ReadOnly(m.Type) }).ToArray() },
+        _ => type,
+    };
+
+    static bool Writable(Ty type) => type switch {
+        Ty.View v => v.Writes || Writable(v.Element),
+        Ty.Array a => Writable(a.Element),
+        Ty.Record r => r.Members.Any(m => Writable(m.Type)),
+        _ => false,
+    };
+
+    /// <summary>What lies at a place reached by a view: reading it is no node's work, for the view answers for the memory.</summary>
+    Expr Through(Ty type, Expr at, bool only) {
+        if (where is Where.Shader or Where.Push) {
+            Error("E003", current.Syntax.Span, "a shader has no views; its buffers are indexed, and a value is pushed", Stand(current.Syntax.Span, ""));
+            return UnknownValue;
+        }
+        current.Effect |= Effect.Sim;
+        if (only) {
+            type = ReadOnly(type);
+        }
+        var read = new MemoryRead(type, at) { Only = only, Viewed = true };
+        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+    }
+
+    /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>
+    Expr PartOf(Syntax s) {
+        if (s.Nodes.Count < 2 || Source(s.Nodes[0], s) is not { } v) {
+            return UnknownValue;
+        }
+        var before = v.First;
+        if (before is not null && failing is not null) {
+            ahead!.Add(before);
+            before = null;
+        }
+        if (AsCount(s.Nodes[1]) is not { } a) {
+            return UnknownValue;
+        }
+        var (b, empty) = (v.Length, Stand(s.Span, $"{s.Nodes[0].Text}[0..0]"));
+        if (s.Nodes.Count > 2) {
+            if (AsCount(s.Nodes[2]) is not { } end) {
+                return UnknownValue;
+            }
+            b = end;
+            if (!Inside(b, 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
+                return UnknownValue;
+            }
+        }
+        if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2 ? $"this part may end before it begins: it begins at {Said(a)} and ends at {Said(b)}"
+            : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
+            return UnknownValue;
+        }
+        // The start gives both the address and the length. Read it once, after the source and before the end.
+        Statement? start = null;
+        if (!a.Eager) {
+            (start, a) = Keep(a);
+        }
+        var (low, high) = (BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Min(b.Range.High, v.Length.Range.High));
+        var none = a is Literal { Range.High.IsZero: true };
+        var length = none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
+            : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
+            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) };
+        var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
+        return After(before, After(start, part));
+    }
+
+    /// <summary>What <c>[...]</c> stands after: a view, an array in memory, or a table, which is a view that only reads.</summary>
+    Seen? Source(Syntax s, Syntax all) {
+        if (TableView(s) is { } table) {
+            return table;
+        }
+        var from = BindPlace(s, null);
+        if (from.Type.IsUnknown) {
+            return null;
+        }
+        if (See(from) is { } seen) {
+            return seen;
+        }
+        Error("T020", s.Span, $"only a view, an array or a table has parts, and this is {from.Type}", Stand(all.Span, "0"));
+        return null;
+    }
+
+    Seen? TableView(Syntax s) {
+        if (s.Kind is not (SyntaxKind.Name or SyntaxKind.Select) || s.Kind == SyntaxKind.Name && locals.ContainsKey(s.Text) || (s.Kind == SyntaxKind.Name ? ResolveTable(s.Text, s.Span) : ImportedTable(s)) is not { } table) {
+            return null;
+        }
+        Ty element = tableTypes.TryGetValue(table.Name, out var named) ? named : new Ty.Plain(table.Element);
+        current.Effect |= Effect.Sim;
+        return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(table.Values.Count), null);
+    }
+
+    // ---- making one
+
+    static readonly Ty Byte = new Ty.Plain(PType.Of(Kind.U8));
+
+    static Expr Scaled(Expr count, int stride) => stride == 1 ? count : count is Literal l ? Number(l.Range.Low * stride)
+        : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = new(count.Range.Low * stride, count.Range.High * stride) };
+
+    /// <summary><c>claim([T], p, n)</c>: the author's word for what lies at an address, which no one checks but its size.</summary>
+    Expr Claimed(Syntax s) {
+        var args = ArgumentsOf(s);
+        var type = args[0].Value;
+        var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
+        if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
+            return diagnostics.Any ? UnknownValue : Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
+        }
+        Node(s.Span, "it says what lies at an address");
+        var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
+        if (at.Type.IsUnknown || AsCount(args[2].Value) is not { } n) {
+            return UnknownValue;
+        }
+        var view = new Ty.View(element, writes);
+        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^32 - 1 bytes together, and this may be {Said(n)}", Replace(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
+            ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
+    }
+
+    /// <summary><c>stack([T; N])</c> and <c>stack(Cursor)</c>: zeroed memory of the function's own, as what it is for. Null for <c>stack(64)</c>.</summary>
+    Expr? Buffered(Syntax s, Syntax first) {
+        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record : null;
+        if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
+            return null;
+        }
+        Node(s.Span, "it takes the address of a buffer");
+        long count = 1;
+        var element = (Ty?)named;
+        if (named is null) {
+            if (Made(first) is not (var made, { } written)) {
+                return diagnostics.Any ? UnknownValue : Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Replace(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
+            }
+            if (Whole(written, "a buffer's length") is not { } n) {
+                return UnknownValue;
+            }
+            (element, count) = (made, n);
+        }
+        if (element!.IsBroken) {
+            return UnknownValue;
+        }
+        var bytes = count * new Ty.View(element, true).Stride;
+        if (bytes > 1 << 20) {
+            return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one function's frame holds; reserve it from a pool", Stand(s.Span, "0"));
+        }
+        var buffer = new Buffer((int)bytes);
+        return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (uint)count), new Expr[] { buffer });
+    }
+
+    // ---- fitting
+
+    /// <summary>Whether a view of bytes holds a number of this type at its start.</summary>
+    bool Start(Ty type, Seen bytes, Syntax s, Syntax named, Edit fix) {
+        if (bytes.Type.Element != Byte) {
+            Error("T001", s.Span, $"a number is read from bytes, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
+            return false;
+        }
+        if (!type.IsTotal) {
+            Error("T031", named.Span, $"bytes may be no {type}; read the number, and make the value of it", Replace(named.Span, "u32"));
+            return false;
+        }
+        var size = Measure.Of(type.InMemory(), LayoutRule.State).Size;
+        return Inside(Number(size), 0, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} bytes; ask with an if, or give the let or the assignment an else", fix);
+    }
+
+    /// <summary>A view, an array in memory or a table, for what asks of the whole; null where the syntax is none of them.</summary>
+    Seen? Lengths(Syntax s) {
+        if (TableView(s) is { } table) {
+            return table;
+        }
+        if (s.Kind is SyntaxKind.Name && !locals.ContainsKey(s.Text) || s.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType || TypeNamed(s) is not null) {
+            return null;
+        }
+        return Quiet().BindPlace(s, null).Type is Ty.View or Ty.Array or Ty.Maybe { Of: Ty.View } ? See(Bind(s, null)) : null;
+    }
+
+    /// <summary>A view, an array in memory or a table where a view is wanted; null where this is not how it fits.</summary>
+    Expr? Fitted(Expr e, Ty want, Span span) {
+        if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
+            return Writable(ry) ? Bad("N011", span, $"this was reached through a view that only reads, and {ry} writes", Stand(span, Zero(ry))) : new Retyped(ry, e);
+        }
+        if (want is not Ty.View to || See(e) is not { } v || v.Type.Element != to.Element) {
+            return null;
+        }
+        if (to.Writes && !v.Type.Writes) {
+            return Bad("N011", span, $"this only reads, and {to} writes", Stand(span, "0"));
+        }
+        if (to.Count is { } n && !(v.Length.Range.Low == n && v.Length.Range.High == n)) {
+            string Other() => $"this is not proved to have {n} elements: it may have {Said(v.Length)}";
+            if (!Inside(Number(n), 0, v.Length, "R011", span, Other, Stand(span, "0")) || !Inside(v.Length, 0, Number(n), "R011", span, Other, Stand(span, "0"))) {
+                return UnknownValue;
+            }
+        }
+        return View(to, After(v.First, Vouch(v.At)), v.Length);
+    }
+}

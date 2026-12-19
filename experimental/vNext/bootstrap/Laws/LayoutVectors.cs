@@ -37,42 +37,42 @@ public static partial class VectorFiles {
     static IEnumerable<Vector> LayoutVectors() {
         const string D = "layout";
         var shape = Slice.Shape.Encode();
-        yield return Accepted(D, "slice-shape", shape, "the slice's shape block: pos and vel, vec2<fixed> each, 32 bytes; its SHA-256 is shape's layout hash", ReadLayout);
+        yield return Accepted(D, "slice-shape", shape, "the slice's shape block: pos and vel, fixed64x2 each, 32 bytes; its SHA-256 is shape's layout hash", ReadLayout);
         yield return Accepted(D, "slice-world", Slice.WorldBlock.Encode(), "the slice's world block: the seat pad's Stick command at offset 0 (spec/layout.md §6)", ReadLayout);
         yield return Accepted(D, "stick", Slice.StickLayout.Encode(), "std.input's Stick seat type: x, y snorm16 and buttons u16, 6 bytes", ReadLayout);
-        yield return Accepted(D, "push-draw", Slice.Push.Encode(), "the draw pass's push block by the gpu rule: at vec2<f32> @0, size f32 @8, color vec4<f32> @16 (std430), 32 bytes", ReadLayout);
+        yield return Accepted(D, "push-draw", Slice.Push.Encode(), "the draw pass's push block by the gpu rule: at float32x2 @0, size float32 @8, color float32x4 @16 (std430), 32 bytes", ReadLayout);
         yield return Accepted(D, "rich", Slice.Rich.Encode(), "a pool of 3 structs, a handle into it, a stream, an i16 array, a bool defaulting to true, a fixed defaulting to 0.5 renamed from 'velocity', and a retired key", ReadLayout);
-        yield return Accepted(D, "slice-shape-renamed", Slice.ShapeRenamed.Encode(), "the shape block after 'position: vec2 = (0, 0) from pos': key position, was [pos] (form A's lineage)", ReadLayout);
-        yield return Accepted(D, "slice-shape-spin", Slice.ShapeWithSpin.Encode(), "the layout edit: shape with spin: fixed added, 40 bytes", ReadLayout);
-        yield return Accepted(D, "wide", Slice.Wide.Encode(), "128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, a vec2<i128>, and a pool of two u128, 16-aligned like them", ReadLayout);
+        yield return Accepted(D, "slice-shape-renamed", Slice.ShapeRenamed.Encode(), "the shape block after 'position: fixed64x2 = (0, 0) from pos': key position, was [pos] (form A's lineage)", ReadLayout);
+        yield return Accepted(D, "slice-shape-spin", Slice.ShapeWithSpin.Encode(), "the layout edit: shape with spin: fixed64 added, 40 bytes", ReadLayout);
+        yield return Accepted(D, "wide", Slice.Wide.Encode(), "128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, an i128x2, and a pool of two u128, 16-aligned like them", ReadLayout);
         yield return Accepted(D, "ports-world", Plans.PortsWorldBlock.Encode(), "plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1", ReadLayout);
         yield return Accepted(D, "position", Plans.Position.Encode(), "plan/ports: pos exports only the position pair, 16 bytes", ReadLayout);
 
         var named = Slice.Named.Encode();
         yield return Accepted(D, "enum", named, "enums over u32, i16 and a set over u64: numbers sorted, a renamed and a retired value, one in a struct in an array, and a default no name has", ReadLayout);
-        EnumType Two(Int128 a, Int128 b) => new(Scalar.U8, false, new[] { new EnumValue("a", a, Seq<string>.Empty), new EnumValue("b", b, Seq<string>.Empty) }, Seq<EnumValue>.Empty);
+        EnumType Two(Int128 a, Int128 b) => new(Kind.U8, false, new[] { new EnumValue("a", a, Seq<string>.Empty), new EnumValue("b", b, Seq<string>.Empty) }, Seq<EnumValue>.Empty);
         yield return RefusedBytes(D, "refuse-enum-number", LayoutDescriptor.EncodeUnchecked(LayoutRule.State, new StructType(new Field("e", Two(3, 3)))), "LAY15", "two values of an enum with the number 3", "a and b are both 3");
         yield return RefusedBytes(D, "refuse-enum-range", LayoutDescriptor.EncodeUnchecked(LayoutRule.State, new StructType(new Field("e", Two(3, 256)))), "LAY15", "a number outside the enum's u8", "b is 256");
         yield return RefusedBytes(D, "refuse-enum-order", LayoutDescriptor.EncodeUnchecked(LayoutRule.State, new StructType(new Field("e", Two(4, 3)))), "LAY99", "an enum's values out of the order of their numbers", "a is 4 and b is 3");
         yield return RefusedBytes(D, "refuse-enum-gpu", LayoutDescriptor.EncodeUnchecked(LayoutRule.Gpu, new StructType(new Field("e", Two(3, 4)))), "LAY04", "an enum in a push block, which holds its number instead", "field e is an enum under the gpu rule");
 
-        // slice-shape: header 0..32, type 0 (fixed) 32..36, type 1 (vec2: kind, 3 zeros, u32 element at 40, u32 width) 36..48, type 2 (the struct) from 48.
+        // slice-shape: header 0..32, type 0 (fixed) 32..36, type 1 (fixed64x2: kind, 3 zeros, u32 element at 40, u32 width) 36..48, type 2 (the struct) from 48.
         var velOffset = OffsetOfFieldOffset(shape, "vel");
         yield return Refused(D, "refuse-magic", shape, b => b[7] = 2, "LAY02", "a descriptor whose magic says version 2", "byte 7 (the version) is 02");
         yield return RefusedBytes(D, "refuse-truncated", shape[..^3], "LAY01", "slice-shape cut short", "the last 3 bytes are missing");
         yield return Refused(D, "refuse-offset", shape, b => PutU32(b, velOffset, 24), "LAY05", "vel recorded at offset 24, where the rules put it at 16", $"the u32 at {velOffset} (vel's offset) is 24");
         yield return Refused(D, "refuse-size", shape, b => PutU32(b, 12, 40), "LAY05", "a block size that disagrees with its fields", "the size at byte 12 is 40");
-        yield return Refused(D, "refuse-forward", shape, b => PutU32(b, 40, 5), "LAY03", "vec2's element points at type 5, which is not earlier in the table", "the u32 at 40 (vec2's element) is 5");
+        yield return Refused(D, "refuse-forward", shape, b => PutU32(b, 40, 5), "LAY03", "fixed64x2's element points at type 5, which is not earlier in the table", "the u32 at 40 (fixed64x2's element) is 5");
         yield return RefusedBytes(D, "refuse-float-state", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
-            new StructType(new Field("x", LType.Of(Scalar.F32)))), "LAY04", "a state block holding an f32: state holds no floats", "field x is f32 under the state rule");
+            new StructType(new Field("x", LType.Of(Kind.Float32)))), "LAY04", "a state block holding a float32: state holds no floats", "field x is float32 under the state rule");
         yield return RefusedBytes(D, "refuse-fixed-gpu", LayoutDescriptor.EncodeUnchecked(LayoutRule.Gpu,
-            new StructType(new Field("x", LType.Of(Scalar.Fixed)))), "LAY04", "a push block holding a fixed: GPU blocks hold i32, u32, f32 and f16 only", "field x is fixed under the gpu rule");
+            new StructType(new Field("x", LType.Of(Kind.Fixed64)))), "LAY04", "a push block holding a fixed64: GPU blocks hold i32, u32, float32 and float16 only", "field x is fixed64 under the gpu rule");
         yield return RefusedBytes(D, "refuse-duplicate-key", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
-            new StructType(new Field("a", LType.Of(Scalar.U32)), new Field("a", LType.Of(Scalar.U32)))), "LAY06", "two fields with the key 'a'", "fields 0 and 1 share the key a");
+            new StructType(new Field("a", LType.Of(Kind.U32)), new Field("a", LType.Of(Kind.U32)))), "LAY06", "two fields with the key 'a'", "fields 0 and 1 share the key a");
         yield return RefusedBytes(D, "refuse-reused-key", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
-            new StructType(new Seq<Field>([new Field("a", LType.Of(Scalar.U32))]), new Seq<string>(["a"]))), "LAY06", "a field whose key is also retired: keys are never reused", "field a's key is in the retired list");
+            new StructType(new Seq<Field>([new Field("a", LType.Of(Kind.U32))]), new Seq<string>(["a"]))), "LAY06", "a field whose key is also retired: keys are never reused", "field a's key is in the retired list");
         yield return RefusedBytes(D, "refuse-key-chars", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
-            new StructType(new Field("pos-x", LType.Of(Scalar.U32)))), "LAY11", "a key with a '-' in it", "field key pos-x");
+            new StructType(new Field("pos-x", LType.Of(Kind.U32)))), "LAY11", "a key with a '-' in it", "field key pos-x");
         var withDefault = Slice.Rich.Encode();
         yield return RefusedBytes(D, "refuse-trailing", [.. shape, 0], "LAY99", "slice-shape with one byte after its end", "one zero byte appended");
         yield return Refused(D, "refuse-kind", shape, b => b[32] = 15, "LAY99", "a type record of kind 15, which no type has", "byte 32 (the first type's kind) is 15");
@@ -80,7 +80,7 @@ public static partial class VectorFiles {
         yield return RefusedBytes(D, "refuse-stream-array", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
             new StructType(new Field("rngs", new ArrayType(new StreamType(), 2)))), "LAY14", "an array of streams, which would share one seed", "field rngs is [stream; 2]");
         yield return RefusedBytes(D, "refuse-handle", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
-            new StructType(new Field("count", LType.Of(Scalar.U32)), new Field("h", new HandleType("count")))), "LAY13", "a handle naming a u32 field, not a pool", "field h is handle<count> and count is a u32");
+            new StructType(new Field("count", LType.Of(Kind.U32)), new Field("h", new HandleType("count")))), "LAY13", "a handle naming a u32 field, not a pool", "field h is handle<count> and count is a u32");
     }
 
     /// <summary>The byte offset of a root field's recorded offset in an encoded descriptor (found by its key).</summary>
@@ -105,10 +105,10 @@ public static partial class VectorFiles {
             new(D, name, bytes, meaning, "refuse LAY10") { Inputs = [("in.layout", layout)], Defect = defect };
 
         var shape = new byte[32];
-        PutU64(shape, 0, (ulong)Fixed.Literal(FixedType.Fixed, "0.25"));
-        PutU64(shape, 16, unchecked((ulong)-Fixed.Literal(FixedType.Fixed, "0.004")));
+        PutU64(shape, 0, (ulong)Fixed.Literal(Kind.Fixed64, "0.25"));
+        PutU64(shape, 16, unchecked((ulong)-Fixed.Literal(Kind.Fixed64, "0.004")));
         yield return Ok("shape", shape, "slice-shape", "a shape block with pos.x = 0.25 and vel.x = -0.004, accepted");
-        yield return Bad("shape-min", Set(shape, b => PutU64(b, 8, 0x8000000000000000)), "slice-shape", "pos.y holds fixed MIN, which is not a value", "the i64 at 8 is MIN");
+        yield return Bad("shape-min", Set(shape, b => PutU64(b, 8, 0x8000000000000000)), "slice-shape", "pos.y holds fixed64 MIN, which is not a value", "the i64 at 8 is MIN");
 
         var rich = (byte[])Slice.Rich.Defaults.Clone();
         var d = Slice.Rich;

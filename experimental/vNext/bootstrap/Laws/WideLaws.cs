@@ -95,9 +95,9 @@ public static unsafe class WideLaws {
 
     /// <summary>To and from every width, and fixed point.</summary>
     static IEnumerable<Case> Conversions() {
-        static BigInteger Value(string type, UInt128 bits) => Literals.Value(PType.Of(Enum.Parse<Kind>(type, true)), bits);
-        static UInt128 Bits(string type, BigInteger v) => Literals.Bits(PType.Of(Enum.Parse<Kind>(type, true)), v);
-        static IntType Int(string type) => Enum.Parse<IntType>(type, true);
+        static BigInteger Value(string type, UInt128 bits) => Literals.Value(PType.Of(Kinds.Named(type)!.Value), bits);
+        static UInt128 Bits(string type, BigInteger v) => Literals.Bits(PType.Of(Kinds.Named(type)!.Value), v);
+        static Kind Int(string type) => Kinds.Named(type)!.Value;
         foreach (var wide in new[] { "i128", "u128" }) {
             foreach (var t in Words.Append(wide == "i128" ? "u128" : "i128")) {
                 yield return new($"wrap_{t}_{wide}", [t], wide, $"  %r = wrap {wide}, %a\n", (a, _, _) => Bits(wide, Value(t, a)));
@@ -110,7 +110,7 @@ public static unsafe class WideLaws {
                     yield return new($"convert_{t}_{wide}", [t], wide, $"  %r = convert {wide}, %a\n", (a, _, _) => Bits(wide, Value(t, a)));
                 }
             }
-            foreach (var (f, ft) in new[] { ("fixed", FixedType.Fixed), ("fixed32", FixedType.Fixed32) }) {
+            foreach (var (f, ft) in new[] { ("fixed64", Kind.Fixed64), ("fixed32", Kind.Fixed32) }) {
                 yield return new($"convert_{wide}_{f}", [wide], f, $"  %r = convert {f}, %a\n", (a, _, _) => Bits(f, Fixed.FromInt(ft, Value(wide, a))));
                 foreach (var op in new[] { "round", "floor" }) {
                     yield return new($"{op}_{f}_{wide}", [f], wide, $"  %r = {op} {wide}, %a\n", (a, _, _) => {
@@ -180,7 +180,7 @@ public static unsafe class WideLaws {
             yield return new($"{op}_to_high", ["u64", "u128"], "u128", $"  %x = convert u128, %a\n  %w = const u128 64\n  %h = shl %x, %w\n  %r = {op}.wrap %b, %h\n", (a, b, _) => f(b, (UInt128)(ulong)a << 64));
             yield return new($"{op}_highs", ["u64", "u64"], "u128", $"  %x = convert u128, %a\n  %y = convert u128, %b\n  %w = const u128 64\n  %h = shl %x, %w\n  %k = shl %y, %w\n  %l = or %h, %y\n  %r = {op}.wrap %l, %k\n", (a, b, _) => f((UInt128)(ulong)a << 64 | (ulong)b, (UInt128)(ulong)b << 64));
         }
-        yield return new("vector", ["vec2<u64>", "vec2<u64>"], "i128", "  %x = load vec2<i128>, %p + 0\n  %y = insert %x, 0, %e\n  %z = add.wrap %y, %x\n  %m = mul.wrap %z, %e\n  %k = abs %m\n  %0 = extract %k, 0\n  %1 = extract %k, 1\n  %r = xor %0, %1\n".Replace("%0", "%q0").Replace("%1", "%q1").Insert(0, "  %e = load i128, %p + 16\n"),
+        yield return new("vector", ["u64x2", "u64x2"], "i128", "  %x = load i128x2, %p + 0\n  %y = insert %x, 0, %e\n  %z = add.wrap %y, %x\n  %m = mul.wrap %z, %e\n  %k = abs %m\n  %0 = extract %k, 0\n  %1 = extract %k, 1\n  %r = xor %0, %1\n".Replace("%0", "%q0").Replace("%1", "%q1").Insert(0, "  %e = load i128, %p + 16\n"),
             (a, b, _) => {
                 var (x, e) = ((Int128)a, (Int128)b);
                 var (p, q) = (unchecked((e + x) * e), unchecked((e + e) * e));
@@ -203,7 +203,7 @@ public static unsafe class WideLaws {
 
     /// <summary>One operation on 128-bit operands as emitted code, for the vectors of spec/vectors/fixed.</summary>
     internal static BigInteger Run(string name, string type, BigInteger a, BigInteger b) {
-        var t = PType.Of(Enum.Parse<Kind>(type, true));
+        var t = PType.Of(Kinds.Named(type)!.Value);
         var memory = stackalloc UInt128[4];
         (memory[0], memory[1]) = (Literals.Bits(t, a), Literals.Bits(t, b));
         Native.Call(All.Value.Native.Entry($"{name}_{type}"), [(long)memory]);
@@ -273,8 +273,8 @@ public static unsafe class WideLaws {
             session.Accept(c.Worlds.Single());
             return c.Worlds.Single();
         }
-        var before = Composed(Source(f => $"{f.Name}: {f.From} = {f.Value} {f.Name}_v: vec2<{f.From}> = ({f.Value}, 5)"));
-        var after = Composed(Source(f => $"{f.Name}: {f.To} = 0 {f.Name}_v: vec2<{f.To}> = (0, 0)"));
+        var before = Composed(Source(f => $"{f.Name}: {f.From} = {f.Value} {f.Name}_v: {f.From}x2 = ({f.Value}, 5)"));
+        var after = Composed(Source(f => $"{f.Name}: {f.To} = 0 {f.Name}_v: {f.To}x2 = (0, 0)"));
         var arena = Arena.Migrate(after.Plan.MigrationFrom(before.Plan.ArenaDigest)!, Arena.Genesis(before.Plan, before.Layout, Slice.World), after.Plan, after.Layout, Slice.World, 2);
         var block = after.Plan.Blocks.Single(b => b.Key == "Grows");
         var layout = after.Layout(block.Layout);
@@ -293,7 +293,7 @@ public static unsafe class WideLaws {
     /// <summary>The nearest float to a wide integer, rounded once: BigInteger gives the exact neighbours to choose between.</summary>
     [Law("x86/wide-floats")]
     public static void Floats() {
-        var module = Parser.Parse("module m\n\nfn @u(%p: ptr) -> (f32) effect present {\n  %a = load u128, %p + 0\n  %r = convert f32, %a\n  return %r\n}\n\nfn @i(%p: ptr) -> (f32) effect present {\n  %a = load i128, %p + 0\n  %r = convert f32, %a\n  return %r\n}\n");
+        var module = Parser.Parse("module m\n\nfn @u(%p: ptr) -> (float32) effect present {\n  %a = load u128, %p + 0\n  %r = convert float32, %a\n  return %r\n}\n\nfn @i(%p: ptr) -> (float32) effect present {\n  %a = load i128, %p + 0\n  %r = convert float32, %a\n  return %r\n}\n");
         Verifier.Verify(module);
         using var native = Native.Load(module, ["u", "i"]);
         var u = (delegate* unmanaged<UInt128*, float>)native.Entry("u");
@@ -315,8 +315,8 @@ public static unsafe class WideLaws {
                 var up = rng.Next(1, 104);
                 x = (top << up) + (rng.Next(3) switch { 0 => 0, 1 => 1, _ => UInt128.MaxValue });
             }
-            Assert.Equal(Nearest(x), u(&x), $"{x} as f32");
-            Assert.Equal(Nearest((Int128)x), s(&x), $"{(Int128)x} as f32");
+            Assert.Equal(Nearest(x), u(&x), $"{x} as float32");
+            Assert.Equal(Nearest((Int128)x), s(&x), $"{(Int128)x} as float32");
         }
     }
 }

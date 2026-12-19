@@ -17,7 +17,7 @@ public static partial class StubLaws {
         var dir = Fresh("older");
         var cpu = Path.Combine(dir, "cpu.puck");
         var os = Path.Combine(dir, "os.puck");
-        File.WriteAllText(cpu, File.ReadAllText(Path.Combine(Src, "std", "cpu.puck")) + "\nfn cpuid(leaf: u32, sub: u32) -> vec4<u32> { return (0, 0, 0, 0) }\n");
+        File.WriteAllText(cpu, File.ReadAllText(Path.Combine(Src, "std", "cpu.puck")) + "\nfn cpuid(leaf: u32, sub: u32) -> u32x4 { return (0, 0, 0, 0) }\n");
         var system = File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
         const string stdout = "let console = GetStdHandle(4294967285)", box = "symbol(\"user32.dll\", \"MessageBoxA\")";
         var errors = new List<string>();

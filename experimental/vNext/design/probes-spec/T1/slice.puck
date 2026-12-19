@@ -1,12 +1,12 @@
 module Mover
 input stick: Stick
 state {
-  x: fixed = 0
-  y: fixed = 0
-  vx: fixed = 0
-  vy: fixed = 0
+  x: fixed64 = 0
+  y: fixed64 = 0
+  vx: fixed64 = 0
+  vy: fixed64 = 0
 }
-const step: fixed = 0.004
+const step: fixed64 = 0.004
 tick {
   vx = vx * 0.9 + stick.x * step
   vy = vy * 0.9 + stick.y * step
@@ -14,8 +14,8 @@ tick {
   y = clamp(y + vy, -1, 1)
 }
 pass drawMover: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: f32x2 = (shown(x), shown(y)),
-         ink: f32x4 = (1, 0.6, 0.1, 1) }
+  push { at: float32x2 = (shown(x), shown(y)),
+         ink: float32x4 = (1, 0.6, 0.1, 1) }
   vertex(i: vertex_index) -> position {
     (corner(i) + at, 0, 1)
   }

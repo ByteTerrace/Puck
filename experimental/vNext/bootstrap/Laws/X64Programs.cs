@@ -15,10 +15,10 @@ namespace Puck.Laws;
 /// </summary>
 public static class X64Programs {
     sealed class Generator(Random rng) {
-        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed", "fixed32", "bool", "vec2<fixed>", "vec3<i32>", "vec2<i128>", "vec4<u32>", "vec4<u32>"];
+        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed64", "fixed32", "bool", "fixed64x2", "i32x3", "i128x2", "u32x4", "u32x4"];
         /// <summary>Simulation has no floats.</summary>
-        static readonly string[] Floats = ["f32", "f32", "vec2<f32>"];
-        static readonly string[] Tables = ["i8", "u16", "i32", "u64", "i128", "fixed", "fixed32", "bool", "u32"];
+        static readonly string[] Floats = ["float32", "float32", "float32x2"];
+        static readonly string[] Tables = ["i8", "u16", "i32", "u64", "i128", "fixed64", "fixed32", "bool", "u32"];
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
@@ -46,16 +46,15 @@ public static class X64Programs {
         }
 
         string Literal(string type) {
-            if (type.StartsWith("vec", StringComparison.Ordinal)) {
-                var e = type[5..^1];
-                return "(" + string.Join(", ", Enumerable.Range(0, type[3] - '0').Select(_ => Literal(e))) + ")";
+            if (Lanes(type) > 1) {
+                return "(" + string.Join(", ", Enumerable.Range(0, Lanes(type)).Select(_ => Literal(Element(type)))) + ")";
             }
             return type switch {
                 "bool" => rng.Next(2) == 0 ? "true" : "false",
-                "f32" => Literals.Print(PType.F32, BitConverter.SingleToUInt32Bits(rng.Next(3) == 0 ? rng.Next(-3, 4) : MathF.ScaleB((float)rng.NextDouble() - 0.5f, rng.Next(-20, 40)))),
-                "fixed" => Fixed.Shortest(FixedType.Fixed, rng.Next(4) == 0 ? Fixed.Max(FixedType.Fixed) - rng.Next(3) : rng.NextInt64(-(1L << rng.Next(1, 62)), 1L << rng.Next(1, 62))),
-                "fixed32" => Fixed.Shortest(FixedType.Fixed32, rng.NextInt64(-(1L << rng.Next(1, 31)) + 1, 1L << rng.Next(1, 31))),
-                _ => Enum.Parse<IntType>(type, true) is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Enum.Parse<IntType>(type, true)), Int.MaxOf(Enum.Parse<IntType>(type, true))).ToString(),
+                "float32" => Literals.Print(PType.Float32, BitConverter.SingleToUInt32Bits(rng.Next(3) == 0 ? rng.Next(-3, 4) : MathF.ScaleB((float)rng.NextDouble() - 0.5f, rng.Next(-20, 40)))),
+                "fixed64" => Fixed.Shortest(Kind.Fixed64, rng.Next(4) == 0 ? Fixed.Max(Kind.Fixed64) - rng.Next(3) : rng.NextInt64(-(1L << rng.Next(1, 62)), 1L << rng.Next(1, 62))),
+                "fixed32" => Fixed.Shortest(Kind.Fixed32, rng.NextInt64(-(1L << rng.Next(1, 31)) + 1, 1L << rng.Next(1, 31))),
+                _ => Kinds.Named(type)!.Value is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Kinds.Named(type)!.Value), Int.MaxOf(Kinds.Named(type)!.Value)).ToString(),
             };
         }
 
@@ -63,7 +62,7 @@ public static class X64Programs {
         static int Buffer(string type) => type.StartsWith("stack", StringComparison.Ordinal) ? int.Parse(type[5..]) : 0;
         static string Spelled(string type) => Buffer(type) > 0 ? "ptr" : type;
 
-        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" or "f32" => 4, "i128" or "u128" => 16, _ => 8 } * (type == Element(type) ? 1 : type[3] - '0');
+        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" or "float32" => 4, "i128" or "u128" => 16, _ => 8 } * Lanes(type);
 
         string Value(string type) {
             if (Buffer(type) is > 0 and var least) {
@@ -88,27 +87,28 @@ public static class X64Programs {
                 if (IsScalar(type)) {
                     return Def(type, $"{(IsInt(type) ? "wrap" : "convert")} {type}, %{from}");
                 }
-                return Def(type, $"vec {type}, {string.Join(", ", Enumerable.Range(0, type[3] - '0').Select(_ => "%" + Value(Element(type))).ToArray())}");
+                return Def(type, $"vec {type}, {string.Join(", ", Enumerable.Range(0, Lanes(type)).Select(_ => "%" + Value(Element(type))).ToArray())}");
             }
             var n = Fresh();
             Line($"%{n} = const {type} {Literal(type)}");
             return n;
         }
 
-        static string Element(string type) => type.StartsWith("vec", StringComparison.Ordinal) ? type[5..^1] : type;
+        static string Element(string type) => Kinds.Parse(type)?.Kind.Name ?? type;
+        static int Lanes(string type) => Kinds.Parse(type)?.Lanes ?? 1;
         static bool IsInt(string t) => Element(t)[0] is 'i' or 'u';
-        static bool IsFixed(string t) => Element(t).StartsWith("fixed", StringComparison.Ordinal);
-        static bool IsFloat(string t) => Element(t) == "f32";
+        static bool IsFixed(string t) => Element(t) is "fixed64" or "fixed32";
+        static bool IsFloat(string t) => Element(t) == "float32";
         static bool IsScalar(string t) => t == Element(t) && Buffer(t) == 0;
 
         /// <summary>A value that memory may keep: a NaN's bits are the processor's own, so a float is first made sure to have none.</summary>
         string Kept(string t) {
             var v = Value(t);
-            if (t != "f32") {
+            if (t != "float32") {
                 return v;
             }
             var ordered = Def("bool", $"eq %{v}, %{v}");
-            return Def(t, $"select %{ordered}, %{v}, %{Def(t, "const f32 1")}");
+            return Def(t, $"select %{ordered}, %{v}, %{Def(t, "const float32 1")}");
         }
 
         /// <summary>A u32 proved to be from 0 to <paramref name="most"/>, one less than a power of two.</summary>
@@ -175,7 +175,7 @@ public static class X64Programs {
                     // Wraps past its type and back: only what is the width of an address may be carried past the wrap.
                     var t = Pick("u8", "u64", "i64");
                     var narrow = type == t ? count : Def(t, $"wrap {t}, %{count}");
-                    var (least, by) = (Int.Signed(Enum.Parse<IntType>(t, true)) ? Int.MinOf(Enum.Parse<IntType>(t, true)) : Int.MaxOf(Enum.Parse<IntType>(t, true)), rng.Next(1, 6));
+                    var (least, by) = (Int.Signed(Kinds.Named(t)!.Value) ? Int.MinOf(Kinds.Named(t)!.Value) : Int.MaxOf(Kinds.Named(t)!.Value), rng.Next(1, 6));
                     var far = Def(t, $"add.wrap %{narrow}, %{Def(t, $"const {t} {(least < 0 ? least : least - by + 1)}")}");
                     (count, type) = (Def(t, $"add.wrap %{far}, %{Def(t, $"const {t} {(least < 0 ? least : by)}")}"), t);
                     break;
@@ -186,7 +186,7 @@ public static class X64Programs {
                     (count, most) = rng.Next(2) == 0 ? (more, most + by) : (Def(type, $"sub %{more}, %{Def(type, $"const {type} {by}")}"), most);
                     break;
                 }
-                case 2 when Int.Signed(Enum.Parse<IntType>(type, true)): {
+                case 2 when Int.Signed(Kinds.Named(type)!.Value): {
                     // Counts back from the last one.
                     p = Def($"stack{room - most * stride}", $"offset %{p} + {most * stride}");
                     count = Def(type, $"sub %{count}, %{Def(type, $"const {type} {most}")}");
@@ -373,7 +373,7 @@ public static class X64Programs {
 
         void Power() {
             var t = Pick("u32", "u64", "i32", "i64", "u8", "i8", "u16", "u128", "i128", "u64", "u32");
-            var kind = Enum.Parse<IntType>(t, true);
+            var kind = Kinds.Named(t)!.Value;
             var one = BigInteger.One << rng.Next(Int.Width(kind));
             var c = (rng.Next(5), Int.Signed(kind)) switch { (0, _) => one - 1, (1, _) => one + (one >> rng.Next(1, 4)), (2, true) => -one, (3, _) => (BigInteger.One << Math.Min(32, Int.Width(kind) - 1)) - 1, _ => one };
             if (c > Int.MaxOf(kind)) {
@@ -395,7 +395,7 @@ public static class X64Programs {
                 Instruction();
             }
             var mask = Def(t, $"const {t} {(rng.Next(2) == 0 ? 1 << rng.Next(7) : rng.Next(128))}");
-            string Float() => Def("bool", $"{Pick("eq", "ne", "lt", "le", "gt", "ge")} %{Value("f32")}, %{Value("f32")}");
+            string Float() => Def("bool", $"{Pick("eq", "ne", "lt", "le", "gt", "ge")} %{Value("float32")}, %{Value("float32")}");
             var c = rng.Next(node ? 7 : 5) switch {
                 3 when Place(t) is { } other => Def("bool", $"{Pick("eq", "ne")} %{Def(t, $"and %{v}, %{Def(t, $"load {t}, %{other.Name} + {other.At}")}")}, %{Def(t, $"const {t} 0")}"),
                 4 => Def("bool", $"{Pick("eq", "ne")} %{Def(t, $"select %{Value("bool")}, %{mask}, %{Def(t, $"const {t} {rng.Next(3)}")}")}, %{(rng.Next(2) == 0 ? mask : Def(t, $"const {t} {rng.Next(3)}"))}"),
@@ -469,7 +469,7 @@ public static class X64Programs {
             // How far before zero it begins: an unsigned one then passes the end of its type.
             var back = carries && rng.Next(3) == 0 ? rng.Next(1, 5) : 0;
             if (carries) {
-                var first = Def(type, $"const {type} {(back > 0 ? type[0] == 'i' ? -back : Int.MaxOf(Enum.Parse<IntType>(type, true)) - back + 1 : start)}");
+                var first = Def(type, $"const {type} {(back > 0 ? type[0] == 'i' ? -back : Int.MaxOf(Kinds.Named(type)!.Value) - back + 1 : start)}");
                 Line($"%{result} = loop bound {bound} carry(%{name}: {type} = %{first}) -> ({type}) {{");
             } else {
                 (type, step, start) = ("u32", 1, 0);
@@ -516,7 +516,7 @@ public static class X64Programs {
             var t = Scalar();
             switch (rng.Next(node ? 26 : 20)) {
                 case < 5 when IsFloat(t):
-                    Def(t, $"{Pick("add", "sub", "mul", "div", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? "f32" : t)}");
+                    Def(t, $"{Pick("add", "sub", "mul", "div", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? "float32" : t)}");
                     break;
                 case < 5 when IsFixed(t):
                     Def(t, $"{Pick("add", "sub", "mul", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? Element(t) : t)}");
@@ -527,7 +527,7 @@ public static class X64Programs {
                     break;
                 }
                 case 5 when IsFixed(t) && t == Element(t): {
-                    var most = t == "fixed" ? "140737488355327.99998" : "32767.99998";
+                    var most = t == "fixed64" ? "140737488355327.99998" : "32767.99998";
                     var c = Def(t, $"const {t} {(rng.Next(2) == 0 ? "0.00002" : "2.5")}");
                     var d = Def(t, $"max %{Value(t)}, %{c}");
                     var p = Def(t, $"prove %{d}, 0.00002, {most}");
@@ -535,7 +535,7 @@ public static class X64Programs {
                     break;
                 }
                 case 5 or 6 when IsInt(t) && t == Element(t): {
-                    var it = Enum.Parse<IntType>(t, true);
+                    var it = Kinds.Named(t)!.Value;
                     var one = Def(t, $"const {t} 1");
                     var odd = Def(t, $"or %{Value(t)}, %{one}");
                     var d = Def(t, $"prove %{odd}, {Int.MinOf(it)}, {Int.MaxOf(it)}, nonzero");
@@ -546,7 +546,7 @@ public static class X64Programs {
                     break;
                 }
                 case 7 when IsInt(t) && t == Element(t): {
-                    var width = Int.Width(Enum.Parse<IntType>(t, true));
+                    var width = Int.Width(Kinds.Named(t)!.Value);
                     var mask = Def(t, $"const {t} {width - 1}");
                     var low = Def(t, $"and %{Value(t)}, %{mask}");
                     var n = Def(t, $"prove %{low}, 0, {width - 1}");
@@ -576,19 +576,19 @@ public static class X64Programs {
                 }
                 case 18: {
                     // Four lanes of one or two vectors, which is a shuffle where the processor has one.
-                    var (x, y) = (Value("vec4<u32>"), Value("vec4<u32>"));
+                    var (x, y) = (Value("u32x4"), Value("u32x4"));
                     var lanes = Enumerable.Range(0, 4).Select(_ => Def("u32", $"extract %{(rng.Next(3) == 0 ? y : x)}, {rng.Next(4)}")).ToArray();
                     if (rng.Next(4) == 0) {
                         lanes[rng.Next(4)] = Value("u32");
                     }
-                    Def("vec4<u32>", $"vec vec4<u32>, {string.Join(", ", lanes.Select(l => "%" + l))}");
+                    Def("u32x4", $"vec u32x4, {string.Join(", ", lanes.Select(l => "%" + l))}");
                     break;
                 }
                 case 19: {
-                    const string v = "vec4<u32>";
+                    const string v = "u32x4";
                     switch (rng.Next(5)) {
                         case 4: {
-                            var other = $"vec4<{Pick("u8", "i32", "u64", "i128")}>";
+                            var other = $"{Pick("u8", "i32", "u64", "i128")}x4";
                             Def(v, $"wrap {v}, %{Def(other, $"{(Element(other) is "u8" or "i32" ? "wrap" : Element(other) == "u64" ? "convert" : "wrap")} {other}, %{Value(v)}")}");
                             break;
                         }
@@ -600,10 +600,10 @@ public static class X64Programs {
                     break;
                 }
                 case 23: {
-                    var from = Pick("i8", "u16", "i32", "u32", "i64", "u64", "i128", "u128", "fixed", "fixed32");
-                    Def("f32", $"convert f32, %{Value(from)}");
+                    var from = Pick("i8", "u16", "i32", "u32", "i64", "u64", "i128", "u128", "fixed64", "fixed32");
+                    Def("float32", $"convert float32, %{Value(from)}");
                     if (memory) {
-                        Def(Pick("f32", "fixed") is var to ? to : "", $"convert {to}, %{Def("snorm16", $"load snorm16, %self + {2 * rng.Next(128)}")}");
+                        Def(Pick("float32", "fixed64") is var to ? to : "", $"convert {to}, %{Def("snorm16", $"load snorm16, %self + {2 * rng.Next(128)}")}");
                     }
                     break;
                 }
@@ -641,17 +641,17 @@ public static class X64Programs {
                 case 10: {
                     var (from, to, op) = rng.Next(9) switch {
                         6 => (Pick("i8", "i32", "i64", "u64", "u16"), Pick("i128", "u128"), "wrap"), 7 => (Pick("i128", "u128"), Pick("i8", "u8", "i64", "u32", "u64"), Pick("wrap", "narrow")),
-                        8 => (Pick("i128", "u128"), Pick("fixed", "fixed32"), "convert"),
-                        0 => ("fixed", "fixed32", "narrow"), 1 => ("fixed32", "fixed", "convert"), 2 => (Pick("i8", "i32", "i64", "u64", "u16"), Pick("fixed", "fixed32"), "convert"),
-                        3 => (Pick("fixed", "fixed32"), "i64", Pick("round", "floor")), 4 => ("i64", Pick("i8", "u8", "i16", "u32", "u64"), Pick("wrap", "narrow")), _ => ("u64", Pick("i8", "u8", "i64", "u32"), Pick("wrap", "narrow")),
+                        8 => (Pick("i128", "u128"), Pick("fixed64", "fixed32"), "convert"),
+                        0 => ("fixed64", "fixed32", "narrow"), 1 => ("fixed32", "fixed64", "convert"), 2 => (Pick("i8", "i32", "i64", "u64", "u16"), Pick("fixed64", "fixed32"), "convert"),
+                        3 => (Pick("fixed64", "fixed32"), "i64", Pick("round", "floor")), 4 => ("i64", Pick("i8", "u8", "i16", "u32", "u64"), Pick("wrap", "narrow")), _ => ("u64", Pick("i8", "u8", "i64", "u32"), Pick("wrap", "narrow")),
                     };
                     Def(to, $"{op} {to}, %{Value(from)}");
                     break;
                 }
                 case 11: {
-                    var v = Def("vec2<fixed>", $"vec vec2<fixed>, %{Value("fixed")}, %{Value("fixed")}");
-                    Def("fixed", $"extract %{v}, {rng.Next(2)}");
-                    Def("vec2<fixed>", $"insert %{Value("vec2<fixed>")}, {rng.Next(2)}, %{Value("fixed")}");
+                    var v = Def("fixed64x2", $"vec fixed64x2, %{Value("fixed64")}, %{Value("fixed64")}");
+                    Def("fixed64", $"extract %{v}, {rng.Next(2)}");
+                    Def("fixed64x2", $"insert %{Value("fixed64x2")}, {rng.Next(2)}, %{Value("fixed64")}");
                     break;
                 }
                 // Only integers are read back: other bytes need not be a bool or a fixed value.
@@ -663,6 +663,10 @@ public static class X64Programs {
                     }
                     break;
                 case 14: {
+                    if (rng.Next(3) == 0) {
+                        Def("u32", $"crc32 %{Value("u32")}, %{(memory && rng.Next(2) == 0 ? Def("u64", $"load u64, %self + {8 * rng.Next(32)}") : Value("u64"))}");
+                        break;
+                    }
                     var word = Pick("u64", "i64");
                     Def(word == "u64" ? "u128" : "i128", $"{(word == "u64" && rng.Next(2) == 0 ? "clmul" : "mul.wide")} %{Value(word)}, %{Value(word)}");
                     break;
@@ -714,7 +718,7 @@ public static class X64Programs {
                         Def(t, $"not %{Value(t)}");
                     } else if (IsInt(t) && IsScalar(t) && t[0] == 'i' && rng.Next(2) == 0) {
                         // The least value has no twin, so it is proved out as the front end does it.
-                        var least = Def(t, $"const {t} {Int.MinOf(Enum.Parse<IntType>(t, true)) + 1}");
+                        var least = Def(t, $"const {t} {Int.MinOf(Kinds.Named(t)!.Value) + 1}");
                         Def(t, $"{Pick("neg", "abs")} %{Def(t, $"max %{Value(t)}, %{least}")}");
                     } else if (IsInt(t)) {
                         Def(t, t == "u16" ? $"bswap %{Value(t)}" : t is not ("u32" or "u64") || rng.Next(3) == 0 ? $"not %{Value(t)}" : rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")} %{Value(t)}, %{Value(t)}" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")} %{Value(t)}");
@@ -816,11 +820,11 @@ public static class X64Programs {
             }
             for (var h = 0; h < 3; h++) {
                 string[] given = node ? [$"stack{rng.Next(1, 65)}"] : [];
-                var (ps, rs) = (Types(9).Concat(given).Append("i64").ToArray(), Types(4).Append("fixed").ToArray());
+                var (ps, rs) = (Types(9).Concat(given).Append("i64").ToArray(), Types(4).Append("fixed64").ToArray());
                 Function($"h{h}", ps, rs, node ? "node" : "pure", false);
                 helpers.Add(($"h{h}", ps, rs));
             }
-            Function("main", ["i64", "u32", "fixed"], ["i64"], node ? "node" : "sim", true);
+            Function("main", ["i64", "u32", "fixed64"], ["i64"], node ? "node" : "sim", true);
             return sb.ToString();
         }
 

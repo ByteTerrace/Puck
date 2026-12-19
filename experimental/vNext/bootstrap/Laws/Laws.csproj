@@ -11,7 +11,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- One managed heap for the compiled fixtures and up to eight concurrent laws. -->
+        <!-- One managed heap for the compiled fixtures and up to twelve concurrent laws. -->
         <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="805306368" />
     </ItemGroup>
 
