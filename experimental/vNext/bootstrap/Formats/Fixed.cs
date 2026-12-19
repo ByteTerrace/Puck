@@ -188,6 +188,17 @@ public static class Fixed {
 
 /// <summary>The reference evaluator for integers (spec/arithmetic.md §3). Values travel as <see cref="BigInteger"/>.</summary>
 public static class Int {
+    // Newton from above. Zero is the only input for which the divisor could vanish.
+    public static ulong Isqrt(UInt128 n) {
+        if (n == 0) return 0;
+        var r = (UInt128)1 << (64 - (int)UInt128.LeadingZeroCount(n) / 2);
+        while (true) {
+            var next = (r + n / r) >> 1;
+            if (next >= r) return (ulong)r;
+            r = next;
+        }
+    }
+
     public static int Width(Kind t) => t.Size * 8;
     public static bool Signed(Kind t) => t.IsSigned;
     public static BigInteger MinOf(Kind t) => Signed(t) ? -((BigInteger)1 << (Width(t) - 1)) : 0;

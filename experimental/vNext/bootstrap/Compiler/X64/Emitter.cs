@@ -965,7 +965,30 @@ public sealed partial class Emitter {
         }
     }
 
+    // Halve before signed conversion. Even dropping the low bit, the truncated binary64
+    // estimate misses floor sqrt by at most one. Thus the residual fits in a signed word.
     void Unary(Operation o) {
+        if (o.UnaryOp == UnaryOp.Isqrt) {
+            Into(Rax, o.Uses[0]);
+            a.Move(R10, BitConverter.DoubleToUInt64Bits(2));
+            a.MoveWord(Xmm.X14, R10);
+            a.Move(R10, Rax);
+            a.Shifted(Shift.Right, R10, 1);
+            a.EstimateRoot(R11, R10, Xmm.X14);
+            a.Move(R10, R11);
+            a.Multiply(R10, R11);
+            a.Arith(Alu.Sub, Rax, R10);
+            a.Address(R10, new Mem(R11, -1));
+            a.Arith(Alu.Cmp, Rax, 0);
+            a.Select(Cc.GreaterEqual, R10, R11);
+            a.Address(R11, new Mem(R11, 0, R11));
+            a.Arith(Alu.Cmp, Rax, R11);
+            a.SetByte(Cc.Greater, Rax);
+            a.Extend(Rax, Rax, 1, false);
+            a.Arith(Alu.Add, Rax, R10);
+            Write(o.Defines[0], Rax);
+            return;
+        }
         if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(o.Uses[0]))]);
             if (o.UnaryOp == UnaryOp.Neg) {

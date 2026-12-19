@@ -645,7 +645,9 @@ public static class X64Programs {
                     break;
                 }
                 default:
-                    if (IsFixed(t) || IsFloat(t)) {
+                    if (t == "u64" && rng.Next(3) == 0) {
+                        Def(t, $"isqrt %{Value(t)}");
+                    } else if (IsFixed(t) || IsFloat(t)) {
                         Def(t, $"{Pick("neg", "abs")} %{Value(t)}");
                     } else if (t == "bool") {
                         Def(t, $"not %{Value(t)}");

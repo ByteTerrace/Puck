@@ -66,6 +66,7 @@ value or bits; vectors write `(a, b)`.
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `Carry` | `u64` word step with `bool` carry or borrow in and out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | scalar `u32` or `u64` rotated by count of the same type modulo width |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical complement |
+| `%x = isqrt %a` | `Unary` | floor square root on scalar `u64` |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | `Unary` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | `Compare` | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `Select` | `%a` if scalar `bool` `%c`, else `%b` |

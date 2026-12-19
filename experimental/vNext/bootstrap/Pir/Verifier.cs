@@ -384,6 +384,10 @@ public static class Verifier {
                     break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
+                    if (u.Op == UnaryOp.Isqrt) {
+                        Is(u.A.Type == PType.Of(Kind.U64), $"is not defined on {u.A.Type}");
+                        break;
+                    }
                     if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
                         Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16, or a CPU u32x4" : "")}, not {u.A.Type}");
                         break;

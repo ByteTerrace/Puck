@@ -1,0 +1,9 @@
+/// Exact roots and angles in turns.
+module Numbers
+
+/// The greatest whole number whose square fits in `n`.
+fn whole_root(n: u64) -> u64 { return isqrt(n) }
+
+example {
+  whole_root(n = 26) == 5
+}

@@ -431,7 +431,7 @@ public sealed class Parser {
                 var b = Use();
                 return new Binary(One(Types.Broadcast(a.Type, b.Type)), Enum.Parse<Arith>(op.Text, true), mode, a, b);
             }
-            case "neg" or "abs" or "not" or "bswap" or "popcount" or "lzcnt" or "tzcnt": {
+            case "neg" or "abs" or "isqrt" or "not" or "bswap" or "popcount" or "lzcnt" or "tzcnt": {
                 var a = Use();
                 return new Unary(One(a.Type), Enum.Parse<UnaryOp>(op.Text, true), a);
             }

@@ -146,6 +146,7 @@ tick {
   over fields of two.
 - **A checksum.** `crc32(h, x)` is CRC-32C's state, a `u32`, after the eight bytes of a `u64`; a checksum begins with `0xFFFFFFFF` and ends with `~h`. It is linear, so words that
   differ alike give states that differ alike, whatever the words: multiply what it gives before it serves a table.
+- `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
   entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;
   `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has

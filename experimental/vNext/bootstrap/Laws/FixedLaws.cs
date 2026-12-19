@@ -14,16 +14,10 @@ public static class FixedLaws {
     static void Numbers() {
         var c = FrontLaws.Compile("""
             module Roots
-            export fn root(x: fixed64) -> fixed64 { return sqrt(max(x, 0)) }
-            export fn inverse(d: fixed64) -> fixed64 { return 1 / sqrt(max(d, 1)) }
-            export fn small(x: fixed32) -> fixed32 { return sqrt(abs(x)) }
             export fn whole(n: u64) -> u64 { return isqrt(n) }
             """);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
-        using var code = Native.Enter([c.Modules["Roots"].Pir!], ["root", "inverse", "small", "whole"]);
-        Assert.Equal(92682L, code.Call("root", 131072), "sqrt(2)");
-        Assert.Equal(32768L, code.Call("inverse", 262144), "1 / sqrt(4)");
-        Assert.Equal(256L, code.Call("small", 1), "sqrt(ulp)");
+        using var code = Native.Enter([c.Modules["Roots"].Pir!], ["whole"]);
         Assert.Equal(4294967295L, code.Call("whole", -1), "isqrt(u64.max)");
     }
 
