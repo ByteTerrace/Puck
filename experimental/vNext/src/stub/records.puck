@@ -1,7 +1,7 @@
 // The install record (spec/release.md §4): which stub runs, from which release, and the worlds this machine has. The selector and the stub change
 // it here and nowhere else. It is kept twice, in <root>/install-a and <root>/install-b, each with its number and its digest, and each is
 // written over in place: what cuts a change short costs one of the two.
-module Records
+raw module Records
 import Os
 import Bytes
 import Cas

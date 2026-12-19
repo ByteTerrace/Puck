@@ -4,7 +4,7 @@
 // A program slot owns its pipelines, one a pass, by their shaders and the size of their push block; those that the other slot has too are one. One
 // that the driver says spills is refused (FRM02). A frame program is prepared into the slot the frame does not draw and taken at a frame boundary,
 // so nothing the frame thread reads is rewritten under execute.
-module Drawing
+raw module Drawing
 import Bytes
 import Device
 import Presents

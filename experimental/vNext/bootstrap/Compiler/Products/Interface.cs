@@ -19,20 +19,26 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 05</c>, the module's name, every type its exports rest on, each once and after the types it holds, with
+/// own: <c>PUCKIFC 06</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. Costs are held as the power of two above them, a sound bound that a small body
 /// edit leaves alone, so such an edit changes no interface hash and rebuilds no importer.
 /// </summary>
-public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x05];
+public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x06];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
     Digest? hash;
 
     public string Module => module;
+    public bool Raw => raw;
+    // A raw implementation of an ordinary interface still binds by the declared contract.
+    public Digest BindingHash => contract?.Hash ?? Hash;
+    ModuleInterface? contract;
+    internal ModuleInterface ForImplementation(bool usesRaw) => raw == usesRaw ? this
+        : new ModuleInterface(module, inputs, exports, types, constants, usesRaw) { contract = this };
     public Seq<(string Name, Digest Layout)> Inputs => inputs;
     public Seq<InterfaceExport> Exports => exports;
     /// <summary>The structs, enums and sets it exports, sorted by name.</summary>
@@ -126,7 +132,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 rest.U64((ulong)(v & ulong.MaxValue)).U64((ulong)(v >> 64));
             }
         }
-        return new ByteWriter().Bytes(Magic).Str(module).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+        return new ByteWriter().Bytes(Magic).Str(module).U8(raw ? 1 : 0).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
     static void WriteNames(ByteWriter w, Seq<string> names) {
@@ -138,9 +144,11 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 5; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 6; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
+        var raw = r.U8("raw");
+        Require.That(raw <= 1, "PLN99", "invalid raw flag; compile the module again");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -175,7 +183,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             constants.Add(new InterfaceConstant(name, type, values.ToArray()));
         }
         r.End("PLN99");
-        return new ModuleInterface(module, inputs.ToArray(), exports.ToArray(), types.ToArray(), constants.ToArray());
+        return new ModuleInterface(module, inputs.ToArray(), exports.ToArray(), types.ToArray(), constants.ToArray(), raw == 1);
     }
 
     static Ty At(ref ByteReader r, List<Ty> table) {

@@ -8,7 +8,7 @@
 //                                                         world from a recording instead, with its hot updates and the
 //                                                         checkpoint it resumes after (spec/release.md §4)
 //   puck first <store> <server> <channel> <own digest>     the first install's acceptance (spec/release.md §4): the selector runs it
-module Stub
+raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Host, Http, Identities, Map, Os, Pkm, Plan, Pool, Records, Release, Root, Sha256
 import Os
 import Bytes
 import Cpu

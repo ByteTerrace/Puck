@@ -10,7 +10,7 @@
 // A thread calls the module whose work it does with the blocks that work touches, so a call says what it may write.
 //
 // The frame thread creates nothing, destroys nothing, and bounds its waits (frame_bound_ns).
-module Gpu
+raw module Gpu
 import Device
 import Drawing
 import Os

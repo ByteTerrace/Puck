@@ -6,7 +6,7 @@
 //   0 the image's verified bytes (ptr)   8 their length (u64)   16 the base (ptr)   24 the extent (u64)
 //   32 the entry's offset in the plan (u64)   40 the data cells' page (ptr, null if none)   48 the plan (ptr)
 //   56 whether its unwind rows are registered (u32)
-module Map
+raw module Map
 import Os
 import Cas
 import Pkm
@@ -38,6 +38,9 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     let image = load(ptr, e)
     let refusal = Pkm.check(image = image, length = load(u64, e + 8))
     if refusal != 0 { return failed(mapping = mapping, opened = i + 1, refusal = refusal) }
+    if load(u32, plan + 8) == 1 and Pkm.raw(image = image) {
+      return failed(mapping = mapping, opened = i + 1, refusal = 24)
+    }
     if Plan.slot_count(plan = plan, entry = at) != Pkm.imports(image = image) {
       return failed(mapping = mapping, opened = i + 1, refusal = 21)
     }

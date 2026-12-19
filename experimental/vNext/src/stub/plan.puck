@@ -1,7 +1,7 @@
 // The node plan (spec/plan.md §2) as the stub reads it: the header, the entry block and run ordinal, the code table
 // (each entry's ISA-1 image and its slots) and the arena's size. check walks every list the stub reads inside the plan's
 // bytes before any accessor is used.
-module Plan
+raw module Plan
 import Bytes
 
 const magic: [u8; 8] = [80, 85, 67, 75, 80, 76, 78, 1]

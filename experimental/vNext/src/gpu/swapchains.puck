@@ -2,7 +2,7 @@
 // surface's extent is not the swapchain's or the driver asked. A replaced one goes once its presents are done, which needs no extension: an image
 // presented later was acquired again and waited for. It destroys only during handover or under the gate: a layer such as MangoHud
 // frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks still use it, which Vulkan allows.
-module Swapchains
+raw module Swapchains
 import Device
 import Pacer
 import Vk

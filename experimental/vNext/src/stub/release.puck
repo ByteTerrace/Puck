@@ -5,7 +5,7 @@
 //
 // A text is split into lines first: lines is a table of 16-byte entries (start u64, length u64) the caller owns, room
 // for capacity lines.
-module Release
+raw module Release
 import Bytes
 import Cas
 import P384
