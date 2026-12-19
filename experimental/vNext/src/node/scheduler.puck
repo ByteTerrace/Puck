@@ -1647,7 +1647,8 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   var held: u64 = 0
   while node.control == Control.run bound 4294967295 {
     let number = scene(&node, 0, &Scene(s))
-    let now = Frames.frame(host, window_area(), number, Scene(s).region, Scene(s).schema, Scene(s).frame, Scene(s).present, Scene(s).rate, Scene(s).origin)
+    let drawing = Frames.frame(host, window_area(), number, Scene(s).region, Scene(s).schema, Scene(s).frame, Scene(s).present, Scene(s).rate, Scene(s).origin)
+    let now = max(drawing, Frames.refused(window_area()))
     if now != 0 and now != held {
       held = now
       drawn(host, &node, 0, held)

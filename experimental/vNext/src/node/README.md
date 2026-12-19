@@ -111,8 +111,9 @@ is a window close too: the log says so in one line, the worlds keep their checkp
 A frame calls `watch(node, world, true)` once. Each frame, `scene(node, world, out)` gives the number of the plan to draw
 (0: none yet) with its present region, schema, frame program and rate. The frame pins a slot of that region
 ([`Presents`](../std/presents.puck)), copies it, unpins it and draws. When the GPU is done with every older scene it calls `drawn(host, node, world, number)`,
-and only then may an older plan's memory go. A tick never waits for a frame: with every other slot pinned the tick goes
-unpublished, and an undrawn plan only makes the next offer wait. `watch(node, world, false)` releases the frame's
+and only then may an older plan's memory go. A frame program refused at prepare also releases older plans. The fallback
+program owns its bytes and pipelines separately and reads no present region. This lets the next offer repair the refusal.
+A tick never waits for a frame. With every other slot pinned the tick goes unpublished. `watch(node, world, false)` releases the frame's
 hold and wakes the worker even when no more frames will be drawn.
 
 ## Quit and resume

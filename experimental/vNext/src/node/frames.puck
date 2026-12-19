@@ -194,6 +194,10 @@ export fn frame(host: Host, a: &Area, number: u64, region: ptr, scene_schema: pt
   return a.held
 }
 
+/// A refused scene needs no earlier plan either. The fallback program owns its bytes independently
+/// and records with a null region. It keeps its pipeline slot until a later program takes over.
+export fn refused(a: &Area) -> u64 { return a.refused }
+
 /// Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
 fn hold(a: &Area) {
   if a.held == a.drawing_number { return }
