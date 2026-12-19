@@ -90,7 +90,7 @@ bug: the second turn uses the next pair's index
 in: bootstrap/Compiler/Lower/Unroll.cs
 - Turn(l, l.Index ? Plus(index, 1) : index, between, body)
 + Turn(l, l.Index ? Plus(index, 2) : index, between, body)
-laws: x86/programs
+laws: x86/loops-at-the-types-ends
 
 bug: a reversed loop exit compares floats by the inverse relation
 in: bootstrap/Compiler/X64/Machine.cs

@@ -11,7 +11,7 @@ namespace Puck.Laws;
 /// <see cref="X64Programs"/> finds what nobody thought of; these hold what somebody did.
 /// </summary>
 public static unsafe class X64PassLaws {
-    /// <summary>Runs a function over memory as code, as code with its calls inlined, and by the reference interpreter, which must agree.</summary>
+    /// <summary>Compare a function's result and the memory it leaves with the reference interpreter.</summary>
     static void Alike(Module module, string function, byte[] memory, string what, params long[] args) {
         using var native = Native.Load(module, [function]);
         Alike(module, native, function, memory, what, args);
@@ -278,8 +278,17 @@ public static unsafe class X64PassLaws {
         foreach (var (size, step) in new[] { ((1 << 30) + 16, -(1 << 30)), (int.MaxValue - 31, -(1 << 20)) }) {
             var f = Frame(size, step);
             Assert.Equal(size + 16, f.FrameBytes, "the buffer and two frame words");
-            // The buffer starts at rsp. LEA has a SIB byte of 0x24 for [rsp + disp32].
-            Assert.True(f.Code.AsSpan().IndexOf((ReadOnlySpan<byte>)[0x24, .. BitConverter.GetBytes(step)]) >= 0,
+            // Skip the prologue. Its stack probe can use exactly the same displacement from rsp.
+            var body = f.Code.AsSpan(f.Unwind![1]);
+            var found = false;
+            for (var at = 0; at + 8 <= body.Length; at++) {
+                if (body[at] is 0x48 or 0x4c && body[at + 1] == 0x8d && (body[at + 2] & 0xc7) == 0x84 && body[at + 3] == 0x24
+                    && BitConverter.ToInt32(body[(at + 4)..]) == step) {
+                    found = true;
+                    break;
+                }
+            }
+            Assert.True(found,
                 $"rbp {step} - {size} should be rsp {step}: {Convert.ToHexString(f.Code)}");
         }
         Assert.Refuses("R008", () => Frame(int.MaxValue - 15, 0), "the frame including its two words exceeds what FrameBytes holds");
