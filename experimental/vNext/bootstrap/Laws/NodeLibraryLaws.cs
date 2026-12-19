@@ -11,21 +11,6 @@ public static unsafe class NodeLibraryLaws {
 
     static ulong Call(string module, string export, params long[] args) => Code.Value.Call(module, export, args);
 
-    /// <summary>64-aligned memory, zeroed, as long as it is held.</summary>
-    sealed class Room : IDisposable {
-        readonly int bytes;
-        public byte* At { get; }
-        public Room(int bytes) {
-            this.bytes = bytes;
-            At = (byte*)NativeMemory.AlignedAlloc((nuint)Math.Max(bytes, 1), 64);
-            Span.Clear();
-        }
-        public Room(ReadOnlySpan<byte> given) : this(given.Length) => given.CopyTo(Span);
-        public Span<byte> Span => new(At, bytes);
-        public static implicit operator long(Room r) => (long)r.At;
-        public void Dispose() => NativeMemory.AlignedFree(At);
-    }
-
     static readonly string[] Families = ["PLN", "LAY", "INP", "BUD", "PKM", "NOD"];
     static string Name(ulong code) => code == 0 ? "accept" : $"{Families[(int)(code / 1000) - 1]}{code % 1000:00}";
 

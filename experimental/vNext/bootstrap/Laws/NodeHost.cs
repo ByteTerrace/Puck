@@ -18,6 +18,21 @@ public static class Enter {
     }
 }
 
+/// <summary>64-aligned memory, zeroed, as long as it is held.</summary>
+public sealed unsafe class Room : IDisposable {
+    readonly int bytes;
+    public byte* At { get; }
+    public Room(int bytes) {
+        this.bytes = bytes;
+        At = (byte*)NativeMemory.AlignedAlloc((nuint)Math.Max(bytes, 1), 64);
+        Span.Clear();
+    }
+    public Room(ReadOnlySpan<byte> given) : this(given.Length) => given.CopyTo(Span);
+    public Span<byte> Span => new(At, bytes);
+    public static implicit operator long(Room r) => (long)r.At;
+    public void Dispose() => NativeMemory.AlignedFree(At);
+}
+
 /// <summary>
 /// The 2060's stub (src/stub), linked as its program is and entered without its process: its store, its two-phase map and its
 /// HostTable, which the laws run the node through.
@@ -28,7 +43,7 @@ public sealed unsafe class StubCode : IDisposable {
         var files = new[] { "std", "stub", OperatingSystem.IsWindows() ? "stub/win" : "stub/linux" }.SelectMany(d => Directory.GetFiles(Path.Combine(src, d), "*.puck"));
         var c = new Session().Compile([.. files.Select(f => new Source(Path.GetRelativePath(src, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
         Assert.True(c.Succeeded, $"the stub compiles:\n{string.Join("\n", c.Diagnostics)}");
-        return [c.Modules["Host"].Pir!, .. new[] { "Os", "Bytes", "Sha256", "Cas", "Pkm", "Plan", "Map", "Http" }.Select(m => c.Modules[m].Pir!)];
+        return [c.Modules["Host"].Pir!, .. new[] { "Os", "Bytes", "Sha256", "Cas", "Pkm", "Plan", "Map", "Http", "Gates" }.Select(m => c.Modules[m].Pir!)];
     });
 
     readonly Native code = Native.Link(Modules.Value, ["table", "Cas.open_object", "Cas.drop", "Cas.keep", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
@@ -253,6 +268,29 @@ public sealed unsafe partial class NodeHost : IDisposable {
     }
 
     public Digest Digest(string path) => new(Bytes(path));
+    /// <summary>A world's retained input for a tick, cut to its length: the bytes it was sealed as.</summary>
+    public byte[] Sealed(int world, ulong tick) {
+        var ring = $"worlds[{world}]/rings[{Number($"worlds[{world}]/generations[{Number($"worlds[{world}]/current")}]/ring")}]";
+        var kept = Number($"{ring}/kept");
+        if (tick == 0 || kept == 0) {
+            return [];
+        }
+        var at = In("worlds", Number($"{ring}/memory") + Number($"{ring}/envs") + (tick % kept * Number($"{ring}/stride")));
+        var input = TickInput.Decode(new ReadOnlySpan<byte>((void*)at, Length((byte*)at)));
+        return input.Encode();
+    }
+
+    /// <summary>The length of a TickInput of commands alone: its counts say it (spec/input.md §3).</summary>
+    static int Length(byte* at) {
+        var p = at + 9 + (at[8] != 0 ? 32 : 0) + 2;
+        var commands = *(ushort*)p;
+        p += 2;
+        for (var i = 0; i < commands; i++) {
+            p += 4 + *(ushort*)(p + 2);
+        }
+        return (int)(p + 6 - at);
+    }
+
     /// <summary>An address in a pool, from the offset the node keeps.</summary>
     public nint In(string pool, ulong offset) => pools[PoolNumber(pool)].At + (nint)offset;
 
@@ -282,7 +320,7 @@ public sealed unsafe partial class NodeHost : IDisposable {
         main = new Thread(() => {
             Guard(() => result = (uint)Enter.Puck(stub.Export(mapping, EntryCode, plan.RunOrdinal), table, Block, at));
             Ended();
-        }, 4 << 20);
+        }, 4 << 20) { IsBackground = true };
         main.Start();
     }
 
@@ -605,12 +643,13 @@ public sealed unsafe partial class NodeHost : IDisposable {
     [UnmanagedCallersOnly]
     static uint OnThread(uint ordinal, ulong arg, ulong stack) => Try(h => {
         lock (h.gate) {
-            h.live++;
             var body = h.stub.Export(h.mapping, h.EntryCode, ordinal);
+            Assert.True(body != 0, $"the node's entry image has the export {ordinal} it asks a thread of");
             var t = new Thread(() => {
                 h.Guard(() => Assert.Equal(0u, (uint)Enter.Puck(body, h.table, h.Block, (long)arg), "a worker ends with 0: nothing asks it to park"));
                 h.Ended();
-            }, (int)Math.Min(stack + (256 << 10), 16 << 20));
+            }, (int)Math.Min(stack + (256 << 10), 16 << 20)) { IsBackground = true };
+            h.live++;
             h.threads.Add(t);
             t.Start();
             return (uint)h.threads.Count;

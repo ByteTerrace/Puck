@@ -1,0 +1,38 @@
+// The boot record (spec/abi.md §1): what the stub tells the node each time it calls run.
+module Boots
+import Bytes
+
+struct Boot {
+  version: u32 bytes: u32 reason: u32 ordinal: u32
+  sequence: u64 manifest: [u8; 32] plan: [u8; 32]
+  worlds: u32 zero: u32
+}
+struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] zero: u32 }
+
+// Whether the record is one this node reads, whole and in order (ABI06).
+export fn good(boot: &Boot) -> bool {
+  if boot.version != 1 or boot.reason < 1 or boot.reason > 3 or boot.zero != 0 { return false }
+  if u64(boot.bytes) != size(Boot) + u64(boot.worlds) * size(Entry) { return false }
+  for i in 0..boot.worlds bound 65536 {
+    let entry = world(address(boot), i)
+    let length = Entry(entry).length
+    if length < 1 or length > 64 or Entry(entry).zero != 0 { return false }
+    if not Bytes.blank(address(Entry(entry).family) + length, 64 - u64(length)) { return false }
+    if Bytes.blank(entry, 32) or Bytes.blank(entry + 32, 32) { return false }
+    if i > 0 {
+      let last = world(address(boot), i - 1)
+      let order = Bytes.order(address(Entry(last).family), u64(Entry(last).length), address(Entry(entry).family), u64(length))
+      if order > 0 or order == 0 and Bytes.order(last + 32, 32, entry + 32, 32) >= 0 { return false }
+    }
+  }
+  return true
+}
+
+export fn reason(boot: &Boot) -> u32 { return boot.reason }
+export fn ordinal(boot: &Boot) -> u32 { return boot.ordinal }
+export fn manifest(boot: &Boot) -> ptr { return address(boot.manifest) }
+export fn plan(boot: &Boot) -> ptr { return address(boot.plan) }
+export fn worlds(boot: &Boot) -> u32 { return boot.worlds }
+
+// A world to run: its plan at 0, its WorldId at 32, its recording at 64 (zero: devices), its family's length at 96 and bytes at 100.
+export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * size(Entry) }
