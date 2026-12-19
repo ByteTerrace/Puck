@@ -6,6 +6,64 @@ namespace Puck.Laws;
 
 /// <summary>An install record that is not as it was written starts nothing (spec/release.md §4).</summary>
 public static partial class StubLaws {
+    /// <summary>A program can make a correct last line for a record that no writer should have made.</summary>
+    [Law("stub/record-resealed", Slow = true)]
+    public static void RecordResealed() => RecordResealedAsync().GetAwaiter().GetResult();
+
+    static async Task RecordResealedAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes, Keeper(1), worlds: OneWorld);
+        var store = PlayedStore("resealed", channel, a);
+        var path = Path.Combine(store, "install");
+        var good = RecordOf(store) with { Server = null };
+        var head = good.Text[..good.Text.IndexOf("world ", StringComparison.Ordinal)];
+        var world = good.Worlds.Single();
+        var line = world.Line;
+        var save = good.Checkpoints.Single().Line;
+        var other = new InstalledWorld("z", world.Nonce, Named("another world"));
+        var saves = new[] { save, new InstalledCheckpoint(other.World, Named("another save")).Line }.OrderDescending(StringComparer.Ordinal);
+        var many = string.Concat(Enumerable.Range(0, 121).Select(i => new InstalledWorld($"w{i:D3}", world.Nonce, Named($"world {i}")).Line));
+        var failures = new List<string>();
+        foreach (var (what, body) in new[] {
+            ("misspelt checkpoint", head + line + "x" + save[1..]),
+            ("indented checkpoint", head + line + " " + save),
+            ("unknown world key", head + "x" + line[1..]),
+            ("duplicate identity", head + line + (other with { World = world.World }).Line + save + save),
+            ("shared identity", head + line + (other with { World = world.World }).Line + save),
+            ("duplicate nonce", head + line + (world with { World = other.World }).Line + save),
+            ("unsorted worlds", head + other.Line + line + save),
+            ("unsorted checkpoints", head + line + other.Line + string.Concat(saves)),
+            ("world after save", head + line + save + other.Line),
+            ("121 worlds", head + many),
+            ("long family", head + (world with { Family = new string('a', 65) }).Line + save),
+            ("extra sequence", head + "sequence 2\n" + line + save),
+            ("no trial", head.Replace("attempts 0", "attempts 1") + line + save),
+            ("bad channel", head.Replace("channel test", "channel TEST") + line + save),
+            ("bad server", head.Replace("channel test", "channel test\nserver 256.0.0.1:1") + line + save),
+            ("overflowing attempts", head.Replace("attempts 0", "attempts 4294967296") + line + save),
+        }) {
+            var text = InstallRecord.Sealed(body);
+            try {
+                InstallRecord.Parse(text);
+                failures.Add($"{what}: Formats accepted");
+            } catch (Refusal) { }
+            foreach (var selector in new[] { false, true }) {
+                File.WriteAllText(path, text);
+                var ran = selector ? Select(store) : Run("run", store);
+                var after = File.ReadAllText(path);
+                if (ran.Exit != 1 || !ran.Output.StartsWith("refused REL17", StringComparison.Ordinal) || text != after) {
+                    var genesis = after.Contains(Hex(Digest.Of(KeptAt(world.World, 1).Checkpoint)), StringComparison.Ordinal);
+                    failures.Add($"{what}: {(selector ? "selector" : "stub")} exit {ran.Exit}, rewritten {text != after}, saved tick 1 {genesis}");
+                }
+            }
+        }
+        File.WriteAllText(path, good.Text);
+        Says(Select(store), 0, "release 1\n", "restored after tick 5");
+        Assert.Equal(6UL, KeptTick(store), "the next checkpoint");
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
     [Law("stub/record-open", Slow = true)]
     public static void RecordOpen() => RecordOpenAsync().GetAwaiter().GetResult();
 
