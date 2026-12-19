@@ -314,7 +314,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
     // SetWindowPos can deliver WM_SIZE before the first pump installs this window's ring.
     // Both windows share the class gate. Closing the second must leave the first callable.
     let other = stack(4096)
-    let events = stack(1088)
+    let events = q + 64 + 256 * 16  // a second 64-aligned ring before the present region
     store(u32, events, 64)
     if Os.open(host, other, 320, 240, "Second", 6) != 0 { return 0 }
     if Os.request_size(host, other, 512, 288) != 0 { return 0 }
