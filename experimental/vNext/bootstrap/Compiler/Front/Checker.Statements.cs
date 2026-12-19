@@ -164,7 +164,7 @@ public sealed partial class Checker {
                 told = true;
                 Error("A006", s.Span, "this never runs: the statement before it always leaves", Replace(new Span(s.Span.Start, block.Nodes[^1].Span.End), ""));
             }
-            if (s.Kind == SyntaxKind.Match) {
+            if (!showing && s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
             } else {
                 var made = Statement(s, result, mine);
