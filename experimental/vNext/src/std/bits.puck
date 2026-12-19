@@ -1,0 +1,14 @@
+/// Masks and bit permutations for cell keys and packed flags.
+module Bits
+
+const all: u64 = 0xFFFFFFFFFFFFFFFF
+
+/// Selects alternate blocks of 2^k bits from the low end to separate pairs of lanes, with k capped at five.
+export fn fermat(k: u32) -> u64 {
+  return all / max((u64(1) << u64(1 << min(k, 5))) | 1, 1)
+}
+
+example {
+  fermat(k = 2) == 0x0F0F0F0F0F0F0F0F
+  fermat(k = 5) == 0xFFFFFFFF
+}
