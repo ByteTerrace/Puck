@@ -2,34 +2,34 @@ bug: W01 drop the second component of every migrated vector
 in: bootstrap/Formats/Migration.cs
 - ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
 + ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size / (n is VecType ? 2u : 1u)));
-laws: --law m2/replay --require m2/replay --law node/serve-switch --require node/serve-switch --law node/shared-struct-switch --require node/shared-struct-switch --law node/memory --require node/memory --law node/snapshot --require node/snapshot
+laws: m2/replay node/serve-switch node/shared-struct-switch node/memory node/snapshot
 
 bug: W02 swap device axes
 in: src/node/devices.puck
 - if code == 0 { pad.x = axis } else { pad.y = axis }
 + if code == 0 { pad.y = axis } else { pad.x = axis }
-laws: --law node/records --require node/records
+laws: node/records
 
 bug: W03 discard restored epoch
 in: src/node/scheduler.puck
 - w.epoch = load(u32, held + 51)
 + w.epoch = 0
-laws: --law node/resume-refusals --require node/resume-refusals --law node/resume --require node/resume --law node/resume-installed --require node/resume-installed
+laws: node/resume-refusals node/resume node/resume-installed
 
 bug: W04 store a truncated recording
 in: src/node/scheduler.puck
 - host.store(world_memory(w.kept.memory), w.kept.length, name)
 + host.store(world_memory(w.kept.memory), sat(w.kept.length - 1), name)
-laws: --law node/records-bounds --require node/records-bounds
+laws: node/records-bounds
 
 bug: W05 report the wrong live slot
 in: src/node/migrations.puck
 - Bytes.decimal(line + at, u64(slot))
 + Bytes.decimal(line + at, u64(slot) + 1)
-laws: --law node/refusals --require node/refusals
+laws: node/refusals
 
 bug: W06 lose all evidence lines when writing
 in: bootstrap/Laws/M2Evidence.cs
 - var text = string.Concat(lines.Select(l => l + "\n"));
 + var text = string.Empty;
-laws: --law m2/held-then-recorded --require m2/held-then-recorded
+laws: m2/held-then-recorded
