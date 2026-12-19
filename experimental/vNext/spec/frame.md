@@ -96,7 +96,9 @@ The platform thread owns the window. The frame thread waits for its start, then 
 (100 ms each). Skip on timeout or when all present fences are busy. Record passes using the prepared program and
 the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
 On recording or submission failure keep the acquired image and signalled semaphore for retry. Only a successful
-submission arms the fence and advances program retirement. Present, bound the queue on this chain via `present_wait2`
+submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
+again. Count its fence on `OUT_OF_DATE` or `SURFACE_LOST` (the waits are enqueued), return it unused on allocation
+failure, and never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
 (§6, 100 ms) and hand over on resize. Background work,
 swapchain and pipeline creation stay off this thread.
 

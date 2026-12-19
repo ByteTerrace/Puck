@@ -28,6 +28,7 @@ export struct Chain {
   outstanding: u32                   // its presents whose fences have not signalled; the worker reads it (atomic)
   released: u32                      // frame publishes after two later presents, worker also checks outstanding
   asked: bool                        // frame thread, once per chain on SUBOPTIMAL
+  blocked: bool                      // frame thread, after a failed present until replacement
   last: u64                          // its last present's id
 }
 
@@ -128,6 +129,7 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
   c.outstanding = 0
   c.released = 0
   c.asked = false
+  c.blocked = false
   c.last = 0
   return Vk.Result.success
 }

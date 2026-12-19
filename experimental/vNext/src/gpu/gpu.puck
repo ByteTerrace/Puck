@@ -163,6 +163,7 @@ export fn pace(host: Host, g: &Block) -> u64 {
   let at = Pacer.next_start(&g.pacer, host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
   let whole = g.pacer.display.cycle != 0 and g.swapchains.built == 1 and not g.swapchains.replacing
+    and g.swapchains.pending == none and not g.swapchains.chains[g.swapchains.current & 3].blocked
   for i in 0..3 { if not whole or not seen_next(host, &g, sat(at - wrap(host.now_ns() + margin))) { break } }
   Pacer.sleep(host, &g.pacer, at)
   let last = whole and seen_next(host, &g, 0)
@@ -213,6 +214,12 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   if g.swapchains.pending != none {
     Swapchains.take_built(&g.swapchains)
     Pacer.switch_to(&g.pacer)
+  }
+  // A failed present may have left its image acquired. Even if the worker found zero extent or no
+  // free place, never acquire another image or ask for the failed present's id on this chain.
+  if g.swapchains.chains[g.swapchains.current & 3].blocked {
+    hand_over(host, &g, Swapchains.Ask.rebuild)
+    return false
   }
   if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
   if Vk.waitForFences(&g.device.vk, 1, address(s.done), 1, Pacer.timeout) != Vk.Result.success { return false }
@@ -300,7 +307,7 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
   r.submit = spent(host, &g)
   let shown = present_image(host, &g, &r, &c, id, &Presentation(stack(size(Presentation))))
   let earlier = Pacer.waits_for(&g.pacer)
-  if earlier != 0 { r.waited = i32(wait_seen(host, &g, earlier, Pacer.timeout)) }
+  if shown and earlier != 0 { r.waited = i32(wait_seen(host, &g, earlier, Pacer.timeout)) }
   r.wait = spent(host, &g)
   Swapchains.release(&g.swapchains, id)
   r.release = spent(host, &g)
@@ -365,8 +372,7 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   }
   let fenced = g.free_count != 0
   if fenced {
-    g.free_count = wrap(g.free_count - 1)
-    a.fence = g.free[g.free_count & 31]
+    a.fence = g.free[wrap(g.free_count - 1) & 31]
     Vk.startSwapchainPresentFenceInfoKHR(&a.fence_info)
     a.fence_info.swapchainCount = 1
     a.fence_info.pFences = address(a.fence)
@@ -383,13 +389,17 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   r.id = id
   Pacer.presented(&g.pacer, id, g.part_began)
   c.last = id
-  if fenced {
+  let shown = presented(&g, &c, said)
+  // vkQueuePresentKHR enqueues even on OUT_OF_DATE and SURFACE_LOST. An allocation
+  // failure leaves the fence alone, so nothing will ever signal it.
+  if fenced and (shown or said == Vk.Result.error_out_of_date_khr or said == Vk.Result.error_surface_lost_khr) {
+    g.free_count = wrap(g.free_count - 1)
     // The worker reads outstanding only after release. The frame thread alone adds and collects fences.
     c.outstanding = wrap(c.outstanding + 1)
     g.fenced[g.fenced_count & 31] = Fenced(fence = a.fence, chain = g.swapchains.current)
     g.fenced_count = wrap(g.fenced_count + 1)
   }
-  return presented(&g, &c, said)
+  return shown
 }
 
 /// Counts a present and what the driver said of it. Whether the image is presented.
@@ -400,10 +410,11 @@ fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
     g.suboptimal_presents = wrap(g.suboptimal_presents + 1)
     Swapchains.suboptimal(&g.swapchains, &c)
   }
-  if said == Vk.Result.error_surface_lost_khr { exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost) }
-  if said == Vk.Result.error_out_of_date_khr {
-    g.lost_presents = wrap(g.lost_presents + 1)
-    Swapchains.out_of_date(&g.swapchains)
+  if not shown {
+    c.blocked = true
+    if said == Vk.Result.error_out_of_date_khr { g.lost_presents = wrap(g.lost_presents + 1) }
+    if said == Vk.Result.error_surface_lost_khr { exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost) }
+    else { Swapchains.out_of_date(&g.swapchains) }
   }
   return shown
 }
