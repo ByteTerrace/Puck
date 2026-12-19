@@ -177,7 +177,8 @@ public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128
 
 public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
-    public float[] Clear { get; set; } = [0, 0, 0, 1];
+    /// <summary>The colour that the picture has before it, or null where it draws over what is there.</summary>
+    public float[]? Clear { get; set; }
     public List<Sampled> Samples { get; } = [];
     /// <summary>Whether a stage asks how large its picture is.</summary>
     public bool Sized { get; set; }
@@ -244,7 +245,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         var (size, _, offsets) = Measure.Struct(st, LayoutRule.State);
         return (size, st.Fields.Select((f, i) => (f.Name, offsets[i])).ToDictionary(x => x.Name, x => x.Item2, StringComparer.Ordinal));
     }
-    public PassSymbol? Pass { get; set; }
+    public List<PassSymbol> Passes { get; } = [];
     /// <summary>The state block's layout, with defaults; null without a state block.</summary>
     public LayoutDescriptor? State { get; set; }
     /// <summary>The predecessor's state layout that <c>old</c> names, when the module migrates.</summary>

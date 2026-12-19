@@ -107,7 +107,7 @@ off  size    field
 ```
 
 The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
-passes in instance order and the clear of the first. Invalid fields give `FRM06`,
+passes in instance order, each module's in theirs, and the first clear that one has, or black. Invalid fields give `FRM06`,
 truncation `FRM04` and trailing bytes `FRM99`. There is no depth, no blending, no target but the screen and no compute until a world needs one.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0

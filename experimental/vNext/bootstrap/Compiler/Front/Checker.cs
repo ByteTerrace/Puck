@@ -174,7 +174,9 @@ public sealed partial class Checker {
         Once(items, SyntaxKind.Tick, "tick", Tick);
         Once(items, SyntaxKind.Migrate, "migrate", Migrate);
         Once(items, SyntaxKind.Entry, "entry", Entry);
-        Once(items, SyntaxKind.Pass, "pass", Pass);
+        foreach (var pass in items.Where(i => i.Kind == SyntaxKind.Pass)) {
+            Pass(pass);
+        }
         Exports();
         Effects();
     }
@@ -992,7 +994,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
+        foreach (var f in module.Passes.SelectMany(p => new[] { p.Vertex, p.Fragment }).OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
                 var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it uses CPU memory" : $"it uses {callee.OutsideGpu!.Value.Type}, which no shader has");
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));

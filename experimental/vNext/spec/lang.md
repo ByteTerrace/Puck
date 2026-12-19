@@ -48,6 +48,8 @@ A vertex may give more than its place: `vertex(i: vertex_index) -> (position, in
 
 `screen_size` in a stage's own block is how many pixels wide and high the picture is, a `float32x2`.
 
+A module may have several passes. They draw in their order, the later ones over what is there: `pass school: graphics(screen, load)`. Only its first may have a `clear`.
+
 ### 2 · Narrowing and renaming
 
 Change the offset declaration and insert the migration between the tick and pass. Assign each field without arrays once from the previous layout. §6 covers arrays.
@@ -364,7 +366,7 @@ bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedn
 last tick left: an array may be a ring, whose slot held something else a tick ago. Only fields outside arrays move between ticks.
 A `float32` has 24 bits, so a place 1 km out is known to 0.06 mm and one 10 000 km out only to a metre. `shown(fish[i].pos - eye)` takes one `fixed64` place
 from another, or a vector from its like, in whole numbers first: what is near the eye is drawn as exactly there as at the origin.
-The [shoal world](../worlds/shoal/shoal.puck) draws eight fish and the grid that they mark, an instance each.
+The [shoal world](../worlds/shoal/shoal.puck) draws the grid that they mark in one pass and the eight fish over it in another, an instance each.
 
 Node code keeps its state in its own `state` block, so the composer knows its layout and migrates it as it does a
 world's (`layout.md` §7). It reaches it in place, through a reference.
@@ -648,7 +650,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `L001` `L002` `L003` | a character outside the language; a number with a suffix; an unclosed string |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
 | `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
-| `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |
+| `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |

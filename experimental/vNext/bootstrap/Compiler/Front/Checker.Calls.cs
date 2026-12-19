@@ -813,7 +813,7 @@ public sealed partial class Checker {
         var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
             Range = stored.IsFixed ? Range.Any : Range.Of(stored),
         };
-        module.Pass?.Samples.Add(read);
+        drawn?.Samples.Add(read);
         return read;
     }
 

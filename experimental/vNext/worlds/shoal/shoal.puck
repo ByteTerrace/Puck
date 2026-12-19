@@ -34,32 +34,38 @@ fn heading(of: float32x2) -> float32x2 {
 fn hue(turns: float32) -> float32x3 {
   return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * shade_cos((turns, turns + 0.67, turns + 0.33))
 }
-pass draw: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
-  // The eight fish, each looking where it swims, then the 256 cells of the grid, each a mark that grows with its visits.
-  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
-    let at = corner(i)
-    if n < 8 {
-      // A fish looks along its way across the pixels, and is as long in any window.
-      let ahead = heading(of = shown(fish[n].speed) * screen_size)
-      let across = at.x * 0.6
-      let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
-      let body = turned * 0.16 * screen_size.y / screen_size
-      return ((body + shown(fish[n].pos), 0, 1), hue(turns = float32(n) * 0.125), at)
-    }
-    let cell = u32(n - 8)
+// The 256 cells of the grid, each a mark that grows with its visits.
+pass sea_floor: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let cell = u32(n)
     let x = cell & 15
     let y = cell >> 4
     let visits = float32(shown(depth[y][x]))
     let size = 0.02 + visits * 0.0006
     let middle = (float32(x) * 0.125 - 0.9375, float32(y) * 0.125 - 0.9375)
-    return ((at * size + middle, 0, 1), (0.05, 0.2, 0.3) + (0.1, 0.5, 0.5) * (visits / (visits + 20)), (0, 0))
+    return ((corner(i) * size + middle, 0, 1), (0.04, 0.15, 0.23) + (0.08, 0.38, 0.38) * (visits / (visits + 20)))
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = 256
+}
+
+// The eight fish over it, each looking where it swims.
+pass school: graphics(screen, load) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
+    let at = corner(i)
+    // A fish looks along its way across the pixels, and is as long in any window.
+    let ahead = heading(of = shown(fish[n].speed) * screen_size)
+    let across = at.x * 0.6
+    let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
+    let body = turned * 0.16 * screen_size.y / screen_size
+    return ((body + shown(fish[n].pos), 0, 1), hue(turns = float32(n) * 0.125), at)
   }
   fragment(ink: float32x3, place: float32x2) -> color0 {
     // The notch of the tail.
     if abs(place.x) < -0.3 - place.y { discard }
     return (ink * (0.75 + place.y * 0.5), 1)
   }
-  draw 3, instances = 264
+  draw 3, instances = 8
 }
 
 world shoal {
