@@ -15,7 +15,7 @@ import Swapchains
 import Device
 
 const none: u32 = 0xFFFFFFFF
-const os_bytes: u32 = 4096           // what an os module's block may take (law os-linux/block; Win's words end at 320)
+const os_bytes: u32 = 4096           // what an os module's block may take (law os-linux/block; Win's words end at 352)
 const line_bytes: u32 = 1536         // a report's
 const frames_in_flight: u64 = 3
 const report_every: u64 = 300
@@ -28,7 +28,7 @@ enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 struct Tally {
   counted: u64
   longest: u64                       // ns, from one frame's start to the next
-  late: u64                          // frames more than 1 ms over one refresh, or over 1.5 targets
+  refreshes: u64                     // of a display with a fixed cycle, by the system's word, over the same frames
   total: u64                         // ns, the sum
   uneven: u64                        // the most the world moved more or less than the time between two frames, ns
   uneven_count: u64                  // how many frames it did by over 1 ms
@@ -45,9 +45,7 @@ struct Area {
   quit: u32                          // 1 once the platform thread asks the swapchain worker to end
   left: u32                          // how many of the frame and swapchain threads have ended; each adds itself
   title: [u8; 16]
-  size_seen: u64                     // the window's size when the platform thread last looked,
-  refresh_seen: u64                  // Os.display_refresh when the pacer was last told it,
-  builds_seen: u32                   // and how many swapchains were built then
+  size_seen: u64                     // the window's size when the platform thread last looked
   // the frame thread asks for a scene's frame program: its number last
   asked: u64
   digest: [u8; 32]
@@ -93,7 +91,6 @@ export fn open(host: Host, a: &Area, ring: ptr) -> bool {
     return false
   }
   a.size_seen = Os.size(address(a.os))
-  tell_refresh(host, &a)                           // from the first frame, the best cycle known (spec/frame.md §6)
   a.drawing = none
   exchange(u32, address(a.spare_free), 1)
   exchange(Window, address(a.opened), Window.open)
@@ -105,7 +102,7 @@ export fn open(host: Host, a: &Area, ring: ptr) -> bool {
 export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
-  Swapchains.work(host, &a.gpu.device, &a.gpu.swapchains, &a.gpu.pacer, a.gpu.timeline)
+  Swapchains.work(host, &a.gpu.device, &a.gpu.swapchains, a.gpu.timeline)
   prepare(host, &a)
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
@@ -133,7 +130,6 @@ fn prepare(host: Host, a: &Area) {
 /// sleep of 4 ms. True when there are new events for the node, even when no world is ticking.
 export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
   let moved = ring != null and Os.pump(host, address(a.os), ring) != 0
-  tell_refresh(host, &a)
   let now = Os.size(address(a.os))
   if now != a.size_seen {
     a.size_seen = now
@@ -141,19 +137,6 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
   }
   let woken = host.wait(address(a.quit), 0, 4000000)
   return moved
-}
-
-/// The display mode's refresh (Os) to the pacer as a cycle in ns, (denominator x 10^9 + numerator / 2) / numerator, when it changes and for each
-/// new swapchain: the best cycle the pacer knows until its own clock measures one (spec/frame.md §6).
-fn tell_refresh(host: Host, a: &Area) {
-  let rate = Os.display_refresh(host, address(a.os))
-  let built = a.gpu.swapchains.builds
-  if rate == a.refresh_seen and built == a.builds_seen { return }
-  a.refresh_seen = rate
-  a.builds_seen = built
-  let numerator = rate >> 32
-  let denominator = rate & 0xFFFFFFFF
-  Pacer.mode_cycle(&a.gpu.pacer, if numerator == 0 then 0 else (denominator * 1000000000 + numerator / 2) / numerator)
 }
 
 /// One frame of the scene numbered number (0: nothing to draw yet). The frame program is asked of the swapchain thread when
@@ -196,8 +179,8 @@ export fn frame(host: Host, a: &Area, number: u64, region: ptr, scene_schema: pt
       count_frame(host, &a, region, present, rate)
       hold(&a)
     }
-  } else if a.gpu.pacer.tries > 1 and a.gpu.pacer.target == 0 {
-    // A minimized window may give no image, and with no target nothing waits between tries. The first try again is at once,
+  } else if a.gpu.pacer.tries > 1 and a.gpu.pacer.display.cycle == 0 {
+    // A minimized window may give no image, and where no cycle is known nothing waits between tries. The first try again is at once,
     // since a swapchain replaced for a new size has images then.
     let woken = host.wait(address(a.quit), 0, 16000000)
   }
@@ -218,27 +201,20 @@ fn hold(a: &Area) {
 fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   let presented = a.gpu.pacer.presented
   let tick_time = 1000000000 / u64(max(min(rate, 1000), 1))
-  if not count(&a.tally, &a.gpu.pacer.records[wrap(presented - 1) & 63], &a.gpu.pacer.records[presented & 63], overdue(&a.gpu.pacer, tick_time), tick_time) { return }
+  if not count(&a.tally, &a.gpu.pacer.records[wrap(presented - 1) & 63], &a.gpu.pacer.records[presented & 63], if a.gpu.pacer.display.varies != 0 then 0 else a.gpu.pacer.display.cycle, tick_time) { return }
   if a.tally.counted < report_every { return }
   report(&a.line, &a.gpu, &a.tally, region, present)
   host.log(address(a.line.text), min(a.line.length, 1500))
   a.tally.counted = 0
   a.tally.longest = 0
-  a.tally.late = 0
+  a.tally.refreshes = 0
   a.tally.total = 0
   a.tally.uneven = 0
   a.tally.uneven_count = 0
 }
 
-/// How long after the one before a frame may start and not be late. A variable display has no refresh to be late by, so there it is 1.5 targets.
-/// One that says nothing refreshes at the cycle the pacer keeps to, where it knows one, else at the world's rate.
-fn overdue(p: &Pacer.Block, tick_time: u64) -> u64 {
-  if Pacer.display_mode(&p) == Pacer.Refresh.variable { return wrap(p.target + p.target / 2) }
-  return if p.target != 0 then wrap(p.target + 1000000) else wrap(tick_time + 1000000)
-}
-
 /// Adds a frame to the tally, given the one before it and its own record. False when they do not follow each other.
-fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, most: u64, tick_time: u64) -> bool {
+fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_time: u64) -> bool {
   if last.id == 0 or wrap(last.id + 1) != mine.id { return false }
   let gap = sat(mine.began - last.began)
   if mine.world != 0 and last.world != 0 {
@@ -253,23 +229,21 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, most: u64, tick_ti
     t.before = last
     t.after = mine
   }
-  if gap > most { t.late = wrap(t.late + 1) }
+  if cycle != 0 { t.refreshes = wrap(t.refreshes + min(wrap(sat(mine.refresh - last.refresh) + cycle / 2) / cycle, 1000)) }
   t.total = wrap(t.total + gap)
   t.counted = wrap(t.counted + 1)
   return true
 }
 
 /// The report of so many frames:
-///   frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> over one refresh by 1 ms;
+///   frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> refreshes;
 ///   shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
-///   display <fixed, variable or unknown> <us> us, target <us> us, clock <first pixels, present_wait2 or none: acquire alone bounds
-///   the queue>, first pixel <us> us after its start (by that clock), <n> too late;
+///   display <fixed, variable or unknown> <us> us, started <us> us before a refresh;
 ///   world uneven by <us> us, <n> by over 1 ms; longest after present <n>: gate <us> slot <us> acquire <us> record <us>
-///   submit <us> present <us> wait <us> reports <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1>
-///   tries with no image, <us> elsewhere; skipped <n>. These add up to the longest, so a wait nobody timed shows as elsewhere.
-/// A variable display has no refresh to be late by, so there the third count is of frames over 1.5 targets, and says so.
+///   submit <us> present <us> wait <us> release <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1>
+///   tries with no image, <us> elsewhere. These add up to the longest, so a wait nobody timed shows as elsewhere.
+/// The refreshes are by the system's word, 0 where it does not say: each more than there were frames showed an image again.
 fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
-  let mode = Pacer.display_mode(&g.pacer)
   l.length = 0
   text(&l, "frames: ")
   digits(&l, t.counted)
@@ -280,11 +254,11 @@ fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   text(&l, " us, longest ")
   digits(&l, t.longest / 1000)
   text(&l, " us, ")
-  digits(&l, t.late)
-  text(&l, if mode == Pacer.Refresh.variable then " over 1.5 targets; shown tick " else " over one refresh by 1 ms; shown tick ")
+  digits(&l, t.refreshes)
+  text(&l, " refreshes; shown tick ")
   report_slot(&l, region, present)
-  report_display(&l, &g, mode)
-  text(&l, " too late; world uneven by ")
+  report_display(&l, &g)
+  text(&l, " us before a refresh; world uneven by ")
   digits(&l, t.uneven / 1000)
   text(&l, " us, ")
   digits(&l, t.uneven_count)
@@ -311,7 +285,7 @@ fn report_slot(l: &Line, region: ptr, present: u32) {
   signed(&l, y)
 }
 
-fn report_display(l: &Line, g: &Gpu.Block, mode: Pacer.Refresh) {
+fn report_display(l: &Line, g: &Gpu.Block) {
   let k = g.swapchains.current & 3
   text(&l, "; extent ")
   digits(&l, u64(g.swapchains.chains[k].width))
@@ -319,20 +293,10 @@ fn report_display(l: &Line, g: &Gpu.Block, mode: Pacer.Refresh) {
   digits(&l, u64(g.swapchains.chains[k].height))
   text(&l, " builds ")
   digits(&l, u64(g.swapchains.builds))
-  text(&l, if mode == Pacer.Refresh.fixed then "; display fixed " else if mode == Pacer.Refresh.variable then "; display variable " else "; display unknown ")
-  digits(&l, Pacer.display_cycle(&g.pacer) / 1000)
-  text(&l, " us, target ")
-  digits(&l, g.pacer.target / 1000)
-  match Pacer.clock_source(&g.pacer) {
-    pixels { text(&l, " us, clock first pixels, first pixel ") }
-    returns { text(&l, " us, clock present_wait2, first pixel ") }
-    nothing { text(&l, if g.pacer.waits then " us, clock none: the wait for present n - 2 bounds the queue, first pixel " else " us, clock none: acquire alone bounds the queue, first pixel ") }
-  }
-  // Its report takes some frames to come.
-  let seen = wrap(g.pacer.presented - 8) & 63
-  digits(&l, sat(g.pacer.records[seen].seen - g.pacer.records[seen].start) / 1000)
-  text(&l, " us after its start, ")
-  digits(&l, u64(g.pacer.late))
+  text(&l, if g.pacer.display.cycle == 0 then "; display unknown " else if g.pacer.display.varies != 0 then "; display variable " else "; display fixed ")
+  digits(&l, g.pacer.display.cycle / 1000)
+  text(&l, " us, started ")
+  digits(&l, g.pacer.lead / 1000)
 }
 
 /// Where the longest interval went, from the records of the two frames it lies between.
@@ -345,9 +309,9 @@ fn report_longest(l: &Line, longest: u64, r: &Pacer.Record, next: &Pacer.Record)
   part(&l, " submit ", r.submit)
   part(&l, " present ", r.present)
   part(&l, " wait ", r.wait)
-  part(&l, " reports ", r.reports)
+  part(&l, " release ", r.release)
   part(&l, " handover ", r.handover)
-  let parts = u64(r.gate) + u64(r.slot) + u64(r.acquire) + u64(r.record) + u64(r.submit) + u64(r.present) + u64(r.wait) + u64(r.reports) + u64(r.handover)
+  let parts = u64(r.gate) + u64(r.slot) + u64(r.acquire) + u64(r.record) + u64(r.submit) + u64(r.present) + u64(r.wait) + u64(r.release) + u64(r.handover)
   text(&l, " us, then ")
   digits(&l, next.between / 1000)
   text(&l, " waiting for ")
@@ -358,8 +322,7 @@ fn report_longest(l: &Line, longest: u64, r: &Pacer.Record, next: &Pacer.Record)
   digits(&l, u64(next.tries))
   text(&l, " tries with no image, ")
   digits(&l, sat(longest - wrap(parts + next.between + next.lost)) / 1000)
-  text(&l, " elsewhere; skipped ")
-  digits(&l, u64(next.skipped))
+  text(&l, " elsewhere")
 }
 
 fn part(l: &Line, name: ptr, ns: u32) {

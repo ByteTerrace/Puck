@@ -42,24 +42,25 @@ The node owns dead zones, seats and bindings.
 
 ## The display
 
-`display_refresh` is the active path's `refreshRate` from
+`last_refresh` asks the kernel which line the display is at
+([D3DKMTGetScanLine](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtgetscanline)) and counts
+back to the start of its blank, where images change. Its lines and its cycle are those of the active path in
 [QueryDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig) for the monitor the
-window is mostly on, read again when that changes or Windows sends WM_DISPLAYCHANGE. Under Windows 11's dynamic refresh rate
-it is the [virtual rate](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_info), which is
+window is mostly on, read again when that changes or Windows sends WM_DISPLAYCHANGE. Under Windows 11's dynamic refresh rate the cycle
+is the [virtual rate's](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_info), which is
 the one applications [are kept to](https://learn.microsoft.com/en-us/windows/win32/directcomp/compositor-clock/compositor-clock).
-DWM's own timing is [of the desktop as a whole](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo),
-so it only checks this in `os-win/display`. `display_variable` is not known: DXGI says whether
-[tearing is supported](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays), which is not
-whether variable refresh is on, and no query of the desktop's configuration says it either.
+DWM's own timing does not do: it is [of the desktop as a whole](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo),
+and its refreshes ran fast and off the display's.
+Open: whether the refresh varies, which the drivers' own libraries say. Not seen: a second monitor, AMD or Intel.
 
 ## Windows laws
 
-Run on an unlocked desktop from the repository root after checking load and leases.
+Run on an unlocked desktop from the repository root.
 
 ```powershell
-puck lease build --holder vnext-w2-win -- dotnet build experimental/vNext/vNext.slnx -c Release -warnaserror
-puck lease gpu --holder vnext-w2-win -- dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- os-win/ gpu-win/ --require os-win/ --require gpu-win/
-puck lease gpu --holder vnext-w2-win -- dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- gpu-win/present --require gpu-win/
+dotnet build experimental/vNext/vNext.slnx -c Release -warnaserror
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- os-win/ gpu-win/ --require os-win/ --require gpu-win/
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- gpu-win/present --require gpu-win/
 ```
 
 The [laws](../../../bootstrap/Laws/WinLaws.cs) link the GUI stub and run a mapped node. The input law
@@ -75,10 +76,7 @@ The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the inst
 asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.
 
 `gpu-win/present` is the pacing law ([frame §6](../../../spec/frame.md)). It presents 300 frames, requests 800×450 and
-960×540 at frames 90 and 180, and reads each frame's record: when it was due, when it started, what each part of it cost,
-when the GPU had drawn it and when its first pixel was seen. The display is what the swapchain's surface says of it, fixed or
-variable, and its cycle. From 24 frames after the start and each resize, no start may be over 1.5 targets after the last and
-motion must be even to a millisecond, in one session of three. Windows draws a window that another covers, even in part, along
+960×540 at frames 90 and 180, and reads each frame's record: when it was due, when it started and what each part of it cost. From 24 frames after the start and each resize, no start may be over 1.5 targets after the last, in one session of three. Windows draws a window that another covers, even in part, along
 another path, so the law raises its own, watches its middle and corners, and says `not run: window covered by <title>`.
 
 The [desk laws](../../../bootstrap/Laws/WinDeskLaws.cs) use a window as a person does, through `SendInput` and, where
