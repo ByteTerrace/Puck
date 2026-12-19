@@ -25,6 +25,16 @@ example {
   blank(of = to[27..])
 }
 
+/// Writes zeros.
+export fn clear(of: &[u8]) {
+  var rest = of
+  while length(rest) >= 8 bound 4294967295 {
+    store(u64, rest, 0)
+    rest = rest[8..]
+  }
+  for i in 0..length(rest) bound 8 { rest[i] = 0 }
+}
+
 /// Whether two views hold the same bytes, and as many.
 export fn equal(a: [u8], b: [u8]) -> bool {
   if length(a) != length(b) { return false }
@@ -45,6 +55,20 @@ example {
   equal(a = "a name of 15 b.", b = "a name of 15 b.")
   not equal(a = "a name of 15 b.", b = "a name of 15 c.")
   not equal(a = "a", b = "ab")
+}
+
+/// Whether `a` stands before `b` where texts are sorted by their bytes.
+export fn before(a: [u8], b: [u8]) -> bool {
+  for i in 0..min(length(a), length(b)) bound 4294967295 {
+    if a[i] != b[i] { return a[i] < b[i] }
+  }
+  return length(a) < length(b)
+}
+
+example {
+  before(a = "ab", b = "b")
+  before(a = "a", b = "ab")
+  not before(a = "a", b = "a")
 }
 
 /// Whether every byte is zero: a name that names nothing.

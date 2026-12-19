@@ -8,7 +8,7 @@
 //                                                         world from a recording instead, with its hot updates and the
 //                                                         checkpoint it resumes after (spec/release.md §4)
 //   puck first <store> <server> <channel> <own digest>     the first install's acceptance (spec/release.md §4): the selector runs it
-raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Root, Sha256, Texts
+raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Root, Sha256
 import Os
 import Bytes
 import Cpu
@@ -126,7 +126,7 @@ entry(start: ptr) -> u32 {
         or not argument(start = start, index = 5, buffer = d) {
       return usage()
     }
-    if not Http.is_server(text = Texts.given(p = b)) { return usage() }
+    if not Http.is_server(text = Bytes.given(p = b)) { return usage() }
     if not Cas.enter(root = a, create = true) { return 1 }
     return first_install(root = a, server = b, channel = c, own_text = d)
   }
@@ -216,7 +216,7 @@ entry(start: ptr) -> u32 {
           i = i + 2
           continue
         }
-        if i != 3 or not Http.is_server(text = Texts.given(p = word)) { return usage() }
+        if i != 3 or not Http.is_server(text = Bytes.given(p = word)) { return usage() }
         Bytes.copy(to = b, from = word, count = 1024)
         server = b
         i = i + 1
@@ -309,7 +309,7 @@ fn played_world(root: ptr, text: [u8], play: &Play, world: &Boots.Entry) -> u32 
 // Whether a recording's bytes can be played as play has it: its tag, the play's family, commands only (INP21), the family's plan from the
 // manifest, which goes to plan, every plan the scheduled switches name in the store, and the checkpoint it resumes after, if any.
 fn played_tape(root: ptr, text: [u8], play: &Play, tape: ptr, bytes: u64, plan: ptr) -> u32 {
-  if not Identities.is_recording(bytes = tape, count = bytes) {
+  if not Identities.is_recording(bytes = claim([u8], tape, min(bytes, 4294967295))) {
     say(text = "refused INP01: the recording does not start with its tag, puck.recording.v2\n")
     return 1
   }
@@ -491,8 +491,8 @@ fn update_from(root: ptr, server: ptr, selected: ptr, waiting: bool) -> u32 {
   Bytes.copy(to = selected, from = running, count = 32)
   let has_trial = not Bytes.blank(from = address(r.trial), count = 32)
   if not waiting and has_trial { return 0 }
-  let channel = Texts.given(p = address(r.channel))
-  let from = Texts.given(p = server)
+  let channel = Bytes.given(p = address(r.channel))
+  let from = Bytes.given(p = server)
   let pages = Os.reserve(bytes = Http.text_most)
   if u64(pages) == 0 {
     say(text = "refused: no memory for a channel head; running the installed release\n")
@@ -632,16 +632,16 @@ fn update_from(root: ptr, server: ptr, selected: ptr, waiting: bool) -> u32 {
 fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let own = stack([u8; 32])
   if not name(text = own_text, out = address(own)) { return usage() }
-  if not Http.is_channel(text = Texts.given(p = channel)) {
+  if not Http.is_channel(text = Bytes.given(p = channel)) {
     say_refusal(prefix = "REL", code = 5)
     return 1
   }
   let pages = Os.reserve(bytes = Http.text_most)
   if u64(pages) == 0 { return 1 }
   let room = claim(&[u8], pages, Http.text_most)
-  let from = Texts.given(p = server)
+  let from = Bytes.given(p = server)
   let head = stack(Texts.Cursor)
-  let code = Http.head_of(server = from, channel = Texts.given(p = channel), known = "", room = &room, head = &head)
+  let code = Http.head_of(server = from, channel = Bytes.given(p = channel), known = "", room = &room, head = &head)
   if code != Http.Code.got {
     say(text = "refused: the channel gave no head (")
     say_number(value = u64(u32(code)))
@@ -652,7 +652,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let verdict = Heads.accept(
     root = root,
     server = from,
-    channel = Texts.given(p = channel),
+    channel = Bytes.given(p = channel),
     head = head.rest,
     last = stack([u8; 32]),
     sequence = 0,
@@ -762,7 +762,7 @@ fn launch_installed(
   let sequence = if tried then r.tried_sequence else r.sequence
   if u64(server) != 0 { Host.set_channel(server = server) }
   let accepted = stack(Texts.Cursor)
-  let from = Texts.given(p = server)
+  let from = Bytes.given(p = server)
   if Http.open(
     server = from,
     root = root,
