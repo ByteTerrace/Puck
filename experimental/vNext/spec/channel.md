@@ -1,18 +1,17 @@
 # Channel
 
-HTTP/1.1 distribution over plain sockets with integrity from SHA-256 names and P-384 signatures
-(`bootstrap/Formats/Http.cs`, bootstrap server in `bootstrap/Channel`).
+The bootstrap server (`bootstrap/Channel`) serves HTTP/1.1 over plain sockets. Clients verify SHA-256 names and P-384 signatures.
 
 ## 1. Messages
 
-- Persistent `HTTP/1.1` connections (`keep-alive`) require `Host`, a header block of at most 8 KiB (`431`, `CHN07`), and
-  lowercase hex digests in paths (`404` otherwise); disallowed methods return `405` with `Allow`.
-- Every request with a body and every response except `204` (none) and `304` (omitted) carries `Content-Length`;
-  `Transfer-Encoding` is refused (`501`, `CHN04`). The bootstrap server enforces a 4 GiB default object limit (`413`
-  before reading the body). Any refusal leaving request bytes unread sends `Connection: close`, closes its write half
-  and drains for up to 5 s.
-- Text bodies (`puck-release`, `puck-cert`, `puck-build`, `puck-report`) use `Content-Type: text/plain;
-  charset=us-ascii`; binary objects use `application/octet-stream`.
+- Clients send `Host`. Header names ignore case. Lines end in CRLF and the blank line counts toward the 8 KiB
+  header limit (`431`, `CHN07`). Paths use lowercase hex digests (`404` otherwise). A wrong method gets `405` with `Allow`.
+- Send `Content-Length` (signed 64-bit range, nonnegative) on PUT, POST and every response except `204` and `304`.
+  A missing required or malformed length gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
+- The server refuses bodies over 1 MiB for manifests, associations and reports or 4 GiB by default for object uploads
+  (`413` before reading). Text uses `text/plain; charset=us-ascii`. All `/o/` objects use `application/octet-stream`.
+- Connections persist. On refusal with unread bytes the server sends `Connection: close`, shuts down its write half
+  and drains for up to 5 s so a reset cannot erase the answer. The client stops sending and takes that answer.
 
 ## 2. The head: `GET /c/<channel>/head`
 
@@ -21,7 +20,7 @@ HTTP/1.1 distribution over plain sockets with integrity from SHA-256 names and P
 | plain | `200` with the head manifest and `ETag: "<name>"`, or `404` when empty |
 | `If-None-Match: "<name>"` and `Prefer: wait=25` | holds up to 25 s until the head changes (`200`), else `304 Not Modified` with `ETag: "<name>"` and `Preference-Applied: wait=25` |
 
-Clients verify every fetched head (`spec/release.md` §3) without trusting the server.
+Clients verify every head ([release §3](release.md)). Without a wait, a matching tag gives `304` immediately.
 
 ## 3. Publishing a head: `PUT /c/<channel>/head`
 
@@ -29,35 +28,44 @@ Clients verify every fetched head (`spec/release.md` §3) without trusting the s
 |---|---|
 | manifest with `If-Match: "<parent>"` | `200` with `ETag: "<new>"` when the head equals `<parent>`, else `412` with the current head's `ETag` |
 | initial manifest with `If-None-Match: *` | `201 Created` with `ETag: "<new>"` when the channel has no head, else `412` |
-| invalid syntax, lineage, certificate or signature | `422` with the refusal text (`spec/release.md`) |
-| missing closure objects | `409` listing missing hashes, one per line |
+| neither precondition | `428` |
+| invalid syntax, channel, lineage, product size, certificate or signature | `422` with the refusal text |
+| missing products or signer certificate | `409` listing missing hashes, one per line |
+
+On `409` push the missing objects and retry. On `412` recompose against the new head before retrying.
 
 ## 4. Objects: `/o/<hash>`
 
 | Request | Response |
 |---|---|
 | `GET` | `200` with bytes, `ETag: "<hash>"`, `Cache-Control: public, max-age=31536000, immutable`, or `404` |
-| `GET` with `Range: bytes=<first>-<last>` | `206` with `Content-Range: bytes <first>-<last>/<length>`, or `416` |
+| `GET` with one `Range: bytes=<first>-<last>` | `206` with `Content-Range: bytes <first>-<end>/<length>` (inclusive, omitted or oversized last clips to EOF), or `416` with `bytes */<length>` if first is past the last byte |
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
 | `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
 
-**Client fetch and local store:**
-- Transfers abort once cumulative stall time reaches 10 s; each receive credits its bytes at 4 KiB/s back toward the
-  10 s ceiling (long-poll waits count only until the first response byte, capped at 100 ms per poll). A stalled
-  pre-launch check falls back to the installed release.
-- Objects exceeding their manifest line size (or 1 MiB for unsized manifests and certificates) are refused before keeping
-  any byte (`PKM20`). Missing or damaged local objects are re-fetched and replaced (`PKM20` when offline).
-- Writers acquire a shared `<store>/open` lock (waiting up to 0.5 s and staying read-only until acquired). A launch
-  holding `<store>/open` exclusively sweeps `tmp/puck-<32 hex>` and `tmp/puck-<64 hex>[.exe]` leftovers (on lockless
-  filesystems, removing only reserved `tmp` files more than one day older than a probe file by filesystem mtime).
-- Objects move into place via non-replacing rename (falling back to plain rename only where the target is absent). The
-  stub sets execute permission on Linux binaries before publishing and on launch, flushes temporary files before rename
-  (`EINVAL` fails), and on Linux `fsync`s `tmp` and destination directories up to the store root (`EINVAL` on directory
-  flush is logged once and accepted).
+The stub uses these rules when fetching into its local store.
+
+- Connect, send and receive waits share 10 s per request. Each poll costs at most 100 ms even across suspension.
+  A long poll adds its wait until the first byte arrives. Receiving earns back time at 4 KiB/s up to 10 s.
+  Progress has no total deadline. A stalled pre-launch check falls back to the installed release.
+- Refuse lengths over the manifest size (1 MiB for unsized manifests and certificates) before keeping bytes.
+  Hash each download before publishing it. Even with an unchanged head, recheck stored bytes against their names
+  and replace missing or damaged objects (`PKM20` if unavailable).
+- After creating the store, a launch holding `<store>/open` exclusively sweeps only `tmp/puck-<32 lowercase hex>`
+  and `tmp/puck-<64 lowercase hex>` (the latter with `.exe` on Windows). Without locks it takes only files over a day
+  older than a fresh probe by filesystem time. Writers hold a shared lock for life. After 0.5 s of contention the
+  process stays read-only and retries the lock on each write.
+- Flush the temporary file before renaming. Try a non-replacing rename for objects, keep a verified duplicate
+  and allow replacement only for missing or corrupt objects. Set execute permission before publishing Linux programs
+  and again on launching a stored stub, since copying can lose the mode.
+- On Linux the stub syncs `tmp` then the destination directory up through the store root. Only directory `EINVAL`
+  counts as success with a warning once per process. A power cut may then undo the rename. The bootstrap store
+  syncs each newly created directory's parent and, after a move, the destination directory then `tmp`.
 
 ## 5. Build associations: `/d/<build_key>`
 
-`GET` returns `200` (`404` if absent) and `PUT` with `If-None-Match: *` publishes immutably (`201`, else `412`):
+`GET` returns `200` or `404`. `PUT` requires `If-None-Match: *` (`428` if absent) and creates an immutable record
+(`201`, `412` if present, `409` for missing objects, `422` for invalid records). The format follows [release §1](release.md).
 
 ```
 puck-build 1
@@ -70,9 +78,10 @@ signer <hash>                     certificate hash (spec/release.md §2)
 signature ecdsa-p384-sha384 <192 hex>
 ```
 
-A client accepts an association only under a root-verified certificate authorized for `<channel>` (`REL11`–`REL13`)
-matching a locally computed `build_key`. Open: `puckc` does not query `/d/<build_key>` yet, and composing without
-compiling also requires state-layout and pass metadata (`spec/plan.md` §1).
+The server verifies the signature over all preceding bytes through the signer's LF under a root-certified key for
+the channel (`REL11`–`REL13`). A consumer must also match the key it computed from trusted inputs.
+
+Open: `puckc` does not query `/d/`. Composition also needs state layouts and pass metadata ([plan §1](plan.md)).
 
 ## 6. Reports: `/r/<channel>`
 
@@ -96,7 +105,7 @@ arrive.
 | `CHN06` | `{method} is not allowed on {target}; use {allow}` |
 | `CHN07` | `the header block is over 8 KiB; send fewer or shorter headers` |
 
-Other HTTP message refusal codes (`Http.cs`): `CHN01`, `CHN04`.
+`HttpMessage.Decode` reports `CHN01` for a truncated message or bytes after one complete message and `CHN04` for a framing error (§1).
 
 ## Vectors
 
