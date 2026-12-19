@@ -544,7 +544,10 @@ public static unsafe class GpuLinuxLaws {
             Volatile.Write(ref pumping, false);
             Assert.True(helpers[1].Join(5000), "the platform pump ends");
             os.Frames("ended", area);                     // the frame thread is done
-            os.Frames("finish", os.Table, area, 0, 2);    // the swapchain worker and the frame thread
+            var finished = Stopwatch.StartNew();          // the swapchain worker and the frame thread: asked until done
+            while ((os.Frames("finish", os.Table, area, 0, 2) & 0xFF) == 0) {
+                Assert.True(finished.Elapsed < TimeSpan.FromSeconds(30), "finish says done within 30 s");
+            }
             Assert.True(helpers[0].Join(5000), "the swapchain worker ends at finish");
             Console.WriteLine($"switch: {frames} frames presented of {Frames}; drawn {string.Join(", ", held.Select(h => $"{h.Number} at frame {h.Frame}"))}; longest frame {longest:F1} ms");
             Assert.Equal(string.Join(" ", Enumerable.Range(1, Frames / Every)), string.Join(" ", held.Select(h => h.Number)), "every scene is drawn, in order, each once its frames in flight all draw it");

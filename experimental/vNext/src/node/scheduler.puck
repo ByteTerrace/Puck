@@ -1156,7 +1156,8 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
     } else {
       log(host, "NOD11 the stub gave no thread for the node's window")
     }
-    Frames.finish(host, window_area(), events(), helpers)
+    // never past a helper still running: the window's area is the node's, and its code the helpers run
+    while not Frames.finish(host, window_area(), events(), helpers) bound 4294967295 { }
   }
   let done = add(u32, address(node.ended), 1)
   ring_ticks(host, &node)

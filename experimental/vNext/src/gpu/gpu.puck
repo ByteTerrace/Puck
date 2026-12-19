@@ -2022,6 +2022,10 @@ export fn extent(gpu: ptr) -> u64 {
 /// How many swapchains have been built, for reports.
 export fn swapchains_built(gpu: ptr) -> u32 { return load(u32, gpu + builds) }
 
+/// What one frame can wait for, begin_frame to the end of present, in ns: a destroy under way (enter_frame, 100 ms), the
+/// slot's fence, the acquire and the pacing wait (one timeout each) and a handover (ten). Frames.finish's bound.
+export fn frame_bound_ns() -> u64 { return 100000000 + 13 * timeout }
+
 /// Shuts down: the device idle (only here), then everything destroyed in reverse order.
 export fn close(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
