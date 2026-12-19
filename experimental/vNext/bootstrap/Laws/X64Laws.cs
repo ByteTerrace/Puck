@@ -68,7 +68,7 @@ public static class X64Laws {
         return sb.ToString();
     }
 
-    static readonly Lazy<Native> All = new(() => {
+    static readonly Shared<Native> All = new("the vectors' operations", () => {
         var m = Parser.Parse(Operations());
         return Native.Load(m, [.. m.Functions.Select(f => f.Name)]);
     });
