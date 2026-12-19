@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -11,10 +10,10 @@ public static unsafe partial class AgainstClang {
     const int Batch = 2048, Trials = 61;
 
     // Pin only the measuring thread and restore its exact mask, including under a restricted Linux cpuset.
-    [LibraryImport("kernel32")] static partial nint GetCurrentThread();
-    [LibraryImport("kernel32")] static partial nuint SetThreadAffinityMask(nint thread, nuint mask);
-    [LibraryImport("libc")] static partial int sched_getaffinity(int pid, nuint size, ulong* mask);
-    [LibraryImport("libc")] static partial int sched_setaffinity(int pid, nuint size, ulong* mask);
+    [LibraryImport("kernel32")] private static partial nint GetCurrentThread();
+    [LibraryImport("kernel32")] private static partial nuint SetThreadAffinityMask(nint thread, nuint mask);
+    [LibraryImport("libc")] private static partial int sched_getaffinity(int pid, nuint size, ulong* mask);
+    [LibraryImport("libc")] private static partial int sched_setaffinity(int pid, nuint size, ulong* mask);
 
     static void Pinned(Action measure) {
         if (OperatingSystem.IsWindows()) {
