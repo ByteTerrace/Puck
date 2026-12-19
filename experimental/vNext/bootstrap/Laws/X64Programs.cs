@@ -404,8 +404,9 @@ public static class X64Programs {
                 } else {
                     counters.Add((name, type, start + ((bound - 1) * step)));
                 }
-                for (var n = rng.Next(1, 5); n > 0 && budget > 0; n--) {
-                    if (rng.Next(3) != 0) {
+                // One thing a turn where the turns are many: only a short turn is taken twice at once.
+                for (var n = bound < 15 ? rng.Next(1, 5) : 1; n > 0 && budget > 0; n--) {
+                    if (rng.Next(3) != 0 && bound < 15) {
                         Address();
                     }
                     Taken();
