@@ -7,10 +7,10 @@ cd "$(dirname "$0")"
 out=${1:-../../../out/vectors}; mkdir -p "$out"; cc=${CC:-clang}
 if $cc --version | grep -q clang; then one="-fno-vectorize -fno-slp-vectorize"; say="-Rpass=loop-vectorize -Rpass-missed=loop-vectorize"; else one="-fno-tree-vectorize"; say="-fopt-info-vec"; fi
 make() { form=$1; shift; $cc -std=gnu17 -D_GNU_SOURCE -Wall -Wextra -Werror -c pieces.c -DFORM="$form" -o "$out/$form.o" "$@"; }
-make plain -O2 -march=x86-64-v3 $one
+make plain -O3 -march=x86-64-v3 $one
 make auto -O3 -march=x86-64-v3 $say 2>"$out/remarks.txt"
-make by16 -O2 -march=x86-64-v3 -DW=16
-make by32 -O2 -march=x86-64-v3 -DW=32
-make v4 -O2 -march=x86-64-v4 -mavx512vbmi -mavx512vbmi2 -mprefer-vector-width=256 -DW=32 -DV4
+make by16 -O3 -march=x86-64-v3 -DW=16
+make by32 -O3 -march=x86-64-v3 -DW=32
+make v4 -O3 -march=x86-64-v4 -mavx512vbmi -mprefer-vector-width=256 -DW=32 -DV4
 $cc -std=gnu17 -D_GNU_SOURCE -O2 -march=x86-64-v3 -Wall -Wextra -Werror bench.c "$out"/plain.o "$out"/auto.o "$out"/by16.o "$out"/by32.o "$out"/v4.o -o "$out/pieces.exe"
 "$out/pieces.exe"

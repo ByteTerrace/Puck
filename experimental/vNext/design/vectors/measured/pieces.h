@@ -5,9 +5,10 @@ enum { WIDE = 258, HIGH = 130, BODIES = 256 };
 typedef struct {
     const char *name;
     size_t (*line_end)(const uint8_t *text, size_t count, uint8_t stop);
+    size_t (*padded)(const uint8_t *text, size_t count, uint8_t stop); // compare an explicit byte tail with a zero-padded load
     int (*unhex)(uint8_t *out, const uint8_t *text);                                    // 64 characters, 32 bytes
-    size_t (*below)(uint32_t *out, const uint32_t *list, size_t count, uint32_t limit); // out has room for count + 8
-    size_t (*below_zero)(uint32_t *out, const uint32_t *list, size_t count, uint32_t limit); // the dropped lanes made zero, not left after
+    size_t (*below)(uint32_t *out, size_t room, const uint32_t *list, size_t count, uint32_t limit); // SIZE_MAX for none
+    size_t (*scratch)(uint32_t *out, const uint32_t *list, size_t count, uint32_t limit); // private scratch of count, prefix only
     void (*step)(uint8_t *now, const uint8_t *was);                                     // WIDE by HIGH, the edge is not written
     void (*move)(int64_t *x, int64_t *y, int64_t *vx, int64_t *vy);                     // BODIES, saturating
     void (*drag)(int64_t *x, int64_t *y, int64_t *vx, int64_t *vy);                     // the same, and v times 0.98

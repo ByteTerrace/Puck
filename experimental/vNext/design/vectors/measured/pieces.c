@@ -28,9 +28,12 @@ static void merged(const uint64_t *l, uint64_t out[2]) {
 #ifndef W
 // ---- plain loops, as their author would write them; the compiler may take them many at a time where the build lets it (auto)
 static size_t F(line_end)(const uint8_t *text, size_t count, uint8_t stop) {
+    if (count > UINT32_MAX) return SIZE_MAX;
     for (size_t i = 0; i < count; i++) if (text[i] == stop) return i;
     return count;
 }
+#define padded_plain line_end_plain
+#define padded_auto line_end_auto
 static inline uint8_t digit(uint8_t c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 255; }
 static int F(unhex)(uint8_t *restrict out, const uint8_t *restrict text) {
     uint8_t bad = 0;
@@ -41,13 +44,20 @@ static int F(unhex)(uint8_t *restrict out, const uint8_t *restrict text) {
     }
     return bad < 16;
 }
-static size_t F(below)(uint32_t *restrict out, const uint32_t *restrict list, size_t count, uint32_t limit) {
+static size_t F(below)(uint32_t *restrict out, size_t room, const uint32_t *restrict list, size_t count, uint32_t limit) {
+    if (count > UINT32_MAX) return SIZE_MAX;
+    size_t n = 0;
+    for (size_t i = 0; i < count; i++) if (list[i] < limit) {
+        if (n == room) return SIZE_MAX;
+        out[n++] = list[i];
+    }
+    return n;
+}
+static size_t F(scratch)(uint32_t *restrict out, const uint32_t *restrict list, size_t count, uint32_t limit) {
     size_t n = 0;
     for (size_t i = 0; i < count; i++) { out[n] = list[i]; n += list[i] < limit; }
     return n;
 }
-#define below_zero_plain below_plain
-#define below_zero_auto below_auto
 static void F(step)(uint8_t *restrict now, const uint8_t *restrict was) {
     for (int y = 1; y < HIGH - 1; y++) {
         const uint8_t *up = was + (y - 1) * WIDE, *here = up + WIDE, *down = here + WIDE;
@@ -79,8 +89,7 @@ BODY(drag, dragged)
 static void stripe(uint64_t *restrict l, const uint8_t *restrict d, const uint8_t *restrict k) {
     for (int i = 0; i < 8; i++) {
         uint64_t v = word(d + 8 * i), m = v ^ word(k + 8 * i);
-        l[i ^ 1] += v;
-        l[i] += (m & 0xffffffff) * (m >> 32);
+        l[i] += word(d + 8 * (i ^ 1)) + (m & 0xffffffff) * (m >> 32);
     }
 }
 static void F(page)(const uint8_t *p, uint64_t out[2]) {
@@ -120,23 +129,30 @@ static __attribute__((noinline)) V load_part(const uint8_t *p, size_t n) {
     else if (n) { uint8_t a = p[0], b = p[n / 2], c = p[n - 1]; t[n - 1] = c; t[n / 2] = b; t[0] = a; }
     return load(t);
 }
-static size_t F(line_end)(const uint8_t *text, size_t count, uint8_t stop) {
+static inline size_t find(const uint8_t *text, size_t count, uint8_t stop, int pad) {
+    if (count > UINT32_MAX) return SIZE_MAX;
     V want = OP(set1_epi8)((char)stop);
     size_t i = 0;
     for (; i + W <= count; i += W) {
         uint32_t hit = BITS8(OP(cmpeq_epi8)(load(text + i), want));
         if (hit) return i + (size_t)__builtin_ctz(hit);
     }
+    if (!pad) {
+        for (; i < count; i++) if (text[i] == stop) return i;
+        return count;
+    }
     if (i == count) return count;
     uint32_t hit = BITS8(OP(cmpeq_epi8)(load_part(text + i, count - i), want));
     size_t at = i + (hit ? (size_t)__builtin_ctz(hit) : W);
     return at < count ? at : count;
 }
-static inline V digits(V c, V *bad) {
+static size_t F(line_end)(const uint8_t *p, size_t n, uint8_t stop) { return find(p, n, stop, 0); }
+static size_t F(padded)(const uint8_t *p, size_t n, uint8_t stop) { return find(p, n, stop, 1); }
+static inline V digits(V c) {
     V d = OP(sub_epi8)(c, OP(set1_epi8)('0')), a = OP(sub_epi8)(c, OP(set1_epi8)('a'));
     V number = OP(cmpeq_epi8)(OP(min_epu8)(d, OP(set1_epi8)(9)), d), letter = OP(cmpeq_epi8)(OP(min_epu8)(a, OP(set1_epi8)(5)), a);
-    *bad = WHOLE(or)(*bad, WHOLE(or)(number, letter));
-    return choose(number, d, OP(add_epi8)(a, OP(set1_epi8)(10)));
+    V fallback = choose(letter, OP(add_epi8)(a, OP(set1_epi8)(10)), OP(set1_epi8)(-1));
+    return choose(number, d, fallback);
 }
 static inline V low_bytes(V a, V b) {   // every other byte of two vectors
 #if W == 32
@@ -146,61 +162,78 @@ static inline V low_bytes(V a, V b) {   // every other byte of two vectors
 #endif
 }
 static int F(unhex)(uint8_t *out, const uint8_t *text) {
-    V low = OP(set1_epi16)(255), all = OP(set1_epi8)(-1);
+    V low = OP(set1_epi16)(255), bad = WHOLE(setzero)();
     for (int i = 0; i < 64; i += 2 * W) {
-        V a = load(text + i), b = load(text + i + W), good = WHOLE(setzero)(), gooder = WHOLE(setzero)();
-        V high = digits(low_bytes(WHOLE(and)(a, low), WHOLE(and)(b, low)), &good);
-        V rest = digits(low_bytes(OP(srli_epi16)(a, 8), OP(srli_epi16)(b, 8)), &gooder);
-        if (BITS8(OP(cmpeq_epi8)(WHOLE(and)(good, gooder), all)) != (uint32_t)(W == 32 ? -1 : 0xffff)) return 0;
+        V a = load(text + i), b = load(text + i + W);
+        V high = digits(low_bytes(WHOLE(and)(a, low), WHOLE(and)(b, low)));
+        V rest = digits(low_bytes(OP(srli_epi16)(a, 8), OP(srli_epi16)(b, 8)));
+        bad = WHOLE(or)(bad, WHOLE(or)(high, rest));
         store(out + i / 2, WHOLE(or)(WHOLE(and)(OP(slli_epi16)(high, 4), OP(set1_epi8)((char)0xf0)), rest));
     }
-    return 1;
+    return !BITS8(bad); // every digit is 0..15 or 255
 }
 #if W == 32
 #define N32 8
 #define BITS32(v) (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(v))
+#define INDEX _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7)
+#ifdef V4
+static inline V pack(V v, uint32_t bits) { return _mm256_maskz_compress_epi32((__mmask8)bits, v); }
+#else
 static uint64_t order[256];
 __attribute__((constructor)) static void orders(void) {
-    for (int m = 0; m < 256; m++) { uint64_t o = 0; int n = 0; for (int i = 0; i < 8; i++) if (m >> i & 1) o |= (uint64_t)i << 8 * n++; for (int i = 0; i < 8; i++) if (!(m >> i & 1)) o |= (uint64_t)i << 8 * n++; order[m] = o; }
+    for (int m = 0; m < 256; m++) {
+        int n = 0;
+        for (int i = 0; i < 8; i++) if (m >> i & 1) order[m] |= (uint64_t)i << (8 * n++);
+    }
 }
-// The kept lanes first, in order, and then the others in order.
-static inline V pack(V v, uint32_t bits) { return _mm256_permutevar8x32_epi32(v, _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)&order[bits]))); }
-// The kept lanes first, in order, and then zeros.
-static inline V pack_zero(V v, uint32_t bits) {
-#ifdef V4
-    return _mm256_maskz_compress_epi32((__mmask8)bits, v);
-#else
-    return _mm256_and_si256(pack(v, bits), _mm256_cmpgt_epi32(_mm256_set1_epi32(__builtin_popcount(bits)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7)));
+static inline V pack(V v, uint32_t bits) {
+    return _mm256_permutevar8x32_epi32(v, _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)&order[bits])));
+}
 #endif
-}
 #else
 #define N32 4
 #define BITS32(v) (uint32_t)_mm_movemask_ps(_mm_castsi128_ps(v))
-static uint8_t order[2][16][16];
+#define INDEX _mm_setr_epi32(0, 1, 2, 3)
+static uint8_t order[16][16];
 __attribute__((constructor)) static void orders(void) {
-    for (int z = 0; z < 2; z++) for (int m = 0; m < 16; m++) {
-        int n = 0; memset(order[z][m], 0x80, 16);
-        for (int k = 0; k < 8 - 4 * z; k++) if ((m >> (k & 3) & 1) == (k < 4)) { for (int b = 0; b < 4; b++) order[z][m][4 * n + b] = (uint8_t)(4 * (k & 3) + b); n++; }
+    for (int m = 0; m < 16; m++) {
+        int n = 0;
+        for (int i = 0; i < 4; i++) if (m >> i & 1)
+            for (int b = 0; b < 4; b++) order[m][n++] = (uint8_t)(4 * i + b);
     }
 }
-static inline V pack(V v, uint32_t bits) { return _mm_shuffle_epi8(v, load(order[0][bits])); }
-static inline V pack_zero(V v, uint32_t bits) { return _mm_shuffle_epi8(v, load(order[1][bits])); }
+static inline V pack(V v, uint32_t bits) { return _mm_shuffle_epi8(v, load(order[bits])); }
 #endif
-#define BELOW(name, PACK) \
-static size_t F(name)(uint32_t *out, const uint32_t *list, size_t count, uint32_t limit) { \
-    size_t n = 0, i = 0; \
-    V least = OP(set1_epi32)((int)limit); \
-    for (; i + N32 <= count; i += N32) { \
-        V v = load(list + i); \
-        uint32_t low = ~BITS32(OP(cmpeq_epi32)(OP(max_epu32)(v, least), v)) & ((1u << N32) - 1); \
-        store(out + n, PACK(v, low)); \
-        n += (size_t)__builtin_popcount(low); \
-    } \
-    for (; i < count; i++) { out[n] = list[i]; n += list[i] < limit; } \
-    return n; \
+static inline size_t filter(uint32_t *out, size_t room, const uint32_t *list, size_t count, uint32_t limit, int scratch) {
+    if (count > UINT32_MAX) return SIZE_MAX;
+    size_t n = 0, i = 0;
+    V least = OP(set1_epi32)((int)limit);
+    for (; i + N32 <= count; i += N32) {
+        V v = load(list + i);
+        uint32_t low = ~BITS32(OP(cmpeq_epi32)(OP(max_epu32)(v, least), v)) & ((1u << N32) - 1);
+        int k = __builtin_popcount(low);
+        if (scratch) store(out + n, pack(v, low));
+        else {
+            if ((size_t)k > room - n) break;
+            OP(maskstore_epi32)((int *)(out + n), OP(cmpgt_epi32)(OP(set1_epi32)(k), INDEX), pack(v, low));
+        }
+        n += (size_t)k;
+    }
+    for (; i < count; i++) {
+        if (scratch) { out[n] = list[i]; n += list[i] < limit; }
+        else if (list[i] < limit) {
+            if (n == room) return SIZE_MAX;
+            out[n++] = list[i];
+        }
+    }
+    return n;
 }
-BELOW(below, pack)
-BELOW(below_zero, pack_zero)
+static size_t F(below)(uint32_t *out, size_t room, const uint32_t *list, size_t count, uint32_t limit) {
+    return filter(out, room, list, count, limit, 0);
+}
+static size_t F(scratch)(uint32_t *out, const uint32_t *list, size_t count, uint32_t limit) {
+    return filter(out, count, list, count, limit, 1);
+}
 static void F(step)(uint8_t *now, const uint8_t *was) {
     V three = OP(set1_epi8)(3), one = OP(set1_epi8)(1);
     for (int y = 1; y < HIGH - 1; y++) {
@@ -266,4 +299,4 @@ static void F(page)(const uint8_t *p, uint64_t out[2]) {
     merged(lanes, out);
 }
 #endif
-const Form JOIN(form_, FORM) = {TEXT(FORM), F(line_end), F(unhex), F(below), F(below_zero), F(step), F(move), F(drag), F(page)};
+const Form JOIN(form_, FORM) = {TEXT(FORM), F(line_end), F(padded), F(unhex), F(below), F(scratch), F(step), F(move), F(drag), F(page)};

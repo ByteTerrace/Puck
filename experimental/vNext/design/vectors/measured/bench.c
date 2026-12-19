@@ -8,8 +8,19 @@
 #ifdef _WIN32
 #include <windows.h>
 static double now(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return (double)t.QuadPart * 1e9 / (double)f.QuadPart; }
-static int pin(void) { DWORD_PTR own, all; GetProcessAffinityMask(GetCurrentProcess(), &own, &all); int c = 63; while (!(own >> c & 1)) c--; SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1 << c); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); return c; }
-static uint8_t *walled(void) { SYSTEM_INFO s; DWORD was; GetSystemInfo(&s); uint8_t *p = VirtualAlloc(0, 2 * s.dwPageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); VirtualProtect(p + s.dwPageSize, s.dwPageSize, PAGE_NOACCESS, &was); return p + s.dwPageSize; }
+static int pin(void) {
+    DWORD_PTR own, all;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &own, &all) || !own) return -1;
+    int c = 63;
+    while (!(own >> c & 1)) c--;
+    return SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1 << c) ? c : -1;
+}
+static uint8_t *walled(void) {
+    SYSTEM_INFO s; DWORD was; GetSystemInfo(&s);
+    uint8_t *p = VirtualAlloc(0, 2 * s.dwPageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!p || !VirtualProtect(p + s.dwPageSize, s.dwPageSize, PAGE_NOACCESS, &was)) abort();
+    return p + s.dwPageSize;
+}
 static uint64_t busy[2]; static void load_now(uint64_t v[2]) { FILETIME i, k, u; GetSystemTimes(&i, &k, &u); uint64_t a = (uint64_t)i.dwHighDateTime << 32 | i.dwLowDateTime, b = ((uint64_t)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((uint64_t)u.dwHighDateTime << 32 | u.dwLowDateTime); v[0] = a; v[1] = b; }
 #else
 #include <sched.h>
@@ -17,8 +28,20 @@ static uint64_t busy[2]; static void load_now(uint64_t v[2]) { FILETIME i, k, u;
 #include <time.h>
 #include <unistd.h>
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e9 + (double)t.tv_nsec; }
-static int pin(void) { cpu_set_t s; sched_getaffinity(0, sizeof s, &s); int c = CPU_SETSIZE - 1; while (!CPU_ISSET(c, &s)) c--; CPU_ZERO(&s); CPU_SET(c, &s); sched_setaffinity(0, sizeof s, &s); return c; }
-static uint8_t *walled(void) { long n = sysconf(_SC_PAGESIZE); uint8_t *p = mmap(0, (size_t)(2 * n), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); mprotect(p + n, (size_t)n, PROT_NONE); return p + n; }
+static int pin(void) {
+    cpu_set_t s;
+    if (sched_getaffinity(0, sizeof s, &s) || !CPU_COUNT(&s)) return -1;
+    int c = CPU_SETSIZE - 1;
+    while (!CPU_ISSET(c, &s)) c--;
+    CPU_ZERO(&s); CPU_SET(c, &s);
+    return sched_setaffinity(0, sizeof s, &s) ? -1 : c;
+}
+static uint8_t *walled(void) {
+    long n = sysconf(_SC_PAGESIZE);
+    uint8_t *p = mmap(0, (size_t)(2 * n), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED || mprotect(p + n, (size_t)n, PROT_NONE)) abort();
+    return p + n;
+}
 static uint64_t busy[2]; static void load_now(uint64_t v[2]) { FILE *f = fopen("/proc/stat", "r"); unsigned long long u, n, s, i, w; if (!f || fscanf(f, "cpu %llu %llu %llu %llu %llu", &u, &n, &s, &i, &w) != 5) { v[0] = v[1] = 0; return; } fclose(f); v[0] = i + w; v[1] = u + n + s + i + w; }
 #endif
 const uint8_t secret[192] = {
@@ -44,24 +67,64 @@ static int64_t extreme(void) { int64_t e[] = {INT64_MAX, -INT64_MAX, 0, 1, -1, 1
 
 static void check(void) {
     uint8_t *end = walled();
+    // A false return and a count of zero are observable through the destination too.
+    uint8_t malformed[64], first[32], next[32];
+    memset(malformed, '0', sizeof malformed);
+    malformed[63] = 'G';
+    uint32_t rejected[8] = {9,8,7,6,5,4,3,2};
+    int errors = 0;
+    for (int f = 0; f < count; f++) {
+        uint8_t *result = f ? next : first;
+        memset(result, 42, 32);
+        if (forms[f]->unhex(result, malformed) || memcmp(result, first, 32)) {
+            printf("invalid hex changed different bytes (%s)\n", forms[f]->name);
+            errors++;
+        }
+        uint32_t tmp[8] = {0};
+        if (forms[f]->below(tmp, 8, rejected, 8, 0) || tmp[0]) {
+            printf("empty filter wrote %u (%s)\n", tmp[0], forms[f]->name);
+            errors++;
+        }
+    }
+    if (errors) exit(1);
     for (size_t n = 0; n <= 130; n++) for (size_t at = 0; at <= n; at++) {      // ends at a page nobody may read, so a byte past it stops the program
         memset(end - n, 'a', n); if (at < n) end[(ptrdiff_t)(at - n)] = 10;
         if (at + 3 < n) end[-1] = 10;
-        for (int f = 0; f < count; f++) if (forms[f]->line_end(end - n, n, 10) != at) wrong("line_end", forms[f]->name);
+        for (int f = 0; f < count; f++) if (forms[f]->line_end(end - n, n, 10) != at || forms[f]->padded(end - n, n, 10) != at) wrong("line_end", forms[f]->name);
         memset(end - n, 'a', n);
-        for (int f = 0; f < count; f++) if (forms[f]->line_end(end - n, n, 0) != n) wrong("line_end of zeros", forms[f]->name);
+        for (int f = 0; f < count; f++) if (forms[f]->line_end(end - n, n, 0) != n || forms[f]->padded(end - n, n, 0) != n) wrong("line_end of zeros", forms[f]->name);
     }
     for (int r = 0; r < 20000; r++) {
         uint8_t t[64], a[32], b[32]; for (int i = 0; i < 64; i++) t[i] = (uint8_t)"0123456789abcdef"[rnd() & 15];
         if (r & 1) t[rnd() % 64] = (uint8_t)rnd();
         int good = forms[0]->unhex(a, t);
-        for (int f = 1; f < count; f++) if (forms[f]->unhex(b, t) != good || (good && memcmp(a, b, 32))) wrong("unhex", forms[f]->name);
+        for (int f = 1; f < count; f++) if (forms[f]->unhex(b, t) != good || memcmp(a, b, 32)) wrong("unhex", forms[f]->name);
+    }
+    // Every mask and capacity, with the first forbidden store on a protected page.
+    for (int mask = 0; mask < 256; mask++) for (size_t room = 0; room <= 8; room++) {
+        uint32_t *to = (uint32_t *)end - room, expected[8];
+        size_t k = 0;
+        for (int i = 0; i < 8; i++) {
+            list[i] = (uint32_t)i + (mask >> i & 1 ? 0 : 8);
+            if (list[i] < 8) expected[k++] = list[i];
+        }
+        for (int f = 0; f < count; f++) {
+            memset(to, 0xff, room * 4);
+            if (forms[f]->below(to, room, list, 8, 8) != (k > room ? SIZE_MAX : k)) wrong("capacity", forms[f]->name);
+            for (size_t i = 0; i < room; i++) if (to[i] != (i < k ? expected[i] : UINT32_MAX)) wrong("prefix", forms[f]->name);
+        }
     }
     for (int r = 0; r < 4000; r++) {
         uint32_t limit = (uint32_t)(r % 5 ? rnd() : r % 2 ? 0 : UINT32_MAX); size_t n = rnd() % 300; static uint32_t a[400], b[400];
         for (size_t i = 0; i < n; i++) list[i] = (uint32_t)rnd();
-        size_t k = forms[0]->below(a, list, n, limit);
-        for (int f = 1; f < count; f++) if (forms[f]->below(b, list, n, limit) != k || memcmp(a, b, 4 * k) || forms[f]->below_zero(b, list, n, limit) != k || memcmp(a, b, 4 * k)) wrong("below", forms[f]->name);
+        memset(a, 0xa5, sizeof a);
+        size_t k = forms[0]->below(a, n, list, n, limit);
+        for (int f = 0; f < count; f++) {
+            memset(b, 0xa5, sizeof b);
+            if (forms[f]->below(b, n, list, n, limit) != k || memcmp(a, b, sizeof a)) wrong("below", forms[f]->name);
+            memset(b, 0, sizeof b);
+            if (forms[f]->scratch(b, list, n, limit) != k || memcmp(a, b, 4 * k)) wrong("scratch", forms[f]->name);
+        }
     }
     for (int r = 0; r < 100; r++) {
         static uint8_t a[WIDE * HIGH], b[WIDE * HIGH]; for (int i = 0; i < WIDE * HIGH; i++) was[i] = (rnd() >> 20 & 3) == 0;
@@ -85,23 +148,24 @@ static void run(int piece, const Form *f) {
     uint64_t s = 0, h[2];
     switch (piece) {
         case 0: for (int i = 0; i < TEXTS; i++) s += f->line_end(text + 8 + i, 4096, 10); break;
-        case 1: { size_t at = 0; for (int i = 0; i < TEXTS; i++) { s += f->line_end(text + 4200 + at, lengths[i], 10); at += 17; } break; }
+        case 1: case 10: { size_t at = 0; for (int i = 0; i < TEXTS; i++) { s += (piece == 1 ? f->line_end : f->padded)(text + 4200 + at, lengths[i], 10); at += 17; } break; }
         case 2: for (int i = 0; i < HASHES; i++) s += (uint64_t)f->unhex(out8 + 32 * i, hex[i]); break;
-        case 3: s = f->below(kept, list, LIST, 1u << 31); break;
+        case 3: s = f->below(kept, LIST, list, LIST, 1u << 31); break;
         case 4: f->step(out8, was); s = out8[WIDE + 5]; break;
         case 5: move_fresh(f, 0, 0); break;
         case 6: move_fresh(f, 1, 0); break;
         case 7: move_fresh(f, 0, 1); break;
-        case 9: s = f->below_zero(kept, list, LIST, 1u << 31); break;
+        case 9: s = f->scratch(kept, list, LIST, 1u << 31); break;
         case 8: for (int i = 0; i < 8; i++) { f->page(page, h); s += h[0]; } break;
     }
     sink = s;
 }
-// AVX-512 F, DQ, CD, BW, VL, VBMI and VBMI2, and a system that saves its registers
-__attribute__((target("xsave"))) static int has_v4(void) { unsigned a, b, c, d, want = 1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31; return __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & want) == want && (c >> 1 & 1) && (c >> 6 & 1) && (_xgetbv(0) & 0xe6) == 0xe6; }
+// x86-64-v3 baseline. For v4 also require F, DQ, CD, BW, VL, VBMI and OS state.
+__attribute__((target("xsave"))) static int has_v4(void) { unsigned a, b, c, d, want = 1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31; return __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & want) == want && (c >> 1 & 1) && (_xgetbv(0) & 0xe6) == 0xe6; }
 static int by_value(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
 int main(void) {
     int cpu = pin();
+    if (cpu < 0) { puts("cannot pin thread"); return 1; }
     forms[count++] = &form_plain; forms[count++] = &form_auto; forms[count++] = &form_by16; forms[count++] = &form_by32;
     if (has_v4()) forms[count++] = &form_v4;
     check();
@@ -112,13 +176,13 @@ int main(void) {
     for (int i = 0; i < LIST; i++) list[i] = (uint32_t)rnd();
     for (int i = 0; i < WIDE * HIGH; i++) was[i] = (rnd() >> 20 & 3) == 0;
     for (int i = 0; i < 2 * BODIES; i++) { fresh[i] = (int64_t)(rnd() % (200 << 16)) - (100 << 16); fresh[i + 2 * BODIES] = (int64_t)(rnd() % (2 << 16)) - (1 << 16); }
-    static const char *names[] = {"a line's end, 232 bytes on", "a text of 1 to 60 bytes", "64 hex digits", "below a limit, a number", "cells, one of 32,768", "bodies, one of 256", "  the arrays 8 bytes off", "  and with drag", "XXH3 of a page", "(below, dropped made zero)"};
-    static const double units[] = {TEXTS, TEXTS, HASHES, LIST, 256 * 128, 8 * BODIES, 8 * BODIES, 8 * BODIES, 8, LIST};
+    static const char *names[] = {"a line's end, 201-264 on", "a text of 1 to 60 bytes", "64 hex digits", "below a limit, a number", "cells, one of 32,768", "bodies, one of 256", "  the arrays 8 bytes off", "  and with drag", "XXH3 of a page", "(below, private scratch)", "(short text, padded tail)"};
+    static const double units[] = {TEXTS, TEXTS, HASHES, LIST, 256 * 128, 8 * BODIES, 8 * BODIES, 8 * BODIES, 8, LIST, TEXTS};
     uint64_t after[2]; load_now(busy);
     printf("processor %d; nanoseconds, the median of 61 turns and its 10th to 90th percentile\n%-28s", cpu, "");
     for (int f = 0; f < count; f++) printf("%-26s", forms[f]->name);
     puts("");
-    for (int p = 0; p < 10; p++) {
+    for (int p = 0; p < 11; p++) {
         static double t[5][61]; int rounds = 1;
         for (;; rounds *= 2) { double a = now(); for (int r = 0; r < rounds; r++) run(p, forms[count > 3 ? 3 : 0]); if (now() - a > 20000) break; }
         for (int n = -6; n < 61; n++) for (int k = 0; k < count; k++) {
