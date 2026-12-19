@@ -278,6 +278,12 @@ public sealed class Values {
             || b.Op == Arith.And && by == (type.IsSigned ? BigInteger.MinusOne : type.IsInt ? (BigInteger.One << type.Width) - 1 : BigInteger.One)) {
             return (null, x);
         }
+        if (b.Op == Arith.Rem && type is { IsInt: true, Width: 64 } && !by.IsZero && (type.IsSigned || !by.IsPowerOfTwo)) {
+            // Share the quotient with a division of the same operands, as in decimal output.
+            var q = Number(new Binary(Fresh(type), Arith.Div, Mode.Proved, x, b.B), block)[0];
+            var product = Number(new Binary(Fresh(type), Arith.Mul, Mode.Proved, q, b.B), block)[0];
+            return (new Binary(b.Result, Arith.Sub, Mode.Proved, x, product), null);
+        }
         if (!type.IsInt || by.Sign <= 0 || !by.IsPowerOfTwo || b.Mode == Mode.Sat && b.Op == Arith.Mul) {
             return null;
         }

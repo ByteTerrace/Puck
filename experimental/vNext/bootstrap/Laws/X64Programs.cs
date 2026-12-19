@@ -783,6 +783,16 @@ public static class X64Programs {
                 var proved = Def("fixed64", $"prove %{x}, {Real(-edge)}, {Real(edge)}");
                 var product = Def("fixed64", $"mul %{proved}, %{Def("fixed64", $"const fixed64 {Real(by)}")}");
                 Line($"store %{product}, %self + 496");
+
+                // Exercise ordinary and 65-bit reciprocals, both signs and the ends of a word.
+                var t = Pick("i64", "u64");
+                var d = t == "u64" ? Pick("1", "7", "10", "4294967296", "9223372036854775809", "18446744073709551615", ((ulong)rng.NextInt64(1, long.MaxValue) * 2 + 1).ToString())
+                    : Pick("2", "3", "-7", "-8", "-9223372036854775808", "9223372036854775807", rng.NextInt64(2, long.MaxValue).ToString());
+                var divisor = Def(t, $"const {t} {d}");
+                var extreme = t == "u64" ? "18446744073709551615" : "-9223372036854775808";
+                var dividend = Def(t, $"select %{sign}, %{Def(t, $"const {t} {extreme}")}, %{Def(t, $"load {t}, %self + 480")}");
+                Line($"store %{Def(t, $"div %{dividend}, %{divisor}")}, %self + 480");
+                Line($"store %{Def(t, $"rem %{dividend}, %{divisor}")}, %self + 488");
             }
             Line(End("return", rs));
             sb.Append("}\n");

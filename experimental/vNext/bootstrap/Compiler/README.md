@@ -61,6 +61,9 @@ can still report the failure and exit.
 `clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.
 So does `crc32`, one instruction whose word may lie in memory.
 
+**Division.** For a 64-bit constant divisor the high word of a product gives the quotient after a shift
+and, when needed, a correction. Remainder uses the same quotient. Unsigned powers of two keep their shift and mask.
+
 **Four words in a register.** A CPU `u32x4` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled
 (`X64/Packed.cs`); every other vector is still its lanes. Operators have their packed instruction; what has none, such as a
 division, goes lane by lane. Four lanes just read from one or two vectors are one `pshufd`, `shufps` or `palignr`. A call passes the lanes
@@ -128,7 +131,7 @@ Each pass relies on the properties below. Keep them true when changing a pass or
 | | `rdx` is free where it is given out | `Emitter.TakesRdx` names each operation that writes it, and the emitter throws where one does that is not named |
 | | an address is a register and 32 bits | a buffer already has a displacement from `rbp`, a table or cell one from `rip`. `Memory` forms the excess in a register, counting each word of a pair or vector separately. After allocation `AddressOf` adds the frame offset too and counts from `rsp` if the sum falls below −2^31 |
 | | stack slots and buffer positions fit a displacement | `Frame` counts in 64 bits before narrowing. Saved registers, spills, buffers, padding, outgoing slots and the two frame words together must fit a positive signed 32-bit size (`R008`). The stack pointer stays fixed throughout the body |
-| the emitter | the flags of a condition stand until they are asked | between lie only moves and `lea`; a constant 0 is moved and not made by `xor` |
+| the emitter | the flags of a condition stand until they are asked | between lie only moves and `lea`; a parallel move may zero a register by `xor` only at calls, returns or between blocks outside a carry chain |
 | | a path out of the way may run after its operation | it works on the scratch registers it was left and reads no operand again |
 | | a label passed over is asked by nobody | each jump to a jump was sent on to where that one goes (`Reached`) |
 

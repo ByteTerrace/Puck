@@ -70,6 +70,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public PackedOp PackedOp { get; init; }
     /// <summary>A <see cref="Code.Carry"/> whose carry in is the flag an earlier one left (<see cref="Flags"/>).</summary>
     public bool ByFlag { get; init; }
+    public bool KeepCarry { get; set; }
     /// <summary>A label that a loop with no other inside it jumps back to.</summary>
     public bool Loops { get; init; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>

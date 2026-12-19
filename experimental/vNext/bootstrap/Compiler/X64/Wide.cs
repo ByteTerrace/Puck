@@ -183,6 +183,9 @@ static class Flags {
             }
             if (j < ops.Count && ops[j] is { Code: Code.Carry } next && next.Uses[2] == Operand.Reg(carried)) {
                 ops[j] = new Operation(Code.Carry, next.Defines, [.. next.Uses[..2], Operand.Const(0), .. next.Uses[3..]]) { Arith = next.Arith, ByFlag = true, Kind = Kind.U64 };
+                for (var k = i + 1; k < j; k++) {
+                    ops[k].KeepCarry = true;
+                }
                 uses[carried]--;
             }
             if (uses[carried] == 0) {
