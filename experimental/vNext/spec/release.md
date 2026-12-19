@@ -98,7 +98,8 @@ runs: each world switches only when its authority commits the switch (`spec/inpu
 
 The OS launches a minimal **selector**, written in the language like the stub and installed by the trusted install. It
 reads one record, replaced atomically (written to a temporary file, flushed, then `MoveFileExA(MOVEFILE_REPLACE_EXISTING
-| MOVEFILE_WRITE_THROUGH)` on Windows or `rename(2)` and an `fsync` of the directory on Linux):
+| MOVEFILE_WRITE_THROUGH)` on Windows or `rename(2)` and an `fsync` of the directory on Linux). Windows refuses the replacement
+while another process has the record open, even shared for delete, so there it is tried again every 5 ms for up to 200 ms:
 
 ```
 puck-install 1
