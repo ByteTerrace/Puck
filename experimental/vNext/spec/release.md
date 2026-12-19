@@ -145,7 +145,8 @@ Contention and a full or read-only store do not by themselves mean the disk lack
    write (`REL23`). Never bypass the lock on timeout. Release `lock` before waiting for a child.
 
 A record written in place needs no new space where the disk writes over old bytes (ext4, NTFS), so there a full disk can still
-record a trial's end. btrfs and ReFS write changed blocks elsewhere and can refuse. exFAT has not been tried.
+record a trial's end. btrfs and ReFS write changed blocks elsewhere and can refuse. The life of an install
+holds on NTFS, ReFS, ext4 and btrfs, and on exFAT under Linux; exFAT under Windows has not been tried.
 
 Other files are renamed into place from a flushed temporary one. Linux syncs the directories. Windows sets the name through the
 file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileRenameInfo`).

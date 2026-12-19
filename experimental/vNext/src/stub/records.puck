@@ -107,7 +107,9 @@ fn newest(root: ptr, to: &Record) -> u32? {
     store(u32, address(found), worst)
     return none
   }
-  if first == Found.whole and second == Found.whole and to.number == other.number
+  if first == Found.whole
+      and second == Found.whole
+      and to.number == other.number
       and not Bytes.equal(a = address(to.digest), b = address(other.digest), count = 32) {
     store(u32, address(found), u32(Found.conflict))
     return none
