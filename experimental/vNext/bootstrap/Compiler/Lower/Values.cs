@@ -226,8 +226,8 @@ public sealed class Values {
                 if (swaps && b.A.Type == b.B.Type && string.CompareOrdinal(x, y) > 0) {
                     (x, y) = (y, x);
                 }
-                // Where both run, what was proved not to wrap is what wraps.
-                return new("binary", b.Result.Type, x, y, b.A.Type.IsVector == b.B.Type.IsVector ? "" : b.A.Type.IsVector ? "a" : "b", (int)b.Op | (b.Mode == Mode.Sat ? 256 : 0));
+                // Proved integers can share wrapped results. Plain fixed addition saturates.
+                return new("binary", b.Result.Type, x, y, b.A.Type.IsVector == b.B.Type.IsVector ? "" : b.A.Type.IsVector ? "a" : "b", (int)b.Op | (b.Mode == Mode.Sat || b.Result.Type.IsFixed && b.Mode != Mode.Wrap ? 256 : 0));
             }
             case Unary u: return new("unary", u.Result.Type, Class(u.A), Detail: (int)u.Op);
             case MultiplyWide m: {

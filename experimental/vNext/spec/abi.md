@@ -18,7 +18,7 @@ Open: implement ISA 2 for AArch64 with AAPCS64 registers.
 | `i128` and `u128` | two integer arguments or results each, low word first; module-internal only (absent from §4 signatures) |
 | Views (`lang.md` §11) | `[T]` is two integer arguments, address then length, and `[T; N]` its address alone. A result is `rax` and `rdx`; a length of 2^64 − 1 says that there is none, and a number that may not be there has its `bool` in `rdx`. The caller's checker kept the length; nothing asks again |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
-| Results | integer or pointer in `rax` (a second in `rdx`); `float32` in `xmm0` (a second in `xmm1`); further module-internal results take 8-byte caller-allocated slots above the stack arguments |
+| Results | integer or pointer in `rax` (a second in `rdx`); `float32` in `xmm0` (a second in `xmm1`); further results take 8-byte caller-allocated slots above the stack arguments |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
 | Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); Windows exception dispatch can overwrite bytes below `rsp`, so there is no red zone |
@@ -114,7 +114,7 @@ OS libraries only through the HostTable and `os`-module thunks over `host.sym` a
 ## 4. Signatures and their hashes
 
 Write `fn(ptr,u64)->u32` or `fn()->()`, using comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool float32 ptr`
-and no internal spaces. A Puck function that gives two lists both,
+and no internal spaces. Puck signatures flatten vectors in lane order. List all results (up to four lanes and a presence flag for an optional), e.g.
 `fn(ptr,u64)->ptr,u64`. Prefix a foreign signature with its convention and one space. A variadic list ends
 with an extra item `...` (e.g. `sysv fn(ptr,...)->i32`). Hash the canonical text (`ABI02`) as
 `SHA-256(tag("puck.sig.v1") ‖ ASCII text)`.

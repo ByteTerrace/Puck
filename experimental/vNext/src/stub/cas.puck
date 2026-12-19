@@ -55,7 +55,7 @@ cell failed
 export fn note(what: [u8], path: ptr) -> bool {
   let number = stack(32)
   Bytes.decimal(to = number, value = u64(Os.last_error()))
-  note_why(what = what, path = path, why = ": OS error ", more = Texts.given(p = number))
+  note_why(what = what, path = path, why = ": OS error ", more = Bytes.given(p = number))
   return false
 }
 
@@ -71,7 +71,7 @@ fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) {
   w.to = claim(&[u8], page, 4095)
   Texts.put(w = &w, text = what)
   Texts.put(w = &w, text = " ")
-  Texts.put(w = &w, text = Texts.given(p = path))
+  Texts.put(w = &w, text = Bytes.given(p = path))
   Texts.put(w = &w, text = why)
   Texts.put(w = &w, text = more)
 }
@@ -96,7 +96,7 @@ export fn root_refused(root: ptr) -> ptr {
 export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
   let w = stack(Texts.Writer)
   w.to = out
-  Texts.put(w = &w, text = Texts.given(p = root))
+  Texts.put(w = &w, text = Bytes.given(p = root))
   Texts.put(w = &w, text = after)
   Texts.put_hex(w = &w, bytes = name)
   return address(out)
@@ -104,7 +104,7 @@ export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
 
 fn object_path(root: ptr, folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
   let after = if folder == Folder.saves then "/saves/" else "/objects/"
-  return path_of(root = root, after = Texts.given(p = after), name = name, out = &out)
+  return path_of(root = root, after = Bytes.given(p = after), name = name, out = &out)
 }
 
 // How long a writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
@@ -497,7 +497,7 @@ export fn place(root: ptr, name: [u8; 32], program: [u8]) -> bool {
   w.to = stack([u8; 96])
   Texts.put(w = &w, text = "/stubs/")
   Texts.put_hex(w = &w, bytes = name)
-  Texts.put(w = &w, text = Texts.given(p = if Os.platform() == 2 then "/puck" else "/puck.exe"))
+  Texts.put(w = &w, text = Bytes.given(p = if Os.platform() == 2 then "/puck" else "/puck.exe"))
   let after = Texts.written(w = &w) else { return false }
   return write_program(root = root, after = after, program = program)
 }

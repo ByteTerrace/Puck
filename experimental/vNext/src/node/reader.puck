@@ -1,64 +1,74 @@
-// Reads a format's fields in order, and stops for good at the first that its bytes do not hold.
-raw module Reader
+/// Reads a format's fields in order. At the first that its bytes do not hold the cursor is cut and has nothing left,
+/// and each field after that is zero or empty: one question after a record answers for all of it.
+module Reader
 
-struct Cursor { at: ptr left: u64 stopped: u32 }
-
-// A cursor is 24 bytes, 8-aligned.
-export fn open(r: &Cursor, from: ptr, count: u64) {
-  r.at = from
-  r.left = count
-  r.stopped = 0
+export struct Cursor {
+  rest: [u8]           /// what is still to be read
+  cut: bool            /// a field went past the end
 }
 
-export fn left(r: &Cursor) -> u64 { return r.left }
-export fn place(r: &Cursor) -> ptr { return r.at }
-export fn stopped(r: &Cursor) -> bool { return r.stopped != 0 }
+// What the example reads: a text of two bytes, then one more.
+const shown_bytes: [u8; 5] = [2, 0, 97, 98, 99]
 
-// The next bytes, stepped over: where they are, or null when there are fewer.
-export fn skip(r: &Cursor, count: u64) -> ptr {
-  let at = r.at
-  if r.stopped != 0 or count > r.left {
-    r.stopped = 1
-    return null
+/// Begins at the start of `from`.
+export fn open(r: &Cursor, from: [u8]) {
+  r.rest = from
+  r.cut = false
+}
+
+/// The next `count` bytes.
+export fn skip(r: &Cursor, count: u64) -> [u8] {
+  let rest = r.rest
+  if count > length(rest) {
+    r.rest = ""
+    r.cut = true
+    return ""
   }
-  r.at = at + count
-  r.left = wrap(r.left - count)
-  return at
+  r.rest = rest[count..]
+  return rest[0..count]
 }
 
+/// The next byte as a number.
 export fn byte(r: &Cursor) -> u32 {
-  let at = skip(r = &r, count = 1)
-  return if at == null then 0 else u32(load(u8, at))
+  let n = load(u8, skip(r = &r, count = 1)) else { return 0 }
+  return u32(n)
 }
 
+/// The next two bytes as a number.
 export fn half(r: &Cursor) -> u32 {
-  let at = skip(r = &r, count = 2)
-  return if at == null then 0 else u32(load(u16, at))
+  let n = load(u16, skip(r = &r, count = 2)) else { return 0 }
+  return u32(n)
 }
 
+/// The next four bytes as a number.
 export fn word(r: &Cursor) -> u32 {
-  let at = skip(r = &r, count = 4)
-  return if at == null then 0 else load(u32, at)
+  let n = load(u32, skip(r = &r, count = 4)) else { return 0 }
+  return n
 }
 
+/// The next eight bytes as a number.
 export fn long(r: &Cursor) -> u64 {
-  let at = skip(r = &r, count = 8)
-  return if at == null then 0 else load(u64, at)
+  let n = load(u64, skip(r = &r, count = 8)) else { return 0 }
+  return n
 }
 
-// A str (u16 length, then its bytes): where it starts, or null.
-export fn string(r: &Cursor) -> ptr {
-  let at = skip(r = &r, count = 2)
-  if at == null { return null }
-  return if skip(r = &r, count = u64(load(u16, at))) == null then null else at
-}
+/// The next text: two bytes say its length.
+export fn string(r: &Cursor) -> [u8] { return skip(r = &r, count = u64(half(r = &r))) }
 
-// How many entries follow; each takes a byte at least, so more than the bytes left is a cut.
+/// How many entries follow. Each takes a byte at least, so more than the bytes left cuts the cursor here already.
 export fn entries(r: &Cursor) -> u32 {
   let n = word(r = &r)
-  if u64(n) > r.left {
-    r.stopped = 1
-    return 0
-  }
-  return n
+  if u64(n) <= length(r.rest) { return n }
+  r.rest = ""
+  r.cut = true
+  return 0
+}
+
+example {
+  let r = stack(Cursor)
+  open(r = &r, from = shown_bytes)
+  length(string(r = &r)) == 2
+  byte(r = &r) == 99
+  word(r = &r) == 0
+  r.cut
 }

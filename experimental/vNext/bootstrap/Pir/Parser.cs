@@ -251,7 +251,7 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
-        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed64, fixed32, snorm16, float16, float32, ptr, or x2 to x4 after one for a vector)", t.Text);
+        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed64, fixed32, unit64, snorm16, float16, float32, ptr, or x2 to x4 after one for a vector)", t.Text);
     }
 
     PushBlock Push() {
@@ -431,7 +431,7 @@ public sealed class Parser {
                 var b = Use();
                 return new Binary(One(Types.Broadcast(a.Type, b.Type)), Enum.Parse<Arith>(op.Text, true), mode, a, b);
             }
-            case "neg" or "abs" or "not" or "bswap" or "popcount" or "lzcnt" or "tzcnt": {
+            case "neg" or "abs" or "sqrt" or "isqrt" or "not" or "bswap" or "popcount" or "lzcnt" or "tzcnt": {
                 var a = Use();
                 return new Unary(One(a.Type), Enum.Parse<UnaryOp>(op.Text, true), a);
             }
@@ -487,7 +487,7 @@ public sealed class Parser {
                 var hi = Use();
                 return new Clamp(One(x.Type), x, lo, hi);
             }
-            case "convert" or "round" or "floor" or "narrow" or "wrap": {
+            case "raw" or "convert" or "round" or "floor" or "narrow" or "wrap": {
                 var type = Type();
                 Expect(",");
                 var a = Use();
@@ -739,5 +739,6 @@ public sealed class Parser {
 /// <summary>Type rules shared by the parser (result types) and the verifier (checks).</summary>
 public static class Types {
     /// <summary>A binary op's result: the vector when one operand is a vector of the other's scalar.</summary>
-    public static PType Broadcast(PType a, PType b) => a.IsVector ? a : b.IsVector ? b : a;
+    public static bool Mixed(PType a, PType b) => (a.Kind, b.Kind) is (Kind.Unit64, Kind.Fixed64) or (Kind.Fixed64, Kind.Unit64);
+    public static PType Broadcast(PType a, PType b) => Mixed(a, b) ? new(Kind.Fixed64, Math.Max(a.Lanes, b.Lanes)) : a.IsVector ? a : b;
 }

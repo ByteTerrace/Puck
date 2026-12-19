@@ -3,6 +3,7 @@
 raw module Identities
 import Bytes
 import Sha256
+import Views
 
 // The federation the world is played in (the SHA-256 of its root key), who made it (zeros: nobody has a key yet), its family with zeros after it,
 // and what its maker drew for it.
@@ -33,6 +34,12 @@ export fn is_world(of: &Identity, id: ptr) -> bool {
   return Bytes.equal(a = own, b = id, count = 32)
 }
 
+/// The family's name.
+export fn family(of: &Identity) -> [u8] {
+  let name = of.family[0..family_length(of = &of)] else { return "" }
+  return name
+}
+
 // How many of the family's 64 bytes are its name.
 export fn family_length(of: &Identity) -> u64 { return min(Bytes.length(text = address(of.family), limit = 64), 64) }
 
@@ -54,7 +61,12 @@ export fn begin_recording(to: &Recorded, of: &Identity) {
   Bytes.copy(to = address(to.identity), from = address(of), count = size(Identity))
 }
 
-// Whether the bytes begin as a recording does.
-export fn is_recording(bytes: ptr, count: u64) -> bool {
-  return count >= size(Recorded) and Bytes.equal(a = bytes, b = "puck.recording.v2", count = 18)
+/// Whether the bytes begin as a recording does.
+export fn is_recording(bytes: [u8]) -> bool {
+  return length(bytes) >= size(Recorded) and Views.equal(a = bytes[0..18], b = "puck.recording.v2\0")
+}
+
+/// Whether a recording was made in the world of that WorldId.
+export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
+  return is_world(of = &Recorded(address(bytes)).identity, id = address(id))
 }

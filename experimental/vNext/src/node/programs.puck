@@ -1,0 +1,132 @@
+/// Migration programs (spec/plan.md §6): their ops one by one, and whether each stays inside the arenas it goes
+/// between.
+module Programs
+import Reader
+import Sha256
+
+/// What an op does.
+export enum Act: u32 { copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 }
+
+/// An op. What its act has no use for is zero.
+export struct Op {
+  act: Act
+  from: u32            /// where it reads in the old arena
+  to: u32              /// where it writes in the new
+  count: u32           /// how many bytes of a copy or a call, and how many numbers, slots or handles of the others
+  narrow: u32          /// a number's bytes before
+  wide: u32            /// and after
+  rest: u32            // zero in the bytes too
+  stride: u32          /// from handle to handle
+  limit: u32           /// how many slots the pool has now
+  block: u32           /// whose `migrate` a call runs
+  instance: [u8] path: [u8]    /// whose stream is seeded, and which field it is
+}
+
+/// Reads the next op.
+export fn next(r: &Reader.Cursor, op: &Op) {
+  op.act = Act(Reader.word(r = &r))
+  op.from = 0
+  op.to = 0
+  match op.act {
+    copy {
+      op.from = Reader.word(r = &r)
+      op.to = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+    }
+    sext, zext {
+      op.from = Reader.word(r = &r)
+      op.to = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+      op.narrow = Reader.byte(r = &r)
+      op.wide = Reader.byte(r = &r)
+      op.rest = Reader.half(r = &r)
+    }
+    shrink {
+      op.from = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+      op.limit = Reader.word(r = &r)
+    }
+    nullh {
+      op.to = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+      op.stride = Reader.word(r = &r)
+      op.limit = Reader.word(r = &r)
+    }
+    seed {
+      op.to = Reader.word(r = &r)
+      op.instance = Reader.string(r = &r)
+      op.path = Reader.string(r = &r)
+    }
+    call {
+      op.block = Reader.word(r = &r)
+      op.from = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+    }
+  }
+}
+
+/// Whether an op is one, and writes inside a new arena of that many bytes. Where a call writes is its block's to say.
+export fn writes(op: &Op, arena: u32) -> bool {
+  let to = u64(op.to)
+  let count = u64(op.count)
+  match op.act {
+    copy { return to + count <= u64(arena) }
+    sext, zext {
+      let n = op.narrow
+      let w = op.wide
+      return op.rest == 0
+          and (n == 1 or n == 2 or n == 4 or n == 8)
+          and (w == 2 or w == 4 or w == 8 or w == 16)
+          and n < w
+          and to + count * u64(w) <= u64(arena)
+    }
+    shrink { return op.limit < op.count }
+    nullh {
+      return op.stride >= 8 and (count == 0 or wrap(to + (count - 1) * u64(op.stride) + 8) <= u64(arena))
+    }
+    seed { return to + 16 <= u64(arena) }
+    call { return true }
+  }
+  return false
+}
+
+/// Whether every op of a program reads inside an old arena of that many bytes.
+export fn reads(program: [u8], arena: u32) -> bool {
+  let r = stack(Reader.Cursor)
+  let op = stack(Op)
+  Reader.open(r = &r, from = program)
+  for i in 0..Reader.entries(r = &r) bound 4294967295 {
+    next(r = &r, op = &op)
+    var bytes: u64 = 0
+    match op.act {
+      copy, call { bytes = u64(op.count) }
+      sext, zext { bytes = wrap(u64(op.count) * u64(op.narrow)) }
+      shrink { bytes = (u64(op.count) + 63) / 64 * 8 }
+      nullh, seed { }
+    }
+    if wrap(u64(op.from) + bytes) > u64(arena) { return false }
+  }
+  return not r.cut
+}
+
+/// Begins a stream (spec/arithmetic.md §4) that no other has: by the world, the instance's key and the field's path.
+export fn seed(out: &[u8; 16], world: [u8; 32], instance: [u8], path: [u8]) {
+  let digest = stack([u8; 32])
+  let h = stack(Sha256.Hash)
+  Sha256.begin(h = &h)
+  Sha256.update(h = &h, data = "puck.stream.v1\0")
+  Sha256.update(h = &h, data = world)
+  add_text(h = &h, text = instance)
+  add_text(h = &h, text = path)
+  Sha256.finish(h = &h, out = digest)
+  let odd = (load(u64, digest[8..]) << 1) | 1
+  store(u64, out, wrap((odd + load(u64, digest)) * 6364136223846793005 + odd))
+  store(u64, out[8..], odd)
+}
+
+fn add_text(h: &Sha256.Hash, text: [u8]) {
+  let count = stack([u8; 2])
+  store(u16, count, wrap(u16(length(text))))
+  Sha256.update(h = &h, data = count)
+  Sha256.update(h = &h, data = text)
+}

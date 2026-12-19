@@ -120,7 +120,7 @@ fn store_root() -> ptr { return load(ptr, address(state)) }
 
 // An object of the store, fetched again from the channel when it is missing or damaged (Http.open).
 export fn open(root: ptr, digest: ptr, to: &Texts.Cursor) -> Http.Code {
-  let server = Texts.given(p = load(ptr, address(state) + 32))
+  let server = Bytes.given(p = load(ptr, address(state) + 32))
   return Http.open(server = server, root = root, name = claim([u8], digest, 32), most = Http.object_most, to = &to)
 }
 
