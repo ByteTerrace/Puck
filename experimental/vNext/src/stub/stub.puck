@@ -7,16 +7,7 @@
 //                                                         the launch, from <store>/install; each --play starts that family's
 //                                                         world from a recording instead, with its hot updates and the
 //                                                         checkpoint it resumes after (spec/release.md §4)
-//   puck plan <store> <hash>                              maps a node plan from the store and runs it
-//   puck image <store> <hash> [<ordinal>]                 maps one image with no imports and calls export ordinal as run
-//   puck map <store> <hash>                               maps a plan, counts the unwind rows found, unmaps it, counts again
-//   puck manifest <file> | certificate <file>             parses a release text as the update path does: its name, or the REL refusal
 //   puck first <store> <server> <channel> <own digest>     the first install's acceptance (spec/release.md §4): the selector runs it
-//   puck put <store> <file>                               stores a file under its SHA-256
-//   puck get <store> <hash>                               reads an object back, verified
-//   puck fetch <store> <server> <hash> [<chunk>]          fetches an object into the store, by ranges of chunk bytes
-//   puck range <server> <hash> <first> <last>             one ranged GET: the status, Content-Range and the part's SHA-256
-//   puck head <server> <channel> [<known> <wait>]         the channel's head, or with known the long-poll
 module Stub
 import Os
 import Bytes
@@ -86,23 +77,6 @@ fn say_store(text: ptr) {
   say(text = "\n")
 }
 
-fn say_http(code: u32) {
-  if code >= 1 and code <= 7 {
-    say_refusal(prefix = "CHN", code = code)
-    return
-  }
-  if code == 8 { say(text = "refused: no connection to the server\n") }
-  if code == 9 { say(text = "refused PKM20: the bytes do not hash to their name, so nothing was kept\n") }
-  if code == 10 { say(text = "refused: the 206's Content-Range is not the range asked for\n") }
-  if code == 11 { say_store(text = "refused: the store's write failed") }
-  if code == 12 { say(text = "refused: the body is larger than the buffer\n") }
-  if code >= 100 {
-    say(text = "status ")
-    say_number(value = u64(code))
-    say(text = "\n")
-  }
-}
-
 fn argument(start: ptr, index: u32, buffer: ptr) -> bool {
   return Os.argument(start = start, index = index, buffer = buffer, capacity = 1024) != 18446744073709551615
 }
@@ -127,154 +101,129 @@ entry(start: ptr) -> u32 {
   let b = stack(1024)
   let c = stack(1024)
   let d = stack(1024)
-  if not argument(start = start, index = 1, buffer = verb) { return usage() }
-  let has_a = argument(start = start, index = 2, buffer = a)
-  let has_b = argument(start = start, index = 3, buffer = b)
-  let has_c = argument(start = start, index = 4, buffer = c)
-  let has_d = argument(start = start, index = 5, buffer = d)
-  if has_a and in_store(verb = verb) and not Cas.root_fits(root = a) {
+  if not argument(start = start, index = 1, buffer = verb) or not argument(start = start, index = 2, buffer = a) {
+    return usage()
+  }
+  let first = Bytes.equal(a = verb, b = "first", count = 6)
+  if not first and not Bytes.equal(a = verb, b = "run", count = 4) { return usage() }
+  if not Cas.root_fits(root = a) {
     say(text = Cas.root_refused(root = a))
     return 1
   }
-  if has_a
-      and (Bytes.equal(a = verb, b = "first", count = 6)
-          or Bytes.equal(a = verb, b = "put", count = 4)
-          or Bytes.equal(a = verb, b = "fetch", count = 6)) {
+  if first {
+    if not argument(start = start, index = 3, buffer = b)
+        or not argument(start = start, index = 4, buffer = c)
+        or not argument(start = start, index = 5, buffer = d) {
+      return usage()
+    }
     if not Cas.enter(root = a, create = true) { return 1 }
-  }
-  if has_a and (Bytes.equal(a = verb, b = "plan", count = 5) or Bytes.equal(a = verb, b = "image", count = 6)) {
-    if not Cas.enter(root = a, create = false) { return 1 }
-  }
-  if Bytes.equal(a = verb, b = "run", count = 4) and has_a {
-    // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
-    Os.listen_quit()
-    let selected = stack(1024)
-    var trial = false
-    var record = false
-    var server = null
-    let plays = stack(u64(plays_most) * size(Play))
-    var played: u32 = 0
-    let word = stack(1024)
-    var i: u32 = 3
-    while i < 64 bound 64 {
-      if not argument(start = start, index = i, buffer = word) { break }
-      if Bytes.equal(a = word, b = "--selected", count = 11) {
-        if not argument(start = start, index = i + 1, buffer = selected)
-            or Bytes.length(text = selected, limit = 65) != 64 {
-          return usage()
-        }
-        i = i + 2
-        continue
-      }
-      if Bytes.equal(a = word, b = "--trial", count = 8) {
-        trial = true
-        i = i + 1
-      } else {
-        if Bytes.equal(a = word, b = "--play", count = 7) {
-          let entry = play_at(plays = plays, i = min(played, plays_most - 1))
-          let family = stack(1024)
-          let digest = stack(1024)
-          if played >= plays_most
-              or not argument(start = start, index = i + 1, buffer = family)
-              or not argument(start = start, index = i + 2, buffer = digest)
-              or not name(text = digest, out = address(Play(entry).recording)) {
-            return usage()
-          }
-          let f = Bytes.length(text = family, limit = 65)
-          if f == 0 or f > 64 { return usage() }
-          Bytes.copy(to = address(Play(entry).family), from = family, count = f)
-          Play(entry).length = u32(f)
-          played = played + 1
-          i = i + 3
-        } else {
-          if Bytes.equal(a = word, b = "--record", count = 9) {
-            record = true
-            i = i + 1
-            continue
-          }
-          if Bytes.equal(a = word, b = "--switch", count = 9) {
-            let tick_text = stack(1024)
-            let plan_text = stack(1024)
-            if played == 0
-                or not argument(start = start, index = i + 1, buffer = tick_text)
-                or not argument(start = start, index = i + 2, buffer = plan_text) {
-              return usage()
-            }
-            let entry = play_at(plays = plays, i = min(played - 1, plays_most - 1))
-            let k = Play(entry).switches
-            let tick = Bytes.number(text = tick_text, count = Bytes.length(text = tick_text, limit = 20))
-            let previous = if k == 0 then 0 else Play(entry).schedule[min(k, 16) - 1].at
-            if k >= 16 or tick == 0 or tick == 18446744073709551615 or tick <= previous { return usage() }
-            Play(entry).schedule[k].at = tick
-            if not name(text = plan_text, out = address(Play(entry).schedule[k].plan)) { return usage() }
-            Play(entry).switches = k + 1
-            i = i + 3
-            continue
-          }
-          if Bytes.equal(a = word, b = "--from", count = 7) {
-            let checkpoint_text = stack(1024)
-            if played == 0 or not argument(start = start, index = i + 1, buffer = checkpoint_text) { return usage() }
-            let from = address(Play(play_at(plays = plays, i = min(played - 1, plays_most - 1))).from)
-            if not Bytes.blank(from = from, count = 32)
-                or not name(text = checkpoint_text, out = from)
-                or Bytes.blank(from = from, count = 32) {
-              return usage()
-            }
-            i = i + 2
-            continue
-          }
-          if i != 3 { return usage() }
-          Bytes.copy(to = b, from = word, count = 1024)
-          server = b
-          i = i + 1
-        }
-      }
-    }
-    if not Cas.enter(root = a, create = false) { return 1 }
-    // No server given: the record's, if it names one (spec/release.md §4).
-    if u64(server) == 0 { server = record_server(root = a, out = b) }
-    if u64(server) != 0 {
-      // A trial runs the release it was staged with: a head that has moved since is the next launch's.
-      let updated = if trial then 0
-          else update(root = a, server = server, selected = selected, plays = plays, played = played)
-      if updated == 2 { return 2 }
-    }
-    if trial { began(root = a) }
-    return launch_installed(
-      root = a,
-      server = server,
-      trial = trial,
-      recorded = record,
-      plays = plays,
-      played = played,
-      selected = selected,
-    )
-  }
-  if Bytes.equal(a = verb, b = "first", count = 6) and has_d {
     return first_install(root = a, server = b, channel = c, own_text = d)
   }
-  if Bytes.equal(a = verb, b = "plan", count = 5) and has_b { return plan(root = a, text = b) }
-  if Bytes.equal(a = verb, b = "image", count = 6) and has_b {
-    return image(root = a, text = b, ordinal_text = if has_c then c else null)
+  // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+  Os.listen_quit()
+  let selected = stack(1024)
+  var trial = false
+  var record = false
+  var server = null
+  let plays = stack(u64(plays_most) * size(Play))
+  var played: u32 = 0
+  let word = stack(1024)
+  var i: u32 = 3
+  while i < 64 bound 64 {
+    if not argument(start = start, index = i, buffer = word) { break }
+    if Bytes.equal(a = word, b = "--selected", count = 11) {
+      if not argument(start = start, index = i + 1, buffer = selected)
+          or Bytes.length(text = selected, limit = 65) != 64 {
+        return usage()
+      }
+      i = i + 2
+      continue
+    }
+    if Bytes.equal(a = word, b = "--trial", count = 8) {
+      trial = true
+      i = i + 1
+    } else {
+      if Bytes.equal(a = word, b = "--play", count = 7) {
+        let entry = play_at(plays = plays, i = min(played, plays_most - 1))
+        let family = stack(1024)
+        let digest = stack(1024)
+        if played >= plays_most
+            or not argument(start = start, index = i + 1, buffer = family)
+            or not argument(start = start, index = i + 2, buffer = digest)
+            or not name(text = digest, out = address(Play(entry).recording)) {
+          return usage()
+        }
+        let f = Bytes.length(text = family, limit = 65)
+        if f == 0 or f > 64 { return usage() }
+        Bytes.copy(to = address(Play(entry).family), from = family, count = f)
+        Play(entry).length = u32(f)
+        played = played + 1
+        i = i + 3
+      } else {
+        if Bytes.equal(a = word, b = "--record", count = 9) {
+          record = true
+          i = i + 1
+          continue
+        }
+        if Bytes.equal(a = word, b = "--switch", count = 9) {
+          let tick_text = stack(1024)
+          let plan_text = stack(1024)
+          if played == 0
+              or not argument(start = start, index = i + 1, buffer = tick_text)
+              or not argument(start = start, index = i + 2, buffer = plan_text) {
+            return usage()
+          }
+          let entry = play_at(plays = plays, i = min(played - 1, plays_most - 1))
+          let k = Play(entry).switches
+          let tick = Bytes.number(text = tick_text, count = Bytes.length(text = tick_text, limit = 20))
+          let previous = if k == 0 then 0 else Play(entry).schedule[min(k, 16) - 1].at
+          if k >= 16 or tick == 0 or tick == 18446744073709551615 or tick <= previous { return usage() }
+          Play(entry).schedule[k].at = tick
+          if not name(text = plan_text, out = address(Play(entry).schedule[k].plan)) { return usage() }
+          Play(entry).switches = k + 1
+          i = i + 3
+          continue
+        }
+        if Bytes.equal(a = word, b = "--from", count = 7) {
+          let checkpoint_text = stack(1024)
+          if played == 0 or not argument(start = start, index = i + 1, buffer = checkpoint_text) { return usage() }
+          let from = address(Play(play_at(plays = plays, i = min(played - 1, plays_most - 1))).from)
+          if not Bytes.blank(from = from, count = 32)
+              or not name(text = checkpoint_text, out = from)
+              or Bytes.blank(from = from, count = 32) {
+            return usage()
+          }
+          i = i + 2
+          continue
+        }
+        if i != 3 { return usage() }
+        Bytes.copy(to = b, from = word, count = 1024)
+        server = b
+        i = i + 1
+      }
+    }
   }
-  if Bytes.equal(a = verb, b = "map", count = 4) and has_b { return map_check(root = a, text = b) }
-  if Bytes.equal(a = verb, b = "manifest", count = 9) and has_a { return text_check(path = a, certificate = false) }
-  if Bytes.equal(a = verb, b = "certificate", count = 12) and has_a { return text_check(path = a, certificate = true) }
-  if Bytes.equal(a = verb, b = "put", count = 4) and has_b { return put(root = a, path = b) }
-  if Bytes.equal(a = verb, b = "get", count = 4) and has_b { return get(root = a, text = b) }
-  if Bytes.equal(a = verb, b = "fetch", count = 6) and has_c {
-    return fetch(root = a, server = b, text = c, chunk = if has_d then d else null)
+  if not Cas.enter(root = a, create = false) { return 1 }
+  // No server given: the record's, if it names one (spec/release.md §4).
+  if u64(server) == 0 { server = record_server(root = a, out = b) }
+  if u64(server) != 0 {
+    // A trial runs the release it was staged with: a head that has moved since is the next launch's.
+    let updated = if trial then 0
+        else update(root = a, server = server, selected = selected, plays = plays, played = played)
+    if updated == 2 { return 2 }
   }
-  if Bytes.equal(a = verb, b = "range", count = 6) and has_d {
-    return range(server = a, text = b, first_text = c, last_text = d)
-  }
-  if Bytes.equal(a = verb, b = "head", count = 5) and has_b {
-    return head(server = a, channel = b, known = if has_c then c else null, wait_text = if has_d then d else null)
-  }
-  return usage()
+  if trial { began(root = a) }
+  return launch_installed(
+    root = a,
+    server = server,
+    trial = trial,
+    recorded = record,
+    plays = plays,
+    played = played,
+    selected = selected,
+  )
 }
 
-// Whether the verb's first argument is a store.
 // This stub runs as the trial: its attempt, which the selector marked 1 before it started it, becomes 2, so a trial that never got this far is
 // told from one that did (spec/release.md §4). Where the record cannot be written it stays 1, and may be tried once more.
 fn began(root: ptr) {
@@ -293,377 +242,14 @@ fn began(root: ptr) {
   }
 }
 
-fn in_store(verb: ptr) -> bool {
-  return Bytes.equal(a = verb, b = "run", count = 4)
-      or Bytes.equal(a = verb, b = "first", count = 6)
-      or Bytes.equal(a = verb, b = "plan", count = 5)
-      or Bytes.equal(a = verb, b = "image", count = 6)
-      or Bytes.equal(a = verb, b = "map", count = 4)
-      or Bytes.equal(a = verb, b = "put", count = 4)
-      or Bytes.equal(a = verb, b = "get", count = 4)
-      or Bytes.equal(a = verb, b = "fetch", count = 6)
-}
-
 fn usage() -> u32 {
   say(
     text = "puck run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n",
   )
-  say(text = "     | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
-  say(text = "     | manifest <file> | certificate <file> | put <store> <file>\n")
-  say(
-    text = "     | get <store> <hash> | fetch <store> <server> <hash> [<chunk>] | range <server> <hash> <first> <last>\n",
-  )
-  say(text = "     | head <server> <channel> [<known> <wait>]\n")
   return 2
 }
 
-fn decimal_argument(text: ptr) -> u64 {
-  return Bytes.number(text = text, count = Bytes.length(text = text, limit = 20))
-}
-
-fn put(root: ptr, path: ptr) -> u32 {
-  let file = Os.open_read(path = path)
-  if file == 0 {
-    say(text = "refused: cannot open the file\n")
-    return 1
-  }
-  let writer = stack(1024)
-  if not Cas.begin(root = root, writer = writer) {
-    Os.close(file = file)
-    say_store(text = "refused: the store's write failed")
-    return 1
-  }
-  let part = Os.reserve(bytes = 1048576)
-  if u64(part) == 0 {
-    Os.close(file = file)
-    Cas.abandon(writer = writer)
-    return 1
-  }
-  var total: u64 = 0
-  for i in 0..4294967295 bound 4294967295 {
-    let got = Os.read(file = file, buffer = part, count = 1048576)
-    if got == 18446744073709551615 or (got > 0 and not Cas.part(writer = writer, bytes = part, count = got)) {
-      Os.close(file = file)
-      Cas.abandon(writer = writer)
-      say_store(text = "refused: the store's write failed")
-      return 1
-    }
-    if got == 0 { break }
-    total = wrap(total + got)
-  }
-  Os.close(file = file)
-  Os.release(at = part)
-  let digest = stack(32)
-  if Cas.keep(writer = writer, root = root, name = digest) != 0 {
-    say_store(text = "refused: the store's write failed")
-    return 1
-  }
-  say(text = "put ")
-  say_hex(bytes = digest, count = 32)
-  say(text = " ")
-  say_number(value = total)
-  say(text = "\n")
-  return 0
-}
-
-fn get(root: ptr, text: ptr) -> u32 {
-  let digest = stack(32)
-  if not name(text = text, out = digest) { return usage() }
-  let view = stack(8)
-  let count = stack(8)
-  let code = Cas.open_object(root = root, name = digest, view = view, count = count)
-  if code == 1 {
-    say(text = "absent\n")
-    return 1
-  }
-  if code == 2 {
-    say(text = "refused PKM20: the bytes of ")
-    say(text = text)
-    say(text = " do not hash to it\n")
-    return 1
-  }
-  if code != 0 {
-    say_store(text = "refused: the store's read failed")
-    return 1
-  }
-  say(text = "object ")
-  say(text = text)
-  say(text = " ")
-  say_number(value = load(u64, count))
-  say(text = " verified\n")
-  Cas.drop(view = load(ptr, view))
-  return 0
-}
-
-fn fetch(root: ptr, server: ptr, text: ptr, chunk: ptr) -> u32 {
-  let digest = stack(32)
-  if not name(text = text, out = digest) { return usage() }
-  let size = if u64(chunk) == 0 then 0 else decimal_argument(text = chunk)
-  if size == 18446744073709551615 { return usage() }
-  let code = Http.object(server = server, root = root, name = digest, most = Http.object_most(), chunk = size)
-  if code != 0 {
-    say_http(code = code)
-    return 1
-  }
-  say(text = "fetched ")
-  say(text = text)
-  say(text = "\n")
-  return 0
-}
-
-fn range(server: ptr, text: ptr, first_text: ptr, last_text: ptr) -> u32 {
-  let digest = stack(32)
-  if not name(text = text, out = digest) { return usage() }
-  let first = decimal_argument(text = first_text)
-  let last = decimal_argument(text = last_text)
-  if first == 18446744073709551615 or last == 18446744073709551615 { return usage() }
-  let part = Os.reserve(bytes = 16777216)
-  if u64(part) == 0 { return 1 }
-  let info = stack(Http.Response)
-  let code = Http.range(
-    server = server,
-    name = digest,
-    first = first,
-    last = last,
-    into = part,
-    capacity = 16777216,
-    info = &info,
-  )
-  if code != 0 {
-    say_http(code = code)
-    return 1
-  }
-  let hash = stack(32)
-  Sha256.hash(data = part, count = info.length, out = hash)
-  say(text = "206 bytes ")
-  say_number(value = info.first)
-  say(text = "-")
-  say_number(value = info.last)
-  say(text = "/")
-  say_number(value = info.total)
-  say(text = " ")
-  say_hex(bytes = hash, count = 32)
-  say(text = "\n")
-  return 0
-}
-
-fn say_tag(info: &Http.Response) {
-  let tag = info.tag[0..min(u64(info.tagged), 64)]
-  Os.out(bytes = address(tag), count = length(tag))
-}
-
-fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
-  let wait = if u64(wait_text) == 0 then 0 else decimal_argument(text = wait_text)
-  if wait > 3600 { return usage() }
-  if not Release.channel_ok(p = channel, n = Bytes.length(text = channel, limit = 64)) {
-    say_refusal(prefix = "REL", code = 5)
-    return 1
-  }
-  if u64(known) != 0 and not name(text = known, out = stack(32)) { return usage() }
-  let text = Os.reserve(bytes = 1048576)
-  if u64(text) == 0 { return 1 }
-  let info = stack(Http.Response)
-  let code = Http.head_of(
-    server = server,
-    channel = channel,
-    known = known,
-    wait = u32(wait),
-    into = text,
-    capacity = 1048576,
-    info = &info,
-  )
-  if code == 304 {
-    say(text = "304 ")
-    say_tag(info = &info)
-    say(text = "\n")
-    return 0
-  }
-  if code != 0 {
-    say_http(code = code)
-    return 1
-  }
-  let hash = stack(32)
-  Sha256.hash(data = text, count = info.length, out = hash)
-  say(text = "200 ")
-  say_tag(info = &info)
-  say(text = " ")
-  say_number(value = info.length)
-  say(text = " ")
-  say_hex(bytes = hash, count = 32)
-  say(text = "\n")
-  return 0
-}
-
-// Maps one image with no imports as a plan of one code entry, written here in the plan's own format (spec/plan.md §2),
-// and calls export ordinal (0 unless given) as run.
-fn image(root: ptr, text: ptr, ordinal_text: ptr) -> u32 {
-  let digest = stack(32)
-  if not name(text = text, out = digest) { return usage() }
-  let ordinal = if u64(ordinal_text) == 0 then 0 else decimal_argument(text = ordinal_text)
-  if ordinal > 65535 { return usage() }
-  let one = stack(256)
-  let sim = one + 32
-  for i in 0..8 {
-    store(u8, one + i, load(u8, "PUCKPLN" + i))
-  }
-  store(u8, one + 7, 1)
-  store(u32, one + 8, 2)
-  store(u32, one + 12, Os.platform())
-  store(u32, one + 16, 72)
-  store(u16, sim, 5)
-  Bytes.copy(to = sim + 2, from = "image", count = 5)
-  store(u32, sim + 7, 60)
-  store(u32, sim + 11, 4096)
-  store(u32, sim + 15, 0)
-  store(u32, sim + 19, u32(ordinal))
-  store(u32, sim + 23, 1)
-  store(u32, sim + 27, 1)
-  store(u32, sim + 31, 1)
-  Bytes.copy(to = sim + 35, from = digest, count = 32)
-  store(u32, sim + 67, 0)
-  return launch(
-    root = root,
-    given = one,
-    manifest = null,
-    named = null,
-    sequence = 0,
-    first_reason = 1,
-    worlds = null,
-    n = 0,
-    plays = null,
-    played = 0,
-    recorded = false,
-  )
-}
-
-// The whole file at path in fresh pages (at most capacity bytes), its length at count; null if it cannot be read.
-fn read_file(path: ptr, capacity: u64, count: ptr) -> ptr {
-  let file = Os.open_read(path = path)
-  if file == 0 { return null }
-  let size = Os.file_size(file = file)
-  if size > capacity {
-    Os.close(file = file)
-    return null
-  }
-  let bytes = Os.reserve(bytes = max(size, 1))
-  if u64(bytes) == 0 {
-    Os.close(file = file)
-    return null
-  }
-  var at: u64 = 0
-  while at < size bound 4294967295 {
-    let got = Os.read(file = file, buffer = bytes + at, count = wrap(size - at))
-    if got == 0 or got == 18446744073709551615 { break }
-    at = wrap(at + got)
-  }
-  Os.close(file = file)
-  if at != size { return null }
-  store(u64, count, at)
-  return bytes
-}
-
 fn platform_name() -> ptr { return if Os.platform() == 2 then "linux" else "win" }
-
-// Parses a manifest or certificate file as the update path does (spec/release.md §1 and §2).
-fn text_check(path: ptr, certificate: bool) -> u32 {
-  let count = stack(8)
-  let text = read_file(path = path, capacity = 16777216, count = count)
-  if u64(text) == 0 {
-    say(text = "refused: cannot read the file\n")
-    return 1
-  }
-  let lines = Os.reserve(bytes = 1048576)
-  if u64(lines) == 0 { return 1 }
-  let fields = stack(512)
-  let size = load(u64, count)
-  let code = if certificate
-      then Release.certificate(text = text, size = size, lines = lines, capacity = 65536, c = fields)
-      else Release.manifest(
-        text = text,
-        size = size,
-        lines = lines,
-        capacity = 65536,
-        platform = platform_name(),
-        m = fields,
-      )
-  if code != 0 {
-    say_refusal(prefix = "REL", code = code)
-    return 1
-  }
-  let digest = stack(32)
-  Sha256.hash(data = text, count = size, out = digest)
-  say(text = "accepted ")
-  say_hex(bytes = digest, count = 32)
-  say(text = "\n")
-  return 0
-}
-
-fn rows_found(pcs: ptr, n: u32) -> u64 {
-  var found: u64 = 0
-  for i in 0..n bound 4096 {
-    if Os.unwind_found(pc = load(ptr, pcs + u64(i) * 8)) { found = wrap(found + 1) }
-  }
-  return found
-}
-
-// Maps a plan (a node plan for this platform or a world plan), counts the unwind rows an unwinder finds for its code,
-// unmaps it, and counts them again: none may remain (spec/image.md §7).
-fn map_check(root: ptr, text: ptr) -> u32 {
-  let digest = stack(32)
-  if not name(text = text, out = digest) { return usage() }
-  let view = stack(8)
-  let length = stack(8)
-  if Cas.open_object(root = root, name = digest, view = view, count = length) != 0 {
-    say(text = "refused PKM20\n")
-    return 1
-  }
-  let bytes = load(ptr, view)
-  if Plan.check(plan = bytes, length = load(u64, length), platform = Os.platform()) != 0 {
-    say(text = "refused: not a plan this platform maps\n")
-    return 1
-  }
-  if not Pool.init(bytes = 0x4000000) {
-    say(text = "refused: the OS refused the image pool\n")
-    return 1
-  }
-  let mapping = stack(8)
-  let refusal = Map.map(root = root, plan = bytes, out = mapping)
-  if refusal != 0 {
-    say_refusal(prefix = "PKM", code = refusal)
-    return 1
-  }
-  let pcs = Os.reserve(bytes = 32768)
-  if u64(pcs) == 0 { return 1 }
-  let n = Map.unwind_pcs(mapping = load(ptr, mapping), out = pcs, capacity = 4096)
-  say(text = "mapped ")
-  say_number(value = u64(load(u32, load(ptr, mapping))))
-  say(text = " entries, ")
-  say_number(value = rows_found(pcs = pcs, n = n))
-  say(text = " unwind rows found\n")
-  Map.unmap(mapping = load(ptr, mapping))
-  say(text = "unmapped, ")
-  say_number(value = rows_found(pcs = pcs, n = n))
-  say(text = " unwind rows found\n")
-  return 0
-}
-
-fn plan(root: ptr, text: ptr) -> u32 {
-  let digest = stack(32)
-  if not name(text = text, out = digest) { return usage() }
-  return launch(
-    root = root,
-    given = null,
-    manifest = null,
-    named = digest,
-    sequence = 0,
-    first_reason = 1,
-    worlds = null,
-    n = 0,
-    plays = null,
-    played = 0,
-    recorded = false,
-  )
-}
 
 // A played world for the boot record (spec/release.md §4): the recording (a play, as run parses it) in the store and
 // verified; its tag; the WorldId it carries; commands only (INP21); the family's plan from the manifest; every plan its
@@ -1800,7 +1386,6 @@ fn launch_installed(
   let reason: u32 = if trial or had > 0 then 2 else 1
   let code = launch(
     root = root,
-    given = null,
     manifest = manifest,
     named = node,
     sequence = sequence,
@@ -1843,8 +1428,8 @@ fn boot(
   Boots.Boot(record).reason = reason
   Boots.Boot(record).ordinal = ordinal
   Boots.Boot(record).sequence = sequence
-  if u64(manifest) != 0 { Bytes.copy(to = address(Boots.Boot(record).manifest), from = manifest, count = 32) }
-  if u64(node) != 0 { Bytes.copy(to = address(Boots.Boot(record).plan), from = node, count = 32) }
+  Bytes.copy(to = address(Boots.Boot(record).manifest), from = manifest, count = 32)
+  Bytes.copy(to = address(Boots.Boot(record).plan), from = node, count = 32)
   Boots.Boot(record).worlds = count
   Boots.Boot(record).flags = if recorded then 1 else 0
   for i in 0..count bound Release.worlds_most {
@@ -1922,7 +1507,6 @@ fn sort_worlds(worlds: ptr, n: u32) {
 // named, makes it the one that runs (Host.swap_end) and only then unmaps the old one.
 fn launch(
   root: ptr,
-  given: ptr,
   manifest: ptr,
   named: ptr,
   sequence: u64,
@@ -1940,7 +1524,7 @@ fn launch(
     return 1
   }
   let current = stack(32)
-  if u64(named) != 0 { Bytes.copy(to = current, from = named, count = 32) }
+  Bytes.copy(to = current, from = named, count = 32)
   // The arena the first plan declares, for as long as the process runs: a plan swapped in takes it as it is (spec/abi.md §6).
   var arena = null
   var arena_bytes: u64 = 0
@@ -1949,31 +1533,24 @@ fn launch(
   for ordinal in 0..4294967295 bound 4294967295 {
     let view = stack(8)
     let length = stack(8)
-    var bytes = given
-    var size: u64 = 256
-    if u64(given) == 0 or ordinal > 0 {
-      if Host.open(root = root, digest = current, view = view, length = length) != 0 {
-        say(text = "refused PKM20: the node plan ")
-        say_hex(bytes = current, count = 32)
-        say(text = " is not in the store, verified\n")
-        return 1
-      }
-      bytes = load(ptr, view)
-      size = load(u64, length)
-      let checked = if size < 12 or load(u32, bytes + 8) != 2 then 2
-          else Plan.check(plan = bytes, length = size, platform = Os.platform())
-      if checked != 0 {
-        say(text = "refused: the node plan is not one this platform runs (")
-        say_number(value = u64(checked))
-        say(text = ")\n")
-        return 1
-      }
+    if Host.open(root = root, digest = current, view = view, length = length) != 0 {
+      say(text = "refused PKM20: the node plan ")
+      say_hex(bytes = current, count = 32)
+      say(text = " is not in the store, verified\n")
+      return 1
     }
-    let plain = u64(given) != 0 and ordinal == 0
-    // The image pool: the first node plan's declared code pool, reserved before anything is mapped (a bare image
-    // gets 64 MiB).
-    let code_pool = if plain then 0x4000000
-        else Plan.pool_bytes(plan = bytes, index = Plan.pool_named(plan = bytes, name = "code", count = 4))
+    let bytes = load(ptr, view)
+    let size = load(u64, length)
+    let checked = if size < 12 or load(u32, bytes + 8) != 2 then 2
+        else Plan.check(plan = bytes, length = size, platform = Os.platform())
+    if checked != 0 {
+      say(text = "refused: the node plan is not one this platform runs (")
+      say_number(value = u64(checked))
+      say(text = ")\n")
+      return 1
+    }
+    // The image pool: the first node plan's declared code pool, reserved before anything is mapped.
+    let code_pool = Plan.pool_bytes(plan = bytes, index = Plan.pool_named(plan = bytes, name = "code", count = 4))
     if code_pool == 0 or not Pool.init(bytes = code_pool) {
       say(text = "refused: the node plan declares no code pool, or the OS refused it\n")
       return 1
@@ -2000,17 +1577,15 @@ fn launch(
         return 1
       }
     }
-    if not plain {
-      if u64(Plan.arena_size(plan = bytes)) > arena_bytes {
-        say(text = "refused: the next node plan's arena is ")
-        say_number(value = u64(Plan.arena_size(plan = bytes)))
-        say(text = " bytes and this process has ")
-        say_number(value = arena_bytes)
-        say(text = " for it; restart the stub into that plan\n")
-        return 1
-      }
+    if u64(Plan.arena_size(plan = bytes)) > arena_bytes {
+      say(text = "refused: the next node plan's arena is ")
+      say_number(value = u64(Plan.arena_size(plan = bytes)))
+      say(text = " bytes and this process has ")
+      say_number(value = arena_bytes)
+      say(text = " for it; restart the stub into that plan\n")
+      return 1
     }
-    let entry_code = if plain then 0 else Plan.entry_code(plan = bytes)
+    let entry_code = Plan.entry_code(plan = bytes)
     let target = Map.export_address(
       mapping = load(ptr, mapping),
       index = entry_code,
@@ -2020,19 +1595,18 @@ fn launch(
       say(text = "refused: the entry block's image has no run export\n")
       return 1
     }
-    let block = arena + u64(if plain then 0 else Plan.entry_offset(plan = bytes))
-    let budget = if plain then null else bytes
+    let block = arena + u64(Plan.entry_offset(plan = bytes))
     if ordinal == 0 {
-      Host.begin(plan = budget, mapping = load(ptr, mapping), code = entry_code, block = block)
+      Host.begin(plan = bytes, mapping = load(ptr, mapping), code = entry_code, block = block)
     } else {
-      Host.swap_end(plan = budget, mapping = load(ptr, mapping), code = entry_code, block = block)
+      Host.swap_end(plan = bytes, mapping = load(ptr, mapping), code = entry_code, block = block)
       Map.unmap(mapping = retiring)
     }
     retiring = load(ptr, mapping)
     let record = boot(
       manifest = manifest,
       sequence = sequence,
-      node = if plain then null else current,
+      node = current,
       ordinal = Plan.run_ordinal(plan = bytes),
       reason = reason,
       worlds = worlds,

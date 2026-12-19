@@ -66,7 +66,7 @@ static class PeResources {
 
     /// <summary>
     /// https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests: the program runs as whoever starts it, knows
-    /// Windows 10 and 11, scales itself for each monitor and takes paths past MAX_PATH. windowsSettings stays in asm.v3 and each
+    /// Windows 11 (by the id that Windows 10 had), scales itself for each monitor and takes paths past MAX_PATH. windowsSettings stays in asm.v3 and each
     /// setting names its own namespace: with that namespace on windowsSettings, Windows ignores them all and says nothing.
     /// </summary>
     static string Manifest(ProgramIdentity id) {
