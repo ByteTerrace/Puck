@@ -1,5 +1,9 @@
-using System.Numerics;
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
 using Puck.Compiler;
+using Puck.Formats;
 using Puck.Pir;
 
 namespace Puck.Laws;
@@ -44,7 +48,7 @@ public static class ExampleLaws {
         """;
 
     public static void Hold() {
-        Assert.Equal("F.puck:5 F.puck:5", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "a line that does not hold is said by both");
+        Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "a line that does not hold is said by both");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "an argument with an effect is evaluated once");
         string[] system = ["src/stub/cas.puck", "src/stub/gates.puck", "src/stub/host.puck", "src/stub/http.puck", "src/stub/map.puck", "src/stub/pkm.puck", "src/stub/plan.puck", "src/stub/pool.puck", "src/stub/release.puck",
             "src/stub/stub.puck", $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
@@ -64,17 +68,94 @@ public static class ExampleLaws {
         Assert.True(c.All.Count == 0, string.Join('\n', c.All));
         var wrong = new List<string>();
         count = 0;
-        foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add(m.Source.Path))) {
+        foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add($"{m.Source.Path}:{m.Name}"))) {
             var pir = Lowering.Lower(m);
             string[] names = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(".example", StringComparison.Ordinal))];
-            using var native = Native.Load(pir, names);
             foreach (var name in names) {
-                foreach (var line in new[] { (long)new Interpreter(pir, []) { Steps = Most }.Call(name)[0][0], (uint)native.Call(name) }) {
-                    if (line != 0) wrong.Add($"{m.Source.Path}:{line}");
+                var report = new byte[ExampleReport.Size];
+                var interpreter = new Interpreter(pir, report) { MemoryBase = 4096, Steps = Most };
+                try {
+                    if (interpreter.Call(name, [interpreter.MemoryBase])[0][0] != 0) wrong.Add(Failure(m.Source.Path, report));
+                } catch (Exception e) {
+                    wrong.Add($"{Failure(m.Source.Path, report)} in {name}: {e.Message}");
+                    continue;
                 }
+                if (NativeFailure(pir, name, m.Source.Path) is { } failure) wrong.Add(failure);
             }
             count += names.Length;
         }
         return wrong;
+    }
+
+    static string Failure(string path, byte[] report) {
+        var where = $"{path}:{BinaryPrimitives.ReadUInt32LittleEndian(report.AsSpan(ExampleReport.Line))}";
+        if (report[ExampleReport.Type] == 0) return where;
+        var type = PType.Of((Kind)report[ExampleReport.Type]);
+        string Value(int offset) => Literals.Print(type, BinaryPrimitives.ReadUInt128LittleEndian(report.AsSpan(offset)));
+        return $"{where} ({Value(ExampleReport.Left)} == {Value(ExampleReport.Right)})";
+    }
+
+    // A raw memory access may trap only on the machine. A separate process leaves the line in the shared report
+    // even when the OS ends the call. Only the example's own code goes across, with no world, host or other imports.
+    static string? NativeFailure(Module pir, string name, string path) {
+        var directory = Scratch.Fresh("example");
+        File.WriteAllText(Path.Combine(directory, "code"), Printer.Print(Inliner.Reached(pir, [name])));
+        var file = Path.Combine(directory, "report");
+        File.WriteAllBytes(file, new byte[ExampleReport.Size]);
+        using var child = Process.Start(new ProcessStartInfo("dotnet") {
+            ArgumentList = { typeof(Runner).Assembly.Location, "--example", name, directory },
+            UseShellExecute = false, CreateNoWindow = true,
+        })!;
+        if (!child.WaitForExit(10000)) {
+            child.Kill();
+            child.WaitForExit();
+        }
+        if (child.ExitCode == 0) return null;
+        var where = Failure(path, File.ReadAllBytes(file));
+        return child.ExitCode switch {
+            1 => where,
+            2 => $"{where} in {name}: native execution exceeded {Most} steps",
+            _ => $"{where} in {name}: native execution stopped (exit {child.ExitCode})",
+        };
+    }
+
+    const string Counter = "example.steps";
+    static long left;
+
+    [UnmanagedCallersOnly]
+    static void Charge(uint count) {
+        if ((left -= count) < 0) Environment.Exit(2);
+    }
+
+    // A region executes every instruction it contains once per entry, including its terminator. Nested regions
+    // are charged on entry in turn. This bounds the actual path even if a pointer comparison differs between runs.
+    internal static unsafe int Machine(string name, string directory) {
+        var module = Pir.Parser.Parse(File.ReadAllText(Path.Combine(directory, "code")));
+        Verifier.Verify(module);
+        int next = 0;
+        Region Counted(Region region) {
+            var steps = new Value($"example.steps.{next++}", PType.U32);
+            Instr[] start = [new Const(steps, new UInt128[] { (uint)region.Body.Count }), new Call(Seq<Value>.Empty, Counter, new[] { steps })];
+            return region with { Body = start.Concat(region.Body.Select(i => i switch {
+                If b => b with { Then = Counted(b.Then), Else = b.Else is null ? null : Counted(b.Else) },
+                Loop l => l with { Body = Counted(l.Body) },
+                _ => i,
+            })).ToArray() };
+        }
+        var counted = module with {
+            Functions = module.Functions.Select(f => f with { Body = Counted(f.Body), Effect = Effect.Node }).ToArray(),
+            Externals = new[] { new External(Counter, Native.Platform, "laws", Counter, null, new[] { PType.U32 }, Seq<PType>.Empty, false, Effect.Node) },
+        };
+        using var native = Native.Load(counted, [name], new Dictionary<string, nint> { [Counter] = (nint)(delegate* unmanaged<uint, void>)&Charge });
+        using var map = MemoryMappedFile.CreateFromFile(Path.Combine(directory, "report"), FileMode.Open);
+        using var view = map.CreateViewAccessor();
+        byte* at = null;
+        view.SafeMemoryMappedViewHandle.AcquirePointer(ref at);
+        try {
+            left = Most;
+            return native.Call(name, (long)at) == 0 ? 0 : 1;
+        } finally {
+            view.SafeMemoryMappedViewHandle.ReleasePointer();
+        }
     }
 }

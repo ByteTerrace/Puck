@@ -360,6 +360,7 @@ public sealed partial class Checker {
             return null;
         }
         Ty element = tableTypes.TryGetValue(table.Name, out var named) ? named : new Ty.Plain(table.Element);
+        Tabled(s);
         current.Effect |= Effect.Sim;
         return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(table.Values.Count), null);
     }

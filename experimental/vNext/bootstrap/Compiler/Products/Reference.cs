@@ -1,0 +1,174 @@
+using System.Text;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// The reference: a page for each module of some programs, with what it exports, what is said of it, and which code of them all uses it. The names are
+/// the checker's own (<see cref="ModuleSymbol.References"/>); here they are joined over the programs and turned around.
+/// </summary>
+public sealed class ReferencePages {
+    /// <summary>A module or an interface, in whichever programs have it.</summary>
+    sealed class Page(string file, Syntax syntax) {
+        public string File { get; } = file;
+        public Syntax Syntax { get; } = syntax;
+        public string Name { get; } = Checker.NameOf(syntax, 1) ?? "";
+        public ModuleInterface? Face { get; set; }
+        /// <summary>What its code uses of other items, and what uses its own: the module at the other end, and the name as it stands.</summary>
+        public HashSet<(Page To, Reference Name)> Out { get; } = [];
+        public HashSet<(Page From, Reference Name)> In { get; } = [];
+        /// <summary>The functions at which a node is entered.</summary>
+        public HashSet<string> Entered { get; } = [];
+    }
+
+    readonly Dictionary<(string File, string Name), Page> pages = [];
+    readonly bool places;
+
+    /// <summary>Writes the pages of programs that check, or gives what is wrong. With <paramref name="places"/> each use has its file and line.</summary>
+    public static IReadOnlyList<Diagnostic> Write(IReadOnlyList<IReadOnlyList<string>> programs, string directory, bool places, Action<string> wrote) {
+        var all = programs.Select(Files.Find).ToList();
+        var root = Files.Root([.. all.SelectMany(f => f)]);
+        var made = new ReferencePages(places);
+        var told = new List<(Page, Reference, Dictionary<string, List<Page>>)>();
+        foreach (var files in all) {
+            var sources = files.Select(f => Files.Read(root, f)).ToList();
+            var c = new Session().Check(sources);
+            if (c.All.Count > 0) {
+                return c.All;
+            }
+            told.AddRange(made.Read(sources, c));
+        }
+        foreach (var (from, name, names) in told) {
+            made.Join(from, name, names);
+        }
+        foreach (var p in made.pages.Values) {
+            var path = Path.Combine(directory, Path.GetDirectoryName(p.File)!, $"{p.Name}.md");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, made.Text(p), new UTF8Encoding(false));
+            wrote(path);
+        }
+        return [];
+    }
+
+    ReferencePages(bool places) => this.places = places;
+
+    /// <summary>One program's modules, and each name in them with the modules that a name means there: an interface's are those that implement it.</summary>
+    List<(Page, Reference, Dictionary<string, List<Page>>)> Read(List<Source> sources, Compiled c) {
+        var (names, told) = (new Dictionary<string, List<Page>>(StringComparer.Ordinal), new List<(Page, Reference, Dictionary<string, List<Page>>)>());
+        var faces = c.Modules.ToDictionary(m => m.Key, m => (ModuleInterface?)m.Value.Interface, StringComparer.Ordinal);
+        foreach (var top in sources.SelectMany(s => Parser.Parse(s, new Diagnostics()).Root.Nodes)) {
+            if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
+                var key = (top.Tree.Source.Path, Checker.NameOf(top, 1)!);
+                if (!pages.TryGetValue(key, out var page)) {
+                    pages.Add(key, page = new Page(key.Path, top));
+                }
+                page.Face ??= faces.GetValueOrDefault(page.Name);
+                names.TryAdd(page.Name, []);
+                names[page.Name].Add(page);
+                if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
+                    told.AddRange(symbol.References.Select(r => (page, r, names)));
+                    if (symbol.Implements is { } face) {
+                        names.TryAdd(face, []);
+                        names[face].Add(page);
+                    }
+                }
+            }
+            foreach (var entry in top.All(SyntaxKind.NodeEntry).Select(e => e.Child(SyntaxKind.Instance)!.Value)) {
+                names.GetValueOrDefault(Checker.NameOf(entry, entry.Token(TokenKind.Colon) is null ? 0 : 1)!)?.ForEach(p => p.Entered.Add("run"));
+            }
+        }
+        foreach (var tree in sources.Select(s => Parser.Parse(s, new Diagnostics()))) {
+            Words.Check(tree, faces, new Diagnostics(), (module, name) => told.Add((pages[(tree.Source.Path, module)], name, names)));
+        }
+        return told;
+    }
+
+    void Join(Page from, Reference name, Dictionary<string, List<Page>> names) {
+        // The host's entries are the stub's functions, where its program is one of these.
+        var to = name.Module switch { "" => [from], "host" => pages.Values.Where(p => p.Name == "Host").ToList(), var m => names.GetValueOrDefault(m) ?? [] };
+        foreach (var p in to) {
+            from.Out.Add((p, name));
+            p.In.Add((from, name));
+        }
+    }
+
+    // ---- a page
+
+    static string First(string words) => words.Split('\n')[0] is var line && line.IndexOf(". ", StringComparison.Ordinal) is >= 0 and var end ? line[..(end + 1)] : line;
+
+    static string Does(Effect effect) => effect.HasFlag(Effect.Node) ? "is node code: a tick or a shader cannot call it" : effect.HasFlag(Effect.Floats) ? "computes in floats, so a tick cannot call it"
+        : effect.HasFlag(Effect.Sim) ? "reads only the memory it is given, so a tick may call it" : "only computes, so a tick may call it";
+
+    string Text(Page p) {
+        var (text, items) = (new StringBuilder($"# {p.Name}\n"), Words.Seen(p.Syntax).ToList());
+        void Say(string words) => text.Append(words.Length == 0 ? "" : $"\n{words}\n");
+        Say(Words.Said(p.Syntax));
+        var effects = p.Face?.Exports.ToDictionary(e => e.Name, e => Does(e.Effect), StringComparer.Ordinal) ?? [];
+        var alike = effects.Values.Distinct().Count() == 1 && effects.Count > 1;
+        Say(alike ? $"Every function here {effects.Values.First()}." : "");
+        if (p.Syntax.Child(SyntaxKind.Entry) is not null) {
+            Say($"A program. Its entry calls {Counted(p.Out.Where(o => o.Name.Owner == "entry" && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name)))}.");
+        }
+        if (items.Count > 0) {
+            text.Append("\n| Name | |\n|---|---|\n").Append(string.Concat(items.Select(i => $"| [`{NameOf(i)}`](#{NameOf(i).ToLowerInvariant()}) | {First(Words.Said(i)).Replace("|", "\\|", StringComparison.Ordinal)} |\n")));
+        }
+        foreach (var item in items) {
+            var name = NameOf(item);
+            var head = item.Child(SyntaxKind.Block) is { } body ? item.Tree.Source.Slice(new Span(item.Span.Start, body.Span.Start)).TrimEnd() : item.Text;
+            text.Append($"\n## {name}\n\n```puck\n{head}\n```\n");
+            Say(Words.Said(item));
+            Say(Given(p, item));
+            if (p.Syntax.Nodes.SkipWhile(n => n.First < item.End).FirstOrDefault() is { Tree: not null, Kind: SyntaxKind.Example } example) {
+                Say($"```puck\n{example.Text}\n```");
+            }
+            Say(alike || !effects.TryGetValue(name, out var does) ? "" : $"It {does}.");
+            Say(string.Join("\n\n", Links(p, item, name).Where(l => l.Length > 0)));
+        }
+        return text.ToString();
+    }
+
+    static string NameOf(Syntax item) => item.TextOf(item.Declared!.Value);
+
+    /// <summary>What a function may give, where that is an enum: its names with what is said of each.</summary>
+    string Given(Page p, Syntax item) {
+        if (item.Kind is not (SyntaxKind.Function or SyntaxKind.InterfaceFunction) || item.Nodes.LastOrDefault(n => n.Kind == SyntaxKind.NamedType) is not { Tree: not null } result) {
+            return "";
+        }
+        var path = result.Text.Split('.');
+        var of = path.Length == 1 ? p : p.Out.Select(o => o.To).FirstOrDefault(o => o.Name == path[0]);
+        return of?.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Enum && n.Declared is { } d && n.TextOf(d) == path[^1]) is { Tree: not null } given
+            ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Words.Said(v) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
+    }
+
+    /// <summary>What an item calls, what uses it, and how it is entered where no call is.</summary>
+    IEnumerable<string> Links(Page p, Syntax item, string name) {
+        var function = item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction;
+        string[] takes = [.. item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(x => x.Nodes[^1].Text) ?? []];
+        var mine = p.In.Where(u => u.Name.Name == name && (u.From != p || u.Name.Owner != name)).ToList();
+        var entered = p.Entered.Contains(name) ? "The stub enters a node here." : mine.Count == 0 && takes is ["Host", "ptr" or "&State", "u64"] ? "A thread starts here (`host.thread`)." : "";
+        yield return entered;
+        yield return Line("Calls", p.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name, o.Name, p)), function);
+        yield return Line(function ? "Called by" : "Used by", mine.Where(u => function ? u.Name.Use == Uses.Calls : u.Name.Use != Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
+        yield return Line("Its address is taken by", mine.Where(u => function && u.Name.Use == Uses.Addresses).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), function);
+        yield return Line("Mentioned by", mine.Where(u => u.Name.Use == Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
+        if (mine.Count == 0 && entered.Length == 0) {
+            yield return "Nothing else in these programs uses it.";
+        }
+    }
+
+    string Line(string what, IEnumerable<(Page Module, string Item, Reference Name, Page In)> links, bool wanted) {
+        var all = links.ToList();
+        if (!wanted || all.Count == 0) {
+            return "";
+        }
+        var line = $"{what} {Counted(all.Select(l => (l.Module, l.Item)))}.";
+        return !places ? line : line + "\n" + string.Concat(all.Select(l => (l.In.File, l.In.Syntax.Tree.Source.Position(l.Name.At.Start).Line, l.Name)).OrderBy(x => x.File, StringComparer.Ordinal).ThenBy(x => x.Line)
+            .Select(x => $"\n- {x.File}:{x.Line}, `{x.Name.Owner}` {x.Name.Use.ToString().ToLowerInvariant()} {(x.Name.Member is { } m ? $"`{x.Name.Name}.{m}`" : $"`{x.Name.Name}`")}"));
+    }
+
+    /// <summary>By module, how often, and by which items of it.</summary>
+    static string Counted(IEnumerable<(Page Module, string Item)> links) => string.Join("; ", links.GroupBy(l => l.Module).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.File, StringComparer.Ordinal).Select(g => {
+        var items = g.Select(l => l.Item).Distinct().ToList();
+        return $"{g.Key.Name} {g.Count()} ({string.Join(", ", items.Take(8).Select(i => $"`{i}`"))}{(items.Count > 8 ? $" and {items.Count - 8} more" : "")})";
+    }));
+}

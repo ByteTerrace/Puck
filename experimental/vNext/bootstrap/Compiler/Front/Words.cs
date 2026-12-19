@@ -14,41 +14,43 @@ public sealed partial class Words {
     readonly Tree tree;
     readonly IReadOnlyDictionary<string, ModuleInterface?> faces;
     readonly Diagnostics diagnostics;
-    /// <summary>The places by their first token, and those on one line by their last.</summary>
+    readonly Action<string, Reference>? mention;
+    /// <summary>The places by their first token and by their last, including items the formatter opens.</summary>
     readonly Dictionary<int, Place> above = [], beside = [];
 
-    /// <summary>Checks a file's words. <paramref name="faces"/> has what each module exports, or null for one that did not check.</summary>
-    public static void Check(Tree tree, IReadOnlyDictionary<string, ModuleInterface?> faces, Diagnostics diagnostics) {
+    /// <summary>Checks a file's words. <paramref name="faces"/> has what each module exports, or null for one that did not check; <paramref name="mention"/> is told each name of an item, with its module.</summary>
+    public static void Check(Tree tree, IReadOnlyDictionary<string, ModuleInterface?> faces, Diagnostics diagnostics, Action<string, Reference>? mention = null) {
         if (tree.Source.Text.Contains("///", StringComparison.Ordinal)) {
-            new Words(tree, faces, diagnostics).Check();
+            new Words(tree, faces, diagnostics, mention).Check();
         }
     }
 
-    Words(Tree tree, IReadOnlyDictionary<string, ModuleInterface?> faces, Diagnostics diagnostics) {
-        (this.tree, this.faces, this.diagnostics) = (tree, faces, diagnostics);
+    Words(Tree tree, IReadOnlyDictionary<string, ModuleInterface?> faces, Diagnostics diagnostics, Action<string, Reference>? mention) {
+        (this.tree, this.faces, this.diagnostics, this.mention) = (tree, faces, diagnostics, mention);
         foreach (var top in tree.Root.Nodes) {
             if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
-                above[top.First] = new(top, top, top);
+                above[top.First] = beside[AfterHead(top) - 1] = new(top, top, top);
             }
             foreach (var item in Seen(top)) {
                 foreach (var (n, holder) in Members(item).Select(m => (m, item)).Append((item, top))) {
                     above[n.First] = new(n, holder, top);
-                    if (!n.Text.Contains('\n')) {
-                        beside[n.End - 1] = new(n, holder, top);
-                    }
+                    beside[n.End - 1] = new(n, holder, top);
                 }
             }
         }
     }
 
     /// <summary>What others see of a module, an interface or a world.</summary>
-    static IEnumerable<Syntax> Seen(Syntax top) => top.Nodes.Where(n => top.Kind switch {
+    internal static IEnumerable<Syntax> Seen(Syntax top) => top.Nodes.Where(n => top.Kind switch {
         SyntaxKind.Module => n.Exported, SyntaxKind.Interface => n.Kind == SyntaxKind.InterfaceFunction, _ => n.Kind == SyntaxKind.Export,
     });
 
     static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue) : [];
 
     // ---- the comments
+
+    // The last export's trailing words belong to that export. The module ends its own line before its first item.
+    static int AfterHead(Syntax item) => item.Kind == SyntaxKind.Module && item.Nodes.FirstOrDefault() is { Tree: not null } first ? first.First : item.End;
 
     /// <summary>The lines of <c>///</c> before a token: those that end the line before it, then each run of lines above it.</summary>
     static IEnumerable<(bool Beside, List<Span> Lines)> Comments(Tree tree, int token) {
@@ -89,7 +91,7 @@ public sealed partial class Words {
     }
 
     [GeneratedRegex(@"""(?:[^""\\]|\\.)*""|(?<![\w.])(?<name>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?!\s*=[^=]|\w)")] private static partial Regex Name();
-    [GeneratedRegex(@"(?<![\w/:.`-])(?<name>[A-Za-z]\w*_\w+)(?![\w/`])")] private static partial Regex Underscored();
+    [GeneratedRegex(@"(?<![\w/:.`-])(?<name>(?:[A-Za-z_]\w*\.)*[A-Za-z]\w*_\w+)(?![\w/`])")] private static partial Regex Underscored();
 
     /// <summary>The words of one comment: the names between its backticks, which a line may part, and the words that look like names outside them.</summary>
     void Read(Place place, List<Span> lines) {
@@ -107,7 +109,11 @@ public sealed partial class Words {
                             new Edit(new Span(from + g.Index, from + g.Index + g.Length), known ? $"`{g.Value}`" : g.Value.Replace('_', ' '), !known));
                     }
                 } else if (part.Contains(' ') || !part.Contains('/')) {  // a path is none
-                    foreach (var g in Name().Matches(part).Select(m => m.Groups["name"]).Where(g => g.Success && !Free(g.Value) && !Known(place, g.Value.Split('.')))) {
+                    foreach (var g in Name().Matches(part).Select(m => m.Groups["name"]).Where(g => g.Success && !Free(g.Value))) {
+                        if (Known(place, g.Value.Split('.'))) {
+                            Mentioned(place, g.Value.Split('.'), new Span(from + g.Index, from + g.Index + g.Length));
+                            continue;
+                        }
                         var near = Nearest.To(g.Value, Near(place));
                         diagnostics.Add("D002", tree.Source, new Span(from + g.Index, from + g.Index + g.Length),
                             $"'{g.Value}' is no parameter here, and no name of this module or of one it imports" + (near is null ? "" : $"; did you mean '{near}'?"),
@@ -126,61 +132,90 @@ public sealed partial class Words {
     /// <summary>CAPITALS are the system's.</summary>
     static bool Free(string name) => !name.Any(char.IsAsciiLetterLower);
 
-    bool Known(Place p, string[] path) =>
-        Checker.Language.Contains(path[0])
-        || Parameters(p.Item).FirstOrDefault(x => Checker.NameOf(x, 0) == path[0]) is { Tree: not null } given && (path.Length == 1 || Holds(p.Module, given.Nodes[^1], path[1..]))
-        || Members(p.Holder).Any(m => Checker.NameOf(m, 0) == path[0])
-        || Members(p.Item).Any(m => Checker.NameOf(m, 0) == path[0])
-        || path[0] == Checker.NameOf(p.Module, 1) && (path.Length == 1 || Declares(p.Module, path[1..]))
-        || Declares(p.Module, path)
-        || Checker.ImportsOf(p.Module).Any(i => i.Name == path[0]) && (path.Length == 1 || !faces.TryGetValue(path[0], out var face) || face is null || Exports(face, path[1..]));
+    bool Known(Place p, string[] path) {
+        var first = path[0];
+        if (Parameters(p.Item).Concat(Members(p.Holder)).Concat(Members(p.Item)).FirstOrDefault(x => Checker.NameOf(x, 0) == first) is { Tree: not null } local) {
+            return Holds(p.Module, local, path.AsSpan(1));
+        }
+        if (Checker.ImportsOf(p.Module).Any(i => i.Name == first)) {
+            return path.Length == 1 || !faces.TryGetValue(first, out var face) || face is null
+                || (path.Length == 2 ? face.Names.Contains(path[1]) : Holds(face.Type(path[1]), path.AsSpan(2)));
+        }
+        var at = first == Checker.NameOf(p.Module, 1) ? 1 : 0;
+        if (at == path.Length || path.Length == 1 && Checker.Language.Contains(first)) {
+            return true;
+        }
+        var item = Own(p.Module).FirstOrDefault(o => o.Name == path[at]).Item;
+        return item.Tree is not null && Holds(p.Module, item, path.AsSpan(at + 1));
+    }
+
+    /// <summary>Tells of a name that is an item's, and no parameter or member beside the words.</summary>
+    void Mentioned(Place p, string[] path, Span at) {
+        var own = Own(p.Module).Any(o => o.Name == path[0]);
+        var away = !own && path.Length > 1 && Checker.ImportsOf(p.Module).Any(i => i.Name == path[0]);
+        if (mention is not null && (own || away) && Parameters(p.Item).All(x => Checker.NameOf(x, 0) != path[0])) {
+            mention(Checker.NameOf(p.Module, 1)!, new Reference(p.Item == p.Module ? "" : (p.Holder == p.Module ? p.Item : p.Holder) is var of && of.Declared is { } d ? of.TextOf(d) : "", away ? path[0] : "", path[away ? 1 : 0], path.ElementAtOrDefault(away ? 2 : 1), Uses.Mentions, at));
+        }
+    }
 
     static IEnumerable<Syntax> Parameters(Syntax item) => item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? [];
 
     /// <summary>The module's own names, of the items and of what stands in its state and its foreign blocks.</summary>
-    static IEnumerable<(string? Name, Syntax Item)> Own(Syntax module) => module.Nodes.SelectMany(n => n.Kind is SyntaxKind.State or SyntaxKind.Foreign
+    static IEnumerable<(string? Name, Syntax Item)> Own(Syntax module) => module.Nodes.Where(n => n.Kind != SyntaxKind.Import).SelectMany(n => n.Kind is SyntaxKind.State or SyntaxKind.Foreign
         ? n.Nodes.Select(f => (f.Kind == SyntaxKind.Field ? Checker.NameOf(f, 0) : f.Declared is { } d ? f.TextOf(d) : null, f)) : [(n.Declared is { } of ? n.TextOf(of) : null, n)]);
 
-    static bool Declares(Syntax module, string[] path) => Own(module).Any(o => o.Name == path[0] && (path.Length == 1 || Members(o.Item).ToList() is var members && (members.Count == 0 || members.Any(m => Checker.NameOf(m, 0) == path[1]))));
+    /// <summary>Follow each member through local declarations and then, where necessary, the imported type.</summary>
+    bool Holds(Syntax module, Syntax item, ReadOnlySpan<string> path) {
+        while (!path.IsEmpty) {
+            if (item.Kind is SyntaxKind.Parameter or SyntaxKind.Member or SyntaxKind.Field) {
+                var type = item.Nodes.FirstOrDefault();
+                if (type is { Tree: not null, Kind: SyntaxKind.ReferenceType }) {
+                    type = type.Nodes.FirstOrDefault();
+                }
+                if (type.Tree is null || type.Kind != SyntaxKind.NamedType || Checker.NameOf(type, 0) is not { } name) {
+                    return false;
+                }
+                if (Checker.NameOf(type, 1) is { } imported) {
+                    return !faces.TryGetValue(name, out var face) || face is null || Holds(face.Type(imported), path);
+                }
+                if (name == "Host") {
+                    var entry = path[0];
+                    return path.Length == 1 && Puck.Formats.HostTable.Entries.Any(e => e.Name == entry);
+                }
+                item = module.Nodes.FirstOrDefault(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && Checker.NameOf(n, n.Exported ? 2 : 1) == name);
+                if (item.Tree is null && name == "State") {
+                    item = module.Child(SyntaxKind.State) ?? default;
+                }
+                if (item.Tree is null) { return false; }
+            }
+            var member = path[0];
+            item = (item.Kind == SyntaxKind.State ? item.All(SyntaxKind.Field) : Members(item)).FirstOrDefault(m => Checker.NameOf(m, 0) == member);
+            if (item.Tree is null) { return false; }
+            path = path[1..];
+        }
+        return true;
+    }
 
-    /// <summary>Whether a parameter's type has a member, where it is a struct this module or an import declares.</summary>
-    bool Holds(Syntax module, Syntax type, string[] path) => type.Text.TrimStart('&').Split('.') is var of && (of.Length == 1
-        ? of[0] == "Host" ? Puck.Formats.HostTable.Entries.Any(e => e.Name == path[0]) : of[0] == "State" || Declares(module, [of[0], path[0]]) : !faces.TryGetValue(of[0], out var face) || face is null || Exports(face, [of[1], path[0]]));
-
-    static bool Exports(ModuleInterface face, string[] path) => face.Type(path[0]) switch {
-        Ty.Enum e => path.Length == 1 || e.Values.Any(v => v.Name == path[1]),
-        Ty.Record r => path.Length == 1 || r.Find(path[1]) >= 0,
-        _ => face.Names.Contains(path[0]),
-    };
+    static bool Holds(Ty? type, ReadOnlySpan<string> path) {
+        while (!path.IsEmpty) {
+            if (type is Ty.Enum e) { return path.Length == 1 && e.Find(path[0]) != null; }
+            if (type is not Ty.Record r || r.Find(path[0]) is not (>= 0 and var at)) { return false; }
+            type = r.Members[at].Type;
+            path = path[1..];
+        }
+        return true;
+    }
 
     IEnumerable<string> Near(Place p) => Parameters(p.Item).Select(x => Checker.NameOf(x, 0)).Concat(Members(p.Holder).Concat(Members(p.Item)).Select(m => Checker.NameOf(m, 0))).Concat(Own(p.Module).Select(o => o.Name)).OfType<string>()
         .Concat(Checker.ImportsOf(p.Module).SelectMany(i => faces.GetValueOrDefault(i.Name) is { } face ? face.Names.Select(n => $"{i.Name}.{n}").Append(i.Name) : [i.Name]));
 
-    // ---- the reference
-
     /// <summary>What is said of an item, a paragraph to a line.</summary>
-    static string Said(Syntax item) {
+    internal static string Said(Syntax item) {
         var (tree, text) = (item.Tree, new StringBuilder());
-        var lines = Comments(tree, item.First).Where(c => !c.Beside).TakeLast(1).Concat(Comments(tree, item.End).Where(c => c.Beside)).SelectMany(c => c.Lines);
+        var lines = Comments(tree, item.First).Where(c => !c.Beside).TakeLast(1).Concat(Comments(tree, AfterHead(item)).Where(c => c.Beside)).SelectMany(c => c.Lines);
         foreach (var l in lines.Select(l => tree.Source.Slice(new Span(l.Start + 3, l.End)))) {
             text.Append(l.Length == 0 ? "\n\n" : l.StartsWith("    ", StringComparison.Ordinal) ? $"\n{l}" : text.Length == 0 || text[^1] == '\n' ? l.Trim() : $" {l.Trim()}");
         }
         return text.ToString();
-    }
-
-    /// <summary>A module's page: what it exports, as it is written, with what is said of it.</summary>
-    public static string Page(Syntax module) {
-        var page = new StringBuilder($"# {Checker.NameOf(module, 1)}\n");
-        void Say(string words) => page.Append(words.Length == 0 ? "" : $"\n{words}\n");
-        Say(Said(module));
-        foreach (var item in Seen(module)) {
-            var head = item.Child(SyntaxKind.Block) is { } body ? item.Tree.Source.Slice(new Span(item.Span.Start, body.Span.Start)).TrimEnd() : item.Text;
-            page.Append($"\n## {item.TextOf(item.Declared!.Value)}\n\n```puck\n{head}\n```\n");
-            Say(Said(item));
-            if (module.Nodes.SkipWhile(n => n.First < item.End).FirstOrDefault() is { Tree: not null, Kind: SyntaxKind.Example } example) {
-                page.Append($"\n```puck\n{example.Text}\n```\n");
-            }
-        }
-        return page.ToString();
     }
 }

@@ -15,6 +15,8 @@ namespace Puck.Pir;
 public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
+    /// <summary>The first address backed by Memory. A caller may leave null unmapped.</summary>
+    public int MemoryBase { get; init; }
     /// <summary>Told of each fact that a run puts to a value, with the value: how a law learns which were tried, and how near their ends.</summary>
     public Action<Prove, BigInteger[]>? Tried { get; init; }
 
@@ -65,6 +67,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) {
         foreach (var i in body) {
+            // Count terminators as well, so even a loop containing only next consumes its budget.
+            if (--Steps < 0) {
+                throw new InvalidOperationException("it takes more steps than it was given");
+            }
             switch (i) {
                 case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
                 case Next n: values = [.. n.Values.Select(v => env[v.Name]), .. (n.While is { } w ? [env[w.Name]] : Array.Empty<BigInteger[]>())]; return n;
@@ -76,9 +82,6 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
-        if (--Steps < 0) {
-            throw new InvalidOperationException("it takes more steps than it was given");
-        }
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
         // An address is 64 bits and wraps as the processor's do (spec/pir.md §3.2).
@@ -359,7 +362,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     static int Size(PType t) => t.Width / 8;
 
-    Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at) : at < Statics ? frames.AsSpan(at - Frames, top - (at - Frames)) : statics.AsSpan(at - Statics);
+    Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at - MemoryBase) : at < Statics ? frames.AsSpan(at - Frames, top - (at - Frames)) : statics.AsSpan(at - Statics);
 
     /// <summary>Where a table's bytes or a cell's 64 zeros lie among the statics, placed when first asked for.</summary>
     int Placed(string symbol) {

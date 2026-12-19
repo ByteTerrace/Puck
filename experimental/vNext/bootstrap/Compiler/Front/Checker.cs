@@ -83,6 +83,7 @@ public sealed partial class Checker {
     public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false) {
         var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples };
         c.Module();
+        c.module.References = c.Owned();
         return c.module;
     }
 
@@ -693,12 +694,14 @@ public sealed partial class Checker {
             if (Imported(name, n.Span, Stand(s.Span, "ptr")) is not { } face || s.Token(TokenKind.Name, 1) is not { } member) {
                 return Ty.Unknown;
             }
+            Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
             return face.Type(s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }
         if (Plains.TryGetValue(name, out var plain)) {
             return plain;
         }
         if (Own(name, s.Span) is { } own) {
+            Noted(n.Span, own, null, Uses.Types);
             return own;
         }
         if (name is "pool" or "handle" or "stream" or "array") {
