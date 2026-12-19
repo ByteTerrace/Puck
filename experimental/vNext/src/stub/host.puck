@@ -1,7 +1,7 @@
 // The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 32 entries, each a Puck
 // function of the stub. Entries v1's slice does not use yet answer as their contracts say for "none" (0, null, a failure
 // code), so a node that calls them sees a refusal, never a crash.
-module Host
+raw module Host
 import Os
 import Cas
 import Map

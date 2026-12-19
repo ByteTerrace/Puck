@@ -4,7 +4,7 @@
 /// are done, which needs no extension: an image presented later was acquired again and waited for.
 // It is destroyed only during handover or under the gate: a layer such as MangoHud frees a swapchain's state in vkDestroySwapchainKHR while its
 // acquire and present hooks still use it, which Vulkan allows (spec/frame.md §1).
-module Swapchains
+raw module Swapchains
 import Device
 import Pacer
 import Vk

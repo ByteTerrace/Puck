@@ -1,7 +1,7 @@
 /// The Linux side of Os, what the node asks of a platform: a window through libxcb, the gamepad through evdev, and the
 /// display's refreshes from the kernel (DRM). Every library is loaded by name, so a machine without one opens no window
 /// and runs on.
-module Linux implements Os
+raw module Linux implements Os
 
 foreign sysv {
   fn xcb_connect(display: ptr, screen: ptr) -> ptr

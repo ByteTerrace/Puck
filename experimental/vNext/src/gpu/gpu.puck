@@ -4,7 +4,7 @@
 /// The parts have a module each: `Device`, `Swapchains`, `Pacer`, `Drawing`, and `Vk` for Vulkan's own names. Each
 /// keeps its memory in a block that it exports, and a call takes the blocks that it may write. The frame thread makes
 /// nothing, destroys nothing, and bounds its waits by `frame_bound_ns`.
-module Gpu
+raw module Gpu
 import Device
 import Drawing
 import Os

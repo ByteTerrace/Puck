@@ -79,8 +79,21 @@ public static class Composer {
             diagnostics.Add("W011", world.Source, limit.Span, $"'worlds' is {owner.Worlds}, and the world table in {entry.Module}'s state holds {table.Count}; make them one number", new Edit(limit.Span, $"{table.Count}"));
             return null;
         }
+        var root = world.Node is null ? null : modules[world.Instances.Single(i => i.Key == world.Node.Entry).Module];
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? Denied(ModuleProduct m) {
+            if (!seen.Add(m.Name)) return null;
+            if (m.Interface.Raw && (root is null || !root.Allows(m))) return m.Name;
+            return m.Imports.Where(modules.ContainsKey).Select(name => Denied(modules[name])).FirstOrDefault(name => name is not null);
+        }
         var code = new List<CodeEntry>();
         foreach (var i in world.Instances) {
+            if (Denied(modules[i.Module]) is { } raw) {
+                diagnostics.Add("W013", world.Source, i.Span, root is null
+                    ? $"'{raw}' is raw; worlds have no bare addresses, use views instead"
+                    : $"'{raw}' is raw; name it in the takes list of '{root.Name}' or use views");
+                return null;
+            }
             if (Native(modules[i.Module], modules) is { } native) {
                 var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
                 diagnostics.Add("W008", world.Source, i.Span, $"'{native}' imports from the OS, which only a program does; {(world.Node is null ? "a world's modules reach it through the node" : "a node finds each function with host.sym")}", new Edit(placed.Span, ""));
@@ -94,12 +107,12 @@ public static class Composer {
         }
         // An import of a declared interface binds to the one implementation the plan instances (spec/plan.md §1), never to
         // whichever implementer the session compiled first; a plain module import binds to that module.
-        var declared = modules.Values.Where(m => m.Implements is not null).GroupBy(m => m.Interface.Hash).ToDictionary(g => g.Key, g => g.ToList());
-        var instanced = world.Instances.Select(i => modules[i.Module]).Where(m => m.Implements is not null).DistinctBy(m => m.Name).GroupBy(m => m.Interface.Hash).ToDictionary(g => g.Key, g => g.ToList());
+        var declared = modules.Values.Where(m => m.Implements is not null).GroupBy(m => m.Interface.BindingHash).ToDictionary(g => g.Key, g => g.ToList());
+        var instanced = world.Instances.Select(i => modules[i.Module]).Where(m => m.Implements is not null).DistinctBy(m => m.Name).GroupBy(m => m.Interface.BindingHash).ToDictionary(g => g.Key, g => g.ToList());
         var unbound = false;
         ModuleProduct Target(ModuleProduct importer, Digest face) {
             if (!declared.TryGetValue(face, out var implementers)) {
-                return modules.Values.First(x => x.Interface.Hash == face);
+                return modules.Values.First(x => x.Interface.BindingHash == face);
             }
             var here = instanced.GetValueOrDefault(face) ?? [];
             if (here.Count == 1) {

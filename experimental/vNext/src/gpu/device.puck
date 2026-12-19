@@ -1,6 +1,6 @@
 /// Vulkan's instance on the platform's window, the first device of Vulkan 1.3 that presents to it, and what both can
 /// do. It is made once, before the other threads start; only a lost surface is made anew, by the worker.
-module Device
+raw module Device
 import Bytes
 import Os
 import Vk

@@ -1,6 +1,6 @@
 /// When each frame starts (spec/frame.md §6), from times alone on the clock that the host gives: when the display last
 /// refreshed, and when a wait for a present came back. The frame thread runs all of it and writes every field.
-module Pacer
+raw module Pacer
 
 /// The longest that the frame thread waits for one thing: 100 ms.
 export const timeout: u64 = 100000000
