@@ -137,6 +137,32 @@ public static class StdLaws {
             }
             return 0
           }
+          if Bytes.equal(mode, "bench", 6) {
+            // The batch file's first case, verified repeat times; one line each, its nanoseconds.
+            let all = Os.reserve(1048576)
+            let file3 = Os.open_read(path)
+            let total = Os.read(file3, all, 1048576)
+            let repeat_text = stack(32)
+            if Os.argument(start, 3, repeat_text, 32) == 18446744073709551615 { return 9 }
+            let repeats = Bytes.number(repeat_text, Bytes.length(repeat_text, 20))
+            let key_length = u64(load(u32, all))
+            let key = all + 4
+            let signature = key + key_length + 4
+            let signature_length = u64(load(u32, key + key_length))
+            let message = signature + signature_length + 4
+            let message_length = u64(load(u32, signature + signature_length))
+            let text = stack(32)
+            for i in 0..min(repeats, 100000) bound 100000 {
+              let before = Os.now_ns()
+              let ok = P384.verify(message, message_length, signature, key)
+              let after = Os.now_ns()
+              if not ok { return 6 }
+              Bytes.decimal(text, wrap(after - before))
+              Os.out(text, Bytes.length(text, 30))
+              Os.out("\n", 1)
+            }
+            return 0
+          }
           if Bytes.equal(mode, "verify", 7) {
             let message_path = stack(1024)
             let signature_path = stack(1024)
@@ -355,5 +381,51 @@ public static class StdLaws {
         }
         Console.WriteLine($"std/p384-references: {cases.Count} cases, {cases.Count - byRule.Count} with the reference's verdict, {byRule.Count} valid there refused by rule here (s above floor(n/2), spec/release.md section 0)");
         Assert.True(byRule.Count < cases.Count / 2, "high-s refusals are the exception");
+    }
+
+    /// <summary>
+    /// A measurement for M9 (src/std/README.md): one P-384 verification in the language against .NET's ECDsa on this
+    /// machine, each the median of 400 after 20 warm-up runs, printed with its spread. The bar it holds: the language's
+    /// median within 20 times .NET's.
+    /// </summary>
+    [Law("std/p384-bench", Slow = true)]
+    public static void P384Bench() {
+        var program = StubLaws.LinkProgram("p384-bench", P384Check);
+        var dir = Path.GetDirectoryName(program)!;
+        var secret = Puck.Crypto.EcdsaP384.NewSecretKey();
+        var key = Puck.Crypto.EcdsaP384.PublicKey(secret);
+        var message = Encoding.ASCII.GetBytes(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "manifest-1.txt")));
+        var signature = Puck.Crypto.EcdsaP384.Sign(secret, message);
+        var input = new MemoryStream();
+        foreach (var part in new[] { key, signature, message }) {
+            input.Write(BitConverter.GetBytes((uint)part.Length));
+            input.Write(part);
+        }
+        var file = Path.Combine(dir, "bench");
+        File.WriteAllBytes(file, input.ToArray());
+        var (exit, output) = StubLaws.RunProgram(program, "bench", file, "420");
+        Assert.Equal(0, exit, "the bench run's exit code (6: a verification failed)");
+        var language = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(20).Select(s => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture) / 1e3).Order().ToArray();
+        using var ecdsa = System.Security.Cryptography.ECDsa.Create(new System.Security.Cryptography.ECParameters {
+            Curve = System.Security.Cryptography.ECCurve.NamedCurves.nistP384,
+            Q = new System.Security.Cryptography.ECPoint { X = key[1..49], Y = key[49..] },
+        });
+        var dotnet = new List<double>();
+        for (var i = 0; i < 420; i++) {
+            var t = System.Diagnostics.Stopwatch.GetTimestamp();
+            var ok = ecdsa.VerifyData(message, signature, System.Security.Cryptography.HashAlgorithmName.SHA384, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            var us = System.Diagnostics.Stopwatch.GetElapsedTime(t).TotalMicroseconds;
+            Assert.True(ok, ".NET verifies it");
+            if (i >= 20) {
+                dotnet.Add(us);
+            }
+        }
+        var net = dotnet.Order().ToArray();
+        string Row(string who, double[] v) => $"{who,-10} median {v[v.Length / 2],8:0.0} us   p10 {v[v.Length / 10],8:0.0}   p90 {v[v.Length * 9 / 10],8:0.0}   min {v[0],8:0.0}   max {v[^1],9:0.0}";
+        Console.WriteLine($"std/p384-bench: one P-384 SHA-384 verification of a {message.Length}-byte manifest, 400 runs after 20 warm-up");
+        Console.WriteLine(Row("language", language));
+        Console.WriteLine(Row(".NET", net));
+        Console.WriteLine($"ratio      {language[language.Length / 2] / net[net.Length / 2]:0.00}");
+        Assert.True(language[language.Length / 2] < 20 * net[net.Length / 2], "the language's median is within 20 times .NET's");
     }
 }
