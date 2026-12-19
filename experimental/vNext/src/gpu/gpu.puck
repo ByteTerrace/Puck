@@ -67,6 +67,7 @@ foreign c {
   fn timing_queue_size(device: ptr, swapchain: u64, size: u32) -> i32
   fn time_domains(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
   fn past_timing(device: ptr, info: ptr, props: ptr) -> i32
+  fn timing_properties(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
 }
 
 // ---- the gpu block
@@ -139,6 +140,8 @@ const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, th
 const scanouts: u64 = 232      // count of scan-out timestamps
 const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
 const scan_domains: u64 = 21504 // after the program slots: each one's clock and swapchain serial, u32 each
+const refresh_duration: u64 = 240  // u64: the swapchain's refreshDuration, ns (VK_EXT_present_timing), 0 unknown
+const refresh_interval: u64 = 248  // u64: its refreshInterval, ns (VK_EXT_present_timing)
 
 // a chain
 const c_handle: u64 = 0
@@ -219,7 +222,8 @@ const e_queue: u64 = 52
 const e_timing_queue: u64 = 53
 const e_time_domains: u64 = 54
 const e_past_timing: u64 = 55
-const e_count: u32 = 56
+const e_timing_properties: u64 = 56
+const e_count: u32 = 57
 
 fn f(gpu: ptr, e: u64) -> ptr { return load(ptr, gpu + vk + (e & 63) * 8) }
 
@@ -551,6 +555,7 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
     entry(gpu, gdpa_, d, e_timing_queue, "vkSetSwapchainPresentTimingQueueSizeEXT")
     entry(gpu, gdpa_, d, e_time_domains, "vkGetSwapchainTimeDomainPropertiesEXT")
     entry(gpu, gdpa_, d, e_past_timing, "vkGetPastPresentationTimingEXT")
+    entry(gpu, gdpa_, d, e_timing_properties, "vkGetSwapchainTimingPropertiesEXT")
   }
   get_queue(f(gpu, e_queue), d, load(u32, gpu + family), 0, out)
   store(ptr, gpu + queue, load(ptr, out))
@@ -763,6 +768,14 @@ fn poll_scanout(gpu: ptr, c: ptr) {
   store(u32, props + 32, 8)
   store(ptr, props + 40, timings)
   if past_timing(f(gpu, e_past_timing), dev(gpu), info, props) < 0 { return }
+  // the display's refresh as the surface reports it (a variable-refresh display's interval differs from its duration)
+  let tp = stack(32)
+  zero(tp, 32)
+  store(u32, tp, 1000208001)
+  if timing_properties(f(gpu, e_timing_properties), dev(gpu), load(u64, c + c_handle), tp, null) >= 0 {
+    store(u64, gpu + refresh_duration, load(u64, tp + 16))
+    store(u64, gpu + refresh_interval, load(u64, tp + 24))
+  }
   let n = min(load(u32, props + 32), 8)
   for i in 0..n bound 8 {
     let t = timings + u64(i) * 72

@@ -13,6 +13,30 @@ namespace Puck.Laws;
 public static unsafe class GpuLinuxLaws {
     const int Block = 65536;
 
+    /// <summary>
+    /// Whether the display refreshes at a variable rate, and how that is known: gamescope's root atoms
+    /// (STEAM_GAMESCOPE_VRR_ENABLED, _SUPPORTED), KDE's output report (kscreen-doctor's Vrr line), or not at all (null).
+    /// </summary>
+    static (bool? Variable, string How) Vrr(string compositor) {
+        if (compositor == "gamescope") {
+            var enabled = OsLinuxLaws.RootCardinal("STEAM_GAMESCOPE_VRR_ENABLED");
+            var supported = OsLinuxLaws.RootCardinal("STEAM_GAMESCOPE_VRR_SUPPORTED");
+            return (enabled is null && supported is null ? null : enabled == 1, $"gamescope's root atoms: VRR_SUPPORTED {supported?.ToString() ?? "unset"}, VRR_ENABLED {enabled?.ToString() ?? "unset"}");
+        }
+        if (compositor == "KWin's XWayland" && File.Exists("/usr/bin/kscreen-doctor")) {
+            try {
+                var p = Process.Start(new ProcessStartInfo("/usr/bin/kscreen-doctor", ["-o"]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+                var text = System.Text.RegularExpressions.Regex.Replace(p.StandardOutput.ReadToEnd(), @"\x1b\[[0-9;]*m", "");
+                p.WaitForExit(5000);
+                var line = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("Vrr:", StringComparison.Ordinal));
+                return line is null ? (null, "KDE reports no Vrr line") : (!line.Contains("incapable", StringComparison.Ordinal) && !line.Contains("never", StringComparison.OrdinalIgnoreCase), $"KDE: {line}");
+            } catch (Exception e) {
+                return (null, $"kscreen-doctor failed: {e.Message}");
+            }
+        }
+        return (null, "no way to ask this compositor");
+    }
+
     /// <summary>The compositor the window is under: gamescope, KWin's XWayland, WSLg, or what the session names.</summary>
     static string Compositor() {
         string E(string name) => Environment.GetEnvironmentVariable(name) ?? "";
@@ -251,8 +275,25 @@ public static unsafe class GpuLinuxLaws {
             var observed = Enumerable.Range(0, (int)n).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
             var intervals = observed.Zip(observed.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
             var sorted = gaps.Skip(1).Order().ToList();
-            // a frame past one refresh by more than 1 ms, and whether it is a missed vblank (two refreshes) or follows a handover
-            var refresh = 1000.0 / 60;
+            // The period frames are measured against. A fixed-refresh display's refresh: the swapchain's present timing says it
+            // where the surface reports it, else the present observations' median interval. Under variable refresh there is
+            // no refresh to miss, so the frame thread's own target, the plan's rate (60).
+            var compositorName = Compositor();
+            var (refreshDuration, refreshInterval) = (*(ulong*)(g + 240), *(ulong*)(g + 248));
+            // VkSwapchainTimingPropertiesEXT: an interval equal to the duration is fixed refresh, UINT64_MAX variable, 0 unknown
+            var (variable, how) = refreshInterval == ulong.MaxValue ? (true, "present timing: refreshInterval UINT64_MAX")
+                : refreshInterval != 0 && refreshInterval == refreshDuration ? (false, "present timing: refreshInterval equals refreshDuration")
+                : Vrr(compositorName);
+            var observedNs = Math.Min(*(uint*)(g + 216), 64u);
+            var observedList = Enumerable.Range(0, (int)observedNs).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
+            var observedIntervals = observedList.Zip(observedList.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
+            var target = 1000.0 / 60;
+            var (refresh, source) = variable == true ? (target, "variable refresh: the frame thread's target, 60 Hz")
+                : refreshDuration > 0 ? (refreshDuration / 1e6, "present timing's refreshDuration")
+                : observedIntervals.Count > 10 ? (observedIntervals[observedIntervals.Count / 2], "present_wait2's median interval")
+                : (target, "nothing measured it: the frame thread's target");
+            Console.WriteLine($"display: {(variable is null ? "VRR unknown" : variable.Value ? "variable refresh" : "fixed refresh")} ({how}); frames measured against {refresh:F3} ms ({source}); present timing refreshDuration {refreshDuration} ns, refreshInterval {refreshInterval} ns");
+            // a frame past that period by more than 1 ms, and whether it is a stall (1.5 periods) or follows a handover
             var late = gaps.Select((ms, i) => (ms, i)).Skip(1).Where(x => x.ms > refresh + 1).ToList();
             var missed = late.Count(x => x.ms > refresh * 1.5);
             var afterHandover = late.Count(x => handoverFrames.Any(hf => x.i >= hf && x.i <= hf + 2));
@@ -261,7 +302,7 @@ public static unsafe class GpuLinuxLaws {
             var scanIntervals = scans.Zip(scans.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
             var nowNs = (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (1e9 / System.Diagnostics.Stopwatch.Frequency));
             var lag = scans.Count > 0 ? (nowNs - scans[^1].Ns) / 1e6 : 0;
-            var compositor = Compositor();
+            var compositor = compositorName;
             var gamescope = compositor == "gamescope";
             Console.WriteLine($"present{(gamescope ? " (under gamescope)" : $" (under {compositor})")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
                 $"frames over one refresh by more than 1 ms: {late.Count} [{string.Join(" ", late.Select(x => $"{x.i}:{x.ms:F1}"))}], {missed} of them missed vblanks (over 1.5 refreshes), {afterHandover} within two frames of a handover (handovers at frames {string.Join(" ", handoverFrames)}); {builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
@@ -327,12 +368,12 @@ public static unsafe class GpuLinuxLaws {
             throw new LawFailure("the nested run did not end in 180 s");
         }
         var lines = (output.Result + errors.Result).Split('\n');
-        var mine = lines.Where(l => l.StartsWith("present", StringComparison.Ordinal) || l.StartsWith("pass ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
+        var mine = lines.Where(l => l.StartsWith("present", StringComparison.Ordinal) || l.StartsWith("display:", StringComparison.Ordinal) || l.StartsWith("pass ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
         foreach (var l in mine) {
             Console.WriteLine("gamescope: " + l);
         }
         Assert.True(mine.Any(l => l.StartsWith("present (under gamescope)", StringComparison.Ordinal)), "the nested run is under gamescope");
-        Assert.True(mine.Any(l => l.StartsWith("4 of 4 laws hold", StringComparison.Ordinal)), $"under gamescope, every one of the four holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        Assert.True(mine.Any(l => l.Contains("laws hold, 0 failed, 0 not run", StringComparison.Ordinal)), $"under gamescope, every one of them holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)))}");
     }
 
     /// <summary>
@@ -465,9 +506,15 @@ public static unsafe class GpuLinuxLaws {
             if (os.Frames("open", os.Table, area) == 0) {
                 throw new LawFailure("not run: no window or no Vulkan device for the node's Frames");
             }
+            // As the node runs them: the swapchain worker until finish asks it to end, and the platform thread's pump until
+            // the frame is done; this thread is the frame thread, then the platform thread's finish.
+            var pumping = true;
             var helpers = new[] {
-                new Thread(() => { while (os.Frames("swapchain", os.Table, area) != 0) { } }) { IsBackground = true },
-                new Thread(() => { while (os.Frames("platform", os.Table, area, 0) != 0) { } }) { IsBackground = true },
+                new Thread(() => {
+                    while (os.Frames("swapchain", os.Table, area) != 0) { }
+                    os.Frames("ended", area);
+                }) { IsBackground = true },
+                new Thread(() => { while (Volatile.Read(ref pumping)) { os.Frames("platform", os.Table, area, 0); } }) { IsBackground = true },
             };
             foreach (var t in helpers) {
                 t.Start();
@@ -490,10 +537,11 @@ public static unsafe class GpuLinuxLaws {
                 at = t;
             }
             var frames = *(ulong*)(area + 4096 + 192);
-            os.Frames("finish", os.Table, area);
-            foreach (var t in helpers) {
-                Assert.True(t.Join(5000), "the swapchain and platform threads end");
-            }
+            Volatile.Write(ref pumping, false);
+            Assert.True(helpers[1].Join(5000), "the platform pump ends");
+            os.Frames("ended", area);                     // the frame thread is done
+            os.Frames("finish", os.Table, area, 0, 2);    // the swapchain worker and the frame thread
+            Assert.True(helpers[0].Join(5000), "the swapchain worker ends at finish");
             Console.WriteLine($"switch: {frames} frames presented of {Frames}; drawn {string.Join(", ", held.Select(h => $"{h.Number} at frame {h.Frame}"))}; longest frame {longest:F1} ms");
             Assert.Equal(string.Join(" ", Enumerable.Range(1, Frames / Every)), string.Join(" ", held.Select(h => h.Number)), "every scene is drawn, in order, each once its frames in flight all draw it");
             Assert.True(held.Zip(held.Skip(1)).All(x => x.Second.Frame - x.First.Frame >= 3), "a scene is drawn only after three frames of it");
@@ -503,6 +551,81 @@ public static unsafe class GpuLinuxLaws {
             NativeMemory.Free((void*)digests);
             NativeMemory.Free((void*)region);
             NativeMemory.AlignedFree((void*)area);
+        }
+    }
+
+    /// <summary>
+    /// The present and validated laws again with Steam's implicit Vulkan layers enabled per process, as Steam enables them
+    /// for a game (its overlay and pipeline cache, Mesa's anti-lag), beside a run without them: every layer the loader
+    /// inserted is named, present_id2, present_wait2, swapchain maintenance and present timing survive (the same
+    /// features), and the laws hold, validation's included. MangoHud (Gaming Mode's performance overlay, on only when a
+    /// player turns it on; Gaming Mode's own performance overlay is mangoapp, another process) runs apart, without
+    /// validation, and is reported, not failed. Here it stalls a resize's frames (41 to 43 ms), synchronization validation
+    /// reports only its own render passes (gpu records none), and it crashes the process inside libMangoHud in most runs
+    /// that replace a swapchain: it destroys per-swapchain state the frame thread's present still uses when gpu's worker
+    /// retires an old swapchain beside it, which Vulkan allows; with retirement held back, or with no resize, it never did.
+    /// No Steam setting is changed.
+    /// </summary>
+    [Law("gpu-linux/steam-layers", Slow = true)]
+    public static void SteamLayers() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!File.Exists(Path.Combine(home, ".local/share/vulkan/implicit_layer.d/steamoverlay_x86_64.json"))) {
+            throw new LawFailure("not run: Steam's implicit layers are not installed for this user");
+        }
+        string[] steamLayers = ["ENABLE_VK_LAYER_VALVE_steam_overlay_1", "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "ENABLE_LAYER_MESA_ANTI_LAG"];
+        (string[] Lines, string Summary, int Exit) Run(string[] enable, bool validate, params string[] laws) {
+            var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), .. laws]) {
+                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            };
+            foreach (var name in steamLayers.Append("MANGOHUD")) {
+                start.Environment.Remove(name);
+            }
+            foreach (var name in enable) {
+                start.Environment[name] = "1";
+            }
+            start.Environment["VK_LOADER_DEBUG"] = "layer";
+            Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "puck-fossilize"));
+            start.Environment["STEAM_FOSSILIZE_DUMP_PATH"] = Path.Combine(Path.GetTempPath(), "puck-fossilize", "dump");   // Steam's pipeline cache, not the working tree
+            if (validate) {
+                start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
+                start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
+            }
+            using var p = Process.Start(start)!;
+            var output = p.StandardOutput.ReadToEndAsync();
+            var errors = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(240_000)) {
+                p.Kill(true);
+                throw new LawFailure("the child run did not end in 240 s");
+            }
+            var lines = (output.Result + "\n" + errors.Result).Split('\n');
+            return (lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode);
+        }
+        static List<string> Inserted(string[] lines) => lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "Insert instance layer \"([^\"]+)\"")).Where(m => m.Success).Select(m => m.Groups[1].Value).Distinct().ToList();
+        static string Of(string[] lines, string prefix) => lines.FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal)) ?? "(none)";
+        static string Features(string present) => System.Text.RegularExpressions.Regex.Match(present, "features (0x[0-9a-f]+)").Groups[1].Value;
+        static string Short(string present) => System.Text.RegularExpressions.Regex.Match(present, "frame call-to-call median [^;]*; frames over one refresh by more than 1 ms: \\d+ \\[[^\\]]*\\], \\d+ of them missed vblanks").Value;
+
+        var plain = Run([], false, "gpu-linux/present");
+        var steam = Run(steamLayers, false, "gpu-linux/present", "gpu-linux/validated");
+        var mango = Run(["MANGOHUD"], false, "gpu-linux/present");
+        var (without, with, withMango) = (Inserted(plain.Lines), Inserted(steam.Lines), Inserted(mango.Lines));
+        var (presentPlain, presentSteam, presentMango) = (Of(plain.Lines, "present (under"), Of(steam.Lines, "present (under"), Of(mango.Lines, "present (under"));
+        Console.WriteLine($"steam-layers: none: layers {string.Join(", ", without)}; {Short(presentPlain)}; features {Features(presentPlain)}");
+        Console.WriteLine($"steam-layers: Steam's: layers {string.Join(", ", with)}; {Short(presentSteam)}; features {Features(presentSteam)}; {Of(steam.Lines, "validated")}");
+        Console.WriteLine($"steam-layers: MangoHud: layers {string.Join(", ", withMango)}; {(presentMango == "(none)" ? $"the process ended with {mango.Exit} before its report" : $"{Short(presentMango)}; features {Features(presentMango)}")}; {mango.Summary}");
+        Assert.True(plain.Summary.StartsWith("1 of 1 laws hold", StringComparison.Ordinal), $"without Steam's layers: {plain.Summary}");
+        Assert.True(steam.Summary.StartsWith("2 of 2 laws hold", StringComparison.Ordinal), $"with Steam's layers: {steam.Summary} {string.Join(" | ", steam.Lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        foreach (var layer in new[] { "VK_LAYER_VALVE_steam_overlay_64", "VK_LAYER_VALVE_steam_fossilize_64", "VK_LAYER_MESA_anti_lag" }) {
+            Assert.True(with.Contains(layer), $"the loader inserted {layer} (it inserted {string.Join(", ", with)})");
+            Assert.True(!without.Contains(layer), $"without Steam's layers, no {layer}");
+        }
+        Assert.True(withMango.Contains("VK_LAYER_MANGOHUD_overlay_x86_64"), $"the loader inserted MangoHud (it inserted {string.Join(", ", withMango)})");
+        Assert.Equal(Features(presentPlain), Features(presentSteam), "present_id2, present_wait2, swapchain maintenance, statistics and present timing are the same under Steam's layers");
+        if (presentMango != "(none)") {
+            Assert.Equal(Features(presentPlain), Features(presentMango), "and under MangoHud");
         }
     }
 }
