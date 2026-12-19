@@ -204,6 +204,9 @@ export fn absent() -> bool {
 export fn sync_dir(path: ptr) -> bool { return true }
 export fn cannot_sync_dir() -> bool { return false }
 
+// Windows opens a file for one program alone on every file system it has.
+export fn cannot_lock() -> bool { return false }
+
 export fn remove(path: ptr) -> bool { return DeleteFileA(path) != 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }

@@ -120,11 +120,21 @@ export fn lock_file(path: ptr) -> u64 { return locked(path, 6) }
 // The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do (LOCK_SH).
 export fn share_file(path: ptr) -> u64 { return locked(path, 5) }
 
+// 1 once flock has said that the file system has no locks.
+cell lockless
+
+// Whether the store's file system has no locks: lock_file and share_file then give every file they can open, and nothing is kept out by it.
+export fn cannot_lock() -> bool { return load(u32, address(lockless)) != 0 }
+
 fn locked(path: ptr, operation: i32) -> u64 {
   let file = sys_open(path, 0x80042, 420)
   if file < 0 { return 0 }
   if sys_flock(file, operation) == 0 { return handle(file) }
   let code = load(i32, sys_errno())
+  if code == 37 or code == 38 or code == 95 {        // ENOLCK, ENOSYS, EOPNOTSUPP
+    store(u32, address(lockless), 1)
+    return handle(file)
+  }
   sys_close(file)
   store(i32, sys_errno(), code)
   return 0
