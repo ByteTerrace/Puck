@@ -399,3 +399,45 @@ public static class NodeAdmissionLaws {
         }
     }
 }
+    // Delay the candidate's actual fetch on the host clock while tick four passes on the tick thread.
+    [Law("node/replay-late-fetch")]
+    public static unsafe void ReplayLateFetch() {
+        const string source = """
+            module Probe
+            cell original
+            foreign puck {
+              fn fetch(name: ptr) -> u32
+              fn pause(word: ptr, expected: u32, ns: u64) -> u32
+            }
+            export fn install(fetch_entry: ptr, wait_entry: ptr, plan: ptr) {
+              store(ptr, address(original), fetch_entry)
+              store(ptr, address(original) + 8, wait_entry)
+              store(ptr, address(original) + 16, plan)
+            }
+            export fn delayed(name: ptr) -> u32 {
+              let plan = load(ptr, address(original) + 16)
+              var match = true
+              for i in 0..32 { if load(u8, name + i) != load(u8, plan + i) { match = false } }
+              if match {
+                let result = pause(load(ptr, address(original) + 8), address(original) + 24, 0, 120000000)
+              }
+              return fetch(load(ptr, address(original)), name)
+            }
+            """;
+        using var probe = new MappedModules(new Session().Compile([new Source("slow.puck", source)], false), "Probe");
+        using var h = Host();
+        using var name = new Room(Next.Bytes.ToArray());
+        nint* Entry(string key) => (nint*)(h.Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == key)));
+        probe.Call("Probe", "install", *Entry("fetch"), *Entry("wait"), name);
+        *Entry("fetch") = probe.Address("Probe", "delayed");
+        h.Start(Boot(Recorded(h, Slice.World, 15) with { Switches = new[] { new BootSwitch(4, Next) } }));
+        h.Settle();
+        Stop(h);
+        Assert.Equal(15UL, h.Number("worlds[0]/tick"), "the worker never delays the ticks");
+        Assert.True(Enumerable.Range(1, 15).All(t => TickInput.Decode(h.Sealed(0, (ulong)t)).Switch is null), "the late plan never runs");
+        Assert.True(h.Log.Any(l => l.Contains("refused prepare NOD15", StringComparison.Ordinal)), "the late plan has a refusal");
+        Assert.Equal((1, 3, 0UL), (h.Mapped, h.Views, h.Number("worlds[0]/reserved")), "the late plan gives back its resources");
+        Assert.Equal(Digest.Zero, h.Digest("worlds[0]/prepared"), "a plan fetched after its deadline never acknowledges ready");
+    }
+
+    [Law("front/host-interface")]
