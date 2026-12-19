@@ -82,8 +82,8 @@ the bound; a row without one rests on the code named.
 | | the store's root | the first 512 of each path's 1,024 | `Cas.root_fits`, before anything else (`stub/store-path-bounds`) |
 | | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
 | | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` refuses more as usage |
-| | a server | a request's `Host`, 4,096 bytes with the rest | `Http.endpoint` takes `a.b.c.d:port` alone, 34 bytes at most, before the text is made |
-| | a channel (`first`, `head`) | a path of 128 bytes | `Release.channel_ok`: 32 characters at most, or `REL05` (`stub/channel-bounds`) |
+| | a server | a request's `Host`, 4,096 bytes with the rest | `Cas.endpoint` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and in the record |
+| | a channel | the request path | `Cas.channel_ok` checks 1 to 32 of a-z, 0-9 and - on install and on every read |
 | the selector | the stub's arguments | 2,048 bytes | a root of 512, then arguments of 1,023: each place lies past the last (`stub/selector-long-server`) |
 | the install record | the file | 65,536 bytes | `Cas.read_install`: the record's bounds, `spec/release.md` §4 (`stub/record-bounds`) |
 | | its names, sequence, channel, server | 80, 20 digits, 32, 64 | each copy's own count; a name is read as hex before it is used |

@@ -116,6 +116,7 @@ entry(start: ptr) -> u32 {
         or not argument(start = start, index = 5, buffer = d) {
       return usage()
     }
+    if not Cas.server_ok(text = b) { return usage() }
     if not Cas.enter(root = a, create = true) { return 1 }
     return first_install(root = a, server = b, channel = c, own_text = d)
   }
@@ -196,7 +197,7 @@ entry(start: ptr) -> u32 {
           i = i + 2
           continue
         }
-        if i != 3 { return usage() }
+        if i != 3 or not Cas.server_ok(text = word) { return usage() }
         Bytes.copy(to = b, from = word, count = 1024)
         server = b
         i = i + 1
@@ -1038,7 +1039,7 @@ fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, w
 fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let own = stack(32)
   if not name(text = own_text, out = own) { return usage() }
-  if not Release.channel_ok(p = channel, n = Bytes.length(text = channel, limit = 64)) {
+  if not Cas.channel_ok(p = channel, n = Bytes.length(text = channel, limit = 64)) {
     say_refusal(prefix = "REL", code = 5)
     return 1
   }

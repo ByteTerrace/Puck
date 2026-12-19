@@ -30,41 +30,9 @@ const silence: u64 = 10000000000
 // A connection: filled bytes of its buffer have come, and at of those were taken; patience is the nanoseconds left to wait.
 struct Connection { socket: u64 filled: u64 at: u64 patience: u64 buffer: [u8; 16384] }
 
-struct Endpoint { ipv4: u32 port: u32 }
-
 // The callers' texts end with a zero, and one that is not there is null: both become views here.
 fn given(p: ptr) -> [u8] {
   return if u64(p) == 0 then "" else claim([u8], p, min(Bytes.length(text = p, limit = 4096), 4096))
-}
-
-// A number of at most six digits, which the cursor passes.
-fn decimal(r: &Texts.Cursor) -> u32? {
-  let text = r.rest
-  var n: u32 = 0
-  var width: u64 = 0
-  for i in 0..min(length(text), 6) {
-    let c = text[i]
-    if c < 48 or c > 57 { break }
-    n = min(n, 100000) * 10 + u32(c - 48)
-    width = i + 1
-  }
-  if width == 0 { return none }
-  r.rest = text[width..] else { return none }
-  return n
-}
-
-// a.b.c.d:port, as IPv4 (most significant byte first) and port; false for anything else.
-fn endpoint(server: [u8], to: &Endpoint) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = server
-  for i in 0..4 {
-    let n = decimal(r = &r) else { return false }
-    if n > 255 or not Texts.follows(r = &r, start = if i < 3 then "." else ":") { return false }
-    to.ipv4 = (to.ipv4 << 8) | n
-  }
-  let port = decimal(r = &r) else { return false }
-  to.port = port
-  return port != 0 and port <= 65535 and length(r.rest) == 0
 }
 
 // Ends a request's first line and names the host.
@@ -77,8 +45,8 @@ fn host(w: &Texts.Writer, server: [u8]) {
 // Connects and sends the request, which the blank line then ends; the server may hold its answer for held nanoseconds beyond the
 // connection's patience (the long-poll).
 fn request(c: &Connection, server: [u8], w: &Texts.Writer, held: u64) -> bool {
-  let to = stack(Endpoint)
-  if not endpoint(server = server, to = &to) { return false }
+  let to = stack(Cas.Endpoint)
+  if not Cas.endpoint(server = server, to = &to) { return false }
   Texts.put(w = &w, text = "\r\n")
   let all = Texts.written(w = &w) else { return false }
   c.patience = silence

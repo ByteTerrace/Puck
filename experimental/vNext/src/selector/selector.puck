@@ -200,8 +200,8 @@ entry(start: ptr) -> u32 {
       return 2
     }
     if not fits(root = b) { return 1 }
-    if Bytes.length(text = c, limit = 22) > 21 or Bytes.length(text = d, limit = 33) > 32 {
-      say(text = "refused: give an IPv4 address and port and a channel of at most 32 bytes\n")
+    if not Cas.server_ok(text = c) or not Cas.channel_ok(p = d, n = Bytes.length(text = d, limit = 33)) {
+      say(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -\n")
       return 1
     }
     if not Cas.enter(root = b, create = true) { return 1 }
@@ -209,6 +209,10 @@ entry(start: ptr) -> u32 {
     return install(root = b, server = c, channel = d, digest_text = e)
   }
   let server = if argument(start = start, index = 2, buffer = b) then b else null
+  if server != null and not Cas.server_ok(text = server) {
+    say(text = "refused: give an IPv4 address and port\n")
+    return 1
+  }
   return if fits(root = a) then launch(root = a, server = server) else 1
 }
 
