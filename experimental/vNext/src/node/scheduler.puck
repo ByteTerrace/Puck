@@ -34,6 +34,7 @@ enum Refusal: u32 {
   links = 6001 pools = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
   pages = 6012 dormant = 6013 unacknowledged = 6014 missed = 6015
   checkpoint = 6016 snapshot = 6017 unkept = 6018
+  busy = 6020 unfollowed = 6021
 }
 
 // A plan a world runs, may run next, or ran: in memory until it is retired.
@@ -100,6 +101,9 @@ struct World {
   shown: u64       // number << 2 | generation: what the frame may draw
   seen: u64        // the number the frame draws, and so holds nothing older than
   resumed: u64     // the tick this run began it at: 0, or its checkpoint's
+  from: [u8; 32]   // that checkpoint, or zeros
+  older: u32       // 1 once its newer checkpoint did not restore: it goes on from the one before
+  until: u64       // while its start waits for what cannot be had now: the host time it gives up at
   kept: Kept
 }
 
@@ -125,6 +129,10 @@ struct Live { tape: ptr length: u64 }
 
 const worlds_most: u32 = 4
 const kept_most: u64 = 16777216      // a recording's bytes: 19 a tick at rest and 29 with a stick, so over two and a half hours of play at 60 ticks
+// How long a world's start asks again for what cannot be had now (spec/input.md §4, Resume), and how often: longer than the 10 s that Defender's
+// cloud check holds a file (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
+const start_patience: u64 = 15000000000
+const start_pause: u64 = 250000000
 const never: u64 = 0xffffffffffffffff
 const nowhere: u64 = 0xffffffffffffffff
 
@@ -222,7 +230,7 @@ fn said(code: Refusal) -> ptr {
     pools { return " a layout holds a pool, handle or stream, which this node does not keep yet" }
     seat { return " a seat's layout is none a device reaches; declare the seat a Stick" }
     recording { return " the recording was made in another world; name one of this world" }
-    unpublished { return " a product is not on the channel; publish the plan's whole closure" }
+    unpublished { return " a product is neither in the store nor on the channel; publish the plan's whole closure" }
     network { return " a product could not be fetched; the network failed" }
     family { return " the plan is another family's, or no world's" }
     pages { return " the OS gave no pages for the plan's code" }
@@ -233,6 +241,8 @@ fn said(code: Refusal) -> ptr {
     checkpoint { return " the checkpoint is not whole or is another world's; resume from one of this world" }
     snapshot { return " the snapshot does not give the checkpoint's state hash; fetch the snapshot again by hash" }
     unkept { return " the checkpoint could not be stored; check the store, since the next run resumes from the last one kept" }
+    busy { return " the store cannot read a product now, for another program holds its file; close that program and start again" }
+    unfollowed { return " the install record has a checkpoint this run did not continue, and keeps it; start again to go on from that one" }
     restored { return " restored bytes break the layout; the snapshot is corrupt or from another layout, so fetch it again by hash" }
     else {
       if u32(code) / 1000 == 5 { return " the stub refused the plan's code (spec/image.md)" }
@@ -280,7 +290,19 @@ fn log_world(host: Host, w: &World, words: ptr) {
 
 fn fetched(host: Host, name: ptr) -> Refusal {
   let answer = host.fetch(name)
-  return if answer == 0 then Refusal.none else if answer == 1 then Refusal.unpublished else if answer == 2 then Refusal.unverified else Refusal.network
+  return if answer == 0 then Refusal.none else if answer == 1 then Refusal.unpublished else if answer == 2 then Refusal.unverified else if answer == 4 then Refusal.busy else Refusal.network
+}
+
+// A checkpoint or its snapshot: no channel has one, so where the network failed the store has none either.
+fn saved(host: Host, name: ptr) -> Refusal {
+  let code = fetched(host, name)
+  return if code == Refusal.network then Refusal.unpublished else code
+}
+
+// Why a product that was fetched could not be read a moment later: what is wrong with it now, or another program held it meanwhile.
+fn lost(host: Host, name: ptr) -> Refusal {
+  let code = fetched(host, name)
+  return if code == Refusal.none then Refusal.busy else code
 }
 
 // Makes a generation of the plan named, and leaves it made, or gives the refusal's code with nothing left behind.
@@ -290,7 +312,7 @@ fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: ptr, befor
   if code != Refusal.none { return code }
   let length = stack(8)
   let bytes = host.object(name, length)
-  if bytes == null { return Refusal.unverified }
+  if bytes == null { return lost(host, name) }
   Bytes.copy(address(g.plan), name, 32)
   code = assemble(host, &node, &w, &g, bytes, load(u64, length), before)
   if code == Refusal.none {
@@ -354,7 +376,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: ptr, len
   for i in 0..Plans.seats(index(&g)) bound 65535 {
     let size_of = stack(8)
     let descriptor = host.object(Plans.seat_layout(index(&g), i), size_of)
-    if descriptor == null { return Refusal.unverified }
+    if descriptor == null { return lost(host, Plans.seat_layout(index(&g), i)) }
     let room = Layouts.room(load(u64, size_of))
     code = Refusal(Layouts.open(at, room, descriptor, load(u64, size_of)))
     if code != Refusal.none {
@@ -438,7 +460,7 @@ fn gathered(host: Host, p: ptr, needs: ptr) -> Refusal {
     let code = fetched(host, Plans.layout_of(p, i))
     if code != Refusal.none { return code }
     let view = host.object(Plans.layout_of(p, i), length)
-    if view == null { return Refusal.unverified }
+    if view == null { return lost(host, Plans.layout_of(p, i)) }
     largest = max(largest, Layouts.room(load(u64, length)))
     host.release(view)
   }
@@ -446,7 +468,7 @@ fn gathered(host: Host, p: ptr, needs: ptr) -> Refusal {
     let code = fetched(host, Plans.seat_layout(p, i))
     if code != Refusal.none { return code }
     let view = host.object(Plans.seat_layout(p, i), length)
-    if view == null { return Refusal.unverified }
+    if view == null { return lost(host, Plans.seat_layout(p, i)) }
     more = wrap(more + (wrap(Layouts.room(load(u64, length)) + 7) & ~7))
     if load(u64, length) >= 16 { input = wrap(input + 4 + u64(load(u32, view + 12))) }
     host.release(view)
@@ -463,7 +485,7 @@ fn gathered(host: Host, p: ptr, needs: ptr) -> Refusal {
 fn filled(host: Host, p: ptr, i: u32, space: ptr, base: ptr) -> Refusal {
   let length = stack(8)
   let descriptor = host.object(Plans.layout_of(p, i), length)
-  if descriptor == null { return Refusal.unverified }
+  if descriptor == null { return lost(host, Plans.layout_of(p, i)) }
   Bytes.fill(space, 0, Layouts.room(load(u64, length)))
   var code = Refusal(Layouts.open(space, Layouts.room(load(u64, length)), descriptor, load(u64, length)))
   if code == Refusal.none and Layouts.extent(space) != Plans.extent_of(p, i) { code = Refusal.block }
@@ -476,6 +498,14 @@ fn filled(host: Host, p: ptr, i: u32, space: ptr, base: ptr) -> Refusal {
 fn mapped(host: Host, g: &Generation) -> Refusal {
   let handle = stack(8)
   let refused = host.map(address(g.plan), handle)
+  if refused == 20 {
+    // Every image was whole as the plan was gathered: which is not now, or was held as the stub read it.
+    for i in 0..Plans.codes(index(&g)) bound 1048576 {
+      let code = fetched(host, Plans.image_of(index(&g), i))
+      if code != Refusal.none { return code }
+    }
+    return lost(host, address(g.plan))
+  }
   if refused != 0 { return if refused < 100 then Refusal(wrap(5000 + refused)) else if refused == 101 then Refusal.room else Refusal.pages }
   g.mapped = load(u64, handle)
   let p = index(&g)
@@ -899,28 +929,54 @@ fn crowded(node: &State) -> bool {
   return retiring >= load(u32, address(pools) + 32)
 }
 
-// A world from the boot record: its first plan, then its recording, then its checkpoint's tick or genesis (tick 0). A
-// checkpoint that does not restore is said in the log, and the world starts at its plan's genesis instead.
+// A world from the boot record: its first plan, then its recording, then its checkpoint's tick, or genesis (tick 0) for a world that has none.
+// One whose newer checkpoint does not restore goes on from the older, and one with neither does not start: nothing here begins a world again
+// that a player has played (spec/input.md §4, Resume).
 fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   let boot = load(ptr, address(pools) + 56)
-  let checkpoint = Boots.checkpoint(boot, i)
-  if not Bytes.blank(checkpoint, 32) {
-    let refused = started(host, &node, &w, i, checkpoint)
-    if refused == Refusal.none { return }
-    let line = stack(512)
-    var at = add_hex(line, add_text(line, 0, "checkpoint "), checkpoint)
-    at = add_text(line, at, " does not restore: ")
-    at = wrap(at + explain(line + at, refused))
-    at = add_text(line, at, "; it starts at its plan's genesis")
-    store(u8, line + min(at, 511), 0)
-    log_world(host, &w, line)
+  let resumes = not Bytes.blank(Boots.checkpoint(boot, i), 32)
+  let checkpoint = if w.older == 0 then Boots.checkpoint(boot, i) else Boots.older(boot, i)
+  let code = started(host, &node, &w, i, if resumes then checkpoint else null)
+  if code == Refusal.none {
+    w.until = 0
+    return
   }
-  let code = started(host, &node, &w, i, null)
-  if code != Refusal.none {
+  // A held file, and for a checkpoint a machine without the network or the room its plan needs now, say nothing of the world: ask again.
+  let passing = code == Refusal.busy or resumes and (code == Refusal.network or code == Refusal.room or code == Refusal.pages)
+  let now = host.now_ns()
+  if passing and (w.until == 0 or now < w.until) {
+    if w.until == 0 {
+      w.until = wrap(now + start_patience)
+      say_start(host, &w, if resumes then "checkpoint " else "plan ", if resumes then checkpoint else address(w.offer.plan), " cannot be had now: ", code, "; waiting up to 15 seconds for it")
+    }
+    return
+  }
+  w.until = 0
+  if not resumes {
     let reason = stack(256)
     write_report(host, &w, address(w.offer.plan), false, false, 0, reason, explain(reason, code))
-    w.state = WorldState.none
+  } else if passing {
+    say_start(host, &w, "does not start, and its checkpoints stay: checkpoint ", checkpoint, " cannot be had now: ", code, "")
+  } else if w.older == 0 and not Bytes.blank(Boots.older(boot, i), 32) {
+    say_start(host, &w, "checkpoint ", checkpoint, " does not restore: ", code, "; it goes on from the one before, and what was played after that is lost")
+    w.older = 1
+    ring_worker(host, &node)
+    return
+  } else {
+    say_start(host, &w, "checkpoint ", checkpoint, " does not restore: ", code, "; it has no other, so it does not start")
+    log_world(host, &w, "its checkpoints stay in the store's file install: put the folder objects back from a copy, or take the world's checkpoint line out to begin it again")
   }
+  w.state = WorldState.none
+}
+
+// <before><name><between><the refusal><after>, in a world's log.
+fn say_start(host: Host, w: &World, before: ptr, name: ptr, between: ptr, code: Refusal, after: ptr) {
+  let line = stack(1024)
+  var at = add_text(line, add_hex(line, add_text(line, 0, before), name), between)
+  at = wrap(at + explain(line + at, code))
+  at = add_text(line, at, after)
+  store(u8, line + min(at, 400), 0)      // log_world's line has room for it
+  log_world(host, &w, line)
 }
 
 // Makes a boot world's first generation, from the boot record's plan at genesis or from a checkpoint's plan, snapshot,
@@ -942,7 +998,7 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
     code = fetched(host, address(w.recording))
     if code == Refusal.none {
       let tape = host.object(address(w.recording), address(Live(slot).length))
-      if tape == null { code = Refusal.unverified } else {
+      if tape == null { code = lost(host, address(w.recording)) } else {
         code = Refusal(Inputs.recorded(tape, Live(slot).length, address(w.id), index(&Generation(g))))
         if code == Refusal.none { Live(slot).tape = tape } else { host.release(tape) }
       }
@@ -960,6 +1016,7 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
   }
   let t = if checkpoint == null then 0 else load(u64, held + 55)
   w.resumed = t
+  if checkpoint == null { Bytes.fill(address(w.from), 0, 32) } else { Bytes.copy(address(w.from), checkpoint, 32) }
   w.played = Inputs.first()
   if checkpoint == null {
     w.tick = 0
@@ -1009,11 +1066,11 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
 
 // A checkpoint (spec/input.md §4) of this world, whole, into held: 175 bytes from its tag. 0, or the refusal.
 fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: ptr) -> Refusal {
-  let code = fetched(host, checkpoint)
+  let code = saved(host, checkpoint)
   if code != Refusal.none { return code }
   let length = stack(8)
   let bytes = host.object(checkpoint, length)
-  if bytes == null { return Refusal.unverified }
+  if bytes == null { return lost(host, checkpoint) }
   let whole = load(u64, length) == 175 and Bytes.equal(bytes, "puck.checkpoint.v2", 19) and Bytes.equal(bytes + 19, address(w.id), 32)
   if whole { Bytes.copy(held, bytes, 175) }
   host.release(bytes)
@@ -1023,11 +1080,11 @@ fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: ptr) -> Refus
 // The checkpoint's snapshot in the generation's arena, checked against its layouts (spec/layout.md §8, LAY10) and giving
 // the checkpoint's state hash. 0, or the refusal.
 fn restored(host: Host, w: &World, g: &Generation, held: ptr) -> Refusal {
-  let code = fetched(host, held + 143)
+  let code = saved(host, held + 143)
   if code != Refusal.none { return code }
   let length = stack(8)
   let bytes = host.object(held + 143, length)
-  if bytes == null { return Refusal.unverified }
+  if bytes == null { return lost(host, held + 143) }
   let fits = load(u64, length) == u64(g.arena)
   if fits { Bytes.copy(arena(&g), bytes, u64(g.arena)) }
   host.release(bytes)
@@ -1038,7 +1095,7 @@ fn restored(host: Host, w: &World, g: &Generation, held: ptr) -> Refusal {
   for i in 0..Plans.blocks(p) bound 1048576 {
     let size_of = stack(8)
     let descriptor = host.object(Plans.layout_of(p, i), size_of)
-    if descriptor == null { return Refusal.unverified }
+    if descriptor == null { return lost(host, Plans.layout_of(p, i)) }
     Bytes.fill(space, 0, Layouts.room(load(u64, size_of)))
     var opened = Refusal(Layouts.open(space, Layouts.room(load(u64, size_of)), descriptor, load(u64, size_of)))
     let at = u64(Plans.offset_of(p, i))
@@ -1368,9 +1425,14 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
   let line = stack(256)
   var at = add_hex(line, add_text(line, 0, "checkpoint "), name)
   at = add_number(line, add_text(line, at, " after tick "), w.tick)
-  if Bytes.blank(address(w.recording), 32) and host.checkpoint(address(w.id), name) != 0 { at = add_text(line, at, ", which the install record could not keep") }
+  let answer = if Bytes.blank(address(w.recording), 32) then host.checkpoint(address(w.id), address(w.from), name) else 0
+  if answer != 0 { at = add_text(line, at, ", which the install record could not keep") }
   store(u8, line + at, 0)
   log_world(host, &w, line)
+  if answer == 3 {
+    store(u8, line + explain(line, Refusal.unfollowed), 0)
+    log_world(host, &w, line)
+  }
 }
 
 // The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
@@ -1381,7 +1443,9 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     for i in 0..worlds_most { collect(host, &node, &node.worlds[i]) }
     for i in 0..worlds_most { admit(host, &node, &node.worlds[i], i) }
     if node.control != Control.run { break }
-    let woken = host.wait(address(node.work), rung, never)
+    var pause = never
+    for i in 0..worlds_most { if node.worlds[i].state == WorldState.preparing and node.worlds[i].until != 0 { pause = start_pause } }
+    let woken = host.wait(address(node.work), rung, pause)
   }
   let done = add(u32, address(node.ended), 1)
   ring_ticks(host, &node)

@@ -1,0 +1,3 @@
+meaning: an older checkpoint with no newer one
+defect: the world's first checkpoint is zero
+expect: refuse ABI06
