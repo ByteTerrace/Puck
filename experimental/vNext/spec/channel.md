@@ -56,9 +56,13 @@ A client streams an object into its store while hashing it and keeps it only if 
 (`spec/abi.md` §5, `fetch`).
 
 The stub asks the channel before it launches, so no server may hold a launch. A request is given up once its waits come to 10 s, and
-each byte that arrives gives back the time it takes at 4 KiB/s, never past 10 s in all; a long-poll adds its own wait. Only time spent
-waiting counts, at most 100 ms for one wait, so neither a clock nor a suspended process ends a request. The launch then runs the
-installed release (law `stub/silent-channel`).
+each receive gives back its bytes' time at 4 KiB/s, up to 10 s. Connection and send waits count too. A long poll adds its own wait
+only until the first response byte (law `stub/poll-patience`). Each poll costs at most 100 ms of the budget, including one interrupted
+by suspension. A stopped transfer gives way to the installed release (laws `stub/silent-channel` and `stub/suspended-download`).
+
+This bounds time without progress. There is no total launch deadline. A 4 GiB object at 4 KiB/s takes about 12 days by division.
+The player can quit during the transfer. Law `stub/large-slow-object` checks continued progress and cleanup on disconnect using
+the first 96 KiB of a response declaring that size.
 
 Nor is the server's word for a length taken: an object longer than its manifest line says is refused before a byte of it is kept
 (`PKM20`), and a manifest or certificate, which no line sizes, at 1 MiB (law `stub/lying-length`).
@@ -67,11 +71,15 @@ An object already in the store is taken for one only while its bytes hash to its
 fetches it again and replaces it, whether or not the channel has a new head; with no channel to ask it refuses `PKM20` (law
 `stub/damaged-objects`).
 
-A writer that is killed leaves its temporary file, which the next launch removes. `<store>/open` says when it may: each program in the store
-holds it with the others, as a lock the system releases when the holder ends, and one that can hold it alone first empties `tmp` (laws
+The next launch alone in the store removes temporary files left by killed writers. The reserved names under `tmp` are
+`puck-` followed by 32 lowercase hex digits for a write or a 64-digit digest for a first install's executable (with `.exe` on Windows).
+Other names stay (law `stub/sweep-owns-files`). The cleaner holds `<store>/open` exclusively for the sweep. Each writer must
+then hold a shared lock for the process lifetime. A process unable to join within half a second can only read (laws
 `stub/fault-update` and `stub/fault-install`, which kill, or refuse by a seam in the os module, every write in turn).
 
-The store flushes each temporary file before installing an object or named record. On Linux it also calls
+The stub sets execute permission before publishing a program. It flushes each temporary file before installing an object or named
+record. On Linux it syncs `tmp` and the destination directory up through the store root (law `stub/staging-sync` traces the calls
+to the OS module). The bootstrap store on Linux calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
 the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law
 `channel/linux-directory-sync` uses `strace -y` on a child writer to check file and directory descriptors in order.

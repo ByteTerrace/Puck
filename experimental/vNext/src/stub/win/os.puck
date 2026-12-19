@@ -466,12 +466,12 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
 }
 
 // Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
-// arguments), its standard handles this process's, and waits for it; its exit code, or 0xFFFFFFFF if it could not
+// arguments), its standard handles this process's, and waits for it; its exit code, or 0x100000000 if it could not
 // start. A crash gives the exception's code (0xC0000005 and the like).
-export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
+export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   // The command line: the path and each argument, quoted.
   let line = reserve(32768)
-  if u64(line) == 0 { return 0xFFFFFFFF }
+  if u64(line) == 0 { return 0x100000000 }
   var at: u64 = 0
   at = quote(line, at, path)
   var from = arguments
@@ -492,7 +492,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   SetErrorMode(3)
   if CreateProcessA(path, line, null, null, 1, 0, null, null, startup, information) == 0 {
     release(line)
-    return 0xFFFFFFFF
+    return 0x100000000
   }
   WaitForSingleObject(load(ptr, information), 0xFFFFFFFF)
   let code = stack(8)
@@ -500,7 +500,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   CloseHandle(load(ptr, information))
   CloseHandle(load(ptr, information + 8))
   release(line)
-  return load(u32, code)
+  return u64(load(u32, code))
 }
 
 fn Bytes_length(text: ptr) -> u64 {

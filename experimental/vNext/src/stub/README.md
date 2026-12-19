@@ -14,6 +14,19 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
 | `Root` | the compiled-in root: for a release `root.puck`, the owner's public key as `puck-channel root` prints it, which the owner generates and the repository does not hold; for the laws `test-root/root.puck` |
 
+## Input limits
+
+The store path is 1 to 512 bytes. An address fits 21 bytes, a channel 32, a hash 64 hex digits and a family 64 bytes.
+The selector checks its own file and the stub against 256 MiB. The client takes at most 8 KiB of headers, 1 MiB
+per manifest or certificate and 4 GiB per object, with a smaller declared size taking precedence. The release reader
+bounds its line table before writing each entry. Production programs take no updater settings from the environment.
+The laws' OS module alone reads `PUCK_FAULT`.
+
+`Plan.check` validates the code table, slots and block extents before mapping. Each entry has at most 16 images
+and 65,536 slots. `Pkm.check` checks the import, export, code, constant and unwind extents against the file.
+`Map.map` requires matching slot counts and checks targets before binding. See `stub/plan-bounds`,
+`stub/map-arena`, `stub/map-refusals`, `stub/argument-bounds` and `stub/no-update-pages`.
+
 ## Quit
 
 The stub owns one quit word (HostTable entry 28, in the os module's cell) and listens for it once per process, before an
@@ -40,7 +53,10 @@ after writing a fresh checkpoint over a corrupt snapshot.
 
 ## Records under a reader
 
-`Cas.write_record` is the one way a record (the install record, a staged stub, the selector's copy) is replaced. On Windows
+The selector and stub use `Cas.replace_install` for every install record write, including the first.
+`Cas.write_named` publishes the record and programs by the same rename. A failed lock acquisition refuses a write.
+The player can still run an existing release from a read-only store. The order and recovery cases are in
+[release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `bootstrap/Laws/StubRecoveryLaws.cs`. On Windows
 the os module renames with POSIX semantics, so a reader that shares deletion is no obstacle, and `Cas` waits up to half a
 second for one that does not, then refuses (`REL23`, `spec/release.md` §4). `ready` touches no file: it starts
 the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`

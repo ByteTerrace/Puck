@@ -109,7 +109,7 @@ active <hash>                     the stub the selector launches
 previous <hash>                   the stub before it (64 zeros if none)
 trial <hash>                      a stub under trial (64 zeros if none)
 attempts <0 or 1>                 trial launches made
-manifest <hash>                   the last verified manifest's name
+manifest <hash>                   the verified manifest of the active release
 sequence <n>                      its sequence
 tried <hash> <n>                  optional: the manifest and sequence of the release whose stub is the trial, or was rolled back
 world <family> <nonce> <hash>     zero or more: a world this machine created, with the 32 hex digits of the nonce it
@@ -171,14 +171,27 @@ event (`SPI_GETHUNGAPPTIMEOUT` and `SPI_GETWAITTOKILLTIMEOUT`, 5,000 ms by defau
 `WM_ENDSESSION` as long
 ([Shutdown changes for Windows Vista](https://learn.microsoft.com/en-us/windows/win32/shutdown/shutdown-changes-for-windows-vista)).
 In that time a quit may wait for a promotion's try under way, write four worlds' checkpoint lines and try the promotion
-once more: six waits, 3 s at most, with 2 s left for the work. A user may set the system's times shorter.
+once more: six waits on the destination alone may take 3 s. Contention on the writer lock can cost another half second per write,
+so shutdown can still cut these tries short. A user may set the system's times shorter.
 
 **Two copies on one store.** Whoever changes the record reads it, makes the new one and replaces it only while it is still the one it
 read, byte for byte; else another copy of the game has replaced it, and it begins again from that one (`Cas.replace_install`, laws
 `stub/copies-record` and `stub/copies-checkpoint`). `<store>/lock`, a file the system releases when its holder ends, keeps two copies from doing
-that at once. It is held for one replacement, so one that does not come free in half a second belongs to a stuck program: the record is
-then replaced without it, and the program waits for it no more. An update that finds another release installed, or another stub staged,
-since it read the record installs nothing and runs that. Two copies that run one world both keep its checkpoint, and the last to end
+that at once. A writer waits at most half a second to acquire it. A timeout or a filesystem that refuses locking costs this write
+(REL23), including any progress since the last saved checkpoint. The earlier record stands. The next write tries for the lock again.
+A slow holder can resume after any delay. An unlocked comparison and rename would let it erase a successful intervening checkpoint
+(law `stub/slow-writer`). Even the first install checks for an existing record under this lock. Repeating that install may finish
+placing the program but never resets a world or checkpoint (law `stub/reinstall-keeps-lines`).
+
+The acquisition order is `open` (shared after cleanup), then `trial` (selector only, nonblocking), then `lock` for one record change.
+The selector releases `lock` before waiting for a child. The child needs no `trial` lock. A second selector can run the active release
+while the first waits, even if the trial hangs. Without a shared `open` the store is read-only for the process. Without `trial` the
+selector leaves a pending trial alone (law `stub/unavailable-locks`). This requires a filesystem that enforces the locks it grants.
+
+An update compares the active stub, manifest, trial and tried head again after downloading. A change to the selected stub sends the
+child back to the selector (exit 2). The selector passes the expected stub hash with `--selected` so the child checks it against
+the record it launches. For a release on the same stub, the update writes new world identities with the release, so a full disk just
+after that rename cannot strand it (laws `stub/promoted-during-download` and `stub/new-world-full`). Two copies that run one world both keep its checkpoint, and the last to end
 has the line (open: whether a second copy should run a world that is running).
 
 The acknowledgement of a trial touches no file on the node's thread: `host.ready` only starts a thread of the stub's, the
@@ -195,15 +208,17 @@ player's whole install: it places the selector in `<dir>` and runs the first ins
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
 checks the SHA-256 of the stub it launches against the record. One that is missing or damaged it places again from the store's object
 of that name, fetched from the channel when the object is missing or damaged too; where neither gives the active stub it says so and
-launches `previous`, and with no stub whole it refuses (law `stub/damaged-stub`). With a trial and `attempts 0`, it writes `attempts 1`,
+launches `previous`, and with no stub whole it refuses (law `stub/damaged-stub`). With a trial and `attempts 0`, it verifies or repairs the program and writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
 (`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`, `manifest` and `sequence` from the `tried` line, which
 goes): healthy is the node's judgment, given by
 `host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick, and a crash after
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
 acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. Where it cannot write the record (a full
-disk, a program that holds it) it says `REL23` and launches `active` as the record stands: a trial not yet made waits, with its one
-attempt, for a launch that can write (law `stub/selector-held`). The selector holds `<store>/trial`, a file the system releases when its
+disk, a program that holds it) it says `REL23` and launches `active` as the record stands: a trial not yet made waits for a launch that can write (law `stub/selector-held`).
+When the OS reports that the child could not start, the selector names its path, restores attempts 0 if it can and runs the active stub
+(law `stub/trial-not-started`). A close-on-exec pipe on Linux separates exec failure from a real exit 127 (`stub/trial-exit`). A kill between marking and starting, or a failure
+to restore the mark, is indistinguishable on disk from an attempted trial. The selector holds `<store>/trial`, a file the system releases when its
 holder ends, for as long as a trial runs: a second copy of the game that meets it launches `active` and leaves the record alone
 (law `stub/copies-trial`). No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
@@ -211,8 +226,10 @@ machine without a launchable stub (the attack on C 11's two renames).
 **A stub and its release go together.** A node plan may need what only its release's stub has, so `manifest` and `sequence` stay the
 release the active stub runs while another is tried, and `tried` names the one on trial, which the stub run with `--trial` launches. A
 rollback clears the trial and leaves the line: the active stub goes on with its own release, and a head of that name is not tried again
-(one attempt, for a release that hangs would hold every launch). The next head is accepted over it through its parents (§3), and its
-record has no such line unless it brings a new stub too. A trial asks the channel for nothing, so a head that moves while it starts waits
+(one attempt, for a release that hangs would hold every launch). The verified head on `tried` becomes the starting point for §3's parent walk and sequence check.
+This keeps two old failed releases from alternating forever. A delayed downloader checks the line again before staging
+(laws `stub/tried-sequence` and `stub/trial-during-download`). After an interrupted attempt, even a good release can be
+skipped until the publisher issues a successor, which may reuse that stub. Its record has no such line unless it stages a trial. A trial asks the channel for nothing, so a head that moves while it starts waits
 for the next launch, and no stub updates while another copy's trial stands in the record (laws `stub/trial-rollback-release` and
 `stub/trial-head-moves`).
 

@@ -119,7 +119,7 @@ fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: p
 }
 
 // Runs the stub at path: run <store> [<server>] [--trial].
-fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool, selected: ptr) -> u32 {
+fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool, selected: ptr) -> u64 {
   let arguments = stack(2048)
   var n = Bytes.append(arguments, 0, "run")
   n = Bytes.append(arguments, u32(min(n, 8)) + 1, root)
@@ -137,7 +137,7 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool, selected: ptr) -> u3
   Bytes.copy(arguments + min(n, 1300) + 1, selected, 64)
   store(u8, arguments + min(n, 1300) + 65, 0)
   let code = Os.run_program(path, arguments, count + 2)
-  if code == 0xFFFFFFFF {
+  if code == 0x100000000 {
     say("could not start stub ")
     say(path)
     say("\n")
@@ -269,14 +269,14 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attemp
     if marked == 1 { return kept_record() }
     if marked == 2 { return again }
     let result = run_stub(path, root, server, true, staged)
-    store(u32, code, result)
+    store(u32, code, u32(min(result, 0xFFFFFFFF)))
     left = Cas.read_install(root, record)
     if left == 18446744073709551615 { return kept_record() }
     let active = Cas.value(record, left, "active ")
     if u64(active) != 0 and Bytes.equal(active, staged, 64) { return if result == 2 then again else ended }
     let trial = Cas.value(record, left, "trial ")
     if u64(trial) == 0 or not Bytes.equal(trial, staged, 64) { return again }
-    clear = result != 0xFFFFFFFF
+    clear = result != 0x100000000
   }
   let cleared = rewrite(root, record, left, false, clear)
   if cleared == 1 { return kept_record() }
@@ -342,7 +342,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
       if not other { return 1 }
     }
     let code = run_stub(path, root, server, false, named)
-    if code != 2 { return code }
+    if code != 2 { return u32(min(code, 0xFFFFFFFF)) }
   }
   say("refused: sixteen stubs in a row asked for a restart\n")
   return 1

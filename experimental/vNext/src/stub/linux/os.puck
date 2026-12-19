@@ -25,6 +25,7 @@ foreign sysv "libc.so.6" {
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
   fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
+  fn sys_pipe(fds: ptr) -> i32 as "pipe" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
   fn sys_execv(path: ptr, argv: ptr) -> i32 as "execv" version "GLIBC_2.2.5"
   fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
@@ -203,9 +204,9 @@ export fn release(at: ptr) {
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
 // Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
-// arguments), its standard streams this process's, and waits for it; its exit code, or 0xFFFFFFFF if it could not start
-// (127 is reserved for exec failure). A signal is a crash, so it consumes a trial.
-export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
+// arguments), its standard streams this process's, and waits for it; its exit code, or 0x100000000 if it could not start.
+// The selector forks before starting any threads. FD_CLOEXEC on the pipe writer distinguishes exec failure from exit 127.
+export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   let argv = stack(528)
   store(ptr, argv, path)
   var from = arguments
@@ -216,18 +217,28 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
     from = from + length + 1
   }
   store(ptr, argv + 8 + u64(min(n, 64)) * 8, null)
-  let pid = sys_fork()
-  if pid < 0 { return 0xFFFFFFFF }
+  let ends = stack(8)
+  if sys_pipe(ends) != 0 { return 0x100000000 }
+  let reader = load(i32, ends)
+  let writer = load(i32, ends + 4)
+  let pid = if sys_fcntl(writer, 2, 1) == 0 then sys_fork() else -1
   if pid == 0 {
+    sys_close(reader)
     sys_execv(path, argv)
+    sys_write(writer, ends, 1)
     sys_exit_now(127)
   }
+  sys_close(writer)
+  let failed = sys_read(reader, ends, 1) == 1
+  sys_close(reader)
+  if pid < 0 { return 0x100000000 }
   let status = stack(8)
-  if sys_waitpid(pid, status, 0) != pid { return 0xFFFFFFFF }
+  var waited = sys_waitpid(pid, status, 0)
+  while waited < 0 and load(i32, sys_errno()) == 4 bound 4294967295 { waited = sys_waitpid(pid, status, 0) }
+  if failed { return 0x100000000 }
   let s = load(u32, status)
-  if s & 0x7F != 0 { return 0xFFFFFFFE }
-  let code = (s >> 8) & 255
-  return if code == 127 then 0xFFFFFFFF else code
+  if waited != pid or s & 0x7F != 0 { return 0xFFFFFFFF }
+  return u64((s >> 8) & 255)
 }
 
 // The running program's own path (/proc/self/exe), with a zero, into buffer of capacity bytes; its length, or 0.
