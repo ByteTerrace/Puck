@@ -4,9 +4,9 @@ A design, not built. 2,487 raw `load`s and `store`s stand in `src/` and nothing 
 which read what others made: views are for them. The rest are the GPU and OS modules', which mostly fill C structs, and §10 of `spec/lang.md`
 (branch `vnext-types`) gives those named members.
 
-It already bites. `puck head <server> test <known> 0` copies `<known>` into a 256-byte buffer by `Http.put`, which takes no size. With 264
-characters the copy runs into the path beside it, and the stub asks for `GET cdefghijklmnopqrstuvwxyz"` instead of `/c/test/head`. Only that
-verb's command line reaches it, but nothing said so, and `puckc` could not have.
+It has bitten. `puck head <server> test <known> 0` copied `<known>` into a 256-byte buffer by `Http.put`, which takes no size. With 264
+characters the copy ran into the path beside it, and the stub asked the server for the tail of `<known>` instead of `/c/test/head`. Only that
+verb's command line reached it (law `stub/head-arguments`, fixed there), but nothing had said so, and `puckc` could not have.
 
 ## 1. The rules, as `spec/lang.md` would have them
 
