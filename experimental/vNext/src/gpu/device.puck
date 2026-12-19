@@ -7,8 +7,6 @@ import Bytes
 import Os
 import Vk
 
-export const none: u32 = 0xFFFFFFFF
-
 /// How opening ended.
 export enum Opened: u32 {
   ready = 0 no_loader = 1 no_instance = 2 no_surface = 3 no_device = 4 no_objects = 5 no_swapchain = 6
@@ -126,7 +124,7 @@ fn has(e: &Extensions, name: ptr) -> bool {
 
 // ---- the instance
 
-struct InstanceCall { info: Vk.InstanceCreateInfo app: Vk.ApplicationInfo names: [ptr; 4] }
+struct InstanceCall { info: Vk.InstanceCreateInfo app: Vk.ApplicationInfo names: [ptr; 3] }
 
 /// An instance of Vulkan 1.3 with the surface's extensions, and those the optional ones of the device rest on where
 /// they are there.
@@ -258,7 +256,7 @@ struct DeviceCall {
   id: Vk.PhysicalDevicePresentId2FeaturesKHR
   wait: Vk.PhysicalDevicePresentWait2FeaturesKHR
   executables: Vk.PhysicalDevicePipelineExecutablePropertiesFeaturesKHR
-  names: [ptr; 8]
+  names: [ptr; 4]
 }
 
 /// The device: Vulkan 1.3 with synchronization2 and dynamic rendering, VK_KHR_swapchain, the features found, one queue
@@ -294,7 +292,7 @@ fn make_device(d: &Block, a: &DeviceCall) -> bool {
 }
 
 fn enable(a: &DeviceCall, extension: ptr) {
-  a.names[a.info.enabledExtensionCount & 7] = extension
+  a.names[a.info.enabledExtensionCount & 3] = extension
   a.info.enabledExtensionCount = wrap(a.info.enabledExtensionCount + 1)
 }
 

@@ -13,7 +13,7 @@ through the [Os](../os/os.puck) interface.
 | [`vulkan`](vulkan.puck) | module `Vk`: Vulkan's structures, numbers and commands, written by [`bootstrap/Vulkan`](../../bootstrap/Vulkan/engine.txt) | all but the pacer |
 
 **Memory.** Each module exports its `Block`, and says beside each field which thread writes it. `Gpu.Block` holds them all, and whoever hands
-over the memory asks for `size(Gpu.Block)` (the node's `Frames`, `room`; law `gpu/block`). A caller passes a module the blocks that the work
+over the memory asks for `size(Gpu.Block)` (the node's `Frames`, `room`). A caller passes a module the blocks that the work
 touches, so a call says what it may write. There is no facade: the node calls the module whose work it wants done.
 
 **Ownership.** The platform thread opens before the helpers start and closes after they join. While they run, a resize can only request
@@ -42,7 +42,7 @@ data is a byte range of raw words, fixed-point values or floats. The pacer clear
 
 **Vulkan's names.** A structure is `Vk.ImageViewCreateInfo`, its members as in C, a value `Vk.Format.b8g8r8a8_srgb`, a command
 `Vk.createImageView(&d.vk, &info, out)`. `Vk.startImageViewCreateInfo(&info)` makes it all zero but its type, and `Vk.append(tail, next)` chains one
-after another. To use more of Vulkan, name it in `bootstrap/Vulkan/engine.txt` and run the tool; `vulkan/no-others` refuses what nothing uses.
+after another. To use more of Vulkan, name it in `bootstrap/Vulkan/engine.txt` and run the tool.
 
 The list pins the full header version. An explicit registry of another version is refused. A named union requires one member
 with the union's size and alignment. Bit fields and nested arrays are refused with the member name. The SDK-dependent laws

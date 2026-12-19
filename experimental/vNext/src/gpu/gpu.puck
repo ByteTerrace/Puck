@@ -113,7 +113,7 @@ fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
   for i in 0..2 {
     g.slots[i].commands = commands.buffers[i]
     if not make_semaphore(d = &d, out = address(g.slots[i].acquired)) { return false }
-    if not make_fence(d = &d, flags = Vk.FenceCreateFlags.signaled, out = address(g.slots[i].done)) { return false }
+    if not make_fence(d = &d, out = address(g.slots[i].done)) { return false }
   }
   return true
 }
@@ -127,10 +127,10 @@ fn make_semaphore(d: &Device.Block, out: ptr) -> bool {
   )
 }
 
-fn make_fence(d: &Device.Block, flags: Vk.FenceCreateFlags, out: ptr) -> bool {
+fn make_fence(d: &Device.Block, out: ptr) -> bool {
   let info = stack(size(Vk.FenceCreateInfo))
   Vk.startFenceCreateInfo(s = &Vk.FenceCreateInfo(info))
-  Vk.FenceCreateInfo(info).flags = flags
+  Vk.FenceCreateInfo(info).flags = Vk.FenceCreateFlags.signaled
   return Device.created(
     result = Vk.createFence(d = &d.vk, pCreateInfo = &Vk.FenceCreateInfo(info), pFence = out),
     out = out,
