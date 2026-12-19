@@ -7,6 +7,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |
+| `Identities` | what a world's name is made of, and the checkpoint and recording that begin with it (`spec/input.md` §1, §2 and §4) |
 | `Boots` | the boot record's shapes (`spec/abi.md` §1): the stub writes it and the node reads it, whole and in order or not at all |
 | `Cpu` | `lacks` names the first missing ISA 1 feature, including OS support for AVX, or returns null. `missing` checks the CPUID words alone. `features` reports the optional SHA extensions via CPUID leaf 7, EBX bit 29 |
 | `Sha256` | SHA-256 (FIPS 180-4), streaming: `begin`, `update`, `finish`, `hash` |

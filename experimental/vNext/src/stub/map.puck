@@ -32,7 +32,7 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     store(ptr, e + 48, plan)
     let name = Plan.image_of(plan = plan, entry = at)
     if u64(name) == 0 { return failed(mapping = mapping, opened = i, refusal = 3) }
-    let code = Cas.open_object(root = root, name = name, view = e, count = e + 8)
+    let code = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = e, count = e + 8)
     if code == 1 or code == 2 { return failed(mapping = mapping, opened = i, refusal = 20) }
     if code != 0 { return failed(mapping = mapping, opened = i, refusal = 100) }
     let image = load(ptr, e)

@@ -1,0 +1,60 @@
+// Which world a saved thing is of (spec/input.md §1), and the two that begin by saying so: a checkpoint and a recording. The stub, the node and
+// the install record have them from here. None of them holds the WorldId beside what it is made of, so none can contradict itself.
+module Identities
+import Bytes
+import Sha256
+
+// The federation the world is played in (the SHA-256 of its root key), who made it (zeros: nobody has a key yet), its family with zeros after it,
+// and what its maker drew for it.
+export struct Identity { federation: [u8; 32] maker: [u8; 32] family: [u8; 64] nonce: [u8; 16] }
+
+// A world after a tick (spec/input.md §4). Its snapshot is the arena then, by its SHA-256.
+export struct Checkpoint {
+  tag: [u8; 20] epoch: u32 tick: u64 identity: Identity
+  chain: [u8; 32] plan: [u8; 32] state: [u8; 16] snapshot: [u8; 32]
+}
+
+// How a recording begins (spec/input.md §2); its ticks follow.
+export struct Recorded { tag: [u8; 18] identity: Identity }
+
+// The WorldId: SHA-256 of a tag and the identity's bytes.
+export fn world(of: &Identity, out: ptr) {
+  let context = stack(112)
+  Sha256.begin(context = context)
+  Sha256.update(context = context, data = "puck.world.v2", count = 14)
+  Sha256.update(context = context, data = address(of), count = size(Identity))
+  Sha256.finish(context = context, out = out)
+}
+
+// Whether the identity is the world's of that WorldId.
+export fn is_world(of: &Identity, id: ptr) -> bool {
+  let own = stack(32)
+  world(of = &of, out = own)
+  return Bytes.equal(a = own, b = id, count = 32)
+}
+
+// How many of the family's 64 bytes are its name.
+export fn family_length(of: &Identity) -> u64 { return min(Bytes.length(text = address(of.family), limit = 64), 64) }
+
+export fn begin_checkpoint(to: &Checkpoint, of: &Identity) {
+  Bytes.fill(to = address(to), value = 0, count = size(Checkpoint))
+  Bytes.copy(to = address(to.tag), from = "puck.checkpoint.v3", count = 18)
+  Bytes.copy(to = address(to.identity), from = address(of), count = size(Identity))
+}
+
+// Whether the bytes are a checkpoint, whole, of the world with that WorldId.
+export fn is_checkpoint(bytes: ptr, count: u64, id: ptr) -> bool {
+  return count == size(Checkpoint)
+      and Bytes.equal(a = bytes, b = "puck.checkpoint.v3", count = 19)
+      and is_world(of = &Checkpoint(bytes).identity, id = id)
+}
+
+export fn begin_recording(to: &Recorded, of: &Identity) {
+  Bytes.copy(to = address(to.tag), from = "puck.recording.v2", count = 18)
+  Bytes.copy(to = address(to.identity), from = address(of), count = size(Identity))
+}
+
+// Whether the bytes begin as a recording does.
+export fn is_recording(bytes: ptr, count: u64) -> bool {
+  return count >= size(Recorded) and Bytes.equal(a = bytes, b = "puck.recording.v2", count = 18)
+}
