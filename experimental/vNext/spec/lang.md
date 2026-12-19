@@ -125,6 +125,8 @@ tick {
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order. A function may reuse state field names for parameters and locals
   because it cannot see those fields by name. A tick, migration or pass still reserves them.
+- `let (s, c) = Angles.sincos(turns = angle)` evaluates once. Give one name per vector lane or struct member in order.
+  Use `_` to skip any of them and `var` for mutable names.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
   `(a + b) & c`. They group, and make vectors, `(x, y)`. An array is `[1, 2, 3]` or `[x]` for one element. Where a value may also stand,
@@ -663,7 +665,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
-| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
+| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector or list of names of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |
