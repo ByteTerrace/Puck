@@ -125,6 +125,30 @@ public static unsafe class Sha256Laws {
     /// std's SHA-256 by words and by the extensions gives .NET's digest for FIPS 180-4's messages, every length to 300 bytes and longer ones in
     /// uneven parts; the interpreter, whose processor claims nothing, gives it too; and the choice is the one this processor allows.
     /// </summary>
+    /// <summary>What ISA 1 is made of (spec/abi.md §1), each by its bit of CPUID: the first that is missing is named, and this processor, which runs our code, lacks none.</summary>
+    [Law("std/processor-floor")]
+    public static void Floor() {
+        using var native = Native.Enter([CodeQuality.StdModules()["Cpu"]], ["lacks", "missing"]);
+        static string? Name(long at) => at == 0 ? null : System.Runtime.InteropServices.Marshal.PtrToStringAnsi((nint)at);
+        (string Name, int Word, int Bit)[] floor = [
+            ("PCLMULQDQ", 0, 1), ("FMA", 0, 12), ("SSE4.2", 0, 20), ("MOVBE", 0, 22), ("POPCNT", 0, 23), ("OSXSAVE", 0, 27), ("AVX", 0, 28), ("F16C", 0, 29), ("BMI1", 1, 3), ("AVX2", 1, 5), ("BMI2", 1, 8), ("LZCNT", 2, 5),
+        ];
+        uint[] All() => [.. Enumerable.Range(0, 3).Select(w => floor.Where(f => f.Word == w).Aggregate(0u, (all, f) => all | 1u << f.Bit))];
+        string? Missing(uint[] w) => Name(native.Call("missing", w[0], w[1], w[2]));
+        Assert.Equal((string?)null, Missing(All()), "a processor with exactly the floor lacks nothing");
+        for (var i = 0; i < floor.Length; i++) {
+            var words = All();
+            words[floor[i].Word] &= ~(1u << floor[i].Bit);
+            Assert.Equal(floor[i].Name, Missing(words), $"without {floor[i].Name}");
+            foreach (var later in floor[(i + 1)..]) {
+                words[later.Word] &= ~(1u << later.Bit);
+            }
+            Assert.Equal(floor[i].Name, Missing(words), $"without {floor[i].Name} and all after it");
+        }
+        Assert.Equal((string?)null, Name(native.Call("lacks")), "this processor, which has run every law so far");
+        Assert.Equal((Pclmulqdq.IsSupported, Bmi1.IsSupported, Avx2.IsSupported, Bmi2.IsSupported, Lzcnt.IsSupported, Fma.IsSupported), (true, true, true, true, true, true), "and .NET says the same of it");
+    }
+
     [Law("std/sha256-paths")]
     public static void Paths() {
         var std = CodeQuality.StdModules();

@@ -12,7 +12,8 @@ serves (no red zone, explicit context, the frame-pointer rule).
 
 Every call between modules, and between the stub or node and a module, uses it. It is defined per instruction set;
 v1 defines ISA 1, x86-64-v3 and PCLMULQDQ (so AVX2, BMI1, BMI2, FMA, LZCNT, MOVBE, SSE4.2; the SHA extensions only behind a CPUID check, in
-hashing only). **Door:** AArch64 (ISA 2, with the Switch) gets its own Puck ABI section here, built on AAPCS64's
+hashing only). The stub and the selector ask the processor for each of these before anything else, and name the first one it lacks
+(`src/std/cpu.puck`). **Door:** AArch64 (ISA 2, with the Switch) gets its own Puck ABI section here, built on AAPCS64's
 registers the way ISA 1 builds on System V's; the layout rules and PIR are already ISA-neutral, and
 `spec/arithmetic.md`'s exact results are what keep state hashes equal across ISAs.
 

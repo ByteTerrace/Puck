@@ -20,6 +20,7 @@
 module Stub
 import Os
 import Bytes
+import Cpu
 import Sha256
 import Cas
 import Http
@@ -106,6 +107,13 @@ fn argument(start: ptr, index: u32, buffer: ptr) -> bool { return Os.argument(st
 fn name(text: ptr, out: ptr) -> bool { return Bytes.length(text, 65) == 64 and Bytes.unhex(out, text, 32) }
 
 entry(start: ptr) -> u32 {
+  let lacking = Cpu.lacks()
+  if u64(lacking) != 0 {
+    say("refused: this processor has no ")
+    say(lacking)
+    say(", and Puck's code is made of it\n")
+    return 1
+  }
   let verb = stack(1024)
   let a = stack(1024)
   let b = stack(1024)
