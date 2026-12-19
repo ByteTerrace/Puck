@@ -134,7 +134,8 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 fn release(view: ptr) { Cas.drop(view) }
 
 // 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5), its pages
-// from the image pool; 0 with the handle, else the refusal's PKM number, or 101 when the code pool has no room.
+// from the code pool; 0 with the handle, else a PKM number, 100 when the OS gives no pages, 101 when the code pool has no
+// room (spec/abi.md §5).
 fn map(plan: ptr, handle: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)

@@ -138,6 +138,24 @@ public static class ControlLaws {
         Assert.True(shader.Succeeded, $"a pass's blocks end in their value:\n{string.Join("\n", shader.Diagnostics)}");
     }
 
+    /// <summary>The counter fits i8 even when its distance from the first sample does not.</summary>
+    [Law("front/signed-loop-crosses-zero")]
+    public static void SignedLoop() {
+        const string samples = """
+            module Samples
+            export fn fill(dst: ptr) {
+              for i: i8 in -128..127 bound 200 {
+                store(i8, dst + u32(i32(i) + 128), i)
+              }
+            }
+            """;
+        var expected = new byte[256];
+        for (var k = 0; k < 200; k++) {
+            expected[k] = unchecked((byte)(k - 128));
+        }
+        Assert.Bytes(expected, Ran(samples, "fill", 256).Memory, "samples -128 through 71 and the untouched tail");
+    }
+
     /// <summary>
     /// A loop's bound bounds its counter (spec/lang.md §4): it starts at the first value and steps by one, so it stays below
     /// first + bound. The emitted loop stops there too, whatever its end says.

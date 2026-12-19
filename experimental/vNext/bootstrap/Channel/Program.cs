@@ -24,6 +24,11 @@ public static class Program {
         puck-channel publish <host:port> <channel> <secret file> <certificate file> <product>...
             publishes the next release: each product is stub:<platform>=<file>, node:<platform>=<file>,
             world:<family>=<file> or object=<file>; prints the new head's sequence and name
+        puck-channel release <host:port> <channel> <secret file> <certificate file> <products directory> <role>...
+            publishes puckc's products as the next release: each role is stub:<platform>=<file>, node:<platform>=<plan>
+            or world:<family>=<plan>, a plan by its file or its hash in the directory (o/<hash>, as puckc writes it);
+            the closure is every product the plans name, read from the directory; a stub that carries the public
+            test root is refused (REL22)
         """;
 
     public static async Task<int> Main(string[] args) {
@@ -38,6 +43,8 @@ public static class Program {
                 ["sign", "lease" or "prepare" or "report", var secret, var body] => SignInput(args[1], Secret(secret), File.ReadAllBytes(body)),
                 ["publish", var server, var channel, var secret, var certificate, .. var products] when products.Length > 0 =>
                     await Publish(server, channel, secret, certificate, products),
+                ["release", var server, var channel, var secret, var certificate, var directory, .. var roles] when roles.Length > 0 =>
+                    await ReleaseVerb(server, channel, secret, certificate, directory, roles),
                 _ => Fail(Usage, 2),
             };
         } catch (Refusal r) {
@@ -130,6 +137,45 @@ public static class Program {
                 default: return Fail($"'{role}' is not stub:<platform>, node:<platform>, world:<family> or object\n{Usage}", 2);
             }
         }
+        await using var client = new ChannelClient(host, port);
+        var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(new Release(stubs, nodes, worlds, objects));
+        Console.WriteLine($"channel {channel} head {m.Sequence} {m.Name}");
+        return 0;
+    }
+
+    /// <summary>The public test root (spec/release.md, Vectors): its secret is SHA-384(tag("puck.test.root.ecdsa")).</summary>
+    public static byte[] TestRoot { get; } = EcdsaP384.PublicKey(System.Security.Cryptography.SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
+
+    /// <summary>Refuses a stub that carries the public test root (REL22): a stub trusts the root compiled into it.</summary>
+    public static void CheckStub(string platform, byte[] stub) =>
+        Require.That(stub.AsSpan().IndexOf(TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
+
+    static async Task<int> ReleaseVerb(string server, string channel, string secretFile, string certificateFile, string directory, string[] roles) {
+        var (host, port) = HostPort(server);
+        var certificate = ReadCertificate(certificateFile);
+        byte[] Product(Digest d) => File.ReadAllBytes(Path.Combine(directory, "o", d.ToString()));
+        byte[] Named(string text) => File.Exists(text) ? File.ReadAllBytes(text) : Product(Digest.Parse(text, "REL03", "a plan named by hash"));
+        List<(string, byte[])> stubs = [], nodes = [], worlds = [];
+        foreach (var r in roles) {
+            var eq = r.IndexOf('=', StringComparison.Ordinal);
+            var colon = r.IndexOf(':', StringComparison.Ordinal);
+            if (eq < 0 || colon < 0 || colon > eq) {
+                return Fail($"'{r}' is not <role>:<name>=<file or hash>\n{Usage}", 2);
+            }
+            var (kind, name, value) = (r[..colon], r[(colon + 1)..eq], r[(eq + 1)..]);
+            switch (kind) {
+                case "stub":
+                    var stub = File.ReadAllBytes(value);
+                    CheckStub(name, stub);
+                    stubs.Add((name, stub));
+                    break;
+                case "node": nodes.Add((name, Named(value))); break;
+                case "world": worlds.Add((name, Named(value))); break;
+                default: return Fail($"'{kind}' is not stub, node or world\n{Usage}", 2);
+            }
+        }
+        var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2));
+        var objects = Closure.Of(plans, Product).Select(Product).ToList();
         await using var client = new ChannelClient(host, port);
         var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(new Release(stubs, nodes, worlds, objects));
         Console.WriteLine($"channel {channel} head {m.Sequence} {m.Name}");
