@@ -7,6 +7,9 @@ export struct Cursor {
   cut: bool            /// a field went past the end
 }
 
+// What the example reads: a text of two bytes, then one more.
+const shown_bytes: [u8; 5] = [2, 0, 97, 98, 99]
+
 /// Begins at the start of `from`.
 export fn open(r: &Cursor, from: [u8]) {
   r.rest = from
@@ -63,7 +66,7 @@ export fn entries(r: &Cursor) -> u32 {
 
 example {
   let r = stack(Cursor)
-  open(r = &r, from = "\x02\0abc")
+  open(r = &r, from = shown_bytes)
   length(string(r = &r)) == 2
   byte(r = &r) == 99
   word(r = &r) == 0

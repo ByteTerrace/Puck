@@ -310,7 +310,7 @@ export fn launch(target: ptr, host: ptr, arena: ptr, boot: ptr) -> u32 {
 ```
 
 Use `0x` for hexadecimal integers. Pointer offsets count bytes. `address` also accepts a constant table.
-Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash, and `\x00` to `\x7f` a byte.
+Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash.
 Extra arguments to a variadic foreign call are integers, bools or pointers. A Linux example uses a versioned import.
 
 ```puck

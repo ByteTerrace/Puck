@@ -57,8 +57,8 @@ public static class Lexer {
         if (c == '"') {
             while (i < s.Length && s[i] is not ('"' or '\n' or '\r')) {
                 if (s[i] == '\\' && Next(1, i) is var next and not ('\0' or '\n' or '\r')) {
-                    if (next is not ('n' or 'r' or 't' or '0' or '"' or '\\') && !(next == 'x' && Next(2, i) is >= '0' and <= '7' && char.IsAsciiHexDigit(Next(3, i)))) {
-                        diagnostics.Add("L004", source, new Span(i, i + 2), next == 'x' ? "\\x takes two digits, from \\x00 to \\x7f, for a text is UTF-8" : $"'\\{next}' stands for nothing; a backslash itself is '\\\\'", new Edit(Span.At(i), "\\"));
+                    if (next is not ('n' or 'r' or 't' or '0' or '"' or '\\')) {
+                        diagnostics.Add("L004", source, new Span(i, i + 2), $"'\\{next}' stands for nothing; a backslash itself is '\\\\'", new Edit(Span.At(i), "\\"));
                     }
                     i++;
                 }

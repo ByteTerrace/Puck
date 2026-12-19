@@ -856,7 +856,7 @@ public sealed class Lowering {
                 }
                 if (kind == Kind.Unit64) {
                     // Center the low word around zero so small negative directions survive float conversion.
-                    var high = Of(Arith.Add, Float(Signed(Load(1))), Float(Whole(Arith.Shr, low, 31)), PType.Float32);
+                    var high = Of(Arith.Add, Float(Signed(Load(Place(when, bytes, past), 1))), Float(Whole(Arith.Shr, low, 31)), PType.Float32);
                     return Of(Arith.Add, Scaled(high, 1f / (1 << 30)), Scaled(Float(Signed(low)), 1f / Fixed.Scale(kind)), PType.Float32);
                 }
                 return kind switch {
