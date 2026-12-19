@@ -628,29 +628,29 @@ fn hash_state(w: &World, g: &Generation, t: u64, out: ptr) {
 }
 
 fn chain_first(w: &World, g: &Generation) {
-  let context = stack(112)
-  Sha256.begin(context = context)
-  Sha256.update(context = context, data = "puck.chain.genesis.v1", count = 22)
-  Sha256.update(context = context, data = address(w.id), count = 32)
-  Sha256.update(context = context, data = address(g.plan), count = 32)
-  Sha256.finish(context = context, out = address(w.chain))
+  let h = stack(Sha256.Hash)
+  Sha256.begin(h = &h)
+  Sha256.update(h = &h, data = "puck.chain.genesis.v1\0")
+  Sha256.update(h = &h, data = w.id)
+  Sha256.update(h = &h, data = g.plan)
+  Sha256.finish(h = &h, out = w.chain)
 }
 
 fn chain_next(w: &World, g: &Generation, t: u64, input: ptr, length: u64) {
-  let context = stack(112)
-  let words = stack(16)
+  let words = stack([u8; 16])
   store(u32, words, w.epoch)
-  store(u64, words + 4, t)
-  store(u32, words + 12, wrap(u32(length)))
-  Sha256.begin(context = context)
-  Sha256.update(context = context, data = "puck.chain.v1", count = 14)
-  Sha256.update(context = context, data = address(w.chain), count = 32)
-  Sha256.update(context = context, data = address(w.id), count = 32)
-  Sha256.update(context = context, data = words, count = 12)
-  Sha256.update(context = context, data = address(g.plan), count = 32)
-  Sha256.update(context = context, data = words + 12, count = 4)
-  Sha256.update(context = context, data = input, count = length)
-  Sha256.finish(context = context, out = address(w.chain))
+  store(u64, words[4..], t)
+  store(u32, words[12..], wrap(u32(length)))
+  let h = stack(Sha256.Hash)
+  Sha256.begin(h = &h)
+  Sha256.update(h = &h, data = "puck.chain.v1\0")
+  Sha256.update(h = &h, data = w.chain)
+  Sha256.update(h = &h, data = w.id)
+  Sha256.update(h = &h, data = words[0..12])
+  Sha256.update(h = &h, data = g.plan)
+  Sha256.update(h = &h, data = words[12..])
+  Sha256.update(h = &h, data = claim([u8], input, min(length, 4294967295)))
+  Sha256.finish(h = &h, out = w.chain)
 }
 
 // ---- a tick (spec/plan.md §4), on the tick thread
@@ -1853,7 +1853,7 @@ fn copy_arena(host: Host, node: &State, w: &World, g: &Generation, i: u32, now: 
   Bytes.copy(to = head, from = "puck.save.v1", count = 13)
   Bytes.copy(to = head + 13, from = address(w.id), count = 32)
   store(u64, head + 45, w.tick)
-  Bytes.copy_wide(to = saves() + saved_first, from = arena(g = &g), count = u64(g.arena))
+  Bytes.copy(to = saves() + saved_first, from = arena(g = &g), count = u64(g.arena))
   compose(w = &w, g = &g, body = address(node.saver.body))
   node.saver.count = u64(g.arena) + 53
   node.saver.world = i

@@ -309,7 +309,7 @@ export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
   }
   Os.close(file = file)
   let digest = stack(32)
-  Sha256.hash(data = pages, count = at, out = digest)
+  Sha256.hash(data = claim([u8], pages, min(at, 4294967295)), out = claim(&[u8], digest, 32))
   if at != size or not Bytes.equal(a = digest, b = name, count = 32) {
     Os.release(at = pages)
     return 2
@@ -358,13 +358,13 @@ export fn begin(root: ptr, writer: ptr) -> bool {
   store(u64, writer, file)
   store(u64, writer + 8, 0)
   store(u32, writer + 1020, 0)
-  Sha256.begin(context = writer + 16)
+  Sha256.begin(h = &Sha256.Hash(writer + 16))
   return true
 }
 
 // Appends count bytes, hashing them as they go.
 export fn part(writer: ptr, bytes: ptr, count: u64) -> bool {
-  Sha256.update(context = writer + 16, data = bytes, count = count)
+  Sha256.update(h = &Sha256.Hash(writer + 16), data = claim([u8], bytes, min(count, 4294967295)))
   store(u64, writer + 8, wrap(load(u64, writer + 8) + count))
   if not Os.write(file = load(u64, writer), bytes = bytes, count = count) {
     return note(what = "write", path = writer + 128)
@@ -374,7 +374,7 @@ export fn part(writer: ptr, bytes: ptr, count: u64) -> bool {
 
 // Ends a writer under the bytes' own SHA-256, which goes to name: finish's codes.
 export fn keep(writer: ptr, root: ptr, name: ptr) -> u32 {
-  Sha256.finish(context = writer + 16, out = name)
+  Sha256.finish(h = &Sha256.Hash(writer + 16), out = claim(&[u8], name, 32))
   return install(writer = writer, root = root, digest = name, name = name)
 }
 
@@ -382,7 +382,7 @@ export fn keep(writer: ptr, root: ptr, name: ptr) -> u32 {
 // another name (nothing is kept), 3 when the OS refused. The temporary file is gone either way.
 export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
   let digest = stack(32)
-  Sha256.finish(context = writer + 16, out = digest)
+  Sha256.finish(h = &Sha256.Hash(writer + 16), out = claim(&[u8], digest, 32))
   return install(writer = writer, root = root, digest = digest, name = name)
 }
 
@@ -575,7 +575,7 @@ fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
   if u64(whole) == 0 { return note(what = "reserve for", path = "install") }
   Bytes.copy(to = whole, from = bytes, count = count)
   let digest = stack(32)
-  Sha256.hash(data = whole, count = count, out = digest)
+  Sha256.hash(data = claim([u8], whole, min(count, 4294967295)), out = claim(&[u8], digest, 32))
   Bytes.copy(to = whole + count, from = "record ", count = 7)
   Bytes.hex(to = whole + count + 7, from = digest, count = 32)
   store(u8, whole + count + 71, 10)
@@ -598,7 +598,7 @@ fn sealed(bytes: ptr, size: u64) -> bool {
       or load(u8, line + 71) != 10 {
     return false
   }
-  Sha256.hash(data = bytes, count = count, out = digest)
+  Sha256.hash(data = claim([u8], bytes, min(count, 4294967295)), out = claim(&[u8], digest, 32))
   return Bytes.equal(a = said, b = digest, count = 32)
 }
 

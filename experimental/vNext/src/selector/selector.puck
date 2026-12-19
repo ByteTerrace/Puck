@@ -65,8 +65,8 @@ fn stub_path(root: ptr, hex: ptr, path: ptr) {
 fn is_named(path: ptr, hex: ptr) -> bool {
   let file = Cas.open_file(path = path)
   if file == 0 { return false }
-  let context = stack(112)
-  Sha256.begin(context = context)
+  let h = stack(Sha256.Hash)
+  Sha256.begin(h = &h)
   let size = Os.file_size(file = file)
   if size > program_most {
     Os.close(file = file)
@@ -83,15 +83,15 @@ fn is_named(path: ptr, hex: ptr) -> bool {
     if got == 0 or got == 18446744073709551615 { break }
     total = wrap(total + got)
     if total > size { break }
-    Sha256.update(context = context, data = part, count = got)
+    Sha256.update(h = &h, data = claim([u8], part, min(got, 1048576)))
   }
   Os.close(file = file)
   Os.release(at = part)
   if total != size { return false }
-  let digest = stack(32)
-  Sha256.finish(context = context, out = digest)
+  let digest = stack([u8; 32])
+  Sha256.finish(h = &h, out = digest)
   let named = stack(32)
-  return Bytes.unhex(to = named, from = hex, count = 32) and Bytes.equal(a = digest, b = named, count = 32)
+  return Bytes.unhex(to = named, from = hex, count = 32) and Bytes.equal(a = address(digest), b = named, count = 32)
 }
 
 // Whether the stub hex names is at path, its bytes its name. One that is missing or damaged (a disk, or a first install killed before it
