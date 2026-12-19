@@ -45,8 +45,8 @@ public static class SourcePrograms {
         /// <summary>A type or a constant as the code being written names it.</summary>
         string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" ? "Kit." + name : name;
 
-        static BigInteger Low(string whole) => Int.MinOf(Enum.Parse<IntType>(whole, true));
-        static BigInteger High(string whole) => Int.MaxOf(Enum.Parse<IntType>(whole, true));
+        static BigInteger Low(string whole) => Int.MinOf(Kinds.Named(whole)!.Value);
+        static BigInteger High(string whole) => Int.MaxOf(Kinds.Named(whole)!.Value);
 
         /// <summary>Names with distinct numbers: some in a row, some the ends of the type, and some anywhere.</summary>
         Names Numbered(int count) {
@@ -421,7 +421,7 @@ public static class SourcePrograms {
             "bool" => [(at, PType.Bool)],
             "vec2" => [(at, PType.Fixed), (at + 8, PType.Fixed)],
             "Pair" => [(at + pair.Offsets["n"], PType.I32), (at + pair.Offsets["f"], PType.Fixed), (at + pair.Offsets["w"], PType.Of(Kind.U64))],
-            _ => [(at, PType.Of(Enum.Parse<Kind>(type, true)))],
+            _ => [(at, PType.Of(Kinds.Named(type)!.Value))],
         };
         var leaves = Fields.SelectMany(f => Of(ticks ? product.State.Locate(f.Name).Offset : product.Symbol.Placement("Room").Offsets[f.Name], f.Type));
         if (ticks) {
@@ -436,8 +436,8 @@ public static class SourcePrograms {
     /// an end of its type; or any.
     /// </summary>
     static BigInteger Start(Random rng, PType t, IReadOnlyList<BigInteger> said) {
-        var (low, high) = t.Kind == Kind.Bool ? (0, 1) : t.IsFixed ? (-Formats.Fixed.Max(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32), Formats.Fixed.Max(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32))
-            : (Int.MinOf(Enum.Parse<IntType>(t.Kind.ToString())), Int.MaxOf(Enum.Parse<IntType>(t.Kind.ToString())));
+        var (low, high) = t.Kind == Kind.Bool ? (0, 1) : t.IsFixed ? (-Formats.Fixed.Max(t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32), Formats.Fixed.Max(t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32))
+            : (Int.MinOf(t.Kind), Int.MaxOf(t.Kind));
         var v = rng.Next(5) switch {
             0 => low, 1 => high,
             2 or 3 when said.Count > 0 => (said[rng.Next(said.Count)] * (t.IsFixed ? 65536 : 1)) + rng.Next(-1, 2),

@@ -291,7 +291,7 @@ public static unsafe class TypeLaws {
         Assert.Equal(22u, Binds(old, "Drawing", next, "Queue"), "an importer built before the struct grew");
         Assert.Equal(22u, Binds(next, "Drawing", old, "Queue"), "an importer built after it");
         var queue = old.Modules["Queue"].Code!;
-        var wrong = queue with { Exports = new[] { queue.Exports[0] with { Signature = Signature.Puck(AbiType.U64).Hash } } };
+        var wrong = queue with { Exports = new[] { queue.Exports[0] with { Signature = Signature.Puck(Kind.U64).Hash } } };
         Assert.Equal(23u, Bound(stub, store, old, "Drawing", wrong), "same interface but the wrong ABI signature");
         var privateEdit = Good(Vk.Replace("secret: u32 = 7", "secret: u32 = 9", StringComparison.Ordinal), Queue, Drawing);
         Assert.Equal(0u, Binds(old, "Drawing", privateEdit, "Queue"), "a private edit leaves the binding intact");

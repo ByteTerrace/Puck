@@ -544,21 +544,17 @@ public sealed partial class Checker {
     }
 
     /// <summary>The type a value has in a signature (spec/abi.md §4), or null when it has none.</summary>
-    public static AbiType? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
+    public static Kind? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
 
     /// <summary>The values a type crosses a module boundary as: one, or two for a view and for a number that may not be there. Null where it does not cross.</summary>
-    public static AbiType[]? Crossing(Ty type) => type switch {
+    public static Kind[]? Crossing(Ty type) => type switch {
         Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
-        Ty.Maybe { Of: Ty.View { Count: null } } => [AbiType.Ptr, AbiType.U64],
-        Ty.Maybe m => AbiOf(m.Of) is { } one and not AbiType.F32 ? [one, AbiType.Bool] : null,
+        Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
+        Ty.Maybe m => AbiOf(m.Of) is { } one and not Kind.F32 ? [one, Kind.Bool] : null,
         _ => AbiOf(type) is { } single ? [single] : null,
     };
 
-    public static AbiType? AbiOf(PType t) => t.Kind switch {
-        Kind.Bool => AbiType.Bool, Kind.I8 => AbiType.I8, Kind.I16 => AbiType.I16, Kind.I32 => AbiType.I32, Kind.I64 => AbiType.I64,
-        Kind.U8 => AbiType.U8, Kind.U16 => AbiType.U16, Kind.U32 => AbiType.U32, Kind.U64 => AbiType.U64,
-        Kind.Fixed => AbiType.I64, Kind.Fixed32 => AbiType.I32, Kind.Snorm16 => AbiType.I16, Kind.F32 => AbiType.F32, Kind.Ptr => AbiType.Ptr, _ => null,
-    };
+    public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.F16 => null, var same => same };
 
     // ---- types
 
@@ -567,11 +563,13 @@ public sealed partial class Checker {
     static Dictionary<string, Ty> MakePlains() {
         var map = new Dictionary<string, Ty>(StringComparer.Ordinal) { ["Host"] = Ty.Host };
         foreach (var k in Enum.GetValues<Kind>().Where(k => k is not (Kind.Snorm16 or Kind.F16))) {
-            map.Add(PType.Name(k), new Ty.Plain(PType.Of(k)));
+            map.Add(k.Name, new Ty.Plain(PType.Of(k)));
+            for (var n = 2; n <= 4 && k != Kind.Ptr; n++) {
+                map.TryAdd($"{k.Name}x{n}", new Ty.Plain(PType.Vec(k, n)));
+            }
         }
         for (var n = 2; n <= 4; n++) {
             map.Add($"vec{n}", new Ty.Plain(PType.Vec(Kind.Fixed, n)));
-            map.Add($"f32x{n}", new Ty.Plain(PType.Vec(Kind.F32, n)));
         }
         return map;
     }

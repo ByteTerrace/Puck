@@ -10,8 +10,8 @@ public static class Literals {
     public static string Print(PType t, UInt128 bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
         Kind.Ptr => "null",
-        Kind.Fixed => Formats.Fixed.Shortest(FixedType.Fixed, (long)bits),
-        Kind.Fixed32 => Formats.Fixed.Shortest(FixedType.Fixed32, (int)bits),
+        Kind.Fixed => Formats.Fixed.Shortest(Kind.Fixed, (long)bits),
+        Kind.Fixed32 => Formats.Fixed.Shortest(Kind.Fixed32, (int)bits),
         Kind.F32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
         Kind.F16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
         _ when t.IsInt || t.Kind == Kind.Snorm16 => Value(t, bits).ToString(CultureInfo.InvariantCulture),
@@ -45,7 +45,7 @@ public static class Literals {
                 if (!Formats.Fixed.IsLiteral(text)) {
                     return null;
                 }
-                var raw = Formats.Fixed.Literal(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32, text);
+                var raw = Formats.Fixed.Literal(t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32, text);
                 return t.Kind == Kind.Fixed ? (ulong)raw : (uint)(int)raw;
             case Kind.F32 or Kind.F16:
                 float f;

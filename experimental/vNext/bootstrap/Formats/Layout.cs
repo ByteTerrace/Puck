@@ -28,20 +28,17 @@ public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
 /// <summary>spec/layout.md §1.</summary>
 public enum LayoutRule { State = 1, Gpu = 2 }
 
-/// <summary>Scalar kinds, numbered as descriptor type records number them (spec/layout.md §4).</summary>
-public enum Scalar : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed, Fixed32, Snorm16, F16, F32, U128 = 22, I128 }
-
 /// <summary>A type a block can hold (spec/layout.md §2).</summary>
 public abstract record LType {
-    public static LType Of(Scalar s) => new ScalarType(s);
+    public static LType Of(Kind s) => new ScalarType(s);
 }
 
-public sealed record ScalarType(Scalar Kind) : LType {
-    public override string ToString() => Kind.ToString().ToLowerInvariant();
+public sealed record ScalarType(Kind Kind) : LType {
+    public override string ToString() => Kind.Name;
 }
 
-public sealed record VecType(Scalar Element, int Count) : LType {
-    public override string ToString() => $"vec{Count}<{Element.ToString().ToLowerInvariant()}>";
+public sealed record VecType(Kind Element, int Count) : LType {
+    public override string ToString() => $"vec{Count}<{Element.Name}>";
 }
 
 public sealed record ArrayType(LType Element, int Count) : LType {
@@ -64,8 +61,8 @@ public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was);
 /// Named numbers over a whole type (spec/layout.md §4): memory holds the number, and may hold one no name has. A set's names
 /// are bits, joined. The values are in the order of their numbers, so a declaration's own order changes no layout.
 /// </summary>
-public sealed record EnumType(Scalar Whole, bool Set, Seq<EnumValue> Values, Seq<EnumValue> Retired) : LType {
-    public override string ToString() => $"{(Set ? "set" : "enum")} over {Whole.ToString().ToLowerInvariant()}";
+public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<EnumValue> Retired) : LType {
+    public override string ToString() => $"{(Set ? "set" : "enum")} over {Whole.Name}";
 }
 
 public sealed record PoolType(LType Element, int Capacity) : LType {
@@ -82,21 +79,13 @@ public sealed record StreamType : LType {
 
 /// <summary>Sizes, alignments and offsets by the rules of spec/layout.md §2 and §3.</summary>
 public static class Measure {
-    public static int ScalarSize(Scalar s) => s switch {
-        Scalar.Bool or Scalar.U8 or Scalar.I8 => 1,
-        Scalar.U16 or Scalar.I16 or Scalar.Snorm16 or Scalar.F16 => 2,
-        Scalar.U32 or Scalar.I32 or Scalar.Fixed32 or Scalar.F32 => 4,
-        Scalar.U128 or Scalar.I128 => 16,
-        _ => 8,
-    };
-
     public static int Round(int x, int a) => (x + a - 1) / a * a;
 
     public static (int Size, int Align) Of(LType t, LayoutRule rule) => t switch {
-        ScalarType s => (ScalarSize(s.Kind), ScalarSize(s.Kind)),
+        ScalarType s => (s.Kind.Size, s.Kind.Size),
         VecType v => Vec(v, rule),
         ArrayType a => ArraySize(a, rule),
-        EnumType e => (ScalarSize(e.Whole), ScalarSize(e.Whole)),
+        EnumType e => (e.Whole.Size, e.Whole.Size),
         StructType st => StructSize(st, rule),
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (8, 4),
@@ -115,7 +104,7 @@ public static class Measure {
     }
 
     static (int, int) Vec(VecType v, LayoutRule rule) {
-        var s = ScalarSize(v.Element);
+        var s = v.Element.Size;
         if (rule == LayoutRule.State) {
             return (v.Count * s, s);
         }
@@ -244,11 +233,11 @@ static partial class LayoutCheck {
     public static void Types(LayoutRule rule, LType t) {
         switch (t) {
             case ScalarType s:
-                Scalar(rule, s.Kind, t);
+                Allowed(rule, s.Kind, t);
                 break;
             case VecType v:
                 Require.That(v.Count is >= 2 and <= 4, "LAY05", $"vector width is {v.Count} but the layout rules give 2, 3 or 4; recompute offsets with spec/layout.md §2");
-                Scalar(rule, v.Element, t);
+                Allowed(rule, v.Element, t);
                 break;
             case ArrayType a:
                 Require.That(a.Count >= 1, "LAY05", $"array length is {a.Count} but the layout rules give at least 1; recompute offsets with spec/layout.md §2");
@@ -294,8 +283,8 @@ static partial class LayoutCheck {
     /// <summary>An enum's keys are distinct as a struct's are, and so are its numbers, a retired value's among them: live state may still hold it.</summary>
     static void Named(EnumType e) {
         var (low, high) = e.Whole switch {
-            Formats.Scalar.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Formats.Scalar.I16 => (short.MinValue, short.MaxValue), Formats.Scalar.I32 => (int.MinValue, int.MaxValue), Formats.Scalar.I64 => (long.MinValue, long.MaxValue),
-            Formats.Scalar.U8 => (0, byte.MaxValue), Formats.Scalar.U16 => (0, ushort.MaxValue), Formats.Scalar.U32 => (0, uint.MaxValue), Formats.Scalar.U64 => (0, ulong.MaxValue), _ => (1, 0),
+            Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
+            Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue), _ => (1, 0),
         };
         var (keys, numbers) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Int128>());
         foreach (var v in e.Values.Concat(e.Retired)) {
@@ -329,10 +318,8 @@ static partial class LayoutCheck {
     static void StateOnly(LayoutRule rule, LType t) =>
         Require.That(rule == LayoutRule.State, "LAY04", $"{t} is not allowed by rule gpu: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
 
-    static void Scalar(LayoutRule rule, Scalar s, LType t) {
-        var ok = rule == LayoutRule.State
-            ? s is not (Formats.Scalar.F16 or Formats.Scalar.F32)
-            : s is Formats.Scalar.I32 or Formats.Scalar.U32 or Formats.Scalar.F32 or Formats.Scalar.F16;
+    static void Allowed(LayoutRule rule, Kind k, LType t) {
+        var ok = rule == LayoutRule.State ? !k.IsFloat : k is Kind.I32 or Kind.U32 || k.IsFloat;
         Require.That(ok, "LAY04", $"{t} is not allowed by rule {rule.ToString().ToLowerInvariant()}: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
     }
 }
@@ -448,7 +435,7 @@ static class LayoutCodec {
             var kind = r.U8("type kind");
             r.Zeros(3, "type record's reserved bytes", "LAY99");
             LType t = kind switch {
-                >= 1 and <= 14 or 22 or 23 => LType.Of((Scalar)kind),
+                >= 1 and <= 14 or 22 or 23 => LType.Of((Kind)kind),
                 16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
                 17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
                 18 => ReadStruct(ref r, rule, Ref),
@@ -498,12 +485,12 @@ static class LayoutCodec {
     delegate LType Refer(uint index, string what);
 
     static EnumType ReadEnum(ref ByteReader r, LType whole) {
-        Require.That(whole is ScalarType { Kind: >= Scalar.U8 and <= Scalar.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
+        Require.That(whole is ScalarType { Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
         Require.That(form <= 1, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (values) or 1 (a set); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         // A signed whole type's number is sign-extended to 64 bits.
-        static Int128 Number(Scalar kind, ulong bits) => kind is Scalar.I8 or Scalar.I16 or Scalar.I32 or Scalar.I64 ? unchecked((long)bits) : bits;
+        static Int128 Number(Kind kind, ulong bits) => kind.IsSigned ? unchecked((long)bits) : bits;
         var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());
         foreach (var list in new[] { values, retired }) {
             for (var n = r.U32("enum value count"); n > 0; n--) {

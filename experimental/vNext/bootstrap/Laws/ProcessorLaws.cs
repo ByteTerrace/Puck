@@ -105,8 +105,8 @@ public static unsafe class ProcessorLaws {
         foreach (var abi in new[] { Convention.Win64, Convention.SysV }) {
             var start = Thunks.MakeStart(abi == Convention.Win64, "exit");
             var write = Thunks.MakeOutbound(abi == Convention.Win64
-                ? new Signature(abi, new[] { AbiType.Ptr, AbiType.Ptr, AbiType.U32, AbiType.Ptr, AbiType.Ptr }, AbiType.I32)
-                : new Signature(abi, new[] { AbiType.I32, AbiType.Ptr, AbiType.U64 }, AbiType.I64));
+                ? new Signature(abi, new[] { Kind.Ptr, Kind.Ptr, Kind.U32, Kind.Ptr, Kind.Ptr }, Kind.I32)
+                : new Signature(abi, new[] { Kind.I32, Kind.Ptr, Kind.U64 }, Kind.I64));
             foreach (var f in new[] { start, write }) {
                 if (f.Code.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xc5, 0xf8, 0x77]) >= 0) {
                     errors.Add($"{abi} {f.Name} requires AVX to report a missing feature or exit");

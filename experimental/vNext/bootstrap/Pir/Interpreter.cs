@@ -96,7 +96,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             case Carry c: {
                 var exact = c.Borrow ? V(c.A)[0] - V(c.B)[0] - V(c.In)[0] : V(c.A)[0] + V(c.B)[0] + V(c.In)[0];
-                Set(c.Result, [Int.Wrap(IntType.U64, exact)]);
+                Set(c.Result, [Int.Wrap(Kind.U64, exact)]);
                 Set(c.Out, [exact < 0 || exact > ulong.MaxValue ? 1 : 0]);
                 break;
             }
@@ -278,8 +278,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
         }
     }
 
-    static FixedType FT(PType t) => t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
-    static IntType IT(PType t) => Enum.Parse<IntType>(PType.Name(t.Kind), ignoreCase: true);
+    static Kind FT(PType t) => t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
+    static Kind IT(PType t) => t.Kind;
 
     static float Real(BigInteger bits) => BitConverter.UInt32BitsToSingle((uint)bits);
     static BigInteger Bits(float x) => BitConverter.SingleToUInt32Bits(x);

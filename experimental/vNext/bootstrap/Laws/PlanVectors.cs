@@ -40,20 +40,20 @@ public static class Plans {
         return plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, [], Puck.Laws.Slice.Layout) } };
     }
 
-    static LType U(Scalar k) => LType.Of(k);
-    static LType Digest32 => new ArrayType(U(Scalar.U8), 32);
+    static LType U(Kind k) => LType.Of(k);
+    static LType Digest32 => new ArrayType(U(Kind.U8), 32);
 
     /// <summary>A port entry (spec/input.md §5): seq, length, a zero word, then max bytes (32 here).</summary>
-    static StructType Entry => new(new Field("seq", U(Scalar.U64)), new Field("length", U(Scalar.U32)), new Field("zero", U(Scalar.U32)), new Field("bytes", new ArrayType(U(Scalar.U8), 32)));
+    static StructType Entry => new(new Field("seq", U(Kind.U64)), new Field("length", U(Kind.U32)), new Field("zero", U(Kind.U32)), new Field("bytes", new ArrayType(U(Kind.U8), 32)));
 
     /// <summary>The zone's world block: the seat, then each port's state laid out as spec/input.md §5 gives it.</summary>
     public static LayoutDescriptor PortsWorldBlock { get; } = WithNextSeq(new(LayoutRule.State, new StructType(
         new Field("seat_pad", "pad", Puck.Laws.Slice.Stick, Seq<string>.Empty),
-        new Field("port_arrivals", "arrivals", new StructType(new Field("source", Digest32), new Field("floor", U(Scalar.U64)), new Field("count", U(Scalar.U32)),
-            new Field("zero", U(Scalar.U32)), new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
-        new Field("port_departures", "departures", new StructType(new Field("next_seq", U(Scalar.U64)), new Field("acked", U(Scalar.U64)), new Field("destination", Digest32),
+        new Field("port_arrivals", "arrivals", new StructType(new Field("source", Digest32), new Field("floor", U(Kind.U64)), new Field("count", U(Kind.U32)),
+            new Field("zero", U(Kind.U32)), new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
+        new Field("port_departures", "departures", new StructType(new Field("next_seq", U(Kind.U64)), new Field("acked", U(Kind.U64)), new Field("destination", Digest32),
             new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
-        new Field("port_visitor", "visitor", new StructType(new Field("sender", Digest32), new Field("sender_tick", U(Scalar.U64)), new Field("record", Puck.Laws.Slice.Stick)), Seq<string>.Empty))));
+        new Field("port_visitor", "visitor", new StructType(new Field("sender", Digest32), new Field("sender_tick", U(Kind.U64)), new Field("record", Puck.Laws.Slice.Stick)), Seq<string>.Empty))));
 
     /// <summary>The composer's default image for port states: an outbound port's next seq starts at 1 (spec/input.md §5).</summary>
     static LayoutDescriptor WithNextSeq(LayoutDescriptor d) {
@@ -90,7 +90,7 @@ public static class Plans {
     }
 
     public static LayoutDescriptor NodeBlock { get; } = new(LayoutRule.State, new StructType(
-        new Field("worlds", LType.Of(Scalar.U32)), new Field("generation", LType.Of(Scalar.U64))));
+        new Field("worlds", LType.Of(Kind.U32)), new Field("generation", LType.Of(Kind.U64))));
 
     /// <summary>A node plan per OS: they differ in 'os' and in the os module's image only.</summary>
     public static Plan Node(PlanOs os) {

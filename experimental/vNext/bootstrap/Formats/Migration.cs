@@ -393,13 +393,13 @@ public static class Derive {
         /// every number must still have its name, or have retired with it: what live state holds never changes its name unsaid.
         /// </summary>
         bool Numbers(LType o, int oAt, LType n, int nAt, int count, string path) {
-            static Scalar Whole(LType t) => t is EnumType e ? e.Whole : ((ScalarType)t).Kind;
+            static Kind Whole(LType t) => t is EnumType e ? e.Whole : ((ScalarType)t).Kind;
             var (from, to) = (Whole(o), Whole(n));
             var widens = Widening(from, to);
             if ((o is EnumType a && n is EnumType b && (!Renamed(a, b, path) || a.Set != b.Set)) || (from != to && widens is null)) {
                 return false;
             }
-            ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * Measure.ScalarSize(to))));
+            ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * to.Size)));
             return true;
         }
 
@@ -443,22 +443,12 @@ public static class Derive {
             return same;
         }
 
-        static (bool Signed, byte From, byte To)? Widening(Scalar from, Scalar to) {
-            static int Rank(Scalar s) => s switch {
-                Scalar.I8 or Scalar.U8 => 1, Scalar.I16 or Scalar.U16 => 2, Scalar.I32 or Scalar.U32 => 4, Scalar.I64 or Scalar.U64 => 8, Scalar.I128 or Scalar.U128 => 16, _ => 0,
-            };
-            static bool IsSigned(Scalar s) => s is Scalar.I8 or Scalar.I16 or Scalar.I32 or Scalar.I64 or Scalar.I128;
-            if (from == Scalar.Fixed32 && to == Scalar.Fixed) {
+        static (bool Signed, byte From, byte To)? Widening(Kind from, Kind to) {
+            if (from == Kind.Fixed32 && to == Kind.Fixed) {
                 return (true, 4, 8);
             }
-            var (rf, rt) = (Rank(from), Rank(to));
-            if (rf == 0 || rt == 0 || rf >= rt) {
-                return null;
-            }
-            if (IsSigned(from) && !IsSigned(to)) {
-                return null;  // a negative value has no unsigned widening
-            }
-            return (IsSigned(from), (byte)rf, (byte)rt);
+            // A negative value has no unsigned widening.
+            return !from.IsInt || !to.IsInt || from.Size >= to.Size || from.IsSigned && !to.IsSigned ? null : (from.IsSigned, (byte)from.Size, (byte)to.Size);
         }
     }
 }

@@ -58,7 +58,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>Whether the condition is of the bits the two uses share, against none, and not of the one against the other.</summary>
     public bool Tests { get; init; }
     /// <summary>The size and the sign of a word this operation takes from memory where it might take a register; a 128-bit one takes it by words.</summary>
-    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (Selector.Size(k), Selector.Signed(k));
+    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
     public UnaryOp UnaryOp { get; init; }
@@ -95,7 +95,7 @@ public readonly record struct Place(PlaceKind Kind, int Number);
 public static class Places {
     static readonly string[] Names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
 
-    public static Place[] Arguments(Convention c, IReadOnlyList<AbiType> args) => [.. Abi.Locate(c, args, null).Args.Select(Parse)];
+    public static Place[] Arguments(Convention c, IReadOnlyList<Kind> args) => [.. Abi.Locate(c, args, null).Args.Select(Parse)];
 
     static Place Parse(string s) => s[0] switch {
         'x' => new(PlaceKind.Xmm, int.Parse(s[3..])),
@@ -107,11 +107,11 @@ public static class Places {
     /// Results: two integers in rax and rdx, two floats in xmm0 and xmm1 (spec/abi.md §1). A function inside its
     /// module may give more: the rest lie above its stack arguments, in slots its caller made.
     /// </summary>
-    public static Place[] Results(IReadOnlyList<AbiType> results, int stackArguments) {
+    public static Place[] Results(IReadOnlyList<Kind> results, int stackArguments) {
         var places = new Place[results.Count];
         var (ints, floats, stack) = (0, 0, stackArguments);
         for (var i = 0; i < places.Length; i++) {
-            places[i] = results[i] == AbiType.F32
+            places[i] = results[i] == Kind.F32
                 ? floats < 2 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
                 : ints < 2 ? new(PlaceKind.Gpr, ints++ == 0 ? (int)Gpr.Rax : (int)Gpr.Rdx) : new(PlaceKind.Stack, stack++);
         }
@@ -341,8 +341,8 @@ public sealed partial class Selector {
         }
     }
 
-    static AbiType Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use f32, or convert on the GPU");
-    static AbiType[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes * Parts(t.Kind)))];
+    static Kind Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use f32, or convert on the GPU");
+    static Kind[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes * Parts(t.Kind)))];
 
     void Parameters() {
         var types = Flat(function.Params.Select(p => p.Type));
@@ -551,7 +551,7 @@ public sealed partial class Selector {
             case Load l: {
                 var (at, d, kind) = (At(l.Address), Define(l.Result), Part(l.Result.Type.Kind));
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Load, [d[k].Register], Memory(at, l.Offset + (long)k * Size(kind))) { Kind = kind });
+                    Add(new Operation(Code.Load, [d[k].Register], Memory(at, l.Offset + (long)k * kind.Size)) { Kind = kind });
                 }
                 last = (l.Result.Name, d.Length == 1 ? made.Operations.Count : -1);
                 break;
@@ -564,7 +564,7 @@ public sealed partial class Selector {
                     break;
                 }
                 for (var k = 0; k < v.Length; k++) {
-                    Add(new Operation(Code.Store, [], Memory(at, s.Offset + (long)k * Size(kind), v[k])) { Kind = kind });
+                    Add(new Operation(Code.Store, [], Memory(at, s.Offset + (long)k * kind.Size, v[k])) { Kind = kind });
                 }
                 break;
             }
@@ -598,7 +598,7 @@ public sealed partial class Selector {
                     at = wide.Word(Arith.Shl, Kind.U64, at, Operand.Const(1));  // an address scales by 8 at most
                 }
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Load, [d[k].Register], Memory(new(Named(new(SymbolKind.Table, l.Table)), at, Size(kind), 0, Lookup: true), 8 * k)) { Kind = kind });
+                    Add(new Operation(Code.Load, [d[k].Register], Memory(new(Named(new(SymbolKind.Table, l.Table)), at, kind.Size, 0, Lookup: true), 8 * k)) { Kind = kind });
                 }
                 break;
             }
@@ -647,17 +647,12 @@ public sealed partial class Selector {
         var at = made.Symbols.FindIndex(s => s.Symbol == symbol);
         if (at < 0) {
             at = made.Symbols.Count;
-            made.Symbols.Add((symbol, symbol.Kind switch { SymbolKind.Cell => 64, SymbolKind.Table => module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * Size(t.Element.Kind) : 0, _ => 1 }));
+            made.Symbols.Add((symbol, symbol.Kind switch { SymbolKind.Cell => 64, SymbolKind.Table => module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * t.Element.Kind.Size : 0, _ => 1 }));
         }
         return Operand.Of(at);
     }
 
-    internal static int Size(Kind k) => k switch {
-        Kind.Bool or Kind.I8 or Kind.U8 => 1, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 2,
-        Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 4, Kind.I128 or Kind.U128 => 16, _ => 8,
-    };
-
-    internal static bool Signed(Kind k) => k is >= Kind.I8 and <= Kind.I128 or Kind.Fixed or Kind.Fixed32 or Kind.Snorm16;
+    internal static bool Signed(Kind k) => k.IsSigned || k.IsFixed || k == Kind.Snorm16;
 
     /// <summary>A widening keeps its register: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {
@@ -685,7 +680,7 @@ public sealed partial class Selector {
         }
     }
 
-    void CallThrough(Seq<Value> results, Seq<Value> args, AbiType[] types, Symbol? target, bool throughSlot, Symbol? thunk, Operand? address) {
+    void CallThrough(Seq<Value> results, Seq<Value> args, Kind[] types, Symbol? target, bool throughSlot, Symbol? thunk, Operand? address) {
         var at = Places.Arguments(Convention.Puck, types);
         var stack = Places.Stacked(at);
         var to = Places.Results(Flat(results.Select(r => r.Type)), stack);

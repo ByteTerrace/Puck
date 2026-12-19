@@ -206,7 +206,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public static int OffsetOf(LayoutDescriptor layout, int field, int leaf, int lane = -1) {
         var (_, _, offsets) = Measure.Struct(layout.Root, layout.Rule);
         var at = offsets[field] + LeafOffset(layout.Root.Fields[field].Type, leaf, layout.Rule, out var type);
-        return lane < 0 ? at : at + lane * Measure.ScalarSize(((VecType)type).Element);
+        return lane < 0 ? at : at + lane * ((VecType)type).Element.Size;
     }
 
     /// <summary>The byte offset of a type's n-th scalar or vector.</summary>

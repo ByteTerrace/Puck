@@ -42,13 +42,13 @@ public static class FixedLaws {
         Assert.True(cases > 0, $"{file} holds no case");
     }
 
-    static FixedType FT(string s) => s switch {
-        "fixed" => FixedType.Fixed,
-        "fixed32" => FixedType.Fixed32,
+    static Kind FT(string s) => s switch {
+        "fixed" => Kind.Fixed,
+        "fixed32" => Kind.Fixed32,
         _ => throw new LawFailure($"unknown fixed type {s}"),
     };
 
-    static IntType IT(string s) => Enum.Parse<IntType>(s, ignoreCase: true);
+    static Kind IT(string s) => Kinds.Named(s)!.Value;
     static long L(string s) => long.Parse(s, CultureInfo.InvariantCulture);
     static BigInteger I(string s) => BigInteger.Parse(s, CultureInfo.InvariantCulture);
     static string S(long v) => v.ToString(CultureInfo.InvariantCulture);
@@ -111,20 +111,20 @@ public static class FixedLaws {
     public static void RationalAgrees() {
         var rng = new Random(20261218);
         for (var i = 0; i < 200_000; i++) {
-            var t = (i & 1) == 0 ? FixedType.Fixed : FixedType.Fixed32;
+            var t = (i & 1) == 0 ? Kind.Fixed : Kind.Fixed32;
             var max = Fixed.Max(t);
             var a = Pick(rng, max, i);
             var b = Pick(rng, max, i >> 1);
             var mul = Fixed.Mul(t, a, b);
             var expectMul = Saturate(RoundHalfEven((BigInteger)a * b, 65536), max);
             if (mul != expectMul) {
-                throw new LawFailure($"mul {Fixed.Name(t)} {a} {b}: evaluator {mul}, exact {expectMul}");
+                throw new LawFailure($"mul {t.Name} {a} {b}: evaluator {mul}, exact {expectMul}");
             }
             if (b != 0) {
                 var div = Fixed.Div(t, a, b);
                 var expectDiv = Saturate(RoundHalfEven((BigInteger)a * 65536 * b.CompareTo(0), BigInteger.Abs(b)), max);
                 if (div != expectDiv) {
-                    throw new LawFailure($"div {Fixed.Name(t)} {a} {b}: evaluator {div}, exact {expectDiv}");
+                    throw new LawFailure($"div {t.Name} {a} {b}: evaluator {div}, exact {expectDiv}");
                 }
             }
         }
@@ -157,11 +157,11 @@ public static class FixedLaws {
         var rng = new Random(7);
         long[] fixedCases = [0, 1, -1, 262, 393, 58982, 65536, -65536, 32768, long.MaxValue, -long.MaxValue];
         foreach (var raw in fixedCases.Concat(Enumerable.Range(0, 20_000).Select(_ => rng.NextInt64(-(1L << 40), 1L << 40)))) {
-            var text = Fixed.Shortest(FixedType.Fixed, raw);
-            Assert.Equal(raw, Fixed.Literal(FixedType.Fixed, text), $"Literal(Shortest({raw}) = '{text}')");
+            var text = Fixed.Shortest(Kind.Fixed, raw);
+            Assert.Equal(raw, Fixed.Literal(Kind.Fixed, text), $"Literal(Shortest({raw}) = '{text}')");
         }
-        Assert.Equal("0.004", Fixed.Shortest(FixedType.Fixed, 262), "0.004's spelling");
-        Assert.Equal("0.9", Fixed.Shortest(FixedType.Fixed, 58982), "0.9's spelling");
-        Assert.Equal("-1", Fixed.Shortest(FixedType.Fixed, -65536), "-1's spelling");
+        Assert.Equal("0.004", Fixed.Shortest(Kind.Fixed, 262), "0.004's spelling");
+        Assert.Equal("0.9", Fixed.Shortest(Kind.Fixed, 58982), "0.9's spelling");
+        Assert.Equal("-1", Fixed.Shortest(Kind.Fixed, -65536), "-1's spelling");
     }
 }

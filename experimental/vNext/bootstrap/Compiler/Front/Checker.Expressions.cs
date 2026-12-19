@@ -126,7 +126,7 @@ public sealed partial class Checker {
         }
         var ty = new Ty.Plain(type);
         if (type.IsFixed) {
-            var ft = type.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+            var ft = type.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
             try {
                 return Constant(ty, Formats.Fixed.Literal(ft, text));
             } catch (Refusal) {
@@ -870,7 +870,7 @@ public sealed partial class Checker {
     static string Nonzero(PType t) => "(" + string.Join(", ", Enumerable.Repeat("1", t.Lanes)) + ")";
 
     static Expr FixedArithmetic(Arith op, Ty.Plain type, Expr a, Expr b) {
-        var ft = type.Type.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+        var ft = type.Type.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
         if (a is Literal x && b is Literal y) {
             var t = type.Type.Element;
             return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => {

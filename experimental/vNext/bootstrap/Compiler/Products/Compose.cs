@@ -51,7 +51,7 @@ public static class Composer {
         var ports = w.Ports.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
         var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
             .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
-                new Field("sender", new ArrayType(LType.Of(Scalar.U8), 32)), new Field("sender_tick", LType.Of(Scalar.U64)), new Field("record", p.Type.ToLayout())), Seq<string>.Empty)));
+                new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", p.Type.ToLayout())), Seq<string>.Empty)));
         return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports);
     }
 

@@ -384,7 +384,7 @@ public static unsafe class X64PassLaws {
     public static void LoopsAtEnds() {
         var tried = 0;
         foreach (var type in Whole) {
-            var t = Enum.Parse<IntType>(type, true);
+            var t = Kinds.Named(type)!.Value;
             var (least, most) = (Int.MinOf(t), Int.MaxOf(t));
             var text = new StringBuilder("module ends\n");
             var cases = new List<string>();
@@ -402,9 +402,9 @@ public static unsafe class X64PassLaws {
                             cases.Add($"{type} from {from} by {step}, {mode}, bound {bound}{(index ? ", with an index" : "")}{(leaves ? ", leaving by a condition" : "")}");
                             // The value is summed, and is the count of an address wherever all it comes to lies in memory: of 3 bytes for a whole byte, which
                             // wraps from one end to the other, and of 8, which an instruction scales by, and 24, which it does not, near zero.
-                            var (far, small) = (from + (step * (bound + 1)), t is IntType.I8 or IntType.U8);
+                            var (far, small) = (from + (step * (bound + 1)), t is Kind.I8 or Kind.U8);
                             var near = BigInteger.Min(from, far) >= -20 && BigInteger.Max(from, far) <= 20;
-                            string Reach(int by) => small || near ? $"  %at{by} = index %{(t == IntType.U8 ? "self" : "mid")}, %x, {by}\n  %old{by} = load i64, %at{by} + 0\n  %new{by} = add.wrap %old{by}, %t\n  store %new{by}, %at{by} + 0\n" : "";
+                            string Reach(int by) => small || near ? $"  %at{by} = index %{(t == Kind.U8 ? "self" : "mid")}, %x, {by}\n  %old{by} = load i64, %at{by} + 0\n  %new{by} = add.wrap %old{by}, %t\n  store %new{by}, %at{by} + 0\n" : "";
                             text.Append($"fn @{name}(%self: ptr, %go: i64) -> (i64) effect sim {{\n %from = const {type} {from}\n %step = const {type} {step}\n %zero = const i64 0\n %k = const i64 31\n %mid = offset %self + 512\n"
                                 + $" %last, %sum = loop {(index ? "%i " : "")}bound {bound} carry(%x: {type} = %from, %s: i64 = %zero) -> ({type}, i64) {{\n"
                                 + $"  %w = {(type == "i64" ? "add.wrap %x, %zero" : type == "u64" ? "wrap i64, %x" : "convert i64, %x")}\n  %m = mul.wrap %s, %k\n  %t = add.wrap %m, %w\n"

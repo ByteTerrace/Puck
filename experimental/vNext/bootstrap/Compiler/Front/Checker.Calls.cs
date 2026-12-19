@@ -117,7 +117,7 @@ public sealed partial class Checker {
         Node(s.Span, $"'{e.Name}' is a foreign call");
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
-            if (AbiOf(a.Type) is null or AbiType.F32) {
+            if (AbiOf(a.Type) is null or Kind.F32) {
                 var node = ArgumentsOf(s)[i].Value;
                 return Bad("T012", node.Span, $"an argument past '...' is an integer, bool or ptr, not {a.Type}", Stand(node.Span, "0"));
             }
@@ -193,7 +193,7 @@ public sealed partial class Checker {
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
 
-    static Ty TypeOf(AbiType t) => new Ty.Plain(PType.Of(Enum.Parse<Kind>(t.ToString())));
+    static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
@@ -560,7 +560,7 @@ public sealed partial class Checker {
         if (a.Type.Pir is not { IsFixed: true } t) {
             return Bad("T001", inner.Span, $"'{name}' takes a fixed, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
-        var ft = t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+        var ft = t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         var range = new Range(To(a.Range.Low), To(a.Range.High));
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
@@ -619,7 +619,7 @@ public sealed partial class Checker {
                 : new Cast(to, ConvertOp.Narrow, a) { Range = new Range(Formats.Fixed.ToFixed32((long)a.Range.Low), Formats.Fixed.ToFixed32((long)a.Range.High)) };
         }
         if (t.IsFixed) {
-            var ft = t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+            var ft = t.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32;
             return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);

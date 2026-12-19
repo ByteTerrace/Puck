@@ -95,9 +95,9 @@ public static unsafe class WideLaws {
 
     /// <summary>To and from every width, and fixed point.</summary>
     static IEnumerable<Case> Conversions() {
-        static BigInteger Value(string type, UInt128 bits) => Literals.Value(PType.Of(Enum.Parse<Kind>(type, true)), bits);
-        static UInt128 Bits(string type, BigInteger v) => Literals.Bits(PType.Of(Enum.Parse<Kind>(type, true)), v);
-        static IntType Int(string type) => Enum.Parse<IntType>(type, true);
+        static BigInteger Value(string type, UInt128 bits) => Literals.Value(PType.Of(Kinds.Named(type)!.Value), bits);
+        static UInt128 Bits(string type, BigInteger v) => Literals.Bits(PType.Of(Kinds.Named(type)!.Value), v);
+        static Kind Int(string type) => Kinds.Named(type)!.Value;
         foreach (var wide in new[] { "i128", "u128" }) {
             foreach (var t in Words.Append(wide == "i128" ? "u128" : "i128")) {
                 yield return new($"wrap_{t}_{wide}", [t], wide, $"  %r = wrap {wide}, %a\n", (a, _, _) => Bits(wide, Value(t, a)));
@@ -110,7 +110,7 @@ public static unsafe class WideLaws {
                     yield return new($"convert_{t}_{wide}", [t], wide, $"  %r = convert {wide}, %a\n", (a, _, _) => Bits(wide, Value(t, a)));
                 }
             }
-            foreach (var (f, ft) in new[] { ("fixed", FixedType.Fixed), ("fixed32", FixedType.Fixed32) }) {
+            foreach (var (f, ft) in new[] { ("fixed", Kind.Fixed), ("fixed32", Kind.Fixed32) }) {
                 yield return new($"convert_{wide}_{f}", [wide], f, $"  %r = convert {f}, %a\n", (a, _, _) => Bits(f, Fixed.FromInt(ft, Value(wide, a))));
                 foreach (var op in new[] { "round", "floor" }) {
                     yield return new($"{op}_{f}_{wide}", [f], wide, $"  %r = {op} {wide}, %a\n", (a, _, _) => {
@@ -203,7 +203,7 @@ public static unsafe class WideLaws {
 
     /// <summary>One operation on 128-bit operands as emitted code, for the vectors of spec/vectors/fixed.</summary>
     internal static BigInteger Run(string name, string type, BigInteger a, BigInteger b) {
-        var t = PType.Of(Enum.Parse<Kind>(type, true));
+        var t = PType.Of(Kinds.Named(type)!.Value);
         var memory = stackalloc UInt128[4];
         (memory[0], memory[1]) = (Literals.Bits(t, a), Literals.Bits(t, b));
         Native.Call(All.Value.Native.Entry($"{name}_{type}"), [(long)memory]);

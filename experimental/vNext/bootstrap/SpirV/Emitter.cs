@@ -1,4 +1,5 @@
 using Puck.Pir;
+using Kind = Puck.Formats.Kind;
 
 namespace Puck.SpirV;
 

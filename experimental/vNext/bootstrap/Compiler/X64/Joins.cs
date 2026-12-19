@@ -1,3 +1,4 @@
+using Puck.Formats;
 using Puck.Pir;
 
 namespace Puck.Compiler.X64;
@@ -92,14 +93,14 @@ static class Joins {
 
         void Update(int at) {
             var store = ops[at];
-            if (store is not { Code: Code.Store, Swapped: false } || store.Kind == Kind.F32 || Selector.Size(store.Kind) == 2 || Giver(at, store.Uses[1]) is not { } i
+            if (store is not { Code: Code.Store, Swapped: false } || store.Kind == Kind.F32 || store.Kind.Size == 2 || Giver(at, store.Uses[1]) is not { } i
                 || ops[i] is not { Code: Code.Arith, Defines.Length: 1 } op || op.Mode == Mode.Sat || op.Kind is Kind.F32 or Kind.Fixed or Kind.Fixed32
                 || op.Arith is not (Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor)) {
                 return;
             }
             foreach (var slot in op.Arith == Arith.Sub ? new[] { 0 } : [0, 1]) {
                 var other = op.Uses[1 - slot];
-                if (Giver(i, op.Uses[slot]) is not { } l || ops[l] is not { Code: Code.Load, Swapped: false } load || Selector.Size(load.Kind) != Selector.Size(store.Kind)
+                if (Giver(i, op.Uses[slot]) is not { } l || ops[l] is not { Code: Code.Load, Swapped: false } load || load.Kind.Size != store.Kind.Size
                     || (load.Uses[0].Scale, load.Uses[0].Past) != (store.Uses[0].Scale, store.Uses[0].Past) || !load.Uses[1..].SequenceEqual(store.Uses[2..])
                     || !Passes(l, at, i) || ops.Skip(i + 1).Take(at - i - 1).Any(o => other.IsRegister && o.Defines.Contains(other.Register))) {
                     continue;
@@ -117,7 +118,7 @@ static class Joins {
                 return;
             }
             var (size, signed) = o.Takes;
-            if (Selector.Size(load.Kind) != size || load.Kind == Kind.F32 || Selector.Signed(load.Kind) != signed && size < 8) {
+            if (load.Kind.Size != size || load.Kind == Kind.F32 || Selector.Signed(load.Kind) != signed && size < 8) {
                 return;
             }
             var into = load.Uses[0];
@@ -176,7 +177,7 @@ static class Joins {
     /// Where the other is a constant, a load and an instruction with an immediate do as well.
     /// </summary>
     static (int Slot, bool Swap)[] Slots(Operation o) {
-        var full = Selector.Size(o.Kind) == 8 && o.Kind != Kind.Bool || o.Kind == Kind.U32;
+        var full = o.Kind.Size == 8 && o.Kind != Kind.Bool || o.Kind == Kind.U32;
         switch (o.Code) {
             case Code.Arith when Selector.Wide(o.Kind):
                 return o.Arith is Arith.Add or Arith.Sub ? [(3, false), (2, false)] : [];
@@ -195,7 +196,7 @@ static class Joins {
             case Code.Convert:
                 return o.From == Kind.F32 || Selector.Wide(o.From) ? [] : [(0, false)];
             case Code.Compare or Code.JumpUnless or Code.Select when o.Compares != Kind.F32 && !Selector.Wide(o.Compares):
-                return Selector.Size(o.Compares) switch {
+                return o.Compares.Size switch {
                     1 => o.Uses[1].IsConstant ? [(0, false)] : [],
                     2 => [],
                     _ => o.Uses[1].IsConstant ? [(0, false)] : [(1, false), (0, true)],

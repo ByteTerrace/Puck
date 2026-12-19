@@ -49,7 +49,7 @@ sealed class WideSelector(MachineFunction made) {
     Operand[] Call(string routine, Operand[] args, params Place[] results) {
         made.MakesCalls = true;
         var d = results.Select(p => New(p.Kind == PlaceKind.Xmm ? Kind.F32 : Kind.U64)).ToArray();
-        var shape = new CallShape(Routines.Symbol(routine), false, null, Places.Arguments(Convention.Puck, [.. args.Select(_ => AbiType.U64)]), results);
+        var shape = new CallShape(Routines.Symbol(routine), false, null, Places.Arguments(Convention.Puck, [.. args.Select(_ => Kind.U64)]), results);
         made.Operations.Add(new Operation(Code.Call, [.. d.Select(o => o.Register)], args) { Call = shape });
         return d;
     }
@@ -124,7 +124,7 @@ sealed class WideSelector(MachineFunction made) {
 
     /// <summary>A value held in another type's range, so its low word is that type's value.</summary>
     Operand[] Held(Kind from, Kind to, Operand[] x) {
-        var t = Enum.Parse<IntType>(to.ToString());
+        var t = to;
         if (Selector.Signed(from)) {
             x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(t)));
         }
@@ -144,7 +144,7 @@ sealed class WideSelector(MachineFunction made) {
         }
         if (Selector.Wide(to)) {
             return op == ConvertOp.Wrap ? x : to == Kind.U128 ? Arithmetic(Arith.Max, Mode.Proved, Kind.I128, x, [Zero, Zero])
-                : Arithmetic(Arith.Min, Mode.Proved, Kind.U128, x, Literal(Int.MaxOf(IntType.I128)));
+                : Arithmetic(Arith.Min, Mode.Proved, Kind.U128, x, Literal(Int.MaxOf(Kind.I128)));
         }
         switch (to) {
             case Kind.Fixed or Kind.Fixed32:
@@ -152,7 +152,7 @@ sealed class WideSelector(MachineFunction made) {
             case Kind.F32:
                 return Call(from == Kind.I128 ? "f32_i128" : "f32_u128", x, new Place(PlaceKind.Xmm, 0));
             default:
-                return op == ConvertOp.Narrow ? [Held(from, to, x)[0]] : Selector.Size(to) == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
+                return op == ConvertOp.Narrow ? [Held(from, to, x)[0]] : to.Size == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
         }
     }
 }

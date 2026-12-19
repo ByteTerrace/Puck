@@ -23,13 +23,9 @@ public static class Thunks {
     };
 
     /// <summary>Brings a value a foreign ABI left with unknown upper bits to its 64-bit form.</summary>
-    static void Extend(Assembler a, Gpr r, AbiType t) {
-        var (size, signed) = t switch {
-            AbiType.Bool or AbiType.U8 => (1, false), AbiType.I8 => (1, true), AbiType.U16 => (2, false), AbiType.I16 => (2, true),
-            AbiType.U32 => (4, false), AbiType.I32 => (4, true), _ => (8, false),
-        };
-        if (size < 8) {
-            a.Extend(r, r, size, signed);
+    static void Extend(Assembler a, Gpr r, Kind t) {
+        if (t.Size < 8) {
+            a.Extend(r, r, t.Size, t.IsSigned);
         }
     }
 
@@ -51,7 +47,7 @@ public static class Thunks {
             a.Move(Gpr.Rax, (ulong)Abi.VectorRegisters(s.Args));
         }
         a.Call(Gpr.R11);
-        if (s.Result is { } r && r != AbiType.F32) {
+        if (s.Result is { } r && r != Kind.F32) {
             Extend(a, Gpr.Rax, r);
         }
         if (bytes > 0) {
@@ -68,7 +64,7 @@ public static class Thunks {
     /// rsi and xmm6 to xmm15 on Win64, and MXCSR's control bits), gives the function its arguments and Puck's MXCSR, and
     /// puts all of it back.
     /// </summary>
-    public static FunctionCode MakeInbound(string function, Convention convention, Seq<AbiType> args, AbiType? result) {
+    public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result) {
         var a = new Assembler();
         var frame = new Frame(a);
         var win = convention == Convention.Win64;
@@ -95,7 +91,7 @@ public static class Thunks {
         a.LoadControl(control with { Disp = control.Disp + 4 });
         ParallelMove.Emit(a, args.Select((_, i) => (At(to[i], false), At(from[i], true))));
         for (var i = 0; i < args.Count; i++) {
-            if (args[i] == AbiType.F32) {
+            if (args[i] == Kind.F32) {
                 continue;
             }
             if (to[i].Kind == PlaceKind.Gpr) {

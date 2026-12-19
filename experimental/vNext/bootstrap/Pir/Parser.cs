@@ -257,11 +257,10 @@ public sealed class Parser {
             Expect(">");
             return PType.Vec(Scalar(e), t.Text[3] - '0');
         }
-        return PType.Of(Scalar(t));
+        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : PType.Of(Scalar(t));
     }
 
-    static Kind Scalar(Token t) => Enum.TryParse<Kind>(t.Text, ignoreCase: true, out var k) && PType.Name(k) == t.Text
-        ? k : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed, fixed32, snorm16, f16, f32, ptr, vecN<...>)", t.Text);
+    static Kind Scalar(Token t) => Kinds.Named(t.Text) ?? throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed, fixed32, snorm16, f16, f32, ptr, vecN<...>)", t.Text);
 
     PushBlock Push() {
         Expect("push");

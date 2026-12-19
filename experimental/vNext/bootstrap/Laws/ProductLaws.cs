@@ -521,9 +521,9 @@ public static unsafe class ProductLaws {
         }
         var east = BinaryPrimitives.ReadInt64LittleEndian(arena.AsSpan((int)running!.Plan.Blocks[1].Offset));
         var travel = BinaryPrimitives.ReadInt32LittleEndian(arena.AsSpan((int)running.Plan.Blocks[1].Offset + 16));
-        var (step1, step2) = (Fixed.Literal(FixedType.Fixed, "0.02"), Fixed.Literal(FixedType.Fixed, "0.04"));
+        var (step1, step2) = (Fixed.Literal(Kind.Fixed, "0.02"), Fixed.Literal(Kind.Fixed, "0.04"));
         Assert.Equal(step1 + (5 * step2), east, "east holds six ticks of x's motion across every edit");
-        Assert.Equal(Fixed.Literal(FixedType.Fixed, "0.25") + (4 * step2), travel, "travel holds four ticks of its own, narrowed on the way");
+        Assert.Equal(Fixed.Literal(Kind.Fixed, "0.25") + (4 * step2), travel, "travel holds four ticks of its own, narrowed on the way");
     }
 
     [Law("products/migrate-unused")]

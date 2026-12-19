@@ -53,9 +53,9 @@ public static class X64Programs {
             return type switch {
                 "bool" => rng.Next(2) == 0 ? "true" : "false",
                 "f32" => Literals.Print(PType.F32, BitConverter.SingleToUInt32Bits(rng.Next(3) == 0 ? rng.Next(-3, 4) : MathF.ScaleB((float)rng.NextDouble() - 0.5f, rng.Next(-20, 40)))),
-                "fixed" => Fixed.Shortest(FixedType.Fixed, rng.Next(4) == 0 ? Fixed.Max(FixedType.Fixed) - rng.Next(3) : rng.NextInt64(-(1L << rng.Next(1, 62)), 1L << rng.Next(1, 62))),
-                "fixed32" => Fixed.Shortest(FixedType.Fixed32, rng.NextInt64(-(1L << rng.Next(1, 31)) + 1, 1L << rng.Next(1, 31))),
-                _ => Enum.Parse<IntType>(type, true) is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Enum.Parse<IntType>(type, true)), Int.MaxOf(Enum.Parse<IntType>(type, true))).ToString(),
+                "fixed" => Fixed.Shortest(Kind.Fixed, rng.Next(4) == 0 ? Fixed.Max(Kind.Fixed) - rng.Next(3) : rng.NextInt64(-(1L << rng.Next(1, 62)), 1L << rng.Next(1, 62))),
+                "fixed32" => Fixed.Shortest(Kind.Fixed32, rng.NextInt64(-(1L << rng.Next(1, 31)) + 1, 1L << rng.Next(1, 31))),
+                _ => Kinds.Named(type)!.Value is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Kinds.Named(type)!.Value), Int.MaxOf(Kinds.Named(type)!.Value)).ToString(),
             };
         }
 
@@ -175,7 +175,7 @@ public static class X64Programs {
                     // Wraps past its type and back: only what is the width of an address may be carried past the wrap.
                     var t = Pick("u8", "u64", "i64");
                     var narrow = type == t ? count : Def(t, $"wrap {t}, %{count}");
-                    var (least, by) = (Int.Signed(Enum.Parse<IntType>(t, true)) ? Int.MinOf(Enum.Parse<IntType>(t, true)) : Int.MaxOf(Enum.Parse<IntType>(t, true)), rng.Next(1, 6));
+                    var (least, by) = (Int.Signed(Kinds.Named(t)!.Value) ? Int.MinOf(Kinds.Named(t)!.Value) : Int.MaxOf(Kinds.Named(t)!.Value), rng.Next(1, 6));
                     var far = Def(t, $"add.wrap %{narrow}, %{Def(t, $"const {t} {(least < 0 ? least : least - by + 1)}")}");
                     (count, type) = (Def(t, $"add.wrap %{far}, %{Def(t, $"const {t} {(least < 0 ? least : by)}")}"), t);
                     break;
@@ -186,7 +186,7 @@ public static class X64Programs {
                     (count, most) = rng.Next(2) == 0 ? (more, most + by) : (Def(type, $"sub %{more}, %{Def(type, $"const {type} {by}")}"), most);
                     break;
                 }
-                case 2 when Int.Signed(Enum.Parse<IntType>(type, true)): {
+                case 2 when Int.Signed(Kinds.Named(type)!.Value): {
                     // Counts back from the last one.
                     p = Def($"stack{room - most * stride}", $"offset %{p} + {most * stride}");
                     count = Def(type, $"sub %{count}, %{Def(type, $"const {type} {most}")}");
@@ -373,7 +373,7 @@ public static class X64Programs {
 
         void Power() {
             var t = Pick("u32", "u64", "i32", "i64", "u8", "i8", "u16", "u128", "i128", "u64", "u32");
-            var kind = Enum.Parse<IntType>(t, true);
+            var kind = Kinds.Named(t)!.Value;
             var one = BigInteger.One << rng.Next(Int.Width(kind));
             var c = (rng.Next(5), Int.Signed(kind)) switch { (0, _) => one - 1, (1, _) => one + (one >> rng.Next(1, 4)), (2, true) => -one, (3, _) => (BigInteger.One << Math.Min(32, Int.Width(kind) - 1)) - 1, _ => one };
             if (c > Int.MaxOf(kind)) {
@@ -469,7 +469,7 @@ public static class X64Programs {
             // How far before zero it begins: an unsigned one then passes the end of its type.
             var back = carries && rng.Next(3) == 0 ? rng.Next(1, 5) : 0;
             if (carries) {
-                var first = Def(type, $"const {type} {(back > 0 ? type[0] == 'i' ? -back : Int.MaxOf(Enum.Parse<IntType>(type, true)) - back + 1 : start)}");
+                var first = Def(type, $"const {type} {(back > 0 ? type[0] == 'i' ? -back : Int.MaxOf(Kinds.Named(type)!.Value) - back + 1 : start)}");
                 Line($"%{result} = loop bound {bound} carry(%{name}: {type} = %{first}) -> ({type}) {{");
             } else {
                 (type, step, start) = ("u32", 1, 0);
@@ -535,7 +535,7 @@ public static class X64Programs {
                     break;
                 }
                 case 5 or 6 when IsInt(t) && t == Element(t): {
-                    var it = Enum.Parse<IntType>(t, true);
+                    var it = Kinds.Named(t)!.Value;
                     var one = Def(t, $"const {t} 1");
                     var odd = Def(t, $"or %{Value(t)}, %{one}");
                     var d = Def(t, $"prove %{odd}, {Int.MinOf(it)}, {Int.MaxOf(it)}, nonzero");
@@ -546,7 +546,7 @@ public static class X64Programs {
                     break;
                 }
                 case 7 when IsInt(t) && t == Element(t): {
-                    var width = Int.Width(Enum.Parse<IntType>(t, true));
+                    var width = Int.Width(Kinds.Named(t)!.Value);
                     var mask = Def(t, $"const {t} {width - 1}");
                     var low = Def(t, $"and %{Value(t)}, %{mask}");
                     var n = Def(t, $"prove %{low}, 0, {width - 1}");
@@ -718,7 +718,7 @@ public static class X64Programs {
                         Def(t, $"not %{Value(t)}");
                     } else if (IsInt(t) && IsScalar(t) && t[0] == 'i' && rng.Next(2) == 0) {
                         // The least value has no twin, so it is proved out as the front end does it.
-                        var least = Def(t, $"const {t} {Int.MinOf(Enum.Parse<IntType>(t, true)) + 1}");
+                        var least = Def(t, $"const {t} {Int.MinOf(Kinds.Named(t)!.Value) + 1}");
                         Def(t, $"{Pick("neg", "abs")} %{Def(t, $"max %{Value(t)}, %{least}")}");
                     } else if (IsInt(t)) {
                         Def(t, t == "u16" ? $"bswap %{Value(t)}" : t is not ("u32" or "u64") || rng.Next(3) == 0 ? $"not %{Value(t)}" : rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")} %{Value(t)}, %{Value(t)}" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")} %{Value(t)}");

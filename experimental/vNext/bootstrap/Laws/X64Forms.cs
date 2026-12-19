@@ -83,9 +83,9 @@ public static unsafe class X64Forms {
 
     static (BigInteger Low, BigInteger High) Limits(PType e) => e.Kind switch {
         Kind.Bool => (0, 1),
-        Kind.Fixed or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32) is var most ? (-most, most) : default,
+        Kind.Fixed or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed ? Kind.Fixed : Kind.Fixed32) is var most ? (-most, most) : default,
         Kind.Snorm16 => (short.MinValue, short.MaxValue),
-        _ => (Int.MinOf(Enum.Parse<IntType>(e.Kind.ToString())), Int.MaxOf(Enum.Parse<IntType>(e.Kind.ToString()))),
+        _ => (Int.MinOf(e.Kind), Int.MaxOf(e.Kind)),
     };
 
     static string Spelled(PType e, BigInteger v) => Literals.Print(e, Literals.Bits(e, v));

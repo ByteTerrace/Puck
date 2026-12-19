@@ -91,7 +91,7 @@ public sealed partial class WorldChecker {
         (node.Entry, node.RunOrdinal) = (world.Instances[0].Key, (uint)ordinal);
     }
 
-    static readonly string RunSignature = Signature.Puck(AbiType.U32, AbiType.Ptr, AbiType.Ptr, AbiType.Ptr).Text;
+    static readonly string RunSignature = Signature.Puck(Kind.U32, Kind.Ptr, Kind.Ptr, Kind.Ptr).Text;
     static int Runs(ModuleInterface? face) => face is null ? -1 : Enumerable.Range(0, face.Exports.Count).FirstOrDefault(k => face.Exports[k].Name == "run" && face.Exports[k].Signature.Text == RunSignature, -1);
 
     /// <summary>An instance in a node: its module's state in the node's arena. What only a world gives, seats and ticks, it has not.</summary>

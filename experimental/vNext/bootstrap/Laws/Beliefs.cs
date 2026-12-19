@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Compiler;
+using Puck.Formats;
 using Puck.Pir;
 using Range = Puck.Compiler.Range;
 

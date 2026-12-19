@@ -133,8 +133,8 @@ public static unsafe partial class NodeLaws {
             }
             if (leg.Spin is { } turns) {
                 var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
-                BinaryPrimitives.WriteInt64LittleEndian(spin, Fixed.Add(FixedType.Fixed, BinaryPrimitives.ReadInt64LittleEndian(spin),
-                    Fixed.Mul(FixedType.Fixed, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(FixedType.Fixed, turns))));
+                BinaryPrimitives.WriteInt64LittleEndian(spin, Fixed.Add(Kind.Fixed, BinaryPrimitives.ReadInt64LittleEndian(spin),
+                    Fixed.Mul(Kind.Fixed, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(Kind.Fixed, turns))));
             }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);

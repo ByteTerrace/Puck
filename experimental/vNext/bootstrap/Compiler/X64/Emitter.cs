@@ -472,8 +472,8 @@ public sealed partial class Emitter {
 
     /// <summary>Extends a result to 64 bits by its kind: every register holds an extended value.</summary>
     void Normalize(Gpr d, Kind k) {
-        if (Selector.Size(k) < 8) {
-            a.Extend(d, d, Selector.Size(k), Selector.Signed(k));
+        if (k.Size < 8) {
+            a.Extend(d, d, k.Size, Selector.Signed(k));
         }
     }
 
@@ -589,9 +589,9 @@ public sealed partial class Emitter {
                 } else {
                     var d = Target(o.Defines[0], Rax);
                     if (o.Swapped) {
-                        a.LoadSwapped(d, at, Selector.Size(o.Kind));
+                        a.LoadSwapped(d, at, o.Kind.Size);
                     } else {
-                        a.Load(d, at, Selector.Size(o.Kind), Selector.Signed(o.Kind));
+                        a.Load(d, at, o.Kind.Size, Selector.Signed(o.Kind));
                     }
                     Write(o.Defines[0], d);
                 }
@@ -599,7 +599,7 @@ public sealed partial class Emitter {
             }
             case Code.Store: {
                 var at = At(o.Uses[0]);
-                var size = Selector.Size(o.Kind);
+                var size = o.Kind.Size;
                 if (o.Swapped) {
                     a.StoreSwapped(at, Read(o.Uses[1], Rax), size);
                 } else if (o.Uses[1].IsConstant && size >= 4 && (size == 4 || Small(o.Uses[1].Constant))) {
@@ -612,7 +612,7 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Update: {
-                var (at, by, size) = (At(o.Uses[0]), o.Uses[1], Selector.Size(o.Kind));
+                var (at, by, size) = (At(o.Uses[0]), o.Uses[1], o.Kind.Size);
                 var op = o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor };
                 if (by.IsConstant && (size < 8 || Small(by.Constant))) {
                     a.Arith(op, at, (int)(long)by.Constant, size);
@@ -624,7 +624,7 @@ public sealed partial class Emitter {
             case Code.Atomic: {
                 // Each gives the word that was there in rax; a 32-bit form clears rax's upper half, which is how a u32 is held.
                 var at = At(o.Uses[0], R11, Rdx);
-                var size = Selector.Size(o.Kind);
+                var size = o.Kind.Size;
                 if (o.AtomicOp == AtomicOp.SwapIf) {
                     var x = Read(o.Uses[2], R10);
                     Into(Rax, o.Uses[1]);
@@ -821,7 +821,7 @@ public sealed partial class Emitter {
 
     /// <summary>A constant count is an immediate. Any other goes through cl, whose register its owner gets back.</summary>
     void Rotate(Operation o) {
-        var (x, n, size, right) = (o.Uses[0], o.Uses[1], Selector.Size(o.Kind), o.Arith == Arith.Rotr);
+        var (x, n, size, right) = (o.Uses[0], o.Uses[1], o.Kind.Size, o.Arith == Arith.Rotr);
         if (n.IsConstant) {
             var (d, width) = (Target(o.Defines[0], Rax), 8 * size);
             var by = (int)(n.Constant % (ulong)width);
@@ -844,7 +844,7 @@ public sealed partial class Emitter {
 
     /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
     void Divide(Operation o) {
-        var (signed, wide) = (Selector.Signed(o.Kind), Selector.Size(o.Kind) == 8);
+        var (signed, wide) = (Selector.Signed(o.Kind), o.Kind.Size == 8);
         var by = Read(o.Uses[1], R10);
         Into(Rax, o.Uses[0]);
         if (signed) {
@@ -869,7 +869,7 @@ public sealed partial class Emitter {
         var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
         var (low, high) = Limits(k);
         Into(Rax, x);
-        if (Selector.Size(k) == 8 && Selector.Signed(k)) {
+        if (k.Size == 8 && Selector.Signed(k)) {
             // On overflow the exact result has the sign of x for + and -, and of x × y for ×.
             a.Move(R10, Rax);
             if (o.Arith == Arith.Mul) {
@@ -942,12 +942,12 @@ public sealed partial class Emitter {
             d = Rax;
         } else if (o.UnaryOp == UnaryOp.Bswap) {
             Into(d, o.Uses[0]);
-            a.SwapBytes(d, Math.Max(4, Selector.Size(o.Kind)));
+            a.SwapBytes(d, Math.Max(4, o.Kind.Size));
             if (o.Kind == Kind.U16) {
                 a.Shifted(Shift.Right, d, 16);
             }
         } else if (o.UnaryOp is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
-            var (from, size) = (Read(o.Uses[0], Rax), Selector.Size(o.Kind));
+            var (from, size) = (Read(o.Uses[0], Rax), o.Kind.Size);
             switch (o.UnaryOp) {
                 case UnaryOp.Popcount: a.CountOnes(d, from, size); break;
                 case UnaryOp.Lzcnt: a.LeadingZeros(d, from, size); break;
@@ -1158,7 +1158,7 @@ public sealed partial class Emitter {
             case ConvertOp.Convert: {
                 // An integer past the range's whole part saturates; every other is exact.
                 Into(Rax, x);
-                if (Selector.Size(from) < 8 && to == Kind.Fixed) {
+                if (from.Size < 8 && to == Kind.Fixed) {
                     a.Shifted(Shift.Left, Rax, 16);
                     break;
                 }
@@ -1272,7 +1272,7 @@ public sealed partial class Emitter {
         if (Selector.Wide(k)) {
             return PairCompared(o);
         }
-        var (x, y, size) = (o.Uses[0], o.Uses[1], Selector.Size(k));
+        var (x, y, size) = (o.Uses[0], o.Uses[1], k.Size);
         if (o.Tests) {
             Shared(x, y, size);
         } else if (x.IsMemory) {

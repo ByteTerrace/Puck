@@ -176,7 +176,7 @@ public static unsafe class ReferenceLaws {
             }
             """);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
-        Assert.Equal("fn(ptr,ptr)->()", new Signature(Convention.Puck, new[] { AbiType.Ptr, AbiType.Ptr }, null, false).Text, "what line's signature is");
+        Assert.Equal("fn(ptr,ptr)->()", new Signature(Convention.Puck, new[] { Kind.Ptr, Kind.Ptr }, null, false).Text, "what line's signature is");
         Assert.Equal(Signature.Parse("fn(ptr,ptr)->()").Hash, c.Modules["Log"].Code!.Exports[0].Signature, "line takes two addresses");
     }
 }

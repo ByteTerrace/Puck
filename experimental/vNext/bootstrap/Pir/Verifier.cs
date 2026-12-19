@@ -73,13 +73,8 @@ public static class Verifier {
 
     /// <summary>A PIR type as a layout type (spec/layout.md §2), for push blocks.</summary>
     public static LType ToLayout(PType t) {
-        var s = t.Kind switch {
-            Kind.Bool => Scalar.Bool, Kind.I8 => Scalar.I8, Kind.I16 => Scalar.I16, Kind.I32 => Scalar.I32, Kind.I64 => Scalar.I64, Kind.I128 => Scalar.I128,
-            Kind.U8 => Scalar.U8, Kind.U16 => Scalar.U16, Kind.U32 => Scalar.U32, Kind.U64 => Scalar.U64, Kind.U128 => Scalar.U128, Kind.Fixed => Scalar.Fixed,
-            Kind.Fixed32 => Scalar.Fixed32, Kind.Snorm16 => Scalar.Snorm16, Kind.F16 => Scalar.F16, Kind.F32 => Scalar.F32,
-            _ => throw new Refusal("PIR10", "a push block holds no pointers; push values, not addresses"),
-        };
-        return t.IsVector ? new VecType(s, t.Lanes) : LType.Of(s);
+        Require.That(t.Kind != Kind.Ptr, "PIR10", "a push block holds no pointers; push values, not addresses");
+        return t.IsVector ? new VecType(t.Kind, t.Lanes) : LType.Of(t.Kind);
     }
 
     static IEnumerable<string> Calls(Region r) {
@@ -284,7 +279,7 @@ public static class Verifier {
                     var (low, high, notZero) = Known(b.B);
                     Require.That(notZero, "PIR13", $"{Where}: {Name(instr)} {b.Result} divides by {b.B}, which nothing here proves non-zero; divide by a constant, or by a 'prove {b.B}, low, high, nonzero' of it");
                     if (b.A.Type.IsSigned) {
-                        var least = Int.MinOf(Enum.Parse<IntType>(b.A.Type.Kind.ToString()));
+                        var least = Int.MinOf(b.A.Type.Kind);
                         Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least, "PIR13", $"{Where}: {Name(instr)} {b.Result} may divide {b.A.Type.Element}'s least value by -1, which has no answer; prove the divisor above -1, or the dividend above {least}");
                     }
                     break;

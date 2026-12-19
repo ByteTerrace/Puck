@@ -2,24 +2,19 @@ using System.Text;
 
 namespace Puck.Formats;
 
-/// <summary>The types a signature can hold (spec/abi.md §4).</summary>
-public enum AbiType { I8, I16, I32, I64, U8, U16, U32, U64, Bool, F32, Ptr }
-
 /// <summary>The conventions a call can take (spec/abi.md §2). <see cref="C"/> is the platform's C convention: an image holds
 /// a System V and a Win64 thunk for each such signature and the map selects the platform's (spec/image.md §2, kind 3).</summary>
 public enum Convention { Puck, Win64, SysV, C }
 
 /// <summary>A function signature in spec/abi.md §4's text form, with its hash.</summary>
-public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType? Result, bool Variadic = false) {
+public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Result, bool Variadic = false) {
     /// <summary>What a Puck function gives beside its result, in the second register: a view's length, or whether there is a number at all (spec/abi.md §1).</summary>
-    public AbiType? Second { get; init; }
+    public Kind? Second { get; init; }
 
     /// <summary>A Puck function by all it gives: nothing, one value or two.</summary>
-    public static Signature Of(IReadOnlyList<AbiType> args, IReadOnlyList<AbiType> results) => new(Convention.Puck, args.ToArray(), results.Count > 0 ? results[0] : null) { Second = results.Count > 1 ? results[1] : null };
+    public static Signature Of(IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) => new(Convention.Puck, args.ToArray(), results.Count > 0 ? results[0] : null) { Second = results.Count > 1 ? results[1] : null };
 
-    public static Signature Puck(AbiType? result, params AbiType[] args) => new(Convention.Puck, args, result);
-
-    public static string Name(AbiType t) => t.ToString().ToLowerInvariant();
+    public static Signature Puck(Kind? result, params Kind[] args) => new(Convention.Puck, args, result);
 
     public string Text {
         get {
@@ -27,13 +22,13 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
             if (Convention != Convention.Puck) {
                 sb.Append(Convention switch { Convention.Win64 => "win64 ", Convention.SysV => "sysv ", _ => "c " });
             }
-            sb.Append("fn(").Append(string.Join(',', Args.Select(Name)));
+            sb.Append("fn(").Append(string.Join(',', Args.Select(a => a.Name)));
             if (Variadic) {
                 sb.Append(Args.Count > 0 ? ",..." : "...");
             }
-            sb.Append(")->").Append(Result is { } r ? Name(r) : "()");
+            sb.Append(")->").Append(Result is { } r ? r.Name : "()");
             if (Second is { } more) {
-                sb.Append(',').Append(Name(more));
+                sb.Append(',').Append(more.Name);
             }
             return sb.ToString();
         }
@@ -70,7 +65,7 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
         }
         var inner = rest[3..close];
         var result = rest[(close + 3)..];
-        var args = new List<AbiType>();
+        var args = new List<Kind>();
         var variadic = false;
         if (inner.Length > 0) {
             var parts = inner.Split(',');
@@ -83,7 +78,7 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
             }
         }
         var gives = result.Split(',');
-        AbiType? r = result == "()" ? null : Type(gives[0]) ?? throw Bad();
+        Kind? r = result == "()" ? null : Type(gives[0]) ?? throw Bad();
         if (gives.Length > 2 || gives.Length == 2 && conv != Convention.Puck) {
             throw Bad();
         }
@@ -94,12 +89,8 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
         return sig;
     }
 
-    static AbiType? Type(string s) => s switch {
-        "i8" => AbiType.I8, "i16" => AbiType.I16, "i32" => AbiType.I32, "i64" => AbiType.I64,
-        "u8" => AbiType.U8, "u16" => AbiType.U16, "u32" => AbiType.U32, "u64" => AbiType.U64,
-        "bool" => AbiType.Bool, "f32" => AbiType.F32, "ptr" => AbiType.Ptr,
-        _ => null,
-    };
+    /// <summary>The types a signature can hold (spec/abi.md §4).</summary>
+    static Kind? Type(string s) => Kinds.Named(s) is { } k && (k.IsInt ? k.Size <= 8 : k is Kind.Bool or Kind.F32 or Kind.Ptr) ? k : null;
 }
 
 /// <summary>Where each argument and the result live, for each convention (spec/abi.md §1, §2).</summary>
@@ -111,7 +102,7 @@ public static class Abi {
     /// The locations of the arguments on entry to the callee (a register, or <c>[rsp+N]</c> with the return address
     /// at <c>[rsp]</c>), and the result's register (<c>-</c> for none).
     /// </summary>
-    public static (string[] Args, string Result) Locate(Convention c, IReadOnlyList<AbiType> args, AbiType? result) {
+    public static (string[] Args, string Result) Locate(Convention c, IReadOnlyList<Kind> args, Kind? result) {
         if (c == Convention.C) {
             throw new ArgumentException("c names the platform's convention, which has no locations of its own; locate On(platform)");
         }
@@ -119,27 +110,27 @@ public static class Abi {
         if (c == Convention.Win64) {
             for (var i = 0; i < args.Count; i++) {
                 locs[i] = i < 4
-                    ? (args[i] == AbiType.F32 ? $"xmm{i}" : Win64Ints[i])
+                    ? (args[i] == Kind.F32 ? $"xmm{i}" : Win64Ints[i])
                     : $"[rsp+{8 + 32 + 8 * (i - 4)}]";
             }
         } else {
             int ints = 0, floats = 0, stack = 0;
             for (var i = 0; i < args.Count; i++) {
-                if (args[i] == AbiType.F32 && floats < 8) {
+                if (args[i] == Kind.F32 && floats < 8) {
                     locs[i] = $"xmm{floats++}";
-                } else if (args[i] != AbiType.F32 && ints < 6) {
+                } else if (args[i] != Kind.F32 && ints < 6) {
                     locs[i] = PuckInts[ints++];
                 } else {
                     locs[i] = $"[rsp+{8 + 8 * stack++}]";
                 }
             }
         }
-        var r = result is null ? "-" : result == AbiType.F32 ? "xmm0" : "rax";
+        var r = result is null ? "-" : result == Kind.F32 ? "xmm0" : "rax";
         return (locs, r);
     }
 
     /// <summary>The value a System V variadic call puts in <c>al</c>: the number of xmm registers used.</summary>
-    public static int VectorRegisters(IReadOnlyList<AbiType> args) => Math.Min(8, args.Count(a => a == AbiType.F32));
+    public static int VectorRegisters(IReadOnlyList<Kind> args) => Math.Min(8, args.Count(a => a == Kind.F32));
 
     /// <summary>A gate class (spec/abi.md §6): bits 0-3 the argument count, bit 8 a result.</summary>
     public static uint GateClass(int args, bool result) {

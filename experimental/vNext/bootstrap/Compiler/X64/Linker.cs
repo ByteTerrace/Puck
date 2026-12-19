@@ -142,7 +142,7 @@ public static class Linker {
             }
             tableOffsets.Add(t.Name, tables.Count);
             foreach (var v in t.Values) {
-                tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, Selector.Size(t.Element.Kind)));
+                tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size));
             }
         }
         return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
@@ -165,7 +165,7 @@ public static class Linker {
 
     /// <summary>A function's signature, for an export or an inbound thunk.</summary>
     public static Signature SignatureOf(Function f) {
-        AbiType Of(PType t) => !t.IsVector && Checker.AbiOf(t) is { } x ? x : throw new Refusal("ABI03", $"{t} cannot cross a foreign boundary in v1; pass a pointer to it instead");
+        Kind Of(PType t) => !t.IsVector && Checker.AbiOf(t) is { } x ? x : throw new Refusal("ABI03", $"{t} cannot cross a foreign boundary in v1; pass a pointer to it instead");
         return Signature.Of([.. f.Params.Select(p => Of(p.Type))], [.. f.Results.Select(Of)]);
     }
 

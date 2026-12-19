@@ -5,7 +5,7 @@ namespace Puck.Laws;
 static class BoundaryLaws {
     [Law("restore/live-pool-padding")]
     static void PoolPadding() {
-        var item = new StructType(new Field("a", LType.Of(Scalar.U8)), new Field("b", LType.Of(Scalar.U32)));
+        var item = new StructType(new Field("a", LType.Of(Kind.U8)), new Field("b", LType.Of(Kind.U32)));
         var pool = new PoolType(item, 1);
         var layout = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("pool", pool)));
         var bytes = layout.Defaults.ToArray();
@@ -29,7 +29,7 @@ static class BoundaryLaws {
     [LawSource]
     static IEnumerable<Law> ResultTypes() {
         var z = new Pir.Value("z", Pir.PType.I32);
-        var v = new Pir.Value("v", Pir.PType.Vec(Pir.Kind.I32, 2));
+        var v = new Pir.Value("v", Pir.PType.Vec(Kind.I32, 2));
         var p = new Pir.Value("p", Pir.PType.Ptr);
         var bad = new Pir.Value("bad", Pir.PType.U32);
         var f = Pir.Parser.Parse("module test\nfn @test() -> () effect node { return }").Functions.Single();

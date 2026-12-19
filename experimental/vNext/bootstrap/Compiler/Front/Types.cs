@@ -142,13 +142,13 @@ public abstract record Ty {
     };
 
     /// <summary>A type as the source spells it.</summary>
-    public static string Spell(PType t) => !t.IsVector ? PType.Name(t.Kind)
-        : t.Kind == Kind.Fixed ? $"vec{t.Lanes}" : t.Kind == Kind.F32 ? $"f32x{t.Lanes}" : $"vec{t.Lanes}<{PType.Name(t.Kind)}>";
+    public static string Spell(PType t) => !t.IsVector ? t.Kind.Name
+        : t.Kind == Kind.Fixed ? $"vec{t.Lanes}" : t.Kind == Kind.F32 ? $"f32x{t.Lanes}" : $"vec{t.Lanes}<{t.Kind.Name}>";
 
     /// <summary>The layout of a type that state, a command or a push block holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
         Plain p => Verifier.ToLayout(p.Type),
-        Enum e => new EnumType(System.Enum.Parse<Scalar>(e.Whole.Kind.ToString()), e.Set, Laid(e.Values), Laid(e.Retired)),
+        Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no layout"),
@@ -158,8 +158,8 @@ public abstract record Ty {
 
     /// <summary>The same for any memory of node code's, where a struct may also hold addresses, as the u64 each is.</summary>
     public LType InMemory() => this switch {
-        Plain { Type.Kind: Kind.Ptr } => LType.Of(Formats.Scalar.U64),
-        View { Count: null } => new StructType([new Field("at", LType.Of(Formats.Scalar.U64)), new Field("length", LType.Of(Formats.Scalar.U64))]),
+        Plain { Type.Kind: Kind.Ptr } => LType.Of(Kind.U64),
+        View { Count: null } => new StructType([new Field("at", LType.Of(Kind.U64)), new Field("length", LType.Of(Kind.U64))]),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.InMemory())).ToArray()),
         Array a => new ArrayType(a.Element.InMemory(), a.Count),
         _ => ToLayout(),
@@ -167,16 +167,14 @@ public abstract record Ty {
 
     /// <summary>A predecessor's field type, from its descriptor: what <c>old.name</c> is.</summary>
     public static Ty FromLayout(LType t) => t switch {
-        ScalarType s => new Plain(PType.Of(KindOf(s.Kind))),
-        VecType v => new Plain(PType.Vec(KindOf(v.Element), v.Count)),
-        EnumType e => new Enum("old", PType.Of(KindOf(e.Whole)), e.Set, Named(e.Values), Named(e.Retired), null),
+        ScalarType s => new Plain(PType.Of(s.Kind)),
+        VecType v => new Plain(PType.Vec(v.Element, v.Count)),
+        EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null),
         StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
         _ => Unknown,
     };
 
     static Seq<Value> Named(Seq<EnumValue> values) => values.Select(v => new Value(v.Key, v.Number, v.Was)).ToArray();
-
-    static Kind KindOf(Scalar s) => System.Enum.Parse<Kind>(s.ToString());
 }
 
 /// <summary>
@@ -191,15 +189,15 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     /// <summary>Everything a scalar of the type can hold.</summary>
     public static Range Of(PType t) => t.Kind switch {
         Kind.Bool => new(0, 1),
-        Kind.Fixed => new(-Formats.Fixed.Max(FixedType.Fixed), Formats.Fixed.Max(FixedType.Fixed)),
-        Kind.Fixed32 => new(-Formats.Fixed.Max(FixedType.Fixed32), Formats.Fixed.Max(FixedType.Fixed32)),
+        Kind.Fixed => new(-Formats.Fixed.Max(Kind.Fixed), Formats.Fixed.Max(Kind.Fixed)),
+        Kind.Fixed32 => new(-Formats.Fixed.Max(Kind.Fixed32), Formats.Fixed.Max(Kind.Fixed32)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
         _ when t.IsInt => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
         _ => Any,
     };
 
-    public static IntType IntOf(PType t) => Enum.Parse<IntType>(t.Kind.ToString());
+    public static Kind IntOf(PType t) => t.Kind;
 
     public bool ExcludesZero => NotZero || Low > 0 || High < 0;
     public bool Within(Range r) => Low >= r.Low && High <= r.High;
@@ -262,7 +260,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     }
 
     /// <summary>The results of a fixed operation on raw ranges: each is monotonic in each operand, so corners bound it.</summary>
-    public static Range Fixed(Arith op, FixedType t, Range a, Range b) => op switch {
+    public static Range Fixed(Arith op, Kind t, Range a, Range b) => op switch {
         Pir.Arith.Add => Corners(a, b, (x, y) => Formats.Fixed.Add(t, (long)x, (long)y)),
         Pir.Arith.Sub => Corners(a, b, (x, y) => Formats.Fixed.Sub(t, (long)x, (long)y)),
         Pir.Arith.Mul => Corners(a, b, (x, y) => Formats.Fixed.Mul(t, (long)x, (long)y)),
