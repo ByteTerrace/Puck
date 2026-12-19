@@ -1,81 +1,68 @@
-// The boot record (spec/abi.md §1): what the stub tells the node each time it calls run: a header, the worlds, each world's
-// scheduled switches, then each world's checkpoint and the one it continued.
+// The boot record (spec/abi.md §1): what the stub tells the node each time it calls run: a header, the worlds, then each world's scheduled
+// switches.
 module Boots
 import Bytes
+import Identities
 
 // The stub writes these (src/stub/stub.puck, boot), and the node reads them where they lie.
-export const version: u32 = 2
+export const version: u32 = 3
 export struct Boot {
   version: u32 bytes: u32 reason: u32 ordinal: u32
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32 flags: u32   // bit 0: each world of devices keeps what its seats do
 }
-// A world to run, and a switch of its schedule: read where they lie in the record.
-export struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] switches: u32 }
+// A world to run: its recording is zero when its seats are the devices; newer is the checkpoint it resumes from (spec/input.md §4) and older the one
+// that continued, which it resumes from when newer is damaged or refused, zeros for one it lacks; and where its switches begin among them all.
+export struct Entry {
+  plan: [u8; 32] recording: [u8; 32] identity: Identities.Identity newer: [u8; 32] older: [u8; 32] switches: u32
+  first: u32
+}
 export struct Scheduled { at: u64 plan: [u8; 32] }
-// A world's checkpoint and the one it continued: zeros for one it lacks.
-export struct Kept { newer: [u8; 32] older: [u8; 32] }
 
 // Whether the record is one this node reads, whole and in order (ABI06).
 export fn good(boot: &Boot) -> bool {
   if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags > 1 { return false }
-  var offset = size(Boot) + u64(boot.worlds) * size(Entry)
-  if offset > u64(boot.bytes) { return false }
+  if size(Boot) + u64(boot.worlds) * size(Entry) > u64(boot.bytes) { return false }
+  var total: u64 = 0
   for i in 0..boot.worlds bound 4294967295 {
     let entry = world(boot = address(boot), i = i)
-    let length = Entry(entry).length
-    if length < 1 or length > 64 { return false }
-    if not Bytes.blank(from = address(Entry(entry).family) + length, count = 64 - u64(length)) { return false }
-    if Bytes.blank(from = entry, count = 32) or Bytes.blank(from = entry + 32, count = 32) { return false }
-    if i > 0 {
-      let last = world(boot = address(boot), i = i - 1)
-      let order = Bytes.order(
-        a = address(Entry(last).family),
-        a_count = u64(Entry(last).length),
-        b = address(Entry(entry).family),
-        b_count = u64(length),
-      )
-      if order > 0 or (order == 0 and Bytes.order(a = last + 32, a_count = 32, b = entry + 32, b_count = 32) >= 0) {
-        return false
-      }
+    if Bytes.blank(from = address(Entry(entry).plan), count = 32)
+        or load(u8, address(Entry(entry).identity.family)) == 0 {
+      return false
     }
-    let count = Entry(entry).switches
-    let end = wrap(offset + u64(count) * size(Scheduled))
-    if end > u64(boot.bytes) { return false }
+    if i > 0 and order(a = world(boot = address(boot), i = i - 1), b = entry) >= 0 { return false }
+    if u64(Entry(entry).first) != total { return false }
+    total = wrap(total + u64(Entry(entry).switches))
+    if wrap(size(Boot) + u64(boot.worlds) * size(Entry) + total * size(Scheduled)) > u64(boot.bytes) { return false }
     var last_tick: u64 = 0
-    for k in 0..count bound 4294967295 {
-      let item = address(boot) + offset + u64(k) * size(Scheduled)
+    for k in 0..Entry(entry).switches bound 4294967295 {
+      let item = scheduled(boot = address(boot), i = i, k = k)
       if Scheduled(item).at <= last_tick or Bytes.blank(from = address(Scheduled(item).plan), count = 32) {
         return false
       }
       last_tick = Scheduled(item).at
     }
-    offset = end
   }
-  return wrap(offset + u64(boot.worlds) * size(Kept)) == u64(boot.bytes)
+  return wrap(size(Boot) + u64(boot.worlds) * size(Entry) + total * size(Scheduled)) == u64(boot.bytes)
 }
 
-export fn reason(boot: &Boot) -> u32 { return boot.reason }
-export fn ordinal(boot: &Boot) -> u32 { return boot.ordinal }
-export fn manifest(boot: &Boot) -> ptr { return address(boot.manifest) }
-export fn plan(boot: &Boot) -> ptr { return address(boot.plan) }
-export fn worlds(boot: &Boot) -> u32 { return boot.worlds }
+// Where entry a stands to entry b: by family, then by nonce, which lie side by side.
+export fn order(a: ptr, b: ptr) -> i32 {
+  return Bytes.order(
+    a = address(Entry(a).identity.family),
+    a_count = 80,
+    b = address(Entry(b).identity.family),
+    b_count = 80,
+  )
+}
+
 export fn record(boot: &Boot) -> bool { return boot.flags & 1 == 1 }
 
-// Where world i's Entry lies. Its recording is zero when its seats are the devices.
+// Where world i's Entry lies.
 export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * size(Entry) }
 
-// The schedule stays in the read-only boot record for the duration of run, after all the world entries.
-export fn switches(entry: &Entry) -> u32 { return entry.switches }
+// Where switch k of world i lies. They stay in the read-only boot record for the duration of run.
 export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
-  var index = u64(k)
-  for j in 0..i bound 4294967295 { index = wrap(index + u64(Entry(world(boot = boot, i = j)).switches)) }
+  let index = u64(Entry(world(boot = boot, i = i)).first) + u64(k)
   return world(boot = boot, i = Boot(boot).worlds) + wrap(index * size(Scheduled))
 }
-
-// The checkpoint world i resumes from (spec/input.md §4), after every world's switches; zero: it has none, and starts at its plan's genesis.
-export fn checkpoint(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot = boot, i = i)).newer) }
-fn kept(boot: ptr, i: u32) -> ptr { return scheduled(boot = boot, i = Boot(boot).worlds, k = 0) + u64(i) * size(Kept) }
-
-// The one that checkpoint continued, which it resumes from when the first is damaged or refused; zero: none.
-export fn older(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot = boot, i = i)).older) }

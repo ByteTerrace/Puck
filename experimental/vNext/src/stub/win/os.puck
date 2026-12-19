@@ -14,7 +14,6 @@ foreign win64 "kernel32.dll" {
   fn CloseHandle(handle: ptr) -> i32
   fn FlushFileBuffers(handle: ptr) -> i32
   fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
-  fn MoveFileExW(from: ptr, to: ptr, flags: u32) -> i32
   fn SetFileInformationByHandle(file: ptr, kind: i32, information: ptr, size: u32) -> i32
   fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, count: i32, wide: ptr, room: i32) -> i32
   fn WideCharToMultiByte(
@@ -195,6 +194,9 @@ export fn open_read(path: ptr) -> u64 { return opened(path = path, access = 0x80
 // Creates a file that must not exist yet, for writing.
 export fn open_new(path: ptr) -> u64 { return opened(path = path, access = 0x40000000, share = 0, disposition = 1) }
 
+// Opens a file to read and to write over it where it lies, made if it is not there; others may go on reading it.
+export fn open_over(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 7, disposition = 4) }
+
 // Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends; 0 when it cannot, and
 // in_use then says whether another has it.
 export fn lock_file(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 0, disposition = 4) }
@@ -240,49 +242,34 @@ export fn write(file: u64, bytes: ptr, count: u64) -> bool {
   return true
 }
 
-// Makes what was written durable before it is renamed into place (FlushFileBuffers).
+// Makes what was written durable (FlushFileBuffers).
 export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) != 0 }
 
 export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 
-// MoveFileEx refuses to replace a file that any program has open, even one that shares its deletion. A rename with POSIX
-// semantics (FileRenameInfoEx) takes the name from a file open that way, whose reader goes on reading the old bytes; a
-// reader that does not share deletion refuses every way there is (in_use). The flush after it makes the rename durable. A
-// file system that rejects this rename class or its flags gets MoveFileEx with replacement and write-through.
+// Renames from to to, over what is there, unless a program has that open (in_use). FileRenameInfo is the form that every file system here takes.
+// The flush makes the rename durable; the write-through on the file is for a writer that dies before it.
 export fn rename(from: ptr, to: ptr) -> bool {
-  // Ask for write-through on the rename itself too: a writer can die before the explicit flush and leave a duplicate.
-  // GENERIC_WRITE and DELETE, FILE_FLAG_WRITE_THROUGH
-  let file = opened_with(path = from, access = 0x40010000, share = 7, disposition = 3, flags = 0x80000080)
+  let file = opened_with(path = from, access = 0x40010000, share = 7, disposition = 3, flags = 0x80000080)    // GENERIC_WRITE and DELETE, FILE_FLAG_WRITE_THROUGH
   if file == 0 { return false }
-  // FILE_RENAME_INFO: the flags (replace if exists, POSIX semantics), no root, the name's bytes, the name in UTF-16.
+  // FILE_RENAME_INFO: to replace what exists, no root, the name's bytes, the name in UTF-16.
   let info = stack(2112)
-  store(u64, info, 3)
+  store(u64, info, 1)
   store(u64, info + 8, 0)
   let units = path_units(text = to, to = info + 20)
-  if units == 0 {
-    let error = GetLastError()
-    CloseHandle(handle = ptr(file))
-    SetLastError(code = error)
-    return false
-  }
   let bytes = min(units, 1024) * 2
   store(u32, info + 16, wrap(bytes - 2))
-  let renamed = SetFileInformationByHandle(file = ptr(file), kind = 22, information = info, size = 20 + bytes) != 0
+  let durable = units > 0
+      and SetFileInformationByHandle(file = ptr(file), kind = 3, information = info, size = 20 + bytes) != 0
+      and FlushFileBuffers(handle = ptr(file)) != 0
   let code = GetLastError()
-  let durable = renamed and FlushFileBuffers(handle = ptr(file)) != 0
-  let after = GetLastError()
   CloseHandle(handle = ptr(file))
-  if not renamed and (code == 1 or code == 50 or code == 87) {
-    let source = stack(2048)
-    if path_units(text = from, to = source) == 0 { return false }
-    return MoveFileExW(from = source, to = info + 20, flags = 9) != 0
-  }
-  SetLastError(code = if renamed then after else code)
+  SetLastError(code = code)
   return durable
 }
 
 // Whether the call that just failed did because another program has the file open: ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION for a part of
-// it, or the ERROR_ACCESS_DENIED that MoveFileEx gives for it (and for a file this user may not replace).
+// it, or the ERROR_ACCESS_DENIED that a rename gives for it (and for a file this user may not replace).
 export fn in_use() -> bool {
   let code = GetLastError()
   return code == 32 or code == 33 or code == 5

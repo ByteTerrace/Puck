@@ -12,10 +12,10 @@ static partial class Lines {
     [GeneratedRegex("^[a-z0-9-]{1,32}$")]
     public static partial Regex Channel();
 
-    public static List<string> Split(string text, string kind, bool utf8 = false) {
+    public static List<string> Split(string text, string kind) {
         for (var i = 0; i < text.Length; i++) {
             var c = text[i];
-            if (c is '\r' or '\t' or '\x7F' || (!utf8 && c > 0x7E) || (c < 0x20 && c != '\n')) {
+            if (c is '\r' or '\t' or '\x7F' || c > 0x7E || (c < 0x20 && c != '\n')) {
                 throw new Refusal("REL09", $"the text has a CR, a tab, trailing space or non-ASCII byte at line {text[..i].Count(x => x == '\n') + 1}; write LF-terminated ASCII");
             }
         }
@@ -61,13 +61,10 @@ static partial class Lines {
         public int Line => at;
         public string? PeekKey => at < lines.Count ? lines[at].Split(' ')[0] : null;
 
-        public string[] Take(string key, int fields) => Take(key, fields, fields);
-
-        /// <summary>The fields of a line that may leave its last ones out.</summary>
-        public string[] Take(string key, int least, int most) {
+        public string[] Take(string key, int fields) {
             Require.That(at < lines.Count, "REL02", $"{kind} ends without its {key} line; add it");
             var parts = lines[at].Split(' ');
-            Require.That(parts[0] == key && parts.Length > least && parts.Length <= most + 1, "REL01", $"{kind} line {at + 1} is '{lines[at]}' but must be '{key}' with {(least == most ? "" : $"{least} to ")}{most} field{(most == 1 ? "" : "s")}; write the {kind} as spec/release.md shows");
+            Require.That(parts[0] == key && parts.Length == fields + 1, "REL01", $"{kind} line {at + 1} is '{lines[at]}' but must be '{key}' with {fields} field{(fields == 1 ? "" : "s")}; write the {kind} as spec/release.md shows");
             at++;
             return parts[1..];
         }
@@ -208,107 +205,4 @@ public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfte
         Require.That(Channels.Contains(channel), "REL12", $"certificate {Name} may sign {string.Join(",", Channels)}, not '{channel}'; issue a certificate for the channel");
         Require.That(now <= NotAfter, "REL13", $"certificate {Name} expired at {NotAfter}; issue a new certificate");
     }
-}
-
-/// <summary>A world this machine created: the nonce drawn at its genesis, and the identity it then has for good (spec/input.md §1).</summary>
-public sealed record InstalledWorld(string Family, string Nonce, Digest World) {
-    public string Line => $"world {Family} {Nonce} {World}\n";
-}
-
-/// <summary>The checkpoint an installed world resumes from (spec/release.md §4, spec/input.md §4).</summary>
-public sealed record InstalledCheckpoint(Digest World, Digest Checkpoint) {
-    /// <summary>The checkpoint <see cref="Checkpoint"/> continued, or zero.</summary>
-    public Digest Older { get; init; } = Digest.Zero;
-
-    /// <summary>A newer one that was refused when the world went on from the older, or zero.</summary>
-    public Digest Aside { get; init; } = Digest.Zero;
-
-    public string Line => $"checkpoint {World} {Checkpoint}{(Older.IsZero && Aside.IsZero ? "" : $" {Older}")}{(Aside.IsZero ? "" : $" {Aside}")}\n";
-}
-
-/// <summary>The install record (spec/release.md §4).</summary>
-public sealed partial record InstallRecord(string Channel, Digest Active, Digest Previous, Digest Trial, int Attempts, Digest Manifest, ulong Sequence, Seq<InstalledWorld> Worlds) {
-    /// <summary>The channel server the stub asks for heads, a.b.c.d:port, or null: a record without one runs offline.</summary>
-    public string? Server { get; init; }
-
-    /// <summary>The release whose stub is the trial, or was rolled back: the manifest's name and its sequence. <see cref="Manifest"/> stays the active stub's until the trial is promoted.</summary>
-    public (Digest Manifest, ulong Sequence)? Tried { get; init; }
-
-    /// <summary>The installed worlds' checkpoints, sorted by WorldId, each naming a world line's.</summary>
-    public Seq<InstalledCheckpoint> Checkpoints { get; init; } = Seq<InstalledCheckpoint>.Empty;
-
-    public string Text => Sealed($"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n{(Tried is { } t ? $"tried {t.Manifest} {t.Sequence}\n" : "")}"
-        + string.Concat(Worlds.Select(w => w.Line)) + string.Concat(Checkpoints.Select(c => c.Line)));
-
-    /// <summary>
-    /// The lines of a record with the one after them that says what they hash to; where they have one already, it is made anew. A byte changed, lost or
-    /// added anywhere shows there, before a word of the record is used.
-    /// </summary>
-    public static string Sealed(string lines) {
-        var end = lines.EndsWith('\n') ? lines[..^1].LastIndexOf('\n') + 1 : lines.Length;
-        var own = lines[end..].StartsWith("record ", StringComparison.Ordinal) ? lines[..end] : lines;
-        return $"{own}record {Digest.Of(System.Text.Encoding.UTF8.GetBytes(own))}\n";
-    }
-
-    [System.Text.RegularExpressions.GeneratedRegex("^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}:([1-9][0-9]{0,4})$")]
-    private static partial System.Text.RegularExpressions.Regex Address();
-
-    public static InstallRecord Parse(string text) {
-        try {
-            Require.That(text == Sealed(text), "REL17", "the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it; put back a copy of it");
-            var c = new Lines.Cursor(Lines.Split(text[..^72], "install record", utf8: true), "install record");
-            c.Exact("puck-install 1");
-            var channel = c.Take("channel", 1)[0];
-            Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
-            string? server = null;
-            if (c.PeekKey == "server") {
-                server = c.Take("server", 1)[0];
-                Require.That(Address().IsMatch(server) && int.Parse(server[(server.IndexOf(':') + 1)..], System.Globalization.CultureInfo.InvariantCulture) <= 65535, "REL17",
-                    $"'{server}' is not an IPv4 address and port, a.b.c.d:port; write the channel server as the stub reaches it");
-            }
-            var r = new InstallRecord(channel, Lines.Hash(c.Take("active", 1)[0]), Lines.Hash(c.Take("previous", 1)[0]), Lines.Hash(c.Take("trial", 1)[0]),
-                (int)Math.Min(Lines.Number(c.Take("attempts", 1)[0]), 3), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
-            if (c.PeekKey == "tried") {
-                var f = c.Take("tried", 2);
-                r = r with { Tried = (Lines.Hash(f[0]), Lines.Number(f[1])) };
-            }
-            var worlds = new List<InstalledWorld>();
-            while (c.PeekKey == "world") {
-                var f = c.Take("world", 3);
-                Require.That(f[1].Length == 32 && Hex.IsLower(f[1]), "REL03", $"'{f[1]}' is not 32 lowercase hex digits; write the world's 16-byte nonce as 32 characters 0-9a-f");
-                Require.That(f[0].All(x => x > ' ') && System.Text.Encoding.UTF8.GetByteCount(f[0]) is >= 1 and <= BootWorld.MostFamily, "REL17", $"the family '{f[0]}' is not 1 to {BootWorld.MostFamily} bytes without a space; write it as the plan names it");
-                worlds.Add(new InstalledWorld(f[0], f[1], Lines.Hash(f[2])));
-            }
-            Require.That(worlds.Count <= 120 && worlds.DistinctBy(w => w.World).Count() == worlds.Count, "REL17", $"the {worlds.Count} world lines are more than 120, or two name one world; each has a WorldId of its own");
-            byte[]? prevWorld = null;
-            foreach (var w in worlds) {
-                var key = Encoding.UTF8.GetBytes($"{w.Family} {w.Nonce}");
-                Require.That(prevWorld is null || prevWorld.AsSpan().SequenceCompareTo(key) < 0, "REL06", $"world lines are not sorted or repeat '{w.Family} {w.Nonce}'; sort them and list each once");
-                prevWorld = key;
-            }
-            var checkpoints = new List<InstalledCheckpoint>();
-            while (c.PeekKey == "checkpoint") {
-                var f = c.Take("checkpoint", 2, 4);
-                var world = Lines.Hash(f[0]);
-                Require.That(f.Skip(1).Select(Lines.Hash).ToArray() is var k && !k[0].IsZero && (k.Length == 1 || !k[^1].IsZero), "REL17", $"checkpoint line of world {f[0]} must name its checkpoint, and leave out zeros at its end; write 'checkpoint <WorldId> <hash> [<hash> [<hash>]]'");
-                Require.That(worlds.Any(w => w.World == world), "REL17", $"checkpoint line names world {f[0]}, which no world line has; a checkpoint is an installed world's");
-                checkpoints.Add(new InstalledCheckpoint(world, k[0]) { Older = k.ElementAtOrDefault(1), Aside = k.ElementAtOrDefault(2) });
-            }
-            Lines.Sorted(checkpoints.Select(k => k.World.ToString()), "checkpoint");
-            r = r with { Worlds = worlds.ToArray(), Server = server, Checkpoints = checkpoints.ToArray() };
-            c.End();
-            Require.That(r.Attempts is 0 or 1 or 2 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0, 1 or 2 (0 without a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
-            return r;
-        } catch (Refusal x) when (x.Code == "REL01") {
-            throw new Refusal("REL17", x.Text.Replace("install record line", "install record line", StringComparison.Ordinal).Replace("spec/release.md shows", "spec/release.md §4 shows", StringComparison.Ordinal));
-        }
-    }
-
-    /// <summary>What the selector launches, and the record it writes first (spec/release.md §4).</summary>
-    public (Digest Launch, bool Trial, InstallRecord Next) Select() => !Trial.IsZero && Attempts < 2
-        ? (Trial, true, this with { Attempts = Attempts + 1 })
-        : (Active, false, this with { Trial = Digest.Zero, Attempts = 0 });
-
-    /// <summary>The record a healthy trial writes.</summary>
-    public InstallRecord Healthy() => this with { Previous = Active, Active = Trial, Trial = Digest.Zero, Attempts = 0, Manifest = Tried?.Manifest ?? Manifest, Sequence = Tried?.Sequence ?? Sequence, Tried = null };
 }
