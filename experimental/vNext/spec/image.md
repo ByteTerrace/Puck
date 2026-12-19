@@ -162,8 +162,5 @@ New CPU code (a changed tick) needs a new executable. v1 builds none of this.
 
 ## Vectors
 
-`spec/vectors/image/`: `hello` (one export, `run`, which logs "hello, puck" through `host.log` and returns 0: slice step
-1's image), `answer` (a leaf returning 42, no unwind rows) and `caller` (imports `answer` and returns its result plus 1000 through
-`call [rip + slot]` and a const). Both non-leaves have unwind rows. All three have real x86-64 code a mapper can run. Refusals cover each
-of `PKM01`–`PKM12`. Law `image/bindings` seals plan/two-bindings against its images (`Binding.Check`) and refuses a
-wrong ordinal (`PKM21`), interface (`PKM22`) and signature (`PKM23`).
+[`image/`](vectors/README.md#image): real x86-64 images a mapper can run, with and without unwind rows, and a refusal for each rule of §3. Law `image/bindings` seals
+`plan/two-bindings` against its images and refuses a wrong ordinal (`PKM21`), interface (`PKM22`) and signature (`PKM23`).
