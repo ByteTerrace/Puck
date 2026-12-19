@@ -129,7 +129,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true, Within = 120)]   // five frame reports of 300 frames each at 60 Hz: 26 s
+    [Law("step4/linux", Alone = true, Slow = true, Within = 120)]   // five frame reports of 300 frames each at 60 Hz: 26 s
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
@@ -201,7 +201,7 @@ public static partial class Step4LinuxLaws {
     /// (the server ends this one client's, or is killed itself): while frames present, and before the GPU is open on the window.
     /// The server is an Xwayland of the law's own.
     /// </summary>
-    [Law("step4/x-gone", Slow = true, Within = 120)]
+    [Law("step4/x-gone", Alone = true, Slow = true, Within = 120)]
     public static void XGone() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) || !File.Exists("/usr/bin/Xwayland")) {
             throw new LawFailure("not run: an X server of the law's own needs Xwayland and a Wayland session");
@@ -308,7 +308,7 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>step4/linux nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
-    [Law("step4/gamescope", Slow = true, Within = 120)]   // step4/linux in a child: 28 s
+    [Law("step4/gamescope", Alone = true, Slow = true, Within = 120)]   // step4/linux in a child: 28 s
     public static void Gamescope() => Nested("step4/linux", "step4:");
 
     /// <summary>A step4 law run nested in gamescope (1280 x 720 at OsLinuxLaws.NestedRate); its lines that start with prefix are echoed.</summary>
@@ -332,7 +332,7 @@ public static partial class Step4LinuxLaws {
     /// in order and none missing, while the frame thread presents: its frame reports come during the replay at the
     /// display's rate.
     /// </summary>
-    [Law("step4/replay", Slow = true)]
+    [Law("step4/replay", Alone = true, Slow = true)]
     public static void Replay() => Replayed(MappedModules.Node.Value, "step4/replay");
 
     static void Replayed(Puck.Compiler.Compiled node, string law) {
@@ -460,10 +460,10 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>
-    [Law("step4/replay-silent", Slow = true, Most = 96)]   // two nodes, the stub and the slice compiled, and the model of every tick
+    [Law("step4/replay-silent", Alone = true, Slow = true)]
     public static void ReplaySilent() => Replayed(WinDeskLaws.Silent(), "step4/replay-silent");
 
     /// <summary>step4/replay nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
-    [Law("step4/gamescope-replay", Slow = true)]
+    [Law("step4/gamescope-replay", Alone = true, Slow = true)]
     public static void ReplayGamescope() => Nested("step4/replay", "replay:");
 }

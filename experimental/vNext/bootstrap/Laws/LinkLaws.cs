@@ -5,17 +5,19 @@ namespace Puck.Laws;
 
 /// <summary><c>puckc link</c>'s own options, through its command line.</summary>
 public static class LinkLaws {
+    internal static (int Exit, string Output, string Error) Puckc(params string[] args) {
+        using var p = Process.Start(new ProcessStartInfo("dotnet", [typeof(Compiler.Program).Assembly.Location, .. args]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        })!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var error = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        return (p.ExitCode, output.Result, error.Result.ReplaceLineEndings("\n"));
+    }
+
     static (int Exit, string Error) Run(params string[] args) {
-        var (stdout, stderr) = (Console.Out, Console.Error);
-        using var error = new StringWriter();
-        try {
-            Console.SetOut(TextWriter.Null);
-            Console.SetError(error);
-            return (Compiler.Program.Main(args), error.ToString().ReplaceLineEndings("\n"));
-        } finally {
-            Console.SetOut(stdout);
-            Console.SetError(stderr);
-        }
+        var (exit, _, error) = Puckc(args);
+        return (exit, error);
     }
 
     /// <summary>

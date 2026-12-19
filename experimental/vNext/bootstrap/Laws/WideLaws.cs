@@ -192,7 +192,7 @@ public static unsafe class WideLaws {
 
     static readonly UInt128[] Table = [0, UInt128.MaxValue, ((UInt128)0x0123456789ABCDEF << 64) | 0xFEDCBA9876543210, (UInt128)1 << 64];
 
-    static readonly Shared<(Case[] Cases, Module Module, Native Native)> All = new("the 128-bit operations", () => {
+    static readonly Lazy<(Case[] Cases, Module Module, Native Native)> All = new(() => {
         Case[] cases = [.. Arithmetic(), .. Compares(), .. Shifts(), .. Conversions().DistinctBy(c => c.Name), .. Widening()];
         var text = $"module m\n\ntable @wides u128 [{string.Join(", ", Table)}]\n\n" + string.Join("\n", cases.Select(c => c.Function));
         var module = Parser.Parse(text);

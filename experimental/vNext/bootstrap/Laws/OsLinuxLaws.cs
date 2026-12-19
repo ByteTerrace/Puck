@@ -334,7 +334,7 @@ public static unsafe class OsLinuxLaws {
     /// X server and seen as a size event in the ring and in size(), the close button's protocol registered, and the window
     /// closed. The extension the gpu module needs for its surface is the xcb one.
     /// </summary>
-    [Law("os-linux/window", Slow = true)]
+    [Law("os-linux/window", Alone = true, Slow = true)]
     public static void Window() {
         RequireX();
         using var os = new Loaded();
@@ -499,7 +499,7 @@ public static unsafe class OsLinuxLaws {
     /// normalized over the device's own range (-32767..32767), its buttons as presses and releases, and the other pad's
     /// events do not reach it at all.
     /// </summary>
-    [Law("os-linux/input", Slow = true)]
+    [Law("os-linux/input", Alone = true, Slow = true)]
     public static void Input() {
         RequireX();
         using var generic = new Pad("puck law generic pad", 0x045E, 0x028E, -32768, 32767);
@@ -631,7 +631,7 @@ public static unsafe class OsLinuxLaws {
     /// high half, never the low half's constant 0x02000000. With no SteamGameId the window has no STEAM_GAME, and
     /// Os.environment says the name is not set.
     /// </summary>
-    [Law("os-linux/steam-game", Slow = true)]
+    [Law("os-linux/steam-game", Alone = true, Slow = true)]
     public static void SteamGame() {
         RequireX();
         var pid = (uint)Environment.ProcessId;
@@ -680,7 +680,7 @@ public static unsafe class OsLinuxLaws {
     /// gamescope sets STEAM_GAMESCOPE_VRR_ENABLED. Both stay what they were after the window is resized (a ConfigureNotify
     /// makes them read again) and the second ask is the cached answer.
     /// </summary>
-    [Law("os-linux/display", Slow = true)]
+    [Law("os-linux/display", Alone = true, Slow = true)]
     public static void Display() {
         RequireX();
         using var os = new Loaded();
