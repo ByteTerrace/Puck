@@ -8,6 +8,7 @@
 //   puck image <store> <hash> [<ordinal>]                 maps one image with no imports and calls export ordinal as run
 //   puck map <store> <hash>                               maps a plan, counts the unwind rows found, unmaps it, counts again
 //   puck manifest <file> | certificate <file>             parses a release text as the update path does: its name, or the REL refusal
+//   puck first <store> <server> <channel> <own digest>     the first install's acceptance (spec/release.md §4): the selector runs it
 //   puck put <store> <file>                               stores a file under its SHA-256
 //   puck get <store> <hash>                               reads an object back, verified
 //   puck fetch <store> <server> <hash> [<chunk>]          fetches an object into the store, by ranges of chunk bytes
@@ -52,6 +53,18 @@ fn say_refusal(prefix: ptr, code: u32) {
   say("\n")
 }
 
+// A store refusal with the store's noted failure: the operation, the path and the OS's error.
+fn say_store(text: ptr) {
+  say(text)
+  let why = Cas.failure()
+  if load(u8, why) != 0 {
+    say(" (")
+    say(why)
+    say(")")
+  }
+  say("\n")
+}
+
 fn say_http(code: u32) {
   if code >= 1 and code <= 7 {
     say_refusal("CHN", code)
@@ -60,7 +73,7 @@ fn say_http(code: u32) {
   if code == 8 { say("refused: no connection to the server\n") }
   if code == 9 { say("refused PKM20: the bytes do not hash to their name, so nothing was kept\n") }
   if code == 10 { say("refused: the 206's Content-Range is not the range asked for\n") }
-  if code == 11 { say("refused: the store's write failed\n") }
+  if code == 11 { say_store("refused: the store's write failed") }
   if code == 12 { say("refused: the body is larger than the buffer\n") }
   if code >= 100 {
     say("status ")
@@ -92,8 +105,10 @@ entry(start: ptr) -> u32 {
       let updated = update(a, server, trial)
       if updated == 2 { return 2 }
     }
+    if trial { Host.mark_trial() }
     return launch_installed(a, server, trial)
   }
+  if Bytes.equal(verb, "first", 6) and has_d { return first_install(a, b, c, d) }
   if Bytes.equal(verb, "plan", 5) and has_b { return plan(a, b) }
   if Bytes.equal(verb, "image", 6) and has_b { return image(a, b, if has_c then c else null) }
   if Bytes.equal(verb, "map", 4) and has_b { return map_check(a, b) }
@@ -126,7 +141,7 @@ fn put(root: ptr, path: ptr) -> u32 {
   let writer = stack(1024)
   if not Cas.begin(root, writer) {
     Os.close(file)
-    say("refused: the store's write failed\n")
+    say_store("refused: the store's write failed")
     return 1
   }
   let part = Os.reserve(1048576)
@@ -136,7 +151,7 @@ fn put(root: ptr, path: ptr) -> u32 {
     if got == 18446744073709551615 or (got > 0 and not Cas.part(writer, part, got)) {
       Os.close(file)
       Cas.abandon(writer)
-      say("refused: the store's write failed\n")
+      say_store("refused: the store's write failed")
       return 1
     }
     if got == 0 { break }
@@ -146,7 +161,7 @@ fn put(root: ptr, path: ptr) -> u32 {
   Os.release(part)
   let digest = stack(32)
   if Cas.keep(writer, root, digest) != 0 {
-    say("refused: the store's write failed\n")
+    say_store("refused: the store's write failed")
     return 1
   }
   say("put ")
@@ -174,7 +189,7 @@ fn get(root: ptr, text: ptr) -> u32 {
     return 1
   }
   if code != 0 {
-    say("refused: the store's read failed\n")
+    say_store("refused: the store's read failed")
     return 1
   }
   say("object ")
@@ -528,16 +543,20 @@ fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
 // spec/release.md §3 for the head's size bytes at head against the last verified manifest (last, last_sequence): 0 to
 // accept it, 255 when it is that manifest (nothing to do), a REL number, 120 for a closure object that is not its line
 // (PKM20) or 200 when the channel gave an object the walk or the closure needs no bytes.
-fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr) -> u32 {
+fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr, pinned: ptr) -> u32 {
   let lines = Os.reserve(1048576)
   let parsed = Release.manifest(latest, size, lines, 65536, platform_name(), m)
   if parsed != 0 { return parsed }
+  // The first install: the head's stub for this platform must be the digest pinned out of band, checked before
+  // anything is fetched; there is no last manifest to follow.
+  if u64(pinned) != 0 and (load(u32, m + 280) == 0 or not Bytes.equal(m + 240, pinned, 32)) { return 230 }
   let signer = check_signer(root, server, latest, m)
   if signer != 0 { return signer }
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   if Bytes.equal(accepted_name, last, 32) { return 255 }
   let sequence = load(u64, m + 16)
+  if u64(pinned) != 0 { return closure(root, server, latest, lines, m) }
   if sequence <= last_sequence { return 16 }
   if sequence == last_sequence + 1 {
     if not Bytes.equal(m + 24, last, 32) { return 15 }
@@ -568,6 +587,12 @@ fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequen
     }
     if not reached { return 15 }
   }
+  return closure(root, server, latest, lines, m)
+}
+
+// Step 4 of spec/release.md §3: every closure object this machine needs, fetched by hash, its size its line's; 0, 120
+// (PKM20) or 200.
+fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
   // Step 4: every closure object this machine needs, fetched by hash, its size its line's.
   let first = load(u32, m + 288)
   let signer_line = load(u32, m + 292)
@@ -693,7 +718,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let size = load(u64, info + 8)
   let m = stack(512)
-  let verdict = accept(root, server, latest, size, last, last_sequence, m)
+  let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
   if verdict != 0 {
     if verdict == 120 { say("refused PKM20") }
@@ -709,7 +734,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   if Cas.put(root, accepted_name, latest, size) != 0 {
-    say("refused: the store could not keep the head; running the installed release\n")
+    say_store("refused: the store could not keep the head; running the installed release")
     return 0
   }
   // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
@@ -733,7 +758,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     let view = stack(8)
     let length = stack(8)
     if Cas.open_object(root, m + 240, view, length) != 0 or not Cas.write_record(root, relative, load(ptr, view), load(u64, length)) {
-      say("refused: the stub could not be staged; running the installed release\n")
+      say_store("refused: the stub could not be staged; running the installed release")
       return 0
     }
     let full = stack(1024)
@@ -744,7 +769,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let length = record_with(record, count, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
   if not Cas.write_record(root, "install", out, length) {
-    say("refused: the install record could not be written; running the installed release\n")
+    say_store("refused: the install record could not be written; running the installed release")
     return 0
   }
   say("accepted head ")
@@ -759,6 +784,62 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     return 2
   }
   return 1
+}
+
+// The first install (spec/release.md §4): the channel's head accepted under the compiled-in root, its stub for this
+// platform the pinned digest (this stub's own), its closure fetched, and the install record written; a refused head
+// writes nothing.
+fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
+  let own = stack(32)
+  if not name(own_text, own) { return usage() }
+  let latest = Os.reserve(1048576)
+  let info = stack(128)
+  let code = Http.head_of(server, channel, null, 0, latest, 1048576, info)
+  if code != 0 {
+    say("refused: the channel gave no head (")
+    say_number(u64(code))
+    say(")\n")
+    return 1
+  }
+  let size = load(u64, info + 8)
+  let m = stack(512)
+  let zero = stack(32)
+  let verdict = accept(root, server, latest, size, zero, 0, m, own)
+  if verdict != 0 {
+    if verdict == 230 { say("refused: the head's stub for this platform is not the pinned digest\n") }
+    if verdict == 120 { say("refused PKM20\n") }
+    if verdict == 200 { say("refused: the channel gave no bytes for an object the head needs\n") }
+    if verdict < 100 { say_refusal("REL", verdict) }
+    return 1
+  }
+  let accepted_name = stack(32)
+  Sha256.hash(latest, size, accepted_name)
+  if Cas.put(root, accepted_name, latest, size) != 0 {
+    say_store("refused: the store could not keep the head")
+    return 1
+  }
+  let out = stack(1024)
+  var n = Bytes.append(out, 0, "puck-install 1\nchannel ")
+  n = Bytes.append(out, u32(min(n, 512)), channel)
+  n = Bytes.append(out, u32(min(n, 600)), "\nactive ")
+  Bytes.copy(out + min(n, 700), own_text, 64)
+  n = min(n, 700) + 64
+  n = Bytes.append(out, u32(n), "\nprevious 0000000000000000000000000000000000000000000000000000000000000000\ntrial 0000000000000000000000000000000000000000000000000000000000000000\nattempts 0\nmanifest ")
+  Bytes.hex(out + min(n, 900), accepted_name, 32)
+  n = min(n, 900) + 64
+  n = Bytes.append(out, u32(n), "\nsequence ")
+  n = wrap(min(n, 980) + Bytes.decimal(out + min(n, 980), load(u64, m + 16)))
+  n = Bytes.append(out, u32(min(n, 1010)), "\n")
+  if not Cas.write_record(root, "install", out, n) {
+    say_store("refused: the install record could not be written")
+    return 1
+  }
+  say("installed head ")
+  say_number(load(u64, m + 16))
+  say(" ")
+  say_hex(accepted_name, 32)
+  say("\n")
+  return 0
 }
 
 // Whether 64 hex digits at text spell the 32 bytes at bytes.
@@ -877,7 +958,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
   if kept > had {
     sort_lines(lines, kept)
     if not rewrite(root, record, count, lines, kept) {
-      say("refused: the install record could not be written\n")
+      say_store("refused: the install record could not be written")
       return 1
     }
   }

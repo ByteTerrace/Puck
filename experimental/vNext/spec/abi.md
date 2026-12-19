@@ -218,6 +218,7 @@ with `PKM25`.
 | 24 | `spawn` | `fn(ptr,ptr,u64)->u32` | product digest, arguments (UTF-8, NUL-separated), length → a handle-table id for the worker process, 0 on failure |
 | 25 | `install` | `fn(ptr,u64)->u32` | manifest digest, sequence → persists the last verified head in the install record, atomically; 0 ok |
 | 26 | `cpu` | `fn()->u64` | CPU feature bits: bit 0 SHA extensions, bit 1 AVX-512F; the x86-64-v3 baseline is assumed |
+| 27 | `ready` | `fn()->()` | the node is healthy: it calls this once, after it has started its worlds and completed its first tick. A trial stub promotes itself in the install record then (`spec/release.md` §5); otherwise it does nothing |
 
 The **interface hash** is `SHA-256(tag("puck.host.v1") ‖ T)`, where `T` is the table above as text: one line per entry,
 `<i> <name> <signature>\n`, in index order (`0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n…`). The node compares it with

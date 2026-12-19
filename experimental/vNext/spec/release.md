@@ -73,7 +73,10 @@ signature ecdsa-p384-sha384 <192 hex>   by the root over every byte above this l
 
 The root public key is compiled into the stub. A trusted install provisions the first stub by a digest pinned out of
 band (the channel page shows it; `sha256sum` or `Get-FileHash` checks it), so nothing on the network authenticates the
-root it carries (the attack on C 7).
+root it carries (the attack on C 7). The first install (`selector install <store> <server> <channel> <digest>`)
+fetches the pinned digest's stub, checks its SHA-256, and runs it once to accept the channel's head under its compiled-in
+root and to write the record; a head whose stub for this platform is not the pinned digest is refused, and nothing is
+written. Only an accepted install keeps the stub under `stubs/<hash>/`.
 
 ## 3. Accepting a head
 
@@ -118,7 +121,9 @@ recording or a checkpoint has no line: that record carries its WorldId. The sele
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
-(`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`). Otherwise (the trial exits, crashes or never
+(`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`): healthy is the node's judgment, given by
+`host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and completed their first tick, and a crash after
+it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
 acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
 
