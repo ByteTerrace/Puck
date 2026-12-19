@@ -286,7 +286,10 @@ fn poll_pads(host: Host, os: ptr) {
     let record = os + pads + i * 24
     let last = record + 4
     if load(u32, record) == 0 and scan {
-      if capabilities(caps, i, 1, info) == 0 and load(u8, info) == 1 and load(u8, info + 1) == 1 {
+      // XINPUT_CAPABILITIES.Gamepad reports supported buttons and axis resolutions.
+      // Match os.linux's BTN_SOUTH and ABS_X/Y requirement, including unknown subtypes.
+      if capabilities(caps, i, 0, info) == 0 and load(u8, info) == 1 and
+         (load(u16, info + 4) & 0x1000) != 0 and load(u16, info + 8) != 0 and load(u16, info + 10) != 0 {
         store(u64, last, 0)
         store(u64, last + 8, 0)
         store(u32, record, 1)

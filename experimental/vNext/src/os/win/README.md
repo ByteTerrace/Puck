@@ -26,6 +26,8 @@ extent and any synchronous change before the first pump.
 A surrogate pair may straddle pump calls. After dispatch the pump reads connected XInput gamepads in slot
 order and publishes changes. It checks absent slots once a second with
 [XInputGetCapabilities](https://learn.microsoft.com/en-us/windows/win32/api/xinput/nf-xinput-xinputgetcapabilities).
+It accepts controllers with [support for A and both left stick axes](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_capabilities)
+regardless of subtype, the same test as the Linux south button and absolute X and Y axes.
 The device field is the slot for pads and zero otherwise. Disconnect releases held controls.
 The node owns dead zones, seats and bindings.
 
