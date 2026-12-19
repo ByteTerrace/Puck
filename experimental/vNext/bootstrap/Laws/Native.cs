@@ -59,16 +59,16 @@ public sealed unsafe partial class Native : IDisposable {
         }
     }
 
-    /// <summary>Compiles and maps a module whose named functions this platform's C# will call.</summary>
-    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
-        var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
+    /// <summary>Compiles and maps a module whose named functions this platform's C# will call, or code of the convention given.</summary>
+    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null, Convention? by = null) {
+        var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = by ?? Platform } : f).ToArray() };
         return new Native(Takes(module), Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true), imports ?? new Dictionary<string, nint>());
     }
 
-    public static Native Load(string pir, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
+    public static Native Load(string pir, string[] called, IReadOnlyDictionary<string, nint>? imports = null, Convention? by = null) {
         var module = Parser.Parse(pir);
         Verifier.Verify(module);
-        return Load(module, called, imports);
+        return Load(module, called, imports, by);
     }
 
     /// <summary>
