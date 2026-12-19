@@ -162,7 +162,21 @@ export fn may_begin(root: ptr) -> bool {
 fn write_copy(root: ptr, copy: u32, bytes: ptr, count: u64) -> Replaced {
   let path = stack(1024)
   path_of(root = root, copy = copy, out = path)
-  let file = Cas.open_over(path = path)
+  var file = Cas.open_over(path = path)
+  // Writing over a longer, damaged copy would leave its tail after the digest. Only that copy needs new space.
+  if file != 0 and count == size(Record) {
+    let length = Os.file_size(file = file)
+    if length > count {
+      if length == 18446744073709551615 { Cas.note(what = "size", path = path) }
+      Os.close(file = file)
+      if length == 18446744073709551615 { return Replaced.refused }
+      if not Os.remove(path = path) {
+        Cas.note(what = "remove", path = path)
+        return Replaced.refused
+      }
+      file = Cas.open_over(path = path)
+    }
+  }
   if file == 0 {
     Cas.note(what = "open", path = path)
     return Replaced.refused

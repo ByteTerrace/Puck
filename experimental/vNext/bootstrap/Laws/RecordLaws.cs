@@ -17,6 +17,16 @@ public static partial class StubLaws {
         var a = StubA;
         var mine = new InstallRecord.World(Cave("slice", '1'), Named("an old checkpoint"));
         var theirs = mine with { Newer = Named("the newer checkpoint"), Older = mine.Newer };
+        await using (var channel = new TestChannel()) {
+            var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+            channel.Release(1, a.Bytes, worlds: [("slice", plan)]);
+            var store = StoreAt("copies-long", channel, a);
+            var files = InstallRecord.Files(store);
+            File.AppendAllText(files[1], "x");
+            Says(Run("run", store), 0, "release 1\n", "making a world beside an overlong copy");
+            File.Delete(files[0]); // lose the second write, leaving only the copy flushed first
+            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "the first write repaired the overlong copy");
+        }
         if (OperatingSystem.IsWindows()) {
             await using var channel = new TestChannel();
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));

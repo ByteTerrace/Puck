@@ -132,7 +132,8 @@ Contention and a full or read-only store do not by themselves mean the disk lack
    `lock` for a single change. Under `lock`, compare the record's number with that of the copy used to prepare the
    change. On mismatch retry from the new record. Even first install checks absence under this lock.
 2. Sync the copy relied on, since a writer killed before its flush can have left it in memory alone. Write the other
-   in place and sync it and the root directory: now the change is made. Then write the copy relied on in the same way.
+   in place (recreate an overlong damaged copy so nothing follows the digest) and sync it and the root directory:
+   now the change is made. Then write the copy relied on in the same way.
    Whatever cuts this short costs one of the two copies, and the one left is the old record or the new.
 3. If the sync of the first copy fails, its bytes can be read back and still not be on the disk. Write zeros over its tag and
    sync those, and the change is refused (`REL23`). If that fails too, nobody can say which record the next launch
