@@ -27,3 +27,5 @@ static inline u64 draw(void) {
 typedef void (*kernel)(void);
 void pair(const char *name, unsigned reps, unsigned units, kernel plain, kernel idea);
 void pages(void);
+void arithmetic(void);
+void motion(void);

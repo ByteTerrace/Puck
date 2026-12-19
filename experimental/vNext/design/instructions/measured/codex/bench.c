@@ -94,6 +94,8 @@ int main(void) {
     u64 start = now();
     printf("CPU %d, %s, ns/unit: plain, candidate, paired speedup (median [p10,p90])\n", cpu, __VERSION__);
     pages();
+    arithmetic();
+    motion();
     load(&j,&b);
     printf("checks passed; %.3f s; system busy %.1f%%\n", (now()-start)*tick_ns/1e9,
            b == a ? 0.0 : 100.0 * (1.0 - (double)(j-i)/(b-a)));
