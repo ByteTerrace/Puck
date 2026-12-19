@@ -155,6 +155,30 @@ in: src/os/linux/linux.puck
 + u64(load(u16, ask + 40)) *
 laws: os-linux/display
 
+bug: what an edit's program was made of stays
+in: src/gpu/drawing.puck
+- if handle == 0 or holds(&w.made, handle) or
++ if handle != 0 or holds(&w.made, handle) or
+laws: gpu/edits
+
+bug: a pipeline that the other slot draws is destroyed
+in: src/gpu/drawing.puck
+-  or holds(&w.programs[wrap(which + 1) & 1].uses, handle) { continue }
++  { continue }
+laws: gpu/
+
+bug: a pipeline is found by its vertex shader alone
+in: src/gpu/drawing.puck
+-  and digest_equal(address(among.of[i].fragment), address(pass.fragment)) {
++  {
+laws: gpu/edits
+
+bug: a refused program is not said
+in: src/gpu/drawing.puck
+-     say_refused(host, made)
++     if made == Outcome.ready { say_refused(host, made) }
+laws: gpu/edits
+
 bug: the shape is drawn before its image is ready
 in: src/gpu/
 - semaphore_at(&a.wait, s.acquired, output)

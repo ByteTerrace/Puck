@@ -126,7 +126,7 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 30
+52         u32  n = 31
 56 + 8i    ptr  entry i
 ```
 
@@ -165,6 +165,7 @@ Hash all 30 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 27 | `ready` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 28 | `quit` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
 | 29 | `checkpoint` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → atomically updates the install record's `checkpoint` line (`spec/release.md` §4): 0 ok, 1 write failed, 2 no matching world line, 3 non-continuing (`REL34`) |
+| 30 | `save` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (175 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the line as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
 
 Store the snapshot and checkpoint before calling entry 29. For quit, read the bell before the quit word each turn
 so that a simultaneous wake cannot be missed. Try each world's checkpoint before returning 0.

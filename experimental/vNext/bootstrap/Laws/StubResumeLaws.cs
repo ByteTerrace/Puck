@@ -182,7 +182,8 @@ public static partial class StubLaws {
             Assert.True(lines.Any(l => l.StartsWith($"{prefix}checkpoint {name} does not restore: {code} ", StringComparison.Ordinal)), $"{what}: {code}; it said:\n{said}");
             Assert.True(lines.Any(l => l.StartsWith($"{prefix}resumes after tick {older.Tick} from checkpoint {line.Older}", StringComparison.Ordinal)), $"{what}: it resumes after the older; it said:\n{said}");
             var now = RecordOf(root).Checkpoints.Single();
-            Assert.Equal((line.Older, name), (now.Older, now.Aside), $"{what}: the line");
+            // At rest it can come to the very save that was damaged, which the store then mends: nothing is set aside.
+            Assert.Equal((line.Older, now.Checkpoint == name ? Digest.Zero : name), (now.Older, now.Aside), $"{what}: the line");
             Assert.True(Checkpoint.Decode(File.ReadAllBytes(Object(now.Checkpoint))).Tick > older.Tick, $"{what}: the world went on");
             foreach (var d in damage.Select(d => d.Name).Append(line.Older)) {     // and now the older one too
                 if (!saved.ContainsKey(d)) {
