@@ -675,7 +675,7 @@ fn due(w: &World, g: &Generation) -> u64 {
 // back no other; a quarter second behind, it goes on from now.
 fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
   if w.state == 1 and w.candidate.state == 1 { activate(host, &node, &w, now) }
-  // An offer for the very first tick is part of startup. Give the worker its turn before starting the clock.
+  // An offer for the very first tick is part of startup. Give the worker its turn before advancing.
   if w.tick == 0 and w.scheduled != 0 and w.offer.at == 1 { return never }
   for i in 0..8 {
     if w.state != 2 { return never }
@@ -855,14 +855,14 @@ fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before
     return
   }
   w.reserved = 1
-  if not acknowledge(host, &w, &g, address(Generation(before).plan)) {
+  // A fetch can run past the deadline, and so can the store of the acknowledgement itself.
+  var failure: u32 = 0
+  if w.scheduled != 0 and w.tick >= w.offer.at { failure = 6015 }
+  else if not acknowledge(host, &w, &g, address(Generation(before).plan)) { failure = 6014 }
+  else if w.scheduled != 0 and w.tick >= w.offer.at { failure = 6015 }
+  if failure != 0 {
     discard(host, &node, &w, &g)
-    refuse_prepare(host, &w, name, 6014)
-    return
-  }
-  if w.scheduled != 0 and w.tick >= w.offer.at {
-    discard(host, &node, &w, &g)
-    refuse_prepare(host, &w, name, 6015)
+    refuse_prepare(host, &w, name, failure)
     return
   }
   w.candidate.generation = k
