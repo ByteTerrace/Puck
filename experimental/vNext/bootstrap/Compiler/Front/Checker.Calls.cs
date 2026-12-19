@@ -861,7 +861,17 @@ public sealed partial class Checker {
         if (where != Where.Shader) {
             return Bad("E001", s.Span, $"shown gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
-        return RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? Sample(s, inner, field)
-            : Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with what it gives", Stand(s.Span, "0"));
+        Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? Sample(s, place, field)
+            : Bad("E007", place.Span, "shown takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
+        if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
+            return One(inner);
+        }
+        var (from, less) = (One(inner.Nodes[0]), One(inner.Nodes[1]));
+        if (from is not Sampled a || less is not Sampled b) {
+            return UnknownValue;
+        }
+        return a.Stored == b.Stored && a.Stored.Kind == Kind.Fixed64 ? a with { Less = b }
+            : Bad("E007", inner.Span, $"shown takes one fixed64 from another, or a vector of them from its like, and these are {new Ty.Plain(a.Stored)} and {new Ty.Plain(b.Stored)}",
+                Replace(s.Span, $"shown({inner.Nodes[0].Text}) - shown({inner.Nodes[1].Text})"));
     }
 }

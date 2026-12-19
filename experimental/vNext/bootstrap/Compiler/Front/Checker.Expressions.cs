@@ -375,6 +375,13 @@ public sealed partial class Checker {
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
         }
+        if (name == PictureSize) {
+            if (where != Where.Shader) {
+                return Bad("E001", s.Span, $"{PictureSize} is how large the picture is, which only a pass's vertex and fragment know; give a function what it needs of it", Stand(s.Span, "0"));
+            }
+            module.Pass!.Sized = true;
+            return new ScreenSize();
+        }
         if (name == HostHash || constants.ContainsKey(name)) {
             var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
             Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
@@ -389,7 +396,9 @@ public sealed partial class Checker {
         return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
     }
 
-    IEnumerable<string> Visible() => locals.Keys.Concat(constants.Keys)
+    const string PictureSize = "screen_size";
+
+    IEnumerable<string> Visible() => locals.Keys.Concat(constants.Keys).Concat(where is Where.Shader ? [PictureSize] : [])
         .Concat(where is Where.Tick ? module.Fields.Select(f => f.Variable.Name).Concat(module.Inputs.Select(i => i.Name)) : []);
 
     Variable? Find(string name) => locals.TryGetValue(name, out var v) ? v

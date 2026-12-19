@@ -39,11 +39,11 @@ pass draw: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
     let at = corner(i)
     if n < 8 {
-      // The picture is 16 wide and 9 high, and so is the way a fish takes across it.
-      let ahead = heading(of = shown(fish[n].speed) * (16, 9))
+      // A fish looks along its way across the pixels, and is as long in any window.
+      let ahead = heading(of = shown(fish[n].speed) * screen_size)
       let across = at.x * 0.6
       let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
-      let body = (turned.x * 0.09, turned.y * 0.16)
+      let body = turned * 0.16 * screen_size.y / screen_size
       return ((body + shown(fish[n].pos), 0, 1), hue(turns = float32(n) * 0.125), at)
     }
     let cell = u32(n - 8)

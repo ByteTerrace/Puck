@@ -632,7 +632,7 @@ public sealed partial class Checker {
 
     static readonly Dictionary<string, Ty> Plains = MakePlains();
     /// <summary>The words that the language has itself, which any text may name.</summary>
-    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "Stick", "none"], StringComparer.Ordinal);
+    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "Stick", "none", PictureSize], StringComparer.Ordinal);
     static HashSet<string>? language;
 
     static Dictionary<string, Ty> MakePlains() {

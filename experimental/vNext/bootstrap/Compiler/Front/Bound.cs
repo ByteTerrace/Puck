@@ -91,10 +91,14 @@ public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => f
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
 /// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
+/// <summary>How many pixels wide and high the picture is that a shader draws.</summary>
+public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
 /// <summary>A state field, or a part of one, as a shader sees it: the read at Field + Offset + sum(Index * Stride), all offsets in state bytes.
 /// Stored is the original scalar or vector. Type is the value after extraction. With an index it is what the last tick left; without, a fixed
 /// number lies between the last two.</summary>
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
+    /// <summary>The place taken from this one, in whole numbers before either is a float; null where there is none.</summary>
+    public Sampled? Less { get; init; }
     public override bool Eager => false;
 }
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
@@ -176,6 +180,8 @@ public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
     public float[] Clear { get; set; } = [0, 0, 0, 1];
     public List<Sampled> Samples { get; } = [];
+    /// <summary>Whether a stage asks how large its picture is.</summary>
+    public bool Sized { get; set; }
     /// <summary>What the vertex gives beside its place and the fragment takes, in order.</summary>
     public List<Variable> Between { get; } = [];
     public FunctionSymbol? Vertex { get; set; }
