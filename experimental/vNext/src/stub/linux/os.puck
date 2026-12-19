@@ -14,6 +14,9 @@ foreign sysv "libc.so.6" {
   fn sys_renameat2(from_dir: i32, from: ptr, to_dir: i32, to: ptr, flags: u32) -> i32 as "renameat2" version "GLIBC_2.28"
   fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
   fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
+  fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
+  fn sys_readdir(directory: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
+  fn sys_closedir(directory: ptr) -> i32 as "closedir" version "GLIBC_2.2.5"
   fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
   fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
   fn sys_mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr as "mmap" version "GLIBC_2.2.5"
@@ -111,10 +114,15 @@ export fn in_use() -> bool { return load(i32, sys_errno()) == 11 }
 
 // Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends (flock(2), LOCK_EX and
 // LOCK_NB); 0 when it cannot, and in_use then says whether another has it.
-export fn lock_file(path: ptr) -> u64 {
+export fn lock_file(path: ptr) -> u64 { return locked(path, 6) }
+
+// The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do (LOCK_SH).
+export fn share_file(path: ptr) -> u64 { return locked(path, 5) }
+
+fn locked(path: ptr, operation: i32) -> u64 {
   let file = sys_open(path, 0x80042, 420)
   if file < 0 { return 0 }
-  if sys_flock(file, 6) == 0 { return handle(file) }
+  if sys_flock(file, operation) == 0 { return handle(file) }
   let code = load(i32, sys_errno())
   sys_close(file)
   store(i32, sys_errno(), code)
@@ -137,6 +145,30 @@ export fn sync_dir(path: ptr) -> bool {
 }
 
 export fn remove(path: ptr) -> bool { return sys_unlink(path) == 0 }
+
+// Removes every file in the directory at path, which is at most 700 bytes long; unlink leaves a directory alone.
+export fn remove_files(path: ptr) {
+  let directory = sys_opendir(path)
+  if u64(directory) == 0 { return }
+  let name = stack(1024)
+  var n: u64 = 0
+  while n < 700 and load(u8, path + n) != 0 bound 700 {
+    store(u8, name + n, load(u8, path + n))
+    n = n + 1
+  }
+  store(u8, name + n, 47)
+  for i in 0..4294967295 bound 4294967295 {
+    let found = sys_readdir(directory)      // struct dirent: the type at 18 (4 a directory), the name at 19
+    if u64(found) == 0 { break }
+    if load(u8, found + 18) == 4 { continue }
+    for k in 0..256 {
+      store(u8, name + n + 1 + u64(k), load(u8, found + 19 + u64(k)))
+      if load(u8, found + 19 + u64(k)) == 0 { break }
+    }
+    remove(name)
+  }
+  sys_closedir(directory)
+}
 
 // Creates a directory (mode 0755); true if it exists afterwards.
 export fn make_dir(path: ptr) -> bool {

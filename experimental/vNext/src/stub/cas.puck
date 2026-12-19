@@ -63,6 +63,28 @@ fn ensure(root: ptr) -> bool {
   return true
 }
 
+// Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
+// in the store to be writing there. <root>/open is held for that by one process alone, and then by every one that uses the store together.
+export fn enter(root: ptr) {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 512)), "/open")
+  let alone = Os.lock_file(path)
+  if alone != 0 {
+    let tmp = stack(1024)
+    Bytes.append(tmp, 0, root)
+    Bytes.append(tmp, u32(min(n, 512)), "/tmp")
+    Os.remove_files(tmp)
+    Os.close(alone)
+  }
+  let from = Os.now_ns()
+  var held = Os.share_file(path)
+  while held == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
+    Os.sleep_ms(1)
+    held = Os.share_file(path)
+  }
+}
+
 // How long a record's writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
 const patience: u64 = 500000000
 

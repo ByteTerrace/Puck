@@ -167,6 +167,7 @@ entry(start: ptr) -> u32 {
         }
       }
     }
+    Cas.enter(a)
     // No server given: the record's, if it names one (spec/release.md §4).
     if u64(server) == 0 { server = record_server(a, b) }
     if u64(server) != 0 {

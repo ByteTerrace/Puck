@@ -322,6 +322,7 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attem
 
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
+  Cas.enter(root)
   let record = stack(40960)
   let path = stack(1024)
   for round in 0..16 {
@@ -374,6 +375,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say("refused REL03: the digest is not 64 lowercase hex digits\n")
     return 1
   }
+  Cas.enter(root)
   let code = Http.object(server, root, digest, program_most, 0)
   if code == 9 {
     say("refused: the channel's bytes for the pinned digest do not hash to it\n")

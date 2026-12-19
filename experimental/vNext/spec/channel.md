@@ -67,6 +67,10 @@ An object already in the store is taken for one only while its bytes hash to its
 fetches it again and replaces it, whether or not the channel has a new head; with no channel to ask it refuses `PKM20` (law
 `stub/damaged-objects`).
 
+A writer that is killed leaves its temporary file, which the next launch removes. `<store>/open` says when it may: each program in the store
+holds it with the others, as a lock the system releases when the holder ends, and one that can hold it alone first empties `tmp` (laws
+`stub/fault-update` and `stub/fault-install`, which kill, or refuse by a seam in the os module, every write in turn).
+
 The store flushes each temporary file before installing an object or named record. On Linux it also calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
 the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law
