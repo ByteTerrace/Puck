@@ -197,7 +197,7 @@ public static partial class Step4LinuxLaws {
         if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the replay's window needs an X server");
         }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var node = MappedModules.Node.Value;
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         var product = node.Worlds.Single(w => w.World == (windows ? "Windows" : "Linux"));
