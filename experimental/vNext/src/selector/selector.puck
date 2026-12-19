@@ -46,8 +46,9 @@ fn value_of(text: ptr, count: u64, key: ptr) -> ptr {
   return null
 }
 
-// The record with its trial cleared (trial zero, attempts 0), or with attempts 1 when attempted is set.
-fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> bool {
+// Replaces the record read with its trial cleared (trial zero, attempts 0), or with attempts 1 when attempted is set; Cas.replace_install's
+// codes: 2, another copy of the game replaced it meanwhile.
+fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> u32 {
   let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
@@ -74,7 +75,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> bool {
     }
     at = wrap(end + 1)
   }
-  return Cas.write_install(root, out, length)
+  return Cas.replace_install(root, record, count, out, length)
 }
 
 // <store>/stubs/<hex>/puck(.exe) into path.
@@ -229,7 +230,9 @@ fn launch(root: ptr, server: ptr) -> u32 {
     if not Bytes.equal(trial, address(zeros), 64) {
       if load(u8, attempts) == 48 {
         // The trial's one attempt: attempts 1 first, so a crash cannot loop.
-        if not rewrite(root, record, count, true) { return refused("refused REL23: the install record could not be replaced") }
+        let marked = rewrite(root, record, count, true)
+        if marked == 1 { return refused("refused REL23: the install record could not be replaced") }
+        if marked == 2 { continue }
         stub_path(root, staged, path)
         var promoted = false
         var code: u32 = 1
@@ -246,13 +249,15 @@ fn launch(root: ptr, server: ptr) -> u32 {
           Os.out(staged, 64)
           say("\n")
           let after = Cas.read_install(root, record)
-          if after == 18446744073709551615 or not rewrite(root, record, after, false) { return refused("refused REL23: the install record could not be replaced") }
+          if after == 18446744073709551615 or rewrite(root, record, after, false) == 1 { return refused("refused REL23: the install record could not be replaced") }
         }
       } else {
+        let cleared = rewrite(root, record, count, false)
+        if cleared == 1 { return refused("refused REL23: the install record could not be replaced") }
+        if cleared == 2 { continue }
         say("rolled back the trial stub ")
         Os.out(staged, 64)
         say("\n")
-        if not rewrite(root, record, count, false) { return refused("refused REL23: the install record could not be replaced") }
       }
     } else {
       let named = stack(80)

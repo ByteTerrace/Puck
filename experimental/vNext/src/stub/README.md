@@ -31,7 +31,7 @@ A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a qu
 
 The selector and stub read the same install record through `Cas.read_install`. Its bound covers
 the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
-the current release; `Cas.write_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
+the current release; `Cas.replace_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
 `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.
 
 On a duplicate write the store verifies the existing bytes. If they no longer match the name it replaces them atomically

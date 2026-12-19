@@ -108,7 +108,12 @@ export fn open_new(path: ptr) -> u64 {
   return handle(CreateFileA(path, 0x40000000, 0, null, 1, 0x80, null))
 }
 
-// Opens or creates a directory handle; Windows makes a rename durable with MOVEFILE_WRITE_THROUGH, so this is unused.
+// Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends; 0 when it cannot, and
+// in_use then says whether another has it.
+export fn lock_file(path: ptr) -> u64 {
+  return handle(CreateFileA(path, 0xC0000000, 0, null, 4, 0x80, null))
+}
+
 export fn file_size(file: u64) -> u64 {
   let size = stack(8)
   if GetFileSizeEx(ptr(file), size) == 0 { return 18446744073709551615 }

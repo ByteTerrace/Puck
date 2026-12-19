@@ -32,6 +32,7 @@ foreign sysv "libc.so.6" {
   fn sys_recv(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
   fn sys_poll(fds: ptr, count: u64, timeout: i32) -> i32 as "poll" version "GLIBC_2.2.5"
   fn sys_getsockopt(s: i32, level: i32, name: i32, value: ptr, length: ptr) -> i32 as "getsockopt" version "GLIBC_2.2.5"
+  fn sys_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
   fn sys_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
   fn sys_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
   fn sys_getrandom(bytes: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
@@ -104,8 +105,21 @@ export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
   return sys_renameat2(-100, from, -100, to, 1) == 0
 }
 
-// A rename replaces a file whoever has it open, so no failure is another program's doing.
-export fn in_use() -> bool { return false }
+// Whether the call that just failed did because another program has the file: lock_file's EWOULDBLOCK. Nothing else fails so here,
+// since a rename replaces a file whoever has it open.
+export fn in_use() -> bool { return load(i32, sys_errno()) == 11 }
+
+// Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends (flock(2), LOCK_EX and
+// LOCK_NB); 0 when it cannot, and in_use then says whether another has it.
+export fn lock_file(path: ptr) -> u64 {
+  let file = sys_open(path, 0x80042, 420)
+  if file < 0 { return 0 }
+  if sys_flock(file, 6) == 0 { return handle(file) }
+  let code = load(i32, sys_errno())
+  sys_close(file)
+  store(i32, sys_errno(), code)
+  return 0
+}
 
 // Whether the call that just failed did because nothing has that name: ENOENT or ENOTDIR.
 export fn absent() -> bool {

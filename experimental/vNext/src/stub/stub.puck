@@ -693,8 +693,8 @@ fn sort_lines(lines: ptr, n: u32) {
 }
 
 // Replaces the install record: its lines but the world and checkpoint lines as they were, then every world line, sorted,
-// then the checkpoint lines as they were.
-fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
+// then the checkpoint lines as they were. Cas.replace_install's codes: 2, another copy of the game replaced it meanwhile.
+fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> u32 {
   let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
@@ -703,7 +703,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = wrap(wrap(end - at) + 1)
     if not (line > 6 and Bytes.equal(record + at, "world ", 6)) and not (line > 11 and Bytes.equal(record + at, "checkpoint ", 11)) {
-      if length > 40960 - 169 { return false }
+      if length > 40960 - 169 { return 1 }
       Bytes.copy(out + length, record + at, min(line, 169))
       length = length + min(line, 169)
     }
@@ -712,7 +712,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
   for i in 0..n bound 120 {
     let entry = lines + u64(i) * 128
     let f = u64(min(load(u32, entry + 64), 64))
-    if length > 40960 - 169 { return false }
+    if length > 40960 - 169 { return 1 }
     let to = out + length
     Bytes.copy(to, "world ", 6)
     Bytes.copy(to + 6, entry, f)
@@ -729,13 +729,13 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = wrap(wrap(end - at) + 1)
     if line > 11 and Bytes.equal(record + at, "checkpoint ", 11) {
-      if length > 40960 - 169 { return false }
+      if length > 40960 - 169 { return 1 }
       Bytes.copy(out + length, record + at, min(line, 169))
       length = length + min(line, 169)
     }
     at = wrap(end + 1)
   }
-  return Cas.write_install(root, out, length)
+  return Cas.replace_install(root, record, count, out, length)
 }
 
 // Whether the 96-byte signature r ‖ s verifies over the count bytes at signed under the 97-byte key (ECDSA P-384 with
@@ -913,6 +913,13 @@ fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial
   return length
 }
 
+// Whether two records have the same 64 digits on the line key begins.
+fn same_value(a: ptr, a_count: u64, b: ptr, b_count: u64, key: ptr) -> bool {
+  let x = line_value(a, a_count, key)
+  let y = line_value(b, b_count, key)
+  return u64(x) != 0 and u64(y) != 0 and Bytes.equal(x, y, 64)
+}
+
 // The update (spec/release.md §3 and §5): the channel's head, accepted, its closure fetched, the install record
 // rewritten; 0 to run the installed release (nothing new, or a head refused), 1 to run the accepted one, 2 when a new
 // stub for this platform is staged as the record's trial, for the selector to restart into.
@@ -1000,8 +1007,25 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     Bytes.append(full, u32(min(f, 512) + 1), relative)
     Os.make_executable(full)
   }
-  let length = record_with(record, count, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
-  if not Cas.write_install(root, out, length) {
+  // The head goes into the record as it is now, not as it was before the download: another copy of the game may have kept a checkpoint
+  // or made a world since. One that has installed a release or staged a stub since has the say, and this copy runs what it installed.
+  let fresh = stack(40960)
+  var replaced: u32 = 2
+  for attempt in 0..64 {
+    let now = Cas.read_install(root, fresh)
+    if now == 18446744073709551615 {
+      replaced = 1
+      break
+    }
+    if not same_value(record, count, fresh, now, "manifest ") or not same_value(record, count, fresh, now, "active ") or not same_value(record, count, fresh, now, "trial ") {
+      say("another copy of the game updated this install meanwhile; running what it installed\n")
+      return 1
+    }
+    let length = record_with(fresh, now, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
+    replaced = Cas.replace_install(root, fresh, now, out, length)
+    if replaced != 2 { break }
+  }
+  if replaced != 0 {
     say_store("refused REL23: the install record could not be replaced; running the installed release")
     return 0
   }
@@ -1113,7 +1137,7 @@ fn family_plan(text: ptr, size: u64, family: ptr, length: u64) -> ptr {
 // its world plans for the boot record.
 fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: ptr, played: u32) -> u32 {
   let record = stack(40960)
-  let count = Cas.read_install(root, record)
+  var count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
     say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n")
     return 1
@@ -1163,56 +1187,63 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   // computes its WorldId and writes the line before run. Nothing draws a nonce for a world that has one.
   let lines = Os.reserve(16384)
   var kept: u32 = 0
-  var at: u64 = 0
-  while at < count and kept < 120 bound 4096 {
-    if wrap(count - at) > 6 and Bytes.equal(record + at, "world ", 6) {
-      var f: u64 = 0
-      while f < 65 and wrap(wrap(at + 6) + f) < count and load(u8, record + at + 6 + f) != 32 bound 65 { f = wrap(f + 1) }
-      let rest = wrap(wrap(at + 7) + f)
-      if f == 0 or f > 64 {
-        say("refused REL01: a world line's family is not 1 to 64 bytes\n")
-        return 1
-      }
-      let line = lines + u64(kept) * 128
-      if wrap(rest + 32) >= count or load(u8, record + rest + 32) != 32 or not Bytes.unhex(line + 68, record + rest, 16) {
-        say("refused REL03: a world line's nonce is not 32 lowercase hex digits\n")
-        return 1
-      }
-      if wrap(rest + 97) >= count or load(u8, record + rest + 97) != 10 or not Bytes.unhex(line + 84, record + rest + 33, 32) {
-        say("refused REL03: a world line's WorldId is not 64 lowercase hex digits\n")
-        return 1
-      }
-      Bytes.copy(line, record + at + 6, f)
-      store(u32, line + 64, u32(min(f, 64)))
-      kept = kept + 1
-    }
-    while at < count and load(u8, record + at) != 10 bound 4096 { at = wrap(at + 1) }
-    at = wrap(at + 1)
-  }
-  let had = kept
-  at = 0
-  while at < size and kept < 120 bound 1048576 {
-    if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
-      var f: u64 = 0
-      while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
-      if f > 0 and not has_family(lines, kept, text + at + 6, f) and not has_family_in(plays, played, 800, text + at + 6, f) {
-        let line = lines + u64(kept) * 128
-        Bytes.copy(line, text + at + 6, f)
-        store(u32, line + 64, u32(min(f, 64)))
-        if not Os.random(line + 68, 16) {
-          say("refused: the OS gave no random nonce\n")
+  var had: u32 = 0
+  for attempt in 0..64 {
+    kept = 0
+    var at: u64 = 0
+    while at < count and kept < 120 bound 4096 {
+      if wrap(count - at) > 6 and Bytes.equal(record + at, "world ", 6) {
+        var f: u64 = 0
+        while f < 65 and wrap(wrap(at + 6) + f) < count and load(u8, record + at + 6 + f) != 32 bound 65 { f = wrap(f + 1) }
+        let rest = wrap(wrap(at + 7) + f)
+        if f == 0 or f > 64 {
+          say("refused REL01: a world line's family is not 1 to 64 bytes\n")
           return 1
         }
-        world_id(line, line + 84)
+        let line = lines + u64(kept) * 128
+        if wrap(rest + 32) >= count or load(u8, record + rest + 32) != 32 or not Bytes.unhex(line + 68, record + rest, 16) {
+          say("refused REL03: a world line's nonce is not 32 lowercase hex digits\n")
+          return 1
+        }
+        if wrap(rest + 97) >= count or load(u8, record + rest + 97) != 10 or not Bytes.unhex(line + 84, record + rest + 33, 32) {
+          say("refused REL03: a world line's WorldId is not 64 lowercase hex digits\n")
+          return 1
+        }
+        Bytes.copy(line, record + at + 6, f)
+        store(u32, line + 64, u32(min(f, 64)))
         kept = kept + 1
       }
+      while at < count and load(u8, record + at) != 10 bound 4096 { at = wrap(at + 1) }
+      at = wrap(at + 1)
     }
-    while at < size and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
-    at = wrap(at + 1)
-  }
-  if kept > had {
+    had = kept
+    at = 0
+    while at < size and kept < 120 bound 1048576 {
+      if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
+        var f: u64 = 0
+        while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
+        if f > 0 and not has_family(lines, kept, text + at + 6, f) and not has_family_in(plays, played, 800, text + at + 6, f) {
+          let line = lines + u64(kept) * 128
+          Bytes.copy(line, text + at + 6, f)
+          store(u32, line + 64, u32(min(f, 64)))
+          if not Os.random(line + 68, 16) {
+            say("refused: the OS gave no random nonce\n")
+            return 1
+          }
+          world_id(line, line + 84)
+          kept = kept + 1
+        }
+      }
+      while at < size and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
+      at = wrap(at + 1)
+    }
+    if kept == had { break }
     sort_lines(lines, kept)
-    if not rewrite(root, record, count, lines, kept) {
+    let replaced = rewrite(root, record, count, lines, kept)
+    if replaced == 0 { break }
+    // Another copy of the game replaced the record meanwhile: it may have made these very worlds.
+    if replaced == 2 { count = Cas.read_install(root, record) }
+    if replaced == 1 or count == 18446744073709551615 or attempt == 63 {
       say_store("refused REL23: the install record could not be replaced")
       return 1
     }

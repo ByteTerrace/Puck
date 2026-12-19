@@ -288,7 +288,7 @@ public static partial class StubLaws {
         }
     }
 
-    /// <summary>Cas.read_install refuses a record past its bounds, and Cas.write_install one it could not read back, each saying which file and why.</summary>
+    /// <summary>Cas.read_install refuses a record past its bounds, and Cas.replace_install one it could not read back, each saying which file and why.</summary>
     [Law("stub/record-bounds", Slow = true)]
     public static void RecordBounds() {
         var root = Path.Combine(Fresh("record-bounds-store"), "store");
@@ -301,7 +301,7 @@ public static partial class StubLaws {
             entry(start: ptr) -> u32 {
               let record = stack(40960)
               let count = Cas.read_install("{{root.Replace('\\', '/')}}", record)
-              if count != 18446744073709551615 and Cas.write_install("{{root.Replace('\\', '/')}}", record, if count == 4 then 40000 else count) { return 0 }
+              if count != 18446744073709551615 and Cas.replace_install("{{root.Replace('\\', '/')}}", record, count, record, if count == 4 then 40000 else count) == 0 { return 0 }
               Os.out(Cas.failure(), Bytes.length(Cas.failure(), 4096))
               return 1
             }

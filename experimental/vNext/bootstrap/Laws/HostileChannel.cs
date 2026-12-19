@@ -40,15 +40,15 @@ sealed class HostileChannel : IAsyncDisposable {
         return name;
     }
 
-    /// <summary>Release k: a node whose run is given (it says "release k" when none is), this machine's stub, and no world.</summary>
-    public Manifest Release(int k, byte[] stub, string? run = null, IEnumerable<byte[]>? more = null) {
+    /// <summary>Release k: a node whose run is given (it says "release k" when none is), this machine's stub, and the worlds given.</summary>
+    public Manifest Release(int k, byte[] stub, string? run = null, IEnumerable<byte[]>? more = null, (string Family, byte[] Plan)[]? worlds = null) {
         run ??= $"  host.log(\"release {k}\", {($"release {k}").Length})\n  return 0";
         var image = StubLaws.ImageOf(StubLaws.Compile($"module Rel{k}\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n{run}\n}}\n"), $"Rel{k}");
         var code = new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) };
         var (mine, os) = OperatingSystem.IsWindows() ? ("win", PlanOs.Windows) : ("linux", PlanOs.Linux);
         var node = StubLaws.NodePlan(code, 0, os).Encode();
-        var release = new Release([(mine, stub)], [(mine, node)], [], [image, .. more ?? []]);
-        foreach (var b in (byte[][])[stub, node, image, .. more ?? [], Encoding.ASCII.GetBytes(Releases.Cert.Text)]) {
+        var release = new Release([(mine, stub)], [(mine, node)], worlds ?? [], [image, .. more ?? []]);
+        foreach (var b in (byte[][])[stub, node, image, .. more ?? [], .. (worlds ?? []).Select(w => w.Plan), Encoding.ASCII.GetBytes(Releases.Cert.Text)]) {
             Put(b);
         }
         var composed = new Publisher(new ChannelClient("127.0.0.1", 1), "test", Releases.Cert, Releases.SignerSecret).Compose(release, Head);

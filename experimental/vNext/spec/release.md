@@ -172,6 +172,14 @@ event (`SPI_GETHUNGAPPTIMEOUT` and `SPI_GETWAITTOKILLTIMEOUT`, 5,000 ms by defau
 In that time a quit may wait for a promotion's try under way, write four worlds' checkpoint lines and try the promotion
 once more: six waits, 3 s at most, with 2 s left for the work. A user may set the system's times shorter.
 
+**Two copies on one store.** Whoever changes the record reads it, makes the new one and replaces it only while it is still the one it
+read, byte for byte; else another copy of the game has replaced it, and it begins again from that one (`Cas.replace_install`, laws
+`stub/copies-record` and `stub/copies-checkpoint`). `<store>/lock`, a file the system releases when its holder ends, keeps two copies from doing
+that at once. It is held for one replacement, so one that does not come free in half a second belongs to a stuck program: the record is
+then replaced without it, and the program waits for it no more. An update that finds another release installed, or another stub staged,
+since it read the record installs nothing and runs that. Two copies that run one world both keep its checkpoint, and the last to end
+has the line (open: whether a second copy should run a world that is running).
+
 The acknowledgement of a trial touches no file on the node's thread: `host.ready` only starts a thread of the stub's, the
 promoter, which makes it. Each try that fails says `REL23`; the promoter rests 0.5 s after the first and
 twice as long after each next, up to 8 s, until the node ends, and the stub tries a last time once it has returned. One lock

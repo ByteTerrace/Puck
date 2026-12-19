@@ -293,13 +293,49 @@ const install_limit: u64 = 512 + 120 * (169 + 141)
 
 fn install_fits(count: u64) -> bool { return count <= install_limit }
 
-// Replaces the install record (write_record), unless it would be larger than read_install takes.
-export fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
+// Writes the install record (write_record), unless it would be larger than read_install takes.
+fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
   if not install_fits(count) {
     note_why("write", "install", ": it would be larger than an install record may be")
     return false
   }
   return write_record(root, "install", bytes, count)
+}
+
+// Set once a wait for the record's lock has run out, so a program that is ending waits for a stuck holder once and not at each write.
+cell impatient
+
+// Replaces the install record that a caller read (before) with the one it made of it (after): 0; 1 when the store refused; 2 when the
+// record is no longer the one read, for another copy of the game replaced it, and nothing is written: read it again and begin again.
+// <root>/lock, which the system lets go of when its holder ends, keeps two copies from doing this at once. One that holds it longer
+// than a record is waited for is stuck, and the record is replaced without it.
+export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr, after_count: u64) -> u32 {
+  let path = stack(1024)
+  let p = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(p, 512)), "/lock")
+  let from = Os.now_ns()
+  var lock = Os.lock_file(path)
+  while lock == 0 and Os.in_use() and load(u32, address(impatient)) == 0 bound 4294967295 {
+    if wrap(Os.now_ns() - from) >= patience { store(u32, address(impatient), 1) }
+    Os.sleep_ms(1)
+    lock = Os.lock_file(path)
+  }
+  var code: u32 = 1
+  let current = Os.reserve(40960)
+  if u64(current) == 0 {
+    note("reserve for", path)
+  } else {
+    let count = read_install(root, current)
+    if count != 18446744073709551615 {
+      code = 2
+      if count == before_count and Bytes.equal(current, before, count) {
+        code = if write_install(root, after, after_count) then 0 else 1
+      }
+    }
+    Os.release(current)
+  }
+  if lock != 0 { Os.close(lock) }
+  return code
 }
 
 // Whether <root>/install is there, for a caller of read_install to tell a record it refused from none (REL17).

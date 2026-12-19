@@ -477,7 +477,7 @@ fn promoter(given: ptr) -> u32 {
   return 0
 }
 
-// One thread at a time reads the install record and replaces it.
+// One thread at a time reads the install record and replaces it; Cas.replace_install sees to other programs.
 fn lock_record() {
   while exchange(u32, address(pools) + 28, 1) != 0 bound 4294967295 { Os.wait_u32(address(pools) + 28, 1, 18446744073709551615) }
 }
@@ -515,14 +515,26 @@ fn refused_record(consequence: ptr) {
   Os.out(line, min(n, 4095))
 }
 
-// Makes this trial the active stub in the install record, which the caller has locked; true once there is nothing left to do.
+// How often a change to the record begins again because another copy of the game replaced it meanwhile.
+const tries: u32 = 64
+
+// Makes this trial the active stub in the install record; true once there is nothing left to do.
 fn promote() -> bool {
+  for attempt in 0..tries {
+    let code = promote_once()
+    if code < 2 { return code == 0 }
+  }
+  return false
+}
+
+// One try: Cas.replace_install's codes.
+fn promote_once() -> u32 {
   let record = stack(40960)
   let count = Cas.read_install(store_root(), record)
-  if count == 18446744073709551615 { return false }
+  if count == 18446744073709551615 { return 1 }
   let active = value_of(record, count, "active ")
   let trial = value_of(record, count, "trial ")
-  if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return true }
+  if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return 0 }
   let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
@@ -561,13 +573,14 @@ fn promote() -> bool {
     }
     at = wrap(end + 1)
   }
-  if not Cas.write_install(store_root(), out, length) { return false }
+  let replaced = Cas.replace_install(store_root(), record, count, out, length)
+  if replaced != 0 { return replaced }
   let line = stack(96)
   Bytes.copy(line, "promoted the trial stub ", 24)
   Bytes.copy(line + 24, trial, 64)
   store(u8, line + 88, 10)
   Os.out(line, 89)
-  return true
+  return 0
 }
 
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
@@ -579,11 +592,17 @@ fn quit() -> ptr { return Os.quit_cell() }
 fn checkpoint(world: ptr, digest: ptr) -> u32 {
   stop_promoter()      // the node checkpoints as it ends
   lock_record()
-  let code = keep_checkpoint(world, digest)
+  var code: u32 = 3
+  for attempt in 0..tries {
+    code = keep_checkpoint(world, digest)
+    if code != 3 { break }
+  }
+  if code == 3 { refused_record("the world's last checkpoint line stays") }
   unlock_record()
-  return code
+  return min(code, 2)
 }
 
+// One try: checkpoint's codes, or 3 when another copy of the game replaced the record meanwhile.
 fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
   let record = stack(40960)
   let count = Cas.read_install(store_root(), record)
@@ -616,11 +635,9 @@ fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
   }
   if not installed { return 2 }
   if not placed { length = checkpoint_line(out, length, id, digest) }
-  if not Cas.write_install(store_root(), out, length) {
-    refused_record("the world's last checkpoint line stays")
-    return 1
-  }
-  return 0
+  let replaced = Cas.replace_install(store_root(), record, count, out, length)
+  if replaced == 1 { refused_record("the world's last checkpoint line stays") }
+  return if replaced == 2 then 3 else replaced
 }
 
 fn checkpoint_line(out: ptr, at: u64, id: ptr, digest: ptr) -> u64 {
