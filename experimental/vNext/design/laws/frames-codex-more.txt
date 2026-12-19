@@ -72,3 +72,21 @@ in: bootstrap/Laws/Runner.cs
 - if (left > (long)law.Keeps << 20) {
 + if (!law.Slow && left > (long)law.Keeps << 20) {
 laws: runner/peak-bound
+
+bug: FC37 erase every actual frame start
+in: src/gpu/gpu.puck
+- store(u64, row + k_began, began)
++ store(u64, row + k_began, 0)
+laws: gpu-win/present gpu-linux/present step4/replay
+
+bug: FC38 forget to pass the environment overrides to the child
+in: bootstrap/Laws/ChildRun.cs
+- prepare?.Invoke(start);
++ if (under != null) prepare?.Invoke(start);
+laws: runner/any-cache
+
+bug: FC39 let a future phase lock move a start beyond its bound
+in: src/gpu/gpu.puck
+- at = min(at, most)
++ at = if load(u32, p + p_locked) == 0 then min(at, most) else max(at, load(u64, p + p_anchor))
+laws: gpu/pace-bounds
