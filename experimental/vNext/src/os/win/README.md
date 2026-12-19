@@ -19,9 +19,6 @@ finds the driver through its manifests, which can name files in the driver packa
 The GPU module asks for [VK_KHR_win32_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_win32_surface.html)
 through Os and receives a surface from the HWND in the stub's handle table.
 
-Environment names and values use strict UTF-8. `environment` returns the byte count before the terminator,
-zero for an empty value, and `0xFFFFFFFF` for a missing variable, invalid text or insufficient room.
-
 ## Events
 
 `pump` borrows the [Os ring](../os.puck) for one call. The producer writes a complete event before
