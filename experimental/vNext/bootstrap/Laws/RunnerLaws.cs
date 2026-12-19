@@ -93,6 +93,30 @@ static class RunnerLaws {
 
     static byte[]? leaked;
 
+    /// <summary>What a law no longer uses is not what it takes: this one makes 160 MiB and holds nothing of it.</summary>
+    [Law("runner/garbage", Most = 48)]
+    static void Garbage() {
+        for (var made = 0; made < 42; made++) {
+            for (var n = 0; n < 200; n++) {
+                new byte[20_000].AsSpan().Fill(1);  // small, so that only the first generation's budget says when the collector looks by itself
+            }
+            Seen(Meter.Own);
+        }
+    }
+
+    /// <summary>
+    /// A law is measured alike whatever cache the processor has: the collector lets that much garbage lie, and is told here that it is 96 MiB,
+    /// then 4. Both children also hold what they are given, so one that takes too much still fails (<see cref="PeakBound"/>).
+    /// </summary>
+    [Law("runner/any-cache", Slow = true)]
+    static void AnyCache() {
+        foreach (var cache in new[] { "0x6000000", "0x400000" }) {
+            var child = ChildRun.Of(ChildRun.Only("runner/garbage", "runner/peak-bound"), start => start.Environment["DOTNET_GCgen0size"] = cache);
+            Console.WriteLine($"runner/any-cache: told of {cache} bytes, {child.Lines.FirstOrDefault(l => l.StartsWith("memory:", StringComparison.Ordinal))}");
+            Assert.True(child.Held(2), $"with {cache}: {child.Summary}\n{string.Join('\n', child.Failures)}");
+        }
+    }
+
     /// <summary>Waits until the meter has read twice more, so one whole reading lies inside, however busy the machine is.</summary>
     static void Seen(Meter meter) {
         for (var from = meter.Readings; meter.Readings < from + 2;) {
