@@ -126,7 +126,7 @@ public sealed partial class ReferencePages {
             }
         } else if (n.Path.Length == 3 && Saved(n)) {
             Edit(source, Span.At(n.Item.Child(SyntaxKind.Lineage)?.Span.End ?? n.Item.Span.End), Lineage(n.Item, old));
-        } else if (n.Item.Kind == SyntaxKind.ForeignFunction && !n.Item.Has("as") && n.Item.Tree.Source.Text[..n.Item.Span.Start].LastIndexOf("foreign", StringComparison.Ordinal) is var f && !source.Text.AsSpan(f).StartsWith("foreign puck")) {
+        } else if (n.Item.Kind == SyntaxKind.ForeignFunction && !n.Item.Has("as") && Parent(n.Page.Syntax, n.Item).Token(TokenKind.Text) is not null) {
             Edit(source, Span.At(n.Item.Span.End), $" as \"{old}\"");  // the system knows it by that
         }
         foreach (var p in pages.Values) Commented(p, p.Syntax, p == n.Page ? n.Path.Length == 3 ? [$"{n.Path[1]}.{old}"] : [old, $"{p.Name}.{old}"] : n.Path.Length == 1 ? [old] : [string.Join('.', n.Path)], now);
