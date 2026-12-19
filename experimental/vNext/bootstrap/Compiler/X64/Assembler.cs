@@ -303,6 +303,30 @@ public sealed class Assembler {
         Byte(count);
     }
 
+    /// <summary>d = high 64 bits of d:low shifted left (shld).</summary>
+    public void ShiftLeftDouble(Gpr d, Gpr low, int count) {
+        Op(0, true, 1, 0xA4, (int)low, d);
+        Byte(count);
+    }
+
+    /// <summary>high:low = rdx × s, unsigned, leaving the flags alone (BMI2's mulx), so a carry can pass it.</summary>
+    public void MultiplyWide(Gpr high, Gpr low, Gpr s) {
+        Byte(0xC4);
+        Byte((high < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 2);
+        Byte(0x80 | (~(int)low & 15) << 3 | 3);
+        Byte(0xF6);
+        Direct((int)high, (int)s);
+    }
+
+    /// <summary>The zeros above a word's highest one, 64 of them for zero (lzcnt).</summary>
+    public void LeadingZeros(Gpr d, Gpr s) => Op(0xF3, true, 1, 0xBD, (int)d, s);
+    /// <summary>The carry flag takes a register's bit.</summary>
+    public void BitTest(Gpr s, int bit) {
+        Op(0, true, 1, 0xBA, 4, s);
+        Byte(bit);
+    }
+    public void SetCarry() => Byte(0xF9);
+
     public void Set(Cc c, Gpr d) {
         Op(0, false, 1, 0x90 | (int)c, 0, d, d >= Gpr.Rsp);
         Extend(d, d, 1, false);

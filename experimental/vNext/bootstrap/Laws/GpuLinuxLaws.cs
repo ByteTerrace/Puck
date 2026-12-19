@@ -1,0 +1,404 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// The gpu module (src/gpu) as the node drives it on Linux: compiled beside the Os interface and bound to os.linux
+/// through it (spec/image.md §5, the platform thunks sealed for this platform's C convention), given the same HostTable
+/// the stub gives, and run on this machine's Vulkan device under the X server. "not run" without either.
+/// </summary>
+public static unsafe class GpuLinuxLaws {
+    const int Block = 65536;
+
+    /// <summary>The slice's frame program with the shaders P2 compiles from the slice's source in place of stand-ins.</summary>
+    static (FrameProgram Program, byte[] Bytes) SliceProgram() {
+        var vertex = SpirVLaws.Shader("shape", "draw_vertex");
+        var fragment = SpirVLaws.Shader("shape", "draw_fragment");
+        OsLinuxLaws.Loaded.Serve(vertex);
+        OsLinuxLaws.Loaded.Serve(fragment);
+        var frame = Slice.Frame();
+        var program = frame with { Passes = frame.Passes.Select(p => p with { Vertex = Digest.Of(vertex), Fragment = Digest.Of(fragment) }).ToArray() };
+        return (program, program.Encode());
+    }
+
+    /// <summary>A present region (spec/layout.md §10) of the slice's present block (pos: two fixed, 16 bytes) with one
+    /// publication in slot 0: pos was <paramref name="previous"/> after tick - 1 and is <paramref name="now"/>.</summary>
+    static nint Region((double X, double Y) previous, (double X, double Y) now, bool previousValid, Digest? schema = null) {
+        var r = (nint)NativeMemory.AllocZeroed(64 + 3 * 128);
+        *(ulong*)r = (1UL << 2) | 0;
+        var s = r + 64;
+        *(ulong*)s = 1;
+        *(ulong*)(s + 8) = 7;
+        (schema ?? Plans.Slice.PresentSchema).Bytes.CopyTo(new Span<byte>((void*)(s + 16), 32));
+        *(uint*)(s + 52) = previousValid ? 1u : 0u;
+        *(long*)(s + 64) = (long)Math.Round(previous.X * 65536);
+        *(long*)(s + 72) = (long)Math.Round(previous.Y * 65536);
+        *(long*)(s + 80) = (long)Math.Round(now.X * 65536);
+        *(long*)(s + 88) = (long)Math.Round(now.Y * 65536);
+        return r;
+    }
+
+    static byte Srgb(float v) => (byte)Math.Round(255 * (v <= 0.0031308f ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055));
+
+    sealed class Session : IDisposable {
+        public OsLinuxLaws.Loaded Os { get; } = new(gpu: true);
+        public nint Gpu { get; } = (nint)NativeMemory.AllocZeroed(Block);
+        readonly nint title;
+
+        public Session(uint width, uint height) {
+            if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+                throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+            }
+            if (!NativeLibrary.TryLoad("libvulkan.so.1", out _)) {
+                throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
+            }
+            var t = Encoding.UTF8.GetBytes("puck gpu\0");
+            title = (nint)NativeMemory.Alloc((nuint)t.Length);
+            t.CopyTo(new Span<byte>((void*)title, t.Length));
+            Assert.Equal(0L, Os.Call("open", Os.Table, Os.Os, width, height, title, t.Length - 1), "os.linux opens the window");
+            var opened = Os.Gpu("open", Os.Table, Gpu, Os.Os);
+            if (opened == 4) {
+                throw new LawFailure("not run: no Vulkan 1.3 device with a graphics queue that presents to the window");
+            }
+            Assert.Equal(0L, opened, "gpu opens Vulkan on the window (0 ready; 1 loader, 2 instance, 3 surface, 4 device, 5 device, 6 swapchain)");
+        }
+
+        public uint Features => *(uint*)(Gpu + 64);
+
+        /// <summary>prepare with the slice plan's present size and schema.</summary>
+        public long Prepare(nint program, int length) {
+            var schema = (nint)NativeMemory.Alloc(32);
+            Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)schema, 32));
+            var r = Os.Gpu("prepare", Os.Table, Gpu, program, length, 16, schema);
+            NativeMemory.Free((void*)schema);
+            return r;
+        }
+        public string Device => string.Join(" ", OsLinuxLaws.Lines.TakeLast(4));
+
+        public void Dispose() {
+            Os.Gpu("close", Os.Table, Gpu);
+            Os.Call("close", Os.Table, Os.Os);
+            NativeMemory.Free((void*)Gpu);
+            NativeMemory.Free((void*)title);
+            Os.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The slice's shape drawn by the gpu module's executor into an offscreen view of 256 x 256 in the swapchain's format
+    /// (B8G8R8A8_SRGB): pos interpolated at alpha 1/2 between the slot's halves, then the current half alone when the
+    /// slot says the previous half is not valid. Tolerance: each channel within 2 of the sRGB encoding of the linear
+    /// colour, sampled at least 2 pixels inside the triangle (whose corners are at + 0.1 x (-0.5, -0.5), (0, 0.5),
+    /// (0.5, -0.5)) and 10 pixels outside it.
+    /// </summary>
+    [Law("gpu-linux/shape", Slow = true)]
+    public static void Shape() {
+        using var s = new Session(320, 180);
+        var (program, bytes) = SliceProgram();
+        var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
+        bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
+        try {
+            Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: the pipeline built and checked for spills (0 ready, 2 FRM02)");
+            Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
+            var pass = program.Passes[0];
+            byte[] shape = [Srgb(1f), Srgb(0.6f), Srgb(0.1f)];
+            byte[] clear = [Srgb(pass.Clear[0]), Srgb(pass.Clear[1]), Srgb(pass.Clear[2])];
+            byte[] Draw(nint region, uint alpha) {
+                Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
+                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, region, alpha, 16), "execute");
+                var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
+                Assert.True(px != 0, "end_view gives the pixels");
+                return new ReadOnlySpan<byte>((void*)px, 256 * 256 * 4).ToArray();
+            }
+            void Near(byte[] pixels, byte[] rgb, double x, double y, string what) {
+                var (px, py) = ((int)Math.Round((x + 1) / 2 * 256), (int)Math.Round((y + 1) / 2 * 256));
+                var at = (py * 256 + px) * 4;
+                var got = new[] { pixels[at + 2], pixels[at + 1], pixels[at] };     // BGRA
+                Assert.True(rgb.Zip(got).All(c => Math.Abs(c.First - c.Second) <= 2), $"{what} at pixel ({px}, {py}): expected {Convert.ToHexString(rgb)}, got {Convert.ToHexString(got)} (within 2 per channel)");
+            }
+            // the triangle's centroid is at + (0, -1/60)
+            var lerped = Region((0, 0), (0.5, 0.5), true);
+            var a = Draw(lerped, 32768);
+            Near(a, shape, 0.25, 0.25 - 1 / 60.0, "interpolated: the shape at at = (0.25, 0.25)");
+            Near(a, clear, 0.5, 0.5 - 1 / 60.0, "interpolated: nothing at the current pos");
+            Near(a, clear, -0.8, -0.8, "interpolated: the clear colour in a corner");
+            var current = Region((0, 0), (0.5, 0.5), false);
+            var b = Draw(current, 32768);
+            Near(b, shape, 0.5, 0.5 - 1 / 60.0, "previous half not valid: the shape at the current pos");
+            Near(b, clear, 0.25, 0.25 - 1 / 60.0, "previous half not valid: nothing at the interpolated pos");
+            var empty = (nint)NativeMemory.AllocZeroed(64 + 3 * 128);
+            var c = Draw(empty, 32768);
+            Near(c, clear, 0.25, 0.25 - 1 / 60.0, "nothing published: no shape");
+            // a slot of another schema is not read (spec/layout.md §10): FRM09, and no present fields drawn
+            var foreign = Region((0, 0), (0.5, 0.5), true, Digest.Of([1, 2, 3]));
+            Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
+            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, foreign, 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
+            var dpx = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
+            var d = new ReadOnlySpan<byte>((void*)dpx, 256 * 256 * 4).ToArray();
+            Near(d, clear, 0.25, 0.25 - 1 / 60.0, "another schema: no shape");
+            Near(d, clear, 0.5, 0.5 - 1 / 60.0, "another schema: no shape at the current pos either");
+            Assert.True(OsLinuxLaws.Lines.Any(l => l.StartsWith("FRM09", StringComparison.Ordinal)), "FRM09 is logged");
+            NativeMemory.Free((void*)foreign);
+            Console.WriteLine($"shape: drawn and read back on {s.Device}; features 0x{s.Features:x}");
+            NativeMemory.Free((void*)lerped);
+            NativeMemory.Free((void*)current);
+            NativeMemory.Free((void*)empty);
+        } finally {
+            NativeMemory.Free((void*)p);
+        }
+    }
+
+    /// <summary>
+    /// The frame session on the window, as the node runs it, on three threads: the frame thread (begin_frame, execute with
+    /// a fixed present snapshot, present), the platform thread (os.linux's pump; a size event asks gpu for a check) and the
+    /// swapchain worker (work, in a loop). The window is asked for two new sizes along the way. The swapchain follows
+    /// the window where a window manager grants sizes (rebuilt only when the extent changed), old swapchains retire, the
+    /// frame thread never stalls past the 100 ms bound, and present_wait2's observations pace it at the display's rate.
+    /// Under gamescope (GAMESCOPE_WAYLAND_DISPLAY set) the window keeps the output's size, so no rebuild is expected.
+    /// </summary>
+    [Law("gpu-linux/present", Slow = true)]
+    public static void Present() {
+        using var s = new Session(640, 360);
+        var (_, bytes) = SliceProgram();
+        var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
+        bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
+        var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        try {
+            Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare");
+            var quit = 0;
+            var frame = 0;
+            var sizes = new List<string>();
+            var worker = new Thread(() => {
+                while (Volatile.Read(ref quit) == 0) {
+                    s.Os.Gpu("work", s.Os.Table, s.Gpu);
+                }
+            }) { Name = "swapchain worker", IsBackground = true };
+            var platform = new Thread(() => {
+                var step = 0;
+                (int At, uint W, uint H)[] asks = [(90, 800, 450), (180, 960, 540)];
+                while (Volatile.Read(ref quit) == 0) {
+                    s.Os.Call("pump", s.Os.Table, s.Os.Os, s.Os.Ring);
+                    foreach (var e in s.Os.Drain()) {
+                        if (e.Kind == 7 && e.Code == 1) {
+                            sizes.Add($"{e.Value >> 16}x{e.Value & 0xFFFF} at frame {Volatile.Read(ref frame)}");
+                            s.Os.Gpu("resized", s.Gpu);
+                        }
+                    }
+                    if (step < asks.Length && Volatile.Read(ref frame) >= asks[step].At) {
+                        s.Os.Call("request_size", s.Os.Table, s.Os.Os, asks[step].W, asks[step].H);
+                        step++;
+                    }
+                    Thread.Sleep(1);
+                }
+            }) { Name = "platform", IsBackground = true };
+            worker.Start();
+            platform.Start();
+            const int Frames = 300;
+            var gaps = new List<double>();
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var last = started;
+            var shown = 0;
+            var handoverFrames = new List<int>();
+            var handed = 0u;
+            for (var f = 0; f < Frames; f++) {
+                Volatile.Write(ref frame, f);
+                var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
+                if (t != 0xFFFFFFFF) {
+                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, region, (f * 655) % 65536, t), $"frame {f}: execute");
+                    var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
+                    Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
+                    shown++;
+                }
+                var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                gaps.Add((now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                last = now;
+                var h = *(uint*)(s.Gpu + 212);
+                if (h != handed) {
+                    handoverFrames.Add(f);
+                    handed = h;
+                }
+            }
+            var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Thread.Sleep(200);          // the worker retires what the last frames released
+            Volatile.Write(ref quit, 1);
+            worker.Join();
+            platform.Join();
+            var g = s.Gpu;
+            var (frames, builds, retired, skipped, handovers) = (*(ulong*)(g + 192), *(uint*)(g + 200), *(uint*)(g + 204), *(uint*)(g + 208), *(uint*)(g + 212));
+            var extent = (ulong)s.Os.Gpu("extent", g);
+            var n = Math.Min(*(uint*)(g + 216), 64u);
+            var observed = Enumerable.Range(0, (int)n).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
+            var intervals = observed.Zip(observed.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
+            var sorted = gaps.Skip(1).Order().ToList();
+            // a frame past one refresh by more than 1 ms, and whether it is a missed vblank (two refreshes) or follows a handover
+            var refresh = 1000.0 / 60;
+            var late = gaps.Select((ms, i) => (ms, i)).Skip(1).Where(x => x.ms > refresh + 1).ToList();
+            var missed = late.Count(x => x.ms > refresh * 1.5);
+            var afterHandover = late.Count(x => handoverFrames.Any(hf => x.i >= hf && x.i <= hf + 2));
+            var ns = Math.Min(*(uint*)(g + 232), 64u);
+            var scans = Enumerable.Range(0, (int)ns).Select(i => (Id: *(ulong*)(g + 15360 + 16 * i), Ns: *(ulong*)(g + 15360 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
+            var scanIntervals = scans.Zip(scans.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
+            var nowNs = (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (1e9 / System.Diagnostics.Stopwatch.Frequency));
+            var lag = scans.Count > 0 ? (nowNs - scans[^1].Ns) / 1e6 : 0;
+            var gamescope = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"));
+            Console.WriteLine($"present{(gamescope ? " (under gamescope)" : "")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
+                $"frames over one refresh by more than 1 ms: {late.Count} [{string.Join(" ", late.Select(x => $"{x.i}:{x.ms:F1}"))}], {missed} of them missed vblanks (over 1.5 refreshes), {afterHandover} within two frames of a handover (handovers at frames {string.Join(" ", handoverFrames)}); {builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
+                $"present observations {n}, interval median {(intervals.Count > 0 ? intervals[intervals.Count / 2] : 0):F2} ms; scan-out timestamps {ns} (IMAGE_FIRST_PIXEL_OUT), interval median {(scanIntervals.Count > 0 ? scanIntervals[scanIntervals.Count / 2] : 0):F2} ms, min {(scanIntervals.Count > 0 ? scanIntervals[0] : 0):F2}, max {(scanIntervals.Count > 0 ? scanIntervals[^1] : 0):F2}, the last {lag:F0} ms before now; sizes: {string.Join(", ", sizes)}; features 0x{s.Features:x}");
+            Assert.True(frames >= Frames - 10, $"frames presented: {frames} of {Frames}");
+            Assert.True(sorted[^1] < 150, $"the frame thread never stalls past its bounds: the longest frame took {sorted[^1]:F1} ms");
+            Assert.Equal(2, sizes.Count, "two size events");
+            Assert.Equal((960UL, 540UL), (extent >> 32, extent & 0xFFFFFFFF), "the swapchain follows the window to its last size");
+            Assert.True(retired >= 2, $"the replaced swapchains retired (retired {retired})");
+            // rebuilds per resize (spec/frame.md §1): a changed extent rebuilds; the driver's SUBOPTIMAL rebuilds once per
+            // swapchain; OUT_OF_DATE always. Mesa's xcb WSI under KWin says SUBOPTIMAL of the swapchain built for the new size
+            // as well, so two builds a resize; gamescope's WSI layer says OUT_OF_DATE once, so one.
+            var perResize = gamescope ? 1u : 2u;
+            Assert.Equal(1 + perResize * 2, builds, $"swapchains built: the first, then {perResize} per resize{(gamescope ? " under gamescope" : " under KWin's XWayland")}");
+            Assert.True(handovers <= 2 * 2, $"the frame thread handed over {handovers} times for 2 resizes: at most twice a resize (the size event's check, the driver's ask), never again for one swapchain's SUBOPTIMAL");
+            Assert.Equal(0, missed, "no missed vblank");
+            if ((s.Features & 1) != 0) {
+                Assert.True(intervals.Count > 10, $"present_wait2 observed presents ({intervals.Count} intervals)");
+            }
+            if (gamescope) {
+                Assert.True((s.Features & 16) != 0, "under gamescope the WSI layer gives present timing with IMAGE_FIRST_PIXEL_OUT");
+            }
+            if ((s.Features & 16) != 0) {
+                Assert.True(scanIntervals.All(x => Math.Abs(x - refresh) < 1), $"consecutive scan-outs one refresh apart: {string.Join(" ", scanIntervals.Select(x => x.ToString("F2")))}");
+                Assert.True(scanIntervals.Count > 10, $"scan-out timestamps for consecutive presents ({scanIntervals.Count} intervals)");
+                Assert.True(lag is > 0 and < 2000, $"scan-out timestamps are CLOCK_MONOTONIC, the clock now_ns reads: the last was {lag:F0} ms before now");
+            }
+        } finally {
+            NativeMemory.Free((void*)p);
+            NativeMemory.Free((void*)region);
+        }
+    }
+
+    /// <summary>
+    /// The window, input and gpu laws again, nested in gamescope (the compositor of SteamOS's Gaming Mode) through its
+    /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also get
+    /// scan-out timestamps (VK_EXT_present_timing's IMAGE_FIRST_PIXEL_OUT) and one rebuild per resize.
+    /// </summary>
+    [Law("gpu-linux/gamescope", Slow = true)]
+    public static void Gamescope() {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
+            throw new LawFailure("not run: gamescope is not installed");
+        }
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))) {
+            throw new LawFailure("not run: already under gamescope (the other gpu-linux laws are its check here)");
+        }
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: no session for gamescope to nest in");
+        }
+        var runner = Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll");
+        var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", "60", "--", "dotnet", runner, "gpu-linux/present", "gpu-linux/shape", "os-linux/"]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        using var p = System.Diagnostics.Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(180_000)) {
+            p.Kill(true);
+            throw new LawFailure("the nested run did not end in 180 s");
+        }
+        var lines = (output.Result + errors.Result).Split('\n');
+        var mine = lines.Where(l => l.StartsWith("present", StringComparison.Ordinal) || l.StartsWith("pass ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
+        foreach (var l in mine) {
+            Console.WriteLine("gamescope: " + l);
+        }
+        Assert.True(mine.Any(l => l.StartsWith("present (under gamescope)", StringComparison.Ordinal)), "the nested run is under gamescope");
+        Assert.True(mine.Any(l => l.StartsWith("4 of 4 laws hold", StringComparison.Ordinal)), $"under gamescope, every one of the four holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+    }
+
+    /// <summary>
+    /// A frame resource the slice lacks: a 64 x 64 rgba8_unorm colour target, cleared red and drawn green by one pass,
+    /// then drawn blue by a second that loads it after the program's barrier {0, color write, color write}
+    /// (spec/frame.md §4.1, frame/color-write-after-write), then the screen pass as the slice's. Read back after the
+    /// view: the red, the first pass's green (kept by the load) and the second's blue, each within 1 per channel.
+    /// </summary>
+    [Law("gpu-linux/resource-barriers", Slow = true)]
+    public static void ResourceBarriers() {
+        using var s = new Session(320, 180);
+        var (slice, _) = SliceProgram();
+        var draw = slice.Passes[0];
+        float[] green = [0, 0, 0.5f, 0, 1, 0, 1], blue = [0.5f, 0.5f, 0.5f, 0, 0, 1, 1];
+        var constants = new ByteWriter();
+        foreach (var x in slice.Constants.Chunk(4).Select(c => BitConverter.ToSingle(c)).Concat(green).Concat(blue)) {
+            constants.F32(x);
+        }
+        var c0 = (uint)slice.Constants.Length;
+        PushSource[] From(uint at) => [new(PushSource.Constant, 0, 2, at, 0), new(PushSource.Constant, 8, 1, at + 8, 0), new(PushSource.Constant, 16, 4, at + 12, 0)];
+        var program = slice with {
+            Resources = new FrameResource[] { new(1, TexelFormat.Rgba8Unorm, 64, 64, 0, Usage.ColorTarget | Usage.CopySource, 0) },
+            Passes = new FramePass[] {
+                draw with { Target = 0, Load = 0, Clear = new float[] { 1, 0, 0, 1 }, Push = From(c0) },
+                draw with { Target = 0, Load = 1, Push = From(c0 + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.ColorWrite) } },
+                draw,
+            },
+            Constants = constants.ToArray(),
+        };
+        var bytes = program.Encode();
+        Assert.Bytes(bytes, FrameProgram.Decode(bytes).Encode(), "the program round-trips through its reader");
+        var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
+        bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
+        var region = Region((0, 0), (0, 0), true);
+        try {
+            Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: pipelines for the resource's format and the screen's, the resource allocated in its alias group");
+            Assert.Equal(1u, *(uint*)(s.Gpu + 164), "one frame allocation, for alias group 0");
+            Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
+            Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
+            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, region, 0, 16), "execute");
+            Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, p, 0, Access.ColorWrite), "copy_resource");
+            var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
+            Assert.True(px != 0, "end_view");
+            var res = new ReadOnlySpan<byte>((void*)(px + 256 * 256 * 4), 64 * 64 * 4).ToArray();
+            void Near(byte[] rgb, double x, double y, string what) {
+                var (ix, iy) = ((int)Math.Round((x + 1) / 2 * 64), (int)Math.Round((y + 1) / 2 * 64));
+                var got = res[((iy * 64 + ix) * 4)..((iy * 64 + ix) * 4 + 3)];
+                Assert.True(rgb.Zip(got).All(c => Math.Abs(c.First - c.Second) <= 1), $"{what} at ({ix}, {iy}) of the resource: expected {Convert.ToHexString(rgb)}, got {Convert.ToHexString(got)}");
+            }
+            Near([255, 0, 0], -0.8, -0.8, "the first pass's clear");
+            Near([0, 255, 0], 0, -1 / 12.0, "the first pass's triangle, kept by the second pass's load");
+            Near([0, 0, 255], 0.5, 0.5 - 1 / 12.0, "the second pass's triangle");
+            Console.WriteLine($"resource-barriers: a 64 x 64 frame resource drawn by two passes across a color-write barrier, read back on {s.Device}");
+        } finally {
+            NativeMemory.Free((void*)p);
+            NativeMemory.Free((void*)region);
+        }
+    }
+
+    /// <summary>
+    /// The shape, resource-barriers and present laws again under the Khronos validation layer with synchronization
+    /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature).
+    /// </summary>
+    [Law("gpu-linux/validated", Slow = true)]
+    public static void Validated() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
+        }
+        string[] manifests = ["/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json", "/etc/vulkan/explicit_layer.d/VkLayer_khronos_validation.json",
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json")];
+        if (!manifests.Any(File.Exists)) {
+            throw new LawFailure("not run: the Khronos validation layer is not installed");
+        }
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), "gpu-linux/shape", "gpu-linux/resource-barriers", "gpu-linux/present"]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
+        start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
+        using var p = System.Diagnostics.Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(180_000)) {
+            p.Kill(true);
+            throw new LawFailure("the validated run did not end in 180 s");
+        }
+        var lines = (output.Result + errors.Result).Split('\n');
+        var reports = lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) || l.StartsWith("Validation Warning", StringComparison.Ordinal)).ToList();
+        Assert.True(reports.Count == 0, $"the validation layer reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
+        var summary = lines.FirstOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)";
+        Console.WriteLine($"validated: {summary.Trim()}; no validation reports");
+        Assert.True(summary.StartsWith("3 of 3 laws hold", StringComparison.Ordinal), $"under validation: {summary} {string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+    }
+}

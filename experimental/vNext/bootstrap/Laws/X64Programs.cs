@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using Puck.Formats;
 using Puck.Pir;
@@ -12,7 +13,7 @@ namespace Puck.Laws;
 /// </summary>
 public static class X64Programs {
     sealed class Generator(Random rng) {
-        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "fixed", "fixed32", "bool", "vec2<fixed>", "vec3<i32>"];
+        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed", "fixed32", "bool", "vec2<fixed>", "vec3<i32>", "vec2<i128>"];
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
@@ -41,7 +42,7 @@ public static class X64Programs {
                 "bool" => rng.Next(2) == 0 ? "true" : "false",
                 "fixed" => Fixed.Shortest(FixedType.Fixed, rng.Next(4) == 0 ? Fixed.Max(FixedType.Fixed) - rng.Next(3) : rng.NextInt64(-(1L << rng.Next(1, 62)), 1L << rng.Next(1, 62))),
                 "fixed32" => Fixed.Shortest(FixedType.Fixed32, rng.NextInt64(-(1L << rng.Next(1, 31)) + 1, 1L << rng.Next(1, 31))),
-                _ => Enum.Parse<IntType>(type, true) is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : Int128.Clamp(rng.Next(-300, 300), Int.MinOf(Enum.Parse<IntType>(type, true)), Int.MaxOf(Enum.Parse<IntType>(type, true))).ToString(),
+                _ => Enum.Parse<IntType>(type, true) is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Enum.Parse<IntType>(type, true)), Int.MaxOf(Enum.Parse<IntType>(type, true))).ToString(),
             };
         }
 
@@ -49,7 +50,7 @@ public static class X64Programs {
         static int Buffer(string type) => type.StartsWith("stack", StringComparison.Ordinal) ? int.Parse(type[5..]) : 0;
         static string Spelled(string type) => Buffer(type) > 0 ? "ptr" : type;
 
-        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" => 4, _ => 8 } * (type == Element(type) ? 1 : type[3] - '0');
+        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" => 4, "i128" or "u128" => 16, _ => 8 } * (type == Element(type) ? 1 : type[3] - '0');
 
         string Value(string type) {
             if (Buffer(type) is > 0 and var least) {
@@ -67,7 +68,7 @@ public static class X64Programs {
         void Instruction() {
             budget--;
             var t = Scalar();
-            switch (rng.Next(node ? 17 : 14)) {
+            switch (rng.Next(node ? 19 : 16)) {
                 case < 5 when IsFixed(t):
                     Def(t, $"{Pick("add", "sub", "mul", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? Element(t) : t)}");
                     break;
@@ -110,7 +111,9 @@ public static class X64Programs {
                     Def("bool", $"{(t == "bool" ? Pick("eq", "ne") : Pick("eq", "ne", "lt", "le", "gt", "ge"))} %{Value(t)}, %{Value(t)}");
                     break;
                 case 10: {
-                    var (from, to, op) = rng.Next(6) switch {
+                    var (from, to, op) = rng.Next(9) switch {
+                        6 => (Pick("i8", "i32", "i64", "u64", "u16"), Pick("i128", "u128"), "wrap"), 7 => (Pick("i128", "u128"), Pick("i8", "u8", "i64", "u32", "u64"), Pick("wrap", "narrow")),
+                        8 => (Pick("i128", "u128"), Pick("fixed", "fixed32"), "convert"),
                         0 => ("fixed", "fixed32", "narrow"), 1 => ("fixed32", "fixed", "convert"), 2 => (Pick("i8", "i32", "i64", "u64", "u16"), Pick("fixed", "fixed32"), "convert"),
                         3 => (Pick("fixed", "fixed32"), "i64", Pick("round", "floor")), 4 => ("i64", Pick("i8", "u8", "i16", "u32", "u64"), Pick("wrap", "narrow")), _ => ("u64", Pick("i8", "u8", "i64", "u32"), Pick("wrap", "narrow")),
                     };
@@ -131,7 +134,28 @@ public static class X64Programs {
                         Line($"store %{Value(t)}, %self + {8 * rng.Next(32)}");
                     }
                     break;
-                case 14 or 15 or 16: {
+                case 14: {
+                    var word = Pick("u64", "i64");
+                    Def(word == "u64" ? "u128" : "i128", $"mul.wide %{Value(word)}, %{Value(word)}");
+                    break;
+                }
+                case 15: {
+                    // A chain, as long arithmetic is written; each word may come from anywhere, and each carry may be used again.
+                    var op = Pick("add.carry", "sub.borrow");
+                    var carried = Value("bool");
+                    for (var n = rng.Next(1, 5); n > 0; n--) {
+                        var (x, y) = (Value("u64"), Value("u64"));
+                        var (word, over) = (Fresh(), Fresh());
+                        Line($"%{word}, %{over} = {op} %{x}, %{y}, %{carried}");
+                        scope.AddRange([(word, "u64"), (over, "bool")]);
+                        carried = over;
+                        if (rng.Next(3) == 0) {
+                            Instruction();  // some leave the flags alone, and some do not
+                        }
+                    }
+                    break;
+                }
+                case 16 or 17 or 18: {
                     var have = scope.Where(v => Buffer(v.Type) >= Bytes(t)).ToList();
                     if (have.Count == 0 || rng.Next(4) == 0) {
                         var size = rng.Next(1, 257);

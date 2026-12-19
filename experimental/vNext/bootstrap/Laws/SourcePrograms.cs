@@ -12,7 +12,7 @@ namespace Puck.Laws;
 /// </summary>
 public static class SourcePrograms {
     sealed class Generator(Random rng) {
-        static readonly string[] Types = ["i32", "u32", "u8", "i64", "fixed", "bool"];
+        static readonly string[] Types = ["i32", "u32", "u8", "i64", "u64", "i128", "u128", "fixed", "bool"];
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type, bool Mutable)> scope = [];
         int next, depth, loops;
@@ -27,23 +27,27 @@ public static class SourcePrograms {
             if (deep <= 0 || rng.Next(5) == 0) {
                 return have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : type switch {
                     "bool" => Pick("true", "false"), "fixed" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
-                    "u32" => Pick("0", "1", "3", "31", "4000000000"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
+                    "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
+                    "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
             }
             string V(string t) => Value(t, deep - 1);
             return type switch {
-                "bool" => rng.Next(4) switch {
+                "bool" => rng.Next(5) switch {
+                    4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
                     0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
-                    _ => Pick("i32", "u32", "i64", "fixed", "u8") is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
+                    _ => Pick("i32", "u32", "i64", "fixed", "u8", "u128", "i128") is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
                 },
                 "fixed" => rng.Next(6) switch {
-                    0 => $"clamp({V("fixed")}, -4, 4)", 1 => $"({V("fixed")} / {V("fixed")})", 2 => $"fixed({V(Pick("i32", "u8", "i64"))})", 3 => $"abs({V("fixed")})",
+                    0 => $"clamp({V("fixed")}, -4, 4)", 1 => $"({V("fixed")} / {V("fixed")})", 2 => $"fixed({V(Pick("i32", "u8", "i64", "i128"))})", 3 => $"abs({V("fixed")})",
                     4 => $"(if {V("bool")} then {V("fixed")} else {V("fixed")})", _ => $"({V("fixed")} {Pick("+", "-", "*")} {V("fixed")})",
                 },
                 _ => rng.Next(13) switch {
                     0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
                     7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed")})", 8 when type == "u32" => $"primes[{V("u32")}]",
+                    8 when type == "u128" => $"mul_wide({V("u64")}, {V("u64")})", 8 when type == "i128" => $"mul_wide({V("i64")}, {V("i64")})",
+                    8 when type == "u64" => rng.Next(2) == 0 ? $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference" : $"{Pick("wrap", "sat")}(u64({V("u128")}))",
                     9 when type != "i32" => $"{type}({V("i32")})", 10 when type != "u32" => $"sat({type}({V("u32")}))", 11 => $"clamp({V(type)}, 1, 100)",
                     _ => $"({V(type)} {Pick("+", "-", "*")} {V(type)})",
                 },
@@ -117,7 +121,7 @@ public static class SourcePrograms {
         }
 
         public string Program() {
-            (string Name, string Type)[] fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("on", "bool")];
+            (string Name, string Type)[] fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool")];
             void Code(string name) {
                 own = name;
                 scope.Clear();
@@ -171,7 +175,9 @@ public static class SourcePrograms {
             using var native = Native.Load(product.Pir!, ["tick"]);
             var rng = new Random(p);
             for (var run = 0; run < 6; run++) {
-                var memory = new byte[128];
+                var memory = new byte[(product.State.Size + 15) / 16 * 16];
+                BitConverter.GetBytes(run < 2 ? (UInt128)run : new UInt128((ulong)rng.NextInt64(), (ulong)rng.NextInt64()) >> rng.Next(127)).CopyTo(memory, product.State.Locate("w").Offset);
+                BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? Int128.MinValue : new Int128((ulong)rng.NextInt64() << rng.Next(2), (ulong)rng.NextInt64()) >> rng.Next(127)).CopyTo(memory, product.State.Locate("v").Offset);
                 BitConverter.GetBytes(run < 2 ? run : rng.Next() - rng.Next()).CopyTo(memory, product.State.Locate("a").Offset);
                 BitConverter.GetBytes(run < 2 ? (uint)run : (uint)rng.NextInt64() >> rng.Next(32)).CopyTo(memory, product.State.Locate("b").Offset);
                 memory[product.State.Locate("c").Offset] = (byte)(run == 0 ? 0 : rng.Next(256));

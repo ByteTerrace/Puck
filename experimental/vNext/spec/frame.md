@@ -39,8 +39,14 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   differs from the swapchain's (the platform thread checks it on a `ConfigureNotify` on xcb, which alone proves nothing:
   under gamescope a fullscreen game's window is resized back to the output at once, so a game never gets a size of its
   choosing), or when the frame thread sees `VK_SUBOPTIMAL_KHR` or `VK_ERROR_OUT_OF_DATE_KHR` from acquire or present;
-  either asks a worker. The worker builds the new swapchain with `oldSwapchain`, its views and its present wait
-  semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
+  either asks a worker. **Who asks decides whether it builds:** a size event from the platform thread rebuilds only when
+  the surface's current extent is not the swapchain's; the driver's `VK_SUBOPTIMAL_KHR` rebuilds once for that
+  swapchain whatever its extent, and never twice for the same swapchain; `VK_ERROR_OUT_OF_DATE_KHR` always rebuilds.
+  Mesa's xcb WSI under KWin's XWayland keeps reporting `SUBOPTIMAL` of the swapchain built for the new size until it
+  is replaced, so with only extent changes rebuilding, the frame thread handed over 206 times in 300 frames (RADV
+  NAVI33, two resizes); with the rule, two builds a resize and 4 handovers. gamescope's WSI layer reports
+  `OUT_OF_DATE` once per resize: one build each (`gpu-linux/present`, `gpu-linux/gamescope`). The worker builds the
+  new swapchain with `oldSwapchain`, its views and its present wait semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
   current swapchain over after that frame's pacing wait and does not touch it until the build is done; it switches to
   the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
   `VK_EXT_swapchain_maintenance1`'s present fences where available (each present carries one; the worker destroys
@@ -173,7 +179,11 @@ the constant bytes, so editing it changes the frame program and the plan but not
 `src stage = COLOR_ATTACHMENT_OUTPUT`, `src access = 0`, `dst stage = COLOR_ATTACHMENT_OUTPUT`, `dst access =
 COLOR_ATTACHMENT_WRITE` (the acquire semaphore is waited at `COLOR_ATTACHMENT_OUTPUT`; the attack on X 7); after the last
 pass that writes it, `COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR` from `COLOR_ATTACHMENT_OUTPUT` /
-`COLOR_ATTACHMENT_WRITE` to `NONE` / `0`.
+`COLOR_ATTACHMENT_WRITE` to `NONE` / `0`, and the semaphore the present waits on is signalled at `ALL_COMMANDS`, so
+the transition is inside its scope (signalled at `COLOR_ATTACHMENT_OUTPUT`, synchronization validation reports
+`SYNC-HAZARD-PRESENT-AFTER-WRITE`). **A frame resource's first use** in a frame is the executor's too: a resource
+holds nothing across frames, so before the first pass that touches it the image goes `UNDEFINED →` that access's
+layout; the program's barriers cover every use after (`gpu-linux/resource-barriers`, `gpu-linux/validated`).
 
 ## 5. The frame thread
 
@@ -211,7 +221,12 @@ surface reports, gives Linux scan-out timestamps. **Under gamescope** (the compo
 Deck and the Steam Machine are played), `VK_LAYER_FROG_gamescope_wsi` wraps the xcb surface into a gamescope Wayland
 surface, which reports `presentTimingSupported = true` with `QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT`, and
 present_id2 and present_wait2: there the slice's xcb path gets scan-out timestamps (nested gamescope 3.16.30.2 on RADV,
-`design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure).
+`design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure). The executor uses
+them where the surface reports `IMAGE_FIRST_PIXEL_OUT`: `VK_EXT_present_timing` enabled, the swapchain created with
+`PRESENT_TIMING` and a timing queue of 16, each present asking for `IMAGE_FIRST_PIXEL_OUT` in the swapchain's
+`CLOCK_MONOTONIC` time domain (the clock `now_ns` reads), and the frame thread polling
+`vkGetPastPresentationTimingEXT` with partial results after each present, never waiting on it. Nested in gamescope on
+RADV NAVI33 at 60 Hz, consecutive scan-outs are 16.67 to 16.69 ms apart (`gpu-linux/gamescope`).
 
 ## Refusals
 
@@ -225,6 +240,7 @@ present_id2 and present_wait2: there the slice's xcb path gets scan-out timestam
 | `FRM06` | `pass {i}: {field} is {value}, which is not allowed: {why}; recompose the plan` |
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
 | `FRM08` | `SPIR-V {hash} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader` |
+| `FRM09` | `the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan` |
 | `FRM99` | `frame program is not in canonical form at byte {offset}; recompose it` |
 
 ## Vectors

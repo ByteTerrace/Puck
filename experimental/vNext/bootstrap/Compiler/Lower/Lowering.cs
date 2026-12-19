@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 using Binding = Puck.Pir.Binding;
@@ -133,7 +134,7 @@ public sealed class Lowering {
         readonly FunctionSymbol function;
         readonly List<Value> parameters = [];
         readonly Dictionary<string, int> names = new(StringComparer.Ordinal);
-        readonly Stack<(List<Instr> Instrs, Dictionary<(PType, Seq<ulong>), Value> Constants)> regions = [];
+        readonly Stack<(List<Instr> Instrs, Dictionary<(PType, Seq<UInt128>), Value> Constants)> regions = [];
         Dictionary<Variable, Value[]> now = [];
         /// <summary>Whether, and how, the code has left what encloses it: one of the three above, or 0.</summary>
         readonly Variable left = new("left", Ty.U32, VariableKind.Local, default);
@@ -179,8 +180,8 @@ public sealed class Lowering {
             return v;
         }
 
-        public Value Constant(PType type, params ulong[] lanes) {
-            var key = (type, new Seq<ulong>(lanes.Length == type.Lanes ? lanes : Enumerable.Repeat(lanes[0], type.Lanes)));
+        public Value Constant(PType type, params UInt128[] lanes) {
+            var key = (type, new Seq<UInt128>(lanes.Length == type.Lanes ? lanes : Enumerable.Repeat(lanes[0], type.Lanes)));
             foreach (var r in regions) {
                 if (r.Constants.TryGetValue(key, out var known)) {
                     return known;
@@ -362,8 +363,8 @@ public sealed class Lowering {
                     Eval(d.Call);
                     break;
                 case MemoryWrite w: {
-                    var at = One(w.At);
-                    Add(new Pir.Store(One(w.Value), at, 0));
+                    var (at, offset) = Address(w.At);
+                    Add(new Pir.Store(One(w.Value), at, offset));
                     break;
                 }
             }
@@ -396,7 +397,7 @@ public sealed class Lowering {
         /// <summary>for i in a..b: a constant count is the loop's own bound; otherwise the end is tested each time.</summary>
         void Counted(Count c) {
             var type = c.First.Type.Pir!;
-            var (first, last) = (c.First is Literal a ? a.Range.Low : (Int128?)null, c.Last is Literal b ? b.Range.Low : (Int128?)null);
+            var (first, last) = (c.First is Literal a ? a.Range.Low : (BigInteger?)null, c.Last is Literal b ? b.Range.Low : (BigInteger?)null);
             var merged = Merged(c.Body);
             var leaves = c.Body.Any(MayLeaveLoop);
             if (first is { } f && last is { } l) {
@@ -404,7 +405,7 @@ public sealed class Lowering {
                     return;
                 }
                 var start = One(c.First);
-                Loop(merged, (long)Int128.Min(l - f, c.Bound), index => {
+                Loop(merged, (long)BigInteger.Min(l - f, c.Bound), index => {
                     var step = type == PType.U32 ? index : Emit(v => new Conversion(v, Widens(type) ? ConvertOp.Convert : ConvertOp.Wrap, index), "step", type);
                     now[c.Counter] = [f == 0 ? step : Emit(v => new Binary(v, Arith.Add, Mode.Proved, start, step), c.Counter.Name, type)];
                 }, () => Run(c.Body), leaves, null);
@@ -422,7 +423,7 @@ public sealed class Lowering {
             AfterLoop(c.Body);
         }
 
-        static bool Widens(PType t) => t.Kind is Kind.I64 or Kind.U64;
+        static bool Widens(PType t) => t.Width > 32;
 
         /// <summary>
         /// A loop that carries <paramref name="merged"/>. <paramref name="again"/> says whether to run once more and is
@@ -564,8 +565,8 @@ public sealed class Lowering {
                     return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Pir!)];
                 }
                 case MemoryRead m: {
-                    var at = One(m.At);
-                    return [Emit(v => new Load(v, at, 0), "t", m.Type.Pir!)];
+                    var (at, offset) = Address(m.At);
+                    return [Emit(v => new Load(v, at, offset), "t", m.Type.Pir!)];
                 }
                 case AtomicUpdate x: {
                     var at = One(x.At);
@@ -580,6 +581,16 @@ public sealed class Lowering {
                     }
                     var by = One(a.By);
                     return [Emit(v => new Indexed(v, from, by, 1), "p", PType.Ptr)];
+                }
+                case WideProduct p: {
+                    var (a, b) = (One(p.A), One(p.B));
+                    return [Emit(v => new MultiplyWide(v, a, b), "t", p.Type.Pir!)];
+                }
+                case CarryStep c: {
+                    var (a, b, into) = (One(c.A), One(c.B), One(c.In));
+                    var (word, over) = (new Value(Fresh("t"), PType.Of(Kind.U64)), new Value(Fresh(c.Borrow ? "borrow" : "carry"), PType.Bool));
+                    Add(new Carry(word, over, c.Borrow, a, b, into));
+                    return [word, over];
                 }
                 case SymbolAddress s:
                     return [Emit(v => new AddressOf(v, s.Symbol), "p", PType.Ptr)];
@@ -601,6 +612,10 @@ public sealed class Lowering {
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
             }
         }
+
+        /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>
+        (Value Base, int Offset) Address(Expr at) =>
+            at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low <= int.MaxValue ? (One(a.From), (int)n.Range.Low) : (One(at), 0);
 
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {

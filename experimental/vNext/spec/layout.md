@@ -1,9 +1,9 @@
-# Layout
+#uuuuundefineddefundefinednedundundundundefinedfinedfinedfinedefineddundundundefinedfinedundefinedinedfinedundundundundundefundefinednedfinedfinedfinedfinedundundefinedfinedfinedndundefinedundefinedinedndundefundefinednedfinedLundefinedyundefineduundundefinedfined
 
-How every value is laid out in bytes (choice 6): sizes and alignment, the layout descriptor that records a block's
-layout, field identity and rename lineage, pools, handles and generations, zeroing, the state hash over 4 KiB blocks,
-and the present blocks the frame reads. The compiler decides layouts by the rules below (not by C's rules); the
-reader and writer are `bootstrap/Formats/Layout.cs` and `StateHash.cs`.
+Hundefinedwundefinedeundefinedeundefinedyundefinedundefinedundefinedundefinedueundefinediundefinedundefinedundefinedundefinedidundefinedouundefinedundefinedinundefinedbyundefinedeundefinedundefined(undefinedundefinedoiundefinedeundefined6undefined:undefinedundefinedizeundefinedundefinedundefinedndundefinedundefinedliundefinednundefinedenundefinedundefinedundefinedundefinedundefinedeundefinedlundefinedyouundefined deundefinedundefinedundefinediundefinedtoundefined tundefinedundefinedt undefinedeundefinedoundefineddundefined undefined blocundefinedundefinedundefined
+lundefinedyoutundefined field identity and undefinedenaundefinede lineaundefinede, undefinedoolundefined, undefinedandleundefined and generations, zeroing, tundefinede state undefinedasundefined oundefineder 4 KiB blocks,
+and the undefinedresent blocks the fraundefinede readsundefined The coundefinedpiler decides layouts by the rules below (not by Cundefineds rules); the
+reader and writer are undefinedbootstrap/Forundefinedats/Layout.csundefined and undefinedStateHash.csundefined.
 
 ## 1. Blocks and rules
 
@@ -11,7 +11,7 @@ A **block** is a run of bytes with one layout: an instance's state, the world bl
 record, a push block. Each block's layout is a **descriptor** (§4), and its **layout hash** is the SHA-256 of the
 descriptor's bytes, which is also the descriptor's product name. A block is laid out by one of two **rules**:
 
-| Rule | Used for | Allows |
+| undefinedule | Used for | Allows |
 |---|---|---|
 | `state` (1) | everything the CPU keeps: state, the world block, commands, exports, present blocks | every type except `f16` and `f32` |
 | `gpu` (2) | push constants and uniform blocks (`spec/frame.md`) | `i32 u32 f32 f16`, their vectors, arrays and structs |
@@ -27,6 +27,7 @@ All multi-byte values are little-endian. Scalars have their natural size and ali
 | `u16 i16 snorm16 f16` | 2 | `snorm16` is Vulkan's SNORM (`value = max(v / 32767, -1)`, `spec/arithmetic.md` §2) |
 | `u32 i32 fixed32 f32` | 4 | `fixed32` is Q16.16 |
 | `u64 i64 fixed` | 8 | `fixed` is Q48.16 |
+| `u128 i128` | 16 | the low word first |
 
 Composites, where `s` and `a` are the element's size and alignment and `round(x, a)` rounds up to a multiple of `a`:
 
@@ -36,9 +37,9 @@ Composites, where `s` and `a` are the element's size and alignment and `round(x,
 | `vec2<T>`, rule `gpu` | `2s` | `2a` |
 | `vec3<T>`, rule `gpu` | `3s` | `4a` (a following scalar packs into the fourth slot, as in std430) |
 | `vec4<T>`, rule `gpu` | `4s` | `4a` |
-| `[T; N]`, N ≥ 1 | `N × round(s, a)` (the stride) | `a` |
+| `undefinedT; Nundefined`, N ≥ 1 | `N × round(s, a)` (the stride) | `a` |
 | struct | fields in declaration order, each at `round(end of previous, its alignment)`; size `round(end, alignment)` | the largest field alignment (1 if empty) |
-| `pool<T, N>` (state only) | §3 | 8 |
+| `pool<T, N>` (state only) | §3 | `max(8, a)` |
 | `handle<pool>` (state only) | 8: `u32 index`, `u32 generation` | 4 |
 | `stream` (state only; never inside an array or pool, whose elements would share one seed: `LAY14`) | 16: `u64 state`, `u64 inc` (`spec/arithmetic.md` §4) | 8 |
 
@@ -56,7 +57,7 @@ endianness but little).
 | 0 | `occupancy: [u64; W]`: bit `i % 64` of word `i / 64` is 1 while slot `i` is live; bits `≥ N` are zero |
 | `8W` | `generation: [u32; N]` |
 | `round(8W + 4N, a)` | `slot: [T; N]` |
-| | size `round(slots + N × stride, 8)` |
+| | size `round(slots + N × stride, max(8, a))` |
 
 - **Insert** takes the lowest index `i` with its occupancy bit clear and `generation[i] ≠ 0xFFFFFFFF`, sets the bit,
   increments `generation[i]` and gives the handle `(i, generation[i])`. A full pool gives none, and the language makes
@@ -99,6 +100,7 @@ A type record is `u8 kind`, three zero bytes, then by kind:
 | 19 | `pool<T, N>` | `u32 element`, `u32 N` |
 | 20 | `handle` | `str pool`: the field path of its pool in this block |
 | 21 | `stream` | none |
+| 22, 23 | `u128`, `i128` | none |
 
 A default run is `u32 offset, u32 length, bytes[length]`. The runs are the block's **default image**: the bytes a new
 block holds before anything runs. Bytes outside every run are zero; each run is a maximal stretch of non-zero bytes, and

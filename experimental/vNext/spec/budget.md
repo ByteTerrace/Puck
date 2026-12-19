@@ -37,7 +37,7 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name: code
 ```
 
 **An operation** (`tick ops`) is one lane of one PIR instruction's result on the longest path, or of what a store
-writes. Constants, proved facts, moves between lanes and a region's end are free. An `if` costs 1 and its dearer arm, a
+writes; a sum with its carry is one. Constants, proved facts, moves between lanes and a region's end are free. An `if` costs 1 and its dearer arm, a
 loop its bound times its body and 2, a call 1 and its callee. **A frame operation** is one of a pass's five commands
 (begin, bind, push, draw, end), one pushed value or one barrier. **The stack** of a function is its frame, with the
 return address and `rbp`, and its deepest callee's; a foreign function or host entry is charged 64 KiB. Another module's

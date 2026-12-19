@@ -115,7 +115,7 @@ sealed class Lowering {
         string where = $"@{f.Name}";
         switch (instr) {
             case Const c:
-                env[c.Result.Name] = cfg.Constant(c.Result.Type, [.. c.Lanes.Select(b => c.Result.Type.Kind == Kind.Bool ? (b != 0 ? 1UL : 0UL) : Lane32(b))]);
+                env[c.Result.Name] = cfg.Constant(c.Result.Type, [.. c.Lanes.Select(b => c.Result.Type.Kind == Kind.Bool ? (b != 0 ? 1UL : 0UL) : Lane32((ulong)b))]);
                 break;
             case Binary b: {
                 var (x, y) = Broadcast(Get(b.A), Get(b.B));

@@ -158,7 +158,7 @@ public static class ParallelMove {
 /// belongs; rax, rdx, r10, r11, xmm14 and xmm15 are its own. Fixed-point sequences are spec/arithmetic.md's rules:
 /// the exact result in 128 bits, rounded once to even, then saturated; what saturates is out of the way, at the end.
 /// </summary>
-public sealed class Emitter {
+public sealed partial class Emitter {
     const Gpr Rax = Gpr.Rax, Rdx = Gpr.Rdx, R10 = Gpr.R10, R11 = Gpr.R11;
     const ulong MaxFixed = long.MaxValue;
 
@@ -321,6 +321,15 @@ public sealed class Emitter {
             case Code.Call:
                 Call(o);
                 break;
+            case Code.Arith when Selector.Wide(o.Kind):
+                WideArith(o);
+                break;
+            case Code.MultiplyWide:
+                MultiplyWide(o);
+                break;
+            case Code.Carry:
+                Carry(o);
+                break;
             case Code.Arith when o.Kind == Kind.F32:
                 FloatArith(o);
                 break;
@@ -401,7 +410,7 @@ public sealed class Emitter {
                 var d = Target(o.Defines[0], Rax);
                 var size = Selector.Size(o.Kind);
                 a.Address(R11, Mem.Of(o.Symbol));
-                var at = o.Uses[0].IsConstant ? new Mem(R11, (int)o.Uses[0].Constant * size) : new Mem(R11, 0, Read(o.Uses[0], Rax), (byte)size);
+                var at = o.Uses[0].IsConstant ? new Mem(R11, (int)o.Uses[0].Constant * size + o.Number) : new Mem(R11, o.Number, Read(o.Uses[0], Rax), (byte)size);
                 if (o.Kind == Kind.F32) {
                     a.Load(Rax, at, 4, false);
                     Write(o.Defines[0], Rax);
@@ -450,6 +459,10 @@ public sealed class Emitter {
         }
         ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), SpotOf(p, false))));
     }
+
+    /// <summary>Whether an address's own arithmetic advances it: by a constant that fits, or by a stride it can scale.</summary>
+    internal static bool ByAddress(Operation o) => o.Number is 1 or 2 or 4 or 8
+        || (o.Uses[1].IsConstant && (Int128)(long)o.Uses[1].Constant * o.Number is var bytes && bytes >= int.MinValue && bytes <= int.MaxValue);
 
     void Advance(Operation o) {
         var (from, by, d) = (o.Uses[0], o.Uses[1], Target(o.Defines[0], Rax));
@@ -958,6 +971,9 @@ public sealed class Emitter {
 
     /// <summary>Sets the flags for a compare, and says which condition holds it.</summary>
     Cc Compared(Operation o) {
+        if (Selector.Wide(o.Kind)) {
+            return PairCompared(o);
+        }
         var x = Read(o.Uses[0], Rax);
         if (o.Uses[1] is { IsConstant: true, Constant: 0 } && o.Cmp is Cmp.Eq or Cmp.Ne) {
             a.Test(x, x);
