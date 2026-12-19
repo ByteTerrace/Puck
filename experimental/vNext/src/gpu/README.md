@@ -17,7 +17,7 @@ over the memory asks for `size(Gpu.Block)` (the node's `Frames`, `room`). A call
 touches, so a call says what it may write. There is no facade: the node calls the module whose work it wants done.
 
 **Ownership.** The platform thread opens before the helpers start and closes after they join. While they run, a resize can only request
-a check. The frame thread hands a swapchain to the worker by writing `go` after a failed acquire or a submitted frame. The worker
+a check. The frame thread hands a swapchain to the worker by writing `go` when it has no image to submit. The worker
 publishes the next chain before setting `built`. A timeout ends the wait, with the chain still in the worker's hands.
 The frame thread publishes a retiring chain's last use through `released`. Each slot remembers what its submission
 fence covers: the previous presentation of the image it acquired and waited on, and with it earlier chains on the same queue.
@@ -49,8 +49,7 @@ data is a byte range of raw words, fixed-point values or floats. The pacer clear
 after another. To use more of Vulkan, name it in `bootstrap/Vulkan/engine.txt` and run the tool.
 
 The list pins the full header version. An explicit registry of another version is refused. A named union requires one member
-with the union's size and alignment. Bit fields and nested arrays are refused with the member name. The SDK-dependent laws
-report missing prerequisites separately.
+with the union's size and alignment. Bit fields and nested arrays are refused with the member name.
 
 **The shape of a call.** What one command is given lies in one struct on the stack of the function that makes the call
 (`PipelineCall`, `Submission`, `Presentation`), and a function that takes it by reference fills it and calls.

@@ -20,8 +20,7 @@ import Vk
 
 const none: u32 = 0xFFFFFFFF
 
-/// How far the frame thread got with the current slot. Only a successful submission consumes the acquire semaphore and
-/// arms the fence.
+/// How far the frame thread got with the current slot. A submit reporting device loss counts as submitted for teardown.
 export enum SlotState: u32 { submitted = 0 acquired = 1 reset = 2 }
 
 /// A frame slot: the commands of one frame in flight.
@@ -280,7 +279,7 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
 }
 
 fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
-  // A resize only sets rebuild. The two handovers follow a failed acquire or a successful submit, never a held image.
+  // A resize only sets rebuild. The frame never hands over a held image.
   // A timed-out handover still owns current until built, so no late answer can overtake a retry.
   if g.swapchains.built == 0 or g.device.lost != 0 { return false }
   if g.state != SlotState.submitted {
