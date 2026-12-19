@@ -192,9 +192,9 @@ public static partial class Step4LinuxLaws {
     /// display's rate.
     /// </summary>
     [Law("step4/replay", Slow = true)]
-    public static void Replay() => Replayed(MappedModules.Node.Value);
+    public static void Replay() => Replayed(MappedModules.Node.Value, "step4/replay");
 
-    static void Replayed(Puck.Compiler.Compiled node) {
+    static void Replayed(Puck.Compiler.Compiled node, string law) {
         var windows = OperatingSystem.IsWindows();
         if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the replay's window needs an X server");
@@ -258,7 +258,7 @@ public static partial class Step4LinuxLaws {
             }
         }
         var ticks = lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).ToList();
-        M2.Record($"slice-{first.Plan.Hash}", "step4/replay", ticks, ("world plan", first.Plan.Hash.ToString()), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        M2.Record($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, ticks, ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
@@ -303,7 +303,7 @@ public static partial class Step4LinuxLaws {
 
     /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>
     [Law("step4/replay-silent", Slow = true, Most = 144)]   // two nodes, the stub and the slice compiled, and the model of every tick
-    public static void ReplaySilent() => Replayed(WinDeskLaws.Silent());
+    public static void ReplaySilent() => Replayed(WinDeskLaws.Silent(), "step4/replay-silent");
 
     /// <summary>step4/replay nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
     [Law("step4/gamescope-replay", Slow = true)]
