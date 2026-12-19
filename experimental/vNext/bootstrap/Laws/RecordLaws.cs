@@ -54,13 +54,14 @@ public static partial class StubLaws {
             var now = InstallRecord.Of(store);
             Assert.Equal((2ul, second.Name, theirs), (now.Sequence, now.Manifest, now.Worlds.Single()), "the release this copy installed, and the checkpoint the other kept");
         }
-        await using (var channel = new TestChannel()) {
+        foreach (var advance in new[] { 1ul, 0ul }) { // another change, or a backup with the same number
+            await using var channel = new TestChannel();
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, worlds: [("slice", plan)]);
-            var store = StoreAt("copies-world", channel, a);
+            var store = StoreAt($"copies-world-{advance}", channel, a);
             File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));       // so this copy asks for it, between reading the record and making its world
             channel.Requested = path => {
-                if (path.StartsWith("/o/", StringComparison.Ordinal) && InstallRecord.Of(store) is var r) (r with { Number = r.Number + 1, Worlds = new[] { theirs } }).Write(store);
+                if (path.StartsWith("/o/", StringComparison.Ordinal) && InstallRecord.Of(store) is var r) (r with { Number = r.Number + advance, Worlds = new[] { theirs } }).Write(store);
             };
             Says(await Task.Run(() => Run("run", store)), 0, "release 1\n", "the first launch");
             Assert.Equal(theirs, InstallRecord.Of(store).Worlds.Single(), "the world the other copy made, and its checkpoint");

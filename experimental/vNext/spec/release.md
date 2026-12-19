@@ -129,7 +129,7 @@ Contention and a full or read-only store do not by themselves mean the disk lack
 ### Replacing the record
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
-   `lock` for a single change. Under `lock`, compare the record's number with that of the copy used to prepare the
+   `lock` for a single change. Under `lock`, compare the record's number and digest with those of the copy used to prepare the
    change. On mismatch retry from the new record. Even first install checks absence under this lock.
 2. Sync the copy relied on, since a writer killed before its flush can have left it in memory alone. Write the other
    in place (recreate an overlong damaged copy so nothing follows the digest) and sync it and the root directory:

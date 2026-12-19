@@ -197,7 +197,7 @@ fn spoil(root: ptr, copy: u32) -> bool {
   return write_copy(root = root, copy = copy, bytes = nothing, count = 16) == Replaced.kept
 }
 
-// Puts r in the place of the record that has its number, as read gave it, or where there is none for number 0.
+// Puts r in the place of the record with its original number and digest, or where there is none for number 0.
 export fn replace(root: ptr, r: &Record) -> Replaced {
   let lock = take_lock(root = root)
   if lock == 0 { return Replaced.refused }
@@ -212,7 +212,10 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
     return if r.number == 0 and may_begin(root = root) then write_both(root = root, r = &r, first = 0)
         else Replaced.refused
   }
-  if now.number != r.number { return Replaced.changed }
+  // A backup or a change seen before a failed flush can have the same number.
+  if now.number != r.number or not Bytes.equal(a = address(now.digest), b = address(r.digest), count = 32) {
+    return Replaced.changed
+  }
   // A writer killed before its flush can have left this copy in memory alone, and the other is about to be written over.
   let path = stack(1024)
   path_of(root = root, copy = relied, out = path)
