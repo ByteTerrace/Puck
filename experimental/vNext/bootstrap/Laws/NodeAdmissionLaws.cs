@@ -101,7 +101,7 @@ public static class NodeAdmissionLaws {
         Stop(h);
         Assert.Equal((5UL, 3UL), (h.Number("worlds[0]/tick"), h.Number("worlds[0]/state")), "dormant at the last tick");
         Assert.Equal((1, 3, 0UL), (h.Mapped, h.Views, h.Number("worlds[0]/candidate/state")), "a switch past the recording's end leaves no pending plan");
-        Assert.True(h.Log.Any(l => l.Contains("refused prepare", StringComparison.Ordinal)), "the release has a refusal");
+        Assert.True(h.Log.Any(l => l.Contains("refused prepare NOD13", StringComparison.Ordinal)), "the release has a refusal");
     }
 
     [Law("node/retirement-limit")]
@@ -158,7 +158,8 @@ public static class NodeAdmissionLaws {
         Assert.True(released, "a frame released its old plan");
         Assert.Equal((int)Product.Plan.Budget.MaxRetiring, peak, "retiring generations never exceed the node plan's limit");
         for (var i = 0; i < worlds.Length; i++) {
-            Assert.Equal(2UL, h.Number($"worlds[{i}]/reports"), $"world {i} switched without waiting for another offer");
+            var switched = Enumerable.Range(1, 16).Where(t => TickInput.Decode(h.Sealed(i, (ulong)t)).Switch == Next).ToArray();
+            Assert.True(switched.Length == 1 && switched[0] is 5 or 10, $"world {i} switches at its named tick or the first one after a frame leaves, got [{string.Join(", ", switched)}]");
         }
     }
 }
