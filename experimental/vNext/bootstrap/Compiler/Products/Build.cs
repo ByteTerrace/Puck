@@ -58,7 +58,7 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     /// <summary>What is wrong with the examples.</summary>
     public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
     public bool Migrates => Migrate != Block.None;
-    /// <summary>The declared interface this module implements, or null: its interface product is that one's.</summary>
+    /// <summary>The declared interface this module implements, or null: it binds by the declared hash.</summary>
     public string? Implements { get; init; }
     public IReadOnlySet<string> Takes { get; init; } = new HashSet<string>();
     public bool Allows(ModuleProduct m) => !m.Interface.Raw || m.Name == Name || Takes.Contains(m.Name);
@@ -107,7 +107,7 @@ public static class Builder {
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
             exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack)) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty } : null!).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
-        // An implementation's interface is the declared one, once it conforms: so every implementation has one hash.
+        // The declaration fixes the binding hash. The module still reports its own raw status.
         if (implemented is not null) {
             face = InterfaceChecker.Conform(face, implemented);
         }
@@ -120,7 +120,7 @@ public static class Builder {
                 bytes[d] = b;
                 return d;
             }
-            Add(face.Encode());
+            bytes[face.Hash] = face.Encode();
             var exports = exported.Select(e => (e, Linker.SignatureOf(signatures[e]))).ToList();
             if (symbol.Migrate is not null) {
                 // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.

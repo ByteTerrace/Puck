@@ -77,7 +77,7 @@ public static class Composer {
             diagnostics.Add("W011", world.Source, limit.Span, $"'worlds' is {owner.Worlds}, and the world table in {entry.Module}'s state holds {table.Count}; make them one number", new Edit(limit.Span, $"{table.Count}"));
             return null;
         }
-        var root = world.Node is null ? null : modules[world.Instances[0].Module];
+        var root = world.Node is null ? null : modules[world.Instances.Single(i => i.Key == world.Node.Entry).Module];
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? Denied(ModuleProduct m) {
             if (!seen.Add(m.Name)) return null;

@@ -132,7 +132,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 rest.U64((ulong)(v & ulong.MaxValue)).U64((ulong)(v >> 64));
             }
         }
-        return new ByteWriter().Bytes(Magic).Str(module).U8(raw ? 1 : 0).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+        return new ByteWriter().Bytes(Magic).Str(module).U8(contract is null ? raw ? 1 : 0 : 2).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
     static void WriteNames(ByteWriter w, Seq<string> names) {
@@ -148,7 +148,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var raw = r.U8("raw");
-        Require.That(raw <= 1, "PLN99", "invalid raw flag; compile the module again");
+        Require.That(raw <= 2, "PLN99", "invalid raw flag; compile the module again");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -183,7 +183,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             constants.Add(new InterfaceConstant(name, type, values.ToArray()));
         }
         r.End("PLN99");
-        return new ModuleInterface(module, inputs.ToArray(), exports.ToArray(), types.ToArray(), constants.ToArray(), raw == 1);
+        var face = new ModuleInterface(module, inputs.ToArray(), exports.ToArray(), types.ToArray(), constants.ToArray(), raw == 1);
+        return raw == 2 ? face.ForImplementation(true) : face;
     }
 
     static Ty At(ref ByteReader r, List<Ty> table) {

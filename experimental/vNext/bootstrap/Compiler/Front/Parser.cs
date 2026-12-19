@@ -13,7 +13,7 @@ public sealed class Parser {
     };
 
     internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example"];
-    static readonly string[] Tops = ["raw", "module", "interface", "world", "node"];
+    static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
     const int MaxDepth = 200;
@@ -47,7 +47,8 @@ public sealed class Parser {
     string Word => tokens[at].Kind == TokenKind.Name ? source.Slice(tokens[at].Span) : "";
     bool Is(string word) => Word == word;
     /// <summary>A module, interface, world or node begins here, so whatever is open has ended.</summary>
-    bool StartsTop => Tops.Contains(Word);
+    bool StartsRaw => Is("raw") && KindAt(1) == TokenKind.Name && source.Slice(tokens[at + 1].Span) == "module";
+    bool StartsTop => StartsRaw || Tops.Contains(Word);
 
     int Mark() => pending.Count;
 
@@ -146,7 +147,7 @@ public sealed class Parser {
 
     void File() {
         while (Kind != TokenKind.End) {
-            if (Is("module") || Is("raw")) {
+            if (Is("module") || StartsRaw) {
                 Module();
             } else if (Is("world")) {
                 World();
@@ -202,10 +203,8 @@ public sealed class Parser {
         if (Is("raw")) {
             Take();
             Close(m, SyntaxKind.Raw);
-            Keyword("module");
-        } else {
-            Take();
         }
+        Take();
         DeclaredName("the module", "Main");
         if (Is("implements")) {
             Take();

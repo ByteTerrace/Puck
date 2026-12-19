@@ -106,7 +106,7 @@ public static partial class FrontLaws {
           if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
           return Kinds.grow(s = &p) & Kinds.sizes[1]
         }
-        module Kinds
+        raw module Kinds
         export struct Shape { side: u32 }
         export set Use: u32 { read = 1 write = 2 }
         export enum Place: u8 { left = 0 right = 1 }
@@ -124,6 +124,7 @@ public static partial class FrontLaws {
         ("E012", Desk, "fn raise", "fn write(p: ptr) { store(u32, p, 1) } fn raise"),
         ("E012", Desk, "fn raise", "fn next(p: ptr) -> ptr { return p + 4 } fn raise"),
         ("E012", Desk, "fn raise", "fn pass_on(p: ptr) -> ptr { return p } fn raise"),
+        ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(p: ptr) { use(p = p) } fn raise"),
         ("E012", Desk, "fn raise", "fn take(s: &Seat) -> ptr { return address(s.score) } fn raise"),
         ("E012", Desk, "fn raise", "cell context fn raise"),
         ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(s: &Seat) { use(p = &s) } fn raise"),
