@@ -6,7 +6,7 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 
 | Module | What |
 |---|---|
-| `Stub` | the entry and its verbs: the launch from the install record, the update from the channel, the first install's acceptance, and verbs a person runs (`put`, `get`, `fetch`, `range`, `head`, `plan`, `image`, `map`, `manifest`, `certificate`) |
+| `Stub` | `run` launches the installed release, checks the channel for updates and takes `--record` and `--play`. The selector invokes `first` to accept the first release. |
 | `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready`, `quit` and `checkpoint`. Entries 23 to 25 (`stage_stub`, `spawn`, `install`) are still stand-ins that return failure |
 | `Map`, `Pkm`, `Plan`, `Pool` | the two-phase map (`spec/image.md` §5) into the image pool, the image and plan readers |
 | `Gates` | the 64 gates' table (`spec/abi.md` §6); their bodies are in each os module |
@@ -88,13 +88,12 @@ the bound; a row without one rests on the code named.
 | | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` takes each family once and reads the entire schedule, up to 16 switches for each of 16 plays |
 | | a server | a request's `Host`, 4,096 bytes with the rest | `Cas.endpoint` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and in the record |
 | | a channel | the request path | `Cas.channel_ok` checks 1 to 32 of a-z, 0-9 and - on install and on every read |
-| the selector | the stub's arguments | 2,048 bytes | a root of 512, then arguments of 1,023: each place lies past the last (`stub/selector-long-server`) |
+| the selector | the stub's arguments | 2,048 bytes | a root of 512, an optional server of 21, the trial flag, selection flag and digest all fit |
 | the install record | the file | 65,536 bytes | `Cas.read_install`: the record's bounds, `spec/release.md` §4 (`stub/record-bounds`) |
 | | its names, sequence, channel, server | 80, 20 digits, 32, 64 | each copy's own count; a name is read as hex before it is used |
 | | its worlds | 128 bytes each, 120 | `launch_installed` refuses a family over 64 bytes, and reads no line past the record's end |
 | | a new record | 65,536 bytes | each loop stops a longest line, 271 bytes with its newline, short of the end; `Cas.replace_install` refuses one past the record's bounds |
 | the network | a response's head | 16,384 bytes | `Http.more` asks for what is left; a head over 8,192 is `CHN07` |
-| | an ETag | 64 bytes of 128 | `Http.head` takes 2 to 66 with its quotes |
 | | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, code 12 when that is larger |
 | | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
 | | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |

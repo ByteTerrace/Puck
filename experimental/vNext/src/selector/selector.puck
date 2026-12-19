@@ -435,7 +435,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say(text = "refused REL03: the digest is not 64 lowercase hex digits\n")
     return 1
   }
-  let code = Http.object(server = server, root = root, name = digest, most = program_most, chunk = 0)
+  let code = Http.object(server = server, root = root, name = digest, most = program_most)
   if code == 9 {
     say(text = "refused: the channel's bytes for the pinned digest do not hash to it\n")
     return 1
