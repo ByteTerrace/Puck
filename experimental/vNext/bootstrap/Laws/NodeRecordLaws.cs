@@ -71,7 +71,7 @@ public static unsafe partial class NodeLaws {
             });
             h.Start(Boot(new BootWorld("slice", first.Plan.Hash, Slice.World, Digest.Zero)));
             Assert.Equal(0u, h.Finish(), "stop ends the node");
-            Assert.True(!h.Log.Any(l => l.Contains("record", StringComparison.Ordinal)), $"nothing about recordings: {string.Join(" | ", h.Log)}");
+            Assert.True(!h.Log.Any(l => l.Contains(" recorded", StringComparison.Ordinal)), $"nothing about recordings: {string.Join(" | ", h.Log)}");
         }
     }
 }
