@@ -26,7 +26,8 @@ public static unsafe partial class NodeLaws {
 
         /// <summary>What befalls a run, and how many objects nobody names it may leave behind: a checkpoint with its snapshot for each thing cut short.</summary>
         static readonly (string What, int Left)[] Fates = [
-            ("nothing", 0), ("an older record put back", 0), ("killed after rename", 2), ("quit during replacement", 0), ("a slow save across an update", 0),
+            ("nothing", 0), ("an older record put back", 0), ("killed after rename", 2), ("quit during replacement", 0), ("killed after replacement", 0), ("repair refused", 2),
+            ("a slow save across an update", 0), ("a snapshot held", 0),
             ("killed", 2), ("killed in a write", 2), ("a power cut", 2), ("a step refused", 2), ("the disk full for a while", 2),
             ("a quit in a save", 0), ("another copy takes a world", 6), ("the record gone for a while", 4),
         ];
@@ -46,7 +47,7 @@ public static unsafe partial class NodeLaws {
         int at, step, left;
         Random times = null!;
         string started = "";
-        bool dead, unsynced;
+        bool dead, unsynced, refused;
         ulong fullUntil, copying;
         Checkpoint? held;
         readonly InstalledCheckpoint?[] line = new InstalledCheckpoint?[2];
@@ -72,7 +73,7 @@ public static unsafe partial class NodeLaws {
         bool Stands(Digest checkpoint) => Whole(checkpoint) && Whole(Snapshot(checkpoint));
         HashSet<Digest> InStore() => [.. Directory.GetFiles(Path.Combine(store.Path, "objects")).Select(f => Digest.Parse(Path.GetFileName(f), "LAW", "object"))];
         /// <summary>The objects that a record's worlds go on from.</summary>
-        IEnumerable<Digest> Named(string record) => InstallRecord.Parse(record).Checkpoints.SelectMany(l => new[] { l.Checkpoint, l.Older }).Where(n => !n.IsZero && !bad.Contains(n)).SelectMany(n => new[] { n, Snapshot(n) });
+        IEnumerable<Digest> Named(string record) => InstallRecord.Parse(record).Checkpoints.SelectMany(l => new[] { l.Checkpoint, l.Older }).Where(n => !n.IsZero && (!bad.Contains(n) || Stands(n))).SelectMany(n => new[] { n, Snapshot(n) });
 
         /// <summary>The line after a run that went on from a checkpoint made another, by the table in spec/release.md §4; null where the line must stay.</summary>
         static InstalledCheckpoint? Next(InstalledCheckpoint? line, Digest world, Digest from, Digest name) =>
@@ -87,13 +88,14 @@ public static unsafe partial class NodeLaws {
             (fate, left) = Fates[run % Fates.Length];
             (step, at, dead, fullUntil) = (0, random.Next(1, steps), false, 0);
             // The player has put back the record of the run before: it is played once more, and each of its saves is in the store already.
-            var twice = fate is "an older record put back" or "quit during replacement";
+            refused = false;
+            var twice = fate is "an older record put back" or "quit during replacement" or "repair refused";
             times = new(seed + (7919 * (twice ? run - 1 : run)));
             if (fate == "an older record put back") {
                 File.WriteAllText(Install, started);
                 Happened();
             }
-            unsynced = run > 0 && random.Next(4) == 0 && fate is not ("killed after rename" or "quit during replacement");
+            unsynced = run > 0 && random.Next(4) == 0 && fate is not ("killed after rename" or "quit during replacement" or "a snapshot held");
             if (fate != "quit during replacement") {
                 unsettled.Clear();
             }
@@ -110,7 +112,10 @@ public static unsafe partial class NodeLaws {
                 line[w] = InstallRecord.Parse(start).Checkpoints.SingleOrDefault(l => l.World == worlds[w]);
                 from[w] = Digest.Zero;
                 if (line[w] is { } l) {
-                    if (!twice && !l.Older.IsZero && Stands(l.Checkpoint) && random.Next(4) == 0) {
+                    if (fate == "repair refused" && w == 0) {
+                        File.Delete(ObjectAt(Snapshot(l.Checkpoint)));
+                        bad.Add(l.Checkpoint);
+                    } else if (!twice && !l.Older.IsZero && Stands(l.Checkpoint) && random.Next(4) == 0) {
                         Damage(l.Checkpoint);
                     }
                     from[w] = Stands(l.Checkpoint) ? l.Checkpoint : l.Older;
@@ -143,7 +148,7 @@ public static unsafe partial class NodeLaws {
         }
 
         void Play(int run) {
-            var end = (ulong)(times.NextDouble() * 1.5 * Minute) + (5 * Minute / 2);
+            var end = fate == "a snapshot held" ? 5 * Minute : (ulong)(times.NextDouble() * 1.5 * Minute) + (5 * Minute / 2);
             var change = fate is "another copy takes a world" or "the record gone for a while" ? Second + (ulong)(random.NextDouble() * 1.5 * Minute) : ulong.MaxValue;
             var back = ulong.MaxValue;
             var (away, moved) = (Install + ".away", 0UL);
@@ -210,7 +215,7 @@ public static unsafe partial class NodeLaws {
             }
         }
 
-        bool MayLose => fate is "a step refused" or "the disk full for a while" or "the record gone for a while";
+        bool MayLose => fate is "repair refused" or "a step refused" or "the disk full for a while" or "the record gone for a while";
 
         void Happened() => happened[fate] = happened.GetValueOrDefault(fate) + 1;
 
@@ -240,7 +245,7 @@ public static unsafe partial class NodeLaws {
                 }
                 // Die with the checkpoint visible but its name still at risk. Play the very same ticks again, then quit while publishing it.
                 var now = ++step == at;
-                if (fate == "killed after rename" && what == "syncdir" && unsettled.Any(IsCheckpoint)) {
+                if (what == "syncdir" && ((fate == "killed after rename" && unsettled.Any(IsCheckpoint)) || (fate == "killed after replacement" && records.Count > 1))) {
                     Happened();
                     dead = true;
                     h.Quit();
@@ -249,6 +254,13 @@ public static unsafe partial class NodeLaws {
                 if (fate == "quit during replacement" && what == "rename" && to == Root + "/install" && h.Number("saver/word") == 2) {
                     Happened();
                     h.Quit();
+                }
+                // Having mended the missing snapshot, fail the checkpoint write. Or refuse the first deletion of a held snapshot.
+                if (!refused && ((fate == "repair refused" && what == "create" && Stands(line[0]!.Checkpoint)) ||
+                    (fate == "a snapshot held" && what == "remove" && path.StartsWith(Root + "/objects/", StringComparison.Ordinal) && new FileInfo(path).Length != Checkpoint.Size))) {
+                    Happened();
+                    refused = true;
+                    return 1;
                 }
                 if (now && ((fate == "killed in a write" && what != "write") || (fate == "a quit in a save" && h.Number("saver/word") != 1))) {
                     (now, at) = (false, at + 1);                            // not a step it can befall: the next
@@ -345,7 +357,7 @@ public static unsafe partial class NodeLaws {
             Assert.Equal(played, snapshot.Length == arena.Length + PlaySnapshot.HeaderSize, "a save made in play has a name of its own");
             Assert.True(unsynced || !unsettled.Overlaps([name, c.Snapshot]), "what a record names is on the disk before it");
             var idle = Unnamed(made.Where(store.Has), records[^1], text);
-            Assert.True(unsynced || idle <= left + (fate == "a quit in a save" ? 2 : 0), $"{idle} objects that no record names are in the store still");
+            Assert.True(unsynced || idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate == "a quit in a save" ? 2 : 0), $"{idle} objects that no record names are in the store still");
             var copied = held is null ? h.Now : copying;
             held = null;
             var since = copied - kept[w];
