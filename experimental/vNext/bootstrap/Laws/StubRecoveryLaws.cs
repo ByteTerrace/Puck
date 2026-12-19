@@ -93,8 +93,7 @@ public static partial class StubLaws {
         Assert.True(failed.Exit == 0 && failed.Output.EndsWith("release 1\n", StringComparison.Ordinal)
             && next.Output.Contains(Promotion(b.Hex), StringComparison.Ordinal) && RecordOf(store).Sequence == 2,
             $"a failure to start costs no attempt:\n{pending}{failed.Output}then {next.Output}");
-        Assert.True(refused.Exit != 0 && refused.Output.Contains(StubFile(store, a.Hex).Replace('\\', '/'), StringComparison.Ordinal)
-            || refused.Exit != 0 && refused.Output.Contains(a.Hex, StringComparison.Ordinal), "the selector names the program it cannot start");
+        Assert.True(refused.Exit != 0 && refused.Output.Contains(a.Hex, StringComparison.Ordinal), "the selector names the program it cannot start");
     }
 
     [Law("stub/tried-sequence", Slow = true)]
@@ -153,6 +152,67 @@ public static partial class StubLaws {
         var child = Array.IndexOf(paths, $"{store}/stubs/{b.Hex}");
         var parent = Array.IndexOf(paths, $"{store}/stubs");
         Assert.True(child >= 0 && parent > child && Array.LastIndexOf(paths, store) > parent, $"sync the placed program's directory through the store: {ran.Output}");
+    }
+
+    [Law("stub/trial-during-download", Slow = true)]
+    public static void TrialDuringDownload() => TrialDuringDownloadAsync().GetAwaiter().GetResult();
+
+    static async Task TrialDuringDownloadAsync() {
+        var (a, b) = (StubA, StubB);
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var store = StoreAt("trial-during-download", channel, a);
+        var second = channel.Release(2, b.Bytes);
+        Ran? other = null;
+        channel.Answer = async (path, _, _) => {
+            if (path == $"/o/{second.Nodes[0].Hash}") {
+                channel.Answer = null;
+                other = await Task.Run(() => Select(store));
+            }
+            return false;
+        };
+        var late = await Task.Run(() => Select(store));
+        Assert.True(other?.Output.Contains("rolled back the trial stub", StringComparison.Ordinal) == true, "the second copy finished its trial");
+        Assert.True(late.Exit == 0 && late.Output.EndsWith("release 1\n", StringComparison.Ordinal)
+            && !late.Output.Contains("staged", StringComparison.Ordinal), $"the delayed copy respects that failed trial: {late.Output}");
+    }
+
+    [Law("stub/map-arena", Slow = true)]
+    public static void MapArena() {
+        var store = Fresh("arena");
+        var image = ImageOf(Compile("module Entry\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 { return 0 }\n"), "Entry");
+        Put(store, image);
+        var plan = NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0);
+        foreach (var block in new[] { plan.Blocks[1] with { Size = 4096 }, plan.Blocks[1] with { Offset = uint.MaxValue - 63 } }) {
+            var bytes = (plan with { Blocks = new[] { plan.Blocks[0], block } }).Encode();
+            Put(store, bytes);
+            Says(Run("map", store, Hex(Digest.Of(bytes))), 1, "refused: not a plan this platform maps\n", "entry block outside the arena");
+        }
+    }
+
+    [Law("stub/poll-patience", Slow = true)]
+    public static void PollPatience() => PollPatienceAsync().GetAwaiter().GetResult();
+
+    static async Task PollPatienceAsync() {
+        var name = Named("known").ToString();
+        async Task Poll(bool answered) {
+            await using var channel = new HostileChannel();
+            channel.Answer = async (_, stream, token) => {
+                if (answered) {
+                    await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 800000\r\n\r\npart"u8.ToArray(), token);
+                    await Task.Delay(Timeout.Infinite, token);
+                } else {
+                    await Task.Delay(11_000, token);
+                    await HostileChannel.Respond(stream, 304, [], $"ETag: \"{name}\"\r\n");
+                }
+                return true;
+            };
+            var (ran, took) = await Task.Run(() => Timed("head", channel.At, "test", name, "25"));
+            Console.WriteLine($"poll, began answering {answered}: {took.TotalSeconds:F1} s {ran.Output}");
+            Says(ran, answered ? 1 : 0, answered ? "refused CHN01\n" : $"304 {name}\n", "only waiting for an answer gets the extra 25 seconds");
+            Assert.True(took.TotalSeconds < 16, "no extra wait after an answer begins");
+        }
+        await Task.WhenAll(Poll(true), Poll(false));
     }
 
     [Law("stub/argument-bounds", Slow = true)]
