@@ -1,8 +1,8 @@
 bug: FC02 give all interpolated pushes the midpoint
 in: src/gpu/
-- let a = f32(min(alpha, 65536)) / 65536.0
-+ let a: f32 = 0.5
-laws: gpu-win/shape gpu-linux/shape step4/replay step4/replay-silent
+- let a = float32(min(alpha, 65536)) / 65536.0
++ let a: float32 = 0.5
+laws: gpu/calls step4/replay step4/replay-silent
 
 bug: FC08 timestamp every Windows event in microseconds
 in: src/os/win/win.puck
