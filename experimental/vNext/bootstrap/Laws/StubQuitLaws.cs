@@ -339,4 +339,49 @@ public static partial class StubLaws {
             }
         }
     }
+    /// <summary>
+    /// A quit while the stub waits on the channel: 'puck run <store> <server>' asks the channel for its head before it
+    /// launches, and a channel that takes the connection and never answers leaves it in its receive. SIGTERM then ends it
+    /// within two seconds, with 0, whichever thread the kernel gives the signal to: the quit ends the receive, not only the
+    /// node (spec/abi.md §5 entry 28).
+    /// </summary>
+    [Law("stub/quit-in-receive", Slow = true)]
+    public static void QuitInReceive() {
+        if (OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: the receive's quit is Linux's (a signal); Windows' is the quit event");
+        }
+        var (root, _, _) = NodeStore("quit-in-receive");
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var held = new System.Collections.Concurrent.ConcurrentBag<System.Net.Sockets.TcpClient>();
+        _ = Task.Run(() => {
+            while (true) {
+                try { held.Add(listener.AcceptTcpClient()); } catch (System.Net.Sockets.SocketException) { return; } catch (ObjectDisposedException) { return; }
+            }
+        });
+        using var p = Start("run", root, $"127.0.0.1:{port}");
+        try {
+            var watch = Stopwatch.StartNew();
+            while (held.IsEmpty && watch.Elapsed < TimeSpan.FromSeconds(10)) {
+                Thread.Sleep(20);
+            }
+            Assert.True(!held.IsEmpty, "the stub connects to the channel");
+            Thread.Sleep(1000);                          // in its receive, for a head that never comes
+            using (var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!) {
+                kill.WaitForExit();
+            }
+            var quit = Stopwatch.StartNew();
+            var ended = p.WaitForExit(2_000);
+            Console.WriteLine($"quit-in-receive: SIGTERM 1 s into the channel's receive: {(ended ? $"exited {p.ExitCode} after {quit.ElapsedMilliseconds} ms" : "still running 2 s after")}");
+            Assert.True(ended, "the stub ends within 2 s of SIGTERM while it waits on the channel");
+            Assert.Equal(0, p.ExitCode, "and exits 0");
+        } finally {
+            Killed(p);
+            listener.Stop();
+            foreach (var c in held) {
+                c.Dispose();
+            }
+        }
+    }
 }
