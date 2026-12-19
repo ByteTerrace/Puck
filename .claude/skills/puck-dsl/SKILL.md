@@ -13,6 +13,8 @@ For `experimental/vNext` use [its language spec](../../../experimental/vNext/spe
 `[T; N]` state directly and pass `field[..]` to a read-only helper. See
 [shoal](../../../experimental/vNext/worlds/shoal/shoal.puck) and run `front/proofs-hold`,
 `front/refused` and `node/save-life` for indexing, proofs, edits and replay.
+Supply imported modules alongside the world to `puckc compose`. An `example` can call another
+module's pure functions from those sources. See [marks](../../../experimental/vNext/worlds/marks/marks.puck).
 
 | Task | Owner |
 |---|---|
