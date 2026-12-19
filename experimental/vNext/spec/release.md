@@ -132,6 +132,11 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 (`bootstrap/Executables`, one `ExecutableImage` for both); the PE writer's **subsystem is a parameter**:
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
+The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck`, the owner's public key that
+`puck-channel root` prints, and the laws link the public test root in `src/stub/test-root/`, outside a release link's
+sources. The publishing tool refuses a stub whose compiled-in root key hashes to the test root's (the Vectors' key
+below), whatever files its link was given.
+
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles
 it: a selector update staged as a trial selector that the old selector launches once and that rewrites a second record.
 

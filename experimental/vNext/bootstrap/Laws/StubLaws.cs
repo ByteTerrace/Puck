@@ -17,7 +17,7 @@ namespace Puck.Laws;
 /// channel client against bootstrap/Channel's server (spec/abi.md §1 and §5, spec/image.md §5, spec/channel.md,
 /// spec/release.md §4). The same laws run the Linux stub on Linux.
 /// </summary>
-public static class StubLaws {
+public static partial class StubLaws {
     static readonly bool Windows = OperatingSystem.IsWindows();
     static PlanOs Os => Windows ? PlanOs.Windows : PlanOs.Linux;
     static string Src => Path.Combine(Paths.Root, "src");
@@ -615,7 +615,19 @@ public static class StubLaws {
                 host.wait(arena + 48, 0, 1000000)
               }
               if add(u32, arena + 48, 0) == 1 { host.log("node: the worker kept calling the retired plan until it was quiescent", length("node: the worker kept calling the retired plan until it was quiescent")) }
+              let text = stack(32)
+              hex(text, load(u64, arena + 32))
+              host.log(text, 18)
+              host.wait(arena + 56, 0, 2000000000)
               return 0
+            }
+            fn hex(out: ptr, value: u64) {
+              store(u8, out, 48)
+              store(u8, out + 1, 120)
+              for i in 0..16 {
+                let nibble = (value >> (60 - u64(i) * 4)) & 15
+                store(u8, out + 2 + u64(i), u8(if nibble < 10 then 48 + nibble else 87 + nibble))
+              }
             }
             export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
               let f = ptr(load(u64, arena + 32))
@@ -639,8 +651,45 @@ public static class StubLaws {
         foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
             Put(store, x);
         }
-        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: the worker kept calling the retired plan until it was quiescent\n", "puck plan");
+        using var p = Start("plan", store, Hex(Digest.Of(plan)));
+        Assert.Equal("node: the worker kept calling the retired plan until it was quiescent", p.StandardOutput.ReadLine(), "the deferral");
+        var at = p.StandardOutput.ReadLine() ?? "";
+        Assert.True(at.StartsWith("0x", StringComparison.Ordinal), $"the retired export's address: {at}");
+        var committed = Committed(p, Convert.ToUInt64(at[2..], 16));
+        var rest = p.StandardOutput.ReadToEnd();
+        Assert.True(p.WaitForExit(30_000), "the node returned");
+        Assert.Equal(0, p.ExitCode, "the exit code");
+        Assert.Equal("", rest, "nothing more");
+        Assert.True(!committed, "once the worker was quiescent and the next stub call returned, the retired plan's pages are not committed: reclaimed");
     }
+
+    /// <summary>Whether the page holding address is committed in process p: VirtualQueryEx on Windows, /proc/pid/maps on Linux.</summary>
+    static bool Committed(Process p, ulong address) {
+        if (OperatingSystem.IsWindows()) {
+            Assert.True(VirtualQueryEx(p.Handle, (nint)address, out var info, (nuint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryInfo>()) != 0, "VirtualQueryEx answered");
+            return info.State == 0x1000;
+        }
+        foreach (var line in File.ReadLines($"/proc/{p.Id}/maps")) {
+            var range = line.Split(' ')[0].Split('-');
+            var (from, to) = (Convert.ToUInt64(range[0], 16), Convert.ToUInt64(range[1], 16));
+            if (address >= from && address < to) {
+                return line.Split(' ')[1] != "---p";
+            }
+        }
+        return false;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct MemoryInfo {
+        public nint BaseAddress, AllocationBase;
+        public uint AllocationProtect;
+        public ushort PartitionId;
+        public nuint RegionSize;
+        public uint State, Protect, Type;
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("kernel32")]
+    private static partial nuint VirtualQueryEx(nint process, nint address, out MemoryInfo info, nuint length);
 
     /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
