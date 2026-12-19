@@ -14,7 +14,7 @@ public sealed partial class Words {
     readonly Tree tree;
     readonly IReadOnlyDictionary<string, ModuleInterface?> faces;
     readonly Diagnostics diagnostics;
-    /// <summary>The places by their first token, and those on one line by their last.</summary>
+    /// <summary>The places by their first token and by their last, including items the formatter opens.</summary>
     readonly Dictionary<int, Place> above = [], beside = [];
 
     /// <summary>Checks a file's words. <paramref name="faces"/> has what each module exports, or null for one that did not check.</summary>
@@ -33,9 +33,7 @@ public sealed partial class Words {
             foreach (var item in Seen(top)) {
                 foreach (var (n, holder) in Members(item).Select(m => (m, item)).Append((item, top))) {
                     above[n.First] = new(n, holder, top);
-                    if (!n.Text.Contains('\n')) {
-                        beside[n.End - 1] = new(n, holder, top);
-                    }
+                    beside[n.End - 1] = new(n, holder, top);
                 }
             }
         }

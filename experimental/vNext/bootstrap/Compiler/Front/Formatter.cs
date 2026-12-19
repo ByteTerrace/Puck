@@ -22,13 +22,13 @@ public sealed class Formatter {
     sealed record Run(IReadOnlyList<Doc> Parts) : Doc;
     sealed record Inner(int By, Doc Of) : Doc;
     /// <summary>On one line if it fits, or else broken at each <see cref="Break"/> that is in no group of its own. An open one is broken in any case.</summary>
-    sealed record Group(Doc Of, bool Open) : Doc;
+    sealed record Group(Doc Of, bool Open, bool Shared = false) : Doc;
     sealed record Break(string Flat) : Doc;
     sealed record Line(bool Blank) : Doc;
     /// <summary>A comment at the end of a line, with the spaces that stood before it, and whether an item ends there.</summary>
-    sealed record Note(string Text, int Gap, bool Ends) : Doc;
+    sealed record Note(string Text, int Gap, int? First) : Doc;
     /// <summary>An item begins here: a member, a statement, a function.</summary>
-    sealed record Item : Doc;
+    sealed record Item(int First) : Doc;
     /// <summary>Comments on lines of their own, above what comes next.</summary>
     sealed record Above(IReadOnlyList<(string Text, bool Blank)> Lines, bool Blank) : Doc;
 
@@ -41,7 +41,7 @@ public sealed class Formatter {
     /// <summary>The open blocks built so far: what holds one is open too.</summary>
     int opened;
     /// <summary>The last tokens of the items being built.</summary>
-    readonly HashSet<int> ends = [];
+    readonly Dictionary<int, int> ends = [];
 
     Formatter(Tree tree) => this.tree = tree;
 
@@ -100,7 +100,7 @@ public sealed class Formatter {
         }
         var line = Trivia(token + 1);
         line = line.IndexOf('\n') is >= 0 and var end ? line[..end] : line;
-        return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.Contains(token)) : null;
+        return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.TryGetValue(token, out var first) ? first : null) : null;
     }
 
     /// <summary>The comment at the end of a last comma's line, which stays where the comma goes; after others it is one of them, above what closes.</summary>
@@ -187,8 +187,8 @@ public sealed class Formatter {
     Doc Lines(List<Part> parts) => new Run([.. parts.SelectMany((p, i) => i == 0 ? (Doc[])[ItemOf(p)] : [Next(p.First), ItemOf(p)])]);
 
     Doc ItemOf(Part p) {
-        ends.Add(p.Last);
-        return Join(new Item(), Of(p));
+        ends[p.Last] = p.First;
+        return Join(new Item(p.First), Of(p));
     }
 
     /// <summary><c>if a { } else if b { } else { }</c>: its blocks open together.</summary>
@@ -212,7 +212,7 @@ public sealed class Formatter {
             }
             Doc gap = i > 0 && OnNewLine(items[i].First) ? Next(items[i].First) : Between;
             var item = Join(gap, ItemOf(items[i]));
-            docs.Add(shared && i > 0 && gap is Break ? new Group(item, false) : item);
+            docs.Add(shared && i > 0 && gap is Break ? new Group(item, false, Shared: true) : item);
             if (comma && i == final) {
                 docs.Add(new LastComma());
             }
@@ -277,10 +277,11 @@ public sealed class Formatter {
         readonly List<(int Indent, bool Flat, Doc Of)> rest = [];
         /// <summary>What ends this line.</summary>
         Note? note;
-        int line, indent, column;
-        /// <summary>Where the line of the item being written begins, or -1 where it shares one.</summary>
-        int item;
-        bool written, begins;
+        int line, column;
+        // A function's last statement has its own start, distinct from the function a trailing /// belongs to.
+        readonly Dictionary<int, (int Line, int Indent)> starts = [];
+        int? begins;
+        bool written;
 
         public string Text { get; }
 
@@ -296,7 +297,7 @@ public sealed class Formatter {
                         for (var i = r.Parts.Count - 1; i >= 0; i--) { rest.Add((by, flat, r.Parts[i])); }
                         break;
                     case Inner i: rest.Add((by + i.By, flat, i.Of)); break;
-                    case Group g: rest.Add((by, flat || (!g.Open && Fits(g.Of, by)), g.Of)); break;
+                    case Group g: rest.Add((by, flat || (!g.Open && Fits(g.Of, by, g.Shared)), g.Of)); break;
                     case Break b when flat: Write(b.Flat, by); break;
                     case Break: NewLine(); break;
                     case Line l:
@@ -306,7 +307,7 @@ public sealed class Formatter {
                     case Note n when note is null: note = n; break;
                     // When a comma moves before a comment, its own comment follows on a line of its own.
                     case Note n: Comments(new Above([(n.Text, false)], false), by); break;
-                    case Item: begins = true; break;
+                    case Item i: begins = i.First; break;
                     case Above a: Comments(a, by); break;
                 }
             }
@@ -319,11 +320,12 @@ public sealed class Formatter {
                 NewLine();  // nothing follows a comment on its line
             }
             if (!written && text.Trim().Length == 0) { return; }
-            if (begins) {
-                (item, begins) = (written ? -1 : line, false);
+            if (begins is { } first) {
+                if (!written) { starts[first] = (line, by); }
+                begins = null;
             }
             if (!written) {
-                (indent, column, written) = (by, by, true);
+                (column, written) = (by, true);
                 made.Append(' ', by);
             }
             made.Append(text);
@@ -334,13 +336,14 @@ public sealed class Formatter {
             if (!written && note is null) { return; }
             while (made.Length > line && made[^1] == ' ') { made.Length--; column--; }
             if (note is { } n) {
-                if (!n.Ends || item != line || !n.Text.StartsWith("///", StringComparison.Ordinal) || column + n.Gap + n.Text.Length <= Width) {
+                if (n.First is not { } first || !starts.TryGetValue(first, out var start) || !n.Text.StartsWith("///", StringComparison.Ordinal) || column + n.Gap + n.Text.Length <= Width) {
                     made.Append(' ', n.Gap).Append(n.Text);
                     column += n.Gap + n.Text.Length;
                 } else {
                     // It does not fit, so it goes above; a comment that is there already stays a paragraph of its own.
-                    var own = made.ToString(0, line).TrimEnd('\n').Split('\n')[^1].TrimStart().StartsWith("///", StringComparison.Ordinal) ? new string(' ', indent) + "///\n" : "";
-                    made.Insert(line, own + string.Concat(Filled([n.Text], indent).Select(l => new string(' ', indent) + l + "\n")));
+                    var margin = new string(' ', start.Indent);
+                    var own = made.ToString(0, start.Line).TrimEnd('\n').Split('\n')[^1].TrimStart().StartsWith("///", StringComparison.Ordinal) ? margin + "///\n" : "";
+                    made.Insert(start.Line, own + string.Concat(Filled([n.Text], start.Indent).Select(l => margin + l + "\n")));
                 }
             }
             note = null;
@@ -386,7 +389,7 @@ public sealed class Formatter {
         }
 
         /// <summary>Whether something fits on this line, with what follows it up to the first place that can be broken.</summary>
-        bool Fits(Doc of, int by) {
+        bool Fits(Doc of, int by, bool shared) {
             var (left, ended) = (Width - (written ? column : by), false);
             var next = new Stack<(bool Flat, Doc Of)>([(true, of)]);
             for (var i = rest.Count - 1; left >= 0; ) {
@@ -398,6 +401,7 @@ public sealed class Formatter {
                 switch (doc) {
                     case Word w when ended && w.Text != ",": return true;
                     case Word w: left -= w.Text.Length; break;
+                    case Note n when shared && n.Text.StartsWith("///", StringComparison.Ordinal): return left >= n.Gap + n.Text.Length;
                     case Note: ended = true; break;  // only a comma still goes before it
                     case LastComma when !flat: left--; break;
                     case Run r:
