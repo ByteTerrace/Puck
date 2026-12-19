@@ -395,6 +395,32 @@ public sealed class Assembler {
     /// <summary>The f32 nearest a signed 64-bit integer.</summary>
     public void Convert(Xmm d, Gpr s) => Op(0xF3, true, 1, 0x2A, (int)d, s);
     public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
+    // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)
+
+    public void LoadAll(Xmm d, Mem m) => Op(0, false, 1, 0x10, (int)d, m);
+    /// <summary>A 66 0F instruction by its opcode, or a 66 0F 38 one by 38 and its opcode.</summary>
+    public void Packed(int opcode, Xmm d, Xmm s) => Op(0x66, false, opcode > 0xFF ? opcode >> 8 : 1, opcode & 0xFF, (int)d, (Gpr)s);
+    void Packed(int escape, int opcode, int reg, Gpr rm, int immediate, bool wide = false, int prefix = 0x66) {
+        Op(prefix, wide, escape, opcode, reg, rm);
+        Byte(immediate);
+    }
+    public void Shuffle(Xmm d, Xmm s, int lanes) => Packed(1, 0x70, (int)d, (Gpr)s, lanes);
+    /// <summary>The low two lanes chosen from d, the high two from s (shufps).</summary>
+    public void Halves(Xmm d, Xmm s, int lanes) => Packed(1, 0xC6, (int)d, (Gpr)s, lanes, prefix: 0);
+    /// <summary>The 16 bytes that begin <paramref name="bytes"/> into s with d after it (palignr).</summary>
+    public void Align(Xmm d, Xmm s, int bytes) => Packed(0x3A, 0x0F, (int)d, (Gpr)s, bytes);
+    public void ShiftLanes(Xmm d, int count, bool left) => Packed(1, 0x72, left ? 6 : 2, (Gpr)d, count);
+    public void Insert(Xmm d, Gpr s, int lane) => Packed(0x3A, 0x22, (int)d, s, lane);
+    public void Lane(Gpr d, Xmm s, int lane) {
+        if (lane == 0) {
+            Move(d, s);
+        } else {
+            Packed(0x3A, 0x16, (int)s, d, lane);
+        }
+    }
+    /// <summary>The low 8 bytes, the rest cleared; and the high 8 (movq, pinsrq).</summary>
+    public void MoveWord(Xmm d, Gpr s) => Op(0x66, true, 1, 0x6E, (int)d, s);
+    public void InsertWord(Xmm d, Gpr s) => Packed(0x3A, 0x22, (int)d, s, 1, wide: true);
     public void StoreAll(Mem m, Xmm s) => Op(0, false, 1, 0x11, (int)s, m);
     public void SaveAligned(Mem m, Xmm s) => Op(0, false, 1, 0x29, (int)s, m);
     public void RestoreAligned(Xmm d, Mem m) => Op(0, false, 1, 0x28, (int)d, m);

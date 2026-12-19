@@ -347,6 +347,9 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown) {
             return a;
         }
+        if (name == "bswap" && a.Type == Ty.Words && where is not (Where.Shader or Where.Push)) {
+            return new Apply(a.Type, UnaryOp.Bswap, a);
+        }
         if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 })) {
             return NoWord(s, name, a, first);
         }
@@ -369,6 +372,9 @@ public sealed partial class Checker {
     }
 
     Ty? MemoryType(Syntax s) {
+        if (s.Kind == SyntaxKind.NamedType) {
+            return Type(s) is { IsUnknown: false } vector ? vector : null;
+        }
         if (s.Kind == SyntaxKind.Name && Plains.TryGetValue(s.Text, out var t) && t.Pir is not null && t != Ty.Host) {
             return t;
         }

@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 public abstract record Ty {
     public static readonly Ty Bool = new Plain(PType.Bool), Fixed = new Plain(PType.Fixed), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
         Float = new Plain(PType.F32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
-        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed, 2));
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
     /// <summary>No value: what a function without a result gives.</summary>
     public static readonly Ty None = new Special("nothing");
     /// <summary>Already reported, or unknown without the predecessor's layout: fits everything, so one error is told once.</summary>
