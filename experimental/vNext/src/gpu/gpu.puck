@@ -67,6 +67,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   let opened = Device.open(host, &g.device, os)
   if opened != Device.Opened.ready { return opened }
   if not frame_objects(&g, &g.device) { return Device.Opened.no_objects }
+  Timing.open(&g.timing)
   g.pacer.current = none
   g.pacer.waits = g.device.features & Device.Features.present_wait != Device.Features.none
   g.swapchains.current = none

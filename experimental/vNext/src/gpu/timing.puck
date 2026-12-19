@@ -31,8 +31,19 @@ export struct Returned { id: u64 at: u64 }
 /// A first pixel as it was reported, in the clock named: 0 for now_ns's, else the swapchain's own.
 export struct Pixel { id: u64 at: u64 clock: u32 serial: u32 }
 
+export struct Stages { of: [Vk.PresentStageTimeEXT; 2] }
+
+/// What a poll is given and gives. The reports stay started from one to the next, so that a poll starts again only those the last one filled.
+export struct Poll {
+  info: Vk.PastPresentationTimingInfoEXT
+  properties: Vk.PastPresentationTimingPropertiesEXT
+  timings: [Vk.PastPresentationTimingEXT; at_once]
+  stages: [Stages; at_once]
+}
+
 /// All the frame thread's.
 export struct Block {
+  poll: Poll
   sent: [Sent; 16]                   // present n's at n mod 16
   returns: [Returned; 64]            // the last waits that bounded the queue, for the laws and a report
   returned: u32                      // how many there were
@@ -136,34 +147,40 @@ fn calibrate(host: Host, d: &Device.Block, swapchain: u64, t: &Chain, stage: Vk.
   return true
 }
 
-struct Poll {
-  info: Vk.PastPresentationTimingInfoEXT
-  properties: Vk.PastPresentationTimingPropertiesEXT
-  timings: [Vk.PastPresentationTimingEXT; at_once]
-  stages: [Stages; at_once]
-}
-struct Stages { of: [Vk.PresentStageTimeEXT; 2] }
-
-/// Polls (never waits for) what the surface has reported of swapchain k's presents: when the GPU had drawn each, and its first pixel.
-export fn poll(host: Host, d: &Device.Block, b: &Block, swapchain: u64, t: &Chain, p: &Pacer.Block, k: u32) {
-  read_reports(host, &d, &b, swapchain, &t, &p, k, &Poll(stack(size(Poll))))
+/// Before the first poll, at open.
+export fn open(b: &Block) {
+  Vk.startPastPresentationTimingInfoEXT(&b.poll.info)
+  b.poll.info.flags = Vk.PastPresentationTimingFlagsEXT.allow_partial_results | Vk.PastPresentationTimingFlagsEXT.allow_out_of_order_results
+  start_reports(&b.poll, at_once)
 }
 
-fn read_reports(host: Host, d: &Device.Block, b: &Block, swapchain: u64, t: &Chain, p: &Pacer.Block, k: u32, a: &Poll) {
-  Vk.startPastPresentationTimingInfoEXT(&a.info)
-  a.info.flags = Vk.PastPresentationTimingFlagsEXT.allow_partial_results | Vk.PastPresentationTimingFlagsEXT.allow_out_of_order_results
-  a.info.swapchain = swapchain
-  for i in 0..at_once {
+/// Starts the first n reports, each with room for two stages.
+fn start_reports(a: &Poll, n: u32) {
+  for i in 0..n bound 8 {
+    for j in 0..2 { a.stages[i].of[j] = Vk.PresentStageTimeEXT(stage = Vk.PresentStageFlagsEXT.none, time = 0) }
     Vk.startPastPresentationTimingEXT(&a.timings[i])
     a.timings[i].presentStageCount = 2
     a.timings[i].pPresentStages = address(a.stages[i].of)
   }
-  Vk.startPastPresentationTimingPropertiesEXT(&a.properties)
-  a.properties.presentationTimingCount = at_once
-  a.properties.pPresentationTimings = address(a.timings)
-  if i32(Vk.getPastPresentationTimingEXT(&d.vk, &a.info, &a.properties)) < 0 { return }
+}
+
+/// Polls (never waits for) what the surface has reported of swapchain k's presents: when the GPU had drawn each, and its first pixel.
+export fn poll(host: Host, d: &Device.Block, b: &Block, swapchain: u64, t: &Chain, p: &Pacer.Block, k: u32) {
+  b.poll.info.swapchain = swapchain
+  Vk.startPastPresentationTimingPropertiesEXT(&b.poll.properties)
+  b.poll.properties.presentationTimingCount = at_once
+  b.poll.properties.pPresentationTimings = address(b.poll.timings)
+  if i32(Vk.getPastPresentationTimingEXT(&d.vk, &b.poll.info, &b.poll.properties)) < 0 {
+    start_reports(&b.poll, at_once)
+    return
+  }
+  let n = min(b.poll.properties.presentationTimingCount, at_once)
+  read_reports(host, &d, &b, swapchain, &t, &p, k, &b.poll, n)
+  start_reports(&b.poll, n)
+}
+
+fn read_reports(host: Host, d: &Device.Block, b: &Block, swapchain: u64, t: &Chain, p: &Pacer.Block, k: u32, a: &Poll, n: u32) {
   read_display(&d, swapchain, &t, &p.displays[k & 3], a.properties.timingPropertiesCounter)
-  let n = min(a.properties.presentationTimingCount, at_once)
   if n != 0 and not t.known {
     let c = stack(size(Calibration))
     if calibrate(host, &d, swapchain, &t, Vk.PresentStageFlagsEXT.queue_operations_end, &Calibration(c), address(t.drawn)) {
