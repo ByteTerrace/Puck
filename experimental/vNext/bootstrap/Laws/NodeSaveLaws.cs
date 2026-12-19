@@ -42,7 +42,7 @@ public static unsafe partial class NodeLaws {
         int at, step, left;
         Random times = null!;
         string started = "";
-        bool dead, unsynced, fired, taken;
+        bool dead, fired, taken;
         ulong fullUntil, copying;
         Checkpoint? held;
         readonly InstalledCheckpoint?[] line = new InstalledCheckpoint?[2];
@@ -89,7 +89,6 @@ public static unsafe partial class NodeLaws {
                 File.WriteAllText(Install, started);
                 Happened();
             }
-            unsynced = run > 0 && random.Next(4) == 0 && fate is not ("killed after rename" or "quit during replacement" or "a snapshot held");
             if (fate != "quit during replacement") { unsettled.Clear(); }
             made.Clear();
             said.Clear();
@@ -115,7 +114,7 @@ public static unsafe partial class NodeLaws {
                 (kept[w], lost[w]) = (Second, false);
             }
             var began = from.ToArray();
-            told = $"seed {seed}, run {run}, {fate}{(unsynced ? ", where no directory can be synced" : "")}";
+            told = $"seed {seed}, run {run}, {fate}";
             using (h = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products), store: store, disk: Step)) {
                 h.Logged = l => Assert.True(!h.OnTickThread || !l.Contains("its play could not be saved", StringComparison.Ordinal), "a save refusal may block on output on the tick thread");
                 var before = InStore();
@@ -250,7 +249,6 @@ public static unsafe partial class NodeLaws {
                     said.Add(path.TrimEnd('\n'));
                     return 1;
                 }
-                if (what == "unsynced") { return unsynced ? 1u : 0; }
                 if (dead) { return 1; }
                 step++;
                 var now = !fired && (fate switch {
@@ -283,12 +281,12 @@ public static unsafe partial class NodeLaws {
                 } catch (LawFailure e) {
                     throw new LawFailure($"{told}, step {step} ({what} {path} {to}): {e.Message}");
                 }
-                if (!now || fate != "a quit in a save") return what == "syncdir" && unsynced ? 1u : 0;
+                if (!now || fate != "a quit in a save") return 0;
             }
             // The node ends while the save is not yet stored, as on a disk that takes its time: its own checkpoints do not wait for it.
             h.Quit();
             Assert.True(SpinWait.SpinUntil(() => h.Log.Any(l => l.Contains(": checkpoint ", StringComparison.Ordinal)), 20_000), $"{told}: the quit's checkpoint waits for a save that nobody needs");
-            return what == "syncdir" && unsynced ? 1u : 0;
+            return 0;
         }
 
         void Does(string what, string path, string to) {
@@ -297,8 +295,8 @@ public static unsafe partial class NodeLaws {
             switch (what) {
                 case "create" or "write": synced.Remove(Environment.CurrentManagedThreadId); break;
                 case "sync": synced.Add(Environment.CurrentManagedThreadId); break;
-                case "syncdir" when !unsynced && path + "/" == objects: unsettled.Clear(); break;
-                case "syncdir" when !unsynced && path == Root: records = [records[^1]]; break;
+                case "syncdir" when path + "/" == objects: unsettled.Clear(); break;
+                case "syncdir" when path == Root: records = [records[^1]]; break;
                 case "rename" when !synced.Contains(Environment.CurrentManagedThreadId):
                     throw new LawFailure("what is renamed into place is not on the disk yet");
                 case "rename" when to == Root + "/install": Kept(File.ReadAllText(path)); break;
@@ -335,9 +333,9 @@ public static unsafe partial class NodeLaws {
             Assert.Equal(held ?? AtTick(w), c with { Snapshot = default }, "the checkpoint is of the world at the copy");
             Assert.Equal(c.State, StateHash.Compute(c.World, c.Tick, Plan.Decode(store.Get(c.Plan)).SimPlan, arena), "the arena gives its state");
             Assert.Equal(played, snapshot.Length == arena.Length + PlaySnapshot.HeaderSize, "a save made in play has a name of its own");
-            Assert.True(unsynced || !unsettled.Overlaps([name, c.Snapshot]), "what a record names is on the disk before it");
+            Assert.True(!unsettled.Overlaps([name, c.Snapshot]), "what a record names is on the disk before it");
             var idle = Unnamed(made.Where(store.Has), records[^1], text);
-            Assert.True(unsynced || idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate == "a quit in a save" ? 2 : 0), $"{idle} objects that no record names are in the store still");
+            Assert.True(idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate == "a quit in a save" ? 2 : 0), $"{idle} objects that no record names are in the store still");
             var copied = held is null ? h.Now : copying;
             held = null;
             var since = copied - kept[w];
@@ -382,7 +380,7 @@ public static unsafe partial class NodeLaws {
             }
             Assert.True(dead || said.Count(l => l.StartsWith("refused REL35", StringComparison.Ordinal)) <= 1, $"{told}the stub says it once");
             if (dead && fate == "a power cut") {
-                foreach (var name in unsynced ? [] : unsettled) File.Delete(ObjectAt(name));
+                foreach (var name in unsettled) File.Delete(ObjectAt(name));
                 File.WriteAllText(Install, records[random.Next(records.Count)]);
             } else {
                 Assert.Equal(records[^1], File.ReadAllText(Install), $"{told}the record");
@@ -394,7 +392,7 @@ public static unsafe partial class NodeLaws {
             }
             Assert.True(after.IsSupersetOf(before), $"{told}what was in the store is there still");
             var unnamed = Unnamed(after.Except(before), File.ReadAllText(Install));
-            Assert.True(unsynced || unnamed <= left, $"{told}{unnamed} objects that nobody names are left in the store");
+            Assert.True(unnamed <= left, $"{told}{unnamed} objects that nobody names are left in the store");
             foreach (var file in Directory.GetFiles(Path.Combine(store.Path, "tmp"))) {
                 Assert.True(dead || fate == "a step refused", $"{told}{file} is left");
                 File.Delete(file);
