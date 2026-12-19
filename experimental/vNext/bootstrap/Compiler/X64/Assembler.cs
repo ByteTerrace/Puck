@@ -240,9 +240,10 @@ public sealed class Assembler {
         }
     }
 
-    public void Arith(Alu op, Mem d, int v) {
-        var small = v is >= -128 and <= 127;
-        Op(0, true, 0, small ? 0x83 : 0x81, (int)op, d, small ? 1 : 4);
+    /// <summary>A word of 1, 4 or 8 bytes in memory op= a constant, which an 8-byte one takes extended from 32 bits; a compare only reads it.</summary>
+    public void Arith(Alu op, Mem d, int v, int size = 8) {
+        var small = size == 1 || v is >= -128 and <= 127;
+        Op(0, size == 8, 0, size == 1 ? 0x80 : small ? 0x83 : 0x81, (int)op, d, small ? 1 : 4);
         if (small) {
             Byte(v);
         } else {
@@ -250,14 +251,47 @@ public sealed class Assembler {
         }
     }
 
+    /// <summary>The same with a register.</summary>
+    public void Arith(Alu op, Mem d, Gpr s, int size) => Op(0, size == 8, 0, (int)op << 3 | (size == 1 ? 0 : 1), (int)s, d, 0, size == 1 && s >= Gpr.Rsp);
+
     public void And32(Gpr d, int v) => Arith(Alu.And, d, v, wide: false);
 
-    public void Test(Gpr a, Gpr b) => Op(0, true, 0, 0x85, (int)b, a);
+    public void Test(Gpr a, Gpr b, bool wide = true) => Op(0, wide, 0, 0x85, (int)b, a);
+    public void Test(Mem a, Gpr b, int size) => Op(0, size == 8, 0, size == 1 ? 0x84 : 0x85, (int)b, a, 0, size == 1 && b >= Gpr.Rsp);
+
+    /// <summary>The bits a word in memory shares with a constant, which an 8-byte word takes extended from 32 bits.</summary>
+    public void Test(Mem a, int bits, int size) {
+        Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 ? 1 : 4);
+        if (size == 1) {
+            Byte(bits);
+        } else {
+            Int32(bits);
+        }
+    }
+
+    /// <summary>The same of a register: its low byte, its low half, or all of it with the constant extended.</summary>
+    public void Test(Gpr a, int bits, int size) {
+        Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 && a >= Gpr.Rsp);
+        if (size == 1) {
+            Byte(bits);
+        } else {
+            Int32(bits);
+        }
+    }
     /// <summary>Reads four bytes and sets flags: a stack probe's touch.</summary>
     public void Touch(Mem m) => Op(0, false, 0, 0x85, 0, m);
     public void Zero(Gpr d) => Op(0, false, 0, 0x33, (int)d, d);
     public void Multiply(Gpr d, Gpr s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
     public void Multiply(Gpr d, Mem s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
+    public void Multiply(Gpr d, Gpr s, int v, bool wide = true) {
+        var small = v is >= -128 and <= 127;
+        Op(0, wide, 0, small ? 0x6B : 0x69, (int)d, s);
+        if (small) {
+            Byte(v);
+        } else {
+            Int32(v);
+        }
+    }
     /// <summary>rdx:rax = rax × s.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
@@ -273,18 +307,18 @@ public sealed class Assembler {
         Byte(0x99);
     }
 
-    public void Shifted(Shift op, Gpr d, int count) {
+    public void Shifted(Shift op, Gpr d, int count, bool wide = true) {
         if (count != 0) {
-            Op(0, true, 0, 0xC1, (int)op, d);
+            Op(0, wide, 0, 0xC1, (int)op, d);
             Byte(count);
         }
     }
 
     /// <summary>Shifts by a register without touching flags or rcx (BMI2: shlx, shrx, sarx).</summary>
-    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count) {
+    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) {
         Byte(0xC4);
         Byte((d < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 2);
-        Byte(0x80 | (~(int)count & 15) << 3 | op switch { Shift.Left => 1, Shift.Right => 3, _ => 2 });
+        Byte((wide ? 0x80 : 0) | (~(int)count & 15) << 3 | op switch { Shift.Left => 1, Shift.Right => 3, _ => 2 });
         Byte(0xF7);
         Direct((int)d, (int)s);
     }
@@ -308,6 +342,14 @@ public sealed class Assembler {
         Byte(0x80 | (~(int)low & 15) << 3 | 3);
         Byte(0xF6);
         Direct((int)high, (int)s);
+    }
+
+    public void MultiplyWide(Gpr high, Gpr low, Mem s) {
+        Byte(0xC4);
+        Byte((high < Gpr.R8 ? 0x80 : 0) | (s.Index is null or < Gpr.R8 ? 0x40 : 0) | (s.Symbol is not null || s.Base < Gpr.R8 ? 0x20 : 0) | 2);
+        Byte(0x80 | (~(int)low & 15) << 3 | 3);
+        Byte(0xF6);
+        Address((int)high, s);
     }
 
     /// <summary>The zeros above a word's highest one, its width for zero (lzcnt).</summary>

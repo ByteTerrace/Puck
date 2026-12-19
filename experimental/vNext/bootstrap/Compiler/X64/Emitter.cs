@@ -265,8 +265,9 @@ public sealed partial class Emitter {
     };
 
     bool Held(Operand o) => o.IsRegister && HomeOf(o).InRegister;
+    bool Is(Operand o, Gpr r) => Held(o) && (Gpr)HomeOf(o).Number == r;
     /// <summary>Whether reading an operand reads this register.</summary>
-    bool In(Operand o, Gpr r) => o.IsMemory ? In(now.Uses[o.From], r) || o.Index is { } i && In(now.Uses[i], r) : Held(o) && (Gpr)HomeOf(o).Number == r;
+    bool In(Operand o, Gpr r) => o.IsMemory ? In(now.Uses[o.From], r) || o.Index is { } i && In(now.Uses[i], r) : Is(o, r);
 
     /// <summary>The address of a buffer or a symbol.</summary>
     Mem AddressOf(Operand o) => o.IsBuffer ? new(Gpr.Rbp, o.Past - buffers[o.Number]) : Mem.Of(f.Symbols[o.Number].Symbol) with { Disp = o.Past };
@@ -284,14 +285,11 @@ public sealed partial class Emitter {
         return new(Read(from, first), m.Past, index, (byte)m.Scale);
     }
 
-    /// <summary>The size and the sign of what an operation's memory operand holds: of its kind, or of what it converts from; a 128-bit one takes it by words.</summary>
-    (int Size, bool Signed) Loaded => (now.Code == Code.Convert ? now.From : now.Kind) is var k && Selector.Wide(k) ? (8, false) : (Selector.Size(k), Selector.Signed(k));
-
     static bool Small(ulong v) => (long)v is >= int.MinValue and <= int.MaxValue;
 
     void Into(Gpr d, Operand o) {
         if (o.IsMemory) {
-            a.Load(d, At(o), Loaded.Size, Loaded.Signed);
+            a.Load(d, At(o), now.Takes.Size, now.Takes.Signed);
         } else {
             ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
         }
@@ -358,6 +356,25 @@ public sealed partial class Emitter {
             case Code.JumpUnless:
                 JumpUnless(o);
                 break;
+            case Code.Turn: {
+                // The count is below 2^32, so half a register holds it, and half its slot.
+                var counted = o.Uses.Length > 1;
+                var step = counted ? Alu.Add : Alu.Sub;
+                if (Held(o.Uses[0])) {
+                    var r = Read(o.Uses[0], Rax);
+                    a.Arith(step, r, 1, wide: false);
+                    if (counted) {
+                        a.Arith(Alu.Cmp, r, (int)(uint)o.Uses[1].Constant, wide: false);
+                    }
+                } else {
+                    a.Arith(step, Slot(HomeOf(o.Uses[0]).Number), 1, 4);
+                    if (counted) {
+                        a.Arith(Alu.Cmp, Slot(HomeOf(o.Uses[0]).Number), (int)(uint)o.Uses[1].Constant, 4);
+                    }
+                }
+                a.Jump(counted ? Cc.Below : Cc.NotEqual, labels[o.Number]);
+                break;
+            }
             case Code.Moves:
                 ParallelMove.Emit(a, o.Defines.Zip(o.Uses, (d, u) => (SpotOf(d), SpotOf(u))));
                 break;
@@ -440,6 +457,16 @@ public sealed partial class Emitter {
                     a.Store(at, Read(o.Uses[1], Xmm.X15));
                 } else {
                     a.Store(at, Read(o.Uses[1], Rax), size);
+                }
+                break;
+            }
+            case Code.Update: {
+                var (at, by, size) = (At(o.Uses[0]), o.Uses[1], Selector.Size(o.Kind));
+                var op = o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor };
+                if (by.IsConstant && (size < 8 || Small(by.Constant))) {
+                    a.Arith(op, at, (int)(long)by.Constant, size);
+                } else {
+                    a.Arith(op, at, Read(by, Rax), size);
                 }
                 break;
             }
@@ -548,21 +575,32 @@ public sealed partial class Emitter {
             return;
         }
         var d = Target(o.Defines[0], Rax);
+        // A 32-bit instruction clears the upper half of what it writes, which is how a u32 is held, whether it may wrap or not.
+        var wide = k != Kind.U32;
         if (o.Arith is Arith.Shl or Arith.Shr) {
             var op = o.Arith == Arith.Shl ? Shift.Left : Selector.Signed(k) ? Shift.ArithmeticRight : Shift.Right;
-            if (y.IsConstant) {
+            if (op == Shift.Left && y is { IsConstant: true, Constant: 1 } && Held(x) && !Is(x, d)) {
+                a.Address(d, new Mem(Read(x, Rax), 0, Read(x, Rax)), wide);
+            } else if (y.IsConstant) {
                 Into(d, x);
-                a.Shifted(op, d, (int)y.Constant);
+                a.Shifted(op, d, (int)y.Constant, wide);
             } else {
-                a.Shifted(op, d, Read(x, Rax), Read(y, R10));
+                a.Shifted(op, d, Read(x, Rax), Read(y, R10), wide);
             }
-            if (o.Arith == Arith.Shl) {
+            if (o.Arith == Arith.Shl && wide) {
                 Normalize(d, k);
             }
             Write(o.Defines[0], d);
             return;
         }
-        if (In(y, d) && !In(x, d)) {
+        if (x.IsConstant && !y.IsConstant && Commutes(o.Arith)) {
+            (x, y) = (y, x);
+        }
+        if (o.Arith is Arith.And or Arith.Mul && y.IsConstant && !x.IsConstant && ByConstant(o, d, x, y.Constant, wide)) {
+            Write(o.Defines[0], d);
+            return;
+        }
+        if (In(y, d) && !Is(x, d)) {
             if (Commutes(o.Arith)) {
                 (x, y) = (y, x);
             } else {
@@ -578,11 +616,10 @@ public sealed partial class Emitter {
             Write(o.Defines[0], d);
             return;
         }
-        // A wrapping u32 result is already extended by writing the low 32 bits, including with lea.
-        var wide = k != Kind.U32 || o.Mode != Mode.Wrap;
-        if (o.Arith == Arith.Add && Held(x) && !In(x, d) && (y.IsConstant ? Small(y.Constant) : Held(y))) {
-            var from = (Gpr)HomeOf(x).Number;
-            a.Address(d, y.IsConstant ? new Mem(from, (int)(long)y.Constant) : new Mem(from, 0, (Gpr)HomeOf(y).Number), wide);
+        // An address's own sum leaves its operands as they are.
+        if (o.Arith is Arith.Add or Arith.Sub && Held(x) && !Is(x, d) && (y.IsConstant ? Small(y.Constant) && (int)y.Constant != int.MinValue : o.Arith == Arith.Add && Held(y))) {
+            var from = Read(x, Rax);
+            a.Address(d, y.IsConstant ? new Mem(from, o.Arith == Arith.Add ? (int)(long)y.Constant : -(int)(long)y.Constant) : new Mem(from, 0, Read(y, R10)), wide);
         } else {
             Into(d, x);
             switch (o.Arith) {
@@ -596,6 +633,39 @@ public sealed partial class Emitter {
             Normalize(d, k);
         }
         Write(o.Defines[0], d);
+    }
+
+    /// <summary>
+    /// A mask of a word's low bits is a 32-bit instruction, which clears the rest: for 8, 16 and 32 bits the move that extends them. A
+    /// product by 3, 5 or 9 is an address's sum, and by another constant that fits an instruction, one multiplication from any register.
+    /// </summary>
+    bool ByConstant(Operation o, Gpr d, Operand x, ulong c, bool wide) {
+        if (o.Arith == Arith.And) {
+            switch (c) {
+                case byte.MaxValue or ushort.MaxValue or uint.MaxValue:
+                    a.Extend(d, Read(x, Rax), c == byte.MaxValue ? 1 : c == ushort.MaxValue ? 2 : 4, false);
+                    return true;
+                case < uint.MaxValue:
+                    Into(d, x);
+                    a.And32(d, (int)(uint)c);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        if (c is not (3 or 5 or 9) && !Small(c)) {
+            return false;
+        }
+        var from = Read(x, Rax);
+        if (c is 3 or 5 or 9) {
+            a.Address(d, new Mem(from, 0, from, (byte)(c - 1)), wide);
+        } else {
+            a.Multiply(d, from, (int)(long)c, wide);
+        }
+        if (wide && o.Mode == Mode.Wrap) {
+            Normalize(d, o.Kind);
+        }
+        return true;
     }
 
     /// <summary>A constant count is an immediate. Any other goes through cl, whose register its owner gets back.</summary>
@@ -799,9 +869,12 @@ public sealed partial class Emitter {
                 Limit(Rax, -int.MaxValue, int.MaxValue, true);
                 break;
             case Arith.Mul: {
-                var by = Read(y, R11);
-                Into(Rax, x);
-                a.MultiplyWide(by, true);                              // rdx:rax = the exact product
+                Into(Rax, x);                                          // rdx:rax = the exact product
+                if (y.IsMemory) {
+                    a.MultiplyWide(At(y), true);
+                } else {
+                    a.MultiplyWide(Read(y, R11), true);
+                }
                 RoundHalfToEven();
                 a.Arith(Alu.Add, Rax, R10);
                 a.Arith(Alu.Adc, Rdx, 0);
@@ -1039,18 +1112,50 @@ public sealed partial class Emitter {
 
     static Cc Not(Cc c) => (Cc)((int)c ^ 1);
 
-    /// <summary>Sets the flags for a compare, and says which condition holds it.</summary>
+    /// <summary>
+    /// Sets the flags by an operation's first two uses, and says which condition answers. Words of 32 bits and less are extended the same
+    /// way on both sides, so their low halves compare as they do.
+    /// </summary>
     Cc Compared(Operation o) {
-        if (Selector.Wide(o.Kind)) {
+        var k = o.Compares;
+        if (Selector.Wide(k)) {
             return PairCompared(o);
         }
-        var x = Read(o.Uses[0], Rax);
-        if (o.Uses[1] is { IsConstant: true, Constant: 0 } && o.Cmp is Cmp.Eq or Cmp.Ne) {
-            a.Test(x, x);
+        var (x, y, size) = (o.Uses[0], o.Uses[1], Selector.Size(k));
+        if (o.Tests) {
+            Shared(x, y, size);
+        } else if (x.IsMemory) {
+            var at = At(x);
+            if (y.IsConstant && (size < 8 || Small(y.Constant))) {
+                a.Arith(Alu.Cmp, at, (int)(long)y.Constant, size);
+            } else {
+                a.Arith(Alu.Cmp, at, Read(y, Rax), size);
+            }
+        } else if (y is { IsConstant: true, Constant: 0 } && o.Cmp is Cmp.Eq or Cmp.Ne) {
+            a.Test(Read(x, Rax), Read(x, Rax), size == 8);
         } else {
-            With(Alu.Cmp, x, o.Uses[1]);
+            With(Alu.Cmp, Read(x, Rax), y, wide: size == 8);
         }
-        return Condition(o.Cmp, Selector.Signed(o.Kind));
+        return Condition(o.Cmp, Selector.Signed(k));
+    }
+
+    /// <summary>The flags of the bits two operands share: one may be in memory, or the second a constant.</summary>
+    void Shared(Operand x, Operand y, int size) {
+        if (y.IsMemory) {
+            (x, y) = (y, x);
+        }
+        if (x.IsMemory) {
+            var at = At(x);
+            if (y.IsConstant && (size < 8 || Small(y.Constant))) {
+                a.Test(at, (int)(long)y.Constant, size);
+            } else {
+                a.Test(at, Read(y, Rax), size);
+            }
+        } else if (y.IsConstant && (y.Constant <= uint.MaxValue || Small(y.Constant))) {
+            a.Test(Read(x, Rax), (int)(long)y.Constant, y.Constant <= byte.MaxValue ? 1 : y.Constant <= uint.MaxValue ? 4 : 8);
+        } else {
+            a.Test(Read(x, Rax), Read(y, R10));
+        }
     }
 
     /// <summary>
@@ -1102,12 +1207,26 @@ public sealed partial class Emitter {
         }
     }
 
+    /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
     void Select(Operation o) {
-        var condition = Read(o.Uses[0], R11);
-        ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(o.Uses[2])), (Spot.Of(R10), SpotOf(o.Uses[1]))]);
-        a.Test(condition, condition);
-        a.Select(Cc.NotEqual, Rax, R10);
-        Write(o.Defines[0], Rax);
+        var (then, otherwise, c) = (o.Uses[2], o.Uses[3], Compared(o));
+        if (o.Kind == Kind.F32) {
+            ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(otherwise)), (Spot.Of(R10), SpotOf(then))]);
+            a.Select(c, Rax, R10);
+            Write(o.Defines[0], Rax);
+            return;
+        }
+        var d = Target(o.Defines[0], Rax);
+        if (In(then, d)) {
+            (then, otherwise, c) = (otherwise, then, Not(c));
+        }
+        Into(d, otherwise);
+        if (then.IsRegister && !Held(then)) {
+            a.Select(c, d, Slot(HomeOf(then).Number));
+        } else {
+            a.Select(c, d, Read(then, R10));
+        }
+        Write(o.Defines[0], d);
     }
 
     // ---- floats

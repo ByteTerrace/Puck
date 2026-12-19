@@ -36,8 +36,8 @@ public readonly record struct Operand(int Register, ulong Constant) {
 }
 
 public enum Code : byte {
-    Label, Jump, JumpUnless, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Address, AddressOf, Buffer, MultiplyWide, Carry, Packed,
+    Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, Carry, Packed,
 }
 
 /// <summary>
@@ -48,9 +48,15 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public Code Code { get; } = code;
     public int[] Defines { get; } = defines;
     public Operand[] Uses { get; } = uses;
-    /// <summary>The kind it works on; for a conversion, the result's.</summary>
+    /// <summary>The kind it works on; for a conversion or a choice, the result's, and <see cref="From"/> is what is converted or compared.</summary>
     public Kind Kind { get; init; }
     public Kind From { get; init; }
+    /// <summary>The kind its condition compares: every condition is of the first two uses, by <see cref="Cmp"/>.</summary>
+    public Kind Compares => Code == Code.Select ? From : Kind;
+    /// <summary>Whether the condition is of the bits the two uses share, against none, and not of the one against the other.</summary>
+    public bool Tests { get; init; }
+    /// <summary>The size and the sign of a word this operation takes from memory where it might take a register; a 128-bit one takes it by words.</summary>
+    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (Selector.Size(k), Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
     public UnaryOp UnaryOp { get; init; }
@@ -66,6 +72,12 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public int Number { get; init; }
     public Symbol Symbol { get; init; }
     public CallShape? Call { get; init; }
+
+    /// <summary>The same operation on other uses, its condition turned or made a test of bits of this kind.</summary>
+    public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null) => new(Code, Defines, uses) {
+        Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = Arith, Mode = Mode, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
+        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null,
+    };
 }
 
 /// <summary>Where a call's arguments and results go, and what it reaches: a symbol, or the address in the last use.</summary>
@@ -148,7 +160,9 @@ public sealed partial class Selector {
     readonly MachineFunction made;
     readonly Dictionary<string, Operand[]> values = new(StringComparer.Ordinal);
     readonly Dictionary<string, int> useCounts = new(StringComparer.Ordinal);
-    readonly Dictionary<string, Compare> deferred = new(StringComparer.Ordinal);
+    /// <summary>Conditions that only a jump or a choice takes, which are its flags and never a value.</summary>
+    readonly Dictionary<string, Instr> deferred = new(StringComparer.Ordinal);
+    readonly HashSet<string> conditions = new(StringComparer.Ordinal);
     readonly Function function;
     /// <summary>The value the newest load or unary operation made, and how many operations there were then: what a movbe is made of.</summary>
     (string Name, int Count) last;
@@ -165,6 +179,7 @@ public sealed partial class Selector {
         made = new MachineFunction(f.Name);
         wide = new WideSelector(made);
         CountUses(f.Body);
+        FindConditions(f.Body);
         FindShuffles(f.Body);
     }
 
@@ -180,6 +195,7 @@ public sealed partial class Selector {
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
+        Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
         return s.made;
     }
@@ -234,12 +250,83 @@ public sealed partial class Selector {
         }
     }
 
-    /// <summary>Jumps unless a bool holds, by its compare when that was held back.</summary>
-    void JumpUnless(Value condition, int label) {
-        if (deferred.TryGetValue(condition.Name, out var c)) {
-            Add(new Operation(Code.JumpUnless, [], [.. Of(c.A), .. Of(c.B)]) { Cmp = c.Op, Kind = c.A.Type.Kind, Number = label });
-        } else {
-            Add(new Operation(Code.JumpUnless, [], [One(condition), Operand.Const(0)]) { Cmp = Cmp.Ne, Kind = Kind.Bool, Number = label });
+    internal static Cmp Mirrored(Cmp c) => c switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => c };
+    static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+
+    /// <summary>A compare's operands and what holds of them, a constant on the right where there is one.</summary>
+    (Operand[] Uses, Cmp Cmp) Compared(Compare c) {
+        var (x, y) = (Of(c.A), Of(c.B));
+        return x[0].IsConstant && x.Length == 1 && c.A.Type.Kind != Kind.F32 ? ([.. y, .. x], Mirrored(c.Op)) : ([.. x, .. y], c.Op);
+    }
+
+    /// <summary>
+    /// Jumps where a condition is as given. A compare held back for this is the jump's own flags, and what joins conditions is a jump for
+    /// each, so the second is only asked where the first leaves it open.
+    /// </summary>
+    void Branch(Value condition, bool when, int label) {
+        switch (deferred.GetValueOrDefault(condition.Name)) {
+            case Compare c when when && c.A.Type.Kind == Kind.F32: {
+                // Its inverse is another compare where one of them is no number.
+                var past = Label();
+                Branch(condition, false, past);
+                Jump(label);
+                Mark(past);
+                break;
+            }
+            case Compare c: {
+                var (uses, cmp) = Compared(c);
+                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = c.A.Type.Kind, Number = label });
+                break;
+            }
+            case Unary n:
+                Branch(n.A, !when, label);
+                break;
+            case Binary b when b.Op == Arith.Or == when:
+                Branch(b.A, when, label);
+                Branch(b.B, when, label);
+                break;
+            case Binary b: {
+                var past = Label();
+                Branch(b.A, !when, past);
+                Branch(b.B, when, label);
+                Mark(past);
+                break;
+            }
+            default:
+                Add(new Operation(Code.JumpUnless, [], [One(condition), Operand.Const(0)]) { Cmp = when ? Cmp.Eq : Cmp.Ne, Kind = Kind.Bool, Number = label });
+                break;
+        }
+    }
+
+    /// <summary>A bool as a number, 1 or 0, is the bool's own register.</summary>
+    static bool IsBit(Select s, Func<Value, UInt128?> constant) => s.Result.Type is { IsInt: true, IsVector: false } && constant(s.A) == UInt128.One && constant(s.B) == UInt128.Zero;
+
+    /// <summary>Whether a choice is one move by the flags of its condition.</summary>
+    static bool IsMove(Select s) => !Packed(s.Result.Type) && s.Result.Type.Lanes * Parts(s.Result.Type.Kind) == 1;
+
+    /// <summary>What is used once, by a jump or a choice; and what joins such conditions, with each that only it uses.</summary>
+    void FindConditions(Region body) {
+        var (made, constants) = (new Dictionary<string, Instr>(StringComparer.Ordinal), new Dictionary<string, UInt128>(StringComparer.Ordinal));
+        var jumps = new Stack<string>();
+        foreach (var i in Rewrite.All(body)) {
+            switch (i) {
+                case Const { Result.Type.IsVector: false } c: constants[c.Result.Name] = c.Lanes[0]; break;
+                case Compare c: made[c.Result.Name] = c; break;
+                case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
+                case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
+                case If x: jumps.Push(x.Cond.Name); break;
+                case Select s when IsMove(s) && !IsBit(s, v => constants.TryGetValue(v.Name, out var c) ? c : null) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.F32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
+                    conditions.Add(s.Cond.Name);
+                    break;
+                case Loop l when ((Next)l.Body.Body[^1]).While is { } w: jumps.Push(w.Name); break;
+            }
+        }
+        while (jumps.TryPop(out var name)) {
+            if (useCounts[name] == 1 && made.TryGetValue(name, out var i) && conditions.Add(name) && i is not Compare) {
+                foreach (var u in i.Uses) {
+                    jumps.Push(u.Name);
+                }
+            }
         }
     }
 
@@ -332,6 +419,10 @@ public sealed partial class Selector {
     static Operand Lane(Operand[] v, int k) => v[v.Length == 1 ? 0 : k];
 
     void Instruction(Instr instr) {
+        if (instr is Compare or Binary or Unary && conditions.Contains(instr.Defines.First().Name)) {
+            deferred.Add(instr.Defines.First().Name, instr);
+            return;
+        }
         if (SelectPacked(instr)) {
             return;
         }
@@ -351,7 +442,7 @@ public sealed partial class Selector {
             case Select s when Wide(s.Result.Type.Kind): {
                 var (c, x, y, d) = (One(s.Cond), Of(s.A), Of(s.B), Define(s.Result));
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Select, [d[k].Register], [c, x[k], y[k]]) { Kind = Kind.U64 });
+                    Add(new Operation(Code.Select, [d[k].Register], [c, Operand.Const(0), x[k], y[k]]) { Cmp = Cmp.Ne, From = Kind.Bool, Kind = Kind.U64 });
                 }
                 break;
             }
@@ -370,7 +461,7 @@ public sealed partial class Selector {
             }
             case Carry c: {
                 var uses = new[] { One(c.A), One(c.B), One(c.In) };
-                Add(new Operation(Code.Carry, [Define(c.Result)[0].Register, Define(c.Out)[0].Register], uses) { Arith = c.Borrow ? Arith.Sub : Arith.Add });
+                Add(new Operation(Code.Carry, [Define(c.Result)[0].Register, Define(c.Out)[0].Register], uses) { Arith = c.Borrow ? Arith.Sub : Arith.Add, Kind = Kind.U64 });
                 break;
             }
             case Binary b: {
@@ -388,17 +479,22 @@ public sealed partial class Selector {
                 Lanes(u.Result, k => new Operation(Code.Unary, [d[k].Register], [x[k]]) { UnaryOp = u.Op, Kind = u.Result.Type.Kind });
                 break;
             }
-            case Compare c:
-                if (useCounts.GetValueOrDefault(c.Result.Name) == 1 && UsedByBranch(c.Result.Name)) {
-                    deferred.Add(c.Result.Name, c);
-                } else {
-                    Operand[] operands = [.. Of(c.A), .. Of(c.B)];
-                    Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], operands) { Cmp = c.Op, Kind = c.A.Type.Kind });
-                }
+            case Compare c: {
+                var (uses, cmp) = Compared(c);
+                Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], uses) { Cmp = cmp, Kind = c.A.Type.Kind });
                 break;
+            }
+            case Select s when IsBit(s, v => Of(v) is [{ IsConstant: true } c] ? c.Constant : null):
+                values[s.Result.Name] = Of(s.Cond);
+                break;
+            case Select s when IsMove(s): {
+                var (uses, cmp, kind) = deferred.GetValueOrDefault(s.Cond.Name) is Compare c && Compared(c) is var held ? (held.Uses, held.Cmp, c.A.Type.Kind) : ([One(s.Cond), Operand.Const(0)], Cmp.Ne, Kind.Bool);
+                Add(new Operation(Code.Select, [Define(s.Result)[0].Register], [.. uses, One(s.A), One(s.B)]) { Cmp = cmp, From = kind, Kind = s.Result.Type.Kind });
+                break;
+            }
             case Select s: {
                 var (c, x, y, d) = (One(s.Cond), Of(s.A), Of(s.B), Define(s.Result));
-                Lanes(s.Result, k => new Operation(Code.Select, [d[k].Register], [c, x[k], y[k]]) { Kind = s.Result.Type.Kind });
+                Lanes(s.Result, k => new Operation(Code.Select, [d[k].Register], [c, Operand.Const(0), x[k], y[k]]) { Cmp = Cmp.Ne, From = Kind.Bool, Kind = s.Result.Type.Kind });
                 break;
             }
             case Clamp c: {
@@ -529,29 +625,6 @@ public sealed partial class Selector {
         return Operand.Of(at);
     }
 
-    readonly HashSet<string> branches = new(StringComparer.Ordinal);
-    bool branchesFound;
-
-    bool UsedByBranch(string name) {
-        if (!branchesFound) {
-            branchesFound = true;
-            void Find(Region r) {
-                foreach (var i in r.Body) {
-                    if (i is If x) {
-                        branches.Add(x.Cond.Name);
-                    } else if (i is Next { While: { } w }) {
-                        branches.Add(w.Name);
-                    }
-                    foreach (var n in i.Regions) {
-                        Find(n);
-                    }
-                }
-            }
-            Find(function.Body);
-        }
-        return branches.Contains(name);
-    }
-
     internal static int Size(Kind k) => k switch {
         Kind.Bool or Kind.I8 or Kind.U8 => 1, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 2,
         Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 4, Kind.I128 or Kind.U128 => 16, _ => 8,
@@ -602,7 +675,7 @@ public sealed partial class Selector {
 
     void If(If i) {
         var (otherwise, end) = (Label(), Label());
-        JumpUnless(i.Cond, otherwise);
+        Branch(i.Cond, false, otherwise);
         var results = i.Results.Select(Define).ToList();
         void Arm(Region? r) {
             if (r is null) {
@@ -622,10 +695,14 @@ public sealed partial class Selector {
         Mark(end);
     }
 
-    /// <summary>The body runs, then runs again while its condition holds and the count is below the bound (spec/pir.md §3.1).</summary>
+    /// <summary>
+    /// The body runs, then runs again while its condition holds and the count is below the bound (spec/pir.md §3.1), so it is tested where
+    /// it ends and jumps back once a turn. A count nothing reads runs down to zero, where the subtraction's own flags end it.
+    /// </summary>
     void Loop(Loop l) {
         var counter = Operand.Reg(made.New(Kind.U64));
         var ps = l.Body.Params;
+        var counted = l.Index && useCounts.GetValueOrDefault(ps[0].Name) > 0;
         var carried = new List<Operand>();
         for (var k = 0; k < ps.Count; k++) {
             if (l.Index && k == 0) {
@@ -635,26 +712,33 @@ public sealed partial class Selector {
             }
         }
         var once = l.Bound == 1;
-        Moves([counter, .. carried], [Operand.Const(0), .. l.Inits.SelectMany(Of)]);
-        var (head, exit) = (Label(), Label());
+        Moves([.. once && !counted ? Array.Empty<Operand>() : [counter], .. carried], [.. once && !counted ? Array.Empty<Operand>() : [Operand.Const(counted ? 0 : (ulong)l.Bound)], .. l.Inits.SelectMany(Of)]);
+        var (head, exit, end) = (Label(), Label(), Label());
         if (!once) {
             Mark(head);
         }
         Region(l.Body);
         var next = (Next)l.Body.Body[^1];
         var given = next.Values.SelectMany(Of).ToList();
-        var results = l.Results.Select(Define).ToList();
-        if (!once) {
-            if (next.While is { } w) {
-                JumpUnless(w, exit);
-            }
-            var up = Operand.Reg(made.New(Kind.U64));
-            Add(new Operation(Code.Arith, [up.Register], [counter, Operand.Const(1)]) { Arith = Arith.Add, Mode = Mode.Wrap, Kind = Kind.U64 });
-            Add(new Operation(Code.JumpUnless, [], [up, Operand.Const((ulong)l.Bound)]) { Cmp = Cmp.Lt, Kind = Kind.U64, Number = exit });
-            Moves([counter, .. carried], [up, .. given]);
-            Jump(head);
-            Mark(exit);
+        var results = l.Results.SelectMany(Define).ToList();
+        if (once) {
+            Moves(results, given);
+            return;
         }
-        Moves(results.SelectMany(x => x), given);
+        if (next.While is { } w) {
+            Branch(w, false, exit);
+        }
+        Moves(carried, given);
+        Add(new Operation(Code.Turn, [counter.Register], counted ? [counter, Operand.Const((ulong)l.Bound)] : [counter]) { Number = head });
+        // What the last turn gave is in the registers it was carried in, and only where the loop is left before that still in its own.
+        Moves(results, carried);
+        if (next.While is not null) {
+            if (results.Count > 0) {
+                Jump(end);
+            }
+            Mark(exit);
+            Moves(results, given);
+            Mark(end);
+        }
     }
 }
