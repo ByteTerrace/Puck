@@ -33,3 +33,15 @@ example {
   spread2(x = 7) == 21
   spread2(x = 0xFFFFFFFF) == fermat(k = 0)
 }
+
+/// Packs the even bits of a two-axis key back into a coordinate.
+export fn gather2(x: u64) -> u32 {
+  var v = x & fermat(k = 0)
+  for i in 0..5 { v = (v | (v >> u64(1 << i))) & fermat(k = i + 1) }
+  return wrap(u32(v))
+}
+
+example {
+  gather2(x = 31) == 7
+  gather2(x = spread2(x = 42)) == 42
+}
