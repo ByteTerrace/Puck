@@ -180,7 +180,7 @@ holds**. An export's effect is in its module's interface, so what stands behind 
 | Effect | Holds | Types | Memory |
 |---|---|---|---|
 | `pure` | nothing | no floats | none but `lookup` |
-| `sim` | memory | no floats | `load store offset index lookup` on its `ptr` parameters |
+| `sim` | memory | no floats | `stack`, `lookup`, `load store offset index` on local buffers and `ptr` parameters, reads from tables |
 | `floats` | floats | all | none but `lookup` |
 | `present` | memory and floats | all | as `sim` |
 | `node` | all that a CPU does | all | all |

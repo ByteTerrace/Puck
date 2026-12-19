@@ -968,7 +968,7 @@ public sealed partial class Checker {
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
                 .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code", c.Span)))) {
                 if (effect == Effect.Node) {
-                    Error("E002", span, $"a {f.Name} cannot call '{name}': {node}, and simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(result)));
+                    Error("E002", span, $"a {f.Name} cannot call '{name}': {node}, and simulation cannot reach raw memory, the host or foreign code", Stand(span, Zero(result)));
                 } else if (effect.HasFlag(Effect.Floats)) {
                     Error("E001", span, $"a {f.Name} cannot call '{name}', which uses floats: simulation gives the same bits on every machine", Stand(span, Zero(result)));
                 }
@@ -976,7 +976,7 @@ public sealed partial class Checker {
         }
         foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
-                var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {callee.OutsideGpu!.Value.Type}, which no shader has");
+                var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it uses CPU memory" : $"it uses {callee.OutsideGpu!.Value.Type}, which no shader has");
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls) {

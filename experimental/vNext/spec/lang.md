@@ -209,8 +209,7 @@ platform implementations. For example, `raw module Launcher takes Files, Window`
 Files and Window. The same list serves every node with that entry. Without `takes` it admits no others.
 Only the entry's list counts. A world admits none, even if a module writes its own list.
 
-Code that reaches memory, the host or the OS. The effect is inferred, as everywhere, through every function and module on the way:
-a tick or a shader that reaches it is refused (law `front/effects`).
+The checker follows calls across modules and refuses a tick or shader that reaches raw memory, the host or the OS (`front/effects`).
 
 ```puck
 raw module Hello takes Words
@@ -440,7 +439,7 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 ```
 
 - Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
-- Unless it says `pure`, a function is node code. Pure code may use scratch and write through `&[T]`. Floats require a float in its signature.
+- Unless it says `pure`, a function is node code. A pure implementation may use scratch. Floats require a float in its signature.
 - `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds. It binds by the declared hash and retains its own raw mark (`plan.md` §1).

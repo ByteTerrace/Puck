@@ -132,7 +132,7 @@ public sealed partial class Checker {
     Expr BindPlace(Syntax s, Ty? want, bool writable = false) {
         // Only the state root can acquire write access. Indices and other arguments have their own contexts.
         var saved = writing;
-        if (where == Where.Tick && (writable || want is Ty.View { Writes: true }) && RootOf(s) is { Kind: SyntaxKind.Name } root
+        if (where == Where.Tick && (writable || want is Ty.View { Writes: true }) && RootOf(s, slices: true) is { Kind: SyntaxKind.Name } root
             && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
             writing = root.Span;
         }
@@ -237,7 +237,7 @@ public sealed partial class Checker {
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
-            Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
+            Error("E002", span, $"{what}, and simulation cannot reach raw memory, the host or foreign code", Stand(span, "0"));
         } else if (where == Where.Shader) {
             Error("E003", span, $"{what}, and shaders reach no memory; show it from state", Stand(span, "0"));
         }
@@ -675,9 +675,10 @@ public sealed partial class Checker {
     MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => BindPlace(s, null)) is MemoryRead m ? m : null;
 
     /// <summary>The name or expression before all the indices and members.</summary>
-    static Syntax RootOf(Syntax s) {
+    static Syntax RootOf(Syntax s, bool slices = false) {
         var root = s;
-        while (root.Kind is SyntaxKind.Select or SyntaxKind.Element or SyntaxKind.Part && root.Nodes.Count > 0) {
+        // A slice may give a writable view, but is never itself an assignment target.
+        while ((root.Kind is SyntaxKind.Select or SyntaxKind.Element || slices && root.Kind == SyntaxKind.Part) && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
         return root;
