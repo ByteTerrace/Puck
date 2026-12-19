@@ -199,4 +199,27 @@ public static class ReleaseLaws {
         Assert.True(healthy.Active == r.Trial && healthy.Previous == r.Active && healthy.Trial.IsZero, "a healthy trial becomes active, the old active previous");
         Assert.Equal(r, InstallRecord.Parse(r.Text), "the record round-trips");
     }
+
+    [Law("release/install-utf8")]
+    public static void InstallUtf8() {
+        static Digest Id(string s) => Digest.Of(Encoding.UTF8.GetBytes(s));
+        static InstalledWorld W(string family, int i) => new(family, $"{i:x32}", Id($"world {i}"));
+        var ordered = new[] {
+            W("a", 1),
+            W(new string('b', 64), 2),
+            W(new string('\u00e9', 32), 3),
+            W("\uff01", 4),
+            W("\U0001f30d", 5),
+        };
+        var r = Releases.Install with { Worlds = ordered };
+        Assert.Equal(r, InstallRecord.Parse(r.Text), "UTF-8 families round-trip in UTF-8 byte order");
+        var swapped = r with { Worlds = new[] { ordered[0], ordered[1], ordered[2], ordered[4], ordered[3] } };
+        Assert.Refuses("REL06", () => InstallRecord.Parse(swapped.Text), "UTF-8 worlds out of byte order");
+        var tooLong = r with { Worlds = new[] { W("a" + new string('\u00e9', 32), 6) } };
+        Assert.Refuses("REL17", () => InstallRecord.Parse(tooLong.Text), "a 65-byte UTF-8 family");
+        var del = r with { Worlds = new[] { W("a\u007fb", 7) } };
+        Assert.Refuses("REL09", () => InstallRecord.Parse(del.Text), "a DEL byte in a family");
+        var nonAsciiChannel = r with { Channel = "caf\u00e9" };
+        Assert.Refuses("REL05", () => InstallRecord.Parse(nonAsciiChannel.Text), "a non-ASCII channel");
+    }
 }

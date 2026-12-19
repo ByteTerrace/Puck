@@ -12,10 +12,10 @@ static partial class Lines {
     [GeneratedRegex("^[a-z0-9-]{1,32}$")]
     public static partial Regex Channel();
 
-    public static List<string> Split(string text, string kind) {
+    public static List<string> Split(string text, string kind, bool utf8 = false) {
         for (var i = 0; i < text.Length; i++) {
             var c = text[i];
-            if (c is '\r' or '\t' || c > 0x7E || (c < 0x20 && c != '\n')) {
+            if (c is '\r' or '\t' or '\x7F' || (!utf8 && c > 0x7E) || (c < 0x20 && c != '\n')) {
                 throw new Refusal("REL09", $"the text has a CR, a tab, trailing space or non-ASCII byte at line {text[..i].Count(x => x == '\n') + 1}; write LF-terminated ASCII");
             }
         }
@@ -256,7 +256,7 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
     public static InstallRecord Parse(string text) {
         try {
             Require.That(text == Sealed(text), "REL17", "the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it; put back a copy of it");
-            var c = new Lines.Cursor(Lines.Split(text[..^72], "install record"), "install record");
+            var c = new Lines.Cursor(Lines.Split(text[..^72], "install record", utf8: true), "install record");
             c.Exact("puck-install 1");
             var channel = c.Take("channel", 1)[0];
             Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
@@ -280,7 +280,12 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
                 worlds.Add(new InstalledWorld(f[0], f[1], Lines.Hash(f[2])));
             }
             Require.That(worlds.Count <= 120 && worlds.DistinctBy(w => w.World).Count() == worlds.Count, "REL17", $"the {worlds.Count} world lines are more than 120, or two name one world; each has a WorldId of its own");
-            Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
+            byte[]? prevWorld = null;
+            foreach (var w in worlds) {
+                var key = Encoding.UTF8.GetBytes($"{w.Family} {w.Nonce}");
+                Require.That(prevWorld is null || prevWorld.AsSpan().SequenceCompareTo(key) < 0, "REL06", $"world lines are not sorted or repeat '{w.Family} {w.Nonce}'; sort them and list each once");
+                prevWorld = key;
+            }
             var checkpoints = new List<InstalledCheckpoint>();
             while (c.PeekKey == "checkpoint") {
                 var f = c.Take("checkpoint", 2, 4);
