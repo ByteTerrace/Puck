@@ -158,7 +158,7 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool, selected: ptr) -> u6
 }
 
 fn argument(start: ptr, index: u32, buffer: ptr) -> bool {
-  return Os.argument(start = start, index = index, buffer = buffer, capacity = 1024) != 18446744073709551615
+  return Os.argument(start = start, index = index, buffer = buffer, capacity = 1024) < 1024
 }
 
 // Whether a store's root is one its paths hold (Cas.root_fits); says so when it is not.
@@ -183,7 +183,12 @@ entry(start: ptr) -> u32 {
   let c = stack(1024)
   let d = stack(1024)
   let e = stack(1024)
-  if not argument(start = start, index = 1, buffer = a) {
+  let first = Os.argument(start = start, index = 1, buffer = a, capacity = 1024)
+  if first == 1024 {
+    say(text = "refused: invalid or oversized argument\n")
+    return 1
+  }
+  if first == 18446744073709551615 {
     // No arguments: the store is the selector's own directory, and the stub takes the record's server.
     if not own_directory(buffer = a) {
       say(text = "refused: the selector cannot find its own directory\n")
@@ -208,8 +213,9 @@ entry(start: ptr) -> u32 {
     if Bytes.equal(a = a, b = "setup", count = 6) { return setup(dir = b, server = c, channel = d, digest_text = e) }
     return install(root = b, server = c, channel = d, digest_text = e)
   }
-  let server = if argument(start = start, index = 2, buffer = b) then b else null
-  if server != null and not Cas.server_ok(text = server) {
+  let second = Os.argument(start = start, index = 2, buffer = b, capacity = 1024)
+  let server = if second == 18446744073709551615 then null else b
+  if second == 1024 or (server != null and not Cas.server_ok(text = server)) {
     say(text = "refused: give an IPv4 address and port\n")
     return 1
   }

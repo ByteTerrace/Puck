@@ -82,7 +82,7 @@ the bound; a row without one rests on the code named.
 
 | From | What | Into | Bound |
 |---|---|---|---|
-| the command line | each argument | 1,024 bytes | `Os.argument` copies 1,023 and a zero, and leaves the rest out without a word (`stub/arguments-fit`) |
+| the command line | each argument | 1,024 bytes | `Os.argument` refuses more than 1,023 bytes plus a zero. Windows also refuses unpaired surrogates and uses the Microsoft C quoting rules |
 | | the store's root | the first 512 of each path's 1,024 | `Cas.root_fits`, before anything else (`stub/store-path-bounds`) |
 | | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
 | | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` takes each family once and reads the entire schedule, up to 16 switches for each of 16 plays |
@@ -109,7 +109,6 @@ the bound; a row without one rests on the code named.
 
 Cut or unasked, and no memory is at risk:
 
-- An argument over 1,023 bytes names another file or none.
 - A `bound` ends a loop without a word. The ones that a long input reaches: `commands_only` passes ticks past 1,048,576 unread, and the node reads them all again.
 - Most `Os.reserve` results are used without asking for null, so a machine with no memory left ends the stub by a fault at address 0.
 

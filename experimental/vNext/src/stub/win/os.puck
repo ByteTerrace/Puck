@@ -104,12 +104,12 @@ fn wide(text: ptr, to: ptr, room: i32) -> ptr {
       else null
 }
 
-// And back: the bytes it took, their zero included, or 0 when they do not fit.
+// And back: the bytes it took, their zero included, or 0 on invalid UTF-16 or insufficient room.
 fn narrow(text: ptr, to: ptr, room: i32) -> u64 {
   return u64(max(
     WideCharToMultiByte(
       page = 65001,
-      flags = 0,
+      flags = 0x80,      // WC_ERR_INVALID_CHARS: a lone surrogate must not name a different file
       wide = text,
       count = -1,
       text = to,
@@ -486,43 +486,59 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   return GetProcAddress(library = module_handle, name = name)
 }
 
-// The index-th argument of the command line (0 is the program), copied with a zero into buffer of capacity bytes;
-// gives its length, or 0xFFFFFFFFFFFFFFFF if there is none. Arguments are split at spaces; double quotes group.
+// As in Microsoft's C argument parser, quotes group spaces and tabs. Only the backslashes
+// immediately before a quote are paired. An odd one escapes that quote. argv[0] is a path.
+// Return all ones when absent, capacity when the whole argument cannot be represented.
 export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
   let line = GetCommandLineW()
   let units = stack(2048)
   var at: u64 = 0
-  var which: u32 = 0
-  while which <= index bound 1024 {
-    while load(u16, line + at) == 32 bound 65536 { at = wrap(at + 2) }
+  for which in 0..1024 {
+    while load(u16, line + at) == 32 or load(u16, line + at) == 9 bound 32768 { at = wrap(at + 2) }
     if load(u16, line + at) == 0 { return 18446744073709551615 }
     var n: u64 = 0
     var quoted = false
-    while load(u16, line + at) != 0 bound 65536 {
-      let c = load(u16, line + at)
-      if c == 34 {
-        quoted = not quoted
-      } else {
-        if c == 32 and not quoted { break }
-        if which == index and n < 2046 {
-          store(u16, units + n, c)
-          n = n + 2
+    while load(u16, line + at) != 0 bound 32768 {
+      var c = load(u16, line + at)
+      if (c == 32 or c == 9) and not quoted { break }
+      var slashes: u64 = 0
+      while which != 0 and c == 92 bound 32768 {
+        slashes = wrap(slashes + 1)
+        at = wrap(at + 2)
+        c = load(u16, line + at)
+      }
+      let copies = if c == 34 then slashes / 2 else slashes
+      if which == index {
+        for j in 0..copies bound 32768 {
+          if n >= 1023 { return capacity }
+          store(u16, units + n * 2, 92)
+          n = n + 1
         }
       }
+      if c == 0 or ((c == 32 or c == 9) and not quoted) { break }
       at = wrap(at + 2)
+      if c == 34 and slashes % 2 == 0 {
+        if which != 0 and quoted and load(u16, line + at) == 34 {
+          at = wrap(at + 2)
+        } else {
+          quoted = not quoted
+          continue
+        }
+      }
+      if which == index {
+        if n >= 1023 { return capacity }
+        store(u16, units + n * 2, c)
+        n = n + 1
+      }
     }
     if which == index {
-      store(u16, units + min(n, 2046), 0)
-      // What does not fit the buffer is cut off.
-      let text = stack(3072)
-      let count = min(sat(narrow(text = units, to = text, room = 3072) - 1), sat(capacity - 1))
-      for k in 0..count bound 3072 { store(u8, buffer + k, load(u8, text + k)) }
-      store(u8, buffer + count, 0)
-      return count
+      if capacity == 0 { return capacity }
+      store(u16, units + min(n, 1023) * 2, 0)
+      let bytes = narrow(text = units, to = buffer, room = i32(min(capacity, 0x7FFFFFFF)))
+      return if bytes == 0 then capacity else bytes - 1
     }
-    which = wrap(which + 1)
   }
-  return 18446744073709551615
+  return capacity
 }
 
 foreign puck { fn body(argument: ptr) -> u32 }
@@ -581,17 +597,28 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
 // start. A crash gives the exception's code (0xC0000005 and the like).
 export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   // The command line: the path and each argument, quoted, and after it the same in UTF-16.
+  if n > 64 { return 0x100000000 }
   let line = reserve(bytes = 32768 + 65536)
   if u64(line) == 0 { return 0x100000000 }
-  var at: u64 = 0
-  at = quote(line = line, from = at, text = path)
+  var at = quote(line = line, from = 0, text = path)
   var from = arguments
   for i in 0..n bound 64 {
-    store(u8, line + min(at, 32000), 32)
-    at = quote(line = line, from = min(at, 32000) + 1, text = from)
+    if at >= 32766 { break }
+    store(u8, line + at, 32)
+    at = quote(line = line, from = at + 1, text = from)
     from = from + Bytes_length(text = from) + 1
   }
-  store(u8, line + min(at, 32766), 0)
+  if at >= 32766 {
+    release(at = line)
+    return 0x100000000
+  }
+  store(u8, line + at, 0)
+  let application = wide(text = path, to = stack(2048), room = 1024)
+  let command = wide(text = line, to = line + 32768, room = 32767)
+  if application == null or command == null {
+    release(at = line)
+    return 0x100000000
+  }
   let startup = stack(104)
   store(u32, startup, 104)
   store(u32, startup + 60, 0x100)
@@ -602,8 +629,8 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   // A crash ends the child quietly (no error dialog), for the selector to roll it back.
   SetErrorMode(mode = 3)
   if CreateProcessW(
-    application = wide(text = path, to = stack(2048), room = 1024),
-    command = wide(text = line, to = line + 32768, room = 32768),
+    application = application,
+    command = command,
     process_security = null,
     thread_security = null,
     inherit = 1,
@@ -631,16 +658,30 @@ fn Bytes_length(text: ptr) -> u64 {
   return n
 }
 
+// Double backslashes before a quote (including the closing one), then escape each literal quote.
 fn quote(line: ptr, from: u64, text: ptr) -> u64 {
   let n = min(Bytes_length(text = text), 4096)
-  let at = min(from, 32000)
-  if at + n + 2 >= 32000 { return at }
-  store(u8, line + at, 34)
-  for i in 0..n bound 4096 {
-    store(u8, line + at + 1 + i, load(u8, text + i))
+  if n == 4096 or from > 32765 or from + 2 * n + 2 >= 32766 { return 32766 }
+  store(u8, line + from, 34)
+  var at = from + 1
+  var slashes: u64 = 0
+  for i in 0..n + 1 bound 4097 {
+    let c = load(u8, text + i)
+    if c == 34 or c == 0 {
+      for j in 0..slashes bound 4096 {
+        store(u8, line + at, 92)
+        at = wrap(at + 1)
+      }
+      if c == 34 {
+        store(u8, line + at, 92)
+        at = wrap(at + 1)
+      }
+    }
+    store(u8, line + at, if c == 0 then 34 else c)
+    at = wrap(at + 1)
+    slashes = if c == 92 then wrap(slashes + 1) else 0
   }
-  store(u8, line + at + 1 + n, 34)
-  return at + n + 2
+  return at
 }
 
 // The running program's own path, with a zero, into buffer of capacity bytes; its length, or 0.

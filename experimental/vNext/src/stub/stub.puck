@@ -78,7 +78,7 @@ fn say_store(text: ptr) {
 }
 
 fn argument(start: ptr, index: u32, buffer: ptr) -> bool {
-  return Os.argument(start = start, index = index, buffer = buffer, capacity = 1024) != 18446744073709551615
+  return Os.argument(start = start, index = index, buffer = buffer, capacity = 1024) < 1024
 }
 
 // 32 bytes from 64 lowercase hex characters, which must be the whole of text.
@@ -132,7 +132,9 @@ entry(start: ptr) -> u32 {
   var i: u32 = 3
   // Even 16 families with 16 switches and a checkpoint each fit below Os.argument's 1,024 words.
   while i < 1024 bound 1024 {
-    if not argument(start = start, index = i, buffer = word) { break }
+    let size = Os.argument(start = start, index = i, buffer = word, capacity = 1024)
+    if size == 18446744073709551615 { break }
+    if size >= 1024 { return usage() }
     if Bytes.equal(a = word, b = "--selected", count = 11) {
       if load(u8, selected) != 0
           or not argument(start = start, index = i + 1, buffer = selected)
