@@ -52,6 +52,10 @@ public static partial class StubLaws {
             var before = RecordOf(store).Text;
             Directory.CreateDirectory(Path.Combine(store, file)); // the OS refuses even without a competing writer
             var ran = Select(store);
+            Console.WriteLine($"without {file}, selector exit {ran.Exit}: {ran.Output.TrimEnd()}");
+            if (file == "lock") {
+                Assert.True(ran.Output.Contains("refused REL23", StringComparison.Ordinal), "the update reached record publication");
+            }
             if (ran.Exit != 0 || !ran.Output.EndsWith("release 1\n", StringComparison.Ordinal) || RecordOf(store).Text != before) {
                 changed.Add($"{file}: {ran.Exit} {ran.Output}");
             }
