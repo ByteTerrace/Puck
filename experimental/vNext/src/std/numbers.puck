@@ -198,3 +198,41 @@ example {
   d.x == 0.6
   d.y == 0.8
 }
+
+// atan(y/x) for 0 <= y <= x. Subtract the angle of slope 0, 1/2 or 1 to leave |t| <= 1/4.
+fn octant(y: i128, x: i128) -> i64 {
+  let low = wrap(4 * y) <= x
+  let high = wrap(4 * y) >= wrap(3 * x)
+  let base: i64 = if low then 0 else if high then 35184372088832 else 20770547670515
+  let top = if low then y else if high then wrap(y - x) else wrap(2 * y - x)
+  let bottom = if low then x else if high then wrap(x + y) else wrap(2 * x + y)
+  let t = wrap(i64((top << 48) / max(bottom, 1)))
+  let square = wrap(i64(mul_wide(t, t) >> 48))
+  var p: i64 = -2357796521062
+  p = wrap(i64(mul_wide(p, square) >> 48) + 2635184347069)
+  p = wrap(i64(mul_wide(p, square) >> 48) - 2986542260012)
+  p = wrap(i64(mul_wide(p, square) >> 48) + 3446010300014)
+  p = wrap(i64(mul_wide(p, square) >> 48) - 4072557627289)
+  p = wrap(i64(mul_wide(p, square) >> 48) + 4977570433353)
+  p = wrap(i64(mul_wide(p, square) >> 48) - 6399733414311)
+  p = wrap(i64(mul_wide(p, square) >> 48) + 8959626780035)
+  p = wrap(i64(mul_wide(p, square) >> 48) - 14932711300059)
+  p = wrap(i64(mul_wide(p, square) >> 48) + 44798133900177)
+  return wrap((base + i64(mul_wide(p, t) >> 48) + (1 << 31)) >> 32)
+}
+
+/// The counterclockwise angle from positive x in turns, or none at the origin.
+export fn angle(v: fixed64x2) -> fixed64? {
+  let x = raw(abs(v.x))
+  let y = raw(abs(v.y))
+  if x == 0 and y == 0 { return none }
+  let a = octant(y = i128(min(x, y)), x = i128(max(x, y)))
+  let b = if y > x then wrap(16384 - a) else a
+  let c = if v.x < 0 then wrap(32768 - b) else b
+  return from_raw((if v.y < 0 then wrap(0 - c) else c) & 65535)
+}
+
+example {
+  let a = angle(v = (1, -1)) else { return }
+  a == 0.875
+}
