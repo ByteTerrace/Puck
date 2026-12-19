@@ -89,7 +89,10 @@ public static unsafe partial class NodeLaws {
     // ---- what a world should do, from the C# formats
 
     /// <summary>A plan the world runs from a tick on, with its shape's constant; or one whose switch at that tick its data refuses.</summary>
-    internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false);
+    internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false) {
+        /// <summary>What the shape's spin gains a tick at full stick to the right, where its tick turns it.</summary>
+        public string? Spin { get; init; }
+    }
 
     /// <summary>spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.</summary>
     /// <remarks>Shared with stub/play-trace, which runs it over the real composed plans to check the real stub's replay.</remarks>
@@ -127,6 +130,11 @@ public static unsafe partial class NodeLaws {
             for (var k = 0; k < 2; k++) {
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(8 * k)..], pos[k]);
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(16 + (8 * k))..], vel[k]);
+            }
+            if (leg.Spin is { } turns) {
+                var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
+                BinaryPrimitives.WriteInt64LittleEndian(spin, Fixed.Add(FixedType.Fixed, BinaryPrimitives.ReadInt64LittleEndian(spin),
+                    Fixed.Mul(FixedType.Fixed, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(FixedType.Fixed, turns))));
             }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
