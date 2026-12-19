@@ -23,7 +23,9 @@ calls `futex`). On Windows the stub is a GUI program with no console, so a launc
 shutdown set it too where there is a console, and that handler holds the process until the node has returned. Setting the
 word rings the bell the node gave, so the node ends at once, checkpointing its worlds, and the stub exits 0. A kill
 (SIGKILL, `TerminateProcess`) checkpoints nothing. Laws `stub/quit-resume`, `stub/quit-installed` and
-`stub/kill-restart`.
+`stub/kill-restart`. The selector and stub read the same install record through `Cas.read_install`. Its bound covers
+the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
+the current release. Law `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches.
 
 ## Measurement (M3)
 

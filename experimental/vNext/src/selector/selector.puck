@@ -45,14 +45,14 @@ fn value_of(text: ptr, count: u64, key: ptr) -> ptr {
 
 // The record with its trial cleared (trial zero, attempts 0), or with attempts 1 when attempted is set.
 fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> bool {
-  let out = stack(8192)
+  let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length < 7000 bound 4096 {
+  while at < count and length <= 40960 - 169 bound 249 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
-    let size = min(wrap(end - at), 4096)
+    let size = min(wrap(end - at), 168)
     let to = out + length
     if not attempted and size > 6 and Bytes.equal(line, "trial ", 6) {
       Bytes.copy(to, "trial ", 6)
@@ -71,7 +71,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> bool {
     }
     at = wrap(end + 1)
   }
-  return Cas.write_record(root, "install", out, length)
+  return Cas.install_fits(length) and Cas.write_record(root, "install", out, length)
 }
 
 // <store>/stubs/<hex>/puck(.exe) into path.
@@ -206,10 +206,10 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
 
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
-  let record = stack(4096)
+  let record = stack(40960)
   let path = stack(1024)
   for round in 0..16 {
-    let count = Cas.read_record(root, "install", record, 4095)
+    let count = Cas.read_install(root, record)
     if count == 18446744073709551615 {
       say("refused: there is no install record\n")
       return 1
@@ -232,7 +232,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
         var code: u32 = 1
         if is_named(path, staged) {
           code = run_stub(path, root, server, true)
-          let again = Cas.read_record(root, "install", record, 4095)
+          let again = Cas.read_install(root, record)
           let now = if again == 18446744073709551615 then null else value_of(record, again, "active ")
           promoted = u64(now) != 0 and Bytes.equal(now, staged, 64)
         }
@@ -242,7 +242,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
           say("rolled back the trial stub ")
           Os.out(staged, 64)
           say("\n")
-          let after = Cas.read_record(root, "install", record, 4095)
+          let after = Cas.read_install(root, record)
           if after == 18446744073709551615 or not rewrite(root, record, after, false) { return refused("refused: the install record could not be written") }
         }
       } else {

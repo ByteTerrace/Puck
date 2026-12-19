@@ -167,7 +167,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
-    [Law("stub/quit-many-worlds", Slow = true)]
+    [Law("stub/quit-many-worlds", Slow = true, Most = 112)] // compiles the node, slice and GUI stub together on a cold run
     public static void QuitManyWorlds() {
         var (root, _, _) = NodeStore("quit-many-worlds");
         var install = Path.Combine(root, "install");
