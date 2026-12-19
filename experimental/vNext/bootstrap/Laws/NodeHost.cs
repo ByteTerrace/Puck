@@ -64,7 +64,10 @@ public sealed unsafe class StubCode : IDisposable {
     /// <summary>An entry of its table, by name.</summary>
     public nint Entry(string name) => *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name)));
 
-    /// <summary>Maps a plan's code by the stub's own map. Its host.map takes node plans alone yet, so this goes to the map below it.</summary>
+    /// <summary>An entry of its table, called.</summary>
+    public ulong Host(string name, params long[] args) => Enter.Puck(Entry(name), args);
+
+    /// <summary>Maps the code of a plan that is in no store, through the map below host.map.</summary>
     public (uint Refusal, nint Mapping) Map(nint plan) {
         nint mapping = 0;
         return ((uint)Call("Map.map", directory, plan, (nint)(&mapping)), mapping);
@@ -166,13 +169,13 @@ public sealed unsafe class MappedModules : IDisposable {
 }
 
 /// <summary>
-/// Runs a node plan behind the stub's HostTable. The store, the map with its sealed bindings and unwind rows, and every
-/// object are the stub's. What it has not yet is here: threads, with wait, wake and quiescence; pages reserved whole and
-/// committed one by one, so a node that touches what it did not commit faults; maps of world plans, by instance; and the
-/// log, kept to be read. Time is virtual unless asked otherwise: it stands still while any thread of the node can run, and
-/// when all of them wait it goes to the first deadline, so a run is the same every time and takes as long as its work.
+/// Runs a node plan behind the stub's HostTable. The store, the map, the pools' pages and every object are the stub's, and
+/// the laws count what the node holds of each. What is the laws' own is time, and what waits on it: threads, wait, wake and
+/// the clock; and the log, kept to be read. Time is virtual unless asked otherwise: it stands still while any thread of the
+/// node can run, and when all of them wait it goes to the first deadline, so a run is the same every time and takes as long
+/// as its work.
 /// </summary>
-public sealed unsafe partial class NodeHost : IDisposable {
+public sealed unsafe class NodeHost : IDisposable {
     static NodeHost? current;
     static readonly Lazy<Native> Doors = new(MakeDoors);
 
@@ -181,14 +184,14 @@ public sealed unsafe partial class NodeHost : IDisposable {
     readonly Dictionary<Digest, byte[]> aliases = [];
     readonly Dictionary<nint, int> views = [];
     readonly HashSet<nint> own = [];
-    readonly List<(nint At, ulong Bytes, HashSet<nint> Pages)> pools = [];
+    readonly SortedDictionary<uint, (nint At, ulong Bytes, HashSet<nint> Pages)> pools = [];
     readonly ConcurrentQueue<string> lines = new();
     readonly ConcurrentQueue<Exception> faults = new();
-    readonly nint table, arena, bytes, mapping;
+    readonly nint table, arena;
+    readonly ulong mapping;
     readonly Plan plan;
     readonly LayoutDescriptor layout;
     readonly List<Thread> threads = [];
-    bool isSealed;
 
     /// <summary>The node's log, in order.</summary>
     public IReadOnlyList<string> Log => [.. lines];
@@ -206,11 +209,7 @@ public sealed unsafe partial class NodeHost : IDisposable {
         plan = product.Plan;
         Store.Put(products);
         stub = new StubCode(Store.Path);
-        var encoded = plan.Encode();
-        bytes = Marshal.AllocHGlobal(encoded.Length);
-        Marshal.Copy(encoded, 0, bytes, encoded.Length);
-        (var refusal, mapping) = stub.Map(bytes);
-        Assert.Equal(0u, refusal, "the stub maps the node plan");
+        mapping = MapPlan(Store.Put(plan.Encode()));
         layout = product.Layout(plan.Blocks[(int)plan.EntryBlock].Layout);
         arena = Native.Memory.Allocate(plan.ArenaSize);
         Arena.Defaults(plan, product.Layout).CopyTo(new Span<byte>((void*)arena, (int)plan.ArenaSize));
@@ -223,7 +222,19 @@ public sealed unsafe partial class NodeHost : IDisposable {
         }
     }
 
-    int PoolNumber(string name) => plan.Budget.Pools.ToList().FindIndex(p => p.Name == name);
+    ulong MapPlan(Digest named) {
+        ulong handle = 0;
+        var name = named.Bytes.ToArray();
+        fixed (byte* n = name) {
+            var refusal = stub.Host("map", (nint)n, (nint)(&handle));
+            Assert.Equal(0UL, refusal, "the stub maps the plan: its PKM number");
+        }
+        return handle;
+    }
+
+    nint Export(uint ordinal) => (nint)stub.Host("export", (long)mapping, plan.EntryBlock, ordinal);
+
+    uint PoolNumber(string name) => (uint)plan.Budget.Pools.ToList().FindIndex(p => p.Name == name);
 
     /// <summary>
     /// Gives a name other bytes than those that hash to it. The golden trace's plans name stand-ins where a compiler has an
@@ -298,10 +309,9 @@ public sealed unsafe partial class NodeHost : IDisposable {
     public ulong Call(ModuleProduct entry, string export, params long[] args) {
         var ordinal = entry.Interface.Exports.ToList().FindIndex(e => e.Name == export);
         Assert.True(ordinal >= 0, $"{entry.Name} exports {export}");
-        return Enter.Puck(stub.Export(mapping, EntryCode, (uint)ordinal), args);
+        return Enter.Puck(Export((uint)ordinal), args);
     }
 
-    uint EntryCode => plan.Blocks[(int)plan.EntryBlock].Code;
     public nint Table => table;
 
     // ---- running
@@ -318,7 +328,7 @@ public sealed unsafe partial class NodeHost : IDisposable {
         Marshal.Copy(record, 0, at, record.Length);
         live = 1;
         main = new Thread(() => {
-            Guard(() => result = (uint)Enter.Puck(stub.Export(mapping, EntryCode, plan.RunOrdinal), table, Block, at));
+            Guard(() => result = (uint)Enter.Puck(Export(plan.RunOrdinal), table, Block, at));
             Ended();
         }, 4 << 20) { IsBackground = true };
         main.Start();
@@ -363,14 +373,7 @@ public sealed unsafe partial class NodeHost : IDisposable {
     readonly List<Waiter> waiters = [];
     ulong clock = 1_000_000_000;
     int live;
-    readonly Dictionary<ulong, MappedWorld> plans = [];
-    /// <summary>Plans given up, each with the moment it was: a thread that was quiescent since holds nothing of it.</summary>
-    readonly List<(MappedWorld World, long At)> retired = [];
-    readonly Dictionary<int, long> quiet = [];
-    long moment;
-    ulong handles;
-
-    sealed record MappedWorld(Plan Plan, nint Bytes, nint Mapping);
+    readonly HashSet<ulong> plans = [];
 
     sealed class Waiter(nint address, ulong deadline) {
         public nint Address { get; } = address;
@@ -383,7 +386,6 @@ public sealed unsafe partial class NodeHost : IDisposable {
 
     uint Wait(nint address, uint expected, ulong timeout) {
         lock (gate) {
-            Quiescent();
             if (Volatile.Read(ref *(uint*)address) != expected) {
                 return 1;
             }
@@ -396,7 +398,6 @@ public sealed unsafe partial class NodeHost : IDisposable {
                         (w.Done, w.Result) = (true, 2);
                         break;
                     }
-                    Reclaim();
                     Monitor.Wait(gate, TimeSpan.FromMilliseconds(Math.Min(left, 1000)));
                     continue;
                 }
@@ -409,14 +410,12 @@ public sealed unsafe partial class NodeHost : IDisposable {
             }
             waiters.Remove(w);
             settled.Reset();
-            Quiescent();
             return w.Result;
         }
     }
 
     /// <summary>Every thread waits: the law looks, and then time goes to the first deadline.</summary>
     void Advance() {
-        Reclaim();
         Guard(() => Between?.Invoke());
         if (waiters.Any(w => w.Done)) {
             return;
@@ -446,7 +445,6 @@ public sealed unsafe partial class NodeHost : IDisposable {
     void Ended() {
         lock (gate) {
             live--;
-            quiet.Remove(Environment.CurrentManagedThreadId);
             if (live == 0) {
                 settled.Set();
             } else if (!real && waiters.Count(x => !x.Done) == live) {
@@ -456,32 +454,17 @@ public sealed unsafe partial class NodeHost : IDisposable {
         }
     }
 
-    void Quiescent() => quiet[Environment.CurrentManagedThreadId] = ++moment;
-
-    /// <summary>spec/image.md §7: a plan given up is unmapped once every thread has been quiescent since.</summary>
-    void Reclaim() {
-        foreach (var r in retired.Where(r => quiet.Values.All(q => q > r.At)).ToList()) {
-            retired.Remove(r);
-            Free(r.World);
-        }
-    }
-
-    void Free(MappedWorld w) {
-        stub.Unmap(w.Mapping);
-        Marshal.FreeHGlobal(w.Bytes);
-    }
-
-    // ---- the HostTable's entries the stub lacks, or that the laws count
+    // ---- the HostTable's entries that are the laws' own, or that they count
 
     static readonly Lazy<Dictionary<string, nint>> Given = new(() => new() {
         ["log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnLog, ["now_ns"] = (nint)(delegate* unmanaged<ulong>)&OnNow,
         ["object"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnObject, ["fetch"] = (nint)(delegate* unmanaged<nint, uint>)&OnFetch,
         ["release"] = (nint)(delegate* unmanaged<nint, void>)&OnRelease, ["map"] = (nint)(delegate* unmanaged<nint, nint, uint>)&OnMap,
-        ["unmap"] = (nint)(delegate* unmanaged<ulong, void>)&OnUnmap, ["export"] = (nint)(delegate* unmanaged<ulong, uint, uint, nint>)&OnExport,
-        ["reserve"] = (nint)(delegate* unmanaged<uint, ulong, nint>)&OnReserve, ["seal"] = (nint)(delegate* unmanaged<void>)&OnSeal,
+        ["unmap"] = (nint)(delegate* unmanaged<ulong, void>)&OnUnmap, 
+        ["reserve"] = (nint)(delegate* unmanaged<uint, ulong, nint>)&OnReserve,
         ["commit"] = (nint)(delegate* unmanaged<nint, ulong, uint>)&OnCommit, ["decommit"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnDecommit,
         ["thread"] = (nint)(delegate* unmanaged<uint, ulong, ulong, uint>)&OnThread, ["wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&OnWait,
-        ["wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&OnWake, ["quiescent"] = (nint)(delegate* unmanaged<void>)&OnQuiescent,
+        ["wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&OnWake,
     });
 
     /// <summary>For each given entry, a Puck function of its signature that calls C# through the platform's convention.</summary>
@@ -523,7 +506,7 @@ public sealed unsafe partial class NodeHost : IDisposable {
             Marshal.Copy(other, 0, view, other.Length);
             *(ulong*)length = (ulong)other.Length;
         } else {
-            view = (nint)Enter.Puck(h.stub.Entry("object"), digest, length);
+            view = (nint)h.stub.Host("object", digest, length);
         }
         if (view != 0) {
             lock (h.views) {
@@ -537,7 +520,7 @@ public sealed unsafe partial class NodeHost : IDisposable {
     }, (nint)0);
 
     [UnmanagedCallersOnly]
-    static uint OnFetch(nint digest) => Try(h => h.aliases.ContainsKey(At(digest)) ? 0u : (uint)Enter.Puck(h.stub.Entry("fetch"), digest), 3u);
+    static uint OnFetch(nint digest) => Try(h => h.aliases.ContainsKey(At(digest)) ? 0u : (uint)h.stub.Host("fetch", digest), 3u);
 
     [UnmanagedCallersOnly]
     static void OnRelease(nint view) => Try(h => {
@@ -549,7 +532,7 @@ public sealed unsafe partial class NodeHost : IDisposable {
         if (mine) {
             Marshal.FreeHGlobal(view);
         } else {
-            Enter.Puck(h.stub.Entry("release"), view);
+            h.stub.Host("release", view);
         }
         return 0;
     }, 0);
@@ -557,93 +540,74 @@ public sealed unsafe partial class NodeHost : IDisposable {
     [UnmanagedCallersOnly]
     static uint OnMap(nint digest, nint handle) => Try(h => {
         var named = At(digest);
-        if (!h.Store.Has(named)) {
-            return 20u;
+        if (h.aliases.Count > 0 && h.Store.Has(named)) {
+            // Where a name stands for an image, the stub is given the plan with the image's own.
+            var plan = Plan.Decode(h.Store.Get(named));
+            named = h.Store.Put((plan with { Code = plan.Code.Select(c => h.aliases.TryGetValue(c.Image, out var b) ? new CodeEntry(Formats.Digest.Of(b), c.Slots) : c).ToArray() }).Encode());
         }
-        var world = Plan.Decode(h.Store.Get(named));
-        // Where a name stands for an image, the stub is given the image's own.
-        var bound = world with { Code = world.Code.Select(c => h.aliases.TryGetValue(c.Image, out var b) ? new CodeEntry(Formats.Digest.Of(b), c.Slots) : c).ToArray() };
-        var encoded = bound.Encode();
-        var at = Marshal.AllocHGlobal(encoded.Length);
-        Marshal.Copy(encoded, 0, at, encoded.Length);
-        var (refusal, mapping) = h.stub.Map(at);
-        if (refusal != 0) {
-            Marshal.FreeHGlobal(at);
+        var name = named.Bytes.ToArray();
+        fixed (byte* n = name) {
+            var refusal = (uint)h.stub.Host("map", (nint)n, handle);
+            if (refusal == 0) {
+                lock (h.gate) {
+                    Assert.True(h.plans.Add(*(ulong*)handle), "a handle names one plan");
+                }
+            }
             return refusal;
         }
-        lock (h.gate) {
-            h.plans.Add(++h.handles, new MappedWorld(bound, at, mapping));
-            *(ulong*)handle = h.handles;
-        }
-        return 0u;
     }, 20u);
 
     [UnmanagedCallersOnly]
     static void OnUnmap(ulong handle) => Try(h => {
         lock (h.gate) {
-            Assert.True(h.plans.Remove(handle, out var w), $"the node gives up a plan it has ({handle})");
-            h.retired.Add((w!, h.moment));
-            return 0;
+            Assert.True(h.plans.Remove(handle), $"the node gives up a plan it has ({handle:x})");
         }
-    }, 0);
-
-    [UnmanagedCallersOnly]
-    static nint OnExport(ulong handle, uint instance, uint ordinal) => Try(h => {
-        lock (h.gate) {
-            return h.plans.TryGetValue(handle, out var w) && instance < w.Plan.Blocks.Count ? h.stub.Export(w.Mapping, w.Plan.Blocks[(int)instance].Code, ordinal) : 0;
-        }
-    }, (nint)0);
+        return h.stub.Host("unmap", (long)handle);
+    }, 0UL);
 
     [UnmanagedCallersOnly]
     static nint OnReserve(uint number, ulong bytes) => Try(h => {
-        if (h.isSealed) {
-            return (nint)0;
+        Assert.True(number < h.plan.Budget.Pools.Count && bytes == h.plan.Budget.Pools[(int)number].Bytes, $"pool {number} with {bytes} bytes is the node plan's");
+        var at = (nint)h.stub.Host("reserve", number, (long)bytes);
+        if (at != 0) {
+            Assert.True(h.pools.TryAdd(number, (at, bytes, [])), $"pool {number} is reserved once");
         }
-        while (h.pools.Count < h.plan.Budget.Pools.Count) {
-            var pool = h.plan.Budget.Pools[h.pools.Count];
-            h.pools.Add((Pages.Reserve((nuint)pool.Bytes), pool.Bytes, []));
-        }
-        Assert.True(number < h.pools.Count && bytes <= h.pools[(int)number].Bytes, $"pool {number} with {bytes} bytes is within the node plan's");
-        return h.pools[(int)number].At;
+        return at;
     }, (nint)0);
 
-    [UnmanagedCallersOnly]
-    static void OnSeal() => Try(h => h.isSealed = true, false);
-
     (nint At, ulong Bytes, HashSet<nint> Pages) PoolAt(nint at, ulong count) {
-        var pool = pools.FirstOrDefault(p => at >= p.At && (ulong)(at - p.At) + count <= p.Bytes);
+        var pool = pools.Values.FirstOrDefault(p => at >= p.At && (ulong)(at - p.At) + count <= p.Bytes);
         return pool.Pages is not null ? pool : throw new LawFailure($"{count} bytes at {at:x} lie in no pool");
     }
 
     [UnmanagedCallersOnly]
     static uint OnCommit(nint at, ulong count) => Try(h => {
         var pool = h.PoolAt(at, count);
-        Pages.Commit(at, (nuint)count);
+        Assert.True(at % 4096 == 0 && count % 4096 == 0, "whole pages are committed");
         lock (pool.Pages) {
-            for (var p = at & ~(nint)4095; p < at + (nint)count; p += 4096) {
+            for (var p = at; p < at + (nint)count; p += 4096) {
                 pool.Pages.Add(p);
             }
         }
-        return 0u;
+        return (uint)h.stub.Host("commit", at, (long)count);
     }, 1u);
 
     [UnmanagedCallersOnly]
     static void OnDecommit(nint at, ulong count) => Try(h => {
         var pool = h.PoolAt(at, count);
         Assert.True(at % 4096 == 0 && count % 4096 == 0, "whole pages are decommitted");
-        Pages.Decommit(at, (nuint)count);
         lock (pool.Pages) {
             for (var p = at; p < at + (nint)count; p += 4096) {
                 pool.Pages.Remove(p);
             }
         }
-        return 0;
-    }, 0);
+        return h.stub.Host("decommit", at, (long)count);
+    }, 0UL);
 
     [UnmanagedCallersOnly]
     static uint OnThread(uint ordinal, ulong arg, ulong stack) => Try(h => {
         lock (h.gate) {
-            var body = h.stub.Export(h.mapping, h.EntryCode, ordinal);
+            var body = h.Export(ordinal);
             Assert.True(body != 0, $"the node's entry image has the export {ordinal} it asks a thread of");
             var t = new Thread(() => {
                 h.Guard(() => Assert.Equal(0u, (uint)Enter.Puck(body, h.table, h.Block, (long)arg), "a worker ends with 0: nothing asks it to park"));
@@ -662,59 +626,19 @@ public sealed unsafe partial class NodeHost : IDisposable {
     [UnmanagedCallersOnly]
     static void OnWake(nint address, uint count) => Try(h => { h.Wake(address, count); return 0; }, 0);
 
-    [UnmanagedCallersOnly]
-    static void OnQuiescent() => Try(h => { lock (h.gate) { h.Quiescent(); } return 0; }, 0);
-
     public void Dispose() {
         if (current == this) {
             current = null;
         }
-        foreach (var w in plans.Values.Concat(retired.Select(r => r.World))) {
-            Free(w);
+        foreach (var p in plans.Append(mapping)) {
+            stub.Host("unmap", (long)p);
         }
-        stub.Unmap(mapping);
+        foreach (var p in pools.Values) {
+            stub.Call("Os.release", p.At);
+        }
         stub.Dispose();
-        foreach (var p in pools) {
-            Pages.Free(p.At, (nuint)p.Bytes);
-        }
-        Marshal.FreeHGlobal(bytes);
         Native.Memory.Free(arena, plan.ArenaSize);
         Native.Memory.Free(table, 4096);
         Store.Dispose();
-    }
-
-    /// <summary>Address space reserved whole and committed by the page.</summary>
-    static partial class Pages {
-        public static nint Reserve(nuint size) {
-            var p = OperatingSystem.IsWindows() ? VirtualAlloc(0, size, 0x2000, 0x01) : mmap(0, size, 0, 0x4022, -1, 0);
-            Assert.True(p != 0 && p != -1, $"{size} bytes of address space");
-            return p;
-        }
-
-        public static void Commit(nint at, nuint size) {
-            var start = at & ~(nint)4095;
-            var whole = (nuint)(((at + (nint)size + 4095) & ~(nint)4095) - start);
-            Assert.True(OperatingSystem.IsWindows() ? VirtualAlloc(start, whole, 0x1000, 0x04) != 0 : mprotect(start, whole, 3) == 0, $"{size} bytes committed");
-        }
-
-        public static void Decommit(nint at, nuint size) {
-            var ok = OperatingSystem.IsWindows() ? VirtualFree(at, size, 0x4000) != 0 : madvise(at, size, 4) == 0 && mprotect(at, size, 0) == 0;
-            Assert.True(ok, $"{size} bytes decommitted");
-        }
-
-        public static void Free(nint at, nuint size) {
-            if (OperatingSystem.IsWindows()) {
-                VirtualFree(at, 0, 0x8000);
-            } else {
-                munmap(at, size);
-            }
-        }
-
-        [LibraryImport("kernel32")] private static partial nint VirtualAlloc(nint address, nuint size, uint type, uint protect);
-        [LibraryImport("kernel32")] private static partial int VirtualFree(nint address, nuint size, uint type);
-        [LibraryImport("libc", EntryPoint = "mmap")] private static partial nint mmap(nint address, nuint size, int prot, int flags, int fd, nint offset);
-        [LibraryImport("libc", EntryPoint = "mprotect")] private static partial int mprotect(nint address, nuint size, int prot);
-        [LibraryImport("libc", EntryPoint = "madvise")] private static partial int madvise(nint address, nuint size, int advice);
-        [LibraryImport("libc", EntryPoint = "munmap")] private static partial int munmap(nint address, nuint size);
     }
 }

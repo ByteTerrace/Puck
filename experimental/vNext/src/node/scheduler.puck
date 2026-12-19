@@ -138,13 +138,16 @@ fn gap(node: &State, scratched: bool, count: u64) -> u64 {
   return best
 }
 
+// Commits the pages an extent touches, and zeroes it. Those at its ends may be a neighbour's too, and stay as they are.
 fn commit(host: Host, at: ptr, count: u64) -> bool {
-  if host.commit(at, count) != 0 { return false }
+  let first = u64(at) & ~4095
+  let end = wrap(u64(at) + count + 4095) & ~4095
+  if host.commit(ptr(first), wrap(end - first)) != 0 { return false }
   Bytes.fill(at, 0, count)
   return true
 }
 
-// Gives back the pages that lie wholly inside an extent: those at its ends may hold a neighbour's bytes.
+// Gives back the pages that lie wholly inside an extent, so never one that a neighbour uses.
 fn decommit(host: Host, at: ptr, count: u64) {
   let first = wrap(u64(at) + 4095) & ~4095
   let end = wrap(u64(at) + count) & ~4095
