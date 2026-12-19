@@ -1,6 +1,6 @@
 // The services of an OS (W2-B): what the node and the gpu module need from the platform, implemented once per platform by
 // its os module (src/os/linux, src/os/win). A platform interface: only its implementations declare fixed conventions and
-// load libraries (spec/abi.md §2, spec/lang.md §7).
+// load libraries (spec/abi.md §2, spec/lang.md §9).
 //
 // The event ring (spec/input.md §7) is where the platform thread puts raw device events for the node to read: a 64-byte
 // header (u32 capacity, a power of two; u32 0; u64 written, the count the platform has written; u64 read, the count the

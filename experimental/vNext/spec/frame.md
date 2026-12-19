@@ -223,10 +223,20 @@ surface, which reports `presentTimingSupported = true` with `QUEUE_OPERATIONS_EN
 present_id2 and present_wait2: there the slice's xcb path gets scan-out timestamps (nested gamescope 3.16.30.2 on RADV,
 `design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure). The executor uses
 them where the surface reports `IMAGE_FIRST_PIXEL_OUT`: `VK_EXT_present_timing` enabled, the swapchain created with
-`PRESENT_TIMING` and a timing queue of 16, each present asking for `IMAGE_FIRST_PIXEL_OUT` in the swapchain's
-`CLOCK_MONOTONIC` time domain (the clock `now_ns` reads), and the frame thread polling
-`vkGetPastPresentationTimingEXT` with partial results after each present, never waiting on it. Nested in gamescope on
+`PRESENT_TIMING` and a timing queue of 16. On gamescope the swapchain offers `CLOCK_MONOTONIC`
+(the clock `now_ns` reads). The frame thread polls
+[`vkGetPastPresentationTimingEXT`](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPastPresentationTimingEXT.html)
+with partial and out-of-order results after each present, never waiting on it. Only a complete report releases a
+queue slot. While all 16 are occupied, presentation continues without requesting a timestamp. Nested in gamescope on
 RADV NAVI33 at 60 Hz, consecutive scan-outs are 16.67 to 16.69 ms apart (`gpu-linux/gamescope`).
+
+On [Win32 under DWM](../src/os/win/README.md), `gpu-win/present` records the desktop refresh and call
+intervals, plus `present_id2` and `present_wait2` host observations when supported. For `IMAGE_FIRST_PIXEL_OUT`,
+use an [advertised time domain ID](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimingInfoEXT.html)
+for the individual swapchain. Prefer the host clock when offered. The RTX 4070 Win32 surface offers only
+[`PRESENT_STAGE_LOCAL_EXT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkTimeDomainKHR.html).
+Keep the domain and swapchain serial with each timestamp. Compare consecutive presents on the same stage
+and swapchain only. A local timestamp cannot give a latency relative to `now_ns`.
 
 ## Refusals
 

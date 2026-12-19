@@ -2,7 +2,7 @@
 // ring; the tick thread takes them at each tick's boundary and keeps each pad's newest state. A seat's command is then made
 // from that state for the layout the world declares: how a device reaches a seat is the node's to say, and no os module's.
 //
-// Only a pad's events reach a seat, since a Stick is the one layout a seat has. The others are read and dropped.
+// Only a pad's events reach a seat. A close request goes to the scheduler.
 module Devices
 import Bytes
 import Inputs
@@ -26,17 +26,20 @@ const most: u32 = 1024
 export fn room() -> u64 { return size(Ring) + u64(most) * size(Event) }
 export fn open(ring: &Ring) { ring.capacity = most }
 
-// From the tick thread: every event so far, into the state seats are read from (Pads, 48 bytes).
-export fn take(ring: &Ring, state: &Pads) {
+// From the tick thread: update Pads and report whether the window asked to close.
+export fn take(ring: &Ring, state: &Pads) -> bool {
+  var closing = false
   while ring.read != ring.written bound 1024 {
     let event = address(ring) + size(Ring) + (ring.read & u64(most - 1)) * size(Event)
     let kind = Event(event).kind
+    if kind == 7 and Event(event).code == 2 { closing = true }
     if kind == 1 or kind == 2 {
       let pad = number(&state, Event(event).device)
       if pad < pads { turn(&state, pad, event) }
     }
     ring.read = wrap(ring.read + 1)
   }
+  return closing
 }
 
 // A device's pad number: the one it has, or the first that no device has had. 4 when there is none.

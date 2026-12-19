@@ -1,0 +1,51 @@
+module Stimulus implements Desktop
+foreign win64 {
+  fn post_message(window: ptr, message: u32, w: u64, l: u64) -> i32
+  fn get_dc(window: ptr) -> ptr
+  fn get_pixel(dc: ptr, x: i32, y: i32) -> u32
+  fn release_dc(window: ptr, dc: ptr) -> i32
+  fn flush() -> i32
+  fn is_window(window: ptr) -> i32
+  fn create_dc(dc: ptr) -> ptr
+  fn create_bitmap(dc: ptr, width: i32, height: i32) -> ptr
+  fn select(dc: ptr, bitmap: ptr) -> ptr
+  fn print(window: ptr, dc: ptr, flags: u32) -> i32
+  fn destroy(handle: ptr) -> i32
+  fn move(window: ptr, after: i64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
+  fn find_at(point: u64) -> ptr
+  fn to_screen(window: ptr, point: ptr) -> i32
+}
+export fn post(host: Host, window: ptr, message: u32, w: u64, l: u64) -> bool {
+  return post_message(host.sym("user32.dll", "PostMessageW"), window, message, w, l) != 0
+}
+// PrintWindow with PW_CLIENTONLY | PW_RENDERFULLCONTENT inspects only our own window, even
+// when it is covered by another application. No focus or z-order changes on a shared desktop.
+export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
+  if flush(host.sym("dwmapi.dll", "DwmFlush")) != 0 { return 0xFFFFFFFF }
+  let client = get_dc(host.sym("user32.dll", "GetDC"), window)
+  let dc = create_dc(host.sym("gdi32.dll", "CreateCompatibleDC"), client)
+  let bmp = create_bitmap(host.sym("gdi32.dll", "CreateCompatibleBitmap"), client, 640, 360)
+  let choose = host.sym("gdi32.dll", "SelectObject")
+  let prior = select(choose, dc, bmp)
+  var rgb: u32 = 0xFFFFFFFF
+  if print(host.sym("user32.dll", "PrintWindow"), window, dc, 3) != 0 {
+    rgb = get_pixel(host.sym("gdi32.dll", "GetPixel"), dc, x, y)
+  }
+  select(choose, dc, prior)
+  destroy(host.sym("gdi32.dll", "DeleteObject"), bmp)
+  destroy(host.sym("gdi32.dll", "DeleteDC"), dc)
+  release_dc(host.sym("user32.dll", "ReleaseDC"), window, client)
+  return rgb
+}
+export fn exists(host: Host, window: ptr) -> bool {
+  return is_window(host.sym("user32.dll", "IsWindow"), window) != 0
+}
+// Only for the pacing measurement. An occluded swapchain may never get a scan-out timestamp.
+export fn visible(host: Host, window: ptr, raise: bool) -> bool {
+  if raise and move(host.sym("user32.dll", "SetWindowPos"), window, -1, 100, 100, 0, 0, 0x41) == 0 { return false }
+  let pt = stack(8)
+  store(i32, pt, 320)
+  store(i32, pt + 4, 180)
+  if to_screen(host.sym("user32.dll", "ClientToScreen"), window, pt) == 0 { return false }
+  return find_at(host.sym("user32.dll", "WindowFromPoint"), load(u64, pt)) == window
+}
