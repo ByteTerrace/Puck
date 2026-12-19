@@ -1,0 +1,237 @@
+module Types
+export const grid_side: u32 = 32
+export const grid_cells: u32 = 1024
+export const max_sparks: u32 = 256
+export const max_drifters: u32 = 32
+export const max_lanterns: u32 = 16
+export enum SparkKind: u8 { wild = 0 tethered = 1 orbiting = 2 }
+export set ReefFlags: u32 { none = 0 surge = 1 calm = 2 }
+export struct Tidal { flow: vec2<fixed32> eddy: vec2<fixed32> swirl: fixed32 phase: u32 }
+export struct Census { wild: u32 tethered: u32 orbiting: u32 drifters: u32 lit_lanterns: u32 flags: ReefFlags }
+export const qsin: [fixed; 9] = (0, 0.19509, 0.38268, 0.55557, 0.70711, 0.83147, 0.92388, 0.98079, 1)
+export fn sin32(step: u32) -> fixed {
+  let q = (step & 31) >> 3
+  let r = step & 7
+  return if q == 0 then qsin[r] else if q == 1 then qsin[8 - r] else if q == 2 then -qsin[r] else -qsin[8 - r]
+}
+export fn cos32(step: u32) -> fixed { return sin32(wrap(step + 8)) }
+
+module Tide
+import Types
+state { phase: u32 = 0 rng: stream = 0 out: Types.Tidal = 0 }
+tick {
+  phase = wrap(phase + 1)
+  let slow = (phase >> 4) & 31
+  let drift = (phase >> 6) & 31
+  let jit = fixed(i32(next(rng) & 255) - 128) * 0.0001
+  let flow = (narrow(Types.cos32(slow) * 0.0022 + jit), narrow(Types.sin32(slow) * 0.0022 - jit))
+  out = Types.Tidal(flow = flow, eddy = (narrow(Types.cos32(drift) * 0.45), narrow(Types.sin32(drift) * 0.45)), swirl = narrow(0.003 + Types.sin32(wrap(slow + drift)) * 0.0015), phase = phase)
+}
+
+module Reef
+import Types
+input steer: Stick
+input tide: Types.Tidal
+struct Cell { flow: vec2<fixed32> ripple: fixed32 }
+struct Spark { pos: vec2<fixed32> vel: vec2<fixed32> link: handle<sparks> home: handle<lanterns> energy: fixed32 kind: Types.SparkKind }
+struct Drifter { pos: vec2 vel: vec2 radius: fixed32 spin: u32 }
+struct Lantern { pos: vec2 pulse: fixed32 charge: u32 }
+state {
+  skiff_pos: vec2 = (0, 0) skiff_vel: vec2 = (0, 0)
+  rng: stream = 0
+  tail_head: handle<sparks> = null tail_len: u32 = 0
+  ticks: u32 = 0 surge_glow: fixed32 = 0
+  census: Types.Census = 0
+  sparks: pool<Spark, Types.max_sparks> = 0
+  drifters: pool<Drifter, Types.max_drifters> = 0
+  lanterns: pool<Lantern, Types.max_lanterns> = 0
+  cells: [Cell; Types.grid_cells] = 0
+  next_ripple: [fixed32; Types.grid_cells] = 0
+}
+const unit: fixed = 0.0000152587890625
+const whip_speed: fixed = 0.028
+const bloom_charge: u32 = 8
+
+fn w2(v: vec2<fixed32>) -> vec2 { return (wide(v.x), wide(v.y)) }
+fn n2(v: vec2) -> vec2<fixed32> { return (narrow(v.x), narrow(v.y)) }
+fn len(v: vec2) -> fixed { return sqrt(max(v.x * v.x + v.y * v.y, 0)) }
+fn unit_dir(d: vec2) -> vec2 { let m = len(d) if m > 0.001 { return d / m } return (0, 0) }
+fn cell_index(p: vec2) -> u32 { return u32(clamp(floor((p.y + 1) * 16), 0, 31)) * Types.grid_side + u32(clamp(floor((p.x + 1) * 16), 0, 31)) }
+fn rand_vec(a: u32, b: u32, half: fixed) -> vec2 { return ((fixed(i32(a & 65535) - 32768) / 32768) * half, (fixed(i32(b & 65535) - 32768) / 32768) * half) }
+fn bounce(p: vec2, v: vec2) -> vec2 { return (if (p.x <= -1 and v.x < 0) or (p.x >= 1 and v.x > 0) then -v.x * 0.7 else v.x, if (p.y <= -1 and v.y < 0) or (p.y >= 1 and v.y > 0) then -v.y * 0.7 else v.y) }
+fn push_ripple(c: &Cell, delta: fixed) { c.ripple = narrow(clamp(wide(c.ripple) + delta, -1, 1)) }
+fn wild_spark(p: vec2, v: vec2, e: fixed) -> Spark { return Spark(pos = n2(p), vel = n2(v), link = null, home = null, energy = narrow(e), kind = Types.SparkKind.wild) }
+fn quad_uv(i: i32) -> f32x2 { return (if i == 1 or i == 2 or i == 4 then 1.0 else -1.0, if i == 2 or i == 4 or i == 5 then 1.0 else -1.0) }
+
+tick {
+  if ticks == 0 {
+    for i in 0..8 { if let lh = insert(lanterns, Lantern(pos = (Types.cos32(i * 4) * 0.62, Types.sin32(i * 4) * 0.62), pulse = 0, charge = 0)) { } else { } }
+    for i in 0..48 { if let sh = insert(sparks, wild_spark(rand_vec(next(rng), next(rng), 0.85), (0, 0), 1)) { } else { } }
+    for i in 0..6 { if let dh = insert(drifters, Drifter(pos = rand_vec(next(rng), next(rng), 0.9), vel = (0, 0), radius = 0.055, spin = i * 5)) { } else { } }
+  }
+  for y in 1..31 {
+    for x in 1..31 {
+      let idx = y * 32 + x
+      let rel = (fixed(x) * 0.0625 - 0.96875, fixed(y) * 0.0625 - 0.96875) - w2(tide.eddy)
+      cells[idx].flow = n2(w2(tide.flow) + unit_dir((-rel.y, rel.x)) * wide(tide.swirl))
+      let d = (wide(cells[idx - 1].ripple) + wide(cells[idx + 1].ripple) + wide(cells[idx - 32].ripple) + wide(cells[idx + 32].ripple)) * 0.23
+      next_ripple[idx] = narrow(clamp(d - clamp(d, -unit, unit), -1, 1))
+    }
+  }
+  for i in 0..1024 { cells[i].ripple = next_ripple[i] }
+  skiff_vel = skiff_vel * 0.91 + steer.dir * 0.0045 + w2(cells[cell_index(skiff_pos)].flow) - clamp(skiff_vel, (-unit, -unit), (unit, unit))
+  skiff_pos = clamp(skiff_pos + skiff_vel, (-1, -1), (1, 1))
+  skiff_vel = bounce(skiff_pos, skiff_vel)
+  push_ripple(&cells[cell_index(skiff_pos)], len(skiff_vel) * 8)
+  for dh in drifters {
+    if let d = drifters[dh] {
+      d.vel = d.vel * 0.94 + w2(cells[cell_index(d.pos)].flow) + unit_dir(skiff_pos - d.pos) * 0.0005
+      d.pos = clamp(d.pos + d.vel, (-1, -1), (1, 1))
+      d.vel = bounce(d.pos, d.vel)
+      d.spin = wrap(d.spin + 1)
+      push_ripple(&cells[cell_index(d.pos)], -0.15)
+    }
+  }
+  var prev: handle<sparks> = null var cur = tail_head var target = skiff_pos
+  while cur != null bound Types.max_sparks {
+    var next_h: handle<sparks> = null var cap_lh: handle<lanterns> = null var hit_dh: handle<drifters> = null
+    var hit_pos: vec2 = (0, 0) var cut = false
+    if let s = sparks[cur] {
+      next_h = s.link
+      let sp = w2(s.pos)
+      let diff = target - sp
+      let dist = len(diff)
+      let sv = w2(s.vel) * 0.84 + (if dist > 0.045 then unit_dir(diff) * (dist - 0.045) * 0.35 else (0, 0)) + w2(cells[cell_index(sp)].flow)
+      let np = clamp(sp + sv, (-1, -1), (1, 1))
+      let bv = bounce(np, sv)
+      s.pos = n2(np) s.vel = n2(bv)
+      s.energy = narrow(clamp(wide(s.energy) + 0.005, 0, 2))
+      target = np
+      for lh in lanterns { if let l = lanterns[lh] { let ld = l.pos - np if l.charge < bloom_charge and ld.x * ld.x + ld.y * ld.y < 0.012 { cap_lh = lh break } } }
+      if cap_lh == null {
+        let spd = len(bv)
+        for dh in drifters { if let d = drifters[dh] { let dd = d.pos - np let r = wide(d.radius) + 0.03 if dd.x * dd.x + dd.y * dd.y < r * r { if spd >= whip_speed { hit_dh = dh hit_pos = d.pos } else { cut = true } break } } }
+      }
+    }
+    if cap_lh != null {
+      if prev == null { tail_head = next_h } else { if let p = sparks[prev] { p.link = next_h } }
+      if let s = sparks[cur] { s.link = null s.home = cap_lh s.kind = Types.SparkKind.orbiting }
+      if let l = lanterns[cap_lh] { l.charge = sat(l.charge + 1) l.pulse = 1 }
+      tail_len = sat(tail_len - 1) cur = next_h continue
+    }
+    if hit_dh != null {
+      remove(drifters, hit_dh)
+      push_ripple(&cells[cell_index(hit_pos)], 0.9)
+      for k in 0..3 { if let nh = insert(sparks, wild_spark(hit_pos, rand_vec(next(rng), next(rng), 0.025), 1.6)) { } else { } }
+    }
+    if cut {
+      if prev == null { tail_head = null } else { if let p = sparks[prev] { p.link = null } }
+      var drop = cur
+      while drop != null bound Types.max_sparks {
+        var dn: handle<sparks> = null
+        if let ds = sparks[drop] { dn = ds.link ds.link = null ds.kind = Types.SparkKind.wild ds.vel = n2(rand_vec(next(rng), next(rng), 0.02)) }
+        tail_len = sat(tail_len - 1) drop = dn
+      }
+      break
+    }
+    prev = cur cur = next_h
+  }
+  for lh in lanterns {
+    var bloom_at: vec2 = (0, 0) var bloomed = false
+    if let l = lanterns[lh] { l.pulse = narrow(max(wide(l.pulse) * 0.94 - unit, 0)) if l.charge >= bloom_charge { bloom_at = l.pos bloomed = true } }
+    if bloomed {
+      remove(lanterns, lh) surge_glow = 1 push_ripple(&cells[cell_index(bloom_at)], 1)
+      for dh in drifters { var zap = false if let d = drifters[dh] { let dd = d.pos - bloom_at if dd.x * dd.x + dd.y * dd.y < 0.2025 { zap = true } } if zap { remove(drifters, dh) } }
+      if let nl = insert(lanterns, Lantern(pos = rand_vec(next(rng), next(rng), 0.72), pulse = 1, charge = 0)) { } else { }
+    }
+  }
+  for lh in lanterns { if let l = lanterns[lh] { l.charge = 0 } }
+  var c_wild: u32 = 0 var c_teth: u32 = 0 var c_orb: u32 = 0
+  for sh in sparks {
+    if let s = sparks[sh] {
+      let sp = w2(s.pos)
+      let sv = w2(s.vel)
+      match s.kind {
+        wild {
+          let nv = sv * 0.93 + w2(cells[cell_index(sp)].flow)
+          let np = clamp(sp + nv, (-1, -1), (1, 1))
+          s.pos = n2(np) s.vel = n2(bounce(np, nv))
+          s.energy = narrow(max(wide(s.energy) * 0.995, 0.4))
+          let sd = skiff_pos - np
+          if tail_len < 64 and sd.x * sd.x + sd.y * sd.y < 0.0064 { s.link = tail_head s.kind = Types.SparkKind.tethered tail_head = sh tail_len = tail_len + 1 c_teth = c_teth + 1 } else { c_wild = c_wild + 1 }
+        }
+        tethered { c_teth = c_teth + 1 }
+        orbiting {
+          if let l = lanterns[s.home] {
+            let r = sp - l.pos
+            let nv = sv * 0.9 + unit_dir(r) * (0.095 - len(r)) * 0.2 + unit_dir((-r.y, r.x)) * 0.004
+            s.pos = n2(clamp(sp + nv, (-1, -1), (1, 1))) s.vel = n2(nv)
+            l.charge = sat(l.charge + 1) c_orb = c_orb + 1
+          } else { s.kind = Types.SparkKind.wild s.home = null s.energy = 1.5 s.vel = n2(rand_vec(next(rng), next(rng), 0.025)) c_wild = c_wild + 1 }
+        }
+        else { s.kind = Types.SparkKind.wild c_wild = c_wild + 1 }
+      }
+    }
+  }
+  var c_drift: u32 = 0 var c_lit: u32 = 0
+  for dh in drifters { c_drift = c_drift + 1 }
+  for lh in lanterns { if let l = lanterns[lh] { if l.charge >= 4 { c_lit = c_lit + 1 } } }
+  if c_wild < 36 and (ticks & 15) == 0 { if let sh = insert(sparks, wild_spark(rand_vec(next(rng), next(rng), 0.88), (0, 0), 1)) { c_wild = c_wild + 1 } else { } }
+  if c_drift < 6 and (ticks & 127) == 0 { if let dh = insert(drifters, Drifter(pos = rand_vec(next(rng), next(rng), 0.9), vel = (0, 0), radius = 0.055, spin = ticks & 31)) { c_drift = c_drift + 1 } else { } }
+  surge_glow = narrow(max(wide(surge_glow) * 0.95 - unit, 0))
+  let fl = (if wide(surge_glow) > 0.1 then Types.ReefFlags.surge else Types.ReefFlags.none) | (if c_drift <= 2 then Types.ReefFlags.calm else Types.ReefFlags.none)
+  census = Types.Census(wild = c_wild, tethered = c_teth, orbiting = c_orb, drifters = c_drift, lit_lanterns = c_lit, flags = fl)
+  ticks = wrap(ticks + 1)
+}
+
+pass water: graphics(screen, clear = (0.02, 0.04, 0.08, 1)) {
+  push { surge: f32 = shown(surge_glow) }
+  read { grid = shown(cells) }
+  vertex(i: vertex_index) -> (position, uv: f32x2) {
+    let x = if i == 1 then 3.0 else -1.0
+    let y = if i == 2 then 3.0 else -1.0
+    ((x, y, 0, 1), (x * 0.5 + 0.5, y * 0.5 + 0.5))
+  }
+  fragment(uv: f32x2) -> color0 {
+    let c = grid[u32(clamp(floor(uv.y * 32.0), 0.0, 31.0)) * 32 + u32(clamp(floor(uv.x * 32.0), 0.0, 31.0))]
+    let r = abs(c.ripple) let fg = (abs(c.flow.x) + abs(c.flow.y)) * 18.0
+    (0.03 + surge * 0.14 + r * 0.12, 0.06 + r * 0.35 + fg, 0.11 + r * 0.45 + fg, 1.0)
+  }
+  draw 3
+}
+pass sprites: graphics(screen, load, blend = add) {
+  push { skiff: f32x2 = shown(skiff_pos) }
+  read { live_sparks = shown(sparks), live_lanterns = shown(lanterns), live_drifters = shown(drifters) }
+  vertex(v: vertex_index, k: instance_index) -> (position, uv: f32x2, tint: f32x4) {
+    let q = quad_uv(v)
+    if k < 256 {
+      if let s = live_sparks[k] {
+        var col: f32x4 = (0.5, 0.5, 0.5, 0.5)
+        match s.kind { wild { col = (0.45, 0.85, 1.0, 0.9) } tethered { col = (1.0, 0.78, 0.28, 1.0) } orbiting { col = (1.0, 0.92, 0.55, 1.0) } else { col = (0.5, 0.5, 0.5, 0.5) } }
+        ((s.pos + q * (0.018 + s.energy * 0.008), 0, 1), q, col)
+      } else { ((0, 0, 0, 0), (0, 0), (0, 0, 0, 0)) }
+    } else { if k < 272 {
+      if let l = live_lanterns[k - 256] {
+        let g = f32(l.charge) * 0.125
+        ((l.pos + q * (0.045 + l.pulse * 0.03), 0, 1), q, (0.35 + g * 0.65, 0.3 + g * 0.55, 0.25 + l.pulse * 0.5, 0.95))
+      } else { ((0, 0, 0, 0), (0, 0), (0, 0, 0, 0)) }
+    } else { if k < 304 {
+      if let d = live_drifters[k - 272] { ((d.pos + q * d.radius, 0, 1), q, (0.95, 0.18, 0.42, 0.9)) } else { ((0, 0, 0, 0), (0, 0), (0, 0, 0, 0)) }
+    } else { ((skiff + q * 0.032, 0, 1), q, (1.0, 0.97, 0.85, 1.0)) } } }
+  }
+  fragment(uv: f32x2, tint: f32x4) -> color0 {
+    let g = max(1.0 - (uv.x * uv.x + uv.y * uv.y), 0.0)
+    (tint.x * g * g, tint.y * g * g, tint.z * g * g, tint.w * g)
+  }
+  draw 6, instances 305
+}
+
+world Tide { rate 30 ocean: Tide() export pulse: Types.Tidal = ocean.out budget { cpu 16 KiB, gpu 0, tick 20 us @ deck, bake 0 } }
+world Reef {
+  rate 60
+  seat pad: Stick
+  port weather: Types.Tidal from Tide.pulse
+  reef: Reef(steer = pad, tide = weather)
+  export status: Types.Census = reef.census
+  budget { cpu 256 KiB, gpu 4 MiB, tick 200 us @ deck, frame 1 ms @ deck, bake 0 }
+}
