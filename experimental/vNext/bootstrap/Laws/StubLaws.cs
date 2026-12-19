@@ -22,7 +22,7 @@ namespace Puck.Laws;
 public static partial class StubLaws {
     static readonly bool Windows = OperatingSystem.IsWindows();
     static PlanOs Os => Windows ? PlanOs.Windows : PlanOs.Linux;
-    static string Src => Path.Combine(Paths.Root, "src");
+    internal static string Src => Path.Combine(Paths.Root, "src");
 
     /// <summary>A release stub's sources: std, the stub, its OS's os module and src/stub/root.puck, the owner's root.</summary>
     static IEnumerable<string> ReleaseFiles(ExecutablePlatform platform) =>

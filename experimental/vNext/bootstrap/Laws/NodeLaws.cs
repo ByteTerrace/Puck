@@ -522,10 +522,23 @@ public static unsafe class NodeLaws {
             Assert.Equal($"world slice {world.World.ToString()[..8]}: accepted 0", line.Result ?? $"nothing, and the stub ended with {(p.WaitForExit(5000) ? p.ExitCode : -1)}", "the node's first line");
             var report = new Report(world.World, default, 0, manifest, slice.Hash, true, 0, "").SigningInput();
             Assert.True(store.Has(Digest.Of(System.Text.Encoding.ASCII.GetBytes(report))), $"the report is in the store:\n{report}");
-            var before = p.TotalProcessorTime;
+            // With a display the platform thread opens the window, the Vulkan device and the first pipeline now (about 330 ms
+            // of CPU on the RTX 4070). That ends within ten seconds; a node that spins never has a quiet quarter second.
+            TimeSpan Used() {
+                p.Refresh();
+                Assert.True(!p.HasExited, "the node runs on");
+                return p.TotalProcessorTime;
+            }
+            for (var i = 0; i < 40; i++) {
+                var from = Used();
+                Thread.Sleep(250);
+                if ((Used() - from).TotalMilliseconds < 50) {
+                    break;
+                }
+            }
+            var before = Used();
             Thread.Sleep(2000);
-            p.Refresh();
-            Assert.True(!p.HasExited, "the node runs on");
+            _ = Used();
             var busy = (p.TotalProcessorTime - before).TotalMilliseconds / 2000;
             Assert.True(busy < 0.25, $"it sleeps between ticks ({busy:0.0%} of a processor)");
         } finally {
