@@ -163,9 +163,21 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   object_path(root, name, path)
   if not Os.rename(temporary, path, false) {
     note("rename to", path)
-    Os.remove(temporary)
-    if has(root, name) { return 0 }
-    return 3
+    // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
+    // were lost. Keep a verified duplicate, or atomically repair a bad copy with the already synced bytes.
+    let view = stack(8)
+    let length = stack(8)
+    let existing = open_object(root, name, view, length)
+    if existing == 0 {
+      drop(load(ptr, view))
+      Os.remove(temporary)
+      return 0
+    }
+    if existing != 2 or not Os.rename(temporary, path, true) {
+      if existing == 2 { note("replace", path) }
+      Os.remove(temporary)
+      return 3
+    }
   }
   let objects = stack(1024)
   let n = Bytes.append(objects, 0, root)

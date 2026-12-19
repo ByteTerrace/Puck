@@ -27,6 +27,10 @@ word rings the bell the node gave, so the node ends at once, checkpointing its w
 the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
 the current release. Law `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches.
 
+On a duplicate write the store verifies the existing bytes. If they no longer match the name it replaces them atomically
+with the verified temporary file. Law `stub/quit-refusals` checks the genesis launch after each refusal and the relaunch
+after writing a fresh checkpoint over a corrupt snapshot.
+
 ## Measurement (M3)
 
 A long run's whole-process committed bytes stay inside the plan's declared pools plus the stub's fixed overhead (law

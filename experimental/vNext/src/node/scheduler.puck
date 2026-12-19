@@ -181,7 +181,7 @@ fn said(code: u32) -> ptr {
   if code == 1010 { return " no migration from the running arena; recompose against the running plan" }
   if code == 1011 { return " a migration op has bytes outside an arena; recompose the plan against the running plan" }
   if code == 4004 { return " a node pool has not the room this update needs; retire a plan or raise the pool at the next start" }
-  if code == 5020 { return " the plan's bytes were not verified against its name; fetch them again" }
+  if code == 5020 { return " the product's bytes were not verified against its name; fetch them again" }
   if code == 6001 { return " the plan has ports or exports, which this node does not deliver yet" }
   if code == 6002 { return " a layout holds a pool, handle or stream, which this node does not keep yet" }
   if code == 6003 { return " a seat's layout is none a device reaches; declare the seat a Stick" }

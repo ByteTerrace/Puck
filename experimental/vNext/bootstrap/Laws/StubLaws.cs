@@ -1509,6 +1509,8 @@ public static partial class StubLaws {
         changed[12345] ^= 0x40;
         File.WriteAllBytes(path, changed);
         Says(Run("get", store, name), 1, $"refused PKM20: the bytes of {name} do not hash to it\n", "bytes changed on disk");
+        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "rewrite over the corrupt object");
+        Says(Run("get", store, name), 0, $"object {name} {bytes.Length} verified\n", "the store repaired the object");
         File.Delete(path);
         Says(Run("get", store, name), 1, "absent\n", "an object the store lacks");
 
