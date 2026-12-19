@@ -9,7 +9,7 @@ import Timing
 import Vk
 
 export const none: u32 = 0xFFFFFFFF
-export const most_images: u32 = 8
+const most_images: u32 = 8
 
 export enum State: u32 { free = 0 live = 1 retiring = 2 }
 
