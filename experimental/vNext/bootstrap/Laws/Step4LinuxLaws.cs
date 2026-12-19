@@ -101,6 +101,7 @@ public static partial class Step4LinuxLaws {
         using var pad = new OsLinuxLaws.Pad("puck step4 Steam Virtual Gamepad", 0x28DE, 0x11FF, 0, 255);
         OsLinuxLaws.Await(pad.Name);
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var turn = Desktop.Turn();
         using var p = StubLaws.Start("run", store.Path);
         p.OutputDataReceived += (_, e) => { if (e.Data is { } l) { lines.Enqueue(l); } };
         p.BeginOutputReadLine();
@@ -196,7 +197,7 @@ public static partial class Step4LinuxLaws {
         if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the replay's window needs an X server");
         }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var node = MappedModules.Node.Value;
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         var product = node.Worlds.Single(w => w.World == (windows ? "Windows" : "Linux"));
@@ -216,6 +217,7 @@ public static partial class Step4LinuxLaws {
         var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004")).Skip(1).Select(s => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}").ToList();
         var lines = new List<string>();
         var clock = Stopwatch.StartNew();
+        using (Desktop.Turn())
         using (var p = StubLaws.Start("run", store.Path, "--play", "slice", Digest.Of(tape).ToString())) {
             try {
                 while (clock.Elapsed < TimeSpan.FromSeconds(90)) {

@@ -74,8 +74,11 @@ public static unsafe class OsLinuxLaws {
                 *(nint*)(Table + HostTable.Offset(i)) = host.Body(name);
             }
             *(uint*)Ring = RingCapacity;
+            turn = Desktop.Turn();
         }
 
+        /// <summary>What loads os.linux opens a window, so it has the desktop as long as it stands.</summary>
+        readonly IDisposable turn;
         readonly string[] order;
 
         CodeSlot Slot(PkmImport i) => i.Kind switch {
@@ -133,6 +136,7 @@ public static unsafe class OsLinuxLaws {
             Native.Memory.Free(Table, 4096);
             Native.Memory.Free(Os, 4096);
             Native.Memory.Free(Ring, 4096 + 64);
+            turn.Dispose();
         }
     }
 

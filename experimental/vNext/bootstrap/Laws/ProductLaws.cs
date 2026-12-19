@@ -705,7 +705,7 @@ public static unsafe class ProductLaws {
     /// <summary>Link the manual's actual stub example and let Windows load it, bind its imports and enter it.</summary>
     [Law("products/link-windows")]
     public static void LinkWindows() {
-        var dir = Directory.CreateTempSubdirectory("puckc-link-");
+        var dir = Directory.CreateTempSubdirectory("link-");
         try {
             var source = Path.Combine(dir.FullName, "hello.puck");
             var path = Path.Combine(dir.FullName, "hello.exe");

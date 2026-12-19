@@ -74,7 +74,7 @@ public static partial class StubLaws {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
         if (test == 5) { Put(store, frame); }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
         Console.Write(output);
         NotCovered(output.Split('\n'));

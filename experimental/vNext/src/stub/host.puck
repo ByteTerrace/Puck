@@ -26,6 +26,9 @@ cell state
 // 256 slots of 16 bytes: the mapping, 0 for a free slot and 1 for one being filled or freed, then its epoch).
 cell run
 
+// writing: 0 the lock a thread holds while it writes a line of the log (u32).
+cell writing
+
 // pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each),
 // 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32).
 cell pools
@@ -97,10 +100,26 @@ export fn set_channel(server: ptr) { store(ptr, address(state) + 32, server) }
 
 fn store_root() -> ptr { return load(ptr, address(state)) }
 
-// 0 log: one line to the node's log, here standard output.
+// 0 log: one line to the node's log, here standard output, and its newline. One thread writes at a time, so a line is whole beside every
+// other, whatever its length and whatever standard output is; a short one is also one write, since a driver may write there too.
 fn log(bytes: ptr, count: u64) {
-  Os.out(bytes, count)
-  Os.out("\n", 1)
+  let short = stack(4096)
+  if count < 4096 {
+    Bytes.copy(short, bytes, count)
+    store(u8, short + count, 10)
+  }
+  // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
+  let held = address(writing)
+  if swap_if(u32, held, 0, 1) != 0 {
+    while exchange(u32, held, 2) != 0 bound 4294967295 { Os.wait_u32(held, 2, 1000000000) }
+  }
+  if count < 4096 {
+    Os.out(short, count + 1)
+  } else {
+    Os.out(bytes, count)
+    Os.out("\n", 1)
+  }
+  if exchange(u32, held, 0) == 2 { Os.wake(held, 1) }
 }
 
 // 1 now_ns: monotonic nanoseconds.

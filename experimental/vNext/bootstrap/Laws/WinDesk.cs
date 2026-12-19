@@ -19,34 +19,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
         public override string ToString() => $"{Kind}:{Code}@{Device}={Value}";
     }
 
-    /// <summary>
-    /// This session's desktop, for a law whose program opens a window: laws of several checkouts run at once on one machine, and
-    /// each would cover another's window or take the foreground from it. Held until disposed, on one thread.
-    /// </summary>
-    public static IDisposable Turn() {
-        if (!OperatingSystem.IsWindows()) {
-            return new Held(null);
-        }
-        var desktop = new Mutex(false, "puck-vnext-laws-desktop");
-        try {
-            if (!desktop.WaitOne(TimeSpan.FromMinutes(5))) {
-                desktop.Dispose();
-                throw new LawFailure("not run: the laws of another checkout kept the desktop for five minutes");
-            }
-        } catch (AbandonedMutexException) {
-            // its holder was killed; the desktop is free
-        }
-        return new Held(desktop);
-    }
-
-    sealed class Held(Mutex? desktop) : IDisposable {
-        public void Dispose() {
-            desktop?.ReleaseMutex();
-            desktop?.Dispose();
-        }
-    }
-
-    readonly IDisposable turn = Turn();
+    readonly IDisposable turn = Desktop.Turn();
     readonly Process process;
     readonly ConcurrentQueue<string> lines = new();
     readonly Point cursor;

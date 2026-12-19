@@ -45,13 +45,7 @@ public static class ChannelLaws {
         public int Port { get; private set; }
         readonly List<ChannelClient> clients = [];
 
-        static string Fresh(string name) {
-            var dir = Path.Combine(AppContext.BaseDirectory, "channel", name);
-            if (Directory.Exists(dir)) {
-                Directory.Delete(dir, recursive: true);
-            }
-            return dir;
-        }
+        static string Fresh(string name) => Scratch.Fresh(Path.Combine("channel", name));
 
         public Loop Start() {
             Server = new ChannelServer(new Store(Dir), Releases.Root, () => Now);

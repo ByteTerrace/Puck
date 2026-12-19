@@ -9,7 +9,7 @@ public static class StoreLaws {
 
     [Law(Workload)]
     public static void Commit() {
-        var dir = Path.Combine(AppContext.BaseDirectory, "channel", $"commit-{Guid.NewGuid():N}");
+        var dir = Path.Combine(Scratch.Run, "commit");
         try {
             WriteAndReopen(dir);
         } finally {
@@ -39,8 +39,7 @@ public static class StoreLaws {
         }
         // strace -y identifies the actual fd. Follow the async writer's threads, including
         // File.Move(overwrite: false), which can install the new name with link + unlink.
-        var trace = Path.Combine(AppContext.BaseDirectory, "channel", "store.trace");
-        Directory.CreateDirectory(Path.GetDirectoryName(trace)!);
+        var trace = Path.Combine(Scratch.Run, "store.trace");
         var host = Environment.ProcessPath!;
         var start = new ProcessStartInfo("strace", ["-f", "-y", "-s", "4096", "-e", "trace=fsync,rename,renameat,renameat2,link,linkat",
             "-o", trace, host]) { RedirectStandardOutput = true, UseShellExecute = false };

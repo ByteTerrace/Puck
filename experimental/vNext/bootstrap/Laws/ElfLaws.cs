@@ -153,8 +153,7 @@ public static class ElfLaws {
     }
 
     static string WriteFile(byte[] elf) {
-        var dir = Path.Combine(Path.GetTempPath(), $"puck-elf-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
+        var dir = Directory.CreateTempSubdirectory("elf-").FullName;
         var path = Path.Combine(dir, "hello");
         File.WriteAllBytes(path, elf);
         if (!OperatingSystem.IsWindows()) {

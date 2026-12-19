@@ -241,6 +241,7 @@ public static class PeLaws {
         Assert.True(at != PeWriter.ImageBase && at > uint.MaxValue && at % 0x10000 == 0, $"the loader placed the image at 0x{at:x}: moved from 0x{PeWriter.ImageBase:x}, above 4 GiB (high-entropy ASLR), 64 KiB-aligned");
     }
 
+    // Where the machine's owner has Defender pass over the checkout this shows nothing, and Defender tells only an administrator whether it does.
     [Law("pe/defender")]
     public static void Defender() {
         if (!OperatingSystem.IsWindows()) {
@@ -273,8 +274,7 @@ public static class PeLaws {
     }
 
     static string Emit(string name, ExecutableImage image) {
-        var dir = Path.Combine(AppContext.BaseDirectory, "pe", name);
-        Directory.CreateDirectory(dir);
+        var dir = Scratch.Fresh(Path.Combine("pe", name));
         var path = Path.Combine(dir, "hello.exe");
         File.WriteAllBytes(path, PeWriter.Write(image));
         return path;

@@ -8,7 +8,7 @@ namespace Puck.Laws;
 public static partial class ServeLaws {
     [Law("serve/bad-first-save")]
     public static void BadFirstSave() {
-        var dir = Directory.CreateTempSubdirectory("puckc-draft-");
+        var dir = Directory.CreateTempSubdirectory("draft-");
         try {
             var file = Path.Combine(dir.FullName, "draft.puck");
             File.WriteAllText(file, new string(' ', Source.MostCharacters + 1));
@@ -33,7 +33,7 @@ public static partial class ServeLaws {
     /// <summary>The first build after a restart is an edit to the plan on disk, just as a later save is.</summary>
     [Law("serve/restart")]
     public static void Restart() {
-        var dir = Directory.CreateTempSubdirectory("puckc-restart-");
+        var dir = Directory.CreateTempSubdirectory("restart-");
         try {
             var file = Path.Combine(dir.FullName, "slice.puck");
             var output = Path.Combine(dir.FullName, "out");
@@ -101,7 +101,7 @@ public static partial class ServeLaws {
     /// intervening successful rebuild. The watcher must remain able to see the finished save.</summary>
     [Law("serve/truncate-then-write")]
     public static void TruncateThenWrite() {
-        var dir = Directory.CreateTempSubdirectory("puckc-save-");
+        var dir = Directory.CreateTempSubdirectory("save-");
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var log = new BlockingCollection<string>();
         var file = Path.Combine(dir.FullName, "slice.puck");
@@ -130,7 +130,7 @@ public static partial class ServeLaws {
     /// </summary>
     [Law("serve/edits")]
     public static void Edits() {
-        var dir = Directory.CreateTempSubdirectory("puckc-serve-").FullName;
+        var dir = Directory.CreateTempSubdirectory("serve-").FullName;
         var log = new BlockingCollection<string>();
         var lines = new List<string>();
         string Next(Func<string, bool> wanted, string what) {

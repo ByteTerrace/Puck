@@ -24,7 +24,7 @@ public static class LinkLaws {
     /// </summary>
     [Law("products/link-subsystem")]
     public static void SubsystemOption() {
-        var folder = Directory.CreateTempSubdirectory("puckc-link-");
+        var folder = Directory.CreateTempSubdirectory("link-");
         try {
             var source = Path.Combine(folder.FullName, "quit.puck");
             File.WriteAllText(source, "module Quit\nentry(start: ptr) -> u32 { return 7 }\n");

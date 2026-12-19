@@ -95,32 +95,7 @@ public static partial class StubLaws {
         return (p.ExitCode, output.GetAwaiter().GetResult());
     }
 
-    /// <summary>
-    /// The laws' stores and programs live under the machine's own temporary directory, not the checkout: a store tests the
-    /// stub, not the checkout's filesystem (WSL's drvfs, say). The directory goes when the runner exits.
-    /// </summary>
-    static readonly string Scratch = MakeScratch();
-
-    static string MakeScratch() {
-        var root = Path.Combine(Path.GetTempPath(), $"puck-stub-laws-{Environment.ProcessId}");
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => {
-            try {
-                Directory.Delete(root, recursive: true);
-            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-                // A stub still holding a file leaves it for the OS's own cleaning.
-            }
-        };
-        return root;
-    }
-
-    internal static string Fresh(string name) {
-        var dir = Path.Combine(Scratch, name);
-        if (Directory.Exists(dir)) {
-            Directory.Delete(dir, recursive: true);
-        }
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
+    internal static string Fresh(string name) => Scratch.Fresh(Path.Combine("stub", name));
 
     sealed record Ran(int Exit, string Output);
 
@@ -1255,6 +1230,60 @@ public static partial class StubLaws {
         Assert.True(late <= early + (64 << 10), $"nothing grows: the last quarter's {late} against the first's {early}");
     }
 
+    /// <summary>
+    /// Two threads of a node log at once, 4,000 short lines and 100 past a page each, and every line comes out whole, whatever the other
+    /// writes meanwhile (spec/abi.md §5, entry 0).
+    /// </summary>
+    [Law("stub/log-lines-are-whole", Slow = true)]
+    public static void LogLines() {
+        const string One = "the platform thread says where it is and what it saw", Two = "a worker counts";
+        var talk = ImageOf(Compile($$"""
+            module Talk
+            fn say(host: Host, line: ptr, count: u64, long: ptr) {
+              for i in 0..4000 {
+                host.log(line, count)
+                if i % 40 == 0 { host.log(long, 10000) }
+              }
+            }
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let long = host.reserve(2, 65536)
+              if u64(long) == 0 or host.commit(long, 65536) != 0 { return 9 }
+              for i in 0..10000 {
+                store(u8, long + u64(i), u8(65 + i / 1000))
+                store(u8, long + 32768 + u64(i), u8(97 + i / 1000))
+              }
+              host.seal()
+              if host.thread(1, u64(long + 32768), 65536) == 0 { return 8 }
+              say(host, "{{One}}", {{One.Length}}, long)
+              while load(u32, arena + 16) == 0 bound 100000 { host.wait(arena + 8, 0, 1000000) }
+              host.log(long, 4095)
+              host.log(long, 4096)
+              host.log(long, 0)
+              return 0
+            }
+            export fn worker(host: Host, arena: ptr, long: u64) -> u32 {
+              say(host, "{{Two}}", {{Two.Length}}, ptr(long))
+              exchange(u32, arena + 16, 1)
+              return 0
+            }
+            """), "Talk");
+        var store = Path.Combine(Fresh("log-lines"), "store");
+        var plan = PooledPlan(talk, 2 << 20, 4 << 20);
+        foreach (var x in new[] { talk, plan, Empty.Encode() }) {
+            Put(store, x);
+        }
+        var ran = Run("plan", store, Hex(Digest.Of(plan)));
+        Assert.Equal(0, ran.Exit, ran.Output[..Math.Min(ran.Output.Length, 400)]);
+        static string Long(char first, int length) => string.Concat(Enumerable.Range(0, 10).Select(i => new string((char)(first + i), 1000)))[..length];
+        var want = new Dictionary<string, int>(StringComparer.Ordinal) { [One] = 4000, [Two] = 4000, [Long('A', 10000)] = 100, [Long('a', 10000)] = 100, [Long('A', 4095)] = 1, [Long('A', 4096)] = 1, [""] = 2 };
+        var lines = ran.Output.ReplaceLineEndings("\n").Split('\n');
+        var broken = lines.Where(l => !want.ContainsKey(l)).ToList();
+        Assert.True(broken.Count == 0, $"{broken.Count} broken lines of {lines.Length}; the first: '{broken.FirstOrDefault()?[..Math.Min(broken[0].Length, 120)]}'");
+        foreach (var (line, count) in want) {
+            Assert.Equal(count, lines.Count(l => l == line), $"lines of {line.Length} bytes that begin '{line[..Math.Min(line.Length, 20)]}'");  // the empty one, and what follows the last newline
+        }
+    }
+
     /// <summary>A store with a release whose manifest names the world plan given for family slice, and a node that keeps its boot record.</summary>
     static (string Store, byte[][] Put, string Head) PlayStore(string name, byte[] worldPlan) {
         var n = Nodes.Make();
@@ -1358,7 +1387,7 @@ public static partial class StubLaws {
         var id = Hex(Slice.World)[..8];
         var said = "";
         List<string> Ticks(params string[] extra) {
-            using var turn = WinDesk.Turn();
+            using var turn = Desktop.Turn();
             using var p = Start(["run", root, "--play", "slice", Hex(Digest.Of(tape)), .. extra]);
             var lines = new List<string>();
             var watch = Stopwatch.StartNew();

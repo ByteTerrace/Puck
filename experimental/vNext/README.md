@@ -54,6 +54,10 @@ Each law's private memory is bounded and fails by its own name: 80 MiB above wha
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
 
+Everything a run writes, programs and stores among it, goes to `out/laws/<run>` in the checkout that runs it, which git ignores and which
+is removed when the run ends. It is the run's temporary directory too, for the programs it starts as well. Ask `Scratch.Fresh("name")` for a
+directory. On Linux run the laws from a disk of its own: WSL's view of a Windows disk refuses some of what the stub's store asks of a file system.
+
 Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
 charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.
 
