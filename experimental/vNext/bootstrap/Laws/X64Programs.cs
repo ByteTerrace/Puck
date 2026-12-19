@@ -765,6 +765,22 @@ public static class X64Programs {
             scope.AddRange(names.Zip(types));
         }
 
+        /// <summary>Whether a loop goes on, as an <c>if</c> that ends its turn says it: either arm may do something first, know the answer, or ask again.</summary>
+        string Asked() {
+            var (c, goes) = (Value("bool"), Fresh());
+            void Arm() => Nested(() => {
+                Block(rng.Next(0, 3));
+                var answer = rng.Next(3) switch { 0 => Def("bool", $"const bool {(rng.Next(2) == 0 ? "true" : "false")}"), 1 when depth < 4 => Asked(), _ => Value("bool") };
+                Line($"yield %{answer}");
+            });
+            Line($"%{goes} = if %{c} -> (bool) {{");
+            Arm();
+            Line("} else {");
+            Arm();
+            Line("}");
+            return goes;
+        }
+
         void Loop() {
             var types = Types(5);
             var inits = types.Select(Value).ToArray();
@@ -780,7 +796,8 @@ public static class X64Programs {
                     counters.Add((index, "u32", bound - 1));
                 }
                 Block(rng.Next(1, 8));
-                Line(End("next", types) + (rng.Next(2) == 0 ? $" while %{Value("bool")}" : ""));
+                var next = End("next", types);
+                Line(next + (rng.Next(2) == 0 ? $" while %{(rng.Next(3) == 0 ? Asked() : Value("bool"))}" : ""));
             });
             Line("}");
             scope.AddRange(names.Zip(types));

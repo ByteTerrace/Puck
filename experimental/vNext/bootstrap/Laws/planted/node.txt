@@ -190,3 +190,21 @@ in: src/node/boots.puck
 - for j in 0..i bound 4294967295 { index = wrap(index
 + for j in 0..sat(i - 1) bound 4294967295 { index = wrap(index
 laws: node/
+
+bug: the state hash leaves out the tick
+in: src/node/states.puck
+- store(u64, part, t)
++ store(u64, part, 0)
+laws: node/ xxh3/
+
+bug: a block's hash is of the block before it
+in: src/node/states.puck
+- arena + u64(i) * 4096
++ arena + u64(sat(i - 1)) * 4096
+laws: node/ xxh3/
+
+bug: XXH3 takes 128 bytes for the long form's
+in: src/std/xxh3.puck
+- if count <= 128 {
++ if count < 128 {
+laws: xxh3/ std/ node/
