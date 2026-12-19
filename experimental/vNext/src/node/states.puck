@@ -6,17 +6,17 @@ import Xxh3
 export fn hash(world: ptr, t: u64, simulation: ptr, arena: ptr, blocks: u32, out: ptr) {
   let context = stack(408)
   let part = stack(16)
-  Xxh3.begin(context)
-  Xxh3.update(context, "puck.state.v2", 14)
-  Xxh3.update(context, world, 32)
+  Xxh3.begin(context = context)
+  Xxh3.update(context = context, data = "puck.state.v2", count = 14)
+  Xxh3.update(context = context, data = world, count = 32)
   store(u64, part, t)
-  Xxh3.update(context, part, 8)
-  Xxh3.update(context, simulation, 32)
+  Xxh3.update(context = context, data = part, count = 8)
+  Xxh3.update(context = context, data = simulation, count = 32)
   store(u32, part, blocks)
-  Xxh3.update(context, part, 4)
+  Xxh3.update(context = context, data = part, count = 4)
   for i in 0..blocks bound 1048576 {
-    Xxh3.hash(arena + u64(i) * 4096, 4096, part)
-    Xxh3.update(context, part, 16)
+    Xxh3.hash(data = arena + u64(i) * 4096, count = 4096, out = part)
+    Xxh3.update(context = context, data = part, count = 16)
   }
-  Xxh3.finish(context, out)
+  Xxh3.finish(context = context, out = out)
 }

@@ -17,7 +17,7 @@ const initial: [u32; 8] = (0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510
 // FIPS 180-4 §6.2.2 over count 64-byte blocks at data, into the eight words at state: by the SHA extensions where the
 // processor has them (Cpu), and in plain words where it has not. Both give the same words.
 export fn compress(state: ptr, data: ptr, count: u64) {
-  if Cpu.features() & 1 == 1 { by_instruction(state, data, count) } else { by_word(state, data, count) }
+  if Cpu.features() & 1 == 1 { by_instruction(state = state, data = data, count = count) } else { by_word(state = state, data = data, count = count) }
 }
 
 export fn by_word(state: ptr, data: ptr, count: u64) {
@@ -82,10 +82,10 @@ export fn by_instruction(state: ptr, data: ptr, count: u64) {
     let second = hgdc
     for i in 0..16 {
       let words = wrap(w0 + load(u32x4, address(k) + u64(i) * 16))
-      let middle = sha256_rnds2(hgdc, feba, words)
-      feba = sha256_rnds2(feba, middle, (words.z, words.w, words.z, words.w))
+      let middle = sha256_rnds2(hgdc = hgdc, feba = feba, words = words)
+      feba = sha256_rnds2(hgdc = feba, feba = middle, words = (words.z, words.w, words.z, words.w))
       hgdc = middle
-      let next = sha256_msg2(wrap(sha256_msg1(w0, w1) + (w2.y, w2.z, w2.w, w3.x)), w3)
+      let next = sha256_msg2(words = wrap(sha256_msg1(words = w0, next = w1) + (w2.y, w2.z, w2.w, w3.x)), last = w3)
       w0 = w1
       w1 = w2
       w2 = w3
@@ -122,11 +122,11 @@ export fn update(context: ptr, data: ptr, count: u64) {
       store(u32, context + 40, u32(used + take))
       return
     }
-    compress(context, context + 48, 1)
+    compress(state = context, data = context + 48, count = 1)
   }
   let rest = wrap(count - take)
   let blocks = rest / 64
-  if blocks > 0 { compress(context, data + take, blocks) }
+  if blocks > 0 { compress(state = context, data = data + take, count = blocks) }
   let tail = rest % 64
   let from = data + take + blocks * 64
   for i in 0..64 {
@@ -143,12 +143,12 @@ export fn finish(context: ptr, out: ptr) {
   store(u8, pad, 0x80)
   let used = u64(load(u32, context + 40) & 63)
   let zeros = if used < 56 then 55 - used else 119 - used
-  update(context, pad, zeros + 1)
+  update(context = context, data = pad, count = zeros + 1)
   let length = stack(8)
   for i in 0..8 {
     store(u8, length + u64(i), u8((bits >> (56 - u64(i) * 8)) & 255))
   }
-  update(context, length, 8)
+  update(context = context, data = length, count = 8)
   for i in 0..8 {
     let word = load(u32, context + u64(i) * 4)
     store(u8, out + u64(i) * 4, u8(word >> 24))
@@ -160,7 +160,7 @@ export fn finish(context: ptr, out: ptr) {
 
 export fn hash(data: ptr, count: u64, out: ptr) {
   let context = stack(112)
-  begin(context)
-  update(context, data, count)
-  finish(context, out)
+  begin(context = context)
+  update(context = context, data = data, count = count)
+  finish(context = context, out = out)
 }

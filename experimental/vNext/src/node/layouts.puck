@@ -31,26 +31,26 @@ export fn open(v: &View, space: u64, from: ptr, length: u64) -> u32 {
   // A type's record takes four bytes at least, and its entry here 24.
   if u64(v.types) * 4 > length or u64(v.types) * size(Type) + size(View) > space { return 2001 }
   let r = stack(24)
-  Reader.open(r, from + 32, length - 32)
+  Reader.open(r = r, from = from + 32, count = length - 32)
   for i in 0..v.types bound 1048576 {
-    let refused = measured(&v, r, i)
-    if Reader.stopped(r) { return 2001 }
+    let refused = measured(v = &v, r = r, i = i)
+    if Reader.stopped(r = r) { return 2001 }
     if refused != 0 { return refused }
   }
-  let root = type_at(&v, wrap(v.types - 1))
+  let root = type_at(v = &v, i = wrap(v.types - 1))
   if load(u8, Type(root).record) != 18 { return 2003 }
   if Type(root).bytes != v.bytes or Type(root).align != v.align { return 2005 }
-  v.run = Reader.place(r)
+  v.run = Reader.place(r = r)
   var end: u64 = 0
   for i in 0..v.runs bound 1048576 {
-    let offset = u64(Reader.word(r))
-    let count = u64(Reader.word(r))
-    let image = Reader.skip(r, count)
-    if Reader.stopped(r) { return 2001 }
+    let offset = u64(Reader.word(r = r))
+    let count = u64(Reader.word(r = r))
+    let image = Reader.skip(r = r, count = count)
+    if Reader.stopped(r = r) { return 2001 }
     if count == 0 or offset + count > u64(v.bytes) or i > 0 and offset <= end { return 2012 }
     end = offset + count
   }
-  return if Reader.left(r) != 0 then 2099 else 0
+  return if Reader.left(r = r) != 0 then 2099 else 0
 }
 
 // The scalars' kinds (spec/layout.md §4), and their bytes, which are their alignment too.
@@ -59,25 +59,25 @@ fn width(kind: u32) -> u32 { return if kind >= 22 then 16 else u32(widths[min(ki
 
 // Reads type i, and gives its size and alignment by the state rule (spec/layout.md §2).
 fn measured(v: &View, r: ptr, i: u32) -> u32 {
-  let one = type_at(&v, i)
-  Type(one).record = Reader.place(r)
+  let one = type_at(v = &v, i = i)
+  Type(one).record = Reader.place(r = r)
   Type(one).depth = 0
-  let kind = Reader.word(r)
-  if Reader.stopped(r) { return 2001 }
-  if scalar(kind) {
+  let kind = Reader.word(r = r)
+  if Reader.stopped(r = r) { return 2001 }
+  if scalar(kind = kind) {
     if kind == 13 or kind == 14 { return 2004 }
-    Type(one).bytes = width(kind)
-    Type(one).align = width(kind)
+    Type(one).bytes = width(kind = kind)
+    Type(one).align = width(kind = kind)
     return 0
   }
   if kind == 16 or kind == 17 {
-    let element = Reader.word(r)
-    let count = Reader.word(r)
-    if Reader.stopped(r) { return 2001 }
+    let element = Reader.word(r = r)
+    let count = Reader.word(r = r)
+    if Reader.stopped(r = r) { return 2001 }
     if element >= i { return 2003 }
-    let of = type_at(&v, element)
-    if kind == 16 and (count < 2 or count > 4 or not scalar(load(u32, Type(of).record))) or count == 0 { return 2005 }
-    let total = wrap(u64(count) * rounded(u64(Type(of).bytes), Type(of).align))
+    let of = type_at(v = &v, i = element)
+    if kind == 16 and (count < 2 or count > 4 or not scalar(kind = load(u32, Type(of).record))) or count == 0 { return 2005 }
+    let total = wrap(u64(count) * rounded(n = u64(Type(of).bytes), align = Type(of).align))
     if total > 0x7fffffff { return 2005 }
     Type(one).bytes = u32(total & 0x7fffffff)
     Type(one).align = Type(of).align
@@ -86,19 +86,19 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
   }
   if kind == 24 {
     // An enum or a set: the whole type its numbers have, then its names, which are the composer's alone.
-    let element = Reader.word(r)
-    let form = Reader.word(r)
+    let element = Reader.word(r = r)
+    let form = Reader.word(r = r)
     for list in 0..2 {
-      for k in 0..Reader.entries(r) bound 1048576 {
-        let key = Reader.string(r)
-        let number = Reader.long(r)
-        for j in 0..Reader.half(r) bound 65535 { let was = Reader.string(r) }
-        if Reader.stopped(r) { return 2001 }
+      for k in 0..Reader.entries(r = r) bound 1048576 {
+        let key = Reader.string(r = r)
+        let number = Reader.long(r = r)
+        for j in 0..Reader.half(r = r) bound 65535 { let was = Reader.string(r = r) }
+        if Reader.stopped(r = r) { return 2001 }
       }
     }
-    if Reader.stopped(r) { return 2001 }
+    if Reader.stopped(r = r) { return 2001 }
     if element >= i { return 2003 }
-    let of = type_at(&v, element)
+    let of = type_at(v = &v, i = element)
     let whole = load(u32, Type(of).record)
     if whole < 2 or whole > 9 { return 2004 }
     if form > 1 { return 2099 }
@@ -109,24 +109,24 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
   if kind != 18 { return if kind >= 19 and kind <= 21 then 6002 else 2003 }
   var end: u64 = 0
   var align: u32 = 1
-  for f in 0..Reader.entries(r) bound 1048576 {
-    let key = Reader.string(r)
-    let name = Reader.string(r)
-    let field = Reader.word(r)
-    let offset = Reader.word(r)
-    for k in 0..Reader.half(r) bound 65535 { let was = Reader.string(r) }
-    if Reader.stopped(r) { return 2001 }
+  for f in 0..Reader.entries(r = r) bound 1048576 {
+    let key = Reader.string(r = r)
+    let name = Reader.string(r = r)
+    let field = Reader.word(r = r)
+    let offset = Reader.word(r = r)
+    for k in 0..Reader.half(r = r) bound 65535 { let was = Reader.string(r = r) }
+    if Reader.stopped(r = r) { return 2001 }
     if field >= i { return 2003 }
-    let of = type_at(&v, field)
-    end = rounded(end, Type(of).align)
+    let of = type_at(v = &v, i = field)
+    end = rounded(n = end, align = Type(of).align)
     if u64(offset) != end { return 2005 }
     end = wrap(end + u64(Type(of).bytes))
     if end > 0x7fffffff { return 2005 }
     align = max(align, Type(of).align)
     if Type(of).depth >= Type(one).depth { Type(one).depth = Type(of).depth }
   }
-  for k in 0..Reader.half(r) bound 65535 { let retired = Reader.string(r) }
-  Type(one).bytes = wrap(u32(rounded(end, align)))
+  for k in 0..Reader.half(r = r) bound 65535 { let retired = Reader.string(r = r) }
+  Type(one).bytes = wrap(u32(rounded(n = end, align = align)))
   Type(one).align = align
   Type(one).depth = wrap(Type(one).depth + 1)
   return if Type(one).depth > deepest then 6002 else 0
@@ -140,7 +140,7 @@ export fn defaults(v: &View, block: ptr) {
   var run = v.run
   for i in 0..v.runs bound 1048576 {
     let count = u64(load(u32, run + 4))
-    Bytes.copy(block + load(u32, run), run + 8, count)
+    Bytes.copy(to = block + load(u32, run), from = run + 8, count = count)
     run = run + 8 + count
   }
 }
@@ -151,7 +151,7 @@ export fn holds(v: &View, block: ptr) -> bool {
   let levels = stack(17 * size(Level))
   var depth: u32 = 1
   var covered: u64 = 0
-  enter(&v, wrap(v.types - 1), 0, &Level(levels))
+  enter(v = &v, i = wrap(v.types - 1), at = 0, level = &Level(levels))
   while depth > 0 bound 4294967295 {
     let level = levels + u64(wrap(depth - 1)) * size(Level)
     if Level(level).left == 0 {
@@ -165,48 +165,48 @@ export fn holds(v: &View, block: ptr) -> bool {
       Level(level).at = wrap(at + Level(level).step)
     } else {
       // A field: its key, its name, its type, its offset and its earlier names.
-      let field = passed(passed(Level(level).next))
+      let field = passed(text = passed(text = Level(level).next))
       element = load(u32, field)
       at = wrap(at + load(u32, field + 4))
       var next = field + 10
-      for k in 0..load(u16, field + 8) { next = passed(next) }
+      for k in 0..load(u16, field + 8) { next = passed(text = next) }
       Level(level).next = next
     }
-    let one = type_at(&v, element)
+    let one = type_at(v = &v, i = element)
     let kind = load(u32, Type(one).record)
     let named = kind == 24
-    if not scalar(kind) and kind != 16 and not named {
+    if not scalar(kind = kind) and kind != 16 and not named {
       if depth > deepest { return false }
-      enter(&v, element, at, &Level(level + size(Level)))
+      enter(v = &v, i = element, at = at, level = &Level(level + size(Level)))
       depth = depth + 1
       continue
     }
-    if not Bytes.blank(block + covered, sat(u64(at) - covered)) { return false }
+    if not Bytes.blank(from = block + covered, count = sat(u64(at) - covered)) { return false }
     covered = u64(at) + u64(Type(one).bytes)
     let vector = kind == 16
-    let of = if vector or named then load(u32, Type(type_at(&v, load(u32, Type(one).record + 4))).record) else kind
+    let of = if vector or named then load(u32, Type(type_at(v = &v, i = load(u32, Type(one).record + 4))).record) else kind
     for lane in 0..(if vector then load(u32, Type(one).record + 8) else 1) bound 4 {
-      if not allowed(of, block + at + u64(lane) * u64(width(of))) { return false }
+      if not allowed(kind = of, at = block + at + u64(lane) * u64(width(kind = of))) { return false }
     }
   }
-  return Bytes.blank(block + covered, sat(u64(v.bytes) - covered))
+  return Bytes.blank(from = block + covered, count = sat(u64(v.bytes) - covered))
 }
 
 fn passed(text: ptr) -> ptr { return text + 2 + load(u16, text) }
 
 fn enter(v: &View, i: u32, at: u32, level: &Level) {
-  let record = Type(type_at(&v, i)).record
+  let record = Type(type_at(v = &v, i = i)).record
   level.at = at
   if load(u32, record) == 18 {
     level.left = load(u32, record + 4)
     level.next = record + 8
     return
   }
-  let of = type_at(&v, load(u32, record + 4))
+  let of = type_at(v = &v, i = load(u32, record + 4))
   level.left = load(u32, record + 8)
   level.next = null
   level.element = load(u32, record + 4)
-  level.step = wrap(u32(rounded(u64(Type(of).bytes), Type(of).align)))
+  level.step = wrap(u32(rounded(n = u64(Type(of).bytes), align = Type(of).align)))
 }
 
 fn allowed(kind: u32, at: ptr) -> bool {

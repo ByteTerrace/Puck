@@ -58,11 +58,11 @@ fn seat_at(p: &Plan, i: u32) -> ptr { return p.seat + u64(i) * size(Seat) }
 // ---- strings, as the plan holds them: u16 length, then UTF-8
 
 fn compared(a: ptr, b: ptr) -> i32 {
-  return Bytes.order(a + 2, u64(load(u16, a)), b + 2, u64(load(u16, b)))
+  return Bytes.order(a = a + 2, a_count = u64(load(u16, a)), b = b + 2, b_count = u64(load(u16, b)))
 }
 
 fn named(a: ptr, name: ptr, count: u64) -> bool {
-  return Bytes.order(a + 2, u64(load(u16, a)), name, count) == 0
+  return Bytes.order(a = a + 2, a_count = u64(load(u16, a)), b = name, b_count = count) == 0
 }
 
 // ---- reading
@@ -70,7 +70,7 @@ fn named(a: ptr, name: ptr, count: u64) -> bool {
 // Reads a plan and checks all of spec/plan.md §7 that needs no other product. 0, or the refusal's number.
 export fn open(p: &Plan, space: u64, from: ptr, length: u64) -> u32 {
   if space < size(Plan) { return 4004 }
-  Bytes.fill(address(p), 0, size(Plan))
+  Bytes.fill(to = address(p), value = 0, count = size(Plan))
   p.from = from
   p.length = length
   p.next = address(p) + size(Plan)
@@ -78,130 +78,130 @@ export fn open(p: &Plan, space: u64, from: ptr, length: u64) -> u32 {
   if length < 8 { return 1002 }
   if load(u64, from) != 0x014e4c504b435550 { return 1002 }
   let r = stack(24)
-  Reader.open(r, from + 8, length - 8)
-  p.kind = Reader.word(r)
-  p.os = Reader.word(r)
-  if Reader.stopped(r) { return 1001 }
+  Reader.open(r = r, from = from + 8, count = length - 8)
+  p.kind = Reader.word(r = r)
+  p.os = Reader.word(r = r)
+  if Reader.stopped(r = r) { return 1001 }
   if not (p.kind == 1 and p.os == 0 or p.kind == 2 and (p.os == 1 or p.os == 2)) { return 1003 }
-  for i in 0..3 { p.sections[i] = Reader.word(r) }
-  let reserved = Reader.word(r)
-  if Reader.stopped(r) { return 1001 }
+  for i in 0..3 { p.sections[i] = Reader.word(r = r) }
+  let reserved = Reader.word(r = r)
+  if Reader.stopped(r = r) { return 1001 }
   if reserved != 0 { return 1099 }
-  if wrap(u64(p.sections[0]) + u64(p.sections[1]) + u64(p.sections[2])) > Reader.left(r) { return 1001 }
-  var refused = simulation(&p, r)
+  if wrap(u64(p.sections[0]) + u64(p.sections[1]) + u64(p.sections[2])) > Reader.left(r = r) { return 1001 }
+  var refused = simulation(p = &p, r = r)
   if refused != 0 { return refused }
-  if Reader.stopped(r) { return 1001 }
-  if Reader.place(r) != from + 32 + p.sections[0] { return 1099 }
-  refused = presentation(&p, r)
+  if Reader.stopped(r = r) { return 1001 }
+  if Reader.place(r = r) != from + 32 + p.sections[0] { return 1099 }
+  refused = presentation(p = &p, r = r)
   if refused != 0 { return refused }
-  if Reader.stopped(r) { return 1001 }
-  if Reader.place(r) != from + 32 + p.sections[0] + p.sections[1] { return 1099 }
-  budgeted(&p, r)
-  if Reader.stopped(r) { return 1001 }
-  if Reader.left(r) != 0 or Reader.place(r) != from + 32 + p.sections[0] + p.sections[1] + p.sections[2] { return 1099 }
-  return sound(&p)
+  if Reader.stopped(r = r) { return 1001 }
+  if Reader.place(r = r) != from + 32 + p.sections[0] + p.sections[1] { return 1099 }
+  budgeted(p = &p, r = r)
+  if Reader.stopped(r = r) { return 1001 }
+  if Reader.left(r = r) != 0 or Reader.place(r = r) != from + 32 + p.sections[0] + p.sections[1] + p.sections[2] { return 1099 }
+  return sound(p = &p)
 }
 
 fn simulation(p: &Plan, r: ptr) -> u32 {
-  p.family = Reader.string(r)
-  p.rate = Reader.word(r)
-  if Reader.stopped(r) { return 1001 }
+  p.family = Reader.string(r = r)
+  p.rate = Reader.word(r = r)
+  if Reader.stopped(r = r) { return 1001 }
   if 50400 % max(p.rate, 1) != 0 or p.rate == 0 { return 1004 }
-  p.arena = Reader.word(r)
-  p.entry = Reader.word(r)
-  p.run = Reader.word(r)
-  p.codes = Reader.entries(r)
-  p.code = more(&p, u64(p.codes) * size(Code))
+  p.arena = Reader.word(r = r)
+  p.entry = Reader.word(r = r)
+  p.run = Reader.word(r = r)
+  p.codes = Reader.entries(r = r)
+  p.code = more(p = &p, count = u64(p.codes) * size(Code))
   if p.code == null { return 4004 }
   for i in 0..p.codes bound 1048576 {
-    let code = code_at(&p, i)
+    let code = code_at(p = &p, i = i)
     // One image for each instruction set, sorted; v1 has x86-64 (1) alone.
-    let images = Reader.entries(r)
-    let isa = Reader.word(r)
-    Code(code).image = Reader.skip(r, 32)
-    if not Reader.stopped(r) and (images != 1 or isa != 1) { return 1006 }
-    Code(code).slots = Reader.entries(r)
-    Code(code).slot = Reader.skip(r, u64(Code(code).slots) * 8)
+    let images = Reader.entries(r = r)
+    let isa = Reader.word(r = r)
+    Code(code).image = Reader.skip(r = r, count = 32)
+    if not Reader.stopped(r = r) and (images != 1 or isa != 1) { return 1006 }
+    Code(code).slots = Reader.entries(r = r)
+    Code(code).slot = Reader.skip(r = r, count = u64(Code(code).slots) * 8)
     Code(code).sealed = 0
-    if Reader.stopped(r) { return 1001 }
+    if Reader.stopped(r = r) { return 1001 }
   }
-  p.blocks = Reader.entries(r)
-  p.block = more(&p, u64(p.blocks) * size(Block))
+  p.blocks = Reader.entries(r = r)
+  p.block = more(p = &p, count = u64(p.blocks) * size(Block))
   if p.block == null { return 4004 }
   for i in 0..p.blocks bound 1048576 {
-    let block = block_at(&p, i)
-    Bytes.fill(block, 0, size(Block))
-    Block(block).key = Reader.string(r)
-    Block(block).aliases = Reader.half(r)
-    Block(block).was = Reader.place(r)
-    for k in 0..Block(block).aliases bound 65535 { let skipped = Reader.string(r) }
-    Block(block).layout = Reader.skip(r, 32)
-    Block(block).offset = Reader.word(r)
-    Block(block).bytes = Reader.word(r)
-    Block(block).code = Reader.word(r)
-    Block(block).tick = Reader.word(r)
-    Block(block).migrate = Reader.word(r)
-    Block(block).reads = Reader.entries(r)
-    Block(block).read = Reader.skip(r, u64(Block(block).reads) * 4)
-    Block(block).writes = Reader.entries(r)
-    Block(block).write = Reader.skip(r, u64(Block(block).writes) * 4)
-    if Reader.stopped(r) { return 1001 }
+    let block = block_at(p = &p, i = i)
+    Bytes.fill(to = block, value = 0, count = size(Block))
+    Block(block).key = Reader.string(r = r)
+    Block(block).aliases = Reader.half(r = r)
+    Block(block).was = Reader.place(r = r)
+    for k in 0..Block(block).aliases bound 65535 { let skipped = Reader.string(r = r) }
+    Block(block).layout = Reader.skip(r = r, count = 32)
+    Block(block).offset = Reader.word(r = r)
+    Block(block).bytes = Reader.word(r = r)
+    Block(block).code = Reader.word(r = r)
+    Block(block).tick = Reader.word(r = r)
+    Block(block).migrate = Reader.word(r = r)
+    Block(block).reads = Reader.entries(r = r)
+    Block(block).read = Reader.skip(r = r, count = u64(Block(block).reads) * 4)
+    Block(block).writes = Reader.entries(r = r)
+    Block(block).write = Reader.skip(r = r, count = u64(Block(block).writes) * 4)
+    if Reader.stopped(r = r) { return 1001 }
   }
-  p.steps = Reader.entries(r)
-  p.order = Reader.skip(r, u64(p.steps) * 4)
-  p.step = more(&p, u64(p.steps) * size(Step))
+  p.steps = Reader.entries(r = r)
+  p.order = Reader.skip(r = r, count = u64(p.steps) * 4)
+  p.step = more(p = &p, count = u64(p.steps) * size(Step))
   if p.step == null { return 4004 }
-  p.prevs = Reader.entries(r)
-  p.prev = Reader.skip(r, u64(p.prevs) * 12)
-  p.seats = Reader.entries(r)
-  p.seat = more(&p, u64(p.seats) * size(Seat))
+  p.prevs = Reader.entries(r = r)
+  p.prev = Reader.skip(r = r, count = u64(p.prevs) * 12)
+  p.seats = Reader.entries(r = r)
+  p.seat = more(p = &p, count = u64(p.seats) * size(Seat))
   if p.seat == null { return 4004 }
   for i in 0..p.seats bound 1048576 {
-    let seat = seat_at(&p, i)
-    Bytes.fill(seat, 0, size(Seat))
-    Seat(seat).key = Reader.string(r)
-    Seat(seat).layout = Reader.skip(r, 32)
-    Seat(seat).offset = Reader.word(r)
-    if Reader.stopped(r) { return 1001 }
+    let seat = seat_at(p = &p, i = i)
+    Bytes.fill(to = seat, value = 0, count = size(Seat))
+    Seat(seat).key = Reader.string(r = r)
+    Seat(seat).layout = Reader.skip(r = r, count = 32)
+    Seat(seat).offset = Reader.word(r = r)
+    if Reader.stopped(r = r) { return 1001 }
   }
-  p.ports = Reader.entries(r)
-  p.port = more(&p, u64(p.ports) * size(Port))
+  p.ports = Reader.entries(r = r)
+  p.port = more(p = &p, count = u64(p.ports) * size(Port))
   if p.port == null { return 4004 }
   for i in 0..p.ports bound 1048576 {
     let port = p.port + u64(i) * size(Port)
-    Port(port).key = Reader.string(r)
-    Port(port).kind = Reader.word(r)
-    if not Reader.stopped(r) and (Port(port).kind < 1 or Port(port).kind > 3) { return 1099 }
-    let layout = Reader.skip(r, 32)
-    Port(port).offset = Reader.word(r)
-    Port(port).capacity = Reader.word(r)
-    Port(port).most = Reader.word(r)
-    let source = Reader.string(r)
-    if Reader.stopped(r) { return 1001 }
+    Port(port).key = Reader.string(r = r)
+    Port(port).kind = Reader.word(r = r)
+    if not Reader.stopped(r = r) and (Port(port).kind < 1 or Port(port).kind > 3) { return 1099 }
+    let layout = Reader.skip(r = r, count = 32)
+    Port(port).offset = Reader.word(r = r)
+    Port(port).capacity = Reader.word(r = r)
+    Port(port).most = Reader.word(r = r)
+    let source = Reader.string(r = r)
+    if Reader.stopped(r = r) { return 1001 }
   }
-  p.exports = Reader.entries(r)
+  p.exports = Reader.entries(r = r)
   var last: ptr = null
   for i in 0..p.exports bound 1048576 {
-    let key = Reader.string(r)
-    let kind = Reader.word(r)
-    if not Reader.stopped(r) and (kind < 1 or kind > 2) { return 1099 }
-    let layout = Reader.skip(r, 32)
-    let offset = Reader.word(r)
-    let count = Reader.word(r)
-    if Reader.stopped(r) { return 1001 }
+    let key = Reader.string(r = r)
+    let kind = Reader.word(r = r)
+    if not Reader.stopped(r = r) and (kind < 1 or kind > 2) { return 1099 }
+    let layout = Reader.skip(r = r, count = 32)
+    let offset = Reader.word(r = r)
+    let count = Reader.word(r = r)
+    if Reader.stopped(r = r) { return 1001 }
     if u64(offset) + u64(count) > u64(p.arena) { return 1008 }
-    if last != null and compared(last, key) >= 0 { return 1009 }
+    if last != null and compared(a = last, b = key) >= 0 { return 1009 }
     last = key
   }
-  p.migrations = Reader.entries(r)
-  p.migration = Reader.place(r)
+  p.migrations = Reader.entries(r = r)
+  p.migration = Reader.place(r = r)
   last = null
   for i in 0..p.migrations bound 1048576 {
-    let origin = Reader.skip(r, 32)
-    let refused = program(&p, r)
-    if Reader.stopped(r) { return 1001 }
+    let origin = Reader.skip(r = r, count = 32)
+    let refused = program(p = &p, r = r)
+    if Reader.stopped(r = r) { return 1001 }
     if refused != 0 { return refused }
-    if last != null and Bytes.order(last, 32, origin, 32) >= 0 { return 1009 }
+    if last != null and Bytes.order(a = last, a_count = 32, b = origin, b_count = 32) >= 0 { return 1009 }
     last = origin
   }
   return 0
@@ -210,79 +210,79 @@ fn simulation(p: &Plan, r: ptr) -> u32 {
 // Reads a migration program (spec/plan.md §6) and checks each write against this plan's arena.
 fn program(p: &Plan, r: ptr) -> u32 {
   let arena = u64(p.arena)
-  for i in 0..Reader.entries(r) bound 1048576 {
-    let op = Reader.word(r)
-    if Reader.stopped(r) { return 1001 }
+  for i in 0..Reader.entries(r = r) bound 1048576 {
+    let op = Reader.word(r = r)
+    if Reader.stopped(r = r) { return 1001 }
     var good = false
     if op == 1 {
-      let from = Reader.word(r)
-      let to = Reader.word(r)
-      good = u64(to) + u64(Reader.word(r)) <= arena
+      let from = Reader.word(r = r)
+      let to = Reader.word(r = r)
+      good = u64(to) + u64(Reader.word(r = r)) <= arena
     } else if op == 2 or op == 3 {
-      let from = Reader.word(r)
-      let to = Reader.word(r)
-      let count = Reader.word(r)
-      let narrow = Reader.byte(r)
-      let wide = Reader.byte(r)
-      let reserved = Reader.half(r)
+      let from = Reader.word(r = r)
+      let to = Reader.word(r = r)
+      let count = Reader.word(r = r)
+      let narrow = Reader.byte(r = r)
+      let wide = Reader.byte(r = r)
+      let reserved = Reader.half(r = r)
       good = reserved == 0 and (narrow == 1 or narrow == 2 or narrow == 4 or narrow == 8) and (wide == 2 or wide == 4 or wide == 8 or wide == 16) and narrow < wide
         and wrap(u64(to) + u64(count) * u64(wide)) <= arena
     } else if op == 4 {
-      let pool = Reader.word(r)
-      let before = Reader.word(r)
-      good = Reader.word(r) < before
+      let pool = Reader.word(r = r)
+      let before = Reader.word(r = r)
+      good = Reader.word(r = r) < before
     } else if op == 5 {
-      let first = Reader.word(r)
-      let count = Reader.word(r)
-      let stride = Reader.word(r)
-      let limit = Reader.word(r)
+      let first = Reader.word(r = r)
+      let count = Reader.word(r = r)
+      let stride = Reader.word(r = r)
+      let limit = Reader.word(r = r)
       good = stride >= 8 and wrap(u64(first) + (if count == 0 then 0 else (u64(count) - 1) * u64(stride) + 8)) <= arena
     } else if op == 6 {
-      good = u64(Reader.word(r)) + 16 <= arena
-      let instance = Reader.string(r)
-      let path = Reader.string(r)
+      good = u64(Reader.word(r = r)) + 16 <= arena
+      let instance = Reader.string(r = r)
+      let path = Reader.string(r = r)
     } else if op == 7 {
-      let target = Reader.word(r)
-      let offset = Reader.word(r)
-      let count = Reader.word(r)
+      let target = Reader.word(r = r)
+      let offset = Reader.word(r = r)
+      let count = Reader.word(r = r)
       good = target < p.blocks
-      if good { good = Block(block_at(&p, target)).migrate != none }
+      if good { good = Block(block_at(p = &p, i = target)).migrate != none }
     }
-    if Reader.stopped(r) { return 1001 }
+    if Reader.stopped(r = r) { return 1001 }
     if not good { return 1011 }
   }
   return 0
 }
 
 fn presentation(p: &Plan, r: ptr) -> u32 {
-  p.present = Reader.word(r)
-  p.fields = Reader.entries(r)
-  p.field = Reader.skip(r, u64(p.fields) * 12)
-  p.frames = Reader.entries(r)
-  p.frame = Reader.skip(r, u64(p.frames) * 36)
+  p.present = Reader.word(r = r)
+  p.fields = Reader.entries(r = r)
+  p.field = Reader.skip(r = r, count = u64(p.fields) * 12)
+  p.frames = Reader.entries(r = r)
+  p.frame = Reader.skip(r = r, count = u64(p.frames) * 36)
   return 0
 }
 
 fn budgeted(p: &Plan, r: ptr) {
-  p.budget = Reader.skip(r, 64)
+  p.budget = Reader.skip(r = r, count = 64)
   var last: ptr = null
-  for i in 0..Reader.entries(r) bound 1048576 {
-    let profile = Reader.string(r)
-    let times = Reader.skip(r, 16)
-    if Reader.stopped(r) { return }
-    if last != null and compared(last, profile) >= 0 { p.budget = null }
+  for i in 0..Reader.entries(r = r) bound 1048576 {
+    let profile = Reader.string(r = r)
+    let times = Reader.skip(r = r, count = 16)
+    if Reader.stopped(r = r) { return }
+    if last != null and compared(a = last, b = profile) >= 0 { p.budget = null }
     last = profile
   }
-  p.worlds = Reader.word(r)
-  p.retiring = Reader.word(r)
-  p.pools = Reader.entries(r)
-  p.pool = Reader.place(r)
+  p.worlds = Reader.word(r = r)
+  p.retiring = Reader.word(r = r)
+  p.pools = Reader.entries(r = r)
+  p.pool = Reader.place(r = r)
   last = null
   for i in 0..p.pools bound 1048576 {
-    let name = Reader.string(r)
-    let count = Reader.long(r)
-    if Reader.stopped(r) { return }
-    if last != null and compared(last, name) >= 0 { p.budget = null }
+    let name = Reader.string(r = r)
+    let count = Reader.long(r = r)
+    if Reader.stopped(r = r) { return }
+    if last != null and compared(a = last, b = name) >= 0 { p.budget = null }
     last = name
   }
 }
@@ -292,18 +292,18 @@ fn budgeted(p: &Plan, r: ptr) {
 fn sound(p: &Plan) -> u32 {
   let arena = u64(p.arena)
   if p.arena == 0 or p.arena & 4095 != 0 or p.blocks == 0 { return 1005 }
-  let world = block_at(&p, 0)
-  if not named(Block(world).key, "_world", 6) or Block(world).code != none or Block(world).offset != 0 or Block(world).tick != none or Block(world).migrate != none { return 1005 }
+  let world = block_at(p = &p, i = 0)
+  if not named(a = Block(world).key, name = "_world", count = 6) or Block(world).code != none or Block(world).offset != 0 or Block(world).tick != none or Block(world).migrate != none { return 1005 }
   if p.kind == 1 {
     if p.entry != none or p.run != none { return 1003 }
   } else {
     if p.entry >= p.blocks or p.run == none { return 1003 }
-    if Block(block_at(&p, p.entry)).code == none { return 1003 }
+    if Block(block_at(p = &p, i = p.entry)).code == none { return 1003 }
   }
   var end: u64 = 0
   for i in 0..p.blocks bound 1048576 {
-    let block = block_at(&p, i)
-    if repeated(&p, i) { return 1009 }
+    let block = block_at(p = &p, i = i)
+    if repeated(p = &p, i = i) { return 1009 }
     let offset = u64(Block(block).offset)
     let stop = offset + u64(Block(block).bytes)
     if offset & 63 != 0 or offset < end or stop > arena { return 1005 }
@@ -312,25 +312,25 @@ fn sound(p: &Plan) -> u32 {
     for k in 0..Block(block).reads bound 1048576 { if load(u32, Block(block).read + u64(k) * 4) >= p.arena { return 1008 } }
     for k in 0..Block(block).writes bound 1048576 { if load(u32, Block(block).write + u64(k) * 4) >= p.arena { return 1008 } }
   }
-  if not sealable(&p) { return 1006 }
-  let order = ordered(&p)
+  if not sealable(p = &p) { return 1006 }
+  let order = ordered(p = &p)
   if order != 0 { return order }
-  return placed(&p)
+  return placed(p = &p)
 }
 
 // Whether a block's key or an earlier key of it names a block before it, or itself twice.
 fn repeated(p: &Plan, i: u32) -> bool {
-  let block = block_at(&p, i)
+  let block = block_at(p = &p, i = i)
   var mine = Block(block).key
   for m in 0..u64(Block(block).aliases) + 1 bound 65536 {
     if m == 1 { mine = Block(block).was }
     for k in 0..u64(i) + 1 bound 1048576 {
-      let other = block_at(&p, 0) + k * size(Block)
+      let other = block_at(p = &p, i = 0) + k * size(Block)
       var theirs = Block(other).key
       for n in 0..u64(Block(other).aliases) + 1 bound 65536 {
         if n == 1 { theirs = Block(other).was }
         if k == u64(i) and n >= m { break }
-        if compared(mine, theirs) == 0 { return true }
+        if compared(a = mine, b = theirs) == 0 { return true }
         if n > 0 { theirs = theirs + 2 + load(u16, theirs) }
       }
     }
@@ -346,14 +346,14 @@ fn sealable(p: &Plan) -> bool {
   for round in 0..p.codes bound 1048576 {
     var sealed: u32 = 0
     for i in 0..p.codes bound 1048576 {
-      let code = code_at(&p, i)
+      let code = code_at(p = &p, i = i)
       if Code(code).sealed != 0 { continue }
       var ready = true
       for s in 0..Code(code).slots bound 1048576 {
         let target = load(u32, Code(code).slot + u64(s) * 8)
         if target >= 0xfffffffe { continue }  // a data cell, or the platform's thunk
         if target >= p.codes { return false }
-        if Code(code_at(&p, target)).sealed == 0 { ready = false }
+        if Code(code_at(p = &p, i = target)).sealed == 0 { ready = false }
       }
       if ready {
         Code(code).sealed = 1
@@ -372,13 +372,13 @@ fn ordered(p: &Plan) -> u32 {
   for i in 0..p.steps bound 1048576 {
     let at = load(u32, p.order + u64(i) * 4)
     if at == 0 or at >= p.blocks { return 1007 }
-    if Block(block_at(&p, at)).pending != 0 { return 1007 }
-    Block(block_at(&p, at)).pending = 1
+    if Block(block_at(p = &p, i = at)).pending != 0 { return 1007 }
+    Block(block_at(p = &p, i = at)).pending = 1
   }
   for i in 0..p.steps bound 1048576 {
-    let block = block_at(&p, load(u32, p.order + u64(i) * 4))
+    let block = block_at(p = &p, i = load(u32, p.order + u64(i) * 4))
     for k in 0..Block(block).reads bound 1048576 {
-      let source = holder(&p, load(u32, Block(block).read + u64(k) * 4))
+      let source = holder(p = &p, at = load(u32, Block(block).read + u64(k) * 4))
       if source == null { return 1008 }
       if Block(source).pending != 0 { return 1007 }
     }
@@ -390,7 +390,7 @@ fn ordered(p: &Plan) -> u32 {
 // The block an arena offset falls in, or null in a gap.
 fn holder(p: &Plan, at: u32) -> ptr {
   for i in 0..p.blocks bound 1048576 {
-    let block = block_at(&p, i)
+    let block = block_at(p = &p, i = i)
     if at >= Block(block).offset and u64(at) < u64(Block(block).offset) + u64(Block(block).bytes) { return block }
   }
   return null
@@ -398,15 +398,15 @@ fn holder(p: &Plan, at: u32) -> ptr {
 
 fn placed(p: &Plan) -> u32 {
   let arena = u64(p.arena)
-  let world = u64(Block(block_at(&p, 0)).bytes)
+  let world = u64(Block(block_at(p = &p, i = 0)).bytes)
   for i in 0..p.prevs bound 1048576 {
     let copy = p.prev + u64(i) * 12
     let count = u64(load(u32, copy + 8))
     if u64(load(u32, copy)) + count > arena or u64(load(u32, copy + 4)) + count > world { return 1008 }
   }
   for i in 0..p.seats bound 1048576 {
-    if u64(Seat(seat_at(&p, i)).offset) >= world { return 1008 }
-    if i > 0 { if compared(Seat(seat_at(&p, i - 1)).key, Seat(seat_at(&p, i)).key) >= 0 { return 1009 } }
+    if u64(Seat(seat_at(p = &p, i = i)).offset) >= world { return 1008 }
+    if i > 0 { if compared(a = Seat(seat_at(p = &p, i = i - 1)).key, b = Seat(seat_at(p = &p, i = i)).key) >= 0 { return 1009 } }
   }
   for i in 0..p.fields bound 1048576 {
     let field = p.field + u64(i) * 12
@@ -427,7 +427,7 @@ fn placed(p: &Plan) -> u32 {
     }
   }
   for i in 1..p.ports bound 1048576 {
-    if compared(Port(p.port + u64(i - 1) * size(Port)).key, Port(p.port + u64(i) * size(Port)).key) >= 0 { return 1009 }
+    if compared(a = Port(p.port + u64(i - 1) * size(Port)).key, b = Port(p.port + u64(i) * size(Port)).key) >= 0 { return 1009 }
   }
   // One frame program for each GPU code target, sorted; v1 has SPIR-V (1) alone.
   if p.frames > 1 { return 1009 }
@@ -462,7 +462,7 @@ export fn pool_of(p: &Plan, name: ptr, count: u64, number: ptr) -> u64 {
   for i in 0..p.pools bound 1048576 {
     let key = at
     at = at + 2 + load(u16, key) + 8
-    if named(key, name, count) {
+    if named(a = key, name = name, count = count) {
       store(u32, number, i)
       return load(u64, key + 2 + load(u16, key))
     }
@@ -471,46 +471,46 @@ export fn pool_of(p: &Plan, name: ptr, count: u64, number: ptr) -> u64 {
 }
 
 export fn codes(p: &Plan) -> u32 { return p.codes }
-export fn image_of(p: &Plan, i: u32) -> ptr { return Code(code_at(&p, i)).image }
+export fn image_of(p: &Plan, i: u32) -> ptr { return Code(code_at(p = &p, i = i)).image }
 
 export fn blocks(p: &Plan) -> u32 { return p.blocks }
-export fn layout_of(p: &Plan, i: u32) -> ptr { return Block(block_at(&p, i)).layout }
-export fn offset_of(p: &Plan, i: u32) -> u32 { return Block(block_at(&p, i)).offset }
-export fn extent_of(p: &Plan, i: u32) -> u32 { return Block(block_at(&p, i)).bytes }
-export fn binding_of(p: &Plan, i: u32) -> u32 { return Block(block_at(&p, i)).code }
-export fn ticker_of(p: &Plan, i: u32) -> u32 { return Block(block_at(&p, i)).tick }
-export fn migrator_of(p: &Plan, i: u32) -> u32 { return Block(block_at(&p, i)).migrate }
-export fn carrier_of(p: &Plan, i: u32) -> ptr { return Block(block_at(&p, i)).carry }
+export fn layout_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).layout }
+export fn offset_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).offset }
+export fn extent_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).bytes }
+export fn binding_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).code }
+export fn ticker_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).tick }
+export fn migrator_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).migrate }
+export fn carrier_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).carry }
 
 export fn seats(p: &Plan) -> u32 { return p.seats }
-export fn seat_layout(p: &Plan, i: u32) -> ptr { return Seat(seat_at(&p, i)).layout }
-export fn seat_offset(p: &Plan, i: u32) -> u32 { return Seat(seat_at(&p, i)).offset }
-export fn seat_bytes(p: &Plan, i: u32) -> u32 { return Seat(seat_at(&p, i)).bytes }
-export fn seat_view(p: &Plan, i: u32) -> ptr { return Seat(seat_at(&p, i)).view }
+export fn seat_layout(p: &Plan, i: u32) -> ptr { return Seat(seat_at(p = &p, i = i)).layout }
+export fn seat_offset(p: &Plan, i: u32) -> u32 { return Seat(seat_at(p = &p, i = i)).offset }
+export fn seat_bytes(p: &Plan, i: u32) -> u32 { return Seat(seat_at(p = &p, i = i)).bytes }
+export fn seat_view(p: &Plan, i: u32) -> ptr { return Seat(seat_at(p = &p, i = i)).view }
 
 // A seat's command type, once its descriptor is open (layouts.puck). Its command fits the world block (PLN08).
 export fn dress(p: &Plan, i: u32, view: ptr, count: u32) -> u32 {
-  let one = seat_at(&p, i)
+  let one = seat_at(p = &p, i = i)
   Seat(one).view = view
   Seat(one).bytes = count
-  return if count > 65535 or u64(Seat(one).offset) + u64(count) > u64(Block(block_at(&p, 0)).bytes) then 1008 else 0
+  return if count > 65535 or u64(Seat(one).offset) + u64(count) > u64(Block(block_at(p = &p, i = 0)).bytes) then 1008 else 0
 }
 
 // The largest TickInput it accepts (spec/budget.md §3), for a plan without ports.
 export fn input_of(p: &Plan) -> u64 {
   var most: u64 = 51
-  for i in 0..p.seats bound 1048576 { most = wrap(most + 4 + u64(Seat(seat_at(&p, i)).bytes)) }
+  for i in 0..p.seats bound 1048576 { most = wrap(most + 4 + u64(Seat(seat_at(p = &p, i = i)).bytes)) }
   return most
 }
 
 // The program from a predecessor's arena, and what is left of the plan from there; null when it has none.
 export fn migration_of(p: &Plan, origin: ptr) -> ptr {
   let r = stack(24)
-  Reader.open(r, p.migration, wrap(u64(p.from + p.length) - u64(p.migration)))
+  Reader.open(r = r, from = p.migration, count = wrap(u64(p.from + p.length) - u64(p.migration)))
   for i in 0..p.migrations bound 1048576 {
-    let key = Reader.skip(r, 32)
-    if Bytes.equal(key, origin, 32) { return Reader.place(r) }
-    let skipped = program(&p, r)
+    let key = Reader.skip(r = r, count = 32)
+    if Bytes.equal(a = key, b = origin, count = 32) { return Reader.place(r = r) }
+    let skipped = program(p = &p, r = r)
   }
   return null
 }
@@ -521,34 +521,34 @@ export fn after(p: &Plan, at: ptr) -> u64 { return wrap(u64(p.from + p.length) -
 // sim_plan, the present schema and the arena digest, 32 bytes each, in that order.
 export fn digests(p: &Plan, out: ptr) {
   let c = stack(112)
-  Sha256.begin(c)
-  Sha256.update(c, "puck.simplan.v1", 16)
-  Sha256.update(c, p.from + 8, 8)
-  Sha256.update(c, p.from + 32, u64(p.sections[0]))
-  Sha256.finish(c, out)
-  Sha256.begin(c)
-  Sha256.update(c, "puck.present.v1", 16)
-  Sha256.update(c, p.from + 32 + p.sections[0], u64(p.sections[1]))
-  Sha256.finish(c, out + 32)
-  Sha256.begin(c)
-  Sha256.update(c, "puck.arena.v1", 14)
-  Sha256.update(c, address(p.arena), 4)
-  Sha256.update(c, address(p.blocks), 4)
+  Sha256.begin(context = c)
+  Sha256.update(context = c, data = "puck.simplan.v1", count = 16)
+  Sha256.update(context = c, data = p.from + 8, count = 8)
+  Sha256.update(context = c, data = p.from + 32, count = u64(p.sections[0]))
+  Sha256.finish(context = c, out = out)
+  Sha256.begin(context = c)
+  Sha256.update(context = c, data = "puck.present.v1", count = 16)
+  Sha256.update(context = c, data = p.from + 32 + p.sections[0], count = u64(p.sections[1]))
+  Sha256.finish(context = c, out = out + 32)
+  Sha256.begin(context = c)
+  Sha256.update(context = c, data = "puck.arena.v1", count = 14)
+  Sha256.update(context = c, data = address(p.arena), count = 4)
+  Sha256.update(context = c, data = address(p.blocks), count = 4)
   for i in 0..p.blocks bound 1048576 {
-    let block = block_at(&p, i)
-    Sha256.update(c, Block(block).key, 2 + u64(load(u16, Block(block).key)))
-    Sha256.update(c, Block(block).layout, 32)
-    Sha256.update(c, address(Block(block).offset), 4)
-    Sha256.update(c, address(Block(block).bytes), 4)
+    let block = block_at(p = &p, i = i)
+    Sha256.update(context = c, data = Block(block).key, count = 2 + u64(load(u16, Block(block).key)))
+    Sha256.update(context = c, data = Block(block).layout, count = 32)
+    Sha256.update(context = c, data = address(Block(block).offset), count = 4)
+    Sha256.update(context = c, data = address(Block(block).bytes), count = 4)
   }
-  Sha256.finish(c, out + 64)
+  Sha256.finish(context = c, out = out + 64)
 }
 
 // ---- a tick (spec/plan.md §4)
 
 // An instance's code, once it is mapped.
 export fn bind(p: &Plan, i: u32, call: ptr, carry: ptr) {
-  Block(block_at(&p, i)).carry = carry
+  Block(block_at(p = &p, i = i)).carry = carry
   for k in 0..p.steps bound 1048576 {
     if load(u32, p.order + u64(k) * 4) == i { Step(p.step + u64(k) * size(Step)).call = call }
   }
@@ -557,7 +557,7 @@ export fn bind(p: &Plan, i: u32, call: ptr, carry: ptr) {
 // What the TickEnvs of its instances take (spec/budget.md §3).
 export fn surroundings(p: &Plan) -> u64 {
   var total: u64 = 0
-  for i in 1..p.blocks bound 1048576 { total = wrap(total + size(Env) + (u64(Block(block_at(&p, i)).reads) + u64(Block(block_at(&p, i)).writes)) * 8) }
+  for i in 1..p.blocks bound 1048576 { total = wrap(total + size(Env) + (u64(Block(block_at(p = &p, i = i)).reads) + u64(Block(block_at(p = &p, i = i)).writes)) * 8) }
   return total
 }
 
@@ -565,7 +565,7 @@ export fn surroundings(p: &Plan) -> u64 {
 export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   var env = envs
   for i in 1..p.blocks bound 1048576 {
-    let block = block_at(&p, i)
+    let block = block_at(p = &p, i = i)
     Env(env).tick = 0
     Env(env).world = world
     Env(env).reads = Block(block).reads
@@ -593,7 +593,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
 export fn previous(p: &Plan, base: ptr) {
   for i in 0..p.prevs bound 1048576 {
     let copy = p.prev + u64(i) * 12
-    Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)))
+    Bytes.copy(to = base + load(u32, copy + 4), from = base + load(u32, copy), count = u64(load(u32, copy + 8)))
   }
 }
 
@@ -602,7 +602,7 @@ export fn advance(p: &Plan, t: u64) {
   for i in 0..p.steps bound 1048576 {
     let step = p.step + u64(i) * size(Step)
     Env(Step(step).env).tick = t
-    if Step(step).call != null { beat(Step(step).call, Step(step).self, Step(step).env) }
+    if Step(step).call != null { beat(at = Step(step).call, self = Step(step).self, env = Step(step).env) }
   }
 }
 
@@ -610,6 +610,6 @@ export fn advance(p: &Plan, t: u64) {
 export fn show(p: &Plan, base: ptr, out: ptr) {
   for i in 0..p.fields bound 1048576 {
     let field = p.field + u64(i) * 12
-    Bytes.copy(out + load(u32, field + 4), base + load(u32, field), u64(load(u32, field + 8)))
+    Bytes.copy(to = out + load(u32, field + 4), from = base + load(u32, field), count = u64(load(u32, field + 8)))
   }
 }

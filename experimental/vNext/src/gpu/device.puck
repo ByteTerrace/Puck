@@ -43,49 +43,49 @@ struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 /// Opens Vulkan: ready, or the step that failed. no_device is that none of Vulkan 1.3 has a graphics queue that presents, no_objects that the one
 /// found could not be opened.
 export fn open(host: Host, d: &Block, os: ptr) -> Opened {
-  d.instance.getInstanceProcAddr = Os.vulkan(host)
+  d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return Opened.no_loader }
   let found = stack(size(Extensions))
-  if not make_instance(&d, &Extensions(found), &InstanceCall(stack(size(InstanceCall)))) {
+  if not make_instance(d = &d, e = &Extensions(found), a = &InstanceCall(stack(size(InstanceCall)))) {
     d.instance.handle = null
     return Opened.no_instance
   }
   d.os = os
-  if not new_surface(host, &d) { return Opened.no_surface }
-  if not choose(host, &d, &Candidates(stack(size(Candidates)))) { return Opened.no_device }
+  if not new_surface(host = host, d = &d) { return Opened.no_surface }
+  if not choose(host = host, d = &d, a = &Candidates(stack(size(Candidates)))) { return Opened.no_device }
   Extensions(found).count = most_extensions
-  if i32(Vk.enumerateDeviceExtensionProperties(&d.instance, d.physical, null, address(Extensions(found).count), address(Extensions(found).of))) < 0 { return Opened.no_objects }
-  find_features(&d, &Extensions(found))
-  if not make_device(&d, &Extensions(found), &DeviceCall(stack(size(DeviceCall)))) { return Opened.no_objects }
-  if not choose_format(&d, &Formats(stack(size(Formats)))) { return Opened.no_objects }
-  Vk.getPhysicalDeviceMemoryProperties(&d.instance, d.physical, &d.memory)
+  if i32(Vk.enumerateDeviceExtensionProperties(i = &d.instance, physicalDevice = d.physical, pLayerName = null, pPropertyCount = address(Extensions(found).count), pProperties = address(Extensions(found).of))) < 0 { return Opened.no_objects }
+  find_features(d = &d, e = &Extensions(found))
+  if not make_device(d = &d, e = &Extensions(found), a = &DeviceCall(stack(size(DeviceCall)))) { return Opened.no_objects }
+  if not choose_format(d = &d, a = &Formats(stack(size(Formats)))) { return Opened.no_objects }
+  Vk.getPhysicalDeviceMemoryProperties(i = &d.instance, physicalDevice = d.physical, pMemoryProperties = &d.memory)
   return Opened.ready
 }
 
 /// The same window on a fresh Vulkan surface, at open or after VK_ERROR_SURFACE_LOST_KHR.
 export fn new_surface(host: Host, d: &Block) -> bool {
-  d.surface = Os.surface(host, d.os, d.instance.handle, d.instance.getInstanceProcAddr)
+  d.surface = Os.surface(host = host, os = d.os, instance = d.instance.handle, gipa = d.instance.getInstanceProcAddr)
   if d.surface == 0 { return false }
-  if d.vk.handle == null or compatible(&d, &Formats(stack(size(Formats)))) { return true }
-  Vk.destroySurfaceKHR(&d.instance, d.surface)
+  if d.vk.handle == null or compatible(d = &d, a = &Formats(stack(size(Formats)))) { return true }
+  Vk.destroySurfaceKHR(i = &d.instance, surface = d.surface)
   d.surface = 0
   return false
 }
 
 /// The session keeps its queue, pipelines and waits for presents. A replacement must still support all three.
 fn compatible(d: &Block, a: &Formats) -> bool {
-  if Vk.getPhysicalDeviceSurfaceSupportKHR(&d.instance, d.physical, d.family, d.surface, address(a.presents)) != Vk.Result.success { return false }
-  if a.presents == 0 or not formats(&d, &a) { return false }
-  if first_of(&a, d.format, Vk.Format.undefined) == Vk.Format.undefined { return false }
-  return d.features & Features.present_wait == Features.none or surface_waits(&d, &SurfaceCall(stack(size(SurfaceCall))))
+  if Vk.getPhysicalDeviceSurfaceSupportKHR(i = &d.instance, physicalDevice = d.physical, queueFamilyIndex = d.family, surface = d.surface, pSupported = address(a.presents)) != Vk.Result.success { return false }
+  if a.presents == 0 or not formats(d = &d, a = &a) { return false }
+  if first_of(a = &a, wanted = d.format, other = Vk.Format.undefined) == Vk.Format.undefined { return false }
+  return d.features & Features.present_wait == Features.none or surface_waits(d = &d, a = &SurfaceCall(stack(size(SurfaceCall))))
 }
 
 /// The end of it: everything made from the device is gone by now.
 export fn close(d: &Block) {
   if d.instance.handle == null { return }
-  if d.vk.handle != null { Vk.destroyDevice(&d.instance, d.vk.handle) }
-  if d.surface != 0 { Vk.destroySurfaceKHR(&d.instance, d.surface) }
-  Vk.destroyInstance(&d.instance)
+  if d.vk.handle != null { Vk.destroyDevice(i = &d.instance, device = d.vk.handle) }
+  if d.surface != 0 { Vk.destroySurfaceKHR(i = &d.instance, surface = d.surface) }
+  Vk.destroyInstance(i = &d.instance)
   d.vk.handle = null
   d.instance.handle = null
 }
@@ -111,7 +111,7 @@ export fn same(a: ptr, b: ptr) -> bool {
 
 fn has(e: &Extensions, name: ptr) -> bool {
   for i in 0..min(e.count, most_extensions) bound 500 {
-    if same(address(e.of[i].extensionName), name) { return true }
+    if same(a = address(e.of[i].extensionName), b = name) { return true }
   }
   return false
 }
@@ -123,22 +123,22 @@ struct InstanceCall { info: Vk.InstanceCreateInfo app: Vk.ApplicationInfo names:
 /// An instance of Vulkan 1.3 with the surface's extensions, and those the optional ones of the device rest on where they are there.
 fn make_instance(d: &Block, e: &Extensions, a: &InstanceCall) -> bool {
   e.count = most_extensions
-  if i32(Vk.enumerateInstanceExtensionProperties(&d.instance, null, address(e.count), address(e.of))) < 0 { return false }
+  if i32(Vk.enumerateInstanceExtensionProperties(i = &d.instance, pLayerName = null, pPropertyCount = address(e.count), pProperties = address(e.of))) < 0 { return false }
   a.names[0] = Vk.KHR_surface()
   a.names[1] = Os.surface_extension()
-  Vk.startInstanceCreateInfo(&a.info)
+  Vk.startInstanceCreateInfo(s = &a.info)
   a.info.enabledExtensionCount = 2
-  if has(&e, Vk.KHR_get_surface_capabilities2()) and has(&e, Vk.EXT_surface_maintenance1()) {
+  if has(e = &e, name = Vk.KHR_get_surface_capabilities2()) and has(e = &e, name = Vk.EXT_surface_maintenance1()) {
     a.names[2] = Vk.KHR_get_surface_capabilities2()
     a.names[3] = Vk.EXT_surface_maintenance1()
     a.info.enabledExtensionCount = 4
     d.features = Features.surface_maintenance
   }
-  Vk.startApplicationInfo(&a.app)
+  Vk.startApplicationInfo(s = &a.app)
   a.app.apiVersion = Vk.API_VERSION_1_3
   a.info.pApplicationInfo = address(a.app)
   a.info.ppEnabledExtensionNames = address(a.names)
-  return Vk.createInstance(&d.instance, &a.info, address(d.instance.handle)) == Vk.Result.success
+  return Vk.createInstance(i = &d.instance, pCreateInfo = &a.info, pInstance = address(d.instance.handle)) == Vk.Result.success
 }
 
 // ---- the device
@@ -155,20 +155,20 @@ struct Candidates {
 /// The first physical device of Vulkan 1.3 with a graphics queue family that presents to the surface.
 fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
   a.count = 8
-  if i32(Vk.enumeratePhysicalDevices(&d.instance, address(a.count), address(a.of))) < 0 { return false }
+  if i32(Vk.enumeratePhysicalDevices(i = &d.instance, pPhysicalDeviceCount = address(a.count), pPhysicalDevices = address(a.of))) < 0 { return false }
   for i in 0..min(a.count, 8) bound 8 {
-    Vk.getPhysicalDeviceProperties(&d.instance, a.of[i], &a.properties)
+    Vk.getPhysicalDeviceProperties(i = &d.instance, physicalDevice = a.of[i], pProperties = &a.properties)
     if a.properties.apiVersion < Vk.API_VERSION_1_3 { continue }
     a.families = 16
-    Vk.getPhysicalDeviceQueueFamilyProperties(&d.instance, a.of[i], address(a.families), address(a.queues))
+    Vk.getPhysicalDeviceQueueFamilyProperties(i = &d.instance, physicalDevice = a.of[i], pQueueFamilyPropertyCount = address(a.families), pQueueFamilyProperties = address(a.queues))
     for q in 0..min(a.families, 16) bound 16 {
       a.presents = 0
-      if Vk.getPhysicalDeviceSurfaceSupportKHR(&d.instance, a.of[i], q, d.surface, address(a.presents)) != Vk.Result.success { continue }
+      if Vk.getPhysicalDeviceSurfaceSupportKHR(i = &d.instance, physicalDevice = a.of[i], queueFamilyIndex = q, surface = d.surface, pSupported = address(a.presents)) != Vk.Result.success { continue }
       if a.queues[q].queueFlags & Vk.QueueFlags.graphics == Vk.QueueFlags.none or a.presents == 0 { continue }
       d.physical = a.of[i]
       d.family = q
       for b in 0..256 { d.name[b] = a.properties.deviceName[b] }
-      host.log(address(d.name), Bytes.length(address(d.name), 255))
+      host.log(text = address(d.name), length = Bytes.length(text = address(d.name), limit = 255))
       return true
     }
   }
@@ -186,22 +186,22 @@ struct SurfaceCall {
 /// The features that the device has, and the surface where it matters.
 fn find_features(d: &Block, e: &Extensions) {
   let maintained = d.features & Features.surface_maintenance != Features.none
-  if maintained and has(&e, Vk.KHR_present_id2()) and has(&e, Vk.KHR_present_wait2()) {
-    if surface_waits(&d, &SurfaceCall(stack(size(SurfaceCall)))) { d.features = d.features | Features.present_wait }
+  if maintained and has(e = &e, name = Vk.KHR_present_id2()) and has(e = &e, name = Vk.KHR_present_wait2()) {
+    if surface_waits(d = &d, a = &SurfaceCall(stack(size(SurfaceCall)))) { d.features = d.features | Features.present_wait }
   }
-  if maintained and has(&e, Vk.EXT_swapchain_maintenance1()) { d.features = d.features | Features.maintenance }
-  if has(&e, Vk.KHR_pipeline_executable_properties()) { d.features = d.features | Features.statistics }
+  if maintained and has(e = &e, name = Vk.EXT_swapchain_maintenance1()) { d.features = d.features | Features.maintenance }
+  if has(e = &e, name = Vk.KHR_pipeline_executable_properties()) { d.features = d.features | Features.statistics }
 }
 
 /// Whether the surface reports both present_id2 and present_wait2.
 fn surface_waits(d: &Block, a: &SurfaceCall) -> bool {
-  Vk.startPhysicalDeviceSurfaceInfo2KHR(&a.info)
+  Vk.startPhysicalDeviceSurfaceInfo2KHR(s = &a.info)
   a.info.surface = d.surface
-  Vk.startSurfaceCapabilities2KHR(&a.capabilities)
-  Vk.startSurfaceCapabilitiesPresentId2KHR(&a.id)
-  Vk.startSurfaceCapabilitiesPresentWait2KHR(&a.wait)
-  let tail = Vk.append(Vk.append(address(a.capabilities), address(a.id)), address(a.wait))
-  if Vk.getPhysicalDeviceSurfaceCapabilities2KHR(&d.instance, d.physical, &a.info, &a.capabilities) != Vk.Result.success { return false }
+  Vk.startSurfaceCapabilities2KHR(s = &a.capabilities)
+  Vk.startSurfaceCapabilitiesPresentId2KHR(s = &a.id)
+  Vk.startSurfaceCapabilitiesPresentWait2KHR(s = &a.wait)
+  let tail = Vk.append(after = Vk.append(after = address(a.capabilities), next = address(a.id)), next = address(a.wait))
+  if Vk.getPhysicalDeviceSurfaceCapabilities2KHR(i = &d.instance, physicalDevice = d.physical, pSurfaceInfo = &a.info, pSurfaceCapabilities = &a.capabilities) != Vk.Result.success { return false }
   return a.id.presentId2Supported != 0 and a.wait.presentWait2Supported != 0
 }
 
@@ -221,29 +221,29 @@ struct DeviceCall {
 /// The device: Vulkan 1.3 with timeline semaphores, synchronization2 and dynamic rendering, VK_KHR_swapchain, the features found, one queue and
 /// its commands.
 fn make_device(d: &Block, e: &Extensions, a: &DeviceCall) -> bool {
-  Vk.startDeviceCreateInfo(&a.info)
+  Vk.startDeviceCreateInfo(s = &a.info)
   a.info.ppEnabledExtensionNames = address(a.names)
-  enable(&a, Vk.KHR_swapchain())
-  Vk.startPhysicalDeviceVulkan13Features(&a.core13)
+  enable(a = &a, extension = Vk.KHR_swapchain())
+  Vk.startPhysicalDeviceVulkan13Features(s = &a.core13)
   a.core13.synchronization2 = 1
   a.core13.dynamicRendering = 1
-  Vk.startPhysicalDeviceVulkan12Features(&a.core12)
+  Vk.startPhysicalDeviceVulkan12Features(s = &a.core12)
   a.core12.timelineSemaphore = 1
-  let tail = Vk.append(Vk.append(address(a.info), address(a.core13)), address(a.core12))
-  add_features(&d, &e, &a, tail)
+  let tail = Vk.append(after = Vk.append(after = address(a.info), next = address(a.core13)), next = address(a.core12))
+  add_features(d = &d, e = &e, a = &a, after = tail)
   a.priority = 1.0
-  Vk.startDeviceQueueCreateInfo(&a.queue)
+  Vk.startDeviceQueueCreateInfo(s = &a.queue)
   a.queue.queueFamilyIndex = d.family
   a.queue.queueCount = 1
   a.queue.pQueuePriorities = address(a.priority)
   a.info.queueCreateInfoCount = 1
   a.info.pQueueCreateInfos = address(a.queue)
-  if Vk.createDevice(&d.instance, d.physical, &a.info, address(d.vk.handle)) != Vk.Result.success {
+  if Vk.createDevice(i = &d.instance, physicalDevice = d.physical, pCreateInfo = &a.info, pDevice = address(d.vk.handle)) != Vk.Result.success {
     d.vk.handle = null
     return false
   }
-  Vk.loadDevice(&d.vk, &d.instance, d.vk.handle)
-  Vk.getDeviceQueue(&d.vk, d.family, 0, address(d.queue))
+  Vk.loadDevice(d = &d.vk, i = &d.instance, device = d.vk.handle)
+  Vk.getDeviceQueue(d = &d.vk, queueFamilyIndex = d.family, queueIndex = 0, pQueue = address(d.queue))
   return true
 }
 
@@ -256,25 +256,25 @@ fn enable(a: &DeviceCall, extension: ptr) {
 fn add_features(d: &Block, e: &Extensions, a: &DeviceCall, after: ptr) {
   var tail = after
   if d.features & Features.present_wait != Features.none {
-    enable(&a, Vk.KHR_present_id2())
-    enable(&a, Vk.KHR_present_wait2())
-    Vk.startPhysicalDevicePresentId2FeaturesKHR(&a.id)
+    enable(a = &a, extension = Vk.KHR_present_id2())
+    enable(a = &a, extension = Vk.KHR_present_wait2())
+    Vk.startPhysicalDevicePresentId2FeaturesKHR(s = &a.id)
     a.id.presentId2 = 1
-    Vk.startPhysicalDevicePresentWait2FeaturesKHR(&a.wait)
+    Vk.startPhysicalDevicePresentWait2FeaturesKHR(s = &a.wait)
     a.wait.presentWait2 = 1
-    tail = Vk.append(Vk.append(tail, address(a.id)), address(a.wait))
+    tail = Vk.append(after = Vk.append(after = tail, next = address(a.id)), next = address(a.wait))
   }
   if d.features & Features.maintenance != Features.none {
-    enable(&a, Vk.EXT_swapchain_maintenance1())
-    Vk.startPhysicalDeviceSwapchainMaintenance1FeaturesKHR(&a.maintenance)
+    enable(a = &a, extension = Vk.EXT_swapchain_maintenance1())
+    Vk.startPhysicalDeviceSwapchainMaintenance1FeaturesKHR(s = &a.maintenance)
     a.maintenance.swapchainMaintenance1 = 1
-    tail = Vk.append(tail, address(a.maintenance))
+    tail = Vk.append(after = tail, next = address(a.maintenance))
   }
   if d.features & Features.statistics != Features.none {
-    enable(&a, Vk.KHR_pipeline_executable_properties())
-    Vk.startPhysicalDevicePipelineExecutablePropertiesFeaturesKHR(&a.executables)
+    enable(a = &a, extension = Vk.KHR_pipeline_executable_properties())
+    Vk.startPhysicalDevicePipelineExecutablePropertiesFeaturesKHR(s = &a.executables)
     a.executables.pipelineExecutableInfo = 1
-    tail = Vk.append(tail, address(a.executables))
+    tail = Vk.append(after = tail, next = address(a.executables))
   }
 }
 
@@ -284,13 +284,13 @@ struct Formats { presents: u32 count: u32 of: [Vk.SurfaceFormatKHR; 64] }
 
 fn formats(d: &Block, a: &Formats) -> bool {
   a.count = 64
-  return i32(Vk.getPhysicalDeviceSurfaceFormatsKHR(&d.instance, d.physical, d.surface, address(a.count), address(a.of))) >= 0
+  return i32(Vk.getPhysicalDeviceSurfaceFormatsKHR(i = &d.instance, physicalDevice = d.physical, surface = d.surface, pSurfaceFormatCount = address(a.count), pSurfaceFormats = address(a.of))) >= 0
 }
 
 /// B8G8R8A8_SRGB, else R8G8B8A8_SRGB, else B8G8R8A8_UNORM, in SRGB_NONLINEAR (spec/frame.md §1).
 fn choose_format(d: &Block, a: &Formats) -> bool {
-  if not formats(&d, &a) { return false }
-  d.format = first_of(&a, Vk.Format.b8g8r8a8_srgb, first_of(&a, Vk.Format.r8g8b8a8_srgb, first_of(&a, Vk.Format.b8g8r8a8_unorm, Vk.Format.undefined)))
+  if not formats(d = &d, a = &a) { return false }
+  d.format = first_of(a = &a, wanted = Vk.Format.b8g8r8a8_srgb, other = first_of(a = &a, wanted = Vk.Format.r8g8b8a8_srgb, other = first_of(a = &a, wanted = Vk.Format.b8g8r8a8_unorm, other = Vk.Format.undefined)))
   return d.format != Vk.Format.undefined
 }
 
@@ -304,18 +304,18 @@ fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
 
 /// A view of all of a two-dimensional image.
 export fn make_view(d: &Block, image: u64, format: Vk.Format, aspect: Vk.ImageAspectFlags, out: ptr) -> bool {
-  return view_of(&d, &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))), image, format, aspect, out)
+  return view_of(d = &d, info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))), image = image, format = format, aspect = aspect, out = out)
 }
 
 fn view_of(d: &Block, info: &Vk.ImageViewCreateInfo, image: u64, format: Vk.Format, aspect: Vk.ImageAspectFlags, out: ptr) -> bool {
-  Vk.startImageViewCreateInfo(&info)
+  Vk.startImageViewCreateInfo(s = &info)
   info.image = image
   info.viewType = Vk.ImageViewType.type_2d
   info.format = format
   info.subresourceRange.aspectMask = aspect
   info.subresourceRange.levelCount = 1
   info.subresourceRange.layerCount = 1
-  return created(Vk.createImageView(&d.vk, &info, out), out)
+  return created(result = Vk.createImageView(d = &d.vk, pCreateInfo = &info, pView = out), out = out)
 }
 
 /// The first type of memory that is allowed and has what is asked, or none.

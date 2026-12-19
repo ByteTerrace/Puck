@@ -143,7 +143,7 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
     return
   }
   let since = if wrap(now - from) >= 100000 then now else max(p.asked, p.records[id & 63].presented)
-  if wrap(now - since) < p.display.cycle { took_effect(&p, id, since, now) }
+  if wrap(now - since) < p.display.cycle { took_effect(p = &p, id = id, since = since, at = now) }
   p.seen = max(p.seen, id)
   p.asked = 0
 }
@@ -164,11 +164,11 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let late = if p.least == 0 then 0 else wrap(sat(lag - wrap(p.least + wrap(at - since))) + cycle / 2) / max(cycle, 1)
   if late != 0 {
     p.lead = wrap(p.lead + late_step)
-    move(&p.records[r], wrap(p.records[r].holds + late * cycle))
+    move(r = &p.records[r], holds = wrap(p.records[r].holds + late * cycle))
     for i in 1..8 {
       let after = wrap(id + u64(i))
       let held = wrap(p.records[wrap(after - 1) & 63].holds + cycle)
-      if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held { move(&p.records[after & 63], held) }
+      if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held { move(r = &p.records[after & 63], holds = held) }
     }
     // and the one that waits for its start is seen a refresh later than it aims at
     if wrap(p.records[p.presented & 63].holds + cycle / 2) > p.holds {
@@ -190,7 +190,7 @@ export fn presented(p: &Block, id: u64, now: u64) {
   let holds = p.records[id & 63].holds
   if holds != 0 and now > holds {
     p.lead = wrap(p.lead + late_step)
-    move(&p.records[id & 63], wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle))
+    move(r = &p.records[id & 63], holds = wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle))
   }
   p.lead = wrap(p.lead - sat(p.lead - p.display.cycle / 2) / 4096)
   if id % epoch == 0 and p.lately != 0 {
@@ -213,6 +213,6 @@ export fn sleep(host: Host, p: &Block, at: u64) {
   for i in 0..4 {
     let left = sat(at - host.now_ns())
     if left < wait_slack { break }
-    host.wait(address(p.quiet), 0, min(wrap(left - wait_slack + 1), timeout))
+    host.wait(word = address(p.quiet), expected = 0, timeout = min(wrap(left - wait_slack + 1), timeout))
   }
 }

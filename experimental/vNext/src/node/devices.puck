@@ -35,8 +35,8 @@ export fn take(ring: &Ring, state: &Pads) -> bool {
     let kind = Event(event).kind
     if kind == 7 and Event(event).code == 2 { closing = true }
     if kind == 1 or kind == 2 {
-      let pad = number(&state, Event(event).device)
-      if pad < pads { turn(&state.entries[pad], event) }
+      let pad = number(state = &state, device = Event(event).device)
+      if pad < pads { turn(pad = &state.entries[pad], event = event) }
     }
     ring.read = wrap(ring.read + 1)
   }
@@ -78,8 +78,8 @@ const stick: [u8; 32] = (
 
 // Whether a device reaches every seat the plan declares: 0, or 6003.
 export fn reaches(plan: ptr) -> u32 {
-  for i in 0..Plans.seats(plan) bound 65535 {
-    if not Bytes.equal(Plans.seat_layout(plan, i), address(stick), 32) { return 6003 }
+  for i in 0..Plans.seats(p = plan) bound 65535 {
+    if not Bytes.equal(a = Plans.seat_layout(p = plan, i = i), b = address(stick), count = 32) { return 6003 }
   }
   return 0
 }
@@ -89,12 +89,12 @@ export fn reaches(plan: ptr) -> u32 {
 export fn commands(state: &Pads, plan: ptr, list: ptr) -> ptr {
   store(u16, list, 0)
   var at = list + 2
-  for i in 0..min(Plans.seats(plan), pads) bound 4 {
+  for i in 0..min(Plans.seats(p = plan), pads) bound 4 {
     let held = address(state.entries[i & 3])
-    if Bytes.blank(held, 6) { continue }
+    if Bytes.blank(from = held, count = 6) { continue }
     store(u16, at, u16(i & 3))
     store(u16, at + 2, 6)
-    Bytes.copy(at + 4, held, 6)
+    Bytes.copy(to = at + 4, from = held, count = 6)
     at = at + 10
     store(u16, list, wrap(load(u16, list) + 1))
   }

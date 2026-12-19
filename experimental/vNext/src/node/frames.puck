@@ -80,17 +80,17 @@ fn copy32(to: ptr, from: ptr) {
 /// because the window is gone again, the ring says so, as it does later.
 export fn open(host: Host, a: &Area, ring: ptr) -> bool {
   store(u64, address(a.title), 0x6B637570)         // "puck"
-  if Os.open(host, address(a.os), 1280, 720, address(a.title), 4) != 0 {
+  if Os.open(host = host, os = address(a.os), width = 1280, height = 720, title = address(a.title), length = 4) != 0 {
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
-  if Gpu.open(host, &a.gpu, address(a.os)) != Device.Opened.ready {
-    if ring != null { let moved = Os.pump(host, address(a.os), ring) }
-    let closed = Os.close(host, address(a.os))
+  if Gpu.open(host = host, g = &a.gpu, os = address(a.os)) != Device.Opened.ready {
+    if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
+    let closed = Os.close(host = host, os = address(a.os))
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
-  a.size_seen = Os.size(address(a.os))
+  a.size_seen = Os.size(os = address(a.os))
   a.drawing = none
   exchange(u32, address(a.spare_free), 1)
   exchange(Window, address(a.opened), Window.open)
@@ -102,8 +102,8 @@ export fn open(host: Host, a: &Area, ring: ptr) -> bool {
 export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
-  Swapchains.work(host, &a.gpu.device, &a.gpu.swapchains, a.gpu.timeline)
-  prepare(host, &a)
+  Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains, timeline = a.gpu.timeline)
+  prepare(host = host, a = &a)
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
   return true
@@ -116,8 +116,8 @@ fn prepare(host: Host, a: &Area) {
   let into: u32 = if a.drawing == 0 then 1 else 0
   exchange(u32, address(a.spare_free), 0)
   let length = stack(16)
-  let bytes = host.object(address(a.digest), length)
-  if Drawing.prepare(host, &a.gpu.device, &a.gpu.drawing, into, bytes, load(u64, length), a.present, address(a.schema)) == Drawing.Outcome.ready {
+  let bytes = host.object(digest = address(a.digest), length = length)
+  if Drawing.prepare(host = host, d = &a.gpu.device, w = &a.gpu.drawing, which = into, program = bytes, length = load(u64, length), present = a.present, schema = address(a.schema)) == Drawing.Outcome.ready {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {
@@ -129,13 +129,13 @@ fn prepare(host: Host, a: &Area) {
 /// One step of the platform thread: the window's events and the pads' into the node's ring, and a changed size told to the swapchains, then a
 /// sleep of 4 ms. True when there are new events for the node, even when no world is ticking.
 export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
-  let moved = ring != null and Os.pump(host, address(a.os), ring) != 0
-  let now = Os.size(address(a.os))
+  let moved = ring != null and Os.pump(host = host, os = address(a.os), ring = ring) != 0
+  let now = Os.size(os = address(a.os))
   if now != a.size_seen {
     a.size_seen = now
-    Swapchains.resized(&a.gpu.swapchains)
+    Swapchains.resized(s = &a.gpu.swapchains)
   }
-  let woken = host.wait(address(a.quit), 0, 4000000)
+  let woken = host.wait(word = address(a.quit), expected = 0, timeout = 4000000)
   return moved
 }
 
@@ -146,12 +146,12 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
 /// number the frame holds nothing older than: a new one once it has been presented in every frame in flight.
 export fn frame(host: Host, a: &Area, number: u64, region: ptr, scene_schema: ptr, frame_program: ptr, present: u32, rate: u32, origin: u64) -> u64 {
   if number == 0 or frame_program == null {
-    let woken = host.wait(address(a.quit), 0, 16000000)
+    let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
     return a.held
   }
   if number != a.asked {
-    copy32(address(a.digest), frame_program)
-    copy32(address(a.schema), scene_schema)
+    copy32(to = address(a.digest), from = frame_program)
+    copy32(to = address(a.schema), from = scene_schema)
     a.present = present
     exchange(u64, address(a.asked), number)
   }
@@ -164,25 +164,25 @@ export fn frame(host: Host, a: &Area, number: u64, region: ptr, scene_schema: pt
     a.shown = 0
   }
   if a.drawing == none {
-    let woken = host.wait(address(a.quit), 0, 2000000)
+    let woken = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
     return a.held
   }
-  let since = sat(Gpu.pace(host, &a.gpu) - wrap(origin + publish_slack))
+  let since = sat(Gpu.pace(host = host, g = &a.gpu) - wrap(origin + publish_slack))
   let ticks = u64(min(rate, 1000))
   let at = wrap((wrap(since / 1000000000 * ticks) << 16) + since % 1000000000 * ticks * 65536 / 1000000000)
-  if Gpu.begin_frame(host, &a.gpu) {
-    let drawn = Drawing.execute(host, &a.gpu.device, &a.gpu.drawing, &a.gpu.view, a.drawing, if a.drawing_number == number then region else null, at)
+  if Gpu.begin_frame(host = host, g = &a.gpu) {
+    let drawn = Drawing.execute(host = host, d = &a.gpu.device, w = &a.gpu.drawing, v = &a.gpu.view, which = a.drawing, region = if a.drawing_number == number then region else null, at = at)
     let before = a.gpu.pacer.presented
-    let presented = Gpu.present(host, &a.gpu)
+    let presented = Gpu.present(host = host, g = &a.gpu)
     // An out-of-date present was submitted. A failed submit leaves the older frames in flight.
     if a.gpu.pacer.presented != before {
-      count_frame(host, &a, region, present, rate)
-      hold(&a)
+      count_frame(host = host, a = &a, region = region, present = present, rate = rate)
+      hold(a = &a)
     }
   } else if a.gpu.pacer.tries > 1 and a.gpu.pacer.display.cycle == 0 {
     // A minimized window may give no image, and where no cycle is known nothing waits between tries. The first try again is at once,
     // since a swapchain replaced for a new size has images then.
-    let woken = host.wait(address(a.quit), 0, 16000000)
+    let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
   }
   return a.held
 }
@@ -201,10 +201,10 @@ fn hold(a: &Area) {
 fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   let presented = a.gpu.pacer.presented
   let tick_time = 1000000000 / u64(max(min(rate, 1000), 1))
-  if not count(&a.tally, &a.gpu.pacer.records[wrap(presented - 1) & 63], &a.gpu.pacer.records[presented & 63], if a.gpu.pacer.display.varies != 0 then 0 else a.gpu.pacer.display.cycle, tick_time) { return }
+  if not count(t = &a.tally, last = &a.gpu.pacer.records[wrap(presented - 1) & 63], mine = &a.gpu.pacer.records[presented & 63], cycle = if a.gpu.pacer.display.varies != 0 then 0 else a.gpu.pacer.display.cycle, tick_time = tick_time) { return }
   if a.tally.counted < report_every { return }
-  report(&a.line, &a.gpu, &a.tally, region, present)
-  host.log(address(a.line.text), min(a.line.length, 1500))
+  report(l = &a.line, g = &a.gpu, t = &a.tally, region = region, present = present)
+  host.log(text = address(a.line.text), length = min(a.line.length, 1500))
   a.tally.counted = 0
   a.tally.longest = 0
   a.tally.refreshes = 0
@@ -245,25 +245,25 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
 /// The refreshes are by the system's word, 0 where it does not say: each more than there were frames showed an image again.
 fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   l.length = 0
-  text(&l, "frames: ")
-  digits(&l, t.counted)
-  text(&l, " in ")
-  digits(&l, t.total / 1000000)
-  text(&l, " ms, call-to-call mean ")
-  digits(&l, t.total / max(t.counted, 1) / 1000)
-  text(&l, " us, longest ")
-  digits(&l, t.longest / 1000)
-  text(&l, " us, ")
-  digits(&l, t.refreshes)
-  text(&l, " refreshes; shown tick ")
-  report_slot(&l, region, present)
-  report_display(&l, &g)
-  text(&l, " us before a refresh; world uneven by ")
-  digits(&l, t.uneven / 1000)
-  text(&l, " us, ")
-  digits(&l, t.uneven_count)
-  text(&l, " by over 1 ms; longest after present ")
-  report_longest(&l, t.longest, &t.before, &t.after)
+  text(l = &l, words = "frames: ")
+  digits(l = &l, n = t.counted)
+  text(l = &l, words = " in ")
+  digits(l = &l, n = t.total / 1000000)
+  text(l = &l, words = " ms, call-to-call mean ")
+  digits(l = &l, n = t.total / max(t.counted, 1) / 1000)
+  text(l = &l, words = " us, longest ")
+  digits(l = &l, n = t.longest / 1000)
+  text(l = &l, words = " us, ")
+  digits(l = &l, n = t.refreshes)
+  text(l = &l, words = " refreshes; shown tick ")
+  report_slot(l = &l, region = region, present = present)
+  report_display(l = &l, g = &g)
+  text(l = &l, words = " us before a refresh; world uneven by ")
+  digits(l = &l, n = t.uneven / 1000)
+  text(l = &l, words = " us, ")
+  digits(l = &l, n = t.uneven_count)
+  text(l = &l, words = " by over 1 ms; longest after present ")
+  report_longest(l = &l, longest = t.longest, r = &t.before, next = &t.after)
 }
 
 /// The newest slot, pinned while read (spec/layout.md §10).
@@ -278,64 +278,64 @@ fn report_slot(l: &Line, region: ptr, present: u32) {
   let x = if p >= 16 then load(i64, s + 64 + half) else 0
   let y = if p >= 16 then load(i64, s + 64 + half + 8) else 0
   let unpinned = add(u32, s + 48, 0xFFFFFFFF)
-  digits(&l, tick)
-  text(&l, " pos ")
-  signed(&l, x)
-  text(&l, " ")
-  signed(&l, y)
+  digits(l = &l, n = tick)
+  text(l = &l, words = " pos ")
+  signed(l = &l, x = x)
+  text(l = &l, words = " ")
+  signed(l = &l, x = y)
 }
 
 fn report_display(l: &Line, g: &Gpu.Block) {
   let k = g.swapchains.current & 3
-  text(&l, "; extent ")
-  digits(&l, u64(g.swapchains.chains[k].width))
-  text(&l, "x")
-  digits(&l, u64(g.swapchains.chains[k].height))
-  text(&l, " builds ")
-  digits(&l, u64(g.swapchains.builds))
-  text(&l, if g.pacer.display.cycle == 0 then "; display unknown " else if g.pacer.display.varies != 0 then "; display variable " else "; display fixed ")
-  digits(&l, g.pacer.display.cycle / 1000)
-  text(&l, " us, started ")
-  digits(&l, g.pacer.lead / 1000)
+  text(l = &l, words = "; extent ")
+  digits(l = &l, n = u64(g.swapchains.chains[k].width))
+  text(l = &l, words = "x")
+  digits(l = &l, n = u64(g.swapchains.chains[k].height))
+  text(l = &l, words = " builds ")
+  digits(l = &l, n = u64(g.swapchains.builds))
+  text(l = &l, words = if g.pacer.display.cycle == 0 then "; display unknown " else if g.pacer.display.varies != 0 then "; display variable " else "; display fixed ")
+  digits(l = &l, n = g.pacer.display.cycle / 1000)
+  text(l = &l, words = " us, started ")
+  digits(l = &l, n = g.pacer.lead / 1000)
 }
 
 /// Where the longest interval went, from the records of the two frames it lies between.
 fn report_longest(l: &Line, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
-  digits(&l, r.id)
-  part(&l, ": gate ", r.gate)
-  part(&l, " slot ", r.slot)
-  part(&l, " acquire ", r.acquire)
-  part(&l, " record ", r.record)
-  part(&l, " submit ", r.submit)
-  part(&l, " present ", r.present)
-  part(&l, " wait ", r.wait)
-  part(&l, " release ", r.release)
-  part(&l, " handover ", r.handover)
+  digits(l = &l, n = r.id)
+  part(l = &l, name = ": gate ", ns = r.gate)
+  part(l = &l, name = " slot ", ns = r.slot)
+  part(l = &l, name = " acquire ", ns = r.acquire)
+  part(l = &l, name = " record ", ns = r.record)
+  part(l = &l, name = " submit ", ns = r.submit)
+  part(l = &l, name = " present ", ns = r.present)
+  part(l = &l, name = " wait ", ns = r.wait)
+  part(l = &l, name = " release ", ns = r.release)
+  part(l = &l, name = " handover ", ns = r.handover)
   let parts = u64(r.gate) + u64(r.slot) + u64(r.acquire) + u64(r.record) + u64(r.submit) + u64(r.present) + u64(r.wait) + u64(r.release) + u64(r.handover)
-  text(&l, " us, then ")
-  digits(&l, next.between / 1000)
-  text(&l, " waiting for ")
-  digits(&l, u64(next.tries) + 1)
-  text(&l, " starts, ")
-  digits(&l, next.lost / 1000)
-  text(&l, " in ")
-  digits(&l, u64(next.tries))
-  text(&l, " tries with no image, ")
-  digits(&l, sat(longest - wrap(parts + next.between + next.lost)) / 1000)
-  text(&l, " elsewhere")
+  text(l = &l, words = " us, then ")
+  digits(l = &l, n = next.between / 1000)
+  text(l = &l, words = " waiting for ")
+  digits(l = &l, n = u64(next.tries) + 1)
+  text(l = &l, words = " starts, ")
+  digits(l = &l, n = next.lost / 1000)
+  text(l = &l, words = " in ")
+  digits(l = &l, n = u64(next.tries))
+  text(l = &l, words = " tries with no image, ")
+  digits(l = &l, n = sat(longest - wrap(parts + next.between + next.lost)) / 1000)
+  text(l = &l, words = " elsewhere")
 }
 
 fn part(l: &Line, name: ptr, ns: u32) {
-  text(&l, name)
-  digits(&l, u64(ns) / 1000)
+  text(l = &l, words = name)
+  digits(l = &l, n = u64(ns) / 1000)
 }
 
-fn text(l: &Line, words: ptr) { l.length = Bytes.append(address(l.text), wrap(u32(min(l.length, 1400))), words) }
-fn digits(l: &Line, n: u64) { l.length = wrap(min(l.length, 1400) + Bytes.decimal(address(l.text) + min(l.length, 1400), n)) }
+fn text(l: &Line, words: ptr) { l.length = Bytes.append(to = address(l.text), at = wrap(u32(min(l.length, 1400))), text = words) }
+fn digits(l: &Line, n: u64) { l.length = wrap(min(l.length, 1400) + Bytes.decimal(to = address(l.text) + min(l.length, 1400), value = n)) }
 
 fn signed(l: &Line, x: i64) {
-  if x < 0 { text(&l, "-") }
-  digits(&l, if x < 0 then wrap(u64(wrap(0 - x))) else wrap(u64(x)))
+  if x < 0 { text(l = &l, words = "-") }
+  digits(l = &l, n = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(u64(x)))
 }
 
 /// A helper thread says it has ended.
@@ -368,15 +368,15 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     }
     let limit = if asked_quit then sat(frame_bound + sat(a.slowest_step * 2)) else frame_bound
     if wrap(host.now_ns() - since) > limit { break }
-    if ring != null { let moved = Os.pump(host, address(a.os), ring) }
-    let woken = host.wait(address(a.left), done, 4000000)
+    if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
+    let woken = host.wait(word = address(a.left), expected = done, timeout = 4000000)
   }
   if not ended_ {
-    host.log("NOD19 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again", 115)
+    host.log(text = "NOD19 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again", length = 115)
     return false
   }
-  Gpu.close(&a.gpu)
-  let closed = Os.close(host, address(a.os))
+  Gpu.close(g = &a.gpu)
+  let closed = Os.close(host = host, os = address(a.os))
   exchange(Window, address(a.opened), Window.closed)
   return true
 }

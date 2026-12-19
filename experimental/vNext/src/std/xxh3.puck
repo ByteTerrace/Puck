@@ -60,38 +60,38 @@ fn put(out: ptr, low: u64, high: u64) {
 // ---- 0 to 240 bytes, which lie together
 
 fn short(data: ptr, count: u64, out: ptr) {
-  if count > 16 { middle(data, count, out) }
-  else if count > 8 { to_16(data, count, out) }
-  else if count > 3 { to_8(data, count, out) }
-  else if count > 0 { to_3(data, count, out) }
-  else { put(out, avalanche_64(key(64) ^ key(72)), avalanche_64(key(80) ^ key(88))) }
+  if count > 16 { middle(data = data, count = count, out = out) }
+  else if count > 8 { to_16(data = data, count = count, out = out) }
+  else if count > 3 { to_8(data = data, count = count, out = out) }
+  else if count > 0 { to_3(data = data, count = count, out = out) }
+  else { put(out = out, low = avalanche_64(value = key(at = 64) ^ key(at = 72)), high = avalanche_64(value = key(at = 80) ^ key(at = 88))) }
 }
 
 fn to_3(data: ptr, count: u64, out: ptr) {
   let all = u32(load(u8, data + wrap(count - 1))) | u32(count & 3) << 8 | u32(load(u8, data)) << 16 | u32(load(u8, data + (count >> 1))) << 24
   let words = load(u32x4, address(secret))
-  put(out, avalanche_64(u64(words.x ^ words.y ^ all)), avalanche_64(u64(words.z ^ words.w ^ rotl(bswap(all), 13))))
+  put(out = out, low = avalanche_64(value = u64(words.x ^ words.y ^ all)), high = avalanche_64(value = u64(words.z ^ words.w ^ rotl(bswap(all), 13))))
 }
 
 fn to_8(data: ptr, count: u64, out: ptr) {
-  let value = key(16) ^ key(24) ^ (u64(load(u32, data)) | u64(load(u32, data + wrap(count - 4))) << 32)
+  let value = key(at = 16) ^ key(at = 24) ^ (u64(load(u32, data)) | u64(load(u32, data + wrap(count - 4))) << 32)
   let product = mul_wide(value, wrap(prime64_1 + count * 4))
   let first = wrap(u64(product))
   let high = wrap(u64(product >> 64) + first * 2)
   let low = first ^ high >> 3
   let mixed = wrap((low ^ low >> 35) * prime_mx2)
-  put(out, mixed ^ mixed >> 28, avalanche(high))
+  put(out = out, low = mixed ^ mixed >> 28, high = avalanche(value = high))
 }
 
 fn to_16(data: ptr, count: u64, out: ptr) {
   let last = load(u64, data + wrap(count - 8))
-  let one = key(32) ^ key(40) ^ load(u64, data) ^ last
-  let two = key(48) ^ key(56) ^ last
+  let one = key(at = 32) ^ key(at = 40) ^ load(u64, data) ^ last
+  let two = key(at = 48) ^ key(at = 56) ^ last
   let product = mul_wide(one, prime64_1)
   let high = wrap(u64(product >> 64) + (two & 0xffffffff00000000) + (two & 0xffffffff) * prime32_2)
   let low = wrap(u64(product) + ((count - 1) << 54)) ^ bswap(high)
   let again = mul_wide(low, prime64_2)
-  put(out, avalanche(wrap(u64(again))), avalanche(wrap(u64(again >> 64) + high * prime64_2)))
+  put(out = out, low = avalanche(value = wrap(u64(again))), high = avalanche(value = wrap(u64(again >> 64) + high * prime64_2)))
 }
 
 struct Pair { one: u64 two: u64 }
@@ -102,8 +102,8 @@ fn mix(lanes: &Pair, a: ptr, b: ptr, k: ptr) {
   let a1 = load(u64, a + 8)
   let b0 = load(u64, b)
   let b1 = load(u64, b + 8)
-  lanes.one = wrap(lanes.one + fold(a0 ^ load(u64, k), a1 ^ load(u64, k + 8))) ^ wrap(b0 + b1)
-  lanes.two = wrap(lanes.two + fold(b0 ^ load(u64, k + 16), b1 ^ load(u64, k + 24))) ^ wrap(a0 + a1)
+  lanes.one = wrap(lanes.one + fold(a = a0 ^ load(u64, k), b = a1 ^ load(u64, k + 8))) ^ wrap(b0 + b1)
+  lanes.two = wrap(lanes.two + fold(a = b0 ^ load(u64, k + 16), b = b1 ^ load(u64, k + 24))) ^ wrap(a0 + a1)
 }
 
 fn middle(data: ptr, count: u64, out: ptr) {
@@ -114,19 +114,19 @@ fn middle(data: ptr, count: u64, out: ptr) {
     let pairs = wrap(count - 1) / 32
     for n in 0..pairs + 1 bound 4 {
       let i = wrap(pairs - n) & 3
-      mix(&Pair(lanes), data + i * 16, data + wrap(count - i * 16 - 16), address(secret) + i * 32)
+      mix(lanes = &Pair(lanes), a = data + i * 16, b = data + wrap(count - i * 16 - 16), k = address(secret) + i * 32)
     }
   } else {
-    for i in 0..4 { mix(&Pair(lanes), data + i * 32, data + i * 32 + 16, address(secret) + i * 32) }
-    Pair(lanes).one = avalanche(Pair(lanes).one)
-    Pair(lanes).two = avalanche(Pair(lanes).two)
-    for i in 4..count / 32 bound 4 { mix(&Pair(lanes), data + i * 32, data + i * 32 + 16, address(secret) + (i * 32 - 125)) }
-    mix(&Pair(lanes), data + wrap(count - 16), data + wrap(count - 32), address(secret) + 103)
+    for i in 0..4 { mix(lanes = &Pair(lanes), a = data + i * 32, b = data + i * 32 + 16, k = address(secret) + i * 32) }
+    Pair(lanes).one = avalanche(value = Pair(lanes).one)
+    Pair(lanes).two = avalanche(value = Pair(lanes).two)
+    for i in 4..count / 32 bound 4 { mix(lanes = &Pair(lanes), a = data + i * 32, b = data + i * 32 + 16, k = address(secret) + (i * 32 - 125)) }
+    mix(lanes = &Pair(lanes), a = data + wrap(count - 16), b = data + wrap(count - 32), k = address(secret) + 103)
   }
   let one = Pair(lanes).one
   let two = Pair(lanes).two
   let high = wrap(one * prime64_1 + two * prime64_4 + count * prime64_2)
-  put(out, avalanche(wrap(one + two)), wrap(0 - avalanche(high)))
+  put(out = out, low = avalanche(value = wrap(one + two)), high = wrap(0 - avalanche(value = high)))
 }
 
 // ---- more than 240 bytes: eight lanes over stripes of 64 bytes, scrambled after each block of sixteen that more input follows
@@ -141,20 +141,20 @@ fn accumulate(lanes: ptr, data: ptr, under: ptr, count: u64) {
   for n in 0..count bound 16 {
     let d0 = load(u64, stripe)
     let d1 = load(u64, stripe + 8)
-    store(u64, lanes, wrap(load(u64, lanes) + d1 + cross(d0 ^ load(u64, k))))
-    store(u64, lanes + 8, wrap(load(u64, lanes + 8) + d0 + cross(d1 ^ load(u64, k + 8))))
+    store(u64, lanes, wrap(load(u64, lanes) + d1 + cross(v = d0 ^ load(u64, k))))
+    store(u64, lanes + 8, wrap(load(u64, lanes + 8) + d0 + cross(v = d1 ^ load(u64, k + 8))))
     let d2 = load(u64, stripe + 16)
     let d3 = load(u64, stripe + 24)
-    store(u64, lanes + 16, wrap(load(u64, lanes + 16) + d3 + cross(d2 ^ load(u64, k + 16))))
-    store(u64, lanes + 24, wrap(load(u64, lanes + 24) + d2 + cross(d3 ^ load(u64, k + 24))))
+    store(u64, lanes + 16, wrap(load(u64, lanes + 16) + d3 + cross(v = d2 ^ load(u64, k + 16))))
+    store(u64, lanes + 24, wrap(load(u64, lanes + 24) + d2 + cross(v = d3 ^ load(u64, k + 24))))
     let d4 = load(u64, stripe + 32)
     let d5 = load(u64, stripe + 40)
-    store(u64, lanes + 32, wrap(load(u64, lanes + 32) + d5 + cross(d4 ^ load(u64, k + 32))))
-    store(u64, lanes + 40, wrap(load(u64, lanes + 40) + d4 + cross(d5 ^ load(u64, k + 40))))
+    store(u64, lanes + 32, wrap(load(u64, lanes + 32) + d5 + cross(v = d4 ^ load(u64, k + 32))))
+    store(u64, lanes + 40, wrap(load(u64, lanes + 40) + d4 + cross(v = d5 ^ load(u64, k + 40))))
     let d6 = load(u64, stripe + 48)
     let d7 = load(u64, stripe + 56)
-    store(u64, lanes + 48, wrap(load(u64, lanes + 48) + d7 + cross(d6 ^ load(u64, k + 48))))
-    store(u64, lanes + 56, wrap(load(u64, lanes + 56) + d6 + cross(d7 ^ load(u64, k + 56))))
+    store(u64, lanes + 48, wrap(load(u64, lanes + 48) + d7 + cross(v = d6 ^ load(u64, k + 48))))
+    store(u64, lanes + 56, wrap(load(u64, lanes + 56) + d6 + cross(v = d7 ^ load(u64, k + 56))))
     stripe = stripe + 64
     k = k + 8
   }
@@ -164,7 +164,7 @@ fn scramble(lanes: ptr) {
   for i in 0..8 {
     let at = lanes + u64(i) * 8
     let x = load(u64, at)
-    store(u64, at, wrap((x ^ x >> 47 ^ key(128 + u64(i) * 8)) * prime32_1))
+    store(u64, at, wrap((x ^ x >> 47 ^ key(at = 128 + u64(i) * 8)) * prime32_1))
   }
 }
 
@@ -175,8 +175,8 @@ fn consume(lanes: ptr, data: ptr, count: u64) {
   while left > 0 bound 4294967295 {
     let taken = load(u64, lanes + 64) & 15
     let now = min(16 - taken, left)
-    accumulate(lanes, at, address(secret) + taken * 8, now)
-    if taken + now == 16 { scramble(lanes) }
+    accumulate(lanes = lanes, data = at, under = address(secret) + taken * 8, count = now)
+    if taken + now == 16 { scramble(lanes = lanes) }
     store(u64, lanes + 64, taken + now & 15)
     at = at + now * 64
     left = wrap(left - now)
@@ -188,15 +188,15 @@ fn merge(lanes: ptr, start: u64, k: ptr) -> u64 {
   for i in 0..4 {
     let a = lanes + i * 16
     let b = k + i * 16
-    sum = wrap(sum + fold(load(u64, a) ^ load(u64, b), load(u64, a + 8) ^ load(u64, b + 8)))
+    sum = wrap(sum + fold(a = load(u64, a) ^ load(u64, b), b = load(u64, a + 8) ^ load(u64, b + 8)))
   }
-  return avalanche(sum)
+  return avalanche(value = sum)
 }
 
 // The stripe that ends the input, whatever it shares with the one before it, and the two halves.
 fn close(lanes: ptr, stripe: ptr, count: u64, out: ptr) {
-  accumulate(lanes, stripe, address(secret) + 121, 1)
-  put(out, merge(lanes, wrap(count * prime64_1), address(secret) + 11), merge(lanes, ~wrap(count * prime64_2), address(secret) + 117))
+  accumulate(lanes = lanes, data = stripe, under = address(secret) + 121, count = 1)
+  put(out = out, low = merge(lanes = lanes, start = wrap(count * prime64_1), k = address(secret) + 11), high = merge(lanes = lanes, start = ~wrap(count * prime64_2), k = address(secret) + 117))
 }
 
 // ---- whole, and in parts
@@ -204,13 +204,13 @@ fn close(lanes: ptr, stripe: ptr, count: u64, out: ptr) {
 // One buffer, of at most 2^32 - 1 blocks (4 TiB).
 export fn hash(data: ptr, count: u64, out: ptr) {
   if count <= 240 {
-    short(data, count, out)
+    short(data = data, count = count, out = out)
     return
   }
   let lanes = stack(72)
   for i in 0..8 { store(u64, lanes + u64(i) * 8, initial[i]) }
-  consume(lanes, data, (count - 1) / 64)
-  close(lanes, data + (count - 64), count, out)
+  consume(lanes = lanes, data = data, count = (count - 1) / 64)
+  close(lanes = lanes, stripe = data + (count - 64), count = count, out = out)
 }
 
 // The context: the lanes and the block's stripes, 72 bytes; the bytes so far, at 72; the bytes held, at 80; then at 88 the 64 bytes
@@ -235,7 +235,7 @@ export fn update(context: ptr, data: ptr, count: u64) {
   let held = min(load(u64, context + 80), 256)
   store(u64, context + 72, wrap(load(u64, context + 72) + count))
   if count <= 256 - held {
-    copy(buffer + held, data, count)
+    copy(to = buffer + held, from = data, count = count)
     store(u64, context + 80, held + count)
     return
   }
@@ -243,21 +243,21 @@ export fn update(context: ptr, data: ptr, count: u64) {
   var left = count
   if held > 0 {
     let room = 256 - held
-    copy(buffer + held, data, room)
-    consume(context, buffer, 4)
-    copy(context + 88, buffer + 192, 64)
+    copy(to = buffer + held, from = data, count = room)
+    consume(lanes = context, data = buffer, count = 4)
+    copy(to = context + 88, from = buffer + 192, count = 64)
     from = data + room
     left = wrap(count - room)
   }
   if left > 256 {
     let stripes = (left - 1) / 64
-    consume(context, from, stripes)
+    consume(lanes = context, data = from, count = stripes)
     from = from + stripes * 64
     left = wrap(left - stripes * 64)
-    copy(context + 88, data + wrap(count - left - 64), 64)
+    copy(to = context + 88, from = data + wrap(count - left - 64), count = 64)
   }
   let rest = min(left, 256)
-  copy(buffer, from, rest)
+  copy(to = buffer, from = from, count = rest)
   store(u64, context + 80, rest)
 }
 
@@ -266,9 +266,9 @@ export fn finish(context: ptr, out: ptr) {
   let held = min(load(u64, context + 80), 256)
   let count = load(u64, context + 72)
   if count <= 240 {
-    short(buffer, held, out)
+    short(data = buffer, count = held, out = out)
     return
   }
-  if held > 64 { consume(context, buffer, (held - 1) / 64) }
-  close(context, context + 88 + held, count, out)
+  if held > 64 { consume(lanes = context, data = buffer, count = (held - 1) / 64) }
+  close(lanes = context, stripe = context + 88 + held, count = count, out = out)
 }

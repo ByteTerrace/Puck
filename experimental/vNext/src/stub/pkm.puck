@@ -17,12 +17,12 @@ export fn unwind_rva(image: ptr) -> u32 { return load(u32, image + 80) }
 export fn unwind_count(image: ptr) -> u32 { return load(u32, image + 84) }
 export fn interface(image: ptr) -> ptr { return image + 24 }
 export fn import_at(image: ptr, i: u32) -> ptr { return image + 96 + u64(i) * 80 }
-export fn export_at(image: ptr, i: u32) -> ptr { return image + 96 + u64(imports(image)) * 80 + u64(i) * 48 }
-fn tables(image: ptr) -> u64 { return 96 + u64(imports(image)) * 80 + u64(exports(image)) * 48 }
-export fn text_at(image: ptr) -> ptr { return image + align16(tables(image)) }
-export fn const_at(image: ptr) -> ptr { return text_at(image) + align16(u64(text_size(image))) }
+export fn export_at(image: ptr, i: u32) -> ptr { return image + 96 + u64(imports(image = image)) * 80 + u64(i) * 48 }
+fn tables(image: ptr) -> u64 { return 96 + u64(imports(image = image)) * 80 + u64(exports(image = image)) * 48 }
+export fn text_at(image: ptr) -> ptr { return image + align16(n = tables(image = image)) }
+export fn const_at(image: ptr) -> ptr { return text_at(image = image) + align16(n = u64(text_size(image = image))) }
 // The mapped extent: binding RVA plus the slots' pages.
-export fn extent(image: ptr) -> u64 { return wrap(u64(binding_rva(image)) + pages(u64(imports(image)) * 8)) }
+export fn extent(image: ptr) -> u64 { return wrap(u64(binding_rva(image = image)) + pages(n = u64(imports(image = image)) * 8)) }
 
 fn zeros(at: ptr, count: u64) -> bool {
   for i in 0..count bound 16 {
@@ -39,20 +39,20 @@ export fn check(image: ptr, length: u64) -> u32 {
   }
   if length < 96 { return 1 }
   if load(u32, image + 8) != 96 or load(u32, image + 12) != 0 or load(u32, image + 16) != 1 or load(u32, image + 20) != 4096 { return 3 }
-  let text = u64(text_size(image))
-  let constant = u64(const_size(image))
+  let text = u64(text_size(image = image))
+  let constant = u64(const_size(image = image))
   if load(u64, image + 88) != 0 { return 10 }
-  if u64(const_rva(image)) != pages(text) { return 4 }
-  if u64(binding_rva(image)) != wrap(u64(const_rva(image)) + pages(constant)) { return 4 }
-  if extent(image) >= 2147479552 { return 12 }
-  if tables(image) > length { return 1 }
-  for i in 0..imports(image) bound 268435456 {
-    let record = import_at(image, i)
+  if u64(const_rva(image = image)) != pages(n = text) { return 4 }
+  if u64(binding_rva(image = image)) != wrap(u64(const_rva(image = image)) + pages(n = constant)) { return 4 }
+  if extent(image = image) >= 2147479552 { return 12 }
+  if tables(image = image) > length { return 1 }
+  for i in 0..imports(image = image) bound 268435456 {
+    let record = import_at(image = image, i = i)
     let kind = load(u32, record + 64)
     let ordinal = u64(load(u32, record + 68))
     let win64 = u64(load(u32, record + 72))
-    let interface_zero = zeros(record, 16) and zeros(record + 16, 16)
-    let signature_zero = zeros(record + 32, 16) and zeros(record + 48, 16)
+    let interface_zero = zeros(at = record, count = 16) and zeros(at = record + 16, count = 16)
+    let signature_zero = zeros(at = record + 32, count = 16) and zeros(at = record + 48, count = 16)
     if load(u32, record + 76) != 0 { return 10 }
     if kind < 1 or kind > 3 { return 7 }
     if kind == 2 and (not interface_zero or not signature_zero or ordinal != 0) { return 8 }
@@ -63,31 +63,31 @@ export fn check(image: ptr, length: u64) -> u32 {
       if win64 != 0 { return 10 }
     }
   }
-  for i in 0..exports(image) bound 268435456 {
-    let record = export_at(image, i)
+  for i in 0..exports(image = image) bound 268435456 {
+    let record = export_at(image = image, i = i)
     if load(u32, record) != i { return 5 }
     if load(u32, record + 4) != 1 { return 3 }
     let offset = u64(load(u32, record + 8))
     let size = u64(load(u32, record + 12))
     if offset % 16 != 0 or size == 0 or offset + size > text { return 6 }
   }
-  let start = align16(tables(image))
-  if not zeros(image + tables(image), wrap(start - min(tables(image), start))) { return 10 }
+  let start = align16(n = tables(image = image))
+  if not zeros(at = image + tables(image = image), count = wrap(start - min(tables(image = image), start))) { return 10 }
   if wrap(start + text) > length { return 1 }
-  let second = align16(wrap(start + text))
+  let second = align16(n = wrap(start + text))
   if second > length { return 1 }
-  if not zeros(image + start + text, wrap(second - (wrap(start + text)))) { return 10 }
+  if not zeros(at = image + start + text, count = wrap(second - (wrap(start + text)))) { return 10 }
   if wrap(second + constant) > length { return 1 }
   if wrap(second + constant) < length { return 11 }
-  return unwind(image)
+  return unwind(image = image)
 }
 
 fn unwind(image: ptr) -> u32 {
-  let count = u64(unwind_count(image))
-  let rva = u64(unwind_rva(image))
-  let base = u64(const_rva(image))
-  let constant = u64(const_size(image))
-  let text = u64(text_size(image))
+  let count = u64(unwind_count(image = image))
+  let rva = u64(unwind_rva(image = image))
+  let base = u64(const_rva(image = image))
+  let constant = u64(const_size(image = image))
+  let text = u64(text_size(image = image))
   if count == 0 {
     if rva != 0 { return 9 }
     return 0
@@ -95,7 +95,7 @@ fn unwind(image: ptr) -> u32 {
   if rva < base or rva % 4 != 0 or wrap(wrap(rva - base) + 12 * count) > constant { return 9 }
   var previous: u64 = 0
   for i in 0..count bound 4294967295 {
-    let row = const_at(image) + (wrap(rva - base)) + 12 * i
+    let row = const_at(image = image) + (wrap(rva - base)) + 12 * i
     let begin = u64(load(u32, row))
     let end = u64(load(u32, row + 4))
     let info = u64(load(u32, row + 8))

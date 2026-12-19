@@ -40,7 +40,7 @@ fn big(p: ptr) -> u64 { return bswap(load(u64, p)) }
 export fn compress(state: ptr, block: ptr) {
   let w = stack(640)
   for i in 0..16 {
-    store(u64, w + u64(i) * 8, big(block + u64(i) * 8))
+    store(u64, w + u64(i) * 8, big(p = block + u64(i) * 8))
   }
   for i in 16..80 {
     let a = load(u64, w + u64(i - 15) * 8)
@@ -100,12 +100,12 @@ export fn update(context: ptr, data: ptr, count: u64) {
       store(u32, context + 72, u32(used + take))
       return
     }
-    compress(context, context + 80)
+    compress(state = context, block = context + 80)
   }
   let rest = wrap(count - take)
   let blocks = rest / 128
   for b in 0..blocks bound 4294967295 {
-    compress(context, data + take + b * 128)
+    compress(state = context, block = data + take + b * 128)
   }
   let tail = rest % 128
   let from = data + take + blocks * 128
@@ -124,11 +124,11 @@ export fn finish(context: ptr, out: ptr) {
   store(u8, pad, 0x80)
   let used = u64(load(u32, context + 72) & 127)
   let zeros = if used < 112 then 111 - used else 239 - used
-  update(context, pad, zeros + 1)
+  update(context = context, data = pad, count = zeros + 1)
   let length = stack(16)
   store(u64, length, bswap(count >> 61))
   store(u64, length + 8, bswap(wrap(count << 3)))
-  update(context, length, 16)
+  update(context = context, data = length, count = 16)
   for i in 0..6 {
     store(u64, out + u64(i) * 8, bswap(load(u64, context + u64(i) * 8)))
   }
@@ -136,7 +136,7 @@ export fn finish(context: ptr, out: ptr) {
 
 export fn hash(data: ptr, count: u64, out: ptr) {
   let context = stack(208)
-  begin(context)
-  update(context, data, count)
-  finish(context, out)
+  begin(context = context)
+  update(context = context, data = data, count = count)
+  finish(context = context, out = out)
 }

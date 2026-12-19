@@ -29,7 +29,7 @@ export fn equal(a: [u8], b: [u8]) -> bool {
 // Passes start where the cursor is at it.
 export fn follows(r: &Cursor, start: [u8]) -> bool {
   let rest = r.rest
-  if length(start) > length(rest) or not equal(rest[0..length(start)], start) { return false }
+  if length(start) > length(rest) or not equal(a = rest[0..length(start)], b = start) { return false }
   r.rest = rest[length(start)..]
   return true
 }
@@ -82,15 +82,15 @@ export fn put_number(w: &Writer, value: u64) {
     left = left / 10
     if left == 0 { break }
   }
-  for i in first..20 { add(&w, digits[i]) }
+  for i in first..20 { add(w = &w, c = digits[i]) }
 }
 
 // Adds bytes as lowercase hex.
 export fn put_hex(w: &Writer, bytes: [u8]) {
   for i in 0..length(bytes) bound 4294967295 {
     let b = bytes[i]
-    add(&w, hex[b >> 4])
-    add(&w, hex[b & 15])
+    add(w = &w, c = hex[b >> 4])
+    add(w = &w, c = hex[b & 15])
   }
 }
 

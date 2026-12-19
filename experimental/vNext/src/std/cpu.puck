@@ -8,7 +8,7 @@ cell known
 export fn features() -> u64 {
   let at = address(known)
   if load(u32, at) == 0 {
-    let sha = cpuid(0, 0).x >= 7 and (cpuid(7, 0).y >> 29) & 1 == 1
+    let sha = cpuid(leaf = 0, subleaf = 0).x >= 7 and (cpuid(leaf = 7, subleaf = 0).y >> 29) & 1 == 1
     store(u64, at + 8, if sha then 1 else 0)
     store(u32, at, 1)
   }
@@ -17,11 +17,11 @@ export fn features() -> u64 {
 
 // The first thing that ISA 1 is made of (spec/abi.md §1) and this processor has not, by its name; null when it has them all.
 export fn lacks() -> ptr {
-  let basic = cpuid(0, 0).x
-  let one = if basic >= 1 then cpuid(1, 0).z else 0
-  let seven = if basic >= 7 then cpuid(7, 0).y else 0
-  let extended = if cpuid(0x80000000, 0).x >= 0x80000001 then cpuid(0x80000001, 0).z else 0
-  let absent = missing(one, seven, extended)
+  let basic = cpuid(leaf = 0, subleaf = 0).x
+  let one = if basic >= 1 then cpuid(leaf = 1, subleaf = 0).z else 0
+  let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0).y else 0
+  let extended = if cpuid(leaf = 0x80000000, subleaf = 0).x >= 0x80000001 then cpuid(leaf = 0x80000001, subleaf = 0).z else 0
+  let absent = missing(one = one, seven = seven, extended = extended)
   if u64(absent) != 0 { return absent }
   // Only OSXSAVE makes XGETBV legal. AVX needs both XMM and YMM state (Intel SDM vol. 1, Detecting AVX).
   if xcr0() & 6 != 6 { return "AVX (OS XMM/YMM state)" }
