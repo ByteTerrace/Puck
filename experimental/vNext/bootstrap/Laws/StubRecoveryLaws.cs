@@ -96,6 +96,21 @@ public static partial class StubLaws {
         Assert.True(refused.Exit != 0 && refused.Output.Contains(a.Hex, StringComparison.Ordinal), "the selector names the program it cannot start");
     }
 
+    [Law("stub/trial-exit", Slow = true)]
+    public static void TrialExit() => TrialExitAsync().GetAwaiter().GetResult();
+
+    static async Task TrialExitAsync() {
+        var (a, b) = (StubA, StubB);
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var store = StoreAt("trial-exit", channel, a);
+        channel.Release(2, b.Bytes, $"  host.log(\"ran\", 3)\n  return {(Windows ? uint.MaxValue : 127u)}");
+        var once = Select(store);
+        var twice = Select(store);
+        Assert.True(once.Output.Contains("ran\n", StringComparison.Ordinal) && once.Output.Contains("rolled back", StringComparison.Ordinal)
+            && twice.Exit == 0 && !twice.Output.Contains("ran\n", StringComparison.Ordinal), $"a real child exit cannot look like a failure to start: {once.Output}then {twice.Output}");
+    }
+
     [Law("stub/tried-sequence", Slow = true)]
     public static void TriedSequence() => TriedSequenceAsync().GetAwaiter().GetResult();
 

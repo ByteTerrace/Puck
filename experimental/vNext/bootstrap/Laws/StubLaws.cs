@@ -58,15 +58,19 @@ public static partial class StubLaws {
     /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
+    // A cold CLI link compiles std, both store readers and this OS's bindings together. On Windows this took
+    // 80–81 MiB in three separate runs of stub/copies-record, keeping 7–8 MiB. Charge the link, not every caller.
+    const int LinkMost = 96;
+
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
+    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)), LinkMost);
 
     /// <summary>The release after it: the same root with one more byte compiled in, the release's number, and on Windows its version.</summary>
     static readonly Shared<string> LinkedNext = new("the next release's stub, linked", () => {
         var root = Path.Combine(Fresh("next-root"), "root.puck");
         File.WriteAllText(root, RootModule([.. Convert.FromHexString(Releases.Root), 2]));
         return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root), "0.0.2.0");
-    });
+    }, LinkMost);
 
     static string Link(string name, IEnumerable<string> files, string version = "0.0.1.0") {
         var dir = Fresh(name);
