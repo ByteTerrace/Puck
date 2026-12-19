@@ -13,20 +13,17 @@ world or an empty recording leaves a trial unpromoted. The device ring has capac
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
 | `plans` `layouts` `migrations` `inputs` `boots` | read the spec's formats and run what they describe |
 | `presents` | the present region's slots (`spec/layout.md` §10) |
-| `frames` | opening the window, preparing swapchains and frame programs, pumping events and drawing world 0 |
 | `devices` | the platform's event ring, and seats' commands from it (`spec/input.md` §7) |
+| `frames` | the platform, swapchain and frame threads, through Os and the shared GPU executor |
 | `reader` | bounds-checked fields in order |
 
-## The scheduler and the window
+## The tick thread and its worker
 
 `run`'s thread ticks. The **worker** does what may take long: it fetches, checks and maps plans, frees them, and writes
 reports. They share the world table in the node's declared state. Each word has one writer at a time, and the word that
 hands the rest over is written last (`spec/pir.md` §3.4). A thread rings the other's bell (`work`, `bell`) after it.
 
-The swapchain thread opens the window and GPU, then starts the platform and frame threads. The platform pumps
-device events. The frame thread asks the swapchain thread to prepare a scene and draws its newest present slot.
-If the window cannot open the scheduler continues headless. The Windows plan uses `Headless` and the Linux plan
-uses `Linux`. For a recorded world the tick thread logs the chain and state hash after each completed tick,
+For a recorded world the tick thread logs the chain and state hash after each completed tick,
 including switches and migration refusals.
 
 ## Replay and hot update
@@ -76,6 +73,20 @@ them in a ring, which the next plan takes over when it fits, so a world takes ex
 Everything that can fail does so at prepare, with two exceptions: a migration may refuse the world's data at the switch
 tick (`PLN20`), and seats' commands may not fit their plan. A switch migrates into the new arena and never writes the old
 one, so the first needs no undoing.
+
+## The window
+
+The Windows plan instances [Win](../os/win/README.md), the Linux plan [Linux](../os/linux/linux.puck).
+The platform thread opens the window and GPU, starts the swapchain and frame threads, and pumps the
+window. Win32 requires the creating thread to [dispatch messages](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-peekmessagew)
+and [destroy the window](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-destroywindow).
+The swapchain thread prepares frame programs and replaces swapchains. The frame thread presents world 0.
+If the window system is unavailable the platform thread returns and the node still ticks.
+
+The platform wakes the tick thread after publishing device events. A window close requests `stop` through
+the same ring. The platform keeps pumping while the frame finishes its last presentation and the swapchain
+worker stops. It closes the GPU before destroying the window. The tick thread waits for both the platform
+and the worker to finish before returning to the stub.
 
 ## What other threads call
 

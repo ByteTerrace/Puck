@@ -1,0 +1,350 @@
+// A node for the Windows laws. The law appends 'test' (1 window, 2 shape, 3 present, 4 input, 5 barriers) and
+// 'program' (the digest from the composed plan). The stub supplies every address including the gates.
+module Driver
+import Os
+import Gpu
+import Desktop
+
+state {
+  gpu_block: u64 = 0
+  frame_program: u64 = 0
+  stopping: u32 = 0
+  stopped: u32 = 0
+  frame_result: u32 = 0
+  finished: u32 = 0
+  frame: u32 = 0
+}
+
+// Only the input law supplies XInput packets. Interpose at sym on a private HostTable, leaving the stub's
+// table sealed. Even these two functions are called through gates, with the real XInput argument layouts.
+cell pad
+foreign puck {
+  fn invoke(table: ptr, arena: ptr) -> u32
+  fn resolve(library: ptr, name: ptr) -> ptr
+}
+fn capabilities(index: u32, flags: u32, out: ptr) -> u32 {
+  // A standard subtype missing Y, and a capable controller with an unfamiliar subtype.
+  if flags > 1 or (index != 1 and index != 2) { return 1167 }
+  store(u16, out, if index == 1 then 0x101 else 0xFE01)
+  store(u16, out + 4, 0xF3FF)
+  store(u64, out + 8, 0xFFFFFFFFFFFFFFFF)
+  if index == 1 { store(u16, out + 10, 0) }
+  return 0
+}
+fn state(index: u32, out: ptr) -> u32 {
+  if index != 1 and index != 2 { return 1167 }
+  let step = load(u32, address(pad) + 24)
+  if step == 3 { return 1167 }
+  store(u32, out, step)
+  if step != 0 {
+    store(u16, out + 4, if step == 1 then 0x1001 else 0)
+    store(u8, out + 6, if step == 1 then 255 else 0)
+    store(i16, out + 8, 32767)
+    store(i16, out + 10, -32768)
+    store(i16, out + 12, -1234)
+  }
+  return 0
+}
+fn equal(a: ptr, b: ptr) -> bool {
+  for i in 0..64 {
+    if load(u8, a + i) != load(u8, b + i) { return false }
+    if load(u8, a + i) == 0 { return true }
+  }
+  return false
+}
+fn symbols(lib: ptr, name: ptr) -> ptr {
+  if test == 1 { return null }
+  if equal(lib, "xinput1_4.dll") {
+    if equal(name, "XInputGetCapabilities") { return load(ptr, address(pad) + 8) }
+    if equal(name, "XInputGetState") { return load(ptr, address(pad) + 16) }
+  }
+  return resolve(load(ptr, address(pad)), lib, name)
+}
+
+// The node laws run with no libraries (NodeHost.OnSym). A missing window system must be
+// reported to the caller before any indirect Win32 call. Run this in the child stub too.
+fn no_display(host: Host, block: ptr) -> u32 {
+  return Os.open(host, block, 1280, 720, "puck", 4)
+}
+
+export fn run(table: ptr, arena: ptr, boot: ptr) -> u32 {
+  if test != 4 and test != 1 { return invoke(address(drive), table, arena) }
+  let copy = stack(272)
+  for i in 0..34 { store(u64, copy + i * 8, load(u64, table + i * 8)) }
+  store(ptr, address(pad), load(ptr, table + 72))
+  store(ptr, copy + 72, address(symbols))
+  if test == 1 {
+    let block = stack(4096)
+    if invoke(address(no_display), copy, block) == 0 or load(u32, block) != 0 { return 0 }
+    return invoke(address(drive), table, arena)
+  }
+  return invoke(address(drive), copy, arena)
+}
+
+// The scratch pool holds a gpu block followed by the os block, a 256-event ring, a present region and a
+// result block. Keep the measured values as one object after the workers stop, never log on the frame thread.
+const report: u64 = 81920
+const report_bytes: u64 = 12288
+const region: u64 = 77824
+const ring: u64 = 69632
+const os: u64 = 65536
+
+export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+  let gpu = load(ptr, arena)
+  if argument == 1 {
+    while load(u32, arena + 16) == 0 bound 1000000 { Gpu.work(host, gpu) }
+    store(u32, arena + 20, 1)
+  } else {
+    let result = frames(host, gpu, arena)
+    store(u32, arena + 24, result)
+    store(u32, arena + 28, 1)
+  }
+  return 0
+}
+
+fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
+  let out = gpu + report
+  let p = load(ptr, arena + 8)
+  let count: u32 = if test == 3 then 300 else 8
+  store(u64, out + 256, host.now_ns())
+  for f in 0..count bound 300 {
+    store(u32, arena + 32, f)
+    let scans = load(u32, gpu + 232)
+    let t = Gpu.begin_frame(host, gpu)
+    if t != 0xFFFFFFFF {
+      let alpha: u32 = if test == 3 then (f * 655) % 65536 else 32768
+      if Gpu.execute(host, gpu, p, gpu + region, alpha, t) != 0 { return 1 }
+      let r = Gpu.present(host, gpu)
+      if r != 0 and r != 2 { return 2 }
+      if r == 2 { store(u32, out + 212, wrap(load(u32, out + 212) + 1)) }
+      // Save each new timestamp by present id before the executor's 64-entry ring wraps.
+      // Local clocks cannot be compared across a swapchain handover.
+      let fresh = min(wrap(load(u32, gpu + 232) - scans), 64)
+      for j in 0..fresh bound 64 {
+        let index = u64(wrap(scans + j) & 63)
+        let id = load(u64, gpu + 15360 + index * 16)
+        if id > 0 and id <= 300 {
+          let sample = out + 7168 + wrap(id - 1) * 16
+          store(u64, sample, load(u64, gpu + 16384 + index * 8))
+          store(u64, sample + 8, load(u64, gpu + 15368 + index * 16))
+        }
+      }
+    }
+    store(u64, out + 264 + u64(f) * 8, host.now_ns())
+    store(u32, out + 2688 + u64(f) * 4, load(u32, gpu + 212))
+  }
+  return 0
+}
+
+fn device_events(host: Host, gpu: ptr, window: ptr) -> bool {
+  let q = gpu + ring
+  // Exercise wrap at slot 255. F8 has no translated character. U+00E9 and U+1F642 arrive as UTF-16.
+  store(u64, q + 8, 255)
+  store(u64, q + 16, 255)
+  if not Desktop.post(host, window, 0x100, 0x77, 1) { return false }
+  Desktop.post(host, window, 0x102, 0xE9, 1)
+  Desktop.post(host, window, 0x102, 0xD83D, 1)
+  Desktop.post(host, window, 0x102, 0xDE42, 1)
+  Desktop.post(host, window, 0x101, 0x77, 0xC0000001)
+  Desktop.post(host, window, 0x201, 1, 0x00050003)
+  Desktop.post(host, window, 0x202, 0, 0x00050003)
+  Desktop.post(host, window, 0x20A, 0xFF880000, 0)
+  for i in 0..4 {
+    store(u32, address(pad) + 24, if i > 0 then i else 1)
+    Os.pump(host, gpu + os, q)
+  }
+  let out = gpu + report
+  let n = min(wrap(load(u64, q + 8) - 255), 256)
+  store(u64, out + 64, n)
+  for i in 0..n bound 256 {
+    let at = q + 64 + ((255 + i) & 255) * 16
+    store(u64, out + 128 + i * 16, load(u64, at))
+    store(u64, out + 136 + i * 16, load(u64, at + 8))
+  }
+  // No space: no overwrite of unread data. The consumer then releases the ring.
+  store(u64, q + 8, 511)
+  let first = load(u64, q + 64 + 255 * 16)
+  Desktop.post(host, window, 0x101, 0x78, 1)
+  Os.pump(host, gpu + os, q)
+  if load(u64, q + 8) != 511 or first != load(u64, q + 64 + 255 * 16) { return false }
+  store(u64, q + 16, 511)
+  return true
+}
+
+fn views(host: Host, gpu: ptr, p: ptr) -> bool {
+  if Gpu.offscreen(host, gpu, 256, 256) != 16 { return false }
+  let r = gpu + region
+  for i in 0..3 {
+    store(u64, r, if i == 2 then 0 else 4)
+    store(u64, r + 64, 1)
+    store(u64, r + 72, 7)
+    store(u32, r + 116, if i == 0 then 1 else 0)
+    store(i64, r + 144, 32768)
+    store(i64, r + 152, 32768)
+    if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, p, r, 32768, 16) != 0 { return false }
+    if test == 5 and Gpu.copy_resource(host, gpu, p, 0, 1) != 0 { return false }
+    let pixels = Gpu.end_view(host, gpu)
+    if pixels == null { return false }
+    if test == 5 {
+      let image = pixels + 256 * 256 * 4
+      store(u32, gpu + report + 192, load(u32, image + (6 * 64 + 6) * 4))
+      store(u32, gpu + report + 196, load(u32, image + (29 * 64 + 32) * 4))
+      store(u32, gpu + report + 200, load(u32, image + (45 * 64 + 48) * 4))
+      return true
+    }
+    let sample = gpu + report + 64 + i * 12
+    store(u32, sample, load(u32, pixels + (158 * 256 + 160) * 4))
+    store(u32, sample + 4, load(u32, pixels + (190 * 256 + 192) * 4))
+    store(u32, sample + 8, load(u32, pixels + (26 * 256 + 26) * 4))
+  }
+  if test != 1 { store(u64, r, 4) }
+  store(u32, r + 116, 1)
+  return true
+}
+
+fn drain(host: Host, gpu: ptr) {
+  let q = gpu + ring
+  Os.pump(host, gpu + os, q)
+  let out = gpu + report
+  let end = load(u64, q + 8)
+  var read = load(u64, q + 16)
+  while read != end bound 256 {
+    let e = q + 64 + (read & 255) * 16
+    if load(u32, e) == 0x10007 {
+      let n = load(u32, out + 8)
+      store(u32, out + 8, wrap(n + 1))
+      store(u32, out + 12 + u64(min(n, 1)) * 4, load(u32, e + 8))
+      Gpu.resized(gpu)
+    }
+    if load(u32, e) == 0x20007 { store(u32, out + 20, 1) }
+    read = wrap(read + 1)
+  }
+  store(u64, q + 16, end)
+}
+
+fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
+  let out = gpu + report
+  let length = stack(8)
+  let p = host.object(address(program), length)
+  if p == null { return false }
+  let opened = Gpu.open(host, gpu, gpu + os)
+  if opened != 0 { host.log("gpu.open failed", 15) return false }
+  store(u32, out + 4, load(u32, gpu + 64))
+  if Gpu.prepare(host, gpu, p, load(u64, length), 16, address(schema)) != 0 { host.log("prepare failed", 14) return false }
+  for i in 0..32 { store(u8, gpu + region + 80 + i, schema[i]) }
+  if test != 3 and not views(host, gpu, p) { host.log("views failed", 12) return false }
+  if test == 5 {
+    Gpu.close(host, gpu)
+    host.release(p)
+    return true
+  }
+  if test == 3 {
+    let r = gpu + region
+    store(u64, r, 4)
+    store(u64, r + 64, 1)
+    store(u32, r + 116, 1)
+    store(i64, r + 128, -32768)
+    store(i64, r + 136, -13107)
+    store(i64, r + 144, 32768)
+    store(i64, r + 152, 13107)
+  }
+  store(ptr, arena, gpu)
+  store(ptr, arena + 8, p)
+  if host.thread(1, 1, 1048576) == 0 or host.thread(1, 2, 1048576) == 0 { return false }
+  var step: u32 = 0
+  while load(u32, arena + 28) == 0 bound 60000 {
+    drain(host, gpu)
+    let f = load(u32, arena + 32)
+    if test == 3 and step < 2 and f >= (step + 1) * 90 {
+      store(u32, out + 108 + u64(step) * 4, load(u32, gpu + 200))
+      if Os.request_size(host, gpu + os, 800 + step * 160, 450 + step * 90) != 0 { return false }
+      step = step + 1
+    }
+    host.wait(arena + 28, 0, 1000000)
+  }
+  if load(u32, arena + 28) == 0 or load(u32, arena + 24) != 0 { return false }
+  for i in 0..20 {
+    drain(host, gpu)
+    host.wait(arena + 16, 0, 10000000)
+  }
+  store(u32, arena + 16, 1)
+  while load(u32, arena + 20) == 0 bound 5000 {
+    drain(host, gpu)
+    host.wait(arena + 20, 0, 1000000)
+  }
+  if load(u32, arena + 20) == 0 { return false }
+  store(u64, out + 24, Gpu.extent(gpu))
+  if load(u32, gpu + 64) & 16 != 0 {
+    let c = gpu + 4096 + u64(load(u32, gpu + 72) & 3) * 256
+    store(u64, out + 168, load(u64, c + 240))
+    store(u32, out + 176, load(u32, c + 236))
+    let props = stack(40)
+    store(u32, props, 1000208002)
+    store(u32, props + 16, 16)
+    store(ptr, props + 24, out + 6208)
+    store(ptr, props + 32, out + 6272)
+    store(i32, out + 180, domains(load(ptr, gpu + 1024 + 54 * 8), load(ptr, gpu + 24), load(u64, c), props, null))
+    store(u32, out + 184, load(u32, props + 16))
+  }
+  for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
+  for i in 0..128 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
+  if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
+  Gpu.close(host, gpu)
+  host.release(p)
+  return true
+}
+
+fn drive(host: Host, arena: ptr) -> u32 {
+  if test == 4 {
+    store(ptr, address(pad) + 8, host.gate(60, 0x103, address(capabilities), 1167))
+    store(ptr, address(pad) + 16, host.gate(61, 0x102, address(state), 1167))
+  }
+  let gpu = host.reserve(2, report + report_bytes)  // scratch, after code and gpu
+  if gpu == null or host.commit(gpu, report + report_bytes) != 0 { return 0 }
+  host.seal()
+  let out = gpu + report
+  let w = gpu + os
+  let q = gpu + ring
+  store(u32, q, 256)
+  if Os.open(host, w, 640, 360, "Puck Windows", 12) != 0 { host.log("open failed", 11) return 0 }
+  let window = ptr(host.handle_get(load(u32, w)))
+  if not Desktop.exists(host, window) { return 0 }
+  if test == 3 and not Desktop.visible(host, window, true) { host.log("occluded before session", 23) return 0 }
+  store(u64, out + 32, Os.size(w))
+  Os.pump(host, w, q)
+  store(u64, q + 16, load(u64, q + 8))
+  if test == 4 {
+    if not device_events(host, gpu, window) { return 0 }
+  } else {
+    if not session(host, arena, gpu, window) { return 0 }
+  }
+  if test == 3 and not Desktop.visible(host, window, false) { host.log("occluded after session", 22) return 0 }
+  if test == 1 {
+    if Os.request_size(host, w, 800, 450) != 0 { return 0 }
+    drain(host, gpu)
+    store(u64, out + 40, Os.size(w))
+    // SetWindowPos can deliver WM_SIZE before the first pump installs this window's ring.
+    // Both windows share the class gate. Closing the second must leave the first callable.
+    let other = stack(4096)
+    let events = q + 64 + 256 * 16  // a second 64-aligned ring before the present region
+    store(u32, events, 64)
+    if Os.open(host, other, 320, 240, "Second", 6) != 0 { return 0 }
+    if Os.request_size(host, other, 512, 288) != 0 { return 0 }
+    Os.pump(host, other, events)
+    for i in 0..min(load(u64, events + 8), 64) bound 64 {
+      let e = events + 64 + i * 16
+      if load(u32, e) == 0x10007 { store(u32, out + 208, load(u32, e + 8)) }
+    }
+    if Os.close(host, other) != 0 { return 0 }
+  }
+  if not Desktop.post(host, window, 16, 0, 0) { return 0 }
+  drain(host, gpu)
+  if not Desktop.exists(host, window) or Os.close(host, w) != 0 or Desktop.exists(host, window) { return 0 }
+  store(u32, out, 0x57554B50)
+  let digest = stack(32)
+  if host.store(out, report_bytes, digest) == 0 { host.log("finished", 8) }
+  return 0
+}
+foreign c {
+  fn domains(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
+}
