@@ -1,0 +1,7 @@
+// refused R011: S5. Memory is read each time, and another may have written it between. Take it by let.
+module Wrong
+struct Cursor { rest: [u8] }
+fn wrong(r: &Cursor) -> u8 {
+  if length(r.rest) > 0 { return r.rest[0] }
+  return 0
+}

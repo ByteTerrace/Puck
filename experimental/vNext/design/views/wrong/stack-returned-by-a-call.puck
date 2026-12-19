@@ -1,0 +1,7 @@
+// refused E011: S5. pick may give its second argument.
+module Wrong
+fn pick(a: [u8], b: [u8], first: bool) -> [u8] {
+  if first { return a }
+  return b
+}
+export fn wrong(data: [u8]) -> [u8] { return pick(data, stack([u8; 64]), false) }

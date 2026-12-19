@@ -1,0 +1,6 @@
+// refused A011: the else must leave, or c has no value after it.
+module Wrong
+export fn wrong(v: [u8], i: u64) -> u8 {
+  let c = v[i] else { let nothing = 0 }
+  return c
+}

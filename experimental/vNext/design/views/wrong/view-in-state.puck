@@ -1,0 +1,4 @@
+// refused T008: S5. What a view names does not outlive the process, and state does.
+module Wrong
+state { seen: [u8] = "" }
+export fn wrong(desk: &State, text: [u8]) { desk.seen = text }

@@ -1,0 +1,6 @@
+// refused R011: S4. wrap(a + 1) <= length(v) holds of a = 2^64 - 1 too.
+module Wrong
+export fn wrong(v: [u8], a: u64) -> u8 {
+  if wrap(a + 1) <= length(v) { return v[a] }
+  return 0
+}

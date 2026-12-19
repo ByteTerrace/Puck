@@ -1,0 +1,5 @@
+// refused E011, in wrong: S5. put may keep its second argument in its first, which outlives the buffer.
+module Wrong
+struct Box { view: [u8] }
+fn put(box: &Box, text: [u8]) { box.view = text }
+fn wrong(box: &Box) { put(&box, stack([u8; 64])) }

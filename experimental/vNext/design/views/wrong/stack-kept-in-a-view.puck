@@ -1,0 +1,5 @@
+// refused E011: S5. So does an element of the caller's view.
+module Wrong
+export fn wrong(lines: &[[u8]]) {
+  if length(lines) > 0 { lines[0] = stack([u8; 64]) }
+}

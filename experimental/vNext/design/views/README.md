@@ -1,223 +1,292 @@
 # Views: addresses that carry their length
 
-A design, not built. 2,487 raw `load`s and `store`s stand in `src/` and nothing checks one. 1,095 are in the stub, the selector, std and the node,
-which read what others made: views are for them. The rest are the GPU and OS modules', which mostly fill C structs, and §10 of `spec/lang.md`
-(branch `vnext-types`) gives those named members.
+A design, second version, not built. It answers the [review](https://github.com/ByteTerrace/Puck/blob/views-review/experimental/vNext/design/views/review.md), whose
+12 changes are listed at the end. The programs that must not pass came first: [`wrong/`](wrong) has 34, each with the answer it must get on its first line.
+
+2,487 raw `load`s and `store`s stand in `src/` and nothing checks one. 1,095 are in the stub, the selector, std and the node, which read what
+others made: views are for them. The rest are the GPU and OS modules', which mostly fill C structs, and §10 of `spec/lang.md` (branch
+`vnext-types`, which this builds on) gives those named members.
 
 It has bitten. `puck head <server> test <known> 0` copied `<known>` into a 256-byte buffer by `Http.put`, which takes no size. With 264
-characters the copy ran into the path beside it, and the stub asked the server for the tail of `<known>` instead of `/c/test/head`. Only that
-verb's command line reached it (law `stub/head-arguments`, fixed there), but nothing had said so, and `puckc` could not have.
+characters the copy ran into the path beside it, and the stub asked the server for the tail of `<known>`. Only that verb's command line reached it
+(law `stub/head-arguments`, fixed there), but nothing had said so, and `puckc` could not have. §4 begins with that function.
 
-## 1. The rules, as `spec/lang.md` would have them
+## 1. What a view is
 
 ```puck
 module Fields
-export struct Cut { before: [u8] after: [u8] }
+export struct Cursor { rest: [u8] }
 struct Pair { key: u32 value: u32 }
 
-// text up to its first stop, and what follows it; none without one.
-export fn cut(text: [u8], stop: u8) -> Cut? {
+// The text up to the next stop, which the cursor then passes; none without one.
+export fn until(r: &Cursor, stop: u8) -> [u8]? {
+  let text = r.rest
   for i in 0..length(text) bound 4294967295 {
-    if text[i] == stop { return Cut(before = text[0..i], after = text[i + 1..]) }
+    if text[i] == stop {
+      r.rest = text[i + 1..]
+      return text[0..i]
+    }
   }
   return none
 }
 export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   let count = load(u32, data) else { return 0 }
-  let pairs = [Pair; count](data[4..]) else { return 0 }       // proved: the load above found 4 bytes
+  let pairs = [Pair; count](data[4..]) else { return 0 }
   var total: u32 = 0
-  for i in 0..length(pairs) bound 65536 { total = wrap(total + pairs[i].value) }
+  for i in 0..length(pairs) bound 4294967295 { total = wrap(total + pairs[i].value) }
   last[0] = u8(total & 255)
   return total
 }
 ```
 
-- **A view** `[u8]` is an address and how many elements lie there: numbers, enums, sets, structs or views. It only reads them. `&[u8]` writes
-  them too, passes as `[u8]`, and is passed on as `&last`. Text, a table, an array in memory and `stack(64)` each give a view of themselves.
-- `length(v)` is its elements, at most 2^47, and `size(v)` its bytes, so an index is counted without `wrap`.
-- `v[i]` is an element, `v[a..b]` the part from `a` up to but not including `b`, `v[a..]` the rest. `Pair(v)` is the struct at the start of a
-  view of bytes, and `load(u32, v)` the number there. `[Pair](v)` is as many whole ones as `v` holds, `[Pair; n](v)` exactly the first `n`.
-- **Each is proved to lie inside, or has an `else`:** a value, or a block that leaves by `return`, `break` or `continue`. An `else` the compiler
-  could do without is no error. Inside a longer expression it stands in parentheses. What is written to must be proved, by an `if` before it.
-- **Proofs** are ranges, as for tables, and facts `a + k <= b` with `k` constant, between the function's own numbers, lengths and sizes.
-  Comparisons, loops, `min`, adding a constant, parts, and an `else` that leaves each teach some. A bound holds when a chain of them adds up to
-  it. Assigning a variable drops its facts, and a loop drops those of everything its body assigns. Memory is read each time, so take a view out
-  of a struct by `let` first. A sum of two unknowns is not followed: take a part, and count from its start.
-- **`T?`** is the result of a function that may have no answer, by `return none`. Its call needs an `else`. Nothing else has that type.
-- `key: [u8; 32]` is a view whose length is in its type: a constant, or an earlier parameter (`count: u64, data: [u8; count]`).
-- Bytes become structs of numbers, enums, sets and their arrays, never one that holds a `ptr`, a view or a `bool`.
-- `address(v)` is the `ptr` a foreign call takes. `[u8; n](p)` of a `ptr` is the author's own claim, in node code alone, and the one thing here
-  nobody checks. A view of a function's own `stack`, or one a call made from it, is not returned.
+- **A view** `[T]` is an address and how many `T` lie there: numbers, bools, enums, sets, structs, arrays, addresses or views. It only reads them.
+  `&[T]` writes them too, passes as `[T]`, and is passed on as `&last`. What is reached through a view that only reads only reads (`N011`).
+- `length(v)` is its elements and `size(v)` its bytes. **A view is never over 2^47 bytes**, whoever makes it, so neither wraps, and `length(v) + 1` needs no proof.
+- `[T; N]` as a parameter is a view of exactly `N`, a constant, and passes as its address alone. Any view proved to have `N` elements passes as one.
+- **Where they come from.** Text (without its final zero), a constant table, and an array in a struct or in state give a view of themselves.
+  `stack([u64; 8])` is a zeroed `&[u64; 8]` and `stack(Cursor)` a zeroed `&Cursor`, so a view nobody wrote has length 0. `stack(64)` stays a `ptr` until
+  no module uses it.
+- **Reading and writing.** `v[i]`, `v[i].key` and `v[i].key = x` are an element's. `&v[i]` is a `&T`. `v[a..b]` is the part from `a` up to but not including `b`,
+  `v[a..]` the rest, and a part of `&[T]` still writes.
+- **Bytes.** `load(u32, v)` and `store(u32, v, x)` take the number at the start of a view of bytes, little-endian, at any address. `[T; n](v)` is a view of
+  the first `n` `T` in it and `[T](v)` of as many whole ones as it has; `v` must begin at a multiple of `T`'s alignment, and `n` is compared with `size(v) / size(T)`, which
+  cannot wrap. `&[T; n](v)` writes. Atomics take an element of a `[T]`, never bytes. `[u8](v)` is the bytes of a `v` whose `T` has no padding.
+- **What bytes may become** (`T031`): whole numbers, enums, sets, and arrays and structs of them, since every pattern of bits is one. A `bool`, `fixed`,
+  `fixed32`, `snorm16`, `ptr` or view is not, and `Struct(p)` is refused for a struct that holds a view.
+- **`claim([T], p, n)`** makes a view of an address: the author's word, in node code alone, that `n` of them lie there. A count that could pass
+  2^47 bytes needs the `else` below. `address(v)` gives the address back for a foreign call.
+  They are the two ways out of the rules, so a law counts both by module and lets the counts only fall.
 
-## 2. Five pieces, today and as views
+**Each access is proved to lie inside, or its `let` or assignment has an `else`.** The `else` is a block that leaves by `return`, `break` or `continue` (`A011`).
+It answers for every access to the left of it, in order, and for every call there that may have no answer. Nowhere else is an access checked: what a
+condition, an argument or a `store` reaches must be proved (`R011`, and `R012` for a part whose ends may cross). An `else` the compiler could do without is no error.
 
-**`Http.content_range`.** Today three steps like this one, each trusting the last, with 2^64 − 1 for "no number":
+**`T?`** is the result of a function that may have no answer, by `return none`. Its call stands in a `let` or an assignment with an `else` (`T032`). Nothing else has that type.
+
+## 2. What is proved, and how
+
+Ranges, as for tables today, and beside them facts `a + k <= b`, where `k` is an exact whole number of any size and `a` and `b` are names: the function's
+own whole numbers, a `for`'s counter and its end, and `length` and `size` of its own views. Values in memory are no names: take one out by `let`.
+
+| | Learns |
+|---|---|
+| `let x = y + k`, `y - k`, or `y` converted to a type that holds it | `x` equals it, both ways |
+| `let x = min(y, z)`, `max(y, z)`, `y - z` | `x <= y` and `x <= z`; the other way; `x <= y` |
+| `<` `<=` `>` `>=` `==` in `if`, `while`, `and`, `or`, `not` | what holds on each side. `a < min(y, z)` gives both |
+| `for i in a..b` | `a <= i` and `i + 1 <=` the end, a name of its own that equalled `b` when the loop began |
+| an access proved or past its `else` | that it lay inside: `a <= b` and `b <= length(v)`, `size(T) <= length(v)` |
+| `let p = v[a..b]`, with `a` constant | `length(p) + a <= length(v)`, and equal to `b` where `b` is a name |
+| `[T; n](v)` | `length` is `n`, and its `size <= length(v)` |
+
+- **Only proved arithmetic teaches.** What stands in `wrap` or `sat` does only where its ranges show that there was nothing to wrap.
+- **Forgetting.** An assignment drops what was known of the name. A loop first drops what was known of every name its body assigns, loops inside it
+  included, and only then learns its condition or its counter. Nothing is learned from a loop's having ended, since its `bound` may have ended it.
+  Where two ways meet, a fact stays if both had it, with the lesser `k`.
+- **Asking.** `a + k <= b` is proved by a chain of facts from `a` to `b` whose sum is at least `k`. The search takes as many rounds as there are names.
+  If a round more would still improve a sum, the facts contradict each other, and nothing is proved. Every compiler therefore answers alike.
+- **An index** `i` needs `0 <= i` and `i + 1 <= length(v)`; a part needs `0 <= a <= b <= length(v)`. `a - b` of unsigned numbers is proved by `b <= a`, so `R001` asks the facts too.
+- A sum of two unknowns is not followed. Take a part, and count from its start.
+
+## 3. Where a view may go
+
+- **A buffer ends with its function** (`E011`). A view is *the stack's* if it is a `stack(...)`, a part of one, read from a place where one was
+  stored, or given by a call that took one. It is not returned and not stored through a parameter. A call that takes one takes beside it no writable place that
+  can hold a view, unless that place is this function's stack too. So `put(&box, stack([u8; 64]))` is refused where it is called, whatever `put` does, and
+  `box.view = text` inside `put` is right. This is one bit for each name, whatever the order of statements, and nothing about it stands in an interface.
+- **Not in state, inputs, constants or cells** (`T008`), so what threads and releases share holds no view. Nor does a `foreign` signature, the stub's `foreign puck`
+  included (`T012`): those calls pass an address and a count, and who receives them claims.
+- **An export** takes a view as two integer arguments, address then length, and a `[T; N]` as one. Its result is at most two registers: a number, a view,
+  a number with `?`, or a `[T]?`, where `none` is the length −1, which no view has. A wider result, such as a struct of two views, stays inside its module,
+  and a cursor does its work across one. The interface records the element and whether it writes, so two sides that disagree have different hashes.
+- **Effects.** Reading through a view is `pure`, so a tick may call what only reads. Writing through one, `stack`, `claim` and `address` are node's, as `store` is now.
+  A compiler that moves or joins calls must treat one with a view as a read of memory; ours moves none.
+- A shader has no views: its buffers are indexed as now.
+
+## 4. Six pieces
+
+**`Http.put`.** Today it copies up to 65,536 bytes to wherever `at` says, and gives the new length. As a writer it adds a text whole or not at all, and the only way
+to what was written asks whether everything fitted, so it cannot be forgotten:
 
 ```puck
-  let first = digits(value + at, wrap(count - at), used)
-  at = wrap(at + load(u64, used))
-  if first == 18446744073709551615 or at >= count or load(u8, value + at) != 45 { return false }
-  at = wrap(at + 1)
+export struct Writer { to: &[u8] used: u64 full: bool }
+export fn put(w: &Writer, text: [u8]) {
+  let to = w.to
+  let used = w.used
+  let room = to[used..] else { return }                  // never so, and written says none if it is
+  if length(text) > length(room) {
+    w.full = true
+    return
+  }
+  for i in 0..length(text) bound 4294967295 { room[i] = text[i] }
+  w.used = used + length(text)
+}
+export fn written(w: &Writer) -> [u8]? {
+  if w.full { return none }
+  let text = w.to[0..w.used] else { return none }
+  return text
+}
+    // in head_of: 264 characters of known now end here, and nothing is sent
+    let extra = stack(Bytes.Writer)
+    extra.to = stack([u8; 256])
+    Bytes.put(&extra, "If-None-Match: \"")
+    Bytes.put(&extra, known)
+    Bytes.put(&extra, "\"\r\n")
+    let lines = Bytes.written(&extra) else { return 8 }
 ```
 
-As views there is no index, no `wrap` and no number that means something else. `Bytes.after(text, start) -> [u8]?` is what follows `start`.
+**`Http.head` and `content_range`.** Today five inner loops move `line_end`, `colon`, `value` and `value_end` through one buffer, and the range's three numbers are read with
+2^64 − 1 for "no number". `Bytes.follows(&r, text)` passes `text` if the cursor is at it:
 
 ```puck
-struct Digits { value: u64 rest: [u8] }
-fn digits(text: [u8]) -> Digits? {
+fn digits(r: &Cursor) -> u64? {
+  let text = r.rest
   var n: u64 = 0
-  while n < min(length(text), 19) bound 19 {
-    if text[n] < 48 or text[n] > 57 { break }
-    n = n + 1
-  }
-  let number = text[0..n] else { return none }            // the loop dropped what it knew of n: one compare
-  let value = Bytes.number(number) else { return none }
-  return Digits(value = value, rest = text[n..])
+  while n < min(length(text), 19) and text[n] >= 48 and text[n] <= 57 bound 19 { n = n + 1 }
+  let value = Bytes.number(text[0..n]) else { return none }              // nothing is known of n after its loop: one compare
+  r.rest = text[n..]
+  return value
 }
   // in content_range
-  let numbers = Bytes.after(value, "bytes ") else { return false }
-  let first = digits(numbers) else { return false }
-  let dash = Bytes.after(first.rest, "-") else { return false }
-```
-
-**`Http.head`.** Today five inner loops move `line_end`, `colon`, `value` and `value_end` through one buffer, then `Bytes.copy(info + 40, v + 1,
-wrap(count - 2))`. As views each line is cut from the rest, and the copy is proved to fit:
-
-```puck
-  while length(rest) > 2 bound 8192 {
-    let line = Bytes.cut(rest, 13) else { return 3 }
-    let field = Bytes.cut(line.before, 58) else { return 3 }
-    let value = trimmed(field.after)
-    if named(field.before, "etag") and length(value) >= 2 and length(value) <= 66 and value[0] == 34 and value[length(value) - 1] == 34 {
-      for i in 0..length(value) - 2 { to.tag[i] = value[i + 1] }        // at most 64, and tag is [u8; 64]
+  let first = digits(&r) else { return false }
+  if not Bytes.follows(&r, "-") { return false }
+  // in head
+  while length(r.rest) > 2 bound 8192 {
+    let field = stack(Cursor)
+    field.rest = Bytes.until(&r, 13) else { return 3 }
+    if not Bytes.follows(&r, "\n") { return 3 }
+    let name = Bytes.until(&field, 58) else { return 3 }
+    let value = trimmed(field.rest)
+    if named(name, "etag") and length(value) >= 2 and length(value) <= 66 and value[0] == 34 and value[length(value) - 1] == 34 {
+      let tag = value[1..length(value) - 1]
+      for i in 0..length(tag) { to.tag[i] = tag[i] }                     // at most 64, and to.tag is [u8; 64]
     }
-    rest = line.after[1..] else { return 3 }
   }
 ```
 
-**`Pkm.check` and its tables.** Today `import_at(image, i)` is `image + 96 + u64(i) * 80`, right only for a caller that has compared
-`tables(image)` with the length, and its fields are `load(u32, record + 64)`. As views the tables cannot be had without that compare:
+**`Release`'s line reader.** Today `lines` is a `ptr` to pairs of `u64` that the caller says has room for `capacity`, and every reader adds `text` back on.
 
 ```puck
-  if length(image) < size(Header) { return 1 }
+fn split(text: [u8], lines: &[[u8]]) -> u64? {
+  let r = stack(Cursor)
+  r.rest = text
+  var n: u64 = 0
+  while length(r.rest) > 0 bound 1048576 {
+    let line = Bytes.until(&r, 10) else { return none }
+    if length(line) == 0 or line[length(line) - 1] == 32 or n >= length(lines) { return none }
+    lines[n] = line
+    n = n + 1
+  }
+  return n
+}
+```
+
+**`Pkm.check` and its tables.** Today `import_at(image, i)` is `image + 96 + u64(i) * 80`, right only for a caller that has compared `tables(image)` with the length.
+Here there is no table without that compare, and the same `else` covers an image that lies out of line:
+
+```puck
+  let header = [Header; 1](image) else { return 1 }
   let tables = image[size(Header)..]
-  let imports = [Import; Header(image).imports](tables) else { return 1 }
-  let exports = [Export; Header(image).exports](tables[size(imports)..]) else { return 1 }      // size(imports) <= size(tables), from above
+  let imports = [Import; header[0].imports](tables) else { return 1 }
+  let exports = [Export; header[0].exports](tables[size(imports)..]) else { return 1 }
   for i in 0..length(imports) bound 268435456 { if imports[i].zero != 0 { return 10 } ... }
 ```
 
-**`Release`'s line reader.** Today `lines` is a `ptr` to pairs of `u64`, a start and a length, that the caller says has room for `capacity`,
-and every reader adds `text` back on. As views a line is a view, so `lines` is `&[[u8]]`:
+**`Xxh3.accumulate`.** The loop's condition is the bounds check, so it has no `else` at all. `n` is at most 15, so `k` begins at 121 at most of the secret's 192 bytes,
+has 71 or more, and is read by `load`, since 121 is no multiple of 8:
 
 ```puck
-  while length(rest) > 0 bound 1048576 {
-    let line = Bytes.cut(rest, 10) else { return 2 }
-    if length(line.before) == 0 or line.before[length(line.before) - 1] == 32 { return 9 }
-    if n >= length(lines) { return 1 }
-    lines[n] = line.before
+fn accumulate(lanes: &[u64; 8], stripes: [u8], from: u64, odd: u64) {
+  var rest = stripes
+  var n = from
+  while n < 16 and length(rest) >= 64 bound 16 {
+    let k = secret[n * 8 + (odd & 1)..]
+    let d0 = load(u64, rest)
+    let d1 = load(u64, rest[8..])
+    lanes[0] = wrap(lanes[0] + d1 + cross(d0 ^ load(u64, k)))
+    lanes[1] = wrap(lanes[1] + d0 + cross(d1 ^ load(u64, k[8..])))        // and six more
+    rest = rest[64..]
     n = n + 1
-    rest = line.after
-  }
-```
-
-**`Xxh3.accumulate`.** Today three `ptr`s and a count. As views the test that ends the loop is the bounds check, and constants prove the
-rest: `n` is at most 15, so the secret's part begins at 121 at most and has at least 71 bytes for the 64 of `Words`.
-
-```puck
-struct Words { w: [u64; 8] }
-fn accumulate(lanes: &Lanes, stripes: [Words], from: u64, odd: u64) {
-  for n in from..16 {
-    let d = stripes[n - from].w else { break }
-    let k = Words(secret[n * 8 + (odd & 1)..]).w
-    lanes.a[0] = wrap(lanes.a[0] + d[1] + cross(d[0] ^ k[0]))             // and seven more
   }
 }
 ```
 
-**`Reader`.** Today a read past the end gives 0 and sets `stopped`, which the node asks in 32 places and may forget in a 33rd. With `T?` it cannot be
-left out, and one read takes a record's whole fixed part, whose fields constants then prove:
+**`Reader`.** Today a read past the end gives 0 and sets `stopped`, which the node asks in 32 places and may forget in a 33rd. Inside one function the cursor is a `var`,
+and one question takes a record's whole fixed part, whose fields constants then prove:
 
 ```puck
-export struct Cursor { rest: [u8] }
-export fn next(r: &Cursor, count: u64) -> [u8; count]? {
-  let rest = r.rest
-  let part = rest[0..count] else { return none }
-  r.rest = rest[count..]
-  return part
-}
-    // in Inputs.read, each event: two questions, where five reads and one `stopped` were
-    let event = Reader.next(&r, 46) else { return 3001 }                // port, sender, sequence, length
-    let body = Reader.next(&r, u64(load(u32, event[42..]))) else { return 3001 }
+    let head = rest[0..46] else { return 3001 }                           // port, sender, sequence, length
+    let event = rest[46..46 + u64(load(u32, head[42..]))] else { return 3001 }
+    rest = rest[46 + length(event)..]
+    let sequence = load(u64, head[34..])
 ```
 
-So past the end is an answer, not a check. Every `else` above but one is a refusal its format asks for or a loop's end. The one is
-`text[0..n]` in `digits`.
+**What they ask for nothing.** Three `else`s in these can never be taken: in `put`, in `written`, and the compare in `digits`. The review rewrote the whole of `Release.manifest` and found 3 of
+26 accesses like that. `gpu.puck`'s extension list has none, once `stack([ptr; 8])` exists.
 
-## 3. What crosses
+**`src/node/plans.puck` is not converted.** There 37% of the accesses would need an `else` for what its own first pass proved: `order[i] < length(blocks)`, or
+that three sections fit in the plan. Those facts join two fields of a struct, and a function's facts end with it. As a later step a struct could state them:
+`struct Plan { blocks: &[Block] order: [u32 below length(blocks)] ... }`. The compiler would ask for the proof where `order` is stored, and give it
+wherever an element is read. It needs fields that nothing assigns once the struct is whole, or a later `blocks = ...` would make the old promise false, and that is
+why it is no part of this version. Until then `Plan` keeps its addresses.
 
-- **An export** takes a view as two integer arguments, address then length, and one with its length in its type as the address. A view result
-  or a `u32?` takes `rax` and `rdx`; the length of `none` is −1, which no view has. `Cut?` needs what `abi.md` §1 lets only a module's own
-  functions do, further results in slots the caller makes. A signature's text then lists its results, and an interface records the
-  element, whether it writes and where the length comes from, so two sides that disagree have different hashes.
-- **The OS** keeps its scalars. One function for each call in the OS module takes the view and gives `address(v)` and `u32(length(v))`. What
-  the OS answers is data: `buffer[0..got] else { return none }`.
-- **A fact does not cross a call.** A length in the type does, which is why `next` says `[u8; count]`.
+## 5. What it costs
 
-## 4. What it costs
-
-An `else` that leaves is one compare and one branch not taken. I wrote both forms in today's language, each `else` as its compare, and timed
-them (i5-8400, 5% load, the median of 61 trials, lowest and highest of three runs):
+An `else` that leaves is one compare and one branch not taken. Both forms stand in today's language in [`measured/`](measured), each `else` as its compare, and `Program.cs` there times
+them (i5-8400, 4 to 5% load, the median of 61 trials, lowest and highest of three runs):
 
 | Nanoseconds | Today | As views |
 |---|---|---|
-| A 286-byte response head | 1,563 to 1,569 | 1,860 to 1,868 |
-| `Xxh3.hash` of 4 KiB | 583 to 586 | 696; 667 to 669 with the addresses stepped |
+| A 286-byte response head, every search ended by its loop's condition | 1,540 to 1,547 | 1,045 to 1,047 |
+| The same, `until` leaving its loop by `return`, as §1 has it | 1,552 to 1,555 | 1,846 to 1,873 |
+| `Xxh3.hash` of 4 KiB, no `break` in either | 590 to 597 | 662 |
 
-Both parsers answered alike on 200,001 heads, all but one damaged. The compares are not what costs. Today's compiler keeps a `break` as a
-number it tests up to three times a turn, and what goes round a loop on the stack. By hand `accumulate`'s lanes stay as they are, its loop has 6
-instructions where today's has 13, and `Bytes.cut` takes 5 a byte where the loop of today's `digits` takes 36:
+Both parsers answered alike on 200,001 heads, all but one damaged. The first version had only the second row. The first is the fair one, and the views
+are a third faster there because text carries its length: today's `named` measures "content-length" again at every header, and the view parser made to do so takes 1,702. The 800 ns between the rows are today's lowering of a loop that is left early, a number tested
+up to three times a turn. The compiler job on loops removes it, and until it has, `until` costs the second row. In the hash the loop carries one value more than there are registers, so its `bound` lies on the stack,
+and `n * 8` is a multiplication each turn: the same job's. I have not shown which of the two takes the 70 ns.
 
-```
-stripe: cmp  rsi, rdx          ; stripes[n - from] else { break }        next:  cmp  byte [rdi + rax], dl     ; text[i], proved
-        jae  done                                                                je   found
-        ...                    ; eight lanes, [rsi + 8i] and [rcx + 8i]          inc  rax
-        add  rsi, 64                                                             cmp  rax, rsi                 ; i < length(text)
-        add  rcx, 8                                                              jb   next
-        cmp  rcx, r9           ; n in from..16
-        jne  stripe
-```
-
-**What the compiler learns.** (1) A type that is two values, or one when its length is in the type. (2) Facts beside the ranges in `Flow`, dropped and
-joined where those are, and searched as a graph. (3) `else` and `T?`, which become PIR's `if` and one more result. (4) Signatures with several results.
-(5) A PIR fact `within %i, %n` that makes no code and stops the interpreter when it is false, so the laws that put other proofs to it put
-these too: a wrong proof would be a hole, not a wrong number. The loops are the next compiler job's, with or without views.
-
-## 5. Where it comes from
-
-| Design | Taken | Left |
-|---|---|---|
-| [Wuffs](https://github.com/google/wuffs/blob/main/doc/note/facts.md) | an access is proved or refused; facts from named places only; no solver, so every compiler answers alike | naming each step's axiom; stating what a loop keeps (`inv`), which would save one compare above |
-| [ABCD](https://homes.cs.washington.edu/~bodik/ucb/research/pldi00.html), [Pentagons](https://microsoft.com/en-us/research/wp-content/uploads/2009/01/pentagons.pdf) | `a + k <= b` as a graph searched on demand; order beside intervals, which proved 83% of mscorlib's accesses | sums of two unknowns, which take the dearer octagons |
-| [Ada](http://www.ada-auth.org/standards/12rm/html/RM-4-1-1.html) and SPARK | a length that belongs to the value; slices | an exception where a check fails; proof by a solver |
-| [Rust](https://doc.rust-lang.org/std/primitive.slice.html) | two words; one kind that reads and one that writes; `let … else` | a panic on `v[i]`; lifetimes |
-| [Zig](https://ziglang.org/documentation/master/) | `T?` and its `orelse` | a check that depends on how it was built |
-| [Cyclone](https://www.cs.cornell.edu/Projects/cyclone/online-manual/main-screen003.html), [Checked C](https://github.com/checkedc/checkedc-fork/wiki/Bounds-declarations) | a length that is another parameter (`@numelts`, `count(n)`); plain pointers at the edge | arithmetic on a pointer with bounds; a check that stops the program |
-
-`cut` is Go's [`strings.Cut`](https://pkg.go.dev/strings#Cut).
+**What the compiler learns.** (1) A type that is two values, or one when its length is in the type. (2) Facts beside the ranges in `Flow`, joined and dropped
+where those are. (3) `else` and `T?`, which become PIR's `if` and one more result. (4) Exports with two results, which `spec/abi.md` §1 has and the compiler does not.
+(5) The stack's bit (§3). (6) An access proved by a condition is never run before it: `and` and `or` run some right sides early today, and one with an access must not be among them.
+(7) A PIR fact `within %i, %n` that makes no code and stops the interpreter when it is false, so `front/proofs-hold`, which puts random programs to today's proofs, puts these
+to it too. A wrong proof would be a hole, not a wrong number. A law `front/wrong-views` reads `wrong/` and comes with the first checker.
 
 ## 6. What it would not catch
 
-- **A wrong claim.** `[u8; n](p)` is believed, and so is each `load` and `store` through a `ptr`. A law would count both by module and let the numbers only fall.
-- **Memory that is gone:** a view of an object after `host.release`, or of a `stack` that a callee kept in a struct. Only returning one is refused.
-- **The wrong place inside.** `event[34..]` for `event[42..]` is proved, and so is a field nobody wrote, or one left from the line before.
-- **A `bound` that is too small.** The loop stops there and says nothing: `Bytes.equal` finds two texts equal that differ after 4 GiB. Once lengths are
-  known, a `bound` below one could need an `else` too. I would do that second.
-- **Two threads.** A view in memory is two words, so a reader can meet one's address with another's length. What threads share stays numbers.
-- **Bytes that change after they are checked.** The length is a copy and cannot.
+- **A wrong `claim`**, and each `load` and `store` through a `ptr` that is left.
+- **Memory that is gone:** a view of an object after `host.release`.
+- **The wrong place inside.** `head[34..]` for `head[42..]` is proved, and so is a field nobody wrote, or one left from the line before.
+- **A `bound` that is too small.** The loop stops there and says nothing: `Bytes.equal` finds two texts equal that differ after 4 GiB. Once lengths are known, a
+  `bound` below one could be refused. I would do that second.
 - **Overlap.** `choice.md` 20 forbids writing through one argument what another reads, and `puckc` does not check it yet.
+- **A right program it refuses:** one that passes a buffer of its own as scratch beside the caller's cursor (`E011`). None of the six does.
 
-## For the attack
+## 7. Where it comes from
 
-1. Can a chain of facts prove something false: across `wrap`, a signed number made unsigned, or a `var` that an inner loop assigns?
-2. Does an access's `else` read wrongly beside the `else` of `if` and of `match` (§10)?
-3. Is `[u8; count]` worth its place? Without it a second question follows each `Reader.next`, one that cannot fail.
+| Design | Taken | Left |
+|---|---|---|
+| [Wuffs](https://github.com/google/wuffs/blob/main/doc/note/facts.md) | an access is proved or refused; facts from named places only; no solver, so every compiler answers alike | naming each step's axiom; stating what a loop keeps (`inv`) |
+| [ABCD](https://homes.cs.washington.edu/~bodik/ucb/research/pldi00.html), [Pentagons](https://microsoft.com/en-us/research/wp-content/uploads/2009/01/pentagons.pdf) | `a + k <= b` as a graph searched on demand; order beside intervals, which proved 83% of mscorlib's accesses | sums of two unknowns, which take the dearer octagons |
+| [Ada](http://www.ada-auth.org/standards/12rm/html/RM-4-1-1.html) and SPARK | a length that belongs to the value; slices; §4's later step is a type predicate | an exception where a check fails; proof by a solver |
+| [Rust](https://doc.rust-lang.org/std/primitive.slice.html) | two words; one kind that reads and one that writes; `let … else` | a panic on `v[i]`; lifetimes |
+| [Zig](https://ziglang.org/documentation/master/) | `T?` | a check that depends on how it was built; `orelse` |
+| [Cyclone](https://www.cs.cornell.edu/Projects/cyclone/online-manual/main-screen003.html), [Checked C](https://github.com/checkedc/checkedc-fork/wiki/Bounds-declarations) | plain pointers at the edge | a length that is another parameter; a check that stops the program |
+
+## The review's 12 changes
+
+All are taken. Two are done another way than it proposes (1 and 6).
+
+| | Change | Here |
+|---|---|---|
+| 1 | a view has at most 2^47 bytes; `n <= size(v) / size(T)` | §1. **Not asked again at an export's entry:** its callers are modules whose checker kept the rule and whose interface hash agrees, and those that are not (`foreign`) pass no view. A compare there would be paid on every call for something already true |
+| 2 | a `for`'s end taken once; facts dropped for what a body assigns | §2, forgetting |
+| 3 | proved operations only, `0 <= i`, `a <= b`, exact `k`, a search that ends | §2 |
+| 4 | no `fixed`, `fixed32`, `snorm16` from bytes | §1, `T031`, with `bool`, `ptr` and views |
+| 5 | no forged views, none in state, no `stack` view that escapes | §1 and §3. The escape is caught at the call, so a function may keep what its caller may keep |
+| 6 | `address(v)` on `&[T]` alone, or counted | **Counted.** Most foreign calls only read: `send`, a path, the extension names. They would all need a writable view of what they must not write |
+| 7 | unaligned `load` and `store` apart from aligned `[T]` | §1 |
+| 8 | typed `stack`, `&[T; n](v)`, `&v[i]`, `v[i].key = x`, `[u8](v)`, a writer, `pure` | §1, §3, §4 |
+| 9 | no `[T; count]` from a parameter | gone; a local part does what `Reader.next` needed it for |
+| 10 | no value after `else`; only on `let` and assignment; it leaves | §1 |
+| 11 | no struct of views across an export | §3; `until` moves a cursor instead |
+| 12 | `Release`, `accumulate`, `Pkm.check` mended; the measured programs committed | §4 and `measured/` |
