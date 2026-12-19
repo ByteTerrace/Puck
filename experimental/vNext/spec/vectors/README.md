@@ -537,4 +537,4 @@ Laws beside one for each file: `pir/control-runs`, `pir/literals`, `pir/push-mat
 
 Of [release.md](../release.md): laws alone: std's hashes and signatures against .NET's and the outside references above.
 
-Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.
+Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/processor-floor`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.

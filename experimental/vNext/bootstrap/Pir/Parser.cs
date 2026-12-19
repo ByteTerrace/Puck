@@ -404,11 +404,11 @@ public sealed class Parser {
                 }
                 return new Const(One(type), lanes.ToArray());
             }
-            case "clmul": {
+            case "clmul" or "crc32": {
                 var x = Use();
                 Expect(",");
                 var y = Use();
-                return new MultiplyWide(One(PType.Of(Kind.U128)), x, y, true);
+                return op.Text == "clmul" ? new MultiplyWide(One(PType.Of(Kind.U128)), x, y, true) : new Checksum(One(PType.Of(Kind.U32)), x, y);
             }
             case "add" or "sub" or "mul" or "div" or "rem" or "min" or "max" or "and" or "or" or "xor" or "shl" or "shr" or "rotl" or "rotr": {
                 var mode = Mode.Proved;

@@ -42,6 +42,7 @@ Windows thunks save xmm registers above the outgoing arguments. From 1 MiB on th
 **Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
 `bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
 `clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.
+So does `crc32`, one instruction whose word may lie in memory.
 
 **Four words in a register.** A CPU `vec4<u32>` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled
 (`X64/Packed.cs`); every other vector is still its lanes. Operators have their packed instruction; what has none, such as a

@@ -167,6 +167,92 @@ public static unsafe class BitLaws {
         }
     }
 
+    /// <summary>The checksum's step against .NET's, with either operand a constant, the word in memory, and one value as both; and that it is linear, which is why it alone serves no table.</summary>
+    [Law("x86/crc32")]
+    public static void Crc32() {
+        var module = Pir.Parser.Parse("""
+            module checksums
+
+            fn @step(%h: u32, %x: u64) -> (u32) effect pure {
+              %r = crc32 %h, %x
+              return %r
+            }
+
+            fn @zero(%x: u64) -> (u32) effect pure {
+              %h = const u32 0
+              %r = crc32 %h, %x
+              return %r
+            }
+
+            fn @fixed(%h: u32) -> (u32) effect pure {
+              %x = const u64 13564551349226283307
+              %r = crc32 %h, %x
+              return %r
+            }
+
+            fn @itself(%h: u32) -> (u32) effect pure {
+              %x = convert u64, %h
+              %r = crc32 %h, %x
+              %s = xor %r, %h
+              return %s
+            }
+
+            fn @read(%p: ptr, %h: u32) -> (u32) effect node {
+              %x = load u64, %p + 3
+              %r = crc32 %h, %x
+              %y = load u64, %p + 11
+              %s = crc32 %r, %y
+              return %s
+            }
+            """);
+        Verifier.Verify(module);
+        using var native = Native.Load(module, [.. module.Functions.Select(f => f.Name)]);
+        var bytes = new byte[19];
+        var rng = new Random(3);
+        foreach (var x in Words(64, 300)) {
+            var h = (uint)rng.NextInt64();
+            Assert.Equal((BigInteger)BitOperations.Crc32C(h, x), Int.Crc32(h, x), $"crc32({h}, {x}) by its definition");
+            Assert.Equal((long)BitOperations.Crc32C(h, x), native.Call("step", h, (long)x), $"crc32({h}, {x})");
+            Assert.Equal((long)BitOperations.Crc32C(0, x), native.Call("zero", (long)x), $"crc32(0, {x})");
+            Assert.Equal((long)BitOperations.Crc32C((uint)x, 13564551349226283307), native.Call("fixed", (uint)x), $"crc32({(uint)x}, a constant)");
+            Assert.Equal((long)(BitOperations.Crc32C((uint)x, (uint)x) ^ (uint)x), native.Call("itself", (uint)x), $"crc32({(uint)x}, itself)");
+            rng.NextBytes(bytes);
+            fixed (byte* p = bytes) {
+                Assert.Equal((long)BitOperations.Crc32C(BitOperations.Crc32C(h, BitConverter.ToUInt64(bytes, 3)), BitConverter.ToUInt64(bytes, 11)), native.Call("read", (nint)p, h), "two words read");
+            }
+            Assert.Equal(0L, native.Call("zero", (long)x) ^ native.Call("zero", (long)(x ^ 0x5555)) ^ native.Call("zero", 0x5555), "what changes in the word changes the same bits, whatever the word");
+        }
+    }
+
+    /// <summary>crc32 in the language: RFC 3720's example by words, a constant, and the refusals.</summary>
+    [Law("front/crc32")]
+    public static void Checksums() {
+        var m = Lowered("""
+            module Sums
+            const first: u32 = crc32(0xFFFFFFFF, 0)
+            export fn rising(p: ptr) -> u32 {
+              var h: u32 = 0xFFFFFFFF
+              for i in 0..4 { h = crc32(h, load(u64, p + u64(i) * 8)) }
+              return ~h
+            }
+            export fn told() -> u32 { return first }
+            """);
+        using var native = Native.Load(m, ["rising", "told"]);
+        fixed (byte* p = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray()) {
+            Assert.Equal(0x46dd794eL, native.Call("rising", (nint)p), "the 32 bytes 0 to 31 (RFC 3720, appendix B.4)");
+        }
+        Assert.Equal((long)BitOperations.Crc32C(uint.MaxValue, 0UL), native.Call("told"), "a constant");
+        foreach (var (body, code, mended) in new[] {
+            ("fn f(h: u64, x: u64) -> u32 { return crc32(h, x) }", "T001", "crc32(u32(h), x)"), ("fn f(h: u32, x: u32) -> u32 { return crc32(h, x) }", "T001", "crc32(h, u64(x))"),
+            ("fn f(h: u32) -> u32 { return crc32(h) }", "T018", "crc32(h, 0)"), ("fn f(h: u32, x: u64) -> u64 { return crc32(h, x) }", "T001", "u64(crc32(h, x))"),
+            ("state { n: i32 = 0 }\ntick { n = 1 }\npass p: graphics(screen, clear = (0, 0, 0, 1)) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, f32(crc32(1, 2))) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3\n}", "E003", "f32(0)"),
+        }) {
+            var c = FrontLaws.Compile($"module M\n{body}\n");
+            Assert.Equal(code, c.Diagnostics[0].Code, $"{body}: {string.Join("\n", c.Diagnostics)}");
+            Assert.True(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics).Contains(mended, StringComparison.Ordinal), $"{body} mends to {mended}:\n{Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics)}");
+        }
+    }
+
     /// <summary>The product without carries in the language: a constant, what its range proves, a tick that calls it, and the refusals.</summary>
     [Law("front/clmul")]
     public static void Carryless() {

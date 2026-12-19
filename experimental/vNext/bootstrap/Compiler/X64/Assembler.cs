@@ -466,6 +466,9 @@ public sealed class Assembler {
     public void HighWord(Gpr d, Xmm s) => Packed(0x3A, 0x16, (int)s, d, 1, wide: true);
     /// <summary>The low words of both multiplied without carries, into all of d (pclmulqdq).</summary>
     public void MultiplyCarryless(Xmm d, Xmm s) => Packed(0x3A, 0x44, (int)d, (Gpr)s, 0);
+    /// <summary>CRC-32C of the low half of d and the eight bytes of s, into all of d.</summary>
+    public void Crc32(Gpr d, Gpr s) => Op(0xF2, true, 0x38, 0xF1, (int)d, s);
+    public void Crc32(Gpr d, Mem s) => Op(0xF2, true, 0x38, 0xF1, (int)d, s);
     /// <summary>One of the SHA extensions' steps (0F 38 CB to CD); two rounds read xmm0 besides.</summary>
     public void Sha256(int opcode, Xmm d, Xmm s) => Op(0, false, 0x38, opcode, (int)d, (Gpr)s);
     public void CpuId() { Byte(0x0F); Byte(0xA2); }

@@ -392,6 +392,9 @@ public static class Verifier {
                     Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "takes two u64 to a u128");
                     Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"takes two u64 to a u128, or two i64 to an i128, not {m.A.Type} and {m.B.Type} to {m.Result.Type}");
                     break;
+                case Checksum c:
+                    Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"takes a u32 and a u64 and gives a u32, not {c.State.Type} and {c.Word.Type} to {c.Result.Type}");
+                    break;
                 case Carry c:
                     Is(c.A.Type == PType.Of(Kind.U64) && c.B.Type == c.A.Type && c.In.Type == PType.Bool && c.Result.Type == c.A.Type && c.Out.Type == PType.Bool, $"takes two u64 and a bool and gives a u64 and a bool, not {c.A.Type}, {c.B.Type} and {c.In.Type}");
                     break;

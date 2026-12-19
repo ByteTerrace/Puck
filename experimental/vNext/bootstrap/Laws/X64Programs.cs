@@ -663,6 +663,10 @@ public static class X64Programs {
                     }
                     break;
                 case 14: {
+                    if (rng.Next(3) == 0) {
+                        Def("u32", $"crc32 %{Value("u32")}, %{(memory && rng.Next(2) == 0 ? Def("u64", $"load u64, %self + {8 * rng.Next(32)}") : Value("u64"))}");
+                        break;
+                    }
                     var word = Pick("u64", "i64");
                     Def(word == "u64" ? "u128" : "i128", $"{(word == "u64" && rng.Next(2) == 0 ? "clmul" : "mul.wide")} %{Value(word)}, %{Value(word)}");
                     break;

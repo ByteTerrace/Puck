@@ -12,6 +12,7 @@ public static class Rewrite {
             Const x => x with { Result = define(x.Result) },
             Binary x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
             MultiplyWide x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
+            Checksum x => x with { State = use(x.State), Word = use(x.Word), Result = define(x.Result) },
             Carry x => x with { A = use(x.A), B = use(x.B), In = use(x.In), Result = define(x.Result), Out = define(x.Out) },
             Unary x => x with { A = use(x.A), Result = define(x.Result) },
             Compare x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },

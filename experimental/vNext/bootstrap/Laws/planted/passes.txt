@@ -129,3 +129,9 @@ in: bootstrap/Compiler/X64/Wide.cs
 +         a.MoveWord(high, Xmm.X14);
 +         a.HighWord(low, Xmm.X14);
 laws: x86/
+
+bug: a checksum's state is put where its word still is
+in: bootstrap/Compiler/X64/Wide.cs
+-         if (In(word, d) && !Is(state, d)) {
++         if (In(word, d) && Is(state, d)) {
+laws: x86/

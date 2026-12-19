@@ -156,6 +156,9 @@ public static class Printer {
             case MultiplyWide m:
                 sb.Append(m.Result).Append(m.Carryless ? " = clmul " : " = mul.wide ").Append(m.A).Append(", ").Append(m.B);
                 break;
+            case Checksum c:
+                sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);
+                break;
             case Carry c:
                 sb.Append(c.Result).Append(", ").Append(c.Out).Append(c.Borrow ? " = sub.borrow " : " = add.carry ").Append(c.A).Append(", ").Append(c.B).Append(", ").Append(c.In);
                 break;

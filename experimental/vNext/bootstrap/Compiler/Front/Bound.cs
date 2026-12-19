@@ -67,6 +67,8 @@ public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
 /// <summary>The whole product of two words.</summary>
 public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
+/// <summary>CRC-32C of a state and eight bytes more.</summary>
+public sealed record ChecksumStep(Expr State, Expr Word) : Expr(Ty.U32) { public override bool Eager => State.Eager && Word.Eager; }
 /// <summary>a + b + in, or a - b - in, on u64: the word and what it carries out, as a record of the two.</summary>
 /// <summary>One of the processor's SHA-256 steps, and what it says of itself: node code's, since not every processor gives the same.</summary>
 public sealed record ShaStep(Sha256Op Op, Seq<Expr> Words) : Expr(Ty.Words) { public override bool Eager => false; }
