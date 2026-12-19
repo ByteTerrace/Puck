@@ -29,4 +29,13 @@ export fn sin(turns: fixed64) -> fixed64 { return wave(phase = raw(turns)) }
 
 example {
   sin(turns = -0.25) == -1
+  sin(turns = 1.125) == 0.70711
+}
+
+/// The cosine of an angle in turns.
+export fn cos(turns: fixed64) -> fixed64 { return wave(phase = wrap(raw(turns) + 16384)) }
+
+example {
+  cos(turns = 1.5) == -1
+  cos(turns = 0.25) == 0
 }

@@ -58,7 +58,8 @@ or restored (`LAY10`).
 
 A turn is one revolution. Take the low 16 raw bits of a `fixed64` angle as `p`, even for a
 negative angle. `Numbers.sin` returns the nearest integer to `65536 sin(2πp/65536)` as raw
-`fixed64`. The implementation reflects one quarter wave and evaluates the degree-17 Taylor
+`fixed64`. `Numbers.cos` uses the same rule with phase `(p + 16384) mod 65536`.
+The implementation reflects one quarter wave and evaluates the degree-17 Taylor
 polynomial with 48 fractional bits. Every phase rounds to the same integer as the real sine.
 The nearest half-step is more than 0.000005 raw units away.
 
