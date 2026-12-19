@@ -122,7 +122,35 @@ export fn pool_named(plan: ptr, name: ptr, count: u64) -> u32 {
   return 0xFFFFFFFF
 }
 
-// 0 when the plan is a world plan (kind 1, os 0) or a node plan for this platform (kind 2) whose code table and slots
+// Whether the block table at at, as block_fields walks it, lies before end: each block's name, the names it had, its fixed fields and its two
+// lists.
+fn blocks_inside(plan: ptr, from: u64, end: u64) -> bool {
+  var at = from
+  if wrap(at + 4) > end { return false }
+  let blocks = load(u32, plan + at)
+  if blocks > 65536 { return false }
+  at = wrap(at + 4)
+  for b in 0..blocks bound 65536 {
+    if wrap(at + 2) > end { return false }
+    at = text(plan, at)
+    if wrap(at + 2) > end { return false }
+    let was = load(u16, plan + at)
+    at = wrap(at + 2)
+    for w in 0..was {
+      if wrap(at + 2) > end { return false }
+      at = text(plan, at)
+    }
+    at = wrap(at + 52)
+    for list in 0..2 {
+      if wrap(at + 4) > end { return false }
+      at = wrap(wrap(at + 4) + 4 * u64(load(u32, plan + at)))
+    }
+    if at > end { return false }
+  }
+  return true
+}
+
+// 0 when the plan is a world plan (kind 1, os 0) or a node plan for this platform (kind 2) whose code table, slots and blocks
 // lie inside its length bytes; 1 when it is not a plan (PUCKPLN 01), 2 when it is neither, 3 when a list leaves its
 // bytes.
 export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
@@ -147,6 +175,7 @@ export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
     if m > 65536 or wrap(wrap(slots + 4) + 8 * m) > sim { return 3 }
     at = wrap(wrap(slots + 4) + 8 * m)
   }
+  if not blocks_inside(plan, at, sim) { return 3 }
   if kind == 2 and entry_code(plan) >= n { return 3 }
   if kind == 2 {
     // The budget's lists, inside the bytes: its time targets, then its pools.
