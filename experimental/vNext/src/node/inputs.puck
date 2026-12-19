@@ -86,7 +86,7 @@ fn read(r: ptr, t: u64, plan: ptr, seats_only: bool) -> u32 {
     let event = Reader.skip(r = r, count = u64(Reader.word(r = r)))
     if Reader.stopped(r = r) { return 3001 }
     if port != before { Last(last).some = 0 }
-    if (i > 0 and port < before or not grows(last = &Last(last), key = sequence)) and refused == 0 { refused = 3003 }
+    if ((i > 0 and port < before) or not grows(last = &Last(last), key = sequence)) and refused == 0 { refused = 3003 }
     before = port
     ported = true
   }

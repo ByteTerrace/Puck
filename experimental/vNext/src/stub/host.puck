@@ -13,7 +13,7 @@ import Http
 import Gates
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-interface checks it against Formats.
-const interface: [u8; 32] = (35, 178, 160, 81, 211, 24, 15, 225, 194, 146, 188, 209, 107, 53, 165, 245, 156, 87, 229, 213, 188, 128, 101, 27, 68, 26, 55, 88, 105, 51, 32, 85)
+const interface: [u8; 32] = [35, 178, 160, 81, 211, 24, 15, 225, 194, 146, 188, 209, 107, 53, 165, 245, 156, 87, 229, 213, 188, 128, 101, 27, 68, 26, 55, 88, 105, 51, 32, 85]
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
 // node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none), 40 the boot during run (ptr).

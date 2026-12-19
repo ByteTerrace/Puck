@@ -30,7 +30,7 @@ export fn good(boot: &Boot) -> bool {
     if i > 0 {
       let last = world(boot = address(boot), i = i - 1)
       let order = Bytes.order(a = address(Entry(last).family), a_count = u64(Entry(last).length), b = address(Entry(entry).family), b_count = u64(length))
-      if order > 0 or order == 0 and Bytes.order(a = last + 32, a_count = 32, b = entry + 32, b_count = 32) >= 0 { return false }
+      if order > 0 or (order == 0 and Bytes.order(a = last + 32, a_count = 32, b = entry + 32, b_count = 32) >= 0) { return false }
     }
     let count = Entry(entry).switches
     let end = wrap(offset + u64(count) * size(Scheduled))

@@ -6,7 +6,7 @@
 // canonical order, as xxh128sum prints them. Arithmetic is modulo 2^64.
 module Xxh3
 
-const secret: [u8; 192] = (
+const secret: [u8; 192] = [
   0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c,
   0xde, 0xd4, 0x6d, 0xe9, 0x83, 0x90, 0x97, 0xdb, 0x72, 0x40, 0xa4, 0xa4, 0xb7, 0xb3, 0x67, 0x1f,
   0xcb, 0x79, 0xe6, 0x4e, 0xcc, 0xc0, 0xe5, 0x78, 0x82, 0x5a, 0xd0, 0x7d, 0xcc, 0xff, 0x72, 0x21,
@@ -18,10 +18,10 @@ const secret: [u8; 192] = (
   0xea, 0xc5, 0xac, 0x83, 0x34, 0xd3, 0xeb, 0xc3, 0xc5, 0x81, 0xa0, 0xff, 0xfa, 0x13, 0x63, 0xeb,
   0x17, 0x0d, 0xdd, 0x51, 0xb7, 0xf0, 0xda, 0x49, 0xd3, 0x16, 0x55, 0x26, 0x29, 0xd4, 0x68, 0x9e,
   0x2b, 0x16, 0xbe, 0x58, 0x7d, 0x47, 0xa1, 0xfc, 0x8f, 0xf8, 0xb8, 0xd1, 0x7a, 0xd0, 0x31, 0xce,
-  0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e)
+  0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e]
 // PRIME32_3, PRIME64_1 to PRIME64_4, PRIME32_2, PRIME64_5 and PRIME32_1: what the eight lanes start from.
-const initial: [u64; 8] = (0xc2b2ae3d, 0x9e3779b185ebca87, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9,
-  0x85ebca77c2b2ae63, 0x85ebca77, 0x27d4eb2f165667c5, 0x9e3779b1)
+const initial: [u64; 8] = [0xc2b2ae3d, 0x9e3779b185ebca87, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9,
+  0x85ebca77c2b2ae63, 0x85ebca77, 0x27d4eb2f165667c5, 0x9e3779b1]
 const prime32_1: u64 = 0x9e3779b1
 const prime32_2: u64 = 0x85ebca77
 const prime64_1: u64 = 0x9e3779b185ebca87
@@ -41,15 +41,15 @@ fn fold(a: u64, b: u64) -> u64 {
 }
 
 fn avalanche(value: u64) -> u64 {
-  let x = wrap((value ^ value >> 37) * prime_mx1)
-  return x ^ x >> 32
+  let x = wrap((value ^ (value >> 37)) * prime_mx1)
+  return x ^ (x >> 32)
 }
 
 // XXH64's, which the shortest inputs take.
 fn avalanche_64(value: u64) -> u64 {
-  let x = wrap((value ^ value >> 33) * prime64_2)
-  let y = wrap((x ^ x >> 29) * prime64_3)
-  return y ^ y >> 32
+  let x = wrap((value ^ (value >> 33)) * prime64_2)
+  let y = wrap((x ^ (x >> 29)) * prime64_3)
+  return y ^ (y >> 32)
 }
 
 fn put(out: ptr, low: u64, high: u64) {
@@ -68,19 +68,19 @@ fn short(data: ptr, count: u64, out: ptr) {
 }
 
 fn to_3(data: ptr, count: u64, out: ptr) {
-  let all = u32(load(u8, data + wrap(count - 1))) | u32(count & 3) << 8 | u32(load(u8, data)) << 16 | u32(load(u8, data + (count >> 1))) << 24
+  let all = u32(load(u8, data + wrap(count - 1))) | (u32(count & 3) << 8) | (u32(load(u8, data)) << 16) | (u32(load(u8, data + (count >> 1))) << 24)
   let words = load(u32x4, address(secret))
   put(out = out, low = avalanche_64(value = u64(words.x ^ words.y ^ all)), high = avalanche_64(value = u64(words.z ^ words.w ^ rotl(bswap(all), 13))))
 }
 
 fn to_8(data: ptr, count: u64, out: ptr) {
-  let value = key(at = 16) ^ key(at = 24) ^ (u64(load(u32, data)) | u64(load(u32, data + wrap(count - 4))) << 32)
+  let value = key(at = 16) ^ key(at = 24) ^ (u64(load(u32, data)) | (u64(load(u32, data + wrap(count - 4))) << 32))
   let product = mul_wide(value, wrap(prime64_1 + count * 4))
   let first = wrap(u64(product))
   let high = wrap(u64(product >> 64) + first * 2)
-  let low = first ^ high >> 3
-  let mixed = wrap((low ^ low >> 35) * prime_mx2)
-  put(out = out, low = mixed ^ mixed >> 28, high = avalanche(value = high))
+  let low = first ^ (high >> 3)
+  let mixed = wrap((low ^ (low >> 35)) * prime_mx2)
+  put(out = out, low = mixed ^ (mixed >> 28), high = avalanche(value = high))
 }
 
 fn to_16(data: ptr, count: u64, out: ptr) {
@@ -164,7 +164,7 @@ fn scramble(lanes: ptr) {
   for i in 0..8 {
     let at = lanes + u64(i) * 8
     let x = load(u64, at)
-    store(u64, at, wrap((x ^ x >> 47 ^ key(at = 128 + u64(i) * 8)) * prime32_1))
+    store(u64, at, wrap((x ^ (x >> 47) ^ key(at = 128 + u64(i) * 8)) * prime32_1))
   }
 }
 
@@ -177,7 +177,7 @@ fn consume(lanes: ptr, data: ptr, count: u64) {
     let now = min(16 - taken, left)
     accumulate(lanes = lanes, data = at, under = address(secret) + taken * 8, count = now)
     if taken + now == 16 { scramble(lanes = lanes) }
-    store(u64, lanes + 64, taken + now & 15)
+    store(u64, lanes + 64, (taken + now) & 15)
     at = at + now * 64
     left = wrap(left - now)
   }

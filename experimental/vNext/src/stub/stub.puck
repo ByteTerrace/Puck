@@ -739,7 +739,7 @@ fn world_id(line: &Known) {
 // Whether record line a sorts before b: by family bytewise, then by nonce (spec/release.md §4).
 fn line_before(a: &Known, b: &Known) -> bool {
   let order = Bytes.order(a = address(a.family), a_count = u64(min(a.length, 64)), b = address(b.family), b_count = u64(min(b.length, 64)))
-  return order < 0 or order == 0 and Bytes.order(a = address(a.nonce), a_count = 16, b = address(b.nonce), b_count = 16) < 0
+  return order < 0 or (order == 0 and Bytes.order(a = address(a.nonce), a_count = 16, b = address(b.nonce), b_count = 16) < 0)
 }
 
 fn sort_lines(lines: ptr, n: u32) {
@@ -1467,7 +1467,7 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
 // Whether world entry a sorts before b: by family bytewise, then by identity.
 fn before(a: &Row, b: &Row) -> bool {
   let order = Bytes.order(a = address(a.entry.family), a_count = u64(min(a.entry.length, 64)), b = address(b.entry.family), b_count = u64(min(b.entry.length, 64)))
-  return order < 0 or order == 0 and Bytes.order(a = address(a.entry.world), a_count = 32, b = address(b.entry.world), b_count = 32) < 0
+  return order < 0 or (order == 0 and Bytes.order(a = address(a.entry.world), a_count = 32, b = address(b.entry.world), b_count = 32) < 0)
 }
 
 // Sorts n rows in place (insertion sort: n is at most Release.worlds_most).

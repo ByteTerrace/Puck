@@ -218,7 +218,7 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
     }
     let kind = u32(load(u8, e) & 0x7F)
     // the window moved (it may be on another monitor now), or RandR's screen, CRTC or output changed
-    if kind == 22 or OsBlock(os).randr_event != 0 and (kind == OsBlock(os).randr_event or kind == wrap(OsBlock(os).randr_event + 1)) {
+    if kind == 22 or (OsBlock(os).randr_event != 0 and (kind == OsBlock(os).randr_event or kind == wrap(OsBlock(os).randr_event + 1))) {
       OsBlock(os).display_dirty = 1
     }
     if kind == 22 {
@@ -227,7 +227,7 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
       if w != OsBlock(os).width or h != OsBlock(os).height {
         OsBlock(os).width = w
         OsBlock(os).height = h
-        put(host = host, os = os, ring = ring, kind = 7, code = 1, device = 0, value = i32((w & 0x7FFF) << 16 | (h & 0xFFFF)))
+        put(host = host, os = os, ring = ring, kind = 7, code = 1, device = 0, value = i32(((w & 0x7FFF) << 16) | (h & 0xFFFF)))
       }
     }
     if kind == 33 and load(u32, e + 12) == OsBlock(os).delete_atom { OsBlock(os).close = Close.asked }
@@ -583,7 +583,7 @@ export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
   let cycle = OsBlock(os).cycle
   if cycle == 0 { return false }
   let ask = stack(24)
-  store(u64, ask, u64(1 | (OsBlock(os).pipe & 31) << 1))
+  store(u64, ask, u64(1 | ((OsBlock(os).pipe & 31) << 1)))
   store(u64, ask + 8, 0)
   store(u64, ask + 16, 0)
   if libc_ioctl(at = OsBlock(os).fn_ioctl, fd = OsBlock(os).cards[OsBlock(os).card & 3], request = 0xC018643A, arg = ask) != 0 { return false }

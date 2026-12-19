@@ -1,7 +1,7 @@
 // Text as views (spec/lang.md §11): a cursor that moves over bytes, and a writer that says whether all of it fitted. No OS.
 module Texts
 
-const hex: [u8; 16] = (48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102)
+const hex: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
 
 export struct Cursor { rest: [u8] }
 export struct Writer { to: &[u8] used: u64 full: bool }

@@ -2,7 +2,7 @@
 // (bootstrap/Formats/Pkm.cs), each refusal given as its PKM number, and the fields the map reads.
 module Pkm
 
-const magic: [u8; 8] = (80, 85, 67, 75, 80, 75, 77, 1)
+const magic: [u8; 8] = [80, 85, 67, 75, 80, 75, 77, 1]
 
 fn pages(n: u64) -> u64 { return (min(n, 0xFFFFFFFF) + 4095) / 4096 * 4096 }
 fn align16(n: u64) -> u64 { return (min(n, 0xFFFFFFFFFF) + 15) / 16 * 16 }

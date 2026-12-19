@@ -9,7 +9,7 @@ struct Type { record: ptr bytes: u32 align: u32 depth: u32 zero: u32 }
 // A struct or array being walked: what is left of it, and where its next part is.
 struct Level { next: ptr left: u32 at: u32 step: u32 element: u32 }
 
-const widths: [u8; 15] = (0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 2, 4)
+const widths: [u8; 15] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 2, 4]
 const deepest: u32 = 16
 
 export fn room(length: u64) -> u64 { return wrap(size(View) + length * 6) }
@@ -47,14 +47,14 @@ export fn open(v: &View, space: u64, from: ptr, length: u64) -> u32 {
     let count = u64(Reader.word(r = r))
     let image = Reader.skip(r = r, count = count)
     if Reader.stopped(r = r) { return 2001 }
-    if count == 0 or offset + count > u64(v.bytes) or i > 0 and offset <= end { return 2012 }
+    if count == 0 or offset + count > u64(v.bytes) or (i > 0 and offset <= end) { return 2012 }
     end = offset + count
   }
   return if Reader.left(r = r) != 0 then 2099 else 0
 }
 
 // The scalars' kinds (spec/layout.md §4), and their bytes, which are their alignment too.
-fn scalar(kind: u32) -> bool { return kind >= 1 and kind <= 14 or kind == 22 or kind == 23 }
+fn scalar(kind: u32) -> bool { return (kind >= 1 and kind <= 14) or kind == 22 or kind == 23 }
 fn width(kind: u32) -> u32 { return if kind >= 22 then 16 else u32(widths[min(kind, 14)]) }
 
 // Reads type i, and gives its size and alignment by the state rule (spec/layout.md §2).
@@ -76,7 +76,7 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     if Reader.stopped(r = r) { return 2001 }
     if element >= i { return 2003 }
     let of = type_at(v = &v, i = element)
-    if kind == 16 and (count < 2 or count > 4 or not scalar(kind = load(u32, Type(of).record))) or count == 0 { return 2005 }
+    if (kind == 16 and (count < 2 or count > 4 or not scalar(kind = load(u32, Type(of).record)))) or count == 0 { return 2005 }
     let total = wrap(u64(count) * rounded(n = u64(Type(of).bytes), align = Type(of).align))
     if total > 0x7fffffff { return 2005 }
     Type(one).bytes = u32(total & 0x7fffffff)

@@ -4,7 +4,7 @@
 module Plan
 import Bytes
 
-const magic: [u8; 8] = (80, 85, 67, 75, 80, 76, 78, 1)
+const magic: [u8; 8] = [80, 85, 67, 75, 80, 76, 78, 1]
 
 fn text(plan: ptr, at: u64) -> u64 { return wrap(wrap(at + 2) + u64(load(u16, plan + at))) }
 

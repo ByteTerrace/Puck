@@ -546,7 +546,7 @@ export fn own_path(buffer: ptr, capacity: u32) -> u64 {
 foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2, the GUID of the policy for a file's embedded signature.
-const generic_verify: [u8; 16] = (107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238)
+const generic_verify: [u8; 16] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
 
 // What Windows says of the Authenticode signature of the file at path (WinVerifyTrust): 0 trusted, 0x800B0100 none, else why
 // not. It shows nothing and asks the network for nothing: no revocation (WTD_REVOCATION_CHECK_NONE), and only what is cached.

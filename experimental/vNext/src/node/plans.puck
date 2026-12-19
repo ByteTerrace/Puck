@@ -82,7 +82,7 @@ export fn open(p: &Plan, space: u64, from: ptr, length: u64) -> u32 {
   p.kind = Reader.word(r = r)
   p.os = Reader.word(r = r)
   if Reader.stopped(r = r) { return 1001 }
-  if not (p.kind == 1 and p.os == 0 or p.kind == 2 and (p.os == 1 or p.os == 2)) { return 1003 }
+  if not ((p.kind == 1 and p.os == 0) or (p.kind == 2 and (p.os == 1 or p.os == 2))) { return 1003 }
   for i in 0..3 { p.sections[i] = Reader.word(r = r) }
   let reserved = Reader.word(r = r)
   if Reader.stopped(r = r) { return 1001 }
@@ -416,11 +416,11 @@ fn placed(p: &Plan) -> u32 {
   }
   for i in 0..p.ports bound 1048576 {
     let port = p.port + u64(i) * size(Port)
-    if Port(port).capacity == 0 or Port(port).kind == 1 and Port(port).capacity != 1 { return 1016 }
+    if Port(port).capacity == 0 or (Port(port).kind == 1 and Port(port).capacity != 1) { return 1016 }
     let offset = u64(Port(port).offset)
     let entry = (u64(Port(port).most) + 23) & ~7
     if Port(port).kind == 1 {
-      if offset + (u64(Port(port).most) + 47 & ~7) > world { return 1008 }
+      if offset + ((u64(Port(port).most) + 47) & ~7) > world { return 1008 }
     } else {
       if offset + 48 > world { return 1008 }
       if u64(Port(port).capacity) > wrap(world - offset - 48) / max(entry, 1) { return 1008 }

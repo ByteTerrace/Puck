@@ -48,7 +48,7 @@ foreign c {
 // One WNDCLASSW for the platform thread. The cell's first three entries serve even the messages
 // before WM_NCCREATE. +24 is the class's window count (u32) and +28 its atom (u16). Gate 0 always belongs to the class (abi.md §6).
 cell callbacks
-const name: [u16; 5] = (80, 117, 99, 107, 0)
+const name: [u16; 5] = [80, 117, 99, 107, 0]
 const style: u32 = 0x00CF0000
 // The node's zeroed 4096 bytes per window. The HWND itself lives in the stub's handle table.
 const handle: u64 = 0
@@ -248,7 +248,7 @@ fn publish_size(os: ptr, extent: u64) {
 // A key goes down once however long it repeats, and comes up once: when it does, or when the keyboard goes to another window,
 // which will be told of the release instead (WM_KILLFOCUS).
 fn key(os: ptr, code: u64, down: bool) {
-  let word = os + keys_down + (code >> 6 & 3) * 8
+  let word = os + keys_down + ((code >> 6) & 3) * 8
   let bit = u64(1) << (code & 63)
   let held = load(u64, word)
   if down == ((held & bit) != 0) { return }
@@ -328,7 +328,7 @@ fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
 
 // Linux input-event-codes.h: match evdev ABS_X/Y, ABS_RX/RY and BTN_* by physical control.
 // XInput Y increases up, evdev Y down. No dead zone, binding or other seat policy here.
-const buttons: [u16; 16] = (544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0, 0, 304, 305, 307, 308)
+const buttons: [u16; 16] = [544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0, 0, 304, 305, 307, 308]
 fn changes(os: ptr, device: u32, last: ptr, now: ptr) {
   for a in 0..4 {
     let offset = 8 + a * 2

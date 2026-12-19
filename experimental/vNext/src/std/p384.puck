@@ -9,11 +9,11 @@ import Sha384
 import Bytes
 
 // The field prime p = 2^384 - 2^128 - 2^96 + 2^32 - 1, big-endian (FIPS 186-5's P-384, RFC 5903 §3.2).
-const prime: [u8; 48] = (255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255)
+const prime: [u8; 48] = [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]
 
 // The subgroup order n, and floor(n / 2), big-endian.
-const order: [u8; 48] = (255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 199, 99, 77, 129, 244, 55, 45, 223, 88, 26, 13, 178, 72, 176, 167, 122, 236, 236, 25, 106, 204, 197, 41, 115)
-const half: [u8; 48] = (127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 227, 177, 166, 192, 250, 27, 150, 239, 172, 13, 6, 217, 36, 88, 83, 189, 118, 118, 12, 181, 102, 98, 148, 185)
+const order: [u8; 48] = [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 199, 99, 77, 129, 244, 55, 45, 223, 88, 26, 13, 178, 72, 176, 167, 122, 236, 236, 25, 106, 204, 197, 41, 115]
+const half: [u8; 48] = [127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 227, 177, 166, 192, 250, 27, 150, 239, 172, 13, 6, 217, 36, 88, 83, 189, 118, 118, 12, 181, 102, 98, 148, 185]
 
 // -1, 0 or 1 as the 48-byte big-endian number at a is below, equal to or above table t.
 fn compare_order(a: ptr) -> i32 {
@@ -70,22 +70,22 @@ export fn check_point(point: ptr, length: u64) -> u32 {
 // Jacobian (X, Y, Z), 144 bytes, in the field's Montgomery form; Z = 0 is the point at infinity. Verification handles
 // public data only, so none of it runs in constant time.
 
-const p_words: [u64; 6] = (0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
-const n_words: [u64; 6] = (0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
+const p_words: [u64; 6] = [0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff]
+const n_words: [u64; 6] = [0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff]
 // R^2 mod p and mod n, R mod p and mod n (one in Montgomery form), b, Gx and Gy in Montgomery form, p - 2 and n - 2.
-const p_r2: [u64; 6] = (0xfffffffe00000001, 0x0000000200000000, 0xfffffffe00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000)
-const n_r2: [u64; 6] = (0x2d319b2419b409a9, 0xff3d81e5df1aa419, 0xbc3e483afcb82947, 0xd40d49174aab1cc5, 0x3fb05b7a28266895, 0x0c84ee012b39bf21)
-const p_one: [u64; 6] = (0xffffffff00000001, 0x00000000ffffffff, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000)
-const n_one: [u64; 6] = (0x1313e695333ad68d, 0xa7e5f24db74f5885, 0x389cb27e0bc8d220, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000)
-const b_m: [u64; 6] = (0x081188719d412dcc, 0xf729add87a4c32ec, 0x77f2209b1920022e, 0xe3374bee94938ae2, 0xb62b21f41f022094, 0xcd08114b604fbff9)
-const gx_m: [u64; 6] = (0x3dd0756649c0b528, 0x20e378e2a0d6ce38, 0x879c3afc541b4d6e, 0x6454868459a30eff, 0x812ff723614ede2b, 0x4d3aadc2299e1513)
-const gy_m: [u64; 6] = (0x23043dad4b03a4fe, 0xa1bfa8bf7bb4a9ac, 0x8bade7562e83b050, 0xc6c3521968f4ffd9, 0xdd8002263969a840, 0x2b78abc25a15c5e9)
-const p_minus2: [u64; 6] = (0x00000000fffffffd, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
-const n_minus2: [u64; 6] = (0xecec196accc52971, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff)
-const unit: [u64; 6] = (1, 0, 0, 0, 0, 0)
+const p_r2: [u64; 6] = [0xfffffffe00000001, 0x0000000200000000, 0xfffffffe00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000]
+const n_r2: [u64; 6] = [0x2d319b2419b409a9, 0xff3d81e5df1aa419, 0xbc3e483afcb82947, 0xd40d49174aab1cc5, 0x3fb05b7a28266895, 0x0c84ee012b39bf21]
+const p_one: [u64; 6] = [0xffffffff00000001, 0x00000000ffffffff, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000]
+const n_one: [u64; 6] = [0x1313e695333ad68d, 0xa7e5f24db74f5885, 0x389cb27e0bc8d220, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000]
+const b_m: [u64; 6] = [0x081188719d412dcc, 0xf729add87a4c32ec, 0x77f2209b1920022e, 0xe3374bee94938ae2, 0xb62b21f41f022094, 0xcd08114b604fbff9]
+const gx_m: [u64; 6] = [0x3dd0756649c0b528, 0x20e378e2a0d6ce38, 0x879c3afc541b4d6e, 0x6454868459a30eff, 0x812ff723614ede2b, 0x4d3aadc2299e1513]
+const gy_m: [u64; 6] = [0x23043dad4b03a4fe, 0xa1bfa8bf7bb4a9ac, 0x8bade7562e83b050, 0xc6c3521968f4ffd9, 0xdd8002263969a840, 0x2b78abc25a15c5e9]
+const p_minus2: [u64; 6] = [0x00000000fffffffd, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff]
+const n_minus2: [u64; 6] = [0xecec196accc52971, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff]
+const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
 // -m^-1 mod 2^64 for p and for n.
-const p_inverse: [u64; 1] = (0x100000001)
-const n_inverse: [u64; 1] = (0x6ed46089e88fdc45)
+const p_inverse: [u64; 1] = [0x100000001]
+const n_inverse: [u64; 1] = [0x6ed46089e88fdc45]
 
 fn word(a: ptr, i: u32) -> u64 { return load(u64, a + u64(i) * 8) }
 

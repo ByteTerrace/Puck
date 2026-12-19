@@ -240,7 +240,7 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
 
 // ---- text: what a refusal says in a log and a report, in printable ASCII
 
-const families: [u8; 24] = (80, 76, 78, 76, 65, 89, 73, 78, 80, 66, 85, 68, 80, 75, 77, 78, 79, 68, 63, 63, 63, 63, 63, 63)
+const families: [u8; 24] = [80, 76, 78, 76, 65, 89, 73, 78, 80, 66, 85, 68, 80, 75, 77, 78, 79, 68, 63, 63, 63, 63, 63, 63]
 
 fn said(code: Refusal) -> ptr {
   match code {
@@ -547,7 +547,7 @@ fn mapped(host: Host, g: &Generation) -> Refusal {
     let migrate = Plans.migrator_of(p = p, i = i)
     let call = if tick == 0xffffffff then null else host.export(handle = g.mapped, block = i, ordinal = tick)
     let carry = if migrate == 0xffffffff then null else host.export(handle = g.mapped, block = i, ordinal = migrate)
-    if tick != 0xffffffff and call == null or migrate != 0xffffffff and carry == null { return Refusal.exports }
+    if (tick != 0xffffffff and call == null) or (migrate != 0xffffffff and carry == null) { return Refusal.exports }
     Plans.bind(p = p, i = i, call = call, carry = carry)
   }
   return Refusal.none
@@ -786,7 +786,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   b.state = GenerationState.running
   w.current = w.candidate.generation
   // The frame may turn to the new plan now that it has a tick to show, and the old one's memory goes once it has.
-  let was = exchange(u64, address(w.shown), b.number << 2 | u64(min(w.candidate.generation, 2)))
+  let was = exchange(u64, address(w.shown), (b.number << 2) | u64(min(w.candidate.generation, 2)))
   a.state = GenerationState.retiring
   w.candidate.state = CandidateState.switched
   ring_worker(host = host, node = &node)
@@ -854,7 +854,7 @@ fn activate(host: Host, node: &State, w: &World, now: u64) {
   w.current = first
   w.generations[first].state = GenerationState.running
   paced(w = &w, g = &w.generations[first], at = now, t = w.tick)
-  let was = exchange(u64, address(w.shown), w.generations[first].number << 2 | u64(first))
+  let was = exchange(u64, address(w.shown), (w.generations[first].number << 2) | u64(first))
   w.save_at = sat(now + save_every)
   w.state = WorldState.active
   w.candidate.at = w.tick
@@ -877,7 +877,7 @@ fn ring_ticks(host: Host, node: &State) {
 fn collect(host: Host, node: &State, w: &World) {
   if w.state == WorldState.none { return }
   // Dormancy hands back even a ready candidate: there will be no switch tick.
-  if w.candidate.state == CandidateState.missed or w.state == WorldState.dormant and w.candidate.state == CandidateState.ready {
+  if w.candidate.state == CandidateState.missed or (w.state == WorldState.dormant and w.candidate.state == CandidateState.ready) {
     let j = min(w.candidate.generation, 2)
     refuse_prepare(host = host, w = &w, plan = address(w.generations[j].plan), code = if w.candidate.state == CandidateState.missed then Refusal.missed else Refusal.dormant)
     discard(host = host, node = &node, w = &w, g = &w.generations[j])
@@ -935,7 +935,7 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
   }
   Bytes.copy(to = address(w.release), from = address(w.offer.release), count = 32)
   let busy = w.reserved != 0 or crowded(node = &node)
-  if w.scheduled != 0 and (w.tick >= w.offer.at or busy and w.offer.at == wrap(w.resumed + 1)) {
+  if w.scheduled != 0 and (w.tick >= w.offer.at or (busy and w.offer.at == wrap(w.resumed + 1))) {
     refuse_prepare(host = host, w = &w, plan = plan, code = Refusal.missed)
     return true
   }
@@ -977,7 +977,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
     return
   }
   // A held file, and for a checkpoint a machine without the network or the room its plan needs now, say nothing of the world: ask again.
-  let passing = code == Refusal.busy or resumes and (code == Refusal.network or code == Refusal.room or code == Refusal.pages)
+  let passing = code == Refusal.busy or (resumes and (code == Refusal.network or code == Refusal.room or code == Refusal.pages))
   let now = host.now_ns()
   if passing and (w.until == 0 or now < w.until) {
     if w.until == 0 {
@@ -1467,7 +1467,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 // naming them after the tick in hand, both in the store. A world of devices gets the install record's line, so the next
 // run resumes it; a replay's world only says its checkpoint, which 'puck run --play ... --from' resumes.
 fn keep_world(host: Host, w: &World) {
-  if w.state != WorldState.active and w.state != WorldState.dormant or w.tick <= w.resumed { return }
+  if (w.state != WorldState.active and w.state != WorldState.dormant) or w.tick <= w.resumed { return }
   checkpointed(host = host, w = &w, g = &w.generations[min(w.current, 2)])
 }
 
