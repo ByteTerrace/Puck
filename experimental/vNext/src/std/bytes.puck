@@ -1,7 +1,7 @@
 /// Copies, comparisons, hex and decimals at bare addresses, for a module that has no views: the launcher, a platform's,
 /// and what reads a driver's or another program's memory. The modules Views and Texts do the same where the length is
 /// known. A count is in bytes, and nobody checks it.
-module Bytes
+raw module Bytes
 
 const digits: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
 

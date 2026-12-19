@@ -392,7 +392,9 @@ public sealed partial class Checker {
                 return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
-            case "claim": return Claimed(s);
+            case "claim":
+                NeedsRaw(s.Span, "claim", "take a view and slice it instead");
+                return Claimed(s);
             case "load": {
                 var type = MemoryType(first);
                 var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
@@ -405,6 +407,7 @@ public sealed partial class Checker {
             }
             case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Stand(s.Span, "0"));
             case "exchange" or "add" or "swap_if": {
+                NeedsRaw(s.Span, "an atomic on an address", "call a module that owns the shared word instead");
                 Node(s.Span, "it changes memory that threads share");
                 var type = MemoryType(first);
                 var word = type ?? Ty.U64;
@@ -490,7 +493,7 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown) {
             return a;
         }
-        if (name == "bswap" && a.Type == Ty.Words && where is not (Where.Shader or Where.Push)) {
+        if (name == "bswap" && a.Type == Ty.Words && where != Where.Shader) {
             return new Apply(a.Type, UnaryOp.Bswap, a);
         }
         if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 })) {
@@ -759,8 +762,8 @@ public sealed partial class Checker {
         }
         var leaf = Path(inner);
         if (leaf.IsUnknown) return UnknownValue;
-        if (indices.Count == 0 || leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
-            return Bad("E007", inner.Span, "show an indexed fixed number, bool or integer of at most 32 bits, or a vector of them", Stand(call.Span, "0"));
+        if (leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
+            return Bad("E007", inner.Span, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits or a vector of them", Stand(call.Span, "0"));
         }
         var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
         var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
@@ -771,28 +774,10 @@ public sealed partial class Checker {
     }
 
     Expr ShownValue(Syntax s, Syntax inner) {
-        if (where != Where.Push) {
-            if (where == Where.Shader) {
-                if (RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State, Type.HoldsArray: true } field) {
-                    return Sample(s, inner, field);
-                }
-                return Bad("E005", s.Span, "a shader reads state only through the push block; show it there", Replace(s.Span, inner.Text));
-            }
-            return Bad("E001", s.Span, $"shown gives a float to a push block, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
+        if (where != Where.Shader) {
+            return Bad("E001", s.Span, $"shown gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
-        var saved = where;
-        where = Where.Tick;  // the argument names live state, as the tick sees it
-        var value = Bind(inner, null);
-        where = saved;
-        if (value.Type.IsUnknown) {
-            return value;
-        }
-        if (value is not Read { Place: { Root.Kind: VariableKind.State } p }) {
-            return Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with it in the tick or the vertex", Stand(s.Span, "0"));
-        }
-        if (Presented(value.Type) is not { } type) {
-            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed64, i32 or u32", Stand(s.Span, "0"));
-        }
-        return new Shown(p, type);
+        return RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? Sample(s, inner, field)
+            : Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with what it gives", Stand(s.Span, "0"));
     }
 }

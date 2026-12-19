@@ -2,7 +2,7 @@
 // its commands, what of the optional extensions it and the surface have, and the surface's format.
 //
 // All of it is made once, on the thread that opens the window and before any other starts. Only the worker replaces a lost surface.
-module Device
+raw module Device
 import Bytes
 import Os
 import Vk

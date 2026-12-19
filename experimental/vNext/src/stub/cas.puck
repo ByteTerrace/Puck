@@ -6,7 +6,7 @@
 ///
 /// Paths are UTF-8 with /, which both systems take. The launcher and the selector ask `root_fits` of a root before
 /// anything else.
-module Cas
+raw module Cas
 import Os
 import Bytes
 import Sha256

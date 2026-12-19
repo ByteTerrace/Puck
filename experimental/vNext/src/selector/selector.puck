@@ -9,7 +9,7 @@
 //   selector install <store> <server> <channel> <digest>  the first install, from a stub digest pinned out of band
 //   selector setup <dir> <server> <channel> <digest>      a player's whole install: this selector placed in <dir>, then
 //                                                         the first install into it
-module Selector
+raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Sha256, Texts
 import Os
 import Bytes
 import Cpu

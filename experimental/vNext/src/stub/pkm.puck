@@ -37,6 +37,7 @@ export struct Image {
   extent: u32          /// the bytes it takes when it is mapped
   unwind_at: u32
   unwind: u32          /// its rows of 12 bytes
+  raw: bool            /// it uses bare addresses, which no world's may
 }
 
 /// What a slot asks for: an `ordinal` of an interface, or where the two thunks of a platform's function lie.
@@ -72,10 +73,10 @@ export fn export_at(image: &Image, ordinal: u32, export: &Export) -> bool {
 /// Takes `file` apart into `image`, refusing what does not hold together.
 export fn read(file: [u8], image: &Image) -> Refusal {
   let magic = load(u64, file) else { return Refusal.short }
-  if magic != 0x014D4B504B435550 { return Refusal.magic }
+  if magic != 0x024D4B504B435550 { return Refusal.magic }
   let head = file[0..96] else { return Refusal.short }
   if load(u32, head[8..]) != 96
-      or load(u32, head[12..]) != 0
+      or load(u32, head[12..]) > 1
       or load(u32, head[16..]) != 1
       or load(u32, head[20..]) != 4096 {
     return Refusal.header
@@ -89,6 +90,7 @@ export fn read(file: [u8], image: &Image) -> Refusal {
   if u64(load(u32, head[60..])) != constants_at or u64(load(u32, head[68..])) != slots_at { return Refusal.layout }
   let extent = wrap(slots_at + pages(n = u64(slots) * 8))
   if extent >= 2147479552 { return Refusal.extent }
+  image.raw = load(u32, head[12..]) == 1
   image.interface = head[24..56]
   image.slots = slots
   image.constants_at = u32(min(constants_at, extent))

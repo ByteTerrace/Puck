@@ -1,6 +1,6 @@
 /// The channel's client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request a connection. A server's word
 /// counts for nothing: an object is kept only if it hashes to its name.
-module Http
+raw module Http
 import Os
 import Bytes
 import Cas

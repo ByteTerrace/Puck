@@ -1,6 +1,6 @@
 /// A plan's code in memory, all of it or none: every image is checked, then every place is given, then every slot is
 /// filled (`spec/image.md` §5). Bare addresses, for mapped code is called and filled by them.
-module Map
+raw module Map
 import Os
 import Bytes
 import Cas
@@ -17,6 +17,7 @@ export enum Refusal: u32 {
   slot = 21            /// a slot does not go with its import
   interface = 22
   signature = 23
+  raw = 24             /// a world's image uses bare addresses
   pages = 100          /// the system gave no pages
   full = 101           /// the region for code has no room (BUD04)
 }
@@ -43,7 +44,7 @@ export fn map(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Refusal {
   let m = &mappings[0]
   Bytes.copy(to = address(m.plan), from = address(plan), count = size(Plan.Plan))
   let entries = claim(&[Entry], pages + size(Mapping), min(plan.codes, 4096))
-  var refused = check(root = root, code = plan.code, entries = &entries)
+  var refused = check(root = root, plan = &plan, entries = &entries)
   if refused == Refusal.none { refused = place(entries = &entries) }
   if refused == Refusal.none { refused = fill(entries = &entries) }
   if refused != Refusal.none {
@@ -55,9 +56,9 @@ export fn map(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Refusal {
   return Refusal.none
 }
 
-fn check(root: ptr, code: [u8], entries: &[Entry]) -> Refusal {
+fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
   let r = stack(Texts.Cursor)
-  r.rest = code
+  r.rest = plan.code
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
     let next = stack(Plan.Code)
@@ -71,6 +72,7 @@ fn check(root: ptr, code: [u8], entries: &[Entry]) -> Refusal {
     e.file = opened.rest
     let refused = Pkm.read(file = e.file, image = &e.image)
     if refused != Pkm.Refusal.none { return Refusal(u32(refused)) }
+    if e.image.raw and not plan.node { return Refusal.raw }
     if not paired(e = &e, codes = length(entries)) { return Refusal.slot }
   }
   return Refusal.none

@@ -4,7 +4,7 @@
 //
 // Streaming, as they are: begin, update, finish over a 408-byte context the caller owns, and hash for one buffer. The 16 bytes are in
 // canonical order, as xxh128sum prints them. Arithmetic is modulo 2^64.
-module Xxh3
+raw module Xxh3
 
 const secret: [u8; 192] = [
   0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c, 0xde, 0xd4, 0x6d,

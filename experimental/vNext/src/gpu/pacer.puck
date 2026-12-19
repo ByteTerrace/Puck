@@ -2,7 +2,7 @@
 // refreshed (Os) and when a wait for a present came back. It knows nothing of where they come from.
 //
 // The frame thread runs all of it and writes every field.
-module Pacer
+raw module Pacer
 
 export const timeout: u64 = 100000000         // the longest the frame thread waits for one thing (spec/frame.md §5): 100 ms
 export const wait_slack: u64 = 1000000        // host.wait ends at most this late (spec/abi.md §5)

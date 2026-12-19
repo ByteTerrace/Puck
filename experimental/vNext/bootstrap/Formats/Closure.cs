@@ -3,7 +3,7 @@ namespace Puck.Formats;
 /// <summary>
 /// A release's closure (spec/release.md §1): every product a listed plan names, transitively: the images of its code
 /// table, the layout descriptors of its blocks, seats, ports and exports, its frame programs, and what each frame program
-/// names (shaders and push layouts). A stub names nothing.
+/// names (shaders). A stub names nothing.
 /// </summary>
 public static class Closure {
     public static IReadOnlyList<Digest> Of(IEnumerable<Plan> plans, Func<Digest, byte[]> product) {
@@ -36,7 +36,6 @@ public static class Closure {
                 foreach (var pass in FrameProgram.Decode(product(f.Program)).Passes) {
                     Add(pass.Vertex);
                     Add(pass.Fragment);
-                    Add(pass.PushLayout);
                 }
             }
         }

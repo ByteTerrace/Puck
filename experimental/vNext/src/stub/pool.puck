@@ -1,6 +1,6 @@
 /// The pages that mapped code lies in: one region for as long as the launcher runs, as large as the first node's plan
 /// says (`spec/image.md` §5, `spec/budget.md` §5). Bare addresses, for they are pages of the system's.
-module Pool
+raw module Pool
 import Os
 
 struct Region {
