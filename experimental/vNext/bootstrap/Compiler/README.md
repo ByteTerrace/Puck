@@ -81,11 +81,12 @@ the checker proved stands. Sizes are in operations as the budget counts them (`s
 | The body | Goes in |
 |---|---|
 | 8 operations or fewer | always: the call costs as much |
-| up to 48, without loops or calls | also where an innermost loop calls it |
+| up to 48, without loops or calls once its own are in | also where an innermost loop calls it, and where all its calls together add 192 or fewer |
 | up to 256 | where all its calls together add 16 or fewer, a call of a function used nowhere else adding none |
 | over 256, or with a `stack` buffer | never: a buffer stays in a frame that ends with its call |
 
-A caller past 2,048 operations takes only the first kind, which bounds the allocator's work. A call of an import stays in an image, since
+A caller past 2,048 operations takes only the first kind, which bounds the allocator's work. So does one of 8 or fewer that is no entry: it goes into
+its own callers, and what it chooses between stays apart, each with registers of its own. A call of an import stays in an image, since
 the plan binds it and may bind it anew; in a program every binding is final, so there it inlines like any other. The functions an image
 is entered by keep their names, signatures, frames and unwind rows. The plan's tick operations and stack count the code that runs.
 The limits are from a sweep on std's SHA-256 and P-384 and the stub: higher ones made the stub up to twice as large and nothing faster.

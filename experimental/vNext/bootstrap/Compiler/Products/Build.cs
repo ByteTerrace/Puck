@@ -71,6 +71,11 @@ public static class Builder {
         BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module))), compiler, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
 
+    static Function Hollow(Function f) => f with {
+        ParamBindings = Seq<Puck.Pir.Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Puck.Pir.Binding?>.Empty, Effect = Effect.Present,
+        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }),
+    };
+
     static string Told(Syntax module) {
         var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));
         var examples = new Queue<Syntax>(module.All(SyntaxKind.Example));
@@ -91,16 +96,17 @@ public static class Builder {
         return told.Append('\n').ToString();
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null) {
+    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null, IReadOnlyList<Module>? reached = null) {
         var pir = stages.Run("lower", () => Lowering.Lower(symbol));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
         ulong ImportCost(External e, Func<InterfaceExport, byte> cost) => 1UL << Math.Min(62, (int)cost(imports[e.Library].Exports.First(x => x.Name == e.Symbol)));
         string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
-        var cpu = stages.Run("inline", () => Inliner.Run(pir, roots));
+        // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
+        var cpu = stages.Run("inline", () => Inliner.Run(pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() }, roots));
         Inliner.Refuse(cpu);
         var code = stages.Run("x86-64", () => Linker.Compile(cpu, roots, false, e => ImportCost(e, x => x.Stack)));
-        var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        var signatures = cpu.Functions.Select(f => pir.Functions.First(x => x.Name == f.Name) is { Effect: Effect.Gpu } shades ? f with { Effect = shades.Effect } : f).ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
             exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack)) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty } : null!).ToArray(),
@@ -109,8 +115,9 @@ public static class Builder {
         if (implemented is not null) {
             face = InterfaceChecker.Conform(face, implemented);
         }
-        // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined.
-        var shaders = symbol.Pass is null ? (Vertex: [], Fragment: []) : stages.Run("spir-v", () => (Vertex: SpirV.Backend.Compile(pir, symbol.Pass.Vertex!.Name), Fragment: SpirV.Backend.Compile(pir, symbol.Pass.Fragment!.Name)));
+        // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined, an import's too: no plan binds a shader.
+        var whole = symbol.Pass is null || reached is null or [] ? pir : Inliner.Reached(Linker.Merge([pir, .. reached], true), [symbol.Pass.Vertex!.Name, symbol.Pass.Fragment!.Name]) with { PushBlocks = pir.PushBlocks };
+        var shaders = symbol.Pass is null ? (Vertex: [], Fragment: []) : stages.Run("spir-v", () => (Vertex: SpirV.Backend.Compile(whole, symbol.Pass.Vertex!.Name), Fragment: SpirV.Backend.Compile(whole, symbol.Pass.Fragment!.Name)));
         return stages.Run("image", () => {
             var bytes = new Dictionary<Digest, byte[]>();
             Digest Add(byte[] b) {

@@ -29,6 +29,7 @@ public sealed partial class Checker {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
+        ["sqrt"] = 1, ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
         ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
@@ -138,6 +139,7 @@ public sealed partial class Checker {
     }
 
     Expr FunctionCall(Syntax s, FunctionSymbol f) {
+        f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s) ? twin : f;
         if (where == Where.Constant) {
             return Bad("A004", s.Span, "a constant is known when the module compiles, and a function runs later", Stand(s.Span, Zero(f.Result)));
         }
@@ -212,7 +214,7 @@ public sealed partial class Checker {
             if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {
                 return UnknownValue;
             }
-            var export = import.Exports.FirstOrDefault(x => x.Name == name);
+            var export = import.Exports.FirstOrDefault(x => x.Name == name + FunctionSymbol.Float) is { } twin && Floated(s) ? twin : import.Exports.FirstOrDefault(x => x.Name == name);
             if (export is null || name is "tick") {
                 return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
             }
@@ -221,13 +223,12 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             var args = Arguments(s, types);
-            var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, export.Parameters, export.Result, false, export.Effect, default);
+            var symbol = new ExternalSymbol($"{left.Text}.{export.Name}", Convention.Puck, left.Text, export.Name, null, export.Parameters, export.Result, false, export.Effect, default);
             Use(symbol);
             Noted(member.Span, left.Text, name, null, Uses.Calls);
             current.OutsideCalls.Add((symbol, s.Span));
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
-            current.OutsideGpu ??= (s.Span, $"'{symbol.Name}' of another module");
             if (export.Effect != Effect.Pure) {
                 current.Beyond ??= (s.Span, $"'{symbol.Name}' is not a pure module function");
             }
@@ -487,6 +488,7 @@ public sealed partial class Checker {
                 return new SymbolAddress(symbol);
             }
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
+            case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
@@ -649,6 +651,12 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown) {
             return a;
         }
+        if (a.Type.Pir is { Kind: Kind.Float32 } real) {
+            var whole = want?.Pir is { IsInt: true, Element: var e } && (e == PType.I32 || e == PType.U32) ? e : PType.I32;
+            Shades(s.Span, name);
+            return mode == Mode.Sat ? new Cast(new Ty.Plain(whole with { Lanes = real.Lanes }), name == "round" ? ConvertOp.Round : ConvertOp.Floor, a)
+                : Bad("R007", s.Span, $"a float may lie past every {whole}; write sat(...)", Replace(s.Span, $"sat({s.Text})"));
+        }
         if (a.Type.Pir is not { IsFixed: true } t) {
             return Bad("T001", inner.Span, $"'{name}' takes a fixed64, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
@@ -667,6 +675,31 @@ public sealed partial class Checker {
         }
         return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), mode == Mode.Sat ? ConvertOp.Narrow : ConvertOp.Wrap, new Cast(wide, op, a) { Range = range });
     }
+
+    /// <summary>Says that the function being checked is a shader's: what it computes here each device rounds its own way.</summary>
+    void Shades(Span span, string name) {
+        current.Shades ??= (span, name);
+        current.Effect |= Effect.Gpu;
+        current.Beyond ??= (span, $"'{name}' of a float is computed by a shader alone");
+    }
+
+    /// <summary>What a shader computes over a float32, or lane by lane over a vector of them (spec/lang.md §5).</summary>
+    Expr Shaded(Syntax s, string name, List<Argument> args, Ty? want) {
+        // A bare number takes the type that the others have; where all are bare, the one the place wants.
+        var types = args.Select(a => (Type: Unwrapped(() => Quiet().Bind(a.Value, null)).Type, Bare: Flexible(a.Value)))
+            .Select(a => !a.Bare ? a.Type : a.Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null).OfType<Ty>().ToList();
+        var type = types.FirstOrDefault(t => t.IsUnknown) ?? types.MaxBy(t => t.Pir?.Lanes ?? 0) ?? (want?.Pir is { Kind: Kind.Float32 } ? want : Ty.Float32);
+        if (!type.IsUnknown && (type.Pir is not { Kind: Kind.Float32 } t || name == "shade_angle" && t.Lanes != 2)) {
+            return Bad("T001", s.Span, $"{name} takes {(name == "shade_angle" ? "a float32x2" : "a float32 or a vector of them")}, as a shader has them, and this is {type}", Stand(s.Span, "0"));
+        }
+        // An edge of a step, or a power, may be one number for every lane.
+        var values = args.Select(a => Unwrapped(() => Bind(a.Value, type) is var v && v.Type == Ty.Float32 && name is "smoothstep" or "pow" ? v : Coerce(Bind(a.Value, type), type, a.Value.Span))).ToArray();
+        Shades(s.Span, name);
+        return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
+    }
+
+    /// <summary>Whether a call takes the float form of a function that has one: every call in a shader does, and any with a float.</summary>
+    bool Floated(Syntax s) => where == Where.Shader || ArgumentsOf(s).Any(a => !Flexible(a.Value) && Unwrapped(() => Quiet().Bind(a.Value, null)).Type.Pir?.Kind == Kind.Float32);
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {

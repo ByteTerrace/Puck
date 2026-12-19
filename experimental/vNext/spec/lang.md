@@ -42,7 +42,7 @@ The block sets the effect. In a tick, read state, input and constants by name. A
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
-Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
+Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. A stage calls the functions of its module, and those of an imported one, where all that they use is `bool`, `i32`, `u32` or `float32` and they read no memory: their code goes into the shader. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
 
 ### 2 · Narrowing and renaming
 
@@ -134,6 +134,13 @@ tick {
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
   low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed64` always saturates and needs neither.
+- **What a shader computes.** Over a `float32` or a vector of them, lane by lane: `sqrt(x)` (0 below 0), `fract(x)`, `smoothstep(from, to, x)`, `pow(x, y)`
+  of an `x` not below 0, and `exp(x)`. `sat(floor(x))` and `sat(round(x))` give the whole number, an `i32` or a `u32`, and the last one that there is
+  for a float past it. `shade_sin(turns)`, `shade_cos(turns)` and `shade_angle(v)`, in turns, are what a library's float forms stand on. Each device rounds
+  these its own way, so a function that uses one is a shader's: shaders call it, and such functions, and nothing else does (`E003`).
+- **One name, two bodies.** A function over fixed numbers may be followed by its float form: the same name and the same names of arguments, with `float32`
+  where the first has fixed numbers. A call in a shader gets the float form, as does any with a float among its arguments. Only shaders call one, so it takes and gives
+  vectors across modules.
 - **Whole products, and longer numbers.** `mul_wide(a, b)` is all of a product: a `u128` of two `u64`, an `i128` of two `i64`.
   `add_carry(a =, b =, carry =)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a =, b =, borrow =)` gives
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
@@ -209,8 +216,7 @@ platform implementations. For example, `raw module Launcher takes Files, Window`
 Files and Window. The same list serves every node with that entry. Without `takes` it admits no others.
 Only the entry's list counts. A world admits none, even if a module writes its own list.
 
-Code that reaches memory, the host or the OS. The effect is inferred, as everywhere, through every function and module on the way:
-a tick or a shader that reaches it is refused (law `front/effects`).
+The checker follows calls across modules and refuses a tick or shader that reaches raw memory, the host or the OS (`front/effects`).
 
 ```puck
 raw module Hello takes Words
@@ -335,8 +341,8 @@ tick {
 
 An index must lie inside the array (§11). A load starts with the range of its type. Bind it to a local to narrow it further.
 The usual arithmetic rules apply, including saturation of fixed numbers and explicit `sat` for integer overflow.
-`for i in 0..length(fish)` has the same bound and tick budget as `0..64`. A helper taking `school: [Fish]` or
-`school: [Fish; 64]` can read `fish[..]`. Only direct state assignments write in simulation. No address is observable.
+`for i in 0..length(fish)` costs the same as `0..64`. A tick passes `fish[..]` to `[Fish]` for reading or `&[Fish]` for writing.
+Without a requested type it only reads. `&fish[..]` explicitly requests writing.
 
 On edit the composer keeps unchanged arrays and extends them with zeroes, applying the usual element conversions
 where possible (`layout.md` §7). Shrinking or changing an element incompatibly requires a `migrate`. It reads only
@@ -443,7 +449,7 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 ```
 
 - Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
-- A function is node code unless it says `pure`. A pure one may read what it is given, and uses floats only where its signature has one.
+- Unless it says `pure`, a function is node code. A pure implementation may use scratch. Floats require a float in its signature.
 - `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds. It binds by the declared hash and retains its own raw mark (`plan.md` §1).
@@ -546,8 +552,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
 - **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
   (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
-  memory gives a read-only `[T; N]` in simulation or through a read-only view, and `&[T; N]` in writable node memory. `v[..]` gives the entire view.
-  `stack([u8; 64])` is up to 1 MiB of zeroed memory of the function's own, as `&[u8; 64]`,
+  memory gives `[T; N]` or, where writable (§6), `&[T; N]`. `v[..]` gives the whole view.
+  `stack([T; N])` gives `&[T; N]`, zeroed each time, up to 1 MiB charged to the stack (in simulation use state element types),
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
   checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both require a raw module.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
@@ -570,9 +576,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
-- Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
-- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call
-  what only reads through views. Writing through one is node code.
+- Overlapping views see writes in statement order.
+- Views stand in no state, input, constant, cell or foreign call. An export takes them and gives one view or number, optionally with `?` (`abi.md` §1).
 
 The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
 checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.
