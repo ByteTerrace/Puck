@@ -19,6 +19,7 @@ public static class Rewrite {
             Select x => x with { Cond = use(x.Cond), A = use(x.A), B = use(x.B), Result = define(x.Result) },
             Clamp x => x with { X = use(x.X), Lo = use(x.Lo), Hi = use(x.Hi), Result = define(x.Result) },
             Conversion x => x with { A = use(x.A), Result = define(x.Result) },
+            Shade x => x with { Args = Uses(x.Args), Result = define(x.Result) },
             Prove x => x with { A = use(x.A), Result = define(x.Result) },
             Construct x => x with { Parts = Uses(x.Parts), Result = define(x.Result) },
             Extract x => x with { Vector = use(x.Vector), Result = define(x.Result) },
