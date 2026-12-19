@@ -109,6 +109,8 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
     // One of the operands, unchanged.
     public static May Least(May a, May b) => a.Known && b.Known ? Between(Math.Min(a.Low, b.Low), Math.Min(a.High, b.High)) : Nothing;
     public static May Greatest(May a, May b) => -Least(-a, -b);
+    public static May Root(May a) => !a.Known || a.Low < 0 ? Nothing :
+        Between(Math.Max(0, MathF.BitDecrement(MathF.BitDecrement(MathF.Sqrt(a.Low)))), MathF.BitIncrement(MathF.BitIncrement(MathF.Sqrt(a.High))));
     public static May Magnitude(May a) => !a.Known ? Nothing : a.Low >= 0 ? a : a.High <= 0 ? -a : Between(0, Math.Max(-a.Low, a.High));
 
     // A whole number as a float32, correctly rounded either way.

@@ -93,7 +93,7 @@ public sealed record Carry(Value Result, Value Out, bool Borrow, Value A, Value 
 }
 
 /// <summary>The last four read a word as bits: its bytes in the other order, its ones, and the zeros above and below them (spec/arithmetic.md §3).</summary>
-public enum UnaryOp { Neg, Abs, Not, Bswap, Popcount, Lzcnt, Tzcnt }
+public enum UnaryOp { Neg, Abs, Sqrt, Isqrt, Not, Bswap, Popcount, Lzcnt, Tzcnt }
 
 /// <summary>What only a shader computes, over floats: bits that each device may round its own way (spec/pir.md §6). Floor and nearest give the whole number, the last that there is for one past it.</summary>
 public enum ShadeOp { Sqrt, Sin, Cos, Atan2, Pow, Exp, Fract, SmoothStep, Floor, Nearest }
@@ -129,7 +129,7 @@ public sealed record Clamp(Value Result, Value X, Value Lo, Value Hi) : Instr {
 /// Conversions: <c>convert</c> is the exact or defined conversion for the pair; <c>round</c>/<c>floor</c> take a
 /// fixed value to an integer; <c>narrow</c> saturates and <c>wrap</c> keeps the low bits (spec/arithmetic.md).
 /// </summary>
-public enum ConvertOp { Convert, Round, Floor, Narrow, Wrap }
+public enum ConvertOp { Convert, Round, Floor, Narrow, Wrap, Raw }
 
 public sealed record Conversion(Value Result, ConvertOp Op, Value A) : Instr {
     public override IEnumerable<Value> Defines => [Result];
@@ -219,6 +219,9 @@ public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
 public sealed record PushLoad(Value Result, string Block, string Member) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
+
+/// <summary>Ends a fragment without a colour: the last of an <c>if</c> that gives nothing (spec/pir.md §5).</summary>
+public sealed record Discard : Instr;
 
 /// <summary>The index-th u32 of the buffer that holds what the frame shows (spec/frame.md §3).</summary>
 public sealed record ShownLoad(Value Result, Value Index) : Instr {
