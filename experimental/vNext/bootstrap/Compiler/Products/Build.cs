@@ -9,9 +9,8 @@ namespace Puck.Compiler;
 
 /// <summary>A compile's stages and the time each took, in the order they first ran.</summary>
 public sealed class Stages {
-    readonly List<string> order = [];
-    readonly Dictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
-    public IEnumerable<(string Name, TimeSpan Time)> All => order.Select(n => (n, times[n]));
+    readonly OrderedDictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
+    public IEnumerable<(string Name, TimeSpan Time)> All => times.Select(t => (t.Key, t.Value));
 
     public T Run<T>(string stage, Func<T> work) {
         var start = Stopwatch.GetTimestamp();
@@ -22,13 +21,7 @@ public sealed class Stages {
         }
     }
 
-    public void Add(string stage, TimeSpan time) {
-        if (times.TryAdd(stage, time)) {
-            order.Add(stage);
-        } else {
-            times[stage] += time;
-        }
-    }
+    public void Add(string stage, TimeSpan time) => times[stage] = times.GetValueOrDefault(stage) + time;
 
     public override string ToString() => string.Join(", ", All.Select(s => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{s.Name} {s.Time.TotalMilliseconds:0.00}")));
 }
