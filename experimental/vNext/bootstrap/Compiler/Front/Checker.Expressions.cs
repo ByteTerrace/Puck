@@ -634,7 +634,7 @@ public sealed partial class Checker {
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
     MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => BindPlace(s, null)) is MemoryRead m ? m : null;
 
-    /// <summary>Whether an expression begins at a reference, a view or a struct over an address, so what it names lies in memory, or would.</summary>
+    /// <summary>The name or expression before all the indices and members.</summary>
     static Syntax RootOf(Syntax s) {
         var root = s;
         while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
@@ -1062,7 +1062,8 @@ public sealed partial class Checker {
     // ---- fitting a value to its place
 
     /// <summary>Whether two types are one, a predecessor's being the shape it has: its members, or the numbers its names had.</summary>
-    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
+    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Array left && b is Ty.Array right && left.Count == right.Count && Same(left.Element, right.Element))
+        || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
         && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)))
         || (a is Ty.Enum e && b is Ty.Enum f && Old(e.Name, e.Home) && e.Whole == f.Whole && e.Set == f.Set
             && e.Values.All(v => f.Successor(v.Name) is not { } w || w.Number == v.Number));

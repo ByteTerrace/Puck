@@ -40,7 +40,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>A migrate assigns every field once, from <c>old</c> (spec/lang.md §2).</summary>
+    /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
         module.Migrate = f;
@@ -56,7 +56,7 @@ public sealed partial class Checker {
         var missing = module.Fields.Where(x => !x.Variable.Type.HoldsArray && !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
-            Error("A002", s.Operator!.Value.Span, $"a migrate assigns every field once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
+            Error("A002", s.Operator!.Value.Span, $"a migrate assigns each field without arrays once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
         }
     }
 
@@ -108,7 +108,7 @@ public sealed partial class Checker {
             var old = previous.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
             return f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.HoldsArray && Same(Ty.FromLayout(b.Element), a.Element)
                 ? $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = old.{old.Key}[i] }}"
-                : $"  // {f.Variable.Name} starts at zero. Set its elements here.";
+                : $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
         });
         return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
     }
@@ -419,7 +419,7 @@ public sealed partial class Checker {
         value = Coerce(value, p.Type, right.Span);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
-                Error("A002", s.Span, $"a migrate assigns every field once, whole; '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
+                Error("A002", s.Span, $"a migrate assigns each field without arrays once, whole, and '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
                 return null;
             }
         }

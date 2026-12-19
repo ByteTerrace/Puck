@@ -55,7 +55,7 @@ public static unsafe partial class NodeLaws {
                     Assert.True(Offer(host, 0, running.Plan.Hash, now + 2), "shoal accepts an edit");
                 }
             };
-            host.Start(Boot(new BootWorld(of, first.Plan.Hash, default) { Checkpoint = saved }));
+            host.Start(Boot(new BootWorld(of, first.Plan.Hash, default) { Checkpoint = saved }) with { Record = saved.IsZero });
             Assert.Equal(0u, host.Finish(), "shoal quits cleanly");
             if (!saved.IsZero) {
                 Assert.True(host.Log.Any(l => l.EndsWith($"resumes after tick {played} from checkpoint {saved}", StringComparison.Ordinal)), "shoal resumed its saved tick");
@@ -73,6 +73,15 @@ public static unsafe partial class NodeLaws {
             var grid = first.Layouts[block.Layout].Locate("depth").Offset;
             Assert.Equal(8 * (int)played, model.Skip(grid).Take(256).Sum(b => (int)b), "each fish marked one cell per tick");
             Console.WriteLine($"shoal: tick {played}, {running.Plan.Budget.TickOps} operations, state {c.State}");
+            if (saved.IsZero) {
+                var tape = Digest.Parse(host.Log.Single(l => l.Contains(": recorded ", StringComparison.Ordinal)).Split(' ')[^1], "LAW", "shoal recording");
+                using var replay = new NodeHost(Product, MappedModules.Node.Value.Products, store: store);
+                replay.Between = () => { if (replay.Number("worlds[0]/state") == 3) replay.Quit(); };
+                replay.Start(Boot(new BootWorld(of, first.Plan.Hash, tape)));
+                Assert.Equal(0u, replay.Finish(), "shoal replay quits cleanly");
+                var end = $"checkpoint {InstallRecord.Of(store.Path).Worlds.Single().Newer} after tick {played}";
+                Assert.True(replay.Log.Any(l => l.EndsWith(end, StringComparison.Ordinal)), "shoal replay reaches the same checkpoint");
+            }
         }
     }
 

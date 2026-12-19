@@ -454,7 +454,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, $"this was reached through a view that only reads, and {ry} writes", Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
-        if (want is not Ty.View to || See(e) is not { } v || v.Type.Element != to.Element) {
+        if (want is not Ty.View to || See(e) is not { } v || !Same(v.Type.Element, to.Element)) {
             return null;
         }
         if (to.Writes && !v.Type.Writes) {
