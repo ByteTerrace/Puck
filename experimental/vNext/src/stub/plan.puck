@@ -1,0 +1,103 @@
+// The node plan (spec/plan.md §2) as the stub reads it: the header, the entry block and run ordinal, the code table
+// (each entry's ISA-1 image and its slots) and the arena's size. check walks every list the stub reads inside the plan's
+// bytes before any accessor is used.
+module Plan
+
+const magic: [u8; 8] = (80, 85, 67, 75, 80, 76, 78, 1)
+
+fn text(plan: ptr, at: u64) -> u64 { return wrap(wrap(at + 2) + u64(load(u16, plan + at))) }
+
+// The offset of the code table's count in the sim section's fixed fields.
+fn table(plan: ptr) -> u64 { return wrap(text(plan, 32) + 16) }
+
+export fn arena_size(plan: ptr) -> u32 { return load(u32, plan + text(plan, 32) + 4) }
+export fn entry_block(plan: ptr) -> u32 { return load(u32, plan + text(plan, 32) + 8) }
+export fn run_ordinal(plan: ptr) -> u32 { return load(u32, plan + text(plan, 32) + 12) }
+export fn code_count(plan: ptr) -> u32 { return load(u32, plan + table(plan)) }
+
+// The offset of code entry i's record (its image count), entries being walked from the table.
+export fn entry_at(plan: ptr, index: u32) -> u64 {
+  var at = wrap(table(plan) + 4)
+  for i in 0..index bound 65536 {
+    let k = u64(load(u32, plan + at))
+    let slots = wrap(wrap(at + 4) + k * 36)
+    at = wrap(wrap(slots + 4) + 8 * u64(load(u32, plan + slots)))
+  }
+  return at
+}
+
+// The 32-byte name of entry's image for ISA 1, or null if it has none.
+export fn image_of(plan: ptr, entry: u64) -> ptr {
+  let k = load(u32, plan + entry)
+  for i in 0..k bound 16 {
+    if load(u32, plan + entry + 4 + u64(i) * 36) == 1 { return plan + entry + 8 + u64(i) * 36 }
+  }
+  return null
+}
+
+export fn slot_count(plan: ptr, entry: u64) -> u32 { return load(u32, plan + entry + 4 + u64(load(u32, plan + entry)) * 36) }
+// Slot s's target (a code index, or 0xFFFFFFFF for a data cell) and ordinal.
+export fn slot_target(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 8 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
+export fn slot_ordinal(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 12 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
+
+// The offset of the entry block's layout field (its D, then offset, size, code, tick and migrate), walking the blocks
+// after the code table; 0 if there is no such block.
+fn entry_fields(plan: ptr) -> u64 {
+  var at = entry_at(plan, code_count(plan))
+  let blocks = load(u32, plan + at)
+  at = wrap(at + 4)
+  let wanted = entry_block(plan)
+  for b in 0..blocks bound 65536 {
+    at = text(plan, at)
+    let was = load(u16, plan + at)
+    at = wrap(at + 2)
+    for w in 0..was {
+      at = text(plan, at)
+    }
+    if b == wanted { return at }
+    at = wrap(wrap(at + 32) + 20)
+    at = wrap(wrap(at + 4) + 4 * u64(load(u32, plan + at)))
+    at = wrap(wrap(at + 4) + 4 * u64(load(u32, plan + at)))
+  }
+  return 0
+}
+
+// The code index of the entry block (the block whose image exports run), or 0xFFFFFFFF.
+export fn entry_code(plan: ptr) -> u32 {
+  let at = entry_fields(plan)
+  if at == 0 { return 0xFFFFFFFF }
+  return load(u32, plan + at + 40)
+}
+
+// The entry block's offset in the arena: run's arena is the arena's base plus it (spec/abi.md §1).
+export fn entry_offset(plan: ptr) -> u32 {
+  let at = entry_fields(plan)
+  if at == 0 { return 0 }
+  return load(u32, plan + at + 32)
+}
+
+// 0 when the plan is a node plan for this platform whose code table, slots and blocks lie inside its length bytes;
+// 1 when it is not a plan (PUCKPLN 01), 2 when it is not a node plan for this platform, 3 when a list leaves its bytes.
+export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
+  if length < 64 { return 3 }
+  for i in 0..8 {
+    if load(u8, plan + i) != magic[i] { return 1 }
+  }
+  if load(u32, plan + 8) != 2 or load(u32, plan + 12) != platform { return 2 }
+  let sim = 32 + u64(load(u32, plan + 16))
+  if sim > length or wrap(text(plan, 32) + 20) > sim { return 3 }
+  var at = wrap(table(plan) + 4)
+  let n = code_count(plan)
+  if n > 4096 { return 3 }
+  for i in 0..n bound 4096 {
+    if wrap(at + 4) > sim { return 3 }
+    let k = u64(load(u32, plan + at))
+    if k > 16 or wrap(wrap(at + 8) + k * 36) > sim { return 3 }
+    let slots = wrap(wrap(at + 4) + k * 36)
+    let m = u64(load(u32, plan + slots))
+    if m > 65536 or wrap(wrap(slots + 4) + 8 * m) > sim { return 3 }
+    at = wrap(wrap(slots + 4) + 8 * m)
+  }
+  if entry_code(plan) >= n { return 3 }
+  return 0
+}

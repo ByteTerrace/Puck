@@ -1,0 +1,205 @@
+// The stub's operating system on Linux: the console, files, memory, sockets, time, randomness and symbols, through libc
+// (System V). Its exports are the same as stub/win/os.puck's, so one stub links for either platform with one of the two.
+// Handles and sockets are the descriptor plus one, so 0 is "none" as on Windows.
+module Os
+
+foreign sysv "libc.so.6" {
+  fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+  fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
+  fn sys_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
+  fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
+  fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
+  fn sys_renameat2(from_dir: i32, from: ptr, to_dir: i32, to: ptr, flags: u32) -> i32 as "renameat2" version "GLIBC_2.28"
+  fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
+  fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
+  fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
+  fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+  fn sys_mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr as "mmap" version "GLIBC_2.2.5"
+  fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
+  fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
+  fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
+  fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
+  fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
+  fn sys_recv(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
+  fn sys_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
+  fn sys_getrandom(bytes: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
+  fn sys_nanosleep(time: ptr, rest: ptr) -> i32 as "nanosleep" version "GLIBC_2.2.5"
+  fn sys_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
+  fn sys_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
+}
+
+export fn platform() -> u32 { return 2 }
+
+// The platform's C convention (spec/abi.md §2): 1 sysv, 2 win64. The Linux stub's is sysv.
+export fn convention() -> u32 { return 1 }
+
+fn fd(of: u64) -> i32 { return i32(wrap(of - 1) & 0x7FFFFFFF) }
+
+fn handle(descriptor: i32) -> u64 {
+  if descriptor < 0 { return 0 }
+  return u64(descriptor) + 1
+}
+
+fn write_all(descriptor: i32, bytes: ptr, count: u64) -> bool {
+  var at: u64 = 0
+  while at < count bound 4294967295 {
+    let done = sys_write(descriptor, bytes + at, min(wrap(count - at), 1048576))
+    if done <= 0 { return false }
+    at = wrap(at + u64(done))
+  }
+  return true
+}
+
+// Writes count bytes to standard output; false if the OS refused.
+export fn out(bytes: ptr, count: u64) -> bool { return write_all(1, bytes, count) }
+
+// Opens an existing file for reading.
+export fn open_read(path: ptr) -> u64 { return handle(sys_open(path, 0x80000)) }
+
+// Creates a file that must not exist yet, for writing (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode 0644).
+export fn open_new(path: ptr) -> u64 { return handle(sys_open(path, 0x800C1, 420)) }
+
+export fn file_size(file: u64) -> u64 {
+  let end = sys_lseek(fd(file), 0, 2)
+  if end < 0 or sys_lseek(fd(file), 0, 0) != 0 { return 18446744073709551615 }
+  return u64(end)
+}
+
+// Reads up to count bytes; gives how many (0 at the end), or 0xFFFFFFFFFFFFFFFF if the OS refused.
+export fn read(file: u64, buffer: ptr, count: u64) -> u64 {
+  let got = sys_read(fd(file), buffer, min(count, 1048576))
+  if got < 0 { return 18446744073709551615 }
+  return u64(got)
+}
+
+export fn write(file: u64, bytes: ptr, count: u64) -> bool { return write_all(fd(file), bytes, count) }
+
+// Makes what was written durable before it is renamed into place.
+export fn sync(file: u64) -> bool { return sys_fsync(fd(file)) == 0 }
+
+export fn close(file: u64) { sys_close(fd(file)) }
+
+// Renames from to to: replacing an existing to (rename), or refusing to (renameat2 with RENAME_NOREPLACE). Linux makes
+// the rename durable only with the directory's fsync, sync_dir.
+export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
+  if replace { return sys_rename(from, to) == 0 }
+  return sys_renameat2(-100, from, -100, to, 1) == 0
+}
+
+// fsync of the directory itself, after a rename into it (spec/channel.md §4).
+export fn sync_dir(path: ptr) -> bool {
+  let directory = sys_open(path, 0x90000)
+  if directory < 0 { return false }
+  let synced = sys_fsync(directory) == 0
+  sys_close(directory)
+  return synced
+}
+
+export fn remove(path: ptr) -> bool { return sys_unlink(path) == 0 }
+
+// Creates a directory (mode 0755); true if it exists afterwards.
+export fn make_dir(path: ptr) -> bool {
+  if sys_mkdir(path, 493) == 0 { return true }
+  return load(i32, sys_errno()) == 17
+}
+
+// Zeroed read-write pages. munmap needs the length, so one page before them keeps it.
+export fn reserve(bytes: u64) -> ptr {
+  let length = wrap(min(bytes, 0xFFFFFFFFFF) + 4096 + 4095) / 4096 * 4096
+  let at = sys_mmap(null, length, 3, 0x22, -1, 0)
+  if u64(at) == 18446744073709551615 { return null }
+  store(u64, at, length)
+  return at + 4096
+}
+
+// Makes pages read and execute (executable) or read only; no page is ever writable and executable. x86-64 keeps
+// instruction caches coherent, so there is nothing to flush.
+export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
+  let protection: i32 = if executable then 5 else 1
+  return sys_mprotect(at, bytes, protection) == 0
+}
+
+export fn release(at: ptr) {
+  let base = ptr(wrap(u64(at) - 4096))
+  sys_munmap(base, load(u64, base))
+}
+
+// Linux unwinds through frame pointers (spec/image.md §2): nothing to register.
+export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
+
+// Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0.
+export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
+  let s = sys_socket(2, 0x80001, 6)
+  if s < 0 { return 0 }
+  let to = stack(16)
+  store(u16, to, 2)
+  store(u8, to + 2, u8((port >> 8) & 255))
+  store(u8, to + 3, u8(port & 255))
+  store(u8, to + 4, u8(ipv4 >> 24))
+  store(u8, to + 5, u8((ipv4 >> 16) & 255))
+  store(u8, to + 6, u8((ipv4 >> 8) & 255))
+  store(u8, to + 7, u8(ipv4 & 255))
+  if sys_connect(s, to, 16) != 0 {
+    sys_close(s)
+    return 0
+  }
+  return handle(s)
+}
+
+export fn send_all(s: u64, bytes: ptr, count: u64) -> bool {
+  var at: u64 = 0
+  while at < count bound 4294967295 {
+    let done = sys_send(fd(s), bytes + at, min(wrap(count - at), 1048576), 0x4000)
+    if done <= 0 { return false }
+    at = wrap(at + u64(done))
+  }
+  return true
+}
+
+// Receives up to count bytes; gives how many, 0 when the peer closed or on failure.
+export fn receive(s: u64, buffer: ptr, count: u64) -> u64 {
+  let got = sys_recv(fd(s), buffer, min(count, 1048576), 0)
+  if got <= 0 { return 0 }
+  return u64(got)
+}
+
+export fn close_socket(s: u64) { sys_close(fd(s)) }
+
+// Monotonic nanoseconds (CLOCK_MONOTONIC), for timing only, never simulation.
+export fn now_ns() -> u64 {
+  let time = stack(16)
+  sys_clock_gettime(1, time)
+  return wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * 1000000000 + u64(load(i64, time + 8) & 0x3FFFFFFF))
+}
+
+export fn random(buffer: ptr, count: u32) -> bool { return sys_getrandom(buffer, u64(count), 0) == i64(count) }
+
+export fn sleep_ms(milliseconds: u32) {
+  let time = stack(16)
+  store(i64, time, i64(milliseconds / 1000))
+  store(i64, time + 8, i64(milliseconds % 1000) * 1000000)
+  sys_nanosleep(time, null)
+}
+
+// The address of symbol in library (dlopen, dlsym), or null.
+export fn symbol(library: ptr, name: ptr) -> ptr {
+  let opened = sys_dlopen(library, 2)
+  if u64(opened) == 0 { return null }
+  return sys_dlsym(opened, name)
+}
+
+// The index-th argument (0 is the program), copied with a zero into buffer of capacity bytes; gives its length, or
+// 0xFFFFFFFFFFFFFFFF if there is none. start is the address of argc, argv follows it.
+export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
+  let count = load(u64, start)
+  if u64(index) >= count or capacity == 0 { return 18446744073709551615 }
+  let text = load(ptr, start + 8 + u64(index) * 8)
+  var n: u64 = 0
+  while load(u8, text + n) != 0 and wrap(n + 1) < capacity bound 65536 {
+    store(u8, buffer + n, load(u8, text + n))
+    n = wrap(n + 1)
+  }
+  store(u8, buffer + n, 0)
+  return n
+}
