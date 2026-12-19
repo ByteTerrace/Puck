@@ -1,0 +1,57 @@
+// Lines of ASCII made in a buffer: what the node logs and reports. A line that does not fit is cut.
+module text
+import bytes
+
+struct Line { start: ptr used: u64 room: u64 }
+
+// A line is 24 bytes, 8-aligned.
+export fn begin(line: &Line, buffer: ptr, room: u64) {
+  line.start = buffer
+  line.used = 0
+  line.room = room
+}
+
+export fn used(line: &Line) -> u64 { return line.used }
+
+export fn words(line: &Line, from: ptr, count: u64) {
+  let some = min(count, sat(line.room - line.used))
+  bytes.copy(line.start + line.used, from, some)
+  line.used = wrap(line.used + some)
+}
+
+export fn decimal(line: &Line, n: u64) {
+  let digits = stack(24)
+  var left = n
+  var at: u64 = 20
+  while at > 0 bound 20 {
+    at = at - 1
+    store(u8, digits + at, u8(left % 10) + 48)
+    left = left / 10
+    if left == 0 { break }
+  }
+  words(&line, digits + at, wrap(20 - at))
+}
+
+const digit: [u8; 16] = (48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102)
+
+export fn hex(line: &Line, from: ptr, count: u64) {
+  let two = stack(8)
+  for i in 0..count bound 4096 {
+    let x = load(u8, from + i)
+    store(u8, two, digit[x >> 4])
+    store(u8, two + 1, digit[x & 15])
+    words(&line, two, 2)
+  }
+}
+
+// A refusal's code (spec/README.md): its family in thousands, its number below, so 1005 is PLN05.
+const family: [u8; 24] = (80, 76, 78, 76, 65, 89, 73, 78, 80, 66, 85, 68, 80, 75, 77, 78, 79, 68, 65, 66, 73, 63, 63, 63)
+
+export fn code(line: &Line, n: u32) {
+  let which = min(max(n / 1000, 1) - 1, 7)
+  let three = stack(8)
+  for i in 0..3 { store(u8, three + i, family[which * 3 + i]) }
+  words(&line, three, 3)
+  if n % 1000 < 10 { words(&line, "0", 1) }
+  decimal(&line, u64(n % 1000))
+}

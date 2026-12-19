@@ -1,0 +1,74 @@
+// Runs of bytes: copied, cleared and compared, a word at a time.
+module bytes
+
+export fn copy(to: ptr, from: ptr, count: u64) {
+  var at: u64 = 0
+  var left = count
+  while left >= 8 bound 4294967295 {
+    store(u64, to + at, load(u64, from + at))
+    at = wrap(at + 8)
+    left = left - 8
+  }
+  while left > 0 bound 7 {
+    store(u8, to + at, load(u8, from + at))
+    at = wrap(at + 1)
+    left = left - 1
+  }
+}
+
+export fn clear(to: ptr, count: u64) {
+  var at: u64 = 0
+  var left = count
+  while left >= 8 bound 4294967295 {
+    store(u64, to + at, 0)
+    at = wrap(at + 8)
+    left = left - 8
+  }
+  while left > 0 bound 7 {
+    store(u8, to + at, 0)
+    at = wrap(at + 1)
+    left = left - 1
+  }
+}
+
+export fn same(a: ptr, b: ptr, count: u64) -> bool {
+  var at: u64 = 0
+  var left = count
+  while left >= 8 bound 4294967295 {
+    if load(u64, a + at) != load(u64, b + at) { return false }
+    at = wrap(at + 8)
+    left = left - 8
+  }
+  while left > 0 bound 7 {
+    if load(u8, a + at) != load(u8, b + at) { return false }
+    at = wrap(at + 1)
+    left = left - 1
+  }
+  return true
+}
+
+export fn zero(a: ptr, count: u64) -> bool {
+  var at: u64 = 0
+  var left = count
+  while left >= 8 bound 4294967295 {
+    if load(u64, a + at) != 0 { return false }
+    at = wrap(at + 8)
+    left = left - 8
+  }
+  while left > 0 bound 7 {
+    if load(u8, a + at) != 0 { return false }
+    at = wrap(at + 1)
+    left = left - 1
+  }
+  return true
+}
+
+// Bytewise order: -1, 0 or 1 as a comes before b, is b, or comes after it. A prefix comes first.
+export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 {
+  for i in 0..min(a_count, b_count) bound 4294967295 {
+    let x = load(u8, a + i)
+    let y = load(u8, b + i)
+    if x != y { return if x < y then -1 else 1 }
+  }
+  return if a_count == b_count then 0 else if a_count < b_count then -1 else 1
+}

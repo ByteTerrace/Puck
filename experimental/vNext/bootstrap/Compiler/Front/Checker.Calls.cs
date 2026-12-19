@@ -271,6 +271,9 @@ public sealed partial class Checker {
                 if (PlaceOf(first) is { } place) {
                     return new Retyped(Ty.Ptr, place.At);
                 }
+                if (first.Kind != SyntaxKind.Name && diagnostics.Any) {
+                    return UnknownValue;  // the place rests on something already refused
+                }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
                 if (constants.ContainsKey(symbol)) {
                     Constant(symbol, first.Span);
