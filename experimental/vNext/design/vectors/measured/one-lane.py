@@ -11,8 +11,9 @@ LANES = {"u8x32": ("u8", 32), "u32x8": ("u32", 8), "u64x4": ("u64", 4), "fixedx4
 ANY = "|".join(LANES)
 HELPERS = {
     "bits(": "fn bits(m: bool) -> u32 { return if m then 4294967295 else 0 }\n",
-    "even(": "fn even(a: u8, b: u8) -> u8 { return a }\n",
-    "odd(": "fn odd(a: u8, b: u8) -> u8 { return b }\n",
+    "unzip(": """struct Pairs { even: u8 odd: u8 }
+fn unzip(a: u8, b: u8) -> Pairs { return Pairs(even = a, odd = b) }
+""",
     "compress(": """fn compress(to: &[u32], v: u32, m: bool) -> u64? {
   if not m { return 0 }
   to[0] = v else { return none }
@@ -31,12 +32,14 @@ def argument(text, at):
 def one_lane(text):
     while m := re.search(rf"(?<!\w)load\(({ANY}), ", text):
         (lane, count), (view, end) = LANES[m[1]], argument(text, m.end())
-        bytes_of = re.search(r"\b(data|key|secret)\b", view) and lane != "u8"
-        value = f"load({lane}, {view}[0..{count * 8}])" if bytes_of else f"{view}[0..{count}][0]"
+        # Only XXH3 loads wider words from bytes. All other loads take their own element type.
+        value = f"load(u64, {view}[0..32])" if lane == "u64" else f"{view}[0..{count}][0]"
         text = text[:m.start()] + value + text[end:]
     while m := re.search(rf"(&?)\[({ANY}); (\d+)\]\(", text):
         view, end = argument(text, m.end())
-        text = text[:m.start()] + f"{m[1]}{view}[0..{LANES[m[2]][1] * int(m[3])}]" + text[end:]
+        # First demand enough underlying elements, then bound indexing by the number of groups.
+        size = LANES[m[2]][1] * int(m[3])
+        text = text[:m.start()] + f"{m[1]}{view}[0..{size}][0..{m[3]}]" + text[end:]
     text = re.sub(r"\((\w+)\.y, \1\.x, \1\.w, \1\.z\)", r"\1", text)
     text = re.sub(rf"\b({ANY})\b", lambda m: LANES[m[1]][0], text)
     return text + "".join(h for name, h in HELPERS.items() if name in text)
