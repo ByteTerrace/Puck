@@ -13,6 +13,8 @@ namespace Puck.Pir;
 public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
+    /// <summary>Told of each fact that a run puts to a value, with the value: how a law learns which were tried, and how near their ends.</summary>
+    public Action<Prove, BigInteger[]>? Tried { get; init; }
 
     /// <summary>The address the first buffer takes.</summary>
     const int Frames = 1 << 30;
@@ -123,6 +125,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             case Prove p: {
                 var v = V(p.A);
+                Tried?.Invoke(p, v);
                 if (v.Any(x => x < p.Low || x > p.High || (p.NotZero && x == 0))) {
                     throw new Refusal("PIR13", $"{p.Result} is proved from {p.Low} to {p.High}{(p.NotZero ? " and not zero" : "")} and holds {string.Join(", ", v)}; the front end's proof is wrong");
                 }
