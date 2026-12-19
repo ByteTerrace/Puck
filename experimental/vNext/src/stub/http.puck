@@ -108,8 +108,8 @@ fn digits(r: &Texts.Cursor) -> u64? {
 
 fn trimmed(text: [u8]) -> [u8] {
   var rest = text
-  while length(rest) > 0 and rest[0] == 32 bound 8192 { rest = rest[1..] }
-  while length(rest) > 0 and rest[length(rest) - 1] == 32 bound 8192 { rest = rest[0..length(rest) - 1] }
+  while length(rest) > 0 and rest[0] == 32 bound 16384 { rest = rest[1..] }
+  while length(rest) > 0 and rest[length(rest) - 1] == 32 bound 16384 { rest = rest[0..length(rest) - 1] }
   return rest
 }
 

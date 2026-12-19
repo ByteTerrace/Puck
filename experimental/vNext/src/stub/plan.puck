@@ -43,7 +43,7 @@ export fn next_code(r: &Texts.Cursor, code: &Code) -> bool {
   let images = Texts.word(r = &r) else { return false }
   var rest = Texts.take(r = &r, count = u64(images) * 36) else { return false }
   code.image = ""
-  while length(rest) > 0 bound 16 {
+  while length(rest) > 0 bound 4294967295 {
     let row = rest[0..36] else { break }
     if load(u32, row) == 1 {
       code.image = row[4..36]
