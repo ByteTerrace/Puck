@@ -1,0 +1,60 @@
+# Win32 platform
+
+`Win` implements [Os](../os.puck). The platform thread owns the window and dispatches its messages.
+Give each window a zeroed 4096-byte block and use the same block through `close`. `open` accepts a
+UTF-8 title. Client sizes are physical pixels. The process uses
+[per-monitor DPI awareness v2](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setprocessdpiawarenesscontext)
+so that the window owner and the swapchain worker see the same extent.
+
+All windows share one class and stub gate 0 (Win64, four arguments, [ABI §6](../../../spec/abi.md)).
+[WM_NCCREATE and GWLP_USERDATA](https://learn.microsoft.com/en-us/windows/win32/learnwin32/managing-application-state-)
+associate a window with its block. The node drains the surface before calling `close`. Only the last
+close unregisters the class and clears the gate. `host.sym` resolves the OS calls and the Vulkan loader.
+The GPU module asks for [VK_KHR_win32_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_win32_surface.html)
+through Os and receives a surface from the HWND in the stub's handle table.
+
+## Events
+
+`pump` borrows the [Os ring](../os.puck) for one call. The producer writes a complete event before
+publishing its count. The timestamp counts milliseconds since open. A full ring drops ordinary input.
+A pending close and the latest size can be delivered in a later pump. `size` also reports the initial
+extent and any synchronous change before the first pump.
+
+[Input §7](../../../spec/input.md#7-device-events) defines the event kinds, codes and packed values.
+
+[WM_CHAR](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-char) supplies UTF-16 code units.
+A surrogate pair may straddle pump calls. After dispatch the pump reads connected XInput gamepads in slot
+order and publishes changes. It checks absent slots once a second with
+[XInputGetCapabilities](https://learn.microsoft.com/en-us/windows/win32/api/xinput/nf-xinput-xinputgetcapabilities).
+It accepts controllers with [support for A and both left stick axes](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_capabilities)
+regardless of subtype, the same test as the Linux south button and absolute X and Y axes.
+The device field is the slot for pads and zero otherwise. Disconnect releases held controls.
+The node owns dead zones, seats and bindings.
+
+## Windows laws
+
+Run on an unlocked desktop from the repository root after checking load and leases.
+
+```powershell
+puck lease build --holder vnext-w2-win -- dotnet build experimental/vNext/vNext.slnx -c Release -warnaserror
+puck lease gpu --holder vnext-w2-win -- dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- os-win/ gpu-win/ --require os-win/ --require gpu-win/
+puck lease gpu --holder vnext-w2-win -- dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- gpu-win/present --require gpu-win/
+```
+
+The [laws](../../../bootstrap/Laws/WinLaws.cs) link the GUI stub and run a mapped node. The input law
+posts to its own window and supplies fixed XInput packets through the node's private copy of the symbol
+resolver. The window law also checks that a host with no libraries gets a refusal before opening a real window.
+Pixel checks read the composed client with
+[PrintWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow) after
+DwmFlush. The shape law also samples the offscreen image and compares GPU image digests from the Win and
+Linux compositions. `gpu-win/validated` requires the Khronos validation layer and checks for synchronization
+validation startup in all three child workloads.
+
+The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the installed slice via `puck run`,
+asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.
+The Scheduler and pacing laws raise their own windows for the measurement. The pacing law records 300 calls,
+requests 800×450 and 960×540 at frames 90 and 180, and measures refresh with
+[DwmGetCompositionTimingInfo](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo).
+Like `gpu-linux/present`, it excludes the first call and counts intervals over one refresh plus 1 ms and
+over 1.5 refreshes. The latter is a missed-vblank estimate. The law separately reports host wait completions
+and consecutive first-pixel intervals on each swapchain, where available. See [frame §6](../../../spec/frame.md).
