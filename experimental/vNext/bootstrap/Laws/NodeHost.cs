@@ -61,7 +61,10 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     });
 
-    readonly Native code = Native.Link(Modules.Value, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    /// <summary>The stub's modules but its entry, for a law that enters one of them alone.</summary>
+    internal static IReadOnlyList<Pir.Module> AllModules => Modules.Value;
+
+    readonly Native code = Native.Link(Modules.Value, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
     readonly nint directory;
 
     /// <summary>The HostTable as the stub makes it, read-only, over a store directory.</summary>

@@ -31,11 +31,22 @@ A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a qu
 
 The selector and stub read the same install record through `Cas.read_install`. Its bound covers
 the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
-the current release. Law `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches.
+the current release; `Cas.write_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
+`stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.
 
 On a duplicate write the store verifies the existing bytes. If they no longer match the name it replaces them atomically
 with the verified temporary file. Law `stub/quit-refusals` checks the genesis launch after each refusal and the relaunch
 after writing a fresh checkpoint over a corrupt snapshot.
+
+## Records under a reader
+
+`Cas.write_record` is the one way a record (the install record, a staged stub, the selector's copy) is replaced. On Windows
+the os module renames with POSIX semantics, so a reader that shares deletion is no obstacle, and `Cas` waits up to half a
+second for one that does not, then refuses (`REL23`, `spec/release.md` §4). `ready` touches no file: it starts
+the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`
+tries a last time. Laws `stub/record-held`, `stub/promote-held`, `stub/checkpoint-held`, `stub/selector-held`,
+`stub/ready-no-files` (what `ready`, `wait` and `quiescent` can reach, by the stub's calls) and `stub/ready-time`. On the Surface
+(i7-1255U, 2026-12-18) `ready` takes 22 to 42 us, the record held or free.
 
 ## Measurement (M3)
 

@@ -71,7 +71,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> bool {
     }
     at = wrap(end + 1)
   }
-  return Cas.install_fits(length) and Cas.write_record(root, "install", out, length)
+  return Cas.write_install(root, out, length)
 }
 
 // <store>/stubs/<hex>/puck(.exe) into path.
@@ -211,7 +211,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
   for round in 0..16 {
     let count = Cas.read_install(root, record)
     if count == 18446744073709551615 {
-      say("refused: there is no install record\n")
+      say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
       return 1
     }
     let active = value_of(record, count, "active ")
@@ -226,7 +226,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
     if not Bytes.equal(trial, address(zeros), 64) {
       if load(u8, attempts) == 48 {
         // The trial's one attempt: attempts 1 first, so a crash cannot loop.
-        if not rewrite(root, record, count, true) { return refused("refused: the install record could not be written") }
+        if not rewrite(root, record, count, true) { return refused("refused REL23: the install record could not be replaced") }
         stub_path(root, staged, path)
         var promoted = false
         var code: u32 = 1
@@ -243,13 +243,13 @@ fn launch(root: ptr, server: ptr) -> u32 {
           Os.out(staged, 64)
           say("\n")
           let after = Cas.read_install(root, record)
-          if after == 18446744073709551615 or not rewrite(root, record, after, false) { return refused("refused: the install record could not be written") }
+          if after == 18446744073709551615 or not rewrite(root, record, after, false) { return refused("refused REL23: the install record could not be replaced") }
         }
       } else {
         say("rolled back the trial stub ")
         Os.out(staged, 64)
         say("\n")
-        if not rewrite(root, record, count, false) { return refused("refused: the install record could not be written") }
+        if not rewrite(root, record, count, false) { return refused("refused REL23: the install record could not be replaced") }
       }
     } else {
       let named = stack(80)
@@ -287,6 +287,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
   if Cas.open_object(root, digest, view, length) != 0 { return 1 }
+  if not Cas.may_follow(root, digest) { return refused("refused REL27: the stub's signature is not as good as the selector's") }
   // Run it from tmp first; only an accepted install keeps it under stubs/.
   let trying = stack(256)
   let t = Bytes.append(trying, 0, "tmp/")

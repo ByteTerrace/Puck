@@ -116,6 +116,9 @@ checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's wo
                                   by WorldId, each once
 ```
 
+A record is at most 37,712 bytes: up to nine header lines, 120 world lines and 120 checkpoint lines, each line at most 168
+bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
+
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
 (`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
 gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
@@ -140,6 +143,38 @@ names it, and the replay resumes after its tick with the recording's next tick, 
 tick behind it. The checkpoint must be in the store, whole, of the recording's world, with its plan and snapshot in the
 store, or the run is refused before it starts.
 
+**A record another program reads.** The record is replaced while scanners, backups and tools may have it open. Linux
+replaces a file under any reader. On Windows it depends on how the reader opened it (measured on build 26300, NTFS, 20
+times each, the same every time):
+
+| The replacement | Nobody reads | A reader that shares deletion | A reader that does not |
+|---|---|---|---|
+| `MoveFileExW`, `MOVEFILE_REPLACE_EXISTING` | replaced | error 5 | error 5 |
+| `FileRenameInfoEx`, replace | replaced | error 5 | error 5 |
+| `FileRenameInfoEx`, replace and POSIX semantics | replaced | replaced | error 32 |
+| `ReplaceFileW` | replaced | replaced | error 32 |
+
+So the store renames with POSIX semantics and then flushes the file: the reader goes on reading the old bytes, and the
+next one to open the name gets the new. `ReplaceFileW` does no more and needs the old file to exist. (`MoveFileEx`
+remains for a file system without those semantics.) Under a reader that does not share deletion nothing works until it
+lets go, so a writer tries again every 10 ms for up to half a second and then refuses with `REL23`, the old record whole.
+Every record and every staged stub is written this way.
+
+The half second comes from the time a closing program has. Windows ends it 5 s after a console's close, logoff or shutdown
+event (`SPI_GETHUNGAPPTIMEOUT` and `SPI_GETWAITTOKILLTIMEOUT`, 5,000 ms by default:
+[HandlerRoutine, Timeouts](https://learn.microsoft.com/en-us/windows/console/handlerroutine#timeouts)), and a window may delay
+`WM_ENDSESSION` as long
+([Shutdown changes for Windows Vista](https://learn.microsoft.com/en-us/windows/win32/shutdown/shutdown-changes-for-windows-vista)).
+In that time a quit may wait for a promotion's try under way, write four worlds' checkpoint lines and try the promotion
+once more: six waits, 3 s at most, with 2 s left for the work. A user may set the system's times shorter.
+
+The acknowledgement of a trial touches no file on the node's thread: `host.ready` only starts a thread of the stub's, the
+promoter, which makes it. Each try that fails says `REL23`; the promoter rests 0.5 s after the first and
+twice as long after each next, up to 8 s, until the node ends, and the stub tries a last time once it has returned. One lock
+covers each reading and replacement of the record by the promoter, `host.checkpoint` and that last try. Only a program that
+holds the record through all of that, or a crash before a try succeeds, leaves the stub a trial, which the next launch
+rolls back; the log says so. A try that succeeds says `promoted the trial stub {sha256}`.
+
 With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
 shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a
 player's whole install: it places the selector in `<dir>` and runs the first install there, the record naming the server.
@@ -163,13 +198,66 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 (`bootstrap/Executables`, one `ExecutableImage` for both); the PE writer's **subsystem is a parameter**:
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
+The stub and the selector of a release are linked with the release's identity (`spec/executables.md` §3): its product and
+company, and a version, `puckc link --subsystem gui --product Puck --company ByteTerrace --version 0.0.0.0`.
+
+Nobody types a release's version: `puck-channel release` stamps it into the Windows stub. It is `0.0.{sequence >> 16}.{sequence &
+65535}`, which keeps every sequence to 4294967295 apart and in order, and its text is `sequence {n}, parent {16 hex}`, the
+start of the parent manifest's name: the manifest names the stub by its hash, so the stub cannot name that manifest. The
+stamp replaces `.rsrc`, the file's last section, and the PE writer lays the file out again, so the result is byte for byte what `puckc link` writes with that `--version` and
+`--version-text`. A stub that differs from the parent release's in its version alone is not a new stub: the release keeps the
+parent's, with the version of the release that first shipped it, for otherwise every release would restart every player.
+The tool asks this again for each new head it finds (`spec/channel.md` §3).
+
 The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck` (the owner generates it from the root key and it is not in the
 repository until then), the owner's public key that
 `puck-channel root` prints, and the laws link the public test root in `src/stub/test-root/`, outside a release link's
 sources. The publishing tool, `puck-channel release`, takes puckc's products (the stubs, the node plans per platform and the world
 plans), computes the closure from the plans (`bootstrap/Formats/Closure.cs`), signs the manifest with the publisher's key
 and publishes it; it refuses a stub that carries the test root's key (the Vectors' key below), whatever files its link
-was given (`REL22`).
+was given (`REL22`), and a Windows stub with no identity (`REL24`), before anything is signed. A release carries no selector (below),
+so the tool checks and stamps none; one that carries a selector will hold it to the same rules.
+
+**Signing the Windows programs.** Windows judges a program by its Authenticode signature, so a release's are signed.
+`puck-channel release` stamps the stub, signs the stamped file, asks Windows whether it trusts the result, and only then
+composes the manifest, for the manifest names the stub by the hash of its signed bytes. A new head that changes the stamp
+is signed again. A release with a Windows stub says either `signing={settings file}` or `unsigned`; the second is for a channel
+no player uses, and is refused where the parent's stub is signed (`REL30`). The selector, which no release carries, is signed in
+place by `puck-channel sign program {settings file} {program}`.
+
+The settings name SignTool and one signer (`bootstrap/Channel/signing/` has an example). The signer is
+[Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/overview), through the call
+[Microsoft documents](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations): `signtool sign /v /fd SHA256
+/tr {timestamp} /td SHA256 /dlib {library} /dmdf {metadata} {file}`, where the metadata names the region's endpoint, the account and the
+certificate profile. A `thumbprint` names a certificate in the publisher's own store instead, and a `certificate` a file, which only
+the laws use: each makes its own, and Windows must find that signature whole and its root unknown. Artifact Signing's certificates
+[last three days](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management), so a signature holds only
+by its RFC 3161 time stamp, from `http://timestamp.acs.microsoft.com`. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+ends with 2 where it warns, as it does when the time stamp fails; anything but 0 is refused (`REL28`). These services are the publisher's
+tools: no player's machine asks them anything.
+
+A signature adds the attribute certificate table after the last section and its entry, directory 4, whose address is a place in the file
+([PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)), and the
+signer writes the header's `CheckSum`. The identity reader and the comparison with the parent's stub skip those three and nothing
+else (`bootstrap/Executables/PeSignature.cs`): the table must be whole certificates from the end of the program to the end of the file.
+Two signatures of one file differ, so an unchanged stub is the parent's signed file, never signed again, unless
+the parent's is unsigned or Windows no longer trusts it.
+
+**Who checks a signature**, each with
+[WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust) and Windows' own policy for a file:
+
+| Where | When | What it asks |
+|---|---|---|
+| `puck-channel` | after it signs, and before it keeps a parent's signed stub | trusted, the chain's revocation included (`REL27`) |
+| The stub | before it stages a new stub (above) | the rule below |
+| The selector | at the first install, before it runs the stub it fetched (§4) | the rule below |
+
+**The rule:** a program with no signature asks nothing of the next. A signed one asks that Windows trust the next, or say of it exactly
+what it says of the running one. So the policy is what was shipped and not a setting, a development build needs no certificate, and a Windows
+that lacks the signer's root still updates. The manifest's own signature decides what may run (§3); this check adds that a
+publisher's mistake does not put a program Windows distrusts in place of one it trusts. It uses no network: revocation is not asked and only
+what Windows has cached is used. A refusal (`REL27`) leaves the record and the installed release as they were. It is asked when a stub
+arrives and not at each launch. Linux programs have no such signature, and nothing is asked.
 
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles
 it: a selector update staged as a trial selector that the old selector launches once and that rewrites a second record.
@@ -193,12 +281,20 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} key {key}; it was altered or signed by another key, so fetch it again` |
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
-| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
+| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, and for a record past its bounds `the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |
 | `REL21` | `the key must be an uncompressed point on P-384` |
 | `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
+| `REL23` | `the install record could not be replaced ({operation} {path}: OS error {n}); {what follows}`, or `{operation} {path}: {why}` for a record past its bounds (§4), where error 32 or 5 on Windows means another program holds it open: close that program |
+| `REL24` | `stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version` |
+| `REL25` | `sequence {n} is past 4294967295, the last a Windows version holds; start a new channel` |
+| `REL26` | `the channel does not give the last release's stub {platform} {hash} (it answered {status}), so whether this one changed is unknown; restore it, then release again` |
+| `REL27` | the release tool: `{program}'s signature is not trusted by this Windows (0x{status}: {why}); sign it with a certificate players' Windows trusts`; the stub: `the new stub's signature is not as good as this one's; running the installed release (verify {path}: Windows says 0x{status} of its signature)`; the selector: `the stub's signature is not as good as the selector's (verify …)` |
+| `REL28` | `{program} was not signed: {why}`, with what SignTool said |
+| `REL29` | `the signing settings {path}: {why}` |
+| `REL30` | `stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>` |
 
 ## Vectors
 

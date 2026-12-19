@@ -1,0 +1,11 @@
+machine: 4070
+law: step4/replay-silent
+os: Microsoft Windows 10.0.26300
+processor: AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD
+commit: 783906b87ed434550109611b5c25d5a48d761883
+lines: 600
+sha256: b0fd20fd897dc6f05fe8fe5ec96d347155e1c3b7dd21c75eb7778114ef63916f
+world plan: 80cf1f47c2b07a0d0a76ff494fd6d63737066564da19cbe159ac4c0fbe15b0db
+switch: 301 c0dca805c8005be05067a1d33a899abd3de17734a23be2f744f11ee3b8155e52
+node plan: f4831969d9f36616d8e290ce4aba107eb116529644bf6570bf168b7bdf233ab4
+recording: ed4dee68104cb593ec088a826bee5a22c451e90afea39811502160b2e0fe4b36

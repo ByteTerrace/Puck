@@ -735,7 +735,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
     }
     at = wrap(end + 1)
   }
-  return Cas.install_fits(length) and Cas.write_record(root, "install", out, length)
+  return Cas.write_install(root, out, length)
 }
 
 // Whether the 96-byte signature r ‖ s verifies over the count bytes at signed under the 97-byte key (ECDSA P-384 with
@@ -975,6 +975,10 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   let staged = load(u32, m + 280) != 0 and u64(running) != 0 and not hex_equal(running, m + 240)
   let out = stack(40960)
   if staged {
+    if not Cas.may_follow(root, m + 240) {
+      say_store("refused REL27: the new stub's signature is not as good as this one's; running the installed release")
+      return 0
+    }
     let hex = stack(80)
     Bytes.hex(hex, m + 240, 32)
     let path = stack(1024)
@@ -1001,8 +1005,8 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     Os.make_executable(full)
   }
   let length = record_with(record, count, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
-  if not Cas.install_fits(length) or not Cas.write_record(root, "install", out, length) {
-    say_store("refused: the install record could not be written; running the installed release")
+  if not Cas.write_install(root, out, length) {
+    say_store("refused REL23: the install record could not be replaced; running the installed release")
     return 0
   }
   say("accepted head ")
@@ -1066,7 +1070,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   n = wrap(min(n, 980) + Bytes.decimal(out + min(n, 980), load(u64, m + 16)))
   n = Bytes.append(out, u32(min(n, 1010)), "\n")
   if not Cas.write_record(root, "install", out, n) {
-    say_store("refused: the install record could not be written")
+    say_store("refused REL23: the install record could not be replaced")
     return 1
   }
   say("installed head ")
@@ -1115,7 +1119,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   let record = stack(40960)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say("refused: there is no install record in the store\n")
+    say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n")
     return 1
   }
   if count < 15 or not Bytes.equal(record, "puck-install 1\n", 15) {
@@ -1213,7 +1217,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   if kept > had {
     sort_lines(lines, kept)
     if not rewrite(root, record, count, lines, kept) {
-      say_store("refused: the install record could not be written")
+      say_store("refused REL23: the install record could not be replaced")
       return 1
     }
   }
@@ -1414,6 +1418,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
     let result = run(target, host, block, record)
     Os.release(record)
     if result != 1 {
+      Host.settle()
       Os.quit_ended()
       return result
     }

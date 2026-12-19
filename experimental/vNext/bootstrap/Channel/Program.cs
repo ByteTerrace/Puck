@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Puck.Crypto;
+using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Channel;
@@ -21,6 +22,8 @@ public static class Program {
         puck-channel sign build <secret file> <body file> <certificate file>
         puck-channel sign lease|prepare|report <secret file> <body file>
             reads the exact signing input and writes the complete record to stdout (lease and prepare are binary)
+        puck-channel sign program <signing settings> <program>...
+            signs Windows programs of a release in place (the selector, which no release carries), and checks that Windows trusts them
         puck-channel publish <host:port> <channel> <secret file> <certificate file> <product>...
             publishes the next release: each product is stub:<platform>=<file>, node:<platform>=<file>,
             world:<family>=<file> or object=<file>; prints the new head's sequence and name
@@ -28,7 +31,10 @@ public static class Program {
             publishes puckc's products as the next release: each role is stub:<platform>=<file>, node:<platform>=<plan>
             or world:<family>=<plan>, a plan by its file or its hash in the directory (o/<hash>, as puckc writes it);
             the closure is every product the plans name, read from the directory; a stub that carries the public
-            test root is refused (REL22)
+            test root is refused (REL22), and so is a Windows one with no product and version (REL24). The
+            tool gives the Windows stub the release's version, or keeps the last release's stub where only
+            that differs. With a Windows stub one more argument is needed: signing=<signing settings>, to sign it,
+            or unsigned, for a channel no player uses
         """;
 
     public static async Task<int> Main(string[] args) {
@@ -41,16 +47,18 @@ public static class Program {
                 ["certify", var rootSecret, var key, var channels, var notAfter] => Certify(rootSecret, key, channels, notAfter),
                 ["sign", "build", var secret, var body, var cert] => SignBuild(Secret(secret), body, cert),
                 ["sign", "lease" or "prepare" or "report", var secret, var body] => SignInput(args[1], Secret(secret), File.ReadAllBytes(body)),
+                ["sign", "program", var settings, .. var programs] when programs.Length > 0 => SignPrograms(SigningSettings.Read(settings), programs, Authenticode.Trust),
                 ["publish", var server, var channel, var secret, var certificate, .. var products] when products.Length > 0 =>
                     await Publish(server, channel, secret, certificate, products),
                 ["release", var server, var channel, var secret, var certificate, var directory, .. var roles] when roles.Length > 0 =>
-                    await ReleaseVerb(server, channel, secret, certificate, directory, roles),
+                    await ReleaseAsync(server, channel, secret, certificate, directory, roles, Authenticode.Trust),
                 _ => Fail(Usage, 2),
             };
         } catch (Refusal r) {
             return Fail(r.Message, 1);
         } catch (Exception e) when (e is IOException or SocketException or InvalidOperationException or ArgumentException or FormatException
-            or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or PlatformNotSupportedException) {
+            or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or PlatformNotSupportedException
+            or System.ComponentModel.Win32Exception) {
             return Fail(e.Message, 1);
         }
     }
@@ -114,6 +122,19 @@ public static class Program {
         return 0;
     }
 
+    /// <summary>Signs each program in place, once it is known to say what it is and to carry no test root; one that cannot be signed is left as it was.</summary>
+    public static int SignPrograms(SigningSettings settings, string[] programs, Func<string, uint> trust) {
+        foreach (var path in programs) {
+            var bytes = File.ReadAllBytes(path);
+            CheckStub("win", bytes);
+            var temporary = path + ".signing";
+            File.WriteAllBytes(temporary, Authenticode.Sign(Path.GetFileName(path), PeSignature.Remove(bytes)!, settings, trust));
+            File.Move(temporary, path, overwrite: true);
+            Console.WriteLine($"signed {path} {Digest.Of(File.ReadAllBytes(path))}");
+        }
+        return 0;
+    }
+
     static Certificate ReadCertificate(string path) => Certificate.Parse(Encoding.Latin1.GetString(File.ReadAllBytes(path)));
 
     static async Task<int> Publish(string server, string channel, string secretFile, string certificateFile, string[] products) {
@@ -147,16 +168,59 @@ public static class Program {
     public static byte[] TestRoot { get; } = EcdsaP384.PublicKey(System.Security.Cryptography.SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
 
     /// <summary>Refuses a stub that carries the public test root (REL22): a stub trusts the root compiled into it.</summary>
-    public static void CheckStub(string platform, byte[] stub) =>
+    public static void CheckStub(string platform, byte[] stub) {
         Require.That(stub.AsSpan().IndexOf(TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
+        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version");
+    }
 
-    static async Task<int> ReleaseVerb(string server, string channel, string secretFile, string certificateFile, string directory, string[] roles) {
+    /// <summary>
+    /// The identity a release gives its Windows stub (spec/release.md §5): the version is the sequence's high and low 16 bits
+    /// under 0.0, and its text the sequence and its parent, since a manifest names its stubs and so no stub can name its manifest.
+    /// </summary>
+    public static ProgramIdentity Stamped(ProgramIdentity identity, ulong sequence, Digest parent) {
+        Require.That(sequence <= uint.MaxValue, "REL25", $"sequence {sequence} is past 4294967295, the last a Windows version holds; start a new channel");
+        return identity with { Version = string.Create(CultureInfo.InvariantCulture, $"0.0.{sequence >> 16}.{sequence & 0xFFFF}"), VersionText = string.Create(CultureInfo.InvariantCulture, $"sequence {sequence}, parent {parent.ToString()[..16]}") };
+    }
+
+    /// <summary>
+    /// The Windows stub of the release after <paramref name="parent"/>: the parent's own where only its version and signature
+    /// differ, for a stub that changes restarts every player (spec/release.md §5), else this one with the release's version,
+    /// signed. A parent's stub that is unsigned, or whose signature Windows no longer trusts, is not kept by a release that signs.
+    /// </summary>
+    static async Task<byte[]> StubFor(ChannelClient client, Manifest? parent, byte[] stub, SigningSettings? signing, Func<string, uint> trust) {
+        var mine = PeIdentity.Read(stub)!;
+        if (parent?.Stubs.FirstOrDefault(s => s.Platform == "win") is { } last) {
+            var held = await client.SendAsync("GET", $"/o/{last.Hash}");
+            Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"the channel does not give the last release's stub win {last.Hash} (it answered {held.Head.StartLine}), so whether this one changed is unknown; restore it, then release again");
+            var signed = PeSignature.Has(held.Body);
+            if (PeIdentity.Read(held.Body) is { } kept && PeIdentity.Stamp(stub, mine with { Version = kept.Version, VersionText = kept.VersionText }).AsSpan().SequenceEqual(PeSignature.Remove(held.Body))
+                && (signing is null || signed && Authenticode.Trust(held.Body, trust) == 0)) {
+                return held.Body;
+            }
+            Require.That(signing is not null || !signed, "REL30", "stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>");
+        }
+        var stamped = PeIdentity.Stamp(stub, Stamped(mine, (parent?.Sequence ?? 0) + 1, parent?.Name ?? Digest.Zero));
+        return signing is null ? stamped : Authenticode.Sign("stub win", stamped, signing, trust);
+    }
+
+    /// <summary>The verb release; <paramref name="trust"/> is what Windows says of a signed file (<see cref="Authenticode.Trust(string)"/>), 0 for trusted.</summary>
+    public static async Task<int> ReleaseAsync(string server, string channel, string secretFile, string certificateFile, string directory, string[] roles, Func<string, uint> trust) {
         var (host, port) = HostPort(server);
         var certificate = ReadCertificate(certificateFile);
         byte[] Product(Digest d) => File.ReadAllBytes(Path.Combine(directory, "o", d.ToString()));
         byte[] Named(string text) => File.Exists(text) ? File.ReadAllBytes(text) : Product(Digest.Parse(text, "REL03", "a plan named by hash"));
         List<(string, byte[])> stubs = [], nodes = [], worlds = [];
+        SigningSettings? signing = null;
+        var unsigned = false;
         foreach (var r in roles) {
+            if (r == "unsigned") {
+                unsigned = true;
+                continue;
+            }
+            if (r.StartsWith("signing=", StringComparison.Ordinal)) {
+                signing = SigningSettings.Read(r["signing=".Length..]);
+                continue;
+            }
             var eq = r.IndexOf('=', StringComparison.Ordinal);
             var colon = r.IndexOf(':', StringComparison.Ordinal);
             if (eq < 0 || colon < 0 || colon > eq) {
@@ -174,10 +238,19 @@ public static class Program {
                 default: return Fail($"'{kind}' is not stub, node or world\n{Usage}", 2);
             }
         }
+        if (stubs.Any(s => s.Item1 == "win") && unsigned == signing is not null) {
+            return Fail("a release with a Windows stub says one of signing=<signing settings>, to sign it, and unsigned, for a channel no player uses", 2);
+        }
         var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2));
         var objects = Closure.Of(plans, Product).Select(Product).ToList();
         await using var client = new ChannelClient(host, port);
-        var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(new Release(stubs, nodes, worlds, objects));
+        var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(async parent => {
+            List<(string, byte[])> stamped = [];
+            foreach (var (name, stub) in stubs) {
+                stamped.Add((name, name == "win" ? await StubFor(client, parent, stub, signing, trust) : stub));
+            }
+            return new Release(stamped, nodes, worlds, objects);
+        });
         Console.WriteLine($"channel {channel} head {m.Sequence} {m.Name}");
         return 0;
     }

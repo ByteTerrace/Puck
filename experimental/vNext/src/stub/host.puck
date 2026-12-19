@@ -30,7 +30,8 @@ cell run
 cell writing
 
 // pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each),
-// 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32).
+// 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32), 24 the promotion
+// (u32: 0 none to make, 1 the promoter's, 2 settle's, once the node ends), 28 the install record's lock (u32: 0 free).
 cell pools
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
@@ -425,16 +426,83 @@ export fn mark_trial() { store(u32, address(pools) + 16, 1) }
 
 // 27 ready: the node is healthy, its worlds started and its first tick done. A trial stub promotes itself in the install
 // record (spec/release.md §5): active becomes the trial, previous the old active, the trial and its attempts cleared.
-// Otherwise, and on any later call, it does nothing.
+// Otherwise, and on any later call, it does nothing. The node calls it on its tick thread, which touches no file: a thread
+// of the stub's makes the promotion, and tries again while another program holds the record, for a promotion lost would
+// have the next launch roll a healthy trial back. Where no thread starts, settle makes it.
 fn ready() {
   if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
   store(u32, address(pools) + 20, 1)
+  exchange(u32, address(pools) + 24, 1)
+  Os.thread(address(promoter), address(pools), 131072)      // promote holds two whole records, 80 KiB
+}
+
+// The promoter's thread: each try waits for the record as every writer does (Cas.write_record), and says REL23 when that
+// was not enough; between tries it rests 0.5 s, then twice as long each time up to 8 s. It ends once the promotion is made
+// or the node has ended.
+fn promoter(given: ptr) -> u32 {
+  var rest: u64 = 500000000
+  while add(u32, address(pools) + 24, 0) == 1 bound 4294967295 {
+    lock_record()
+    if add(u32, address(pools) + 24, 0) == 1 {
+      if promote() {
+        exchange(u32, address(pools) + 24, 0)
+      } else {
+        refused_record("this stub stays a trial until the record can be replaced, and tries again while it runs")
+      }
+    }
+    unlock_record()
+    Os.wait_u32(address(pools) + 24, 1, rest)
+    rest = min(wrap(rest * 2), 8000000000)
+  }
+  return 0
+}
+
+// One thread at a time reads the install record and replaces it.
+fn lock_record() {
+  while exchange(u32, address(pools) + 28, 1) != 0 bound 4294967295 { Os.wait_u32(address(pools) + 28, 1, 18446744073709551615) }
+}
+
+fn unlock_record() {
+  exchange(u32, address(pools) + 28, 0)
+  Os.wake(address(pools) + 28, 1)
+}
+
+// The node is ending: a promotion still to be made is settle's from here, so the promoter starts no other try.
+fn stop_promoter() {
+  if exchange(u32, address(pools) + 24, 0) == 0 { return }
+  exchange(u32, address(pools) + 24, 2)
+  Os.wake(address(pools) + 24, 0xFFFFFFFF)
+}
+
+// The node has returned for good: the promotion's last try.
+export fn settle() {
+  stop_promoter()
+  lock_record()
+  if exchange(u32, address(pools) + 24, 0) != 0 and not promote() {
+    refused_record("this stub is still a trial, so the next launch runs the active stub")
+  }
+  unlock_record()
+}
+
+// REL23: a record the store could not replace, why, and what follows, in one write, for the node logs beside it.
+fn refused_record(consequence: ptr) {
+  let line = stack(4096)
+  var n = Bytes.append(line, 0, "refused REL23: the install record could not be replaced (")
+  n = Bytes.append(line, u32(min(n, 64)), Cas.failure())
+  n = Bytes.append(line, u32(min(n, 2400)), "); ")
+  n = Bytes.append(line, u32(min(n, 2403)), consequence)
+  n = Bytes.append(line, u32(min(n, 2700)), "\n")
+  Os.out(line, min(n, 4095))
+}
+
+// Makes this trial the active stub in the install record, which the caller has locked; true once there is nothing left to do.
+fn promote() -> bool {
   let record = stack(40960)
   let count = Cas.read_install(store_root(), record)
-  if count == 18446744073709551615 { return }
+  if count == 18446744073709551615 { return false }
   let active = value_of(record, count, "active ")
   let trial = value_of(record, count, "trial ")
-  if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return }
+  if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return true }
   let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
@@ -473,7 +541,13 @@ fn ready() {
     }
     at = wrap(end + 1)
   }
-  if Cas.install_fits(length) { Cas.write_record(store_root(), "install", out, length) }
+  if not Cas.write_install(store_root(), out, length) { return false }
+  let line = stack(96)
+  Bytes.copy(line, "promoted the trial stub ", 24)
+  Bytes.copy(line + 24, trial, 64)
+  store(u8, line + 88, 10)
+  Os.out(line, 89)
+  return true
 }
 
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
@@ -483,6 +557,14 @@ fn quit() -> ptr { return Os.quit_cell() }
 // in place of the one it had, the lines sorted by WorldId after the world lines, and the record replaced atomically; 0 ok,
 // 1 no record or it could not be written, 2 no world line has that WorldId (a replay's world keeps none).
 fn checkpoint(world: ptr, digest: ptr) -> u32 {
+  stop_promoter()      // the node checkpoints as it ends
+  lock_record()
+  let code = keep_checkpoint(world, digest)
+  unlock_record()
+  return code
+}
+
+fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
   let record = stack(40960)
   let count = Cas.read_install(store_root(), record)
   if count == 18446744073709551615 { return 1 }
@@ -514,7 +596,10 @@ fn checkpoint(world: ptr, digest: ptr) -> u32 {
   }
   if not installed { return 2 }
   if not placed { length = checkpoint_line(out, length, id, digest) }
-  if not Cas.install_fits(length) or not Cas.write_record(store_root(), "install", out, length) { return 1 }
+  if not Cas.write_install(store_root(), out, length) {
+    refused_record("the world's last checkpoint line stays")
+    return 1
+  }
   return 0
 }
 

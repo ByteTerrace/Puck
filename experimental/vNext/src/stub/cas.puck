@@ -9,24 +9,31 @@ import Os
 import Bytes
 import Sha256
 
-// The last failure, for a refusal to name: "<operation> <path>: OS error <n>" in a page of its own.
+// The last failure, for a refusal to name: "<operation> <path>: OS error <n>", or what is wrong with the path's file, in a page of its own.
 cell failed
 
 // Records why the OS refused, its error read before anything else can change it; gives false, for the caller to return.
-fn note(what: ptr, path: ptr) -> bool {
-  let code = Os.last_error()
+fn note(what: ptr, path: ptr) -> bool { return noted(what, path, Os.last_error()) }
+
+// Records a refusal whose OS error was read earlier, when what came after it could change the OS's last error.
+fn noted(what: ptr, path: ptr, code: u32) -> bool {
+  let n = note_why(what, path, ": OS error ")
+  if n != 0 { Bytes.decimal(load(ptr, address(failed)) + min(n, 2100), u64(code)) }
+  return false
+}
+
+// Records a failure the OS had no part in; gives where its text ends, 0 with no page for it.
+fn note_why(what: ptr, path: ptr, why: ptr) -> u64 {
   var page = load(ptr, address(failed))
   if u64(page) == 0 {
     page = Os.reserve(4096)
-    if u64(page) == 0 { return false }
+    if u64(page) == 0 { return 0 }
     store(ptr, address(failed), page)
   }
   var n = Bytes.append(page, 0, what)
   n = Bytes.append(page, u32(min(n, 64)), " ")
   n = Bytes.append(page, u32(min(n, 65)), path)
-  n = Bytes.append(page, u32(min(n, 2000)), ": OS error ")
-  Bytes.decimal(page + min(n, 2100), u64(code))
-  return false
+  return u64(Bytes.append(page, u32(min(n, 2000)), why))
 }
 
 // The last failure the store noted, as text (empty if none).
@@ -103,6 +110,22 @@ export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
   return 0
 }
 
+// Whether the program in the store under name may follow the running one (Os.unfit_to_follow); if not, failure says why.
+export fn may_follow(root: ptr, name: ptr) -> bool {
+  let path = stack(1024)
+  object_path(root, name, path)
+  let status = Os.unfit_to_follow(path)
+  if status == 0 { return true }
+  let why = stack(64)
+  Bytes.append(why, 0, ": Windows says 0x")
+  let big = stack(4)
+  for i in 0..4 { store(u8, big + u64(i), u8((status >> (24 - i * 8)) & 0xFF)) }
+  Bytes.hex(why + 17, big, 4)
+  Bytes.append(why, 25, " of its signature")
+  note_why("verify", path, why)
+  return false
+}
+
 // Ends a view open_object gave.
 export fn drop(view: ptr) { Os.release(view) }
 
@@ -162,7 +185,8 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   let path = stack(1024)
   object_path(root, name, path)
   if not Os.rename(temporary, path, false) {
-    note("rename to", path)
+    // Its error is kept for a note, which only a write that fails makes: a duplicate that verifies is no failure.
+    let refused = Os.last_error()
     // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
     // were lost. Keep a verified duplicate, or atomically repair a bad copy with the already synced bytes.
     let view = stack(8)
@@ -174,7 +198,7 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       return 0
     }
     if existing != 2 or not Os.rename(temporary, path, true) {
-      if existing == 2 { note("replace", path) }
+      if existing == 2 { note("replace", path) } else { let said = noted("rename to", path, refused) }
       Os.remove(temporary)
       return 3
     }
@@ -206,8 +230,11 @@ export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
   return finish(writer, root, name)
 }
 
+// How long a record's writer waits for another program to let go of the old file (spec/release.md §4 derives it).
+const patience: u64 = 500000000
+
 // Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
-// synced (spec/release.md §4).
+// synced (spec/release.md §4). While another program holds the old file against it, it tries again until its patience ends.
 export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
   if not ensure(root) { return false }
   let random = stack(16)
@@ -229,7 +256,13 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/")
   Bytes.append(path, u32(min(p, 512) + 1), record)
-  if not Os.rename(temporary, path, true) {
+  let from = Os.now_ns()
+  var renamed = Os.rename(temporary, path, true)
+  while not renamed and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
+    Os.sleep_ms(10)
+    renamed = Os.rename(temporary, path, true)
+  }
+  if not renamed {
     note("rename to", path)
     Os.remove(temporary)
     return false
@@ -242,7 +275,27 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
 // per identity (spec/release.md §4), even during a trial. The header including server fits in 512 bytes.
 const install_limit: u64 = 512 + 120 * (169 + 141)
 
-export fn install_fits(count: u64) -> bool { return count <= install_limit }
+fn install_fits(count: u64) -> bool { return count <= install_limit }
+
+// Replaces the install record (write_record), unless it would be larger than read_install takes.
+export fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
+  if not install_fits(count) {
+    note_why("write", "install", ": it would be larger than an install record may be")
+    return false
+  }
+  return write_record(root, "install", bytes, count)
+}
+
+// Whether <root>/install is there, for a caller of read_install to tell a record it refused from none (REL17).
+export fn install_present(root: ptr) -> bool {
+  let path = stack(1024)
+  let p = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(p, 512)), "/install")
+  let file = Os.open_read(path)
+  if file == 0 { return false }
+  Os.close(file)
+  return true
+}
 
 // Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
 export fn read_install(root: ptr, buffer: ptr) -> u64 {
@@ -251,10 +304,14 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   Bytes.append(path, u32(min(p, 512)), "/")
   Bytes.append(path, u32(min(p, 512) + 1), "install")
   let file = Os.open_read(path)
-  if file == 0 { return 18446744073709551615 }
+  if file == 0 {
+    note("open", path)
+    return 18446744073709551615
+  }
   let size = Os.file_size(file)
   if not install_fits(size) {
     Os.close(file)
+    note_why("read", path, ": it is larger than an install record may be")
     return 18446744073709551615
   }
   var at: u64 = 0
@@ -263,6 +320,7 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }
+  if at != size { note("read", path) }
   Os.close(file)
   if at != size { return 18446744073709551615 }
   at = 0
@@ -271,9 +329,12 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     if at == size { break }
     let start = at
     while at < size and wrap(at - start) < 169 and load(u8, buffer + at) != 10 bound 169 { at = wrap(at + 1) }
-    if at >= size or wrap(at - start) >= 169 { return 18446744073709551615 }
+    if at >= size or wrap(at - start) >= 169 { break }
     at = wrap(at + 1)
   }
-  if at != size { return 18446744073709551615 }
+  if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {
+    note_why("read", path, ": its lines are not an install record's")
+    return 18446744073709551615
+  }
   return size
 }

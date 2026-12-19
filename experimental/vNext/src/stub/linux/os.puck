@@ -101,6 +101,9 @@ export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
   return sys_renameat2(-100, from, -100, to, 1) == 0
 }
 
+// A rename replaces a file whoever has it open, so no failure is another program's doing.
+export fn in_use() -> bool { return false }
+
 // fsync of the directory itself, after a rename into it (spec/channel.md §4).
 export fn sync_dir(path: ptr) -> bool {
   let directory = sys_open(path, 0x90000)
@@ -177,6 +180,9 @@ export fn own_path(buffer: ptr, capacity: u32) -> u64 {
   store(u8, buffer + u64(n), 0)
   return u64(n)
 }
+
+// Linux programs carry no Authenticode signature: the manifest alone says what may follow (spec/release.md §5).
+export fn unfit_to_follow(path: ptr) -> u32 { return 0 }
 
 // The OS's error for the call that just failed (errno).
 export fn last_error() -> u32 { return u32(load(i32, sys_errno()) & 0x7FFFFFFF) }
