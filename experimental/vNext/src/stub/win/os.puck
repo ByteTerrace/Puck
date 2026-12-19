@@ -168,7 +168,8 @@ export fn close(file: u64) { CloseHandle(ptr(file)) }
 // reader that does not share deletion refuses every way there is (in_use). The flush after it makes the rename durable. A
 // file system without these semantics (exFAT, on many an external disk) gets MoveFileEx.
 export fn rename(from: ptr, to: ptr) -> bool {
-  let file = handle(CreateFileA(from, 0x40010000, 7, null, 3, 0x80, null))    // GENERIC_WRITE and DELETE
+  // Ask for write-through on the rename itself too: a writer can die before the explicit flush and leave a duplicate.
+  let file = handle(CreateFileA(from, 0x40010000, 7, null, 3, 0x80000080, null))    // GENERIC_WRITE and DELETE, FILE_FLAG_WRITE_THROUGH
   if file == 0 { return false }
   // FILE_RENAME_INFO: the flags (replace if exists, POSIX semantics), no root, the name's bytes, the name in UTF-16.
   let info = stack(2112)

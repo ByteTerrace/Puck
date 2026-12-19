@@ -55,7 +55,8 @@ The stub uses these rules when fetching into its local store.
   and `tmp/puck-<64 lowercase hex>` (the latter with `.exe` on Windows). Writers hold a shared lock for life. After 0.5 s of contention the
   process stays read-only and retries the lock on each write.
 - Flush the temporary file before renaming. Keep a verified duplicate of an object and
-  rename over a missing or corrupt one. Set execute permission before publishing Linux programs
+  rename over a missing or corrupt one. A failed flush after rename fails the write even if the new
+  bytes are readable. Set execute permission before publishing Linux programs
   and again on launching a stored stub, since copying can lose the mode.
 - On Linux the stub syncs `tmp` then the destination directory up through the store root. The bootstrap store
   syncs each newly created directory's parent and, after a move, the destination directory then `tmp`.

@@ -107,7 +107,8 @@ exFAT can do both. Law `stub/odd-disk`.
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
    `lock` for a single change. Under `lock`, compare the entire record byte for byte with the copy used to prepare
    the replacement. On mismatch retry from the new record. Even first install checks absence under this lock.
-2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows uses
+2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows opens
+   the temporary file for rename with `FILE_FLAG_WRITE_THROUGH`, uses
    `FileRenameInfoEx` with POSIX semantics so readers sharing deletion can finish on the old bytes, then flushes
    the file. exFAT lacks these semantics and gets `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
 3. Retry held reads and renames every 10 ms, writer lock contention every 1 ms, each up to 0.5 s.

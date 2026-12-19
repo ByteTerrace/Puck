@@ -13,10 +13,8 @@ import Sha256
 cell failed
 
 // Records why the OS refused, its error read before anything else can change it; gives false, for the caller to return.
-fn note(what: ptr, path: ptr) -> bool { return noted(what, path, Os.last_error()) }
-
-// Records a refusal whose OS error was read earlier, when what came after it could change the OS's last error.
-fn noted(what: ptr, path: ptr, code: u32) -> bool {
+fn note(what: ptr, path: ptr) -> bool {
+  let code = Os.last_error()
   let n = note_why(what, path, ": OS error ")
   if n != 0 { Bytes.decimal(load(ptr, address(failed)) + min(n, 2100), u64(code)) }
   return false
@@ -359,14 +357,16 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
   let existing = open_object(root, name, view, length)
-  let placed = (existing == 1 or existing == 2) and publish(temporary, path)
-  if placed {
-    if existing == 1 { store(u32, writer + 1020, 1) }
-  } else {
-    let there = existing == 0 or open_object(root, name, view, length) == 0
-    if there { drop(load(ptr, view)) }
+  if existing == 0 {
+    drop(load(ptr, view))
     Os.remove(temporary)
-    if not there { return 3 }
+  } else {
+    // The name can already be ours even when the flush after the rename failed. Reading it back cannot prove durability.
+    if existing == 3 or not publish(temporary, path) {
+      Os.remove(temporary)
+      return 3
+    }
+    if existing == 1 { store(u32, writer + 1020, 1) }
   }
   // Even a duplicate may have been renamed by a writer killed before the directory sync.
   return if sync_move(root, path) then 0 else 3
