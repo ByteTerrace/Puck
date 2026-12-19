@@ -98,6 +98,19 @@ public static unsafe class CarrylessLaws {
         }
     }
 
+    [Law("front/clmul-arguments")]
+    public static void Arguments() {
+        // A narrow argument must not change the other argument's literal type, or the proposed repair.
+        foreach (var call in new[] { "clmul(3, x)", "clmul(x, 0xFFFFFFFFFFFFFFFF)", "clmul(0xFFFFFFFFFFFFFFFF, x)" }) {
+            var source = $"module M\nfn f(x: u32) -> u128 {{ return {call} }}\n";
+            var c = FrontLaws.Compile(source);
+            Assert.Equal("T001", string.Join(' ', c.Diagnostics.Select(d => d.Code)), call);
+            var fixedSource = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
+            Assert.Equal(source.Replace(", x)", ", u64(x))", StringComparison.Ordinal).Replace("(x,", "(u64(x),", StringComparison.Ordinal), fixedSource, call);
+            Assert.True(FrontLaws.Compile(fixedSource).Succeeded, $"the repair of {call} checks");
+        }
+    }
+
     [Law("front/clmul-passes")]
     public static void Passes() {
         var c = FrontLaws.Compile("""
