@@ -1,21 +1,24 @@
-// The services of an OS (W2-B): what the node and the gpu module need from the platform, implemented once per platform by
-// its os module (src/os/linux, src/os/win). A platform interface: only its implementations declare fixed conventions and
-// load libraries (spec/abi.md §2, spec/lang.md §9).
-//
-// The event ring (spec/input.md §7) is where the platform thread puts raw device events for the node to read: a 64-byte
-// header (u32 capacity, a power of two; u32 0; u64 written, the count the platform has written; u64 read, the count the
-// node has read; the rest zero) and capacity events of 16 bytes: u16 kind, u16 code, u32 device, i32 value, u32 milliseconds.
-// last_refresh: when the display the window is on last refreshed, its cycle and whether it varies, as Pacer.Refresh has them (u64 ns of
-// now_ns's clock; u64 ns, the shortest cycle where it varies; u64 0 or 1). False, and nothing written, when the OS does not say. The frame
-// thread asks before every frame and it waits for nothing; what it needs to know of the window the platform thread keeps as it pumps.
+/// What the node and the GPU need of an operating system, which a module for each gives (src/os/linux, src/os/win).
+///
+/// `os` is 4,096 bytes of the node's, zeroed before `open`, that the platform keeps what it needs in.
 interface Os platform {
+  /// The address of vkGetInstanceProcAddr, or null where there is no Vulkan.
   fn vulkan(host: Host) -> ptr
+  /// The name of Vulkan's extension for a surface on this system.
   fn surface_extension() -> ptr
+  /// Opens a window with a title of `length` bytes, and the gamepad; 0 when the window opened.
   fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32
+  /// Makes the window's Vulkan surface, with the instance's vkGetInstanceProcAddr; 0 where it cannot be made.
   fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64
+  /// Moves what the window and the devices have said into the ring that the node reads (spec/input.md §7), and gives
+  /// how many events that was.
   fn pump(host: Host, os: ptr, ring: ptr) -> u32
+  /// The window's size in pixels, its width in the high half.
   fn size(os: ptr) -> u64
+  /// Closes the window and the devices; 0 when all is closed.
   fn close(host: Host, os: ptr) -> u32
+  /// Writes when the window's display last refreshed, its cycle and whether that varies, three u64 as the pacer has
+  /// them; false where the system does not say. It waits for nothing: the frame thread asks before every frame.
   fn last_refresh(host: Host, os: ptr, out: ptr) -> bool
   cost { operations 4194304, stack 512 KiB }
 }

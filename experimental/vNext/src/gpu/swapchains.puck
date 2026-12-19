@@ -1,19 +1,23 @@
-// Swapchains (spec/frame.md §1), built and retired by the swapchain worker and never by the frame thread. The worker rebuilds only when the
-// surface's extent is not the swapchain's or the driver asked. A replaced one goes once its presents are done, which needs no extension: an image
-// presented later was acquired again and waited for. It destroys only during handover or under the gate: a layer such as MangoHud
-// frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks still use it, which Vulkan allows.
+/// Swapchains, which the worker builds and retires and the frame thread only draws to.
+///
+/// One is rebuilt when the surface's extent is not its own or the driver asks. A replaced one goes once its presents
+/// are done, which needs no extension: an image presented later was acquired again and waited for.
+// It is destroyed only during handover or under the gate: a layer such as MangoHud frees a swapchain's state in vkDestroySwapchainKHR while its
+// acquire and present hooks still use it, which Vulkan allows (spec/frame.md §1).
 module Swapchains
 import Device
 import Pacer
 import Vk
 
+/// The place of no swapchain.
 export const none: u32 = 0xFFFFFFFF
 const most_images: u32 = 8
 
+/// What a place holds.
 export enum State: u32 { free = 0 live = 1 retiring = 2 }
 
-/// A swapchain. The worker builds it whole before the frame thread has its number (Block.pending), and takes it apart
-/// once it is released; what changes between is the frame thread's, but where a field says otherwise.
+/// A swapchain, its images and what each needs. The worker makes it and takes it apart, and between the two it is the
+/// frame thread's.
 export struct Chain {
   handle: u64
   surface: u64                       // kept until the last chain on it is destroyed
@@ -25,12 +29,18 @@ export struct Chain {
   width: u32
   height: u32
   state: State                       // live and free are the worker's to write, retiring the frame thread's
-  released: u32                      // the frame thread publishes it once its presents are done
+  use: Use                           // the frame thread says when its presents are done
   blocked: bool                      // frame thread, no more acquire or present waits until replacement
   last: u64                          // its last present's id
 }
 
-/// What one Gate holder does, so the other waits.
+/// Whether the screen may still need a retired swapchain.
+export enum Use: u32 { shown = 0 done = 1 }
+
+/// Whose turn it is with the current swapchain and the next one's place.
+export enum Turn: u32 { worker = 0 frame = 1 }
+
+/// What the thread that holds the gate does, so that the other waits.
 export enum Gate: u32 {
   open = 0
   framing = 1                        // the frame thread is between begin_frame and the end of present
@@ -45,13 +55,13 @@ export enum Ask: u32 {
   lost = 3                           // the surface itself was lost
 }
 
-/// The words that threads share are written whole, as one step.
+/// The four places and what the threads tell each other, each word written as one step.
 export struct Block {
   chains: [Chain; 4]
-  current: u32                       // frame writes, worker reads only between go and built
-  pending: u32                       // worker publishes the next index before built, frame consumes it before another go
+  current: u32                       // frame writes, worker reads only in its turn
+  pending: u32                       // worker publishes the next index before the turn, frame consumes it before another go
   go: Ask                            // frame hands current to the worker, which takes and clears the request atomically
-  built: u32                         // frame clears before go, worker sets to return ownership (even after a timeout)
+  turn: Turn                         // frame gives it away before go, worker gives it back (even after a timeout)
   replacing: bool                    // no usable predecessor, at first open without an extent or after retirement
   detached: bool                     // worker drained the queue: retire even current before attempting another build
   rebuild: Ask                       // platform sets check only if empty, frame takes it, worker restores a deferred request
@@ -62,8 +72,8 @@ export struct Block {
 
 // ---- building one
 
-/// Builds a swapchain for the surface's current extent in place of another, or the first, unless the extent is that
-/// one's and it is not forced. Its number, or none.
+/// Builds a swapchain for the surface's extent in place of another, or the first, and gives its place; `none` where the
+/// extent has not changed and it is not `forced`, or where it cannot be built.
 export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   let said = stack(size(Vk.SurfaceCapabilitiesKHR))
   let result = Vk.getPhysicalDeviceSurfaceCapabilitiesKHR(
@@ -215,7 +225,7 @@ fn make(
   }
   c.width = width
   c.height = height
-  c.released = 0
+  c.use = Use.shown
   c.blocked = false
   c.last = 0
   return Vk.Result.success
@@ -256,7 +266,12 @@ fn lowest(of: Vk.CompositeAlphaFlagsKHR) -> Vk.CompositeAlphaFlagsKHR {
   return Vk.CompositeAlphaFlagsKHR(u32(of) & wrap(0 - u32(of)))
 }
 
-/// A swapchain with all that was made for it. Its presents are done.
+example {
+  lowest(of = Vk.CompositeAlphaFlagsKHR(0xC)) == Vk.CompositeAlphaFlagsKHR(0x4)
+  lowest(of = Vk.CompositeAlphaFlagsKHR.opaque) == Vk.CompositeAlphaFlagsKHR.opaque
+}
+
+/// Destroys a swapchain whose presents are done, with all that was made for it.
 export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
   clear(d = &d, c = &c)
   if c.surface != d.surface { release_surface(d = &d, s = &s, surface = c.surface) }
@@ -287,26 +302,27 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 
 // ---- the worker
 
-/// One step of the worker. During handover the frame cannot acquire or present until built, even after a timeout.
-/// Reclaim released places then, before building: in a resize storm the worker can miss every gap between frames.
+/// One step of the worker: what the frame thread handed over is rebuilt, and what the screen needs no more goes.
+// During handover the frame cannot acquire or present until it has its turn again, even after a timeout. Places are taken back then, before
+// building: in a storm of resizes the worker can miss every gap between frames.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
   host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
   let asked = exchange(Ask, address(s.go), Ask.nothing)
   retire(host = host, d = &d, s = &s, handed = asked != Ask.nothing)
   if asked == Ask.nothing { return }
   if asked == Ask.lost { lose_surface(d = &d, s = &s) }
-  s.detached = false                 // after detach, take_built released every chain before this handover
+  s.detached = false                 // after detach, take_built let every chain go before this handover
   if d.surface != 0 or Device.new_surface(host = host, d = &d) {
     s.pending = build(d = &d, s = &s, before = s.current, forced = asked != Ask.check)
   }
-  exchange(u32, address(s.built), 1)
-  host.wake(word = address(s.built), count = 1)
+  exchange(Turn, address(s.turn), Turn.frame)
+  host.wake(word = address(s.turn), count = 1)
 }
 
 fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
   var held = handed
   for i in 0..4 {
-    if s.chains[i].state != State.retiring or s.chains[i].released != 1 { continue }
+    if s.chains[i].state != State.retiring or s.chains[i].use != Use.done { continue }
     if not held and not take_gate(host = host, s = &s) { return }
     held = true
     destroy(d = &d, s = &s, c = &s.chains[i])
@@ -323,8 +339,7 @@ fn take_gate(host: Host, s: &Block) -> bool {
   return swap_if(Gate, at = address(s.gate), expected = Gate.open, value = Gate.destroying) == Gate.open
 }
 
-/// Whoever holds the gate leaves it: the worker its destroying, or the frame thread its frame, after which the worker
-/// may destroy until the next one begins.
+/// Leaves the gate, for whichever thread holds it.
 export fn open_gate(host: Host, s: &Block) {
   exchange(Gate, address(s.gate), Gate.open)
   host.wake(word = address(s.gate), count = 1)
@@ -332,8 +347,7 @@ export fn open_gate(host: Host, s: &Block) {
 
 // ---- the frame thread's side of it
 
-/// The frame thread enters a frame: it holds the gate from here to the end of present. A destroy under way is waited
-/// for, bounded by 100 ms; false when it is still under way (the frame is skipped).
+/// Takes the gate for a frame, up to the end of its present; false where the worker still destroys after 100 ms.
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
     if swap_if(Gate, at = address(s.gate), expected = Gate.open, value = Gate.framing) == Gate.open { return true }
@@ -342,51 +356,50 @@ export fn enter_frame(host: Host, s: &Block) -> bool {
   return false
 }
 
-/// The frame accepts the worker's published chain. The worker may destroy its predecessor only after release.
+/// Takes the swapchain that the worker built as the current one; the one before it retires.
 export fn take_built(s: &Block) {
   if s.current != none {
     let prior = s.current & 3
     exchange(State, address(s.chains[prior].state), State.retiring)
     // Repeated loss before the first acquire can fill every place without any present to call release.
-    if s.chains[prior].last == 0 { exchange(u32, address(s.chains[prior].released), 1) }
+    if s.chains[prior].last == 0 { exchange(Use, address(s.chains[prior].use), Use.done) }
   }
   s.current = s.pending
   s.pending = none
   if s.detached { release(s = &s, through = 0xFFFFFFFFFFFFFFFF) }
 }
 
-// Until built the only competing writer is the platform. A resize during the query must not turn a forced rebuild into
+// In the worker's turn the only competing writer is the platform. A resize during the query must not turn a forced rebuild into
 // a size check, even if the driver reports SUBOPTIMAL only once.
 fn retry(s: &Block, forced: bool) -> u32 {
   if forced { rebuild(s = &s) } else { resized(s = &s) }
   return none
 }
 
-/// Replace this swapchain even if its extent matches. Repeated SUBOPTIMAL reports coalesce until handover.
+/// Asks that the current swapchain is replaced, even where its extent is right. Asking again changes nothing.
 export fn rebuild(s: &Block) { exchange(Ask, address(s.rebuild), Ask.rebuild) }
 
-/// The frame thread hands the current swapchain to the worker and waits, bounded, for its answer.
+/// Hands the current swapchain to the worker and waits up to a second for its answer.
 export fn handover(host: Host, s: &Block, how: Ask) {
-  exchange(u32, address(s.built), 0)
+  exchange(Turn, address(s.turn), Turn.worker)
   exchange(Ask, address(s.go), how)
   host.wake(word = address(s.go), count = 1)
   for i in 0..10 {
-    if s.built == 1 { return }
-    host.wait(word = address(s.built), expected = 0, timeout = Pacer.timeout)
+    if s.turn == Turn.frame { return }
+    host.wait(word = address(s.turn), expected = u32(Turn.worker), timeout = Pacer.timeout)
   }
 }
 
-/// Every present through this id is done: the swapchains replaced since need nothing more of the screen.
+/// Says that every present up to the id `through` is done, so the swapchains that had their last by then can go.
 export fn release(s: &Block, through: u64) {
   for i in 0..4 {
     if s.chains[i].state == State.retiring and s.chains[i].last <= through {
-      exchange(u32, address(s.chains[i].released), 1)
+      exchange(Use, address(s.chains[i].use), Use.done)
     }
   }
 }
 
 // ---- the platform thread's
 
-/// The window's size changed: the swapchain is looked at again at the next frame boundary, and rebuilt where the
-/// surface's extent is not its own.
+/// Says that the window's size changed: the swapchain is looked at again after the next frame.
 export fn resized(s: &Block) { swap_if(Ask, at = address(s.rebuild), expected = Ask.nothing, value = Ask.check) }

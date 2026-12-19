@@ -1,23 +1,22 @@
-// The device (spec/frame.md §1): Vulkan's instance on the os module's window, the first device of Vulkan 1.3 that presents to it, its queue and
-// its commands, what of the optional extensions it and the surface have, and the surface's format.
-//
-// All of it is made once, on the thread that opens the window and before any other starts. Only the worker replaces a lost surface.
+/// Vulkan's instance on the platform's window, the first device of Vulkan 1.3 that presents to it, and what both can
+/// do. It is made once, before the other threads start; only a lost surface is made anew, by the worker.
 module Device
 import Bytes
 import Os
 import Vk
 
-/// How opening ended.
+/// How opening ended: `ready`, or the step that failed.
 export enum Opened: u32 {
   ready = 0 no_loader = 1 no_instance = 2 no_surface = 3 no_device = 4 no_objects = 5 no_swapchain = 6
 }
 
+/// The device and the window's surface; zeroed memory before it opens.
 export struct Block {
   instance: Vk.Instance
   physical: ptr
   vk: Vk.Device                      // the device and its commands
   queue: ptr                         // frame thread, or worker with exclusive ownership during a handover
-  lost: u32                          // either queue owner sets it once the logical device is lost
+  health: Health                     // either owner of the queue says when the device is lost
   family: u32                        // its family
   waits: bool                        // VK_KHR_present_id2 and VK_KHR_present_wait2, on the surface too
   statistics: bool                   // VK_KHR_pipeline_executable_properties
@@ -27,19 +26,22 @@ export struct Block {
   name: [u8; 256]                    // the device's
 }
 
+/// Whether the logical device is still there.
+export enum Health: u32 { well = 0 lost = 1 }
+
 const most_extensions: u32 = 500
 
-/// A lost logical device can only be closed. Keep the result for calls with more than one successful outcome.
+/// Passes a result on, and remembers when it says that the device is lost: it can then only be closed.
 export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
-  if result == Vk.Result.error_device_lost { exchange(u32, address(d.lost), 1) }
+  if result == Vk.Result.error_device_lost { exchange(Health, address(d.health), Health.lost) }
   return result
 }
 
 // A list of extensions as Vulkan gives it.
 struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 
-/// Opens Vulkan: ready, or the step that failed. `Opened.no_device` is that none of Vulkan 1.3 has a graphics queue
-/// that presents, `Opened.no_objects` that the one found could not be opened.
+/// Opens Vulkan on the platform's window.
+// Opened.no_device is that none of Vulkan 1.3 has a graphics queue that presents, no_objects that the one found could not be opened.
 export fn open(host: Host, d: &Block, os: ptr) -> Opened {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return Opened.no_loader }
@@ -93,7 +95,7 @@ fn compatible(d: &Block, a: &Formats) -> bool {
   return not d.waits or surface_waits(d = &d, a = &SurfaceCall(stack(size(SurfaceCall))))
 }
 
-/// The end of it: everything made from the device is gone by now.
+/// Destroys the device, the surface and the instance, once everything made from them is gone.
 export fn close(d: &Block) {
   if d.instance.handle == null { return }
   if d.vk.handle != null { Vk.destroyDevice(i = &d.instance, device = d.vk.handle) }
@@ -105,14 +107,14 @@ export fn close(d: &Block) {
 
 // ---- names and extensions
 
-/// Vulkan leaves output handles undefined on failure. Only a successfully created handle belongs to teardown.
+/// Whether a handle was made; one that was not is zeroed, since Vulkan leaves it undefined.
 export fn created(result: Vk.Result, out: ptr) -> bool {
   if result == Vk.Result.success { return true }
   store(u64, out, 0)                 // a non-dispatchable handle of any type
   return false
 }
 
-/// Two zero-terminated names, equal up to 256 bytes.
+/// Whether two zero-terminated names of at most 256 bytes are the same.
 export fn same(a: ptr, b: ptr) -> bool {
   for i in 0..256 {
     let x = load(u8, a + u64(i))
@@ -120,6 +122,11 @@ export fn same(a: ptr, b: ptr) -> bool {
     if x == 0 { return true }
   }
   return true
+}
+
+example {
+  same(a = "Stack Size", b = "Stack Size")
+  not same(a = "Stack Size", b = "Stack")
 }
 
 fn has(e: &Extensions, name: ptr) -> bool {
