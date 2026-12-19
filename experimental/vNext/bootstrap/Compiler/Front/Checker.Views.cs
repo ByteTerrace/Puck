@@ -409,7 +409,6 @@ public sealed partial class Checker {
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }
-        Node(s.Span, "it takes the address of a buffer");
         long count = 1;
         var element = (Ty?)named;
         if (named is null) {
@@ -424,12 +423,107 @@ public sealed partial class Checker {
         if (element!.IsBroken) {
             return UnknownValue;
         }
+        // As in state, check every member, even inside nested arrays.
+        if (named is null && where != Where.Shader && element.Parts.All(p => !p.IsFloat && p.Kind != Kind.Ptr)) {
+            current.Effect |= Effect.Sim;
+        } else {
+            Node(s.Span, "it takes the address of a buffer");
+        }
         var bytes = count * new Ty.View(element, true).Stride;
         if (bytes > 1 << 20) {
             return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one function's frame holds; reserve it from a pool", Stand(s.Span, "0"));
         }
         var buffer = new Buffer((int)bytes);
         return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (uint)count), new Expr[] { buffer });
+    }
+
+    // ---- an array whole
+
+    /// <summary>What lies in memory as an array of a known length, as a view of it: one in a struct or in state, or what a view that says its length reaches.</summary>
+    static Ty.View? Entire(Expr e) => e switch {
+        MemoryRead { Type: Ty.Array a, Only: var only } => new(a.Element, !only, (uint)a.Count), { Type: Ty.View { Count: not null } v } => v, _ => null,
+    };
+
+    /// <summary>Whether two values of a type are the same where their bytes are, and every byte is one of theirs.</summary>
+    static bool Bitwise(Ty type) => type is Ty.Array a ? Bitwise(a.Element) : type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr };
+
+    /// <summary>Over how many bytes a loop takes an array, and not one load after another.</summary>
+    const int Unrolled = 128;
+
+    /// <summary>Two arrays as where they begin, each made once and in the order written; null where the second is none such.</summary>
+    (List<Statement> First, Expr A, Expr B, long Bytes)? Arrays(Expr a, Func<Ty, Expr> other, Span span, string stand) {
+        var type = Entire(a)! with { Writes = false };
+        if (!Bitwise(type.Element)) {
+            Error("T011", span, $"only arrays of whole numbers, fixed numbers, bools and enums are copied or compared whole, and this holds {type.Element}; go through its elements", Stand(span, stand));
+            return null;
+        }
+        var b = other(type);
+        if (b.Type.IsUnknown || See(a) is not { } x || See(b) is not { } y) {
+            return null;
+        }
+        var ((first, from), (second, to)) = (Keep(After(x.First, x.At)), Keep(After(y.First, y.At)));
+        return ([first, second], from, to, (long)type.Stride * type.Count!.Value);
+    }
+
+    /// <summary>The bytes from one place to another by the largest word that fits, and where each lies.</summary>
+    static IEnumerable<(Ty Type, long At)> Words(long at, long end, int most) {
+        foreach (var (type, size) in new[] { (Ty.Words, 16), (Ty.U64, 8), (Ty.U32, 4), (new Ty.Plain(PType.Of(Kind.U16)), 2), (Byte, 1) }) {
+            for (; size <= most && end - at >= size; at += size) {
+                yield return (type, at);
+            }
+        }
+    }
+
+    Place Counter() {
+        var counter = new Variable("at", Ty.U32, VariableKind.Local, current.Syntax.Span);
+        flow.Assign(counter);
+        return Whole(counter);
+    }
+
+    /// <summary><c>a = b</c> for arrays, from the start by 16 bytes.</summary>
+    Statement? Copied(Expr target, Syntax left, Syntax right) {
+        if (!Entire(target)!.Writes) {
+            Error("N011", left.Span, $"'{left.Text}' only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
+        }
+        if (Arrays(target, type => Coerce(Bind(right, type), type, right.Span), new(left.Span.Start, right.Span.End), "") is not var (code, to, from, bytes)) {
+            return null;
+        }
+        var looped = bytes > Unrolled ? bytes & ~15L : 0;
+        if (looped > 0) {
+            var at = Counter();
+            code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
+        }
+        code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
+        return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0)));
+    }
+
+    /// <summary><c>a == b</c> and <c>a != b</c> for arrays, by eight bytes.</summary>
+    Expr Alike(bool same, Expr a, Expr b, Syntax s) {
+        if (Arrays(a, type => Coerce(b, type, s.Nodes[^1].Span), s.Span, "false") is not var (code, x, y, bytes)) {
+            return UnknownValue;
+        }
+        Expr? one = null;
+        var looped = bytes > Unrolled ? bytes & ~7L : 0;
+        if (looped > 0) {
+            var (counter, times) = (Counter(), looped / 8);
+            var (at, end) = (new Read(counter) { Range = new(0, times) }, Constant(Ty.U32, times));
+            code.Add(new Store(counter, Constant(Ty.U32, 0)));
+            code.Add(new Repeat(new Logic(true, new Comparison(Cmp.Lt, at, end), new Comparison(Cmp.Eq, new MemoryRead(Ty.U64, new Advance(x, at, 8)), new MemoryRead(Ty.U64, new Advance(y, at, 8)))),
+                times, new[] { new Store(counter, new Operate(Ty.U32, Arith.Add, Mode.Proved, at, Constant(Ty.U32, 1)) { Range = new(1, times) }) }));
+            one = new Comparison(Cmp.Eq, at, end);
+        }
+        Expr? differs = null;
+        foreach (var (type, at) in Words(looped, bytes, 8)) {
+            Expr bits = new Operate(type, Arith.Xor, Mode.Proved, new MemoryRead(type, Past(x, at)), new MemoryRead(type, Past(y, at)));
+            bits = type == Ty.U64 ? bits : new Cast(Ty.U64, ConvertOp.Convert, bits);
+            differs = differs is null ? bits : new Operate(Ty.U64, Arith.Or, Mode.Proved, differs, bits);
+        }
+        if (differs is not null) {
+            var rest = new Comparison(Cmp.Eq, differs, Number(0));
+            one = one is null ? rest : new Logic(true, one, rest);
+        }
+        return new Sequence(code.ToArray(), same ? one! : new Apply(Ty.Bool, UnaryOp.Not, one!));
     }
 
     // ---- fitting

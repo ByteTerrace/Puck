@@ -111,7 +111,7 @@ Module items appear after push blocks and before functions in this order:
 | `%x = lookup u32, @k, %i` | `Lookup` | all except `gpu` | element `%i` of `@k`, index proved in range |
 | `%q = index %p, %i, s` | `Indexed` | memory effects | `%p + %i × s` modulo 2^64 (`s ≥ 1`) |
 | `%p = address @k` | `AddressOf` | `node`; a table's, memory effects | address of a table, cell or CPU function (inbound thunk when `inbound`) |
-| `%p = stack N` | `Stack` | `node` | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
+| `%p = stack N` | `Stack` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | pointer-to-`u64` bit identity and back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `Atomic` | `node` | atomic read-modify-write (§3.4) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `CallPointer` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
@@ -180,7 +180,7 @@ holds**. An export's effect is in its module's interface, so what stands behind 
 | Effect | Holds | Types | Memory |
 |---|---|---|---|
 | `pure` | nothing | no floats | none but `lookup` |
-| `sim` | memory | no floats | `load store offset index lookup` on its `ptr` parameters |
+| `sim` | memory | no floats | `stack`, `lookup`, `load store offset index` on local buffers and `ptr` parameters, reads from tables |
 | `floats` | floats | all | none but `lookup` |
 | `present` | memory and floats | all | as `sim` |
 | `node` | all that a CPU does | all | all |

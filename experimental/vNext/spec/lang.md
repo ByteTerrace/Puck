@@ -209,8 +209,7 @@ platform implementations. For example, `raw module Launcher takes Files, Window`
 Files and Window. The same list serves every node with that entry. Without `takes` it admits no others.
 Only the entry's list counts. A world admits none, even if a module writes its own list.
 
-Code that reaches memory, the host or the OS. The effect is inferred, as everywhere, through every function and module on the way:
-a tick or a shader that reaches it is refused (law `front/effects`).
+The checker follows calls across modules and refuses a tick or shader that reaches raw memory, the host or the OS (`front/effects`).
 
 ```puck
 raw module Hello takes Words
@@ -310,6 +309,9 @@ entry(args: ptr) -> u32 {
 
 `[T; N]` holds N elements in state layout. T may be a number, vector, bool, enum, set, struct or another array.
 An array, or a struct containing one, stays in place. Its only default is all bytes zero, written `= 0` or omitted.
+Arrays of one type copy by `a = b` and compare by `==` and `!=` wherever they lie, views whose types say that length among them
+(§11): `plan.name = stick`, `own = data[0..32] else { return }`. Their elements are whole or fixed numbers, bools or enums, or arrays of
+those. No array is a value otherwise: none is kept in a `let`, passed or returned.
 Read and assign elements and members in order. Each read sees earlier writes, including through a view.
 
 ```puck
@@ -332,8 +334,8 @@ tick {
 
 An index must lie inside the array (§11). A load starts with the range of its type. Bind it to a local to narrow it further.
 The usual arithmetic rules apply, including saturation of fixed numbers and explicit `sat` for integer overflow.
-`for i in 0..length(fish)` has the same bound and tick budget as `0..64`. A helper taking `school: [Fish]` or
-`school: [Fish; 64]` can read `fish[..]`. Only direct state assignments write in simulation. No address is observable.
+`for i in 0..length(fish)` costs the same as `0..64`. A tick passes `fish[..]` to `[Fish]` for reading or `&[Fish]` for writing.
+Without a requested type it only reads. `&fish[..]` explicitly requests writing.
 
 On edit the composer keeps unchanged arrays and extends them with zeroes, applying the usual element conversions
 where possible (`layout.md` §7). Shrinking or changing an element incompatibly requires a `migrate`. It reads only
@@ -440,7 +442,7 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 ```
 
 - Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
-- A function is node code unless it says `pure`. A pure one may read what it is given, and uses floats only where its signature has one.
+- Unless it says `pure`, a function is node code. A pure implementation may use scratch. Floats require a float in its signature.
 - `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds. It binds by the declared hash and retains its own raw mark (`plan.md` §1).
@@ -543,8 +545,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
 - **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
   (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
-  memory gives a read-only `[T; N]` in simulation or through a read-only view, and `&[T; N]` in writable node memory. `v[..]` gives the entire view.
-  `stack([u8; 64])` is up to 1 MiB of zeroed memory of the function's own, as `&[u8; 64]`,
+  memory gives `[T; N]` or, where writable (§6), `&[T; N]`. `v[..]` gives the whole view.
+  `stack([T; N])` gives `&[T; N]`, zeroed each time, up to 1 MiB charged to the stack (in simulation use state element types),
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
   checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both require a raw module.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
@@ -567,9 +569,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
-- Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
-- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call
-  what only reads through views. Writing through one is node code.
+- Overlapping views see writes in statement order.
+- Views stand in no state, input, constant, cell or foreign call. An export takes them and gives one view or number, optionally with `?` (`abi.md` §1).
 
 The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
 checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.
