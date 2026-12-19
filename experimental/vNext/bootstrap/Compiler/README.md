@@ -151,6 +151,6 @@ In a checked shader, `PassSymbol.Samples` lists the `Sampled` expressions. Copy 
 in state layout. From its base in the snapshot add `Offset` and each `Index * Stride` in bytes, read
 `Stored` and convert to `Type` in the shader. `Session` withholds emission until the backend handles those reads.
 
-`front/examples` runs each example in the interpreter and in a separate native process. Each has ten million PIR
+`front/examples` links pure module calls from the supplied sources and runs each example in the interpreter and in a separate native process. Each has ten million PIR
 instructions, including terminators. The native run charges each region when it enters it. The report gives the current
 line even on a trap, and records both values of a failed equality without evaluating the expressions again.

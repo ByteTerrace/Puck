@@ -225,8 +225,8 @@ public sealed partial class Checker {
     int otherwises;
 
     /// <summary>
-    /// <c>example { ... }</c> directly after its function: each line is a bool that has to be true, a let, or a call without a result. What it calls is this
-    /// module's, and does nothing that a machine, a host or another module has to answer; the calls are walked for it, since no effect says so.
+    /// Each example line is a bool that has to be true, a let, or a call without a result.
+    /// Walk local calls for operations that need a host or special hardware. Imports must be pure.
     /// </summary>
     void Examples(List<Syntax> items) {
         foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => x.s.Kind == SyntaxKind.Example)) {
