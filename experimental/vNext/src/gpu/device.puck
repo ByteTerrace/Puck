@@ -1,13 +1,11 @@
 // The device (spec/frame.md §1): Vulkan's instance on the os module's window, the first device of Vulkan 1.3 that presents to it, its queue and
-// its commands, what of the optional extensions it and the surface have, the surface's format and the memory there is.
+// its commands, what of the optional extensions it and the surface have, and the surface's format.
 //
 // All of it is made once, on the thread that opens the window and before any other starts; afterwards only the worker replaces a lost surface.
 module Device
 import Bytes
 import Os
 import Vk
-
-export const none: u32 = 0xFFFFFFFF
 
 /// The optional extensions in use.
 export set Features: u32 {
@@ -27,14 +25,13 @@ export struct Block {
   instance: Vk.Instance
   physical: ptr
   vk: Vk.Device                      // the device and its commands
-  queue: ptr                         // used from the frame thread alone
+  queue: ptr                         // frame thread, or worker with exclusive ownership during a handover
   family: u32                        // its family
   features: Features
   os: ptr                            // window of the platform thread, valid until the worker ends
   surface: u64                       // worker after open, read only during swapchain builds and teardown
   format: Vk.Format                  // the swapchains'
   name: [u8; 256]                    // the device's
-  memory: Vk.PhysicalDeviceMemoryProperties
 }
 
 const most_extensions: u32 = 500
@@ -66,11 +63,8 @@ export fn open(host: Host, d: &Block, os: ptr) -> Opened {
     return Opened.no_objects
   }
   find_features(d = &d, e = &Extensions(found))
-  if not make_device(d = &d, e = &Extensions(found), a = &DeviceCall(stack(size(DeviceCall)))) {
-    return Opened.no_objects
-  }
+  if not make_device(d = &d, a = &DeviceCall(stack(size(DeviceCall)))) { return Opened.no_objects }
   if not choose_format(d = &d, a = &Formats(stack(size(Formats)))) { return Opened.no_objects }
-  Vk.getPhysicalDeviceMemoryProperties(i = &d.instance, physicalDevice = d.physical, pMemoryProperties = &d.memory)
   return Opened.ready
 }
 
@@ -272,7 +266,6 @@ struct DeviceCall {
   info: Vk.DeviceCreateInfo
   queue: Vk.DeviceQueueCreateInfo
   priority: float32
-  core12: Vk.PhysicalDeviceVulkan12Features
   core13: Vk.PhysicalDeviceVulkan13Features
   id: Vk.PhysicalDevicePresentId2FeaturesKHR
   wait: Vk.PhysicalDevicePresentWait2FeaturesKHR
@@ -281,19 +274,17 @@ struct DeviceCall {
   names: [ptr; 8]
 }
 
-// The device: Vulkan 1.3 with timeline semaphores, synchronization2 and dynamic rendering, VK_KHR_swapchain, the
-// features found, one queue and its commands.
-fn make_device(d: &Block, e: &Extensions, a: &DeviceCall) -> bool {
+// The device: Vulkan 1.3 with synchronization2 and dynamic rendering, VK_KHR_swapchain, the features found, one queue
+// and its commands.
+fn make_device(d: &Block, a: &DeviceCall) -> bool {
   Vk.startDeviceCreateInfo(s = &a.info)
   a.info.ppEnabledExtensionNames = address(a.names)
   enable(a = &a, extension = Vk.KHR_swapchain())
   Vk.startPhysicalDeviceVulkan13Features(s = &a.core13)
   a.core13.synchronization2 = 1
   a.core13.dynamicRendering = 1
-  Vk.startPhysicalDeviceVulkan12Features(s = &a.core12)
-  a.core12.timelineSemaphore = 1
-  let tail = Vk.append(after = Vk.append(after = address(a.info), next = address(a.core13)), next = address(a.core12))
-  add_features(d = &d, e = &e, a = &a, after = tail)
+  let tail = Vk.append(after = address(a.info), next = address(a.core13))
+  add_features(d = &d, a = &a, after = tail)
   a.priority = 1.0
   Vk.startDeviceQueueCreateInfo(s = &a.queue)
   a.queue.queueFamilyIndex = d.family
@@ -321,7 +312,7 @@ fn enable(a: &DeviceCall, extension: ptr) {
 }
 
 // Enables each optional feature and its extensions, its structure after the others.
-fn add_features(d: &Block, e: &Extensions, a: &DeviceCall, after: ptr) {
+fn add_features(d: &Block, a: &DeviceCall, after: ptr) {
   var tail = after
   if d.features & Features.present_wait != Features.none {
     enable(a = &a, extension = Vk.KHR_present_id2())
@@ -346,7 +337,7 @@ fn add_features(d: &Block, e: &Extensions, a: &DeviceCall, after: ptr) {
   }
 }
 
-// ---- the surface's format, images and memory
+// ---- the surface's format and image views
 
 struct Formats { presents: u32 count: u32 of: [Vk.SurfaceFormatKHR; 64] }
 
@@ -384,40 +375,18 @@ fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
   return other
 }
 
-/// A view of all of a two-dimensional image.
-export fn make_view(d: &Block, image: u64, format: Vk.Format, aspect: Vk.ImageAspectFlags, out: ptr) -> bool {
-  return view_of(
-    d = &d,
-    info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))),
-    image = image,
-    format = format,
-    aspect = aspect,
-    out = out,
-  )
+/// A view of all of a colour image in the swapchains' format.
+export fn make_view(d: &Block, image: u64, out: ptr) -> bool {
+  return view_of(d = &d, info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))), image = image, out = out)
 }
 
-fn view_of(
-  d: &Block,
-  info: &Vk.ImageViewCreateInfo,
-  image: u64,
-  format: Vk.Format,
-  aspect: Vk.ImageAspectFlags,
-  out: ptr,
-) -> bool {
+fn view_of(d: &Block, info: &Vk.ImageViewCreateInfo, image: u64, out: ptr) -> bool {
   Vk.startImageViewCreateInfo(s = &info)
   info.image = image
   info.viewType = Vk.ImageViewType.type_2d
-  info.format = format
-  info.subresourceRange.aspectMask = aspect
+  info.format = d.format
+  info.subresourceRange.aspectMask = Vk.ImageAspectFlags.color
   info.subresourceRange.levelCount = 1
   info.subresourceRange.layerCount = 1
   return created(result = Vk.createImageView(d = &d.vk, pCreateInfo = &info, pView = out), out = out)
-}
-
-/// The first type of memory that is allowed and has what is asked, or none.
-export fn memory_type(d: &Block, allowed: u32, asked: Vk.MemoryPropertyFlags) -> u32 {
-  for i in 0..min(d.memory.memoryTypeCount, 32) bound 32 {
-    if ((allowed >> i) & 1) != 0 and d.memory.memoryTypes[i].propertyFlags & asked == asked { return i }
-  }
-  return none
 }
