@@ -71,6 +71,28 @@ public static partial class StubLaws {
         Assert.True(changed.Count == 0, "run the installed release and preserve the record without a lock: " + string.Join(", ", changed));
     }
 
+    /// <summary>
+    /// A launch that could not join the store as it began, for another program held <store>/open past the wait, may write again once that lets
+    /// go: the world it ran keeps its checkpoint when it ends. It wrote nothing for as long as it ran, so the player's session was lost.
+    /// </summary>
+    [Law("stub/open-held", Slow = true, Most = 160)]
+    public static void OpenHeld() => OpenHeldAsync().GetAwaiter().GetResult();
+
+    static async Task OpenHeldAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes, $"  let cell = stack(8)\n  store(u32, cell, 0)\n  let woken = host.wait(cell, 0, 2500000000)\n{Keeper(1)}", worlds: OneWorld);
+        var store = PlayedStore("open-held", channel, a);
+        var open = Path.Combine(store, "open");
+        File.WriteAllText(open, "");
+        var held = new FileStream(open, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var let = Task.Delay(1500).ContinueWith(_ => held.Dispose(), TaskScheduler.Default);
+        var ran = await Task.Run(() => Run("run", store));
+        await let;
+        Assert.True(ran.Exit == 0 && ran.Output.EndsWith("release 1\n", StringComparison.Ordinal), $"it plays: {ran}");
+        Assert.Equal(6ul, KeptTick(store), $"the tick played is kept; it said: {ran.Output}");
+    }
+
     [Law("stub/reinstall-keeps-lines", Slow = true)]
     public static void ReinstallKeepsLines() => ReinstallKeepsLinesAsync().GetAwaiter().GetResult();
 

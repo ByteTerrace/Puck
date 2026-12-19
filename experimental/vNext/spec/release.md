@@ -208,7 +208,7 @@ placing the program but never resets a world or checkpoint (law `stub/reinstall-
 
 The acquisition order is `open` (shared after cleanup), then `trial` (selector only, nonblocking), then `lock` for one record change.
 The selector releases `lock` before waiting for a child. The child needs no `trial` lock. A second selector can run the active release
-while the first waits, even if the trial hangs. Without a shared `open` the store is read-only for the process. Without `trial` the
+while the first waits, even if the trial hangs. Without a shared `open` the process only reads the store, and tries for it again at each write. Without `trial` the
 selector leaves a pending trial alone (law `stub/unavailable-locks`). This requires a filesystem that enforces the locks it grants.
 
 An update compares the active stub, manifest, trial and tried head again after downloading. A change to the selected stub sends the
