@@ -407,6 +407,7 @@ public sealed partial class Checker {
     static Place Whole(Variable v) => new(v, 0, v.Type.Leaves.Count(), -1, v.Type);
 
     Expr ReadOf(Variable v, Span span) {
+        Local(v, span);
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }

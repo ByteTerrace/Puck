@@ -1,0 +1,233 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Puck.Executables;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// Gives a name another: at its declaration and wherever the checker resolved it, in every program at once. What comes of it has to check and to have the machine
+/// code there was, byte for byte, before a file is written. So the checker says where a name is taken or hides another, and no letters are matched but in comments.
+/// </summary>
+public sealed partial class ReferencePages {
+    readonly Dictionary<string, (Source Source, HashSet<(Span At, string Text)> Edits)> changed = new(StringComparer.Ordinal);
+
+    void Edit(Source source, Span at, string text) {
+        if (!changed.TryGetValue(source.Path, out var c)) changed.Add(source.Path, c = (source, []));
+        c.Edits.Add((at, text));
+    }
+
+    /// <summary>Renames what <paramref name="asked"/> names: the end of a path, as Ask takes it, with a parameter after its function; or File.puck:line:column.</summary>
+    public static int Rename(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string now, Action<string> say) {
+        var made = new ReferencePages(true);
+        if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
+            foreach (var d in wrong) say($"{d}");
+            return 1;
+        }
+        string At(Page p, Span s) => $"{p.File}:{p.Syntax.Tree.Source.Position(s.Start).Line}";
+        var path = asked.Split('.');
+        var every = made.Names(parameters: true).ToList();
+        List<Named> Ending(string[] path) => [.. every.Where(n => n.Ends(path))];
+        var found = made.Placed(asked) is { } placed ? [placed] : Ending(path);
+        if (path.Length == 1 && found.Any(n => n.Path.Length < 4)) found.RemoveAll(n => n.Path.Length == 4);
+        if (found.Count == 0 && Ending([.. path[..^1], now]).Count > 0) {
+            say($"nothing is named '{asked}', and '{string.Join('.', (string[])[.. path[..^1], now])}' is there: it has that name already, so nothing is to do");
+            return 0;
+        }
+        if (found.Count != 1) {
+            say(found.Count == 0 ? $"nothing is named '{asked}'" : $"'{asked}' is {found.Count} names; say which: {string.Join(", ", found.Take(12).Select(n => $"{n.Text} ({At(n.Page, n.Item.Span)})"))}");
+            return 1;
+        }
+        var of = found[0];
+        if (!Regex.IsMatch(now, "^[A-Za-z_][A-Za-z0-9_]*$")) {
+            say($"'{now}' is no name; a module is moved to another by 'puckc move'");
+            return 1;
+        }
+        // What an interface declares, every module that implements it has by the same name, and the other way round.
+        var also = of.Path.Length < 2 ? [] : made.pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
+        made.Renamed(of, now);
+        if (of.Path.Length == 2) {
+            foreach (var n in made.Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) made.Renamed(n, now);
+        }
+        return made.Written(root, $"{of.Text} -> {now}", of, say) ? 0 : 1;
+    }
+
+    /// <summary>What stands at File.puck:line:column: a local or a parameter, or the item a name there is of.</summary>
+    Named? Placed(string asked) {
+        if (Regex.Match(asked, @"^(?<file>.+\.puck):(?<line>\d+):(?<column>\d+)$") is not { Success: true } m) return null;
+        var file = m.Groups["file"].Value.Replace('\\', '/');
+        foreach (var p in pages.Values.Where(p => p.File.EndsWith(file, StringComparison.Ordinal))) {
+            var source = p.Syntax.Tree.Source;
+            var token = p.Syntax.Tree.Tokens.FirstOrDefault(t => t.Kind == TokenKind.Name && source.Position(t.Start) == (int.Parse(m.Groups["line"].Value), int.Parse(m.Groups["column"].Value)));
+            if (token.Length == 0) continue;
+            var uses = Uses_(p).ToList();
+            var note = uses.FirstOrDefault(r => r.At == token.Span);
+            var start = note.Module == "local" ? int.Parse(note.Name) : uses.Any(r => r.Module == "local" && r.Name == $"{token.Start}") ? token.Start : -1;
+            if (start >= 0) return new(p, [p.Name, "", "", source.Text.Substring(token.Start, token.Length)], Leaf(p.Syntax, start));
+            return Names(parameters: true).Where(n => n.Page == p && Head(n).Start == token.Start || note.At == token.Span && n.Page.In.Any(i => i.From == p && i.Name.At == token.Span && Is(n, i.Name))).Select(n => (Named?)n).FirstOrDefault();
+        }
+        return null;
+    }
+
+    static Syntax Leaf(Syntax s, int start) => s.Nodes.FirstOrDefault(n => n.Span.Start <= start && start < n.Span.End) is { Tree: not null } inner ? Leaf(inner, start) : s;
+
+    static IEnumerable<Reference> Uses_(Page p) => p.Notes;
+
+    /// <summary>The token that declares it.</summary>
+    static Span Head(Named n) => n.Item.Kind is SyntaxKind.Field or SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Parameter ? n.Item.Token(TokenKind.Name)!.Value.Span
+        : n.Path.Length == 1 ? n.Item.All(SyntaxKind.Raw).Any() ? n.Item.Tree.Tokens.First(t => t.Start > n.Item.Span.Start && n.Item.TextOf(t) == n.Path[0]).Span : n.Item.Token(TokenKind.Name, 1)!.Value.Span : n.Item.Declared!.Value.Span;
+
+    static bool Is(Named n, Reference r) => n.Path.Length == 1 || n.Path.Length < 4 && (r.Name == n.Path[1] || r.Name == "State" && n.Path[1] == "state") && (n.Path.Length < 3 || r.Member == n.Path[2]);
+
+    void Renamed(Named n, string now) {
+        var (source, old) = (n.Page.Syntax.Tree.Source, n.Path[^1]);
+        var local = n.Path.Length == 4;
+        var head = local && n.Item.Kind != SyntaxKind.Parameter ? Span.At(0) : Head(n);
+        if (local) {
+            var start = n.Item.Kind == SyntaxKind.Parameter ? head.Start : Uses_(n.Page).First(r => r.Module == "local" && r.Member == old && Leaf(n.Page.Syntax, int.Parse(r.Name)) == n.Item).Name is var at ? int.Parse(at) : 0;
+            Edit(source, new(start, start + old.Length), now);
+            foreach (var r in Uses_(n.Page).Where(r => r.Module == "local" && r.Name == $"{start}")) Edit(source, r.At, now);
+            if (n.Item.Kind == SyntaxKind.Parameter) {
+                foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use == Uses.Calls)) Named_(from, r.At, old, now);
+                Commented(n.Page, Parent(n.Page.Syntax, n.Item), [old], now);
+            }
+            return;
+        }
+        Edit(source, head, now);
+        foreach (var (from, r) in n.Page.In.Where(u => Is(n, u.Name))) {
+            var text = from.Syntax.Tree.Source.Text;
+            if (n.Path.Length == 1) {  // the module's name stands before the dot
+                if (from != n.Page && r.Use != Uses.Mentions && r.At.Start > old.Length && text.AsSpan(r.At.Start - old.Length - 1, old.Length + 1).SequenceEqual(old + ".")) Edit(from.Syntax.Tree.Source, new(r.At.Start - old.Length - 1, r.At.Start - 1), now);
+                else if (r.Use == Uses.Mentions && text.AsSpan(r.At.Start).StartsWith(old + ".")) Edit(from.Syntax.Tree.Source, new(r.At.Start, r.At.Start + old.Length), now);
+                continue;
+            }
+            // Words give the path as it is written, code the last name of it.
+            var at = r.At.Start;
+            foreach (var part in text.Substring(r.At.Start, r.At.Length).Split('.')) {
+                if (part == old) Edit(from.Syntax.Tree.Source, new(at, at + old.Length), now);
+                at += part.Length + 1;
+            }
+        }
+        if (n.Path.Length == 1) {
+            foreach (var p in pages.Values) {
+                foreach (var t in p.Syntax.All(SyntaxKind.Import).Concat(p.Syntax.All(SyntaxKind.Takes)).SelectMany(i => Enumerable.Range(i.First, i.End - i.First)).Select(p.Syntax.Tree.TokenAt).Append(p.Syntax.Has("implements") ? p.Syntax.Token(TokenKind.Name, 3) ?? default : default)) {
+                    if (t.Length == old.Length && p.Syntax.TextOf(t) == old) Edit(p.Syntax.Tree.Source, t.Span, now);
+                }
+            }
+            foreach (var top in tops.Where(t => t.Kind is SyntaxKind.World or SyntaxKind.Node)) {
+                foreach (var i in top.All(SyntaxKind.Instance).Concat(top.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance)))) {
+                    if (i.Token(TokenKind.Name, i.Token(TokenKind.Colon) is null ? 0 : 1) is not { } t || i.TextOf(t) != old) continue;
+                    Edit(top.Tree.Source, t.Span, now);
+                    // An instance without a key has its module's name for one, by which saves know it.
+                    if (top.Kind == SyntaxKind.World && i.Token(TokenKind.Colon) is null) Edit(top.Tree.Source, Span.At(i.Span.End), Lineage(i, old));
+                }
+            }
+        } else if (n.Path.Length == 3 && Saved(n)) {
+            Edit(source, Span.At(n.Item.Child(SyntaxKind.Lineage)?.Span.End ?? n.Item.Span.End), Lineage(n.Item, old));
+        } else if (n.Item.Kind == SyntaxKind.ForeignFunction && !n.Item.Has("as") && Parent(n.Page.Syntax, n.Item).Token(TokenKind.String) is not null) {
+            Edit(source, Span.At(n.Item.Span.End), $" as \"{old}\"");  // the system knows it by that
+        }
+        foreach (var p in pages.Values) Commented(p, p.Syntax, p == n.Page ? n.Path.Length == 3 ? [$"{n.Path[1]}.{old}"] : [old, $"{p.Name}.{old}"] : n.Path.Length == 1 ? [old] : [string.Join('.', n.Path)], now);
+        if (n.Path.Length == 3) Commented(n.Page, Parent(n.Page.Syntax, n.Item), [old], now);
+    }
+
+    static string Lineage(Syntax item, string old) => item.Child(SyntaxKind.Lineage) is null ? $" from {old}" : $", {old}";
+
+    static Syntax Parent(Syntax s, Syntax child) => s.Nodes.First(n => n.Span.Start <= child.Span.Start && child.Span.End <= n.Span.End) is var inner && inner.Nodes.Contains(child) || inner.Nodes.Count == 0 ? inner : inner.Kind is SyntaxKind.Parameters ? s : Parent(inner, child) is { Kind: SyntaxKind.Parameters } ? inner : Parent(inner, child);
+
+    /// <summary>The name of an argument where a function is called: only there, for the same letters may name another's.</summary>
+    void Named_(Page p, Span callee, string old, string now) {
+        var tree = p.Syntax.Tree;
+        for (var i = 0; i < tree.NodeCount; i++) {
+            var call = new Syntax(tree, i);
+            if (call.Kind != SyntaxKind.Invoke || call.Nodes[0].Span.End != callee.End) continue;
+            foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
+                if (a.Token(TokenKind.Assign) is not null && a.Token(TokenKind.Name) is { } name && a.TextOf(name) == old) Edit(tree.Source, name.Span, now);
+            }
+        }
+    }
+
+    /// <summary>The paths between backticks in the comments of an item and above it. Their last name changes.</summary>
+    void Commented(Page p, Syntax item, string[] paths, string now) {
+        var tree = p.Syntax.Tree;
+        for (var i = item.First; i < item.End; i++) {
+            var t = tree.TokenAt(i);
+            var trivia = tree.Source.Text.Substring(t.Start - t.Trivia, t.Trivia);
+            foreach (Match comment in Regex.Matches(trivia, "//[^\n]*")) {
+                foreach (Match code in Regex.Matches(comment.Value, "`[^`]*`")) {
+                    foreach (var path in paths) {
+                        foreach (Match m in Regex.Matches(code.Value, $@"(?<![\w.]){Regex.Escape(path)}(?!\w)")) {
+                            var end = t.Start - t.Trivia + comment.Index + code.Index + m.Index + m.Length;
+                            Edit(tree.Source, new(end - path.Split('.')[^1].Length, end), now);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether a field or a member is in what a world saves, where its name is what it is known by (spec/layout.md §5).</summary>
+    bool Saved(Named n) {
+        var played = tops.Where(t => t.Kind == SyntaxKind.World).SelectMany(w => w.All(SyntaxKind.Instance)).Select(i => Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)).ToHashSet();
+        bool Holds(Ty t) => t switch { Ty.Record r => (r.Home is "" or null ? null : r.Home, r.Name) is var (home, name) && name == n.Path[1] && (home ?? n.Page.Name) == n.Page.Name || r.Members.Any(m => Holds(m.Type)), Ty.Enum e => e.Name == n.Path[1], Ty.Array a => Holds(a.Element), _ => false };
+        return pages.Values.Any(p => played.Contains(p.Name) && p.Symbol is { } s && (p == n.Page && n.Path[1] == "state" || s.Fields.Any(f => Holds(f.Variable.Type))));
+    }
+
+    /// <summary>Checks what the edits make and compares its machine code; then writes the files, or nothing.</summary>
+    bool Written(string root, string what, Named of, Action<string> say) {
+        var next = changed.ToDictionary(c => c.Key, c => {
+            var text = c.Value.Source.Text;
+            foreach (var (at, with) in c.Value.Edits.OrderByDescending(e => e.At.Start).ThenByDescending(e => e.At.End)) text = text[..at.Start] + with + text[at.End..];
+            return Parser.Parse(new Source(c.Key, text), new Diagnostics()) is var tree ? new Source(c.Key, Formatter.Format(tree)) : null!;
+        }, StringComparer.Ordinal);
+        var touched = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).ToList();
+        var why = new string?[touched.Count];
+        Parallel.For(0, touched.Count, i => {
+            var now = new Session().Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
+            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"the machine code of {name} would be another" : null;
+        });
+        if (why.FirstOrDefault(w => w is not null) is { } no) {
+            say($"refused, and nothing is written: {what}\n{no}");
+            return false;
+        }
+        foreach (var (file, source) in next) File.WriteAllText(Path.Combine(root, file), source.Text, new UTF8Encoding(false));
+        say($"{what}: {changed.Values.Sum(c => c.Edits.Count)} places in {changed.Count} files, and the same machine code in {touched.Count} programs");
+        // Pages and laws name things by letters, so a person looks at them.
+        var old = of.Path.Length is 2 or 1 ? of.Path[^1] : null;
+        foreach (var file in old is null ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
+            var line = 0;
+            foreach (var l in File.ReadLines(file)) {
+                line++;
+                if (Regex.IsMatch(l, of.Path.Length == 2 ? $@"\b{of.Page.Name}\.{old}\b|`{old}`" : $@"\b{old}\b(?=[.`""])")) say($"  look at {Path.GetRelativePath(root, file).Replace('\\', '/')}:{line}");
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Each module's machine code and shaders, in the order of the sources. A module without an image of its own is in its program's.</summary>
+    static IEnumerable<(string Name, string Code)> Codes(Compiled c) => c.Modules.Values.OrderBy(m => m.Symbol!.Source.Path, StringComparer.Ordinal).ThenBy(m => m.Symbol!.Syntax.Span.Start).Select(m => {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        if (m.Code is { } image) {
+            hash.AppendData(image.Text);
+            hash.AppendData(image.Const);
+        } else if (m.Symbol!.Entry is not null) {
+            foreach (var platform in new[] { ExecutablePlatform.Windows, ExecutablePlatform.Linux }) {
+                try {
+                    var program = Builder.Executable(m, c.Modules, platform);
+                    hash.AppendData(platform == ExecutablePlatform.Windows ? PeWriter.Write(program) : ElfWriter.Write(program));
+                } catch (Refusal) { }  // the sources are the other system's
+            }
+        } else if (c.Modules.Values.All(x => x.Symbol!.Entry is null)) {
+            var code = X64.Linker.Compile(m.Pir!, [.. m.Pir!.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f.Name)], true, _ => 0, m.Pir.Externals.FirstOrDefault(e => e.Convention != Convention.Puck)?.Convention);
+            hash.AppendData(code.Text);
+            hash.AppendData(code.Tables);
+        }
+        if (m.Pass is { } pass) {
+            hash.AppendData(m.Bytes[pass.Vertex]);
+            hash.AppendData(m.Bytes[pass.Fragment]);
+        }
+        return (m.Name, Convert.ToHexString(hash.GetHashAndReset()));
+    });
+}
