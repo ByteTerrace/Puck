@@ -1470,7 +1470,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 // naming them after the tick in hand, both in the store. A world of devices gets the install record's line, so the next
 // run resumes it; a replay's world only says its checkpoint, which 'puck run --play ... --from' resumes.
 fn keep_world(host: Host, w: &World) {
-  if w.state != WorldState.active and w.state != WorldState.dormant or w.tick <= max(w.resumed, w.saved) { return }
+  if w.state != WorldState.active and w.state != WorldState.dormant or w.tick <= w.resumed { return }
   checkpointed(host, &w, &w.generations[min(w.current, 2)])
 }
 
