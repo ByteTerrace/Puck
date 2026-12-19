@@ -226,7 +226,7 @@ public static class Runner {
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)) {
                 if (method.GetCustomAttribute<LawAttribute>() is { } law) {
                     var m = method;
-                    yield return new Law(law.Name, () => Invoke(m), law.Slow, law.Most, law.Keeps);
+                    yield return new Law(law.Name, () => Invoke(m), law.Slow, law.Most, law.Keeps, law.Within);
                 } else if (method.GetCustomAttribute<LawSourceAttribute>() is not null) {
                     foreach (var made in (IEnumerable<Law>)method.Invoke(null, null)!) {
                         yield return made;

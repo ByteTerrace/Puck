@@ -335,6 +335,20 @@ static class RunnerLaws {
 
     static ManualResetEventSlim? hung;
 
+    /// <summary>What a law says beside its name is what the runner holds it to.</summary>
+    [Law("runner/attributes-hold")]
+    static void AttributesHold() {
+        var laws = Runner.Discover().ToLookup(l => l.Name, StringComparer.Ordinal);
+        var said = 0;
+        foreach (var law in typeof(Runner).Assembly.GetTypes().SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+            .SelectMany(m => m.GetCustomAttributes(typeof(LawAttribute), false).Cast<LawAttribute>())) {
+            var held = laws[law.Name].Single();
+            Assert.Equal((law.Slow, law.Most, law.Keeps, law.Within), (held.Slow, held.Most, held.Keeps, held.Within), $"{law.Name}: Slow, Most, Keeps and Within");
+            said += law.Within != Runner.Within ? 1 : 0;
+        }
+        Assert.True(said > 3, $"some laws name their own time ({said})");
+    }
+
     /// <summary>
     /// The same of a whole run: a child runner whose law hangs in native code, with a program of its own running, ends by itself with a
     /// failure, and that program ends with it.
