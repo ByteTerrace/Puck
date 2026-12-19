@@ -286,3 +286,11 @@ example {
   let q = rotation(axis = (0, 0, 5), turns = 0.5) else { return }
   q.z == 1 and q.w == 0
 }
+
+/// The rotation that undoes `q`.
+export fn inverse(q: fixed64x4) -> fixed64x4 { return (-q.x, -q.y, -q.z, q.w) }
+
+example {
+  let back = inverse(q = (0, 1, 0, 0))
+  back.y == -1
+}
