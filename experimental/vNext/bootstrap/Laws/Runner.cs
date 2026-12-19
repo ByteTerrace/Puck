@@ -34,17 +34,6 @@ public static class Runner {
     /// </summary>
     public const double Within = 60;
 
-    /// <summary>
-    /// Runs every law whose name contains any filter argument (all laws without one).
-    /// <c>--law name</c> selects the law of exactly that name, beside what the filters select.
-    /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
-    /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
-    /// <c>--list</c> prints the names only.
-    /// <c>--first-failure</c> stops starting laws after a failure and lets those already running finish.
-    /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
-    /// <c>--plant [--quick] [word ...]</c> says which small bugs the laws notice (Planting.cs).
-    /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
-    /// </summary>
     public static int Main(string[] args) {
         if (args is ["--write-vectors"]) {
             var written = VectorFiles.WriteGenerated();
@@ -70,40 +59,32 @@ public static class Runner {
 
     internal static int Run(string[] args, IEnumerable<Law> laid, TextWriter output, TimeSpan? notice = null) {
         var discovered = laid.ToList();
-        var fast = false;
-        var list = false;
-        var first = false;
-        var filters = new List<string>();
-        var named = new List<string>();
-        var required = new List<string>();
-        var without = new List<string>();
+        int Fail(string reason) {
+            output.WriteLine($"FAIL {reason}");
+            return 1;
+        }
+
+        var (fast, list, first) = (false, false, false);
+        var (filters, named) = (new List<string>(), new HashSet<string>());
+        var (required, without) = (new List<string>(), new List<string>());
         for (var i = 0; i < args.Length; i++) {
             var arg = args[i];
-            if (arg == "--fast") {
-                fast = true;
-            } else if (arg == "--list") {
-                list = true;
-            } else if (arg == "--first-failure") {
-                first = true;
-            } else if (arg == "--require") {
-                if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal)) {
-                    output.WriteLine("FAIL --require needs a law name prefix, for example --require gpu/");
-                    return 1;
-                }
-                required.Add(args[i]);
-            } else if (arg == "--without" && i + 1 < args.Length) {
-                without.Add(args[++i]);
-            } else if (arg == "--law") {
-                if (++i == args.Length || !discovered.Any(l => l.Name == args[i])) {
-                    output.WriteLine($"FAIL --law needs a law's whole name{(i < args.Length ? $", and none is '{args[i]}'" : "")}; run with --list to see the names");
-                    return 1;
-                }
-                named.Add(args[i]);
-            } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --first-failure, --law name, --without prefix, --require prefix or --write-vectors alone");
-                return 1;
-            } else {
-                filters.Add(arg);
+            switch (arg) {
+                case "--fast": fast = true; break;
+                case "--list": list = true; break;
+                case "--first-failure": first = true; break;
+                case "--law" or "--require" or "--without":
+                    if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
+                        return Fail($"{arg} needs a law name{(arg == "--law" ? "" : " prefix")}");
+                    if (arg == "--require") required.Add(args[i]);
+                    else if (arg == "--without") without.Add(args[i]);
+                    else if (discovered.Any(l => l.Name == args[i])) named.Add(args[i]);
+                    else return Fail($"--law needs a whole name, and none is '{args[i]}'");
+                    break;
+                default:
+                    if (arg.StartsWith("--", StringComparison.Ordinal)) return Fail($"unexpected option {arg}");
+                    filters.Add(arg);
+                    break;
             }
         }
         var laws = discovered
@@ -111,25 +92,15 @@ public static class Runner {
             .Where(l => !without.Any(w => l.Name.StartsWith(w, StringComparison.Ordinal)))
             .OrderBy(l => l.Name, StringComparer.Ordinal)
             .ToList();
-        var duplicate = laws.GroupBy(l => l.Name).FirstOrDefault(g => g.Count() > 1);
-        if (duplicate is not null) {
-            output.WriteLine($"FAIL two laws are named '{duplicate.Key}'; give each law its own name");
-            return 1;
-        }
-        if (laws.Count == 0) {
-            output.WriteLine("FAIL no law matches; run with --list to see the names");
-            return 1;
-        }
+        if (laws.GroupBy(l => l.Name).FirstOrDefault(g => g.Count() > 1) is { } duplicate)
+            return Fail($"two laws are named '{duplicate.Key}'");
+        if (laws.Count == 0) return Fail("no law matches; run with --list to see the names");
         foreach (var prefix in required) {
-            if (!laws.Any(l => l.Name.StartsWith(prefix, StringComparison.Ordinal))) {
-                output.WriteLine($"FAIL no selected law starts with required prefix '{prefix}'; check the filters with --list");
-                return 1;
-            }
+            if (!laws.Any(l => l.Name.StartsWith(prefix, StringComparison.Ordinal)))
+                return Fail($"no selected law starts with required prefix '{prefix}'");
         }
         if (list) {
-            foreach (var law in laws) {
-                output.WriteLine(law.Name);
-            }
+            foreach (var law in laws) output.WriteLine(law.Name);
             return 0;
         }
         bool Required(Law law) => required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
@@ -142,7 +113,7 @@ public static class Runner {
         var (passed, failed) = (0, 0);
         var timeout = false;
         // Laws also run their own compiler builds, processes and node threads.
-        var lanes = Math.Clamp(Environment.ProcessorCount, 2, 8);
+        var lanes = Math.Clamp(Environment.ProcessorCount, 2, 12);
         while (true) {
             while ((!first || failed == 0) && running.Count < lanes && pending.TryPeek(out var next)
                 && (running.Count == 0 || !next.Alone && !running[0].Law.Alone)) {
@@ -165,7 +136,7 @@ public static class Runner {
                     : watch.Work.IsCanceled ? new TaskCanceledException(watch.Work) : watch.Work.Exception?.InnerException;
                 if (error is null) {
                     passed++;
-                    output.WriteLine($"pass {line}{(law.Slow ? watch.Around.Said() : "")}");
+                    output.WriteLine($"pass {line}");
                 } else if (error is Desktop.Blocked) {
                     unreached.Add(law.Name);
                 } else if (error is LawFailure { NotRun: true } && !Required(law)) {
@@ -173,7 +144,7 @@ public static class Runner {
                 } else {
                     failed++;
                     var why = error is LawFailure ? error.Message : $"{error.GetType().Name}: {error.Message}";
-                    output.WriteLine($"FAIL {line}: {why.ReplaceLineEndings(" | ")}{watch.Around.Said()}");
+                    output.WriteLine($"FAIL {line}: {why.ReplaceLineEndings(" | ")}");
                 }
             }
         }
@@ -183,10 +154,7 @@ public static class Runner {
         var missed = unreached.Count == 0 ? "" : $", {unreached.Count} not reached";
         output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {absent.Count} not run, {skipped.Count} skipped{missed} ({total.Elapsed.TotalMilliseconds:0} ms)");
         if (unreached.Count != 0) output.WriteLine($"NOT REACHED: {string.Join(", ", unreached)}");
-        if (skipped.Count == laws.Count) {
-            output.WriteLine("FAIL no law left after skipping slow laws; run without --fast");
-            return 1;
-        }
+        if (skipped.Count == laws.Count) return Fail("no law left after skipping slow laws; run without --fast");
         if (timeout && Current is null) {
             // A native call cannot be interrupted. Only now is it safe to end the programs still running.
             output.Flush();

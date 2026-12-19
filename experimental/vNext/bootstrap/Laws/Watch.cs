@@ -7,23 +7,20 @@ namespace Puck.Laws;
 internal sealed class Watch {
     static readonly AsyncLocal<Watch?> active = new();
     internal static Watch? Active => active.Value;
+    internal static Law? Current => Active?.Law;
     internal volatile bool TimedOut;
-    public static Law? Current => active.Value?.Law;
 
     public Law Law { get; }
     public Task Work { get; }
-    public Circumstances Around { get; }
     readonly Stopwatch clock = new();
     readonly TimeSpan notice;
     TimeSpan next, waited;
     TimeSpan reportWait = TimeSpan.FromSeconds(2);
     Stopwatch? waiting;
-    Func<string>? reason;
 
     public Watch(Law law, TimeSpan notice) {
         Law = law;
         this.notice = next = notice;
-        Around = new(law.Slow);
         Work = Task.Factory.StartNew(Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
@@ -39,12 +36,9 @@ internal sealed class Watch {
         }
     }
 
-    public static IDisposable? Waiting(Func<string> what) {
+    public static IDisposable? Waiting() {
         if (active.Value is not { } watch) return null;
-        lock (watch) {
-            watch.reason = what;
-            watch.waiting = Stopwatch.StartNew();
-        }
+        lock (watch) watch.waiting = Stopwatch.StartNew();
         return new Wait(watch);
     }
 
@@ -63,7 +57,7 @@ internal sealed class Watch {
             var pause = waiting?.Elapsed ?? TimeSpan.Zero;
             var took = clock.Elapsed - waited - pause;
             if (pause >= reportWait) {
-                output.WriteLine($"waiting: {Law.Name}, {pause.TotalSeconds:0} s for {reason!()}");
+                output.WriteLine($"waiting: {Law.Name}, {pause.TotalSeconds:0} s for the desktop and graphics card");
                 reportWait = pause + notice;
             }
             if (took >= next && !Work.IsCompleted) {
@@ -79,7 +73,8 @@ internal sealed class Watch {
 internal static unsafe partial class Descendants {
     public static void End() {
         var self = Process.GetCurrentProcess().StartTime;
-        foreach (var id in Children()) {
+        foreach (var (id, parent) in Parents()) {
+            if (parent != Environment.ProcessId) continue;
             try {
                 using var p = Process.GetProcessById(id);
                 if (p.StartTime >= self) {  // Windows names a parent that ended by a number another process may have since
@@ -89,18 +84,6 @@ internal static unsafe partial class Descendants {
                 // It has ended, or is not ours to end.
             }
         }
-    }
-
-    static IEnumerable<int> Children() => Parents().Where(p => p.Parent == Environment.ProcessId).Select(p => p.Id);
-
-    /// <summary>Every program this process started that still runs, and theirs, and so on.</summary>
-    public static List<int> All() {
-        var children = Parents().ToLookup(p => p.Parent, p => p.Id);
-        List<int> all = [.. children[Environment.ProcessId]];
-        for (var i = 0; i < all.Count; i++) {
-            all.AddRange(children[all[i]].Where(c => !all.Contains(c)));
-        }
-        return all;
     }
 
     /// <summary>Each process of the machine and the one that started it.</summary>

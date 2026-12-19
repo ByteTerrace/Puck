@@ -40,15 +40,14 @@ public static class Desktop {
         var own = new Mutex(false, OperatingSystem.IsWindows() ? Name : @"Global\" + Name);
         var ours = false;
         try {
-            using var waiting = Watch.Waiting(Who);
-            using var says = Runs.Says("waits for the machine's turn in");
+            using var waiting = Watch.Waiting();
             try {
                 ours = own.WaitOne(patience);
             } catch (AbandonedMutexException) {
                 ours = true;  // its holder was killed; the desktop is free
             }
             if (!ours || (Windows.Beside && !Windows.Take(patience - until.Elapsed))) {
-                throw new LawFailure($"not run: in {patience.TotalSeconds:0} seconds another run did not give up {Who()}");
+                throw new LawFailure($"not run: in {patience.TotalSeconds:0} seconds another run did not give up the desktop and graphics card");
             }
         } catch {
             if (ours) {
@@ -59,11 +58,8 @@ public static class Desktop {
         }
         held = 1;
         holder = Watch.Active;
-        return first = new Held(own, Runs.Says("has the machine's turn in"));
+        return first = new Held(own);
     }
-
-    /// <summary>What is waited for, and the runs that may have it.</summary>
-    static string Who() => $"the desktop and the graphics card; {(Runs.Others() is { Count: > 0 } others ? string.Join("; ", others) : Windows.Beside ? "a run on Windows, or in another WSL, has them" : "a program that is no run of these laws has them")}";
 
     /// <summary>Gives the desktop back for a law that kept it.</summary>
     internal static void LetGo() {
@@ -71,7 +67,7 @@ public static class Desktop {
         (first ?? new Held(null)).Dispose();
     }
 
-    sealed class Held(Mutex? own, IDisposable? says = null) : IDisposable {
+    sealed class Held(Mutex? own) : IDisposable {
         bool given;
 
         public void Dispose() {
@@ -82,7 +78,6 @@ public static class Desktop {
             if (--held == 0) holder = null;
             if (own is not null) {
                 first = null;
-                says?.Dispose();
                 try {
                     if (Windows.Beside) {
                         Windows.Give();

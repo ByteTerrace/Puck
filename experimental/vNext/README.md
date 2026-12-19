@@ -92,7 +92,7 @@ A Windows job limits the tree to 3 GiB and 64 processes and watches for 4 GiB wr
 and `prlimit` give each run its own process group with per-process data and file limits. The tool checks
 the group size while it runs and ends remaining members on exit.
 
-Laws share one process. The runner uses the logical processor count (two to eight lanes), starting laws with longer
+Laws share one process. The runner uses the logical processor count (two to twelve lanes), starting laws with longer
 deadlines and slow laws first. Hold shared fixtures in a `Lazy<T>` and keep them safe for concurrent readers.
 `System.GC.HeapHardLimit` in `Laws.csproj` bounds the managed heap at 768 MiB for the fixtures and concurrent work.
 
@@ -114,9 +114,8 @@ law starts after a failure and the runner names the laws it did not reach. If a 
 the desktop, later laws that ask for it go straight on that list. Other laws continue.
 
 A law that opens a window or a graphics device has the desktop and the card to itself on the whole machine: it waits for its turn
-(`Desktop.Turn`, which `Gpu.Open` takes), says which run has it, and the wait is not counted as its time. A law that starts a
-program which opens one takes the turn itself. A slow law's line, and every failure's, ends with what else the machine did meanwhile:
-the processors others kept busy, and the other runs of laws there were.
+(`Desktop.Turn`, which `Gpu.Open` takes), reports the wait and stops its own clock until it gets the turn.
+A law that starts a program which opens one takes the turn itself.
 
 From a repository checkout, any change under `experimental/vNext/` selects this solution in both
 `puck gate --merge-base <base>` and its `--fast` form. Each builds vNext separately in Release with

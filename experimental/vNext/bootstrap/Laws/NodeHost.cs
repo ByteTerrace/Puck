@@ -251,6 +251,7 @@ public sealed unsafe class NodeHost : IDisposable {
     readonly ulong mapping;
     readonly Plan plan;
     readonly LayoutDescriptor layout;
+    readonly ConcurrentDictionary<string, (nint At, LType Type)> places = new(StringComparer.Ordinal);
     readonly List<Thread> threads = [];
 
     /// <summary>The node's log, in order.</summary>
@@ -330,7 +331,10 @@ public sealed unsafe class NodeHost : IDisposable {
     public nint Block => arena + (nint)plan.Blocks[(int)plan.EntryBlock].Offset;
 
     /// <summary>Where a place in the node's state lies: <c>worlds[0]/chain</c>.</summary>
-    public (nint At, LType Type) Place(string path) {
+    public (nint At, LType Type) Place(string path) => places.GetOrAdd(path, static (p, host) => host.Locate(p), this);
+
+    // This host's block and descriptor are fixed. Keep the location and read the live bytes on every tick.
+    (nint At, LType Type) Locate(string path) {
         var at = Block;
         LType t = layout.Root;
         foreach (var part in path.Split('/', '[').Select(p => p.TrimEnd(']'))) {
