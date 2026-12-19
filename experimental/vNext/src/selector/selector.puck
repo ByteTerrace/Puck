@@ -371,10 +371,10 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   if not Cas.may_follow(root, digest) { return refused("refused REL27: the stub's signature is not as good as the selector's") }
   // Run it from tmp first; only an accepted install keeps it under stubs/.
   let trying = stack(256)
-  let t = Bytes.append(trying, 0, "tmp/")
-  Bytes.copy(trying + min(t, 8), digest_text, 64)
-  store(u8, trying + min(t, 8) + 64, 0)
-  Bytes.append(trying, u32(min(t, 8) + 64), if Os.platform() == 2 then "" else ".exe")
+  let t = Bytes.append(trying, 0, "tmp/puck-")
+  Bytes.copy(trying + min(t, 9), digest_text, 64)
+  store(u8, trying + min(t, 9) + 64, 0)
+  Bytes.append(trying, u32(min(t, 9) + 64), if Os.platform() == 2 then "" else ".exe")
   if not Cas.write_program(root, trying, load(ptr, view), load(u64, length)) { return refused("refused: the stub could not be written") }
   let full = stack(1024)
   let f = Bytes.append(full, 0, root)

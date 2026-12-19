@@ -1744,7 +1744,7 @@ public static partial class StubLaws {
         File.WriteAllText(Path.Combine(broken, "tmp"), "not a directory");
         var refused = Run("put", broken, file);
         Assert.Equal(1, refused.Exit, "a put into a broken store");
-        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
+        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/puck-[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
 
         var big = Path.Combine(dir, "big");
         string bigName;

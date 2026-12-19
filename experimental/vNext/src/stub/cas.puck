@@ -1,5 +1,5 @@
 // The stub's local store (spec/channel.md §4, spec/abi.md §5 object, fetch, store), laid out as bootstrap/Channel's Store:
-// objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/<random> while it hashes,
+// objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/puck-<random> while it hashes,
 // keeps the bytes only if they hash to the name, makes them durable, then renames them into place, so a reader never sees
 // a partial or wrong object and an interrupted write leaves none. Named records (the install record) are written the same
 // way and renamed over their old file. Paths are ASCII with '/', which both platforms take. A refusal names the
@@ -75,6 +75,16 @@ fn ensure(root: ptr) -> bool {
   return true
 }
 
+// Recognize only our two temporary names. Even a mistaken store argument must leave other files alone.
+fn temporary_name(name: ptr) -> bool {
+  if not Bytes.equal(name, "puck-", 5) { return false }
+  let length = Bytes.length(name, 74)
+  let scratch = stack(32)
+  if length == 37 { return Bytes.unhex(scratch, name + 5, 16) }
+  let program = if Os.platform() == 2 then length == 69 else length == 73 and Bytes.equal(name + 69, ".exe", 4)
+  return program and Bytes.unhex(scratch, name + 5, 32)
+}
+
 // Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
 // in the store to be writing there. <root>/open is held for that by one process alone, and then by every one that uses the store together.
 export fn enter(root: ptr) {
@@ -86,7 +96,7 @@ export fn enter(root: ptr) {
     let tmp = stack(1024)
     Bytes.append(tmp, 0, root)
     Bytes.append(tmp, u32(min(n, 512)), "/tmp")
-    Os.remove_files(tmp)
+    Os.remove_files(tmp, address(temporary_name))
     Os.close(alone)
   }
   let from = Os.now_ns()
@@ -193,7 +203,7 @@ export fn begin(root: ptr, writer: ptr) -> bool {
   if not Os.random(random, 16) { return note("random for", root) }
   let path = writer + 128
   let n = Bytes.append(path, 0, root)
-  let m = Bytes.append(path, u32(min(n, 512)), "/tmp/")
+  let m = Bytes.append(path, u32(min(n, 512)), "/tmp/puck-")
   Bytes.hex(path + min(m, 700), random, 16)
   let file = Os.open_new(path)
   if file == 0 { return note("create", path) }
