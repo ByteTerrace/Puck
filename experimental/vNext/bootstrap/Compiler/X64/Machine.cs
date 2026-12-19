@@ -81,8 +81,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public CallShape? Call { get; init; }
 
     /// <summary>The same operation on other uses, its condition turned or made a test of bits of this kind.</summary>
-    public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null) => new(Code, Defines, uses) {
-        Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
+    public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null, Arith? arith = null) => new(Code, Defines, uses) {
+        Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = arith ?? Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
         AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null,
     };
 }
@@ -228,13 +228,14 @@ public sealed partial class Selector {
         }
     }
 
+    Range RangeOf(Value v) => constants.TryGetValue(v.Name, out var lanes) ? new(lanes.Min(), lanes.Max())
+        : ranges.TryGetValue(v.Name, out var range) ? range : Range.Of(v.Type);
+
     Operation.FixedFit FixedRange(Binary b) {
         if (!b.Result.Type.IsFixed || b.Op is not (Arith.Add or Arith.Sub or Arith.Mul)) {
             return Operation.FixedFit.Check;
         }
-        Range Of(Value v) => constants.TryGetValue(v.Name, out var lanes) ? new(lanes.Min(), lanes.Max())
-            : ranges.TryGetValue(v.Name, out var range) ? range : Range.Of(v.Type);
-        var raw = Range.Arith(b.Op, Of(b.A), Of(b.B));
+        var raw = Range.Arith(b.Op, RangeOf(b.A), RangeOf(b.B));
         var limit = (BigInteger)Fixed.Max(b.Result.Type.Kind);
         var least = (BigInteger)Fixed.Least(b.Result.Type.Kind);
         if (b.Op == Arith.Mul) {
@@ -479,9 +480,7 @@ public sealed partial class Selector {
                 values[c.Result.Name] = Wide(c.Result.Type.Kind) ? [.. c.Lanes.SelectMany(WideSelector.Constant)] : [.. c.Lanes.Select(l => Operand.Const(Extended(c.Result.Type.Element, l)))];
                 break;
             case Prove p:
-                if (p.Result.Type.IsFixed) {
-                    ranges[p.Result.Name] = new(p.Low, p.High);
-                }
+                ranges[p.Result.Name] = new(p.Low, p.High);
                 values[p.Result.Name] = Of(p.A);
                 break;
             case Binary b when Wide(b.Result.Type.Kind):
@@ -688,16 +687,17 @@ public sealed partial class Selector {
 
     internal static bool Signed(Kind k) => k.IsSigned || k.IsFixed || k == Kind.Snorm16;
 
-    /// <summary>A widening keeps its register: every value is already extended to 64 bits.</summary>
+    /// <summary>A widening keeps its register, and so does a number that the other type has too: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
-        var same = c.Op == ConvertOp.Raw && to != Kind.Fixed64 || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
+        var same = c.Op == ConvertOp.Raw && to != Kind.Fixed64 || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr))
+            || c.Op == ConvertOp.Wrap && c is { A.Type.IsInt: true, Result.Type: { IsInt: true, IsVector: false } } && RangeOf(c.A).Within(Range.Of(c.Result.Type));
         if (same) {
             values[c.Result.Name] = x;
             return;
         }
         var d = Define(c.Result);
-        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && ranges.TryGetValue(c.A.Name, out var r) && r.Within(new Range(-131072, 131071));
+        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && RangeOf(c.A).Within(new Range(-131072, 131071));
         Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to, Fits = exact ? Operation.FixedFit.Result : Operation.FixedFit.Check });
     }
 
