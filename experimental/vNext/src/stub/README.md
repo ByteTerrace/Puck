@@ -101,7 +101,7 @@ the bound; a row without one rests on the code named.
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; `Identities.is_checkpoint` takes 288 bytes exactly |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `Terminal.fits` refuses what is left |
 | | a Windows file path | 1,024 UTF-16 units | `path_units` rejects invalid or oversized text and converts separators for extended paths |
-| the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |
+| the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies. `Terminal.write` holds the same lock through the newline for node, save and install messages |
 
 Cut or unasked, and no memory is at risk:
 

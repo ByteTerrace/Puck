@@ -109,7 +109,7 @@ by matching each new instance and field to its old key, directly or through `was
 Check restored bytes before use (`LAY10`). A `bool` is 0 or 1, `fixed64` and `fixed32` exclude `MIN`, `unit64` admits every bit pattern and `snorm16` excludes
 −32768. Enum fields accept every underlying number. Unused occupancy bits, free slots and padding (including
 inside live slots) must be zero. Live streams require odd `inc` and occupied slots require nonzero generation.
-Open: the bootstrap restore check misses generation zero on occupied slots.
+The state word of a live stream may be zero. Only an unseeded default has two zero words.
 
 ## 9. The state hash
 
