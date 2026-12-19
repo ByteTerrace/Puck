@@ -382,6 +382,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say("refused: the channel's bytes for the pinned digest do not hash to it\n")
     return 1
   }
+  if code == 11 { return refused("refused: the store could not keep the stub of the pinned digest") }
   if code != 0 {
     say("refused: the channel gave no stub for the pinned digest\n")
     return 1
