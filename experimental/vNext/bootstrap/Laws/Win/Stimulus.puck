@@ -10,16 +10,14 @@ foreign win64 {
   fn flush() -> i32
   fn is_window(window: ptr) -> i32
   fn position(window: ptr, after: ptr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32
+  fn attribute(window: ptr, index: u32, out: ptr, size: u32) -> i32
+  fn rect(window: ptr, out: ptr) -> i32
+  fn mode(window: ptr, index: i32) -> u32
 }
 export fn post(host: Host, window: ptr, message: u32, w: u64, l: u64) -> bool {
   return post_message(host.sym("user32.dll", "PostMessageW"), window, message, w, l) != 0
 }
 export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
-  // A covered client DC can return the occluder's pixel. Raise just this test window without activation.
-  if position(host.sym("user32.dll", "SetWindowPos"), window, ptr(u64(0xFFFFFFFFFFFFFFFF)), 64, 64, 0, 0, 0x11) == 0 {
-    host.log("position failed", 15)
-    return 0xFFFFFFFF
-  }
   let point = stack(8)
   store(i32, point, x)
   store(i32, point + 4, y)
@@ -41,4 +39,12 @@ export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
 }
 export fn exists(host: Host, window: ptr) -> bool {
   return is_window(host.sym("user32.dll", "IsWindow"), window) != 0
+}
+export fn show(host: Host, window: ptr, out: ptr) -> bool {
+  let result = position(host.sym("user32.dll", "SetWindowPos"), window, ptr(u64(0xFFFFFFFFFFFFFFFF)), 64, 64, 0, 0, 0x11)
+  rect(host.sym("user32.dll", "GetWindowRect"), window, out)
+  store(i32, out + 16, attribute(host.sym("dwmapi.dll", "DwmGetWindowAttribute"), window, 14, out + 20, 4))
+  store(u32, out + 24, mode(host.sym("user32.dll", "GetWindowLongW"), window, -16))
+  store(u32, out + 28, mode(host.sym("user32.dll", "GetWindowLongW"), window, -20))
+  return result != 0
 }
