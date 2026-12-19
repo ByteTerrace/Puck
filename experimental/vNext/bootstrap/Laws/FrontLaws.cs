@@ -269,6 +269,24 @@ public static partial class FrontLaws {
         Clean(Diagnostics.Apply(error.Source, c.Diagnostics), "the stand-in for the divisor");
     }
 
+    [Law("front/saturation-can-make-zero")]
+    public static void SaturationCanMakeZero() {
+        const string source = """
+            module Steps
+            export fn scale(x: i32) -> u8 {
+              if x == 0 { return 0 }
+              let step = sat(u8(x))
+              return 255 / step
+            }
+            """;
+        var c = Compile(source);
+        Assert.Equal("R002", string.Join(' ', c.Diagnostics.Select(d => d.Code)), "a negative x saturates to zero");
+        Clean(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics, false), "guard the divisor after saturation");
+        Clean(source.Replace("x == 0", "x <= 0", StringComparison.Ordinal), "a positive x stays positive");
+        Clean(source.Replace("u8", "i8", StringComparison.Ordinal).Replace("255", "127", StringComparison.Ordinal),
+            "signed saturation preserves a nonzero value of either sign");
+    }
+
     [Law("front/missing-name-after-main")]
     public static void MissingModuleName() {
         var text = "module Main\nmodule\n";
