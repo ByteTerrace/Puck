@@ -39,8 +39,6 @@ public static partial class StubLaws {
     [Law("stub/store-path-bounds", Slow = true)]
     public static void StorePathBounds() {
         var dir = Fresh("store-path").Replace('\\', '/');
-        var file = Path.Combine(dir, "file");
-        File.WriteAllText(file, "an object");
         const string Refused = "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n";
         // "." changes nothing about where a path leads, so a root of any length names <dir>/store, and its first 512 bytes <dir>.
         string Root(int length) {
@@ -48,16 +46,8 @@ public static partial class StubLaws {
             return dir + (dots % 2 == 0 ? "" : "/") + string.Concat(Enumerable.Repeat("/.", dots / 2)) + "/store";
         }
         Assert.Equal(512, Root(512).Length, "the longest root");
-        // Windows takes a path over 260 characters only where its user has allowed long ones, so there the OS may refuse this one, and says so.
-        var longest = Run("put", Root(512), file);
-        Console.WriteLine($"stub/store-path-bounds: put into a root of 512 bytes ends {longest.Exit}: {longest.Output.TrimEnd()}");
-        if (!(Windows && longest.Output.StartsWith("refused: the store's write failed (share ", StringComparison.Ordinal))) {
-            Assert.Equal(0, longest.Exit, "a root of 512 bytes");
-            Assert.True(Directory.Exists(Path.Combine(dir, "store", "objects")) && !Directory.Exists(Path.Combine(dir, "objects")), "its object is in it");
-        }
         foreach (var length in new[] { 513, 700, 1000 }) {
             var root = Root(length);
-            Says(Run("put", root, file), 1, Refused, $"put into a root of {length} bytes");
             Says(Run("run", root), 1, Refused, $"run from a root of {length} bytes");
             var (exit, output) = RunProgram(Selector, root);
             Says(new Ran(exit, output), 1, Refused, $"the selector on a root of {length} bytes");
@@ -90,9 +80,9 @@ public static partial class StubLaws {
               }
             """;
         var whole = Node("module Whole\n" + Marks, "Whole", p => Entry(p, 4096, 4032, 64));
-        Says(Run("plan", store, Hex(whole.Name)), 0, "marked its block\n", "a block that ends where its arena does");
+        Says(Run("run", Installed(store, whole.Name)), 0, "marked its block\n", "a block that ends where its arena does");
         var past = Node("module Past\n" + Marks, "Past", p => Entry(p, 4096, 4032, 128));
-        Says(Run("plan", store, Hex(past.Name)), 1, "refused: the node plan is not one this platform runs (3)\n", "a block that ends past its arena");
+        Says(Run("run", Installed(store, past.Name)), 1, "refused: the node plan is not one this platform runs (3)\n", "a block that ends past its arena");
 
         (Digest Name, Plan Plan) Swapping(string module, Digest next) => Node($$"""
             module {{module}}
@@ -103,9 +93,9 @@ public static partial class StubLaws {
             }
             """, module, p => p);
         var same = Node("module Same\n" + Marks, "Same", p => Entry(p, 4096, 64, 64));
-        Says(Run("plan", store, Hex(Swapping("ToSame", same.Name).Name)), 0, "marked its block\n", "a swap to an arena as large");
+        Says(Run("run", Installed(store, Swapping("ToSame", same.Name).Name)), 0, "marked its block\n", "a swap to an arena as large");
         var large = Node("module Large\n" + Marks, "Large", p => Entry(p, 16 << 20, 8 << 20, 64));
-        Says(Run("plan", store, Hex(Swapping("ToLarge", large.Name).Name)), 1,
+        Says(Run("run", Installed(store, Swapping("ToLarge", large.Name).Name)), 1,
             "refused: the next node plan's arena is 16777216 bytes and this process has 4096 for it; restart the stub into that plan\n", "a swap to a larger arena");
     }
 

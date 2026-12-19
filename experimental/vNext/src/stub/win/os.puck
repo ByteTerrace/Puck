@@ -31,7 +31,6 @@ foreign win64 "kernel32.dll" {
   fn GetCurrentProcess() -> ptr
   fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u32
   fn RtlDeleteFunctionTable(rows: ptr) -> u32
-  fn RtlLookupFunctionEntry(pc: u64, base: ptr, history: ptr) -> ptr
   fn QueryPerformanceCounter(count: ptr) -> i32
   fn QueryPerformanceFrequency(frequency: ptr) -> i32
   fn GetCommandLineA() -> ptr
@@ -269,12 +268,6 @@ export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool {
 
 // Removes the rows add_unwind registered at rows, before their code's pages go (spec/image.md §7).
 export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows) & 255 != 0 }
-
-// Whether an unwinder finds a function-table row for the code at pc.
-export fn unwind_found(pc: ptr) -> bool {
-  let base = stack(8)
-  return u64(RtlLookupFunctionEntry(u64(pc), base, null)) != 0
-}
 
 // Address space only (MEM_RESERVE, no access): a pool the node commits pages inside (spec/budget.md §5).
 export fn reserve_space(bytes: u64) -> ptr { return VirtualAlloc(null, bytes, 0x2000, 1) }

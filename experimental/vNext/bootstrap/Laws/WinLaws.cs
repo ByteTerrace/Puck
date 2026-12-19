@@ -82,7 +82,7 @@ public static partial class StubLaws {
         }
         if (test == 5) { Put(store, frame); }
         using var turn = Desktop.Turn();
-        var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
+        var (exit, output) = RunProgram(Linked.Value, "run", Installed(store, plan.Hash));
         Console.Write(output);
         NotCovered(output.Split('\n'));
         Assert.Equal(0, exit, "GUI stub exit");

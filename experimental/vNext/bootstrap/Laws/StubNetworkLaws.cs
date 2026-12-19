@@ -123,27 +123,6 @@ public static partial class StubLaws {
         }
     }
 
-    /// <summary>Ranges that never advance (a 206 whose last byte is before its first, and no bytes) end the fetch at the first of them.</summary>
-    [Law("stub/range-stands-still", Slow = true)]
-    public static void RangeStandsStill() => RangeStandsStillAsync().GetAwaiter().GetResult();
-
-    static async Task RangeStandsStillAsync() {
-        await using var channel = new HostileChannel();
-        var asked = 0;
-        channel.Answer = async (_, stream, _) => {
-            var first = Interlocked.Increment(ref asked) == 1;
-            if (asked > 200) {
-                return false;                                         // 404: the loop has been shown
-            }
-            await HostileChannel.Respond(stream, 206, first ? new byte[100] : [], $"Content-Range: bytes {(first ? "0-99" : "100-99")}/1000\r\n");
-            return true;
-        };
-        var store = Path.Combine(Fresh("range-still"), "store");
-        var ran = await Task.Run(() => Run("fetch", store, channel.At, new string('a', 64), "100"));
-        Says(ran, 1, "refused: the 206's Content-Range is not the range asked for\n", "a range that stands still");
-        Assert.Equal(2, asked, "the requests made");
-    }
-
     [System.Runtime.InteropServices.LibraryImport("ntdll.dll")]
     private static partial int NtSuspendProcess(nint process);
 

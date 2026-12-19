@@ -87,11 +87,10 @@ the bound; a row without one rests on the code named.
 | | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
 | | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
-| | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan (`stub/plan-bounds`), and each block inside the arena (`stub/map-arena`) |
+| | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan, and each block inside the arena |
 | | a plan's arena and entry block | the arena's pages | `Plan.check` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
 | | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; a checkpoint is 175 bytes |
-| | unwind rows to look up (`map`) | 4,096 of 8 bytes | `Map.unwind_pcs` stops there |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
 | | a signature's path (Windows) | 1,024 UTF-16 units | `MultiByteToWideChar` is told so, and fails |
 | the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |
