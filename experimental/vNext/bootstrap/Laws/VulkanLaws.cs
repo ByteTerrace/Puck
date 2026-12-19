@@ -116,7 +116,8 @@ public static class VulkanLaws {
         }
         var directory = Scratch.Fresh("vulkan");
         File.WriteAllText(Path.Combine(directory, "vulkan.c"), c.ToString());
-        var headers = new[] { "Include", "include" }.Select(d => Path.GetFullPath(Path.Combine(registry, "..", "..", "..", "..", d))).First(Directory.Exists);
+        var headers = new[] { "Include", "include" }.Select(d => Path.GetFullPath(Path.Combine(registry, "..", "..", "..", "..", d))).FirstOrDefault(d => File.Exists(Path.Combine(d, "vulkan", "vulkan_core.h")))
+            ?? throw new LawFailure($"not run: no Vulkan headers beside {registry}");
         Clang.Run(clang, "-std=c17", "-fsyntax-only", "-Wall", "-Werror", "-I", headers, Path.Combine(directory, "vulkan.c"));
         Console.WriteLine($"as-in-c: {asserted} sizes, offsets and numbers of {listed.Count} structures hold in C");
     }

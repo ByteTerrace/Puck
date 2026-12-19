@@ -28,10 +28,12 @@ public static class Locations {
         }
         roots.Add("/usr");
         foreach (var path in roots.Select(r => Path.Combine(r, "share", "vulkan", "registry", "vk.xml")).Where(File.Exists)) {
-            // The whole registry is three megabytes of XML: its version stands near its head.
-            var patch = File.ReadLines(path).Take(400).FirstOrDefault(l => l.Contains("#define <name>VK_HEADER_VERSION</name>", StringComparison.Ordinal));
-            if (patch is not null && patch.Contains($"</name> {version.Split('.')[^1]}<", StringComparison.Ordinal)) {
-                return path;
+            try {
+                if (Registry.HeaderVersion(path) == version) {
+                    return path;
+                }
+            } catch (Exception e) when (e is BindingFailure or System.Xml.XmlException) {
+                // Not a readable SDK. Keep looking for the requested one.
             }
         }
         return null;

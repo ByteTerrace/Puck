@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Puck.Vulkan;
@@ -65,8 +66,35 @@ public sealed partial class Registry {
                 }
             }
         }
-        var m = Made().Match(types["VK_HEADER_VERSION_COMPLETE"].Value);
-        Version = $"{m.Groups[1].Value}.{m.Groups[2].Value}.{types["VK_HEADER_VERSION"].Value.Trim().Split(' ')[^1]}";
+        Version = ReadVersion(types);
+    }
+
+    static string ReadVersion(Dictionary<string, XElement> defines) {
+        if (!defines.TryGetValue("VK_HEADER_VERSION_COMPLETE", out var complete) || !defines.TryGetValue("VK_HEADER_VERSION", out var version)
+            || Made().Match(complete.Value) is not { Success: true } m || !uint.TryParse(version.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[^1], out var patch)) {
+            throw new BindingFailure("cannot read VK_HEADER_VERSION and VK_HEADER_VERSION_COMPLETE in vk.xml");
+        }
+        return $"{m.Groups[1].Value}.{m.Groups[2].Value}.{patch}";
+    }
+
+    /// <summary>Read just the version defines, before interpreting anything that might differ in another registry.</summary>
+    public static string HeaderVersion(string path) {
+        using var xml = XmlReader.Create(path);
+        var defines = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        while (xml.ReadToFollowing("type")) {
+            if (xml.GetAttribute("category") != "define") {
+                continue;
+            }
+            using var subtree = xml.ReadSubtree();
+            var t = XElement.Load(subtree);
+            if (Ours(t) && NameOf(t) is "VK_HEADER_VERSION" or "VK_HEADER_VERSION_COMPLETE") {
+                defines[NameOf(t)] = t;
+                if (defines.Count == 2) {
+                    break;
+                }
+            }
+        }
+        return ReadVersion(defines);
     }
 
     static string NameOf(XElement t) => t.Attribute("name")?.Value ?? t.Element("name")?.Value ?? t.Element("proto")?.Element("name")?.Value ?? "";
@@ -99,6 +127,14 @@ public sealed partial class Registry {
 
     /// <summary>A constant: how many bits it has, and its number.</summary>
     public (int Bits, BigInteger Number) Constant(string name) {
+        try {
+            return ReadConstant(name);
+        } catch (FormatException) {
+            throw new BindingFailure($"{name} is not a supported integer constant");
+        }
+    }
+
+    (int Bits, BigInteger Number) ReadConstant(string name) {
         if (types.TryGetValue(name, out var t) && Made().Match(t.Value) is { Success: true } m) {
             return (32, (BigInteger.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) << 22) | (BigInteger.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) << 12) | BigInteger.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture));
         }
@@ -143,8 +179,8 @@ public sealed partial class Registry {
         var after = string.Concat(name.NodesAfterSelf().Where(n => n != comment).Select(n => n is XElement x ? x.Value : ((XText)n).Value)).Trim();
         var type = e.Element("type")!;
         var between = string.Concat(type.NodesAfterSelf().TakeWhile(n => n != name).OfType<XText>().Select(x => x.Value));
-        if (after.Contains(':', StringComparison.Ordinal) || Bracket().Count(after) > 1) {
-            throw new BindingFailure($"{e.Parent!.Attribute("name")?.Value}.{name.Value} is a bit field or an array of arrays, which the language has no word for");
+        if (after.Length != 0 && Bracket().Match(after).Length != after.Length) {
+            throw new BindingFailure($"{e.Parent!.Attribute("name")?.Value}.{name.Value} has an unsupported bit field or array declarator '{after}'");
         }
         int? count = Bracket().Match(after) is { Success: true } m ? (int)(char.IsDigit(m.Groups[1].Value[0]) ? Number(m.Groups[1].Value) : Constant(m.Groups[1].Value).Number) : null;
         return new(name.Value, type.Value, between.Count(c => c == '*'), string.Concat(type.NodesBeforeSelf().OfType<XText>().Select(x => x.Value)).Contains("const", StringComparison.Ordinal), count, e.Attribute("len")?.Value, e.Attribute("values")?.Value);
@@ -155,7 +191,8 @@ public sealed partial class Registry {
         if (Scalars.TryGetValue(type, out var known)) {
             return (known, known);
         }
-        switch (Category(Settled(type))) {
+        type = Settled(type);
+        switch (Category(type)) {
             case "handle" or "funcpointer": return (8, 8);
             case "enum": return wide.Contains(type) ? (8, 8) : (4, 4);
             case "bitmask": return IsWide(type) ? (8, 8) : (4, 4);

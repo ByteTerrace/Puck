@@ -33,25 +33,27 @@ public sealed class Bindings {
             if (words.Length == 0) {
                 continue;
             }
-            if (!Kinds.Contains(words[0].Split(':')[0])) {
+            if (!Kinds.Contains(words[0]) && words[0].Split(':') is not ["device", { Length: > 0 }]) {
                 throw new BindingFailure($"the list says '{words[0]}', which is none of {string.Join(", ", Kinds)}");
             }
             if (!listed.TryGetValue(words[0], out var names)) {
                 listed.Add(words[0], names = []);
             }
             foreach (var name in words.Skip(1)) {
-                names.Add(listed.Where(l => l.Key != "unions").Any(l => l.Value.Contains(name)) ? throw new BindingFailure($"the list has {name} twice") : name);
+                names.Add(listed.Values.Any(l => l.Contains(name)) ? throw new BindingFailure($"the list has {name} twice") : name);
             }
         }
     }
 
+    string Wanted => listed.GetValueOrDefault("registry") is [var version] ? version : throw new BindingFailure("the list must give exactly one registry version");
+
     /// <summary>The registry version a list is read against.</summary>
-    public static string VersionOf(string list) => new Bindings(null!, list).listed["registry"].Single();
+    public static string VersionOf(string list) => new Bindings(null!, list).Wanted;
 
     /// <summary>The source file for a list, or a <see cref="BindingFailure"/> that says what is wrong with it.</summary>
     public static string Write(Registry registry, string list) {
         var b = new Bindings(registry, list);
-        return b.listed["registry"].Single() is var wanted && wanted == registry.Version ? b.Text()
+        return b.Wanted is var wanted && wanted == registry.Version ? b.Text()
             : throw new BindingFailure($"the registry is of version {registry.Version} and the list is read against {wanted}; give that one's, or change the list and look at what changed");
     }
 
@@ -133,7 +135,7 @@ public sealed class Bindings {
             } else {
                 var (size, align) = registry.Layout(settled);
                 note = settled;
-                return $"[{(align == 8 ? "u64" : "u32")}; {size / align * (m.Count ?? 1)}]";
+                return $"[u{align * 8}; {size / align * (m.Count ?? 1)}]";
             }
         } else if (m.Pointers == 0) {
             one = Scalar(m.Type);
@@ -154,8 +156,10 @@ public sealed class Bindings {
         foreach (var name in Listed("structures")) {
             structures.Add(registry.Category(name) == "struct" && registry.Settled(name) == name ? name : throw new BindingFailure($"{name} is no structure, or another name for one; the list gives the name that stands"));
         }
-        foreach (var pair in Listed("unions").Select(u => u.Split('.'))) {
-            unions.Add(pair[0], pair[1]);
+        foreach (var spec in Listed("unions")) {
+            if (spec.Split('.') is not [var union, var member] || !unions.TryAdd(union, member)) {
+                throw new BindingFailure($"give one Union.member per union, found {spec}");
+            }
         }
         foreach (var value in Listed("values").Concat(structures.Select(TypeValue).OfType<string>())) {
             var (group, number) = registry.Value(value);
@@ -243,12 +247,16 @@ public sealed class Bindings {
     void Structures(StringBuilder s) {
         foreach (var (name, chosen) in unions) {
             var m = registry.Members(name).SingleOrDefault(m => m.Name == chosen) ?? throw new BindingFailure($"{name} has no member {chosen}");
-            if (registry.Category(name) != "union" || (m.Pointers > 0 ? 8 : registry.Layout(m.Type).Size * (m.Count ?? 1)) != registry.Layout(name).Size) {
-                throw new BindingFailure($"{name} is no union, or {chosen} has not all of its size; choose the member that has");
+            var (size, align) = m.Pointers > 0 ? (8, 8) : registry.Layout(m.Type);
+            if (registry.Category(name) != "union" || (size * (m.Count ?? 1), align) != registry.Layout(name)) {
+                throw new BindingFailure($"{name} is no union, or {chosen} does not have its size and alignment; choose the member that has");
             }
             s.Append($"\nexport struct {Own(name)} {{ {Word(chosen)}: {MemberType(m, out _)} }}\n");
         }
         foreach (var name in Listed("structures")) {
+            if (TypeValue(name) is not null && registry.Layout(name) is var layout && (layout.Size > 1024 || layout.Size % 8 != 0)) {
+                throw new BindingFailure($"{name} needs {layout.Size} bytes, which clear cannot zero");
+            }
             var notes = new List<string>();
             var members = registry.Members(name).Select(m => {
                 var type = MemberType(m, out var note);
@@ -295,6 +303,11 @@ public sealed class Bindings {
 
     void Commands(StringBuilder s) {
         var groups = listed.Where(l => l.Key.StartsWith("device", StringComparison.Ordinal)).ToList();
+        foreach (var key in groups.Select(g => g.Key)) {
+            if (key.Split(':') is [_, var name] && !registry.HasExtension(name)) {
+                throw new BindingFailure($"the registry has no extension {name}");
+            }
+        }
         s.Append("\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n  fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n");
         foreach (var name in Listed("instance").Concat(groups.SelectMany(g => g.Value))) {
             var (result, parameters) = registry.Command(name);
