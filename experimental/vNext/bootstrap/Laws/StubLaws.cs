@@ -58,9 +58,13 @@ public static partial class StubLaws {
     /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
-    // A cold CLI link compiles std, both store readers and this OS's bindings together. On Windows this took
-    // 80–81 MiB in three separate runs of stub/copies-record, keeping 7–8 MiB. Charge the link, not every caller.
+    // A cold link compiles std, both store readers and this OS's bindings together. On Windows this took
+    // 80–81 MiB in stub/copies-record, keeping 7–8 MiB. release/signature reached 83 MiB with its own link.
     const int LinkMost = 96;
+
+    /// <summary>The same unsigned program goes to SignTool, the release tool and Defender.</summary>
+    internal static readonly Shared<byte[]> OwnerStub = new("the release's Windows stub", () =>
+        StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), LinkMost);
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
     static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)), LinkMost);
@@ -1167,7 +1171,7 @@ public static partial class StubLaws {
         var blocked = new List<string>();
         foreach (var (name, bytes, args) in new (string, byte[], string[])[] {
             ("stub", StubA.Bytes, ["run", store]), ("next stub", StubB.Bytes, ["run", store]),
-            ("release's stub", StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), ["run", store]),
+            ("release's stub", OwnerStub.Value, ["run", store]),
             ("selector", File.ReadAllBytes(LinkedSelector.Value), [store]),
         }) {
             var path = Path.Combine(dir, $"{Hex(Digest.Of(bytes))}.exe");
