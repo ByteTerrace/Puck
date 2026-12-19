@@ -154,7 +154,7 @@ public static class Printer {
                 sb.Append(b.Result).Append(" = ").Append(Lower(b.Op)).Append(b.Mode == Mode.Proved ? "" : "." + Lower(b.Mode)).Append(' ').Append(b.A).Append(", ").Append(b.B);
                 break;
             case MultiplyWide m:
-                sb.Append(m.Result).Append(" = mul.wide ").Append(m.A).Append(", ").Append(m.B);
+                sb.Append(m.Result).Append(m.Carryless ? " = clmul " : " = mul.wide ").Append(m.A).Append(", ").Append(m.B);
                 break;
             case Carry c:
                 sb.Append(c.Result).Append(", ").Append(c.Out).Append(c.Borrow ? " = sub.borrow " : " = add.carry ").Append(c.A).Append(", ").Append(c.B).Append(", ").Append(c.In);

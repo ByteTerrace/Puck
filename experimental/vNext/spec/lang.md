@@ -134,6 +134,9 @@ tick {
   `add_carry(a, b, carry)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a, b, borrow)` gives
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
   cost nothing to take.
+- **A product without carries.** `clmul(a, b)`, of two `u64` and a `u128`, adds `a` once for each one in `b`, as far up as that one stands, by `^`. `clmul(x, 0xFFFFFFFFFFFFFFFF)`
+  has at each bit whether the ones of `x` up to there are odd: what lies between two quotes, sixty-four characters at a time. It is the product of checksums and of hashes
+  over fields of two.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
   entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;
   `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has

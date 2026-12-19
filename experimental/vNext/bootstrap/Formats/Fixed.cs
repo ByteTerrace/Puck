@@ -307,6 +307,15 @@ public static class Int {
         return y;
     }
 
+    /// <summary>The product of two 64-bit numbers without carries: each one of b adds a, as far up as it stands, by exclusive or.</summary>
+    public static BigInteger Carryless(BigInteger a, BigInteger b) {
+        var (x, y, r) = ((UInt128)Word(IntType.U64, a), Word(IntType.U64, b), UInt128.Zero);
+        for (; y != 0; y >>= 1, x <<= 1) {
+            r ^= (y & 1) != 0 ? x : 0;
+        }
+        return r;
+    }
+
     /// <summary>How many bits are one.</summary>
     public static BigInteger Ones(IntType t, BigInteger a) {
         var n = 0;

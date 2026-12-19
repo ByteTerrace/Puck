@@ -53,7 +53,7 @@ Of [arithmetic.md](../arithmetic.md): tables.
 | Vector | Expect | Shows |
 |---|---|---|
 | `add.txt` | every line | fixed add, sub, neg, abs, min, max, clamp: `<op> <type> <raw operands...> = <raw result>` (spec/arithmetic.md §2). |
-| `bits.txt` | every line | A word's bits (spec/arithmetic.md §3): `rotl\|rotr <type> <a> <n> = <result>`, `bswap\|popcount\|lzcnt\|tzcnt <type> <a> = <result>`. |
+| `bits.txt` | every line | A word's bits (spec/arithmetic.md §3): `rotl\|rotr <type> <a> <n> = <result>`, `bswap\|popcount\|lzcnt\|tzcnt <type> <a> = <result>`, `clmul u64 <a> <b> = <result>`, made by the plain loop of its definition. |
 | `convert.txt` | every line | Conversions (spec/arithmetic.md §2): `<op> <operand> = <result>`. |
 | `div.txt` | every line | fixed div: `div <type> <raw a> <raw b> = <raw result>`; result = RNE(a·65536 / b), saturated (spec/arithmetic.md §2). |
 | `int.txt` | every line | Integers (spec/arithmetic.md §3): `<op> <type> <a> [<b>] = <result>`; operations add sub mul, each plain (proved), .wrap or .sat; div rem (truncating); shl shr. |

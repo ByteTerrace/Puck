@@ -19,7 +19,7 @@ public sealed partial class Checker {
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
-        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
+        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2,
     };
@@ -267,6 +267,22 @@ public sealed partial class Checker {
                 }
                 var type = a.Type == Ty.U64 ? Ty.U128 : Ty.I128;
                 return a is Literal && b is Literal ? Constant(type, a.Range.Low * b.Range.Low) : new WideProduct(type, a, b) { Range = Range.Arith(Arith.Mul, a.Range, b.Range) };
+            }
+            case "clmul": {
+                if (where == Where.Shader) {
+                    return Bad("E003", s.Span, "clmul multiplies two u64, and shaders have bool, i32, u32 and f32 only; push what it gives", Stand(s.Span, "0"));
+                }
+                current.OutsideGpu ??= (s.Span, "clmul");
+                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Ty.U64));
+                if (a.Type.IsUnknown || b.Type.IsUnknown) {
+                    return UnknownValue;
+                }
+                foreach (var (e, at) in new[] { (a, first), (b, args[1].Value) }) {
+                    if (e.Type != Ty.U64) {
+                        return Bad("T001", at.Span, $"clmul multiplies two u64, and this is {e.Type}", Convert(at.Span, e.Type, Ty.U64, at.Text));
+                    }
+                }
+                return a is Literal && b is Literal ? Constant(Ty.U128, Int.Carryless(a.Range.Low, b.Range.Low)) : new WideProduct(Ty.U128, a, b, true) { Range = Range.Carryless(a.Range, b.Range) };
             }
             case "add_carry" or "sub_borrow": {
                 var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Coerce(Bind(a.Value, a.Ty), a.Ty, a.Value.Span))).ToList();

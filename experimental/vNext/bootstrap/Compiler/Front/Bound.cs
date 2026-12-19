@@ -66,7 +66,7 @@ public sealed record Advance(Expr From, Expr By, int Stride = 1) : Expr(Ty.Ptr) 
 public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
 /// <summary>The whole product of two words.</summary>
-public sealed record WideProduct(Ty Type, Expr A, Expr B) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
+public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
 /// <summary>a + b + in, or a - b - in, on u64: the word and what it carries out, as a record of the two.</summary>
 /// <summary>One of the processor's SHA-256 steps, and what it says of itself: node code's, since not every processor gives the same.</summary>
 public sealed record ShaStep(Sha256Op Op, Seq<Expr> Words) : Expr(Ty.Words) { public override bool Eager => false; }

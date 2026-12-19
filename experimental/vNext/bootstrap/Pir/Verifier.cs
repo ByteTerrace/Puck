@@ -389,6 +389,7 @@ public static class Verifier {
                     break;
                 }
                 case MultiplyWide m:
+                    Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "takes two u64 to a u128");
                     Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"takes two u64 to a u128, or two i64 to an i128, not {m.A.Type} and {m.B.Type} to {m.Result.Type}");
                     break;
                 case Carry c:

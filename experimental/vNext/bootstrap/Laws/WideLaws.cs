@@ -127,6 +127,14 @@ public static unsafe class WideLaws {
     static IEnumerable<Case> Widening() {
         yield return new("mul_wide_u64", ["u64", "u64"], "u128", "  %r = mul.wide %a, %b\n", (a, b, _) => Math.BigMul((ulong)a, (ulong)b));
         yield return new("mul_wide_i64", ["i64", "i64"], "i128", "  %r = mul.wide %a, %b\n", (a, b, _) => (UInt128)Math.BigMul((long)(ulong)a, (long)(ulong)b));
+        // The plain loop of its definition (spec/arithmetic.md §3): b's ones say how far up a goes in, and nothing carries.
+        static UInt128 Carryless(ulong a, ulong b) => Enumerable.Range(0, 64).Where(i => (b >> i & 1) != 0).Aggregate(UInt128.Zero, (r, i) => r ^ (UInt128)a << i);
+        yield return new("clmul_u128", ["u64", "u64"], "u128", "  %r = clmul %a, %b\n", (a, b, _) => Carryless((ulong)a, (ulong)b));
+        yield return new("clmul_square", ["u64"], "u128", "  %r = clmul %a, %a\n", (a, _, _) => Carryless((ulong)a, (ulong)a));
+        yield return new("clmul_constant", ["u64"], "u128", "  %k = const u64 13564551349226283307\n  %r = clmul %k, %a\n", (a, _, _) => Carryless((ulong)a, 13564551349226283307));
+        // Each word alone, and both operands read after it.
+        yield return new("clmul_folded", ["u64", "u64"], "u64", "  %p0 = clmul %a, %b\n  %w = const u128 64\n  %s = shr %p0, %w\n  %h = wrap u64, %s\n  %l = wrap u64, %p0\n  %x = xor %h, %l\n  %y = xor %x, %a\n  %r = xor %y, %b\n",
+            (a, b, _) => Carryless((ulong)a, (ulong)b) is var r ? (ulong)(r >> 64) ^ (ulong)r ^ (ulong)a ^ (ulong)b : 0);
         yield return new("mul_extended", ["u64", "u64"], "u128", "  %x = convert u128, %a\n  %y = convert u128, %b\n  %r = mul %x, %y\n", (a, b, _) => Math.BigMul((ulong)a, (ulong)b));
         yield return new("div_words", ["u64", "u64"], "u128", "  %x = convert u128, %a\n  %y = convert u128, %b\n  %d = prove %y, 1, 18446744073709551615\n  %q = div %x, %d\n  %m = rem %x, %d\n  %w = const u128 64\n  %h = shl %m, %w\n  %r = or %q, %h\n",
             (a, b, _) => (ulong)b == 0 ? null : (ulong)a / (ulong)b | (UInt128)((ulong)a % (ulong)b) << 64);
@@ -158,6 +166,8 @@ public static unsafe class WideLaws {
                 var j = unchecked((s * (ulong)c) + (ulong)a);
                 return (UInt128)s << 64 | unchecked(j + (ulong)c + (s < (ulong)a ? 1UL : 0));
             });
+        yield return new("add_carry_across_clmul", ["u64", "u64", "u64"], "u128", "  %none = const bool false\n  %s, %o = add.carry %a, %b, %none\n  %k = clmul %s, %c\n  %t, %u = add.carry %a, %c, %o\n  %x = convert u128, %t\n  %r = xor %x, %k\n",
+            (a, b, c) => unchecked((ulong)a + (ulong)b) is var s ? Carryless(s, (ulong)c) ^ unchecked((ulong)a + (ulong)c + (s < (ulong)a ? 1UL : 0)) : 0);
         yield return new("add_carry_across_signed", ["u64", "u64", "i64"], "i128", "  %none = const bool false\n  %s, %o = add.carry %a, %b, %none\n  %k = mul.wide %c, %c\n  %t, %u = add.carry %a, %b, %o\n  %x = convert i128, %t\n  %y = convert i128, %s\n  %z = xor %x, %y\n  %r = add.wrap %z, %k\n",
             (a, b, c) => {
                 var s = unchecked((ulong)a + (ulong)b);

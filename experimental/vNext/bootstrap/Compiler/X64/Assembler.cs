@@ -462,6 +462,10 @@ public sealed class Assembler {
     /// <summary>The low 8 bytes, the rest cleared; and the high 8 (movq, pinsrq).</summary>
     public void MoveWord(Xmm d, Gpr s) => Op(0x66, true, 1, 0x6E, (int)d, s);
     public void InsertWord(Xmm d, Gpr s) => Packed(0x3A, 0x22, (int)d, s, 1, wide: true);
+    public void MoveWord(Gpr d, Xmm s) => Op(0x66, true, 1, 0x7E, (int)s, d);
+    public void HighWord(Gpr d, Xmm s) => Packed(0x3A, 0x16, (int)s, d, 1, wide: true);
+    /// <summary>The low words of both multiplied without carries, into all of d (pclmulqdq).</summary>
+    public void MultiplyCarryless(Xmm d, Xmm s) => Packed(0x3A, 0x44, (int)d, (Gpr)s, 0);
     /// <summary>One of the SHA extensions' steps (0F 38 CB to CD); two rounds read xmm0 besides.</summary>
     public void Sha256(int opcode, Xmm d, Xmm s) => Op(0, false, 0x38, opcode, (int)d, (Gpr)s);
     public void CpuId() { Byte(0x0F); Byte(0xA2); }

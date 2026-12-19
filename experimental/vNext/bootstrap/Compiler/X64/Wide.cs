@@ -195,6 +195,7 @@ static class Flags {
     static bool Keeps(Operation o) => o.Code switch {
         Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
+        Code.MultiplyCarryless => true,
         _ => false,
     };
 }
@@ -252,6 +253,21 @@ public sealed partial class Emitter {
         } else {
             a.MultiplyWide(high, low, Read(y, R11));
         }
+        WritePair(o, low, high);
+    }
+
+    /// <summary>A product without carries: the processor makes it in an xmm register, so its operands go there and its two words come back.</summary>
+    void MultiplyCarryless(Operation o) {
+        a.MoveWord(Xmm.X14, Read(o.Uses[0], R11));
+        if (o.Uses[1] == o.Uses[0]) {
+            a.MultiplyCarryless(Xmm.X14, Xmm.X14);
+        } else {
+            a.MoveWord(Xmm.X15, Read(o.Uses[1], R11));
+            a.MultiplyCarryless(Xmm.X14, Xmm.X15);
+        }
+        var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
+        a.MoveWord(low, Xmm.X14);
+        a.HighWord(high, Xmm.X14);
         WritePair(o, low, high);
     }
 

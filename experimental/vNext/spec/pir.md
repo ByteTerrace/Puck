@@ -73,6 +73,7 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 | `%x = const T lit` | `Const` | a literal (its bits per lane) |
 | `%x = add %a, %b` (also `sub mul div rem min max and or xor shl shr`) | `Binary` | by type: fixed and integer rules of spec/arithmetic.md, IEEE for floats; a vector and its scalar broadcast; integer `add sub mul` take `.wrap` or `.sat`, plain meaning proved in range |
 | `%x = mul.wide %a, %b` | `MultiplyWide` | the whole product of two `u64`, a `u128`, or of two `i64`, an `i128` (§3.5) |
+| `%x = clmul %a, %b` | `MultiplyWide` | the product of two `u64` without carries, a `u128` (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `%d, %o = sub.borrow %a, %b, %c` | `Carry` | one word of a longer sum or difference: `u64` operands, a `bool` in and a `bool` out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | a `u32` or `u64` turned by a count of its type, modulo the width: no proof is asked |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical not |
@@ -171,7 +172,7 @@ and in the store-buffer litmus: plain stores are shown being passed on the machi
 
 ### 3.5 Integers of 128 bits, and longer ones
 
-`mul.wide`, `add.carry` and `sub.borrow` are pure, so every effect but `gpu`, which has no 64-bit integers, may hold them. A long
+`mul.wide`, `clmul`, `add.carry` and `sub.borrow` are pure, so every effect but `gpu`, which has no 64-bit integers, may hold them. A long
 multiplication is products of words summed in columns, and each sum is a chain: the `bool` one step gives is the next
 step's operand.
 
@@ -182,6 +183,9 @@ is the constant `false`) and each after it `adc`, as long as only loads, stores,
 between, for they leave the flags alone (`mulx` was made for this: Ozturk et al., *New Instructions Supporting Large Integer
 Arithmetic*, Intel, 2012). Elsewhere the carry is an ordinary `bool`. A division is a call of a routine in the image that uses
 the processor's 128-by-64 division once or twice.
+
+`clmul` is the product of polynomials whose coefficients are bits. ISA 1 has it as `pclmulqdq`, which is in no level of x86-64 by the letter and in every processor of
+its third that we know of, so `abi.md` §1 names it beside the level.
 
 The laws `x86/wide-integers` and `x86/wide-floats` run every operation against .NET's `Int128`, `UInt128` and
 `Math.BigMul`. `x86/long-multiply` holds a product of four words by four to the instructions one would write by hand.

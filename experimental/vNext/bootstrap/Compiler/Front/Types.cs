@@ -177,6 +177,12 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         BigInteger.Clamp(High, limits.Low, limits.High),
         NotZero && (Low >= 0 || limits.Low < 0));
 
+    /// <summary>A product without carries: its highest one stands where the two highest ones come together, so it is zero only where one of them is.</summary>
+    public static Range Carryless(Range a, Range b) {
+        static BigInteger Over(BigInteger x, BigInteger y) => x.IsZero || y.IsZero ? 0 : BigInteger.One << (int)(x.GetBitLength() + y.GetBitLength() - 2);
+        return new(Over(a.Low, b.Low), BigInteger.Max(0, (2 * Over(a.High, b.High)) - 1), a.ExcludesZero && b.ExcludesZero);
+    }
+
     /// <summary>The range with a zero at either end cut off, once zero is excluded.</summary>
     public Range Without0() => Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true };
 

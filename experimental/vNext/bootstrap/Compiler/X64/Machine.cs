@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, Carry, Packed,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Carry, Packed,
 }
 
 /// <summary>
@@ -477,7 +477,7 @@ public sealed partial class Selector {
                 break;
             case MultiplyWide m: {
                 var d = Define(m.Result);
-                Add(new Operation(Code.MultiplyWide, [d[0].Register, d[1].Register], [One(m.A), One(m.B)]) { Kind = m.A.Type.Kind });
+                Add(new Operation(m.Carryless ? Code.MultiplyCarryless : Code.MultiplyWide, [d[0].Register, d[1].Register], [One(m.A), One(m.B)]) { Kind = m.A.Type.Kind });
                 break;
             }
             case Carry c: {

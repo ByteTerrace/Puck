@@ -115,8 +115,8 @@ public static class X64Laws {
                         cases++;
                         continue;
                     }
-                    if (a[1] is "i128" or "u128") {
-                        Assert.Equal(want, WideLaws.Run(a[0].Replace('.', '_'), a[1], I(a[2]), I(a[3])), $"{name}.txt '{line[..eq]}' as emitted code");
+                    if (a[1] is "i128" or "u128" || a[0] == "clmul") {
+                        Assert.Equal(want, WideLaws.Run(a[0].Replace('.', '_'), a[0] == "clmul" ? "u128" : a[1], I(a[2]), I(a[3])), $"{name}.txt '{line[..eq]}' as emitted code");
                         cases++;
                         continue;
                     }

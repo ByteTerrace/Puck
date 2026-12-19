@@ -11,7 +11,7 @@ serves (no red zone, explicit context, the frame-pointer rule).
 ## 1. The Puck ABI
 
 Every call between modules, and between the stub or node and a module, uses it. It is defined per instruction set;
-v1 defines ISA 1, x86-64-v3 (AVX2, BMI1, BMI2, FMA, LZCNT, MOVBE; the SHA extensions only behind a CPUID check, in
+v1 defines ISA 1, x86-64-v3 and PCLMULQDQ (so AVX2, BMI1, BMI2, FMA, LZCNT, MOVBE, SSE4.2; the SHA extensions only behind a CPUID check, in
 hashing only). **Door:** AArch64 (ISA 2, with the Switch) gets its own Puck ABI section here, built on AAPCS64's
 registers the way ISA 1 builds on System V's; the layout rules and PIR are already ISA-neutral, and
 `spec/arithmetic.md`'s exact results are what keep state hashes equal across ISAs.
@@ -187,7 +187,7 @@ off        field
 0          32   hash: the HostTable's interface hash (below)
 32         u32  version = 1
 36         u32  platform: 1 Windows, 2 Linux (3 UEFI and the consoles are doors, unassigned in v1)
-40         u32  isa: 1 x86-64-v3
+40         u32  isa: 1 (§1)
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code', set when map can make bytes executable at run time
 52         u32  n, the number of entries = 30
@@ -226,7 +226,7 @@ with `PKM25`.
 | 23 | `stage_stub` | `fn(ptr)->u32` | stub digest → writes the verified stub to `stubs/<hash>/` and makes it the install record's trial (`spec/release.md` §5); 0 ok. Open: the stub answers failure today (`src/stub/README.md`) |
 | 24 | `spawn` | `fn(ptr,ptr,u64)->u32` | product digest, arguments (UTF-8, NUL-separated), length → a handle-table id for the worker process, 0 on failure. Open: the stub answers 0 today |
 | 25 | `install` | `fn(ptr,u64)->u32` | manifest digest, sequence → persists the last verified head in the install record, atomically; 0 ok. Open: the stub answers failure today; it updates the record itself before launch |
-| 26 | `cpu` | `fn()->u64` | CPU feature bits: bit 0 SHA extensions, bit 1 AVX-512F; the x86-64-v3 baseline is assumed |
+| 26 | `cpu` | `fn()->u64` | CPU feature bits: bit 0 SHA extensions, bit 1 AVX-512F; what ISA 1 is made of (§1) is assumed |
 | 27 | `ready` | `fn()->()` | the node is healthy: it calls this once, after it has started its worlds and each has completed a tick. A trial stub then promotes itself in the install record (`spec/release.md` §4) on a thread of its own, which tries again while another program holds the record (`REL23`, §4); this call touches no file, and otherwise does nothing |
 | 28 | `quit` | `fn()->ptr` | the stub's quit cell: `u32` at 0 becomes 1 once the process is asked to end (SIGTERM, SIGINT or SIGHUP on Linux; on Windows a console's Ctrl+C, close, logoff or shutdown, or the named event `Local\puck-quit-<pid>` a launcher sets), and the node may put a `u32`'s address at 8, which the stub adds 1 to and wakes after it sets the word. The node reads the word after that `u32` at each turn of its tick thread, so no wait sleeps through it, and ends as after `stop`: `run` returns 0 once each world's checkpoint has been tried (`spec/input.md` §4); a store failure logs `NOD18`, while an install-record failure logs `REL23` (noted by the node without `NOD18`), leaving the previous line intact |
 | 29 | `checkpoint` | `fn(ptr,ptr,ptr)->u32` | WorldId, the checkpoint this run resumed from (zero: genesis), the new checkpoint (32 bytes each; the new one and its snapshot already stored) → the install record's `checkpoint` line for that world, replaced atomically (`spec/release.md` §4); 0 ok, 1 no record or it could not be written, 2 the record has no world line with that WorldId, 3 the line has a checkpoint this run did not continue, and stays (`REL34`) |

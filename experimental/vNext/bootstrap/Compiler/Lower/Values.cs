@@ -230,7 +230,10 @@ public sealed class Values {
                 return new("binary", b.Result.Type, x, y, b.A.Type.IsVector == b.B.Type.IsVector ? "" : b.A.Type.IsVector ? "a" : "b", (int)b.Op | (b.Mode == Mode.Sat ? 256 : 0));
             }
             case Unary u: return new("unary", u.Result.Type, Class(u.A), Detail: (int)u.Op);
-            case MultiplyWide m: return string.CompareOrdinal(Class(m.A), Class(m.B)) is var order && order > 0 ? new("wide", m.Result.Type, Class(m.B), Class(m.A)) : new("wide", m.Result.Type, Class(m.A), Class(m.B));
+            case MultiplyWide m: {
+                var (x, y) = string.CompareOrdinal(Class(m.A), Class(m.B)) > 0 ? (m.B, m.A) : (m.A, m.B);
+                return new(m.Carryless ? "clear" : "wide", m.Result.Type, Class(x), Class(y));
+            }
             case Carry c: return new("carry", c.Result.Type, Class(c.A), Class(c.B), Class(c.In), c.Borrow ? 1 : 0);
             case Compare c: return new("compare", c.A.Type, Class(c.A), Class(c.B), Detail: (int)c.Op);
             case Select s: return new("select", s.Result.Type, Class(s.Cond), Class(s.A), Class(s.B));

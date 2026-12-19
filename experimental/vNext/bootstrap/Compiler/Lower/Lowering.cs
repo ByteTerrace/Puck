@@ -635,7 +635,7 @@ public sealed class Lowering {
                 }
                 case WideProduct p: {
                     var (a, b) = (One(p.A), One(p.B));
-                    return [Emit(v => new MultiplyWide(v, a, b), "t", p.Type.Held!)];
+                    return [Emit(v => new MultiplyWide(v, a, b, p.Carryless), "t", p.Type.Held!)];
                 }
                 case ShaStep h: {
                     var words = h.Words.Select(One).ToArray();

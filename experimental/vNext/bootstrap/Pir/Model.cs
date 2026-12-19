@@ -72,8 +72,8 @@ public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B)
     public override IEnumerable<Value> Uses => [A, B];
 }
 
-/// <summary>The whole product of two 64-bit integers: u64 × u64 is a u128, and i64 × i64 an i128 (spec/pir.md §3.5).</summary>
-public sealed record MultiplyWide(Value Result, Value A, Value B) : Instr {
+/// <summary>The whole product of two 64-bit integers: u64 × u64 is a u128, and i64 × i64 an i128; or the u128 of two u64 multiplied without carries (spec/pir.md §3.5).</summary>
+public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
 }
