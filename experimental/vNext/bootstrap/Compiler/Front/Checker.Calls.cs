@@ -325,9 +325,9 @@ public sealed partial class Checker {
             }
             case "wrap" or "sat": {
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
-                if (value.Type.Pir is not { } t || !(t.IsFixed || t.IsFloat) || name == "wrap" && t.Kind == Kind.Unit64) return value;
-                var why = t.IsFixed ? $"{value.Type} already saturates" : $"{value.Type} is floating point";
-                return Bad("T019", s.Span, $"{why}, and {name} is for whole numbers{(name == "wrap" ? " or unit64" : "")}", Replace(s.Span, $"({first.Text})"));
+                if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true } || name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) return value;
+                var allowed = name == "wrap" ? "whole numbers or unit64" : "whole numbers";
+                return Bad("T019", s.Span, $"{name} needs {allowed}, but this expression gives {value.Type}", Replace(s.Span, $"({first.Text})"));
             }
             case "clamp": return Unwrapped(() => Clamped(s, args, want));
             case "min" or "max": {
