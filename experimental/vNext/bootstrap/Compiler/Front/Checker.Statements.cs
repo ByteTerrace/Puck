@@ -52,7 +52,8 @@ public sealed partial class Checker {
             return;
         }
         Code(f, b, Where.Migrate);
-        var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead).ToList();
+        // What type an unknown one has was refused elsewhere, and its assignment with it.
+        var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
             Error("A002", s.Operator!.Value.Span, $"a migrate assigns every field once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));

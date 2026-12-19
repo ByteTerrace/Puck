@@ -94,10 +94,13 @@ public sealed class Session(Digest? compiler = null) {
                 break;
             }
             var d = new Diagnostics();
-            if (Module(modules[name], name, worlds, products, declared, d, stages, broken, rebuilt, [.. modules.Keys.Where(m => !products.ContainsKey(m))], names) is { } p) {
+            string[] failed = [.. modules.Keys.Where(m => !products.ContainsKey(m))];
+            // What such a module exports is unknown here, so one that imports it is checked, for mistakes of its own, and not built.
+            var unbuilt = broken || Checker.ImportsOf(modules[name]).Any(i => failed.Contains(i.Name));
+            if (Module(modules[name], name, worlds, products, declared, d, stages, unbuilt, rebuilt, failed, names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
-            } else if (!checking && !broken && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
+            } else if (!checking && !unbuilt && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
                 d.Add("F004", migrate.Tree.Source, migrate.Span, $"no previous layout for '{name}' is available to migrate; use the running world's output directory or remove the migrate for a new world", new Edit(migrate.Span, "", StandIn: true));
             }
             errors.AddRange(d.All);
