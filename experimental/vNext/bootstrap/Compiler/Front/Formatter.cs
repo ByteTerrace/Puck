@@ -154,7 +154,7 @@ public sealed class Formatter {
             case SyntaxKind.File:
                 return Lines(parts);
             case SyntaxKind.Module:
-                var items = parts.FindIndex(p => p.Node is not null) is >= 0 and var first ? first : parts.Count;
+                var items = parts.FindIndex(p => p.Node is { Kind: not (SyntaxKind.Raw or SyntaxKind.Takes) }) is >= 0 and var first ? first : parts.Count;
                 ends[parts[items - 1].Last] = s.First;
                 return items == parts.Count ? Words(s.Kind, parts) : Join(Words(s.Kind, parts[..items]), Next(parts[items].First), Lines(parts[items..]));
             case SyntaxKind.If: {

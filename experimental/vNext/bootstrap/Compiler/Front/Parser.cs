@@ -13,7 +13,7 @@ public sealed class Parser {
     };
 
     internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example"];
-    static readonly string[] Tops = ["module", "interface", "world", "node"];
+    static readonly string[] Tops = ["raw", "module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
     const int MaxDepth = 200;
@@ -146,7 +146,7 @@ public sealed class Parser {
 
     void File() {
         while (Kind != TokenKind.End) {
-            if (Is("module")) {
+            if (Is("module") || Is("raw")) {
                 Module();
             } else if (Is("world")) {
                 World();
@@ -199,11 +199,23 @@ public sealed class Parser {
 
     void Module() {
         var m = Mark();
-        Take();
+        if (Is("raw")) {
+            Take();
+            Close(m, SyntaxKind.Raw);
+            Keyword("module");
+        } else {
+            Take();
+        }
         DeclaredName("the module", "Main");
         if (Is("implements")) {
             Take();
             DeclaredName("the interface", "Os");
+        }
+        if (Is("takes")) {
+            var list = Mark();
+            Take();
+            NameList("a raw module");
+            Close(list, SyntaxKind.Takes);
         }
         ModuleItems();
         Close(m, SyntaxKind.Module);

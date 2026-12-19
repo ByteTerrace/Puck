@@ -392,7 +392,9 @@ public sealed partial class Checker {
                 return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
-            case "claim": return Claimed(s);
+            case "claim":
+                NeedsRaw(s.Span, "claim", "take a view and slice it instead");
+                return Claimed(s);
             case "load": {
                 var type = MemoryType(first);
                 var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
@@ -405,6 +407,7 @@ public sealed partial class Checker {
             }
             case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Stand(s.Span, "0"));
             case "exchange" or "add" or "swap_if": {
+                NeedsRaw(s.Span, "an atomic on an address", "call a module that owns the shared word instead");
                 Node(s.Span, "it changes memory that threads share");
                 var type = MemoryType(first);
                 var word = type ?? Ty.U64;

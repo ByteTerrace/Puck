@@ -343,7 +343,7 @@ public static class SourcePrograms {
             // Past 16 names a match looks for its arm by halving.
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
-            sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
+            sb.Append("raw module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
             if (!node && !walks) sb.Append("struct Mark { pos: fixed64x2 active: bool phase: Phase }\nfn first(row: [Mark; 8]) -> fixed64 { return row[0].pos.x }\n");
             sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
                 : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}  {(walks ? Arrays : TickArrays)}\n}}\n");

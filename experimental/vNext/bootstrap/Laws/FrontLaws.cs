@@ -43,7 +43,7 @@ public static partial class FrontLaws {
         """;
 
     const string Stub = """
-        module Main
+        raw module Main
         import Math
         cell context
         foreign win64 "kernel32.dll" {
@@ -116,7 +116,7 @@ public static partial class FrontLaws {
 
         """;
 
-    const string View = "module Wrong\nstruct Box { view: [u8] }\nBODY\n";
+    const string View = "raw module Wrong\nstruct Box { view: [u8] }\nBODY\n";
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
@@ -126,6 +126,8 @@ public static partial class FrontLaws {
         ("E012", Desk, "fn raise", "fn pass_on(p: ptr) -> ptr { return p } fn raise"),
         ("E012", Desk, "fn raise", "fn take(s: &Seat) -> ptr { return address(s.score) } fn raise"),
         ("E012", Desk, "fn raise", "cell context fn raise"),
+        ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(s: &Seat) { use(p = &s) } fn raise"),
+        ("E012", Desk, "module Desk", "interface System platform { fn start() node cost { operations 64, stack 1 KiB } } module Platform implements System export fn start() { } module Desk"),
         ("E012", Desk, "fn raise", "fn ring(p: ptr) -> u32 { return exchange(u32, p, 1) } fn raise"),
         ("E012", Desk, "fn raise", "fn view(p: ptr) -> [u8] { return claim([u8], p, 4) } fn raise"),
         ("E012", Desk, "fn raise", "foreign puck { fn run() -> u32 } fn raise"),

@@ -1,5 +1,5 @@
 // A scheduler that keeps two numbers and calls an os module.
-module sched
+raw module sched
 import os
 cell context
 state {

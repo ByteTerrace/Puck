@@ -36,7 +36,7 @@ sealed class TestChannel : IAsyncDisposable {
     // Release k: a node whose run is given (it says "release k" when none is), this machine's stub, and the worlds given.
     public Manifest Release(int k, byte[] stub, string? run = null, (string Family, byte[] Plan)[]? worlds = null) {
         run ??= $"  host.log(text = \"release {k}\", length = {($"release {k}").Length})\n  return 0";
-        var image = StubLaws.ImageOf(StubLaws.Compile($"module Rel{k}\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n{run}\n}}\n"), $"Rel{k}");
+        var image = StubLaws.ImageOf(StubLaws.Compile($"raw module Rel{k}\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n{run}\n}}\n"), $"Rel{k}");
         var code = new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) };
         var (mine, os) = OperatingSystem.IsWindows() ? ("win", PlanOs.Windows) : ("linux", PlanOs.Linux);
         var node = StubLaws.NodePlan(code, 0, os).Encode();
