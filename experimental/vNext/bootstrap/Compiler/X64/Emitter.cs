@@ -1,3 +1,4 @@
+using Puck.Formats;
 using Puck.Pir;
 
 namespace Puck.Compiler.X64;
@@ -14,6 +15,24 @@ public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, 
 /// follows rsp, which the body never moves.
 /// </summary>
 public sealed class Frame(Assembler a) {
+    /// <summary>Bytes below rbp, rounded to a line. FrameBytes also counts the saved rbp and return address.</summary>
+    internal static int Aligned(long bytes) {
+        var rounded = (bytes + 15) / 16 * 16;
+        if (rounded > int.MaxValue - 16) {
+            throw new Refusal("R008", $"a frame of {rounded + 16} bytes exceeds the x86-64 limit of {int.MaxValue} bytes; move buffers to a pool");
+        }
+        return (int)rounded;
+    }
+
+    /// <summary>One argument or result above the frame's two words, or at the bottom of the caller's frame.</summary>
+    internal static Mem Argument(int slot, bool incoming) {
+        var offset = (incoming ? 16 : 0) + 8L * slot;
+        if (offset is < 0 or > int.MaxValue) {
+            throw new Refusal("R008", $"stack slot {slot} is outside a signed displacement; pass a pointer instead");
+        }
+        return new(incoming ? Gpr.Rbp : Gpr.Rsp, (int)offset);
+    }
+
     readonly List<(int At, int Slots, byte[] Bytes)> codes = [];
     public int PrologueSize { get; private set; }
 
@@ -200,15 +219,14 @@ public sealed partial class Emitter {
         homes = Allocator.Allocate(f);
         labels = [.. Enumerable.Range(0, f.Labels).Select(_ => a.NewLabel())];
         prologue = new Frame(a);
-        var below = 8 * (homes.Saved.Length + homes.Slots);
+        long below = 8L * (homes.Saved.Length + (long)homes.Slots);
         buffers = new int[f.Buffers.Count];
         for (var i = 0; i < buffers.Length; i++) {
-            below = (below + 15) / 16 * 16 + f.Buffers[i];
-            buffers[i] = below;
+            // Each buffer is already a multiple of 16. Count it before narrowing the sum.
+            buffers[i] = Frame.Aligned(below + f.Buffers[i]);
+            below = buffers[i];
         }
-        below += 8 * f.OutgoingSlots;
-        below = (below + 15) / 16 * 16;
-        frame = below - 8 * homes.Saved.Length;
+        frame = Frame.Aligned(below + 8L * f.OutgoingSlots) - 8 * homes.Saved.Length;
         framed = needsFrame || f.MakesCalls || below > 0;
     }
 
@@ -353,7 +371,8 @@ public sealed partial class Emitter {
 
     // ---- operands
 
-    Mem Slot(int n) => new(Gpr.Rbp, -8 * (homes.Saved.Length + 1 + n));
+    // Saved registers and spills fit together because the whole frame did.
+    Mem Slot(int n) => new(Gpr.Rbp, checked(-8 * (homes.Saved.Length + 1 + n)));
     Home HomeOf(Operand o) => homes.Homes[o.Register];
     /// <summary>Where an operand is, but one in memory, which has a size: <see cref="Into"/> loads that.</summary>
     Spot SpotOf(Operand o) => o.IsRegister ? SpotOf(o.Register) : o.IsConstant ? Spot.Const(o.Constant)
@@ -366,7 +385,7 @@ public sealed partial class Emitter {
     Spot SpotOf(Place p, bool incoming) => p.Kind switch {
         PlaceKind.Gpr => Spot.Of((Gpr)p.Number),
         PlaceKind.Xmm => Spot.Of((Xmm)p.Number),
-        _ => Spot.At(incoming ? new Mem(Gpr.Rbp, 16 + 8 * p.Number) : new Mem(Gpr.Rsp, 8 * p.Number)),
+        _ => Spot.At(Frame.Argument(p.Number, incoming)),
     };
 
     bool Held(Operand o) => o.IsRegister && HomeOf(o).InRegister;
@@ -374,8 +393,16 @@ public sealed partial class Emitter {
     /// <summary>Whether reading an operand reads this register.</summary>
     bool In(Operand o, Gpr r) => o.IsMemory ? In(now.Uses[o.From], r) || o.Index is { } i && In(now.Uses[i], r) : Is(o, r);
 
-    /// <summary>The address of a buffer or a symbol.</summary>
-    Mem AddressOf(Operand o) => o.IsBuffer ? new(Gpr.Rbp, o.Past - buffers[o.Number]) : Mem.Of(f.Symbols[o.Number].Symbol) with { Disp = o.Past };
+    /// <summary>A buffer or symbol and both offsets. Where a step below a deep buffer passes
+    /// the reach of rbp, count from rsp, which stays at the bottom of the frame throughout the body.</summary>
+    Mem AddressOf(Operand o, int past = 0) {
+        var by = (long)o.Past + past;
+        if (o.IsSymbol) {
+            return Mem.Of(f.Symbols[o.Number].Symbol) with { Disp = checked((int)by) };
+        }
+        var disp = by - buffers[o.Number];
+        return disp < int.MinValue ? new(Gpr.Rsp, checked((int)(disp + frame + 8 * homes.Saved.Length))) : new(Gpr.Rbp, checked((int)disp));
+    }
 
     /// <summary>
     /// The address of an operand in memory. What of it lives in the frame, or is an address that an index needs in a register, comes to
@@ -384,8 +411,7 @@ public sealed partial class Emitter {
     Mem At(Operand m, Gpr first = R11, Gpr second = R10) {
         var (from, index) = (now.Uses[m.From], m.Index is { } i ? Read(now.Uses[i], second) : (Gpr?)null);
         if (from.IsBuffer || from.IsSymbol && index is null) {
-            var at = AddressOf(from);
-            return at with { Disp = at.Disp + m.Past, Index = index, Scale = (byte)m.Scale };
+            return AddressOf(from, m.Past) with { Index = index, Scale = (byte)m.Scale };
         }
         return new(Read(from, first), m.Past, index, (byte)m.Scale);
     }
