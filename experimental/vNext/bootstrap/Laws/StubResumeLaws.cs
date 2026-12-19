@@ -93,6 +93,53 @@ public static partial class StubLaws {
         Assert.True(happened.Count == (Windows ? 6 : 5), "every kind was drawn");
     }
 
+    /// <summary>
+    /// A trial of the real stub and node over a world whose two checkpoints are both damaged: it is promoted once the node has run for five seconds
+    /// after its verdict, and a trial that ends before that is not. One whose checkpoint another program holds is not either: that world could start.
+    /// </summary>
+    [Law("stub/trial-lost-saves", Slow = true, Most = 112, Keeps = 32, Within = 120)]
+    public static void TrialLostSaves() {
+        using var turn = Desktop.Turn();
+        var (root, line, _, _) = PlayedTwice("trial-lost-saves");
+        var install = Path.Combine(root, "install");
+        string Object(Digest d) => Path.Combine(root, "objects", Hex(d));
+        var trial = RecordOf(root) with { Trial = Named("the trial"), Attempts = 1 };
+        (TimeSpan Verdict, TimeSpan Promoted, string Said) Tried(TimeSpan after) {
+            File.WriteAllText(install, trial.Text);
+            using var p = Start("run", root, "--trial");
+            try {
+                var said = string.Join('\n', Said(p, l => l.Contains(" does not start", StringComparison.Ordinal)));
+                Assert.True(said.Contains(" does not start", StringComparison.Ordinal), $"the world does not start; it said:\n{said}");
+                var watch = Stopwatch.StartNew();
+                while (watch.Elapsed < after && RecordOf(root).Active != trial.Trial) {
+                    Thread.Sleep(20);
+                }
+                return (after, watch.Elapsed, said);
+            } finally {
+                Killed(p);
+            }
+        }
+        var whole = new[] { line.Checkpoint, line.Older }.ToDictionary(Object, d => File.ReadAllBytes(Object(d)));
+        foreach (var path in whole.Keys) {
+            File.WriteAllBytes(path, [1]);
+        }
+        Tried(TimeSpan.FromSeconds(2));
+        Assert.Equal((trial with { Attempts = 2 }).Text, File.ReadAllText(install), "a trial that ends two seconds after the verdict");
+        var (_, took, told) = Tried(TimeSpan.FromSeconds(20));
+        var now = RecordOf(root);
+        Assert.Equal((trial.Trial, trial.Active, Digest.Zero, 0), (now.Active, now.Previous, now.Trial, now.Attempts), $"the trial is promoted; it said:\n{told}");
+        Assert.True(took > TimeSpan.FromSeconds(4), $"it was promoted {took.TotalSeconds:0.0} s after the verdict");
+        Assert.Equal(line, now.Checkpoints.Single(), "the world's line");
+        foreach (var (path, bytes) in whole) {
+            File.WriteAllBytes(path, bytes);
+        }
+        if (Windows) {
+            using var held = Hold(Object(line.Checkpoint), FileShare.None);
+            Tried(TimeSpan.FromSeconds(7));
+            Assert.Equal((trial with { Attempts = 2 }).Text, File.ReadAllText(install), "a trial whose world's checkpoint is held");
+        }
+    }
+
     /// <summary>One run of the stub until a line ends it, then what is done meanwhile, then a quit; everything it said.</summary>
     static List<string> PlayedOnce(string root, Action? once = null) {
         using var p = Start("run", root);
