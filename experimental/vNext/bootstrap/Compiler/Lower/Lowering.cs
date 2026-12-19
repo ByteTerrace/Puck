@@ -363,8 +363,8 @@ public sealed class Lowering {
                     Eval(d.Call);
                     break;
                 case MemoryWrite w: {
-                    var at = One(w.At);
-                    Add(new Pir.Store(One(w.Value), at, 0));
+                    var (at, offset) = Address(w.At);
+                    Add(new Pir.Store(One(w.Value), at, offset));
                     break;
                 }
             }
@@ -423,7 +423,7 @@ public sealed class Lowering {
             AfterLoop(c.Body);
         }
 
-        static bool Widens(PType t) => t.Kind is Kind.I64 or Kind.U64;
+        static bool Widens(PType t) => t.Width > 32;
 
         /// <summary>
         /// A loop that carries <paramref name="merged"/>. <paramref name="again"/> says whether to run once more and is
@@ -565,8 +565,8 @@ public sealed class Lowering {
                     return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Pir!)];
                 }
                 case MemoryRead m: {
-                    var at = One(m.At);
-                    return [Emit(v => new Load(v, at, 0), "t", m.Type.Pir!)];
+                    var (at, offset) = Address(m.At);
+                    return [Emit(v => new Load(v, at, offset), "t", m.Type.Pir!)];
                 }
                 case AtomicUpdate x: {
                     var at = One(x.At);
@@ -581,6 +581,16 @@ public sealed class Lowering {
                     }
                     var by = One(a.By);
                     return [Emit(v => new Indexed(v, from, by, 1), "p", PType.Ptr)];
+                }
+                case WideProduct p: {
+                    var (a, b) = (One(p.A), One(p.B));
+                    return [Emit(v => new MultiplyWide(v, a, b), "t", p.Type.Pir!)];
+                }
+                case CarryStep c: {
+                    var (a, b, into) = (One(c.A), One(c.B), One(c.In));
+                    var (word, over) = (new Value(Fresh("t"), PType.Of(Kind.U64)), new Value(Fresh(c.Borrow ? "borrow" : "carry"), PType.Bool));
+                    Add(new Carry(word, over, c.Borrow, a, b, into));
+                    return [word, over];
                 }
                 case SymbolAddress s:
                     return [Emit(v => new AddressOf(v, s.Symbol), "p", PType.Ptr)];
@@ -602,6 +612,10 @@ public sealed class Lowering {
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
             }
         }
+
+        /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>
+        (Value Base, int Offset) Address(Expr at) =>
+            at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low <= int.MaxValue ? (One(a.From), (int)n.Range.Low) : (One(at), 0);
 
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {

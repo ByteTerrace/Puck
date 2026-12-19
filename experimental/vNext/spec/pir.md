@@ -181,7 +181,7 @@ Arithmetic*, Intel, 2012). Elsewhere the carry is an ordinary `bool`. A division
 the processor's 128-by-64 division once or twice.
 
 The laws `x86/wide-integers` and `x86/wide-floats` run every operation against .NET's `Int128`, `UInt128` and
-`Math.BigMul`.
+`Math.BigMul`. `x86/long-multiply` holds a product of four words by four to the instructions one would write by hand.
 
 ## 4. Effects and the verifier
 

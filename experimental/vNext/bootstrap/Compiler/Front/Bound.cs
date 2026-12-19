@@ -58,6 +58,10 @@ public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected,
 public sealed record Advance(Expr From, Expr By) : Expr(Ty.Ptr) { public override bool Eager => From.Eager && By.Eager; }
 public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
+/// <summary>The whole product of two words.</summary>
+public sealed record WideProduct(Ty Type, Expr A, Expr B) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
+/// <summary>a + b + in, or a - b - in, on u64: the word and what it carries out, as a record of the two.</summary>
+public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
 /// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.F32, 2))) { public override bool Eager => At.Eager; }
 public sealed record Shown(Place Place, Ty Type) : Expr(Type);

@@ -247,6 +247,39 @@ public static unsafe class WideLaws {
         }
     }
 
+    /// <summary>
+    /// A state field that grows keeps its value across a switch with no migrate written, from every width to every wider one,
+    /// signed and unsigned (spec/plan.md §6, sext and zext), and alone or in a vector.
+    /// </summary>
+    [Law("products/migrate-widens")]
+    public static void Widens() {
+        int[] widths = [8, 16, 32, 64, 128];
+        var fields = (from s in "iu" from a in widths from b in widths where a < b select (Name: $"{s}{a}_{b}", From: $"{s}{a}", To: $"{s}{b}", Value: s == 'i' ? -(BigInteger.One << (a - 2)) - 3 : (BigInteger.One << a) - 2)).ToList();
+        string Source(Func<(string Name, string From, string To, BigInteger Value), string> field) => $"module Grows\nstate {{\n{string.Concat(fields.Select(f => $"  {field(f)}\n"))}}}\ntick {{ }}\n\nworld Only {{\n  rate 60\n  Grows()\n  budget {{ cpu 64 KiB, gpu 0 }}\n}}\n";
+        var session = new Compiler.Session();
+        Compiler.WorldProduct Composed(string text) {
+            var c = session.Compile([new Compiler.Source("grows.puck", text)], true);
+            Assert.True(c.Succeeded, $"{string.Join("\n", c.Diagnostics)}\n{text}");
+            session.Accept(c.Worlds.Single());
+            return c.Worlds.Single();
+        }
+        var before = Composed(Source(f => $"{f.Name}: {f.From} = {f.Value} {f.Name}_v: vec2<{f.From}> = ({f.Value}, 5)"));
+        var after = Composed(Source(f => $"{f.Name}: {f.To} = 0 {f.Name}_v: vec2<{f.To}> = (0, 0)"));
+        var arena = Arena.Migrate(after.Plan.MigrationFrom(before.Plan.ArenaDigest)!, Arena.Genesis(before.Plan, before.Layout, Slice.World), after.Plan, after.Layout, Slice.World, 2);
+        var block = after.Plan.Blocks.Single(b => b.Key == "Grows");
+        var layout = after.Layout(block.Layout);
+        foreach (var f in fields) {
+            var t = PType.Of(Enum.Parse<Kind>(f.To, true));
+            BigInteger At(int offset) {
+                var bytes = new byte[16];
+                arena.AsSpan((int)block.Offset + offset, t.Width / 8).CopyTo(bytes);
+                return Literals.Value(t, BitConverter.ToUInt128(bytes));
+            }
+            var pair = layout.Locate($"{f.Name}_v").Offset;
+            Assert.Equal((f.Value, f.Value, (BigInteger)5), (At(layout.Locate(f.Name).Offset), At(pair), At(pair + (t.Width / 8))), $"{f.From} to {f.To}");
+        }
+    }
+
     /// <summary>The nearest float to a wide integer, rounded once: BigInteger gives the exact neighbours to choose between.</summary>
     [Law("x86/wide-floats")]
     public static void Floats() {

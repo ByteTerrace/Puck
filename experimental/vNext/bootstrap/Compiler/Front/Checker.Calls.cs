@@ -15,11 +15,11 @@ public sealed partial class Checker {
         return list;
     }
 
-    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "fixed", "fixed32", "f32", "ptr"];
+    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "fixed", "fixed32", "f32", "ptr"];
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1,
-        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4,
+        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -221,6 +221,27 @@ public sealed partial class Checker {
                     return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed")}, and this is {a.Type}", Convert(s.Span, a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed) with { Kind = target }), first.Text));
                 }
                 return t.Kind == target ? Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, first.Text)) : Converted(new Ty.Plain(t with { Kind = target }), a, Mode.Sat, s.Span, first);
+            }
+            case "mul_wide": {
+                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
+                if (a.Type.IsUnknown || b.Type.IsUnknown) {
+                    return UnknownValue;
+                }
+                foreach (var (e, other, at) in new[] { (a, b, first), (b, a, args[1].Value) }) {
+                    if (e.Type != Ty.U64 && e.Type != Ty.I64) {
+                        var word = other.Type == Ty.I64 || e.Type.Scalar is { IsSigned: true } ? Ty.I64 : Ty.U64;
+                        return Bad("T001", at.Span, $"mul_wide multiplies two u64 or two i64, and this is {e.Type}", Convert(at.Span, e.Type, word, at.Text));
+                    }
+                }
+                if (a.Type != b.Type) {
+                    return Mismatch(a.Type, b.Type, first, args[1].Value);
+                }
+                var type = a.Type == Ty.U64 ? Ty.U128 : Ty.I128;
+                return a is Literal && b is Literal ? Constant(type, a.Range.Low * b.Range.Low) : new WideProduct(type, a, b) { Range = Range.Arith(Arith.Mul, a.Range, b.Range) };
+            }
+            case "add_carry" or "sub_borrow": {
+                var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Coerce(Bind(a.Value, a.Ty), a.Ty, a.Value.Span))).ToList();
+                return operands.Any(o => o.Type.IsUnknown) ? UnknownValue : new CarryStep(name == "sub_borrow", operands[0], operands[1], operands[2]);
             }
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
             case "shown": return ShownValue(s, first);

@@ -17,7 +17,7 @@ public sealed partial class Checker {
     readonly ModuleSymbol module;
     readonly IReadOnlyDictionary<string, ModuleInterface> imports;
     readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal);
-    readonly Dictionary<string, Ty.Record> records = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick };
+    readonly Dictionary<string, Ty.Record> records = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick, ["AddCarry"] = Ty.AddCarry, ["SubBorrow"] = Ty.SubBorrow };
     readonly Dictionary<string, Syntax> constants = new(StringComparer.Ordinal);
     readonly Dictionary<string, Expr?> constantValues = new(StringComparer.Ordinal);
     readonly Dictionary<string, Table> tables = new(StringComparer.Ordinal);
