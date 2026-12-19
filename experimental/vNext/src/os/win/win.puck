@@ -50,9 +50,6 @@ foreign win64 {
   fn adapter(packet: ptr) -> i32
   fn capabilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
-  fn get_environment(name: ptr, buffer: ptr, size: u32) -> u32
-  fn last_error() -> u32
-  fn set_error(code: u32)
 }
 foreign c {
   fn proc(instance: ptr, name: ptr) -> ptr
@@ -533,7 +530,7 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
 
 export fn size(os: ptr) -> u64 { return load(u64, os + dimensions) }
 
-export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 {
+fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 {
   if width == 0 or height == 0 or width > 65535 or height > 65535 { return 1 }
   let hwnd = ptr(host.handle_get(id = load(u32, os + handle)))
   if hwnd == null { return 1 }
@@ -583,42 +580,6 @@ export fn close(host: Host, os: ptr) -> u32 {
   forget_display(host = host, os = os)
   release_class(host = host)
   return 0
-}
-
-// The whole value, including its terminator, must fit. Only an actual empty value returns zero.
-export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32 {
-  if capacity == 0 { return 0xFFFFFFFF }
-  let widen = host.sym(library = "kernel32.dll", symbol = "MultiByteToWideChar")
-  let read = host.sym(library = "kernel32.dll", symbol = "GetEnvironmentVariableW")
-  let clear = host.sym(library = "kernel32.dll", symbol = "SetLastError")
-  let error = host.sym(library = "kernel32.dll", symbol = "GetLastError")
-  let encode = host.sym(library = "kernel32.dll", symbol = "WideCharToMultiByte")
-  if widen == null or read == null or clear == null or error == null or encode == null { return 0xFFFFFFFF }
-  let wide_name = stack(65536)
-  if to_wide(at = widen, page = 65001, flags = 8, text = variable, n = -1, out = wide_name, capacity = 32768) == 0 {
-    return 0xFFFFFFFF
-  }
-  let wide = stack(65536)
-  set_error(at = clear, code = 0)
-  let n = get_environment(at = read, name = wide_name, buffer = wide, size = 32768)
-  if n == 0 and last_error(at = error) != 0 { return 0xFFFFFFFF }
-  if n >= 32768 { return 0xFFFFFFFF }
-  let bytes = to_bytes(
-    at = encode,
-    page = 65001,
-    flags = 0x80,
-    text = wide,
-    n = i32(n + 1),
-    out = out,
-    capacity = i32(min(capacity, 0x7FFFFFFF)),
-    replacement = null,
-    used = null,
-  )
-  if bytes <= 0 {
-    store(u8, out, 0)
-    return 0xFFFFFFFF
-  }
-  return u32(bytes - 1)
 }
 
 // The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is

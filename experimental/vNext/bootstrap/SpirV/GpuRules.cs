@@ -22,7 +22,7 @@ public static class GpuRules {
         new("one-entry", "spec/frame.md §2", "emit one vertex, fragment or compute entry named main"),
         new("call-free", "spec/frame.md §2 and docs/upstream/nvidia-vulkan-spirv-defects.md", "inline every function into main"),
         new("no-signed-remainder", "spec/frame.md §2 and choice 17", "prove the operands non-negative and use unsigned remainder"),
-        new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "use a non-zero constant divisor, excluding signed -1"),
+        new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "divide by a non-zero constant, excluding signed -1, or by the greater of a value and a positive constant"),
         new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "use a constant shift count from 0 to 31, or one a constant masks to that"),
         new("no-dynamic-local-array", "spec/frame.md §2", "index Function-storage arrays with in-range constants"),
         new("interface-complete", "SPIR-V 1.4+ OpEntryPoint and spec/frame.md §2", "list every referenced global in the entry interface"),
@@ -96,6 +96,8 @@ public static class GpuRules {
         var constants = new Dictionary<uint, uint[]>();
         bool Counts(uint id) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => l < 32);
         var masked = new HashSet<uint>();
+        var (apart, unsigned) = (new HashSet<uint>(), new HashSet<uint>());  // on one side of zero: as signed numbers, and as unsigned ones
+        bool Lies(uint id, Func<int, bool> where) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => where((int)l));
         var aggregates = new Dictionary<uint, int>();
         var localPointerTypes = new Dictionary<uint, uint>();
         var localPointees = new Dictionary<uint, uint>();
@@ -145,13 +147,25 @@ public static class GpuRules {
                 case Ops.BitwiseAnd when Counts(o[2]) || Counts(o[3]):
                     masked.Add(o[1]);
                     break;
+                case Ops.ExtInst when o[3] is Glsl450.SMax && (Lies(o[4], l => l > 0) || Lies(o[5], l => l > 0)) || o[3] is Glsl450.SMin && (Lies(o[4], l => l < -1) || Lies(o[5], l => l < -1)):
+                    apart.Add(o[1]);
+                    break;
+                case Ops.ExtInst when o[3] is Glsl450.UMax && (Lies(o[4], l => l != 0) || Lies(o[5], l => l != 0)):
+                    unsigned.Add(o[1]);
+                    break;
+                case Ops.CompositeConstruct when o[2..].ToArray() is var parts && (parts.All(apart.Contains) || parts.All(unsigned.Contains) || parts.All(masked.Contains)):
+                    (apart.Contains(parts[0]) ? apart : unsigned.Contains(parts[0]) ? unsigned : masked).Add(o[1]);
+                    break;
+                case Ops.Bitcast when apart.Contains(o[2]):
+                    unsigned.Add(o[1]);
+                    break;
                 case Ops.SRem or Ops.SMod:
                     Fail("no-signed-remainder", $"{info.Name} at word {at}");
                     break;
                 case Ops.SDiv or Ops.UDiv or Ops.UMod: {
-                    var ok = constants.TryGetValue(o[3], out var lanes) && lanes.Length > 0 && lanes.All(l => l != 0 && (info.Code != Ops.SDiv || l != uint.MaxValue));
+                    var ok = constants.TryGetValue(o[3], out var lanes) && lanes.Length > 0 && lanes.All(l => l != 0 && (info.Code != Ops.SDiv || l != uint.MaxValue)) || (info.Code == Ops.SDiv ? apart : unsigned).Contains(o[3]);
                     if (!ok) {
-                        Fail("proved-division", $"{info.Name} at word {at} divides by %{o[3]}, which is not a constant proved non-zero{(info.Code == Ops.SDiv ? " and not -1" : "")}");
+                        Fail("proved-division", $"{info.Name} at word {at} divides by %{o[3]}, which is no constant but zero{(info.Code == Ops.SDiv ? " and -1" : "")}, nor kept from it by one");
                     }
                     break;
                 }

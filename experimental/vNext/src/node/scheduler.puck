@@ -1491,7 +1491,7 @@ fn write_report(host: Host, w: &World, plan: ptr, good: bool, ticked: bool, t: u
 // ---- what other threads of the node call
 
 // The channel's: a plan for a world from a release, to switch to at tick at or the first after it is prepared. False while
-// the last one is still being prepared.
+// the last one is still being prepared. Nothing calls it yet: it is how a release from the channel reaches a running node.
 export fn offer(host: Host, node: &State, i: u32, plan: ptr, from_release: ptr, at: u64) -> bool {
   if i >= worlds_most { return false }
   return offered(

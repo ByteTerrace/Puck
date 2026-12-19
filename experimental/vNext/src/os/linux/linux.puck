@@ -40,7 +40,6 @@ foreign sysv {
   fn xcb_map_window(c: ptr, window: u32) -> u32
   fn xcb_flush(c: ptr) -> i32
   fn xcb_poll_for_event(c: ptr) -> ptr
-  fn xcb_configure_window(c: ptr, window: u32, mask: u16, values: ptr) -> u32
   fn xcb_destroy_window(c: ptr, window: u32) -> u32
   fn xcb_disconnect(c: ptr) -> u32
   fn libc_free(p: ptr) -> u32
@@ -79,7 +78,6 @@ struct OsBlock {
   fn_error: ptr
   fn_flush: ptr
   fn_free: ptr
-  fn_configure: ptr
   fn_read: ptr
   fn_close: ptr
   fn_disconnect: ptr
@@ -143,7 +141,6 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
   OsBlock(os).fn_poll = host.sym(library = "libxcb.so.1", symbol = "xcb_poll_for_event")
   OsBlock(os).fn_flush = host.sym(library = "libxcb.so.1", symbol = "xcb_flush")
   OsBlock(os).fn_free = host.sym(library = "libc.so.6", symbol = "free")
-  OsBlock(os).fn_configure = host.sym(library = "libxcb.so.1", symbol = "xcb_configure_window")
   OsBlock(os).fn_read = host.sym(library = "libc.so.6", symbol = "read")
   OsBlock(os).fn_close = host.sym(library = "libc.so.6", symbol = "close")
   OsBlock(os).fn_destroy = host.sym(library = "libxcb.so.1", symbol = "xcb_destroy_window")
@@ -481,22 +478,6 @@ fn open_pad(host: Host, os: ptr) {
 
 export fn size(os: ptr) -> u64 { return (u64(OsBlock(os).width) << 32) | u64(OsBlock(os).height) }
 
-/// Asks the X server for a new window size, as a person dragging the frame would.
-export fn request_size(host: Host, os: ptr, width_: u32, height_: u32) -> u32 {
-  let values = stack(16)
-  store(u32, values, width_)
-  store(u32, values + 4, height_)
-  xcb_configure_window(
-    at = OsBlock(os).fn_configure,
-    c = OsBlock(os).conn,
-    window = OsBlock(os).window,
-    mask = 0x4 | 0x8,
-    values = values,
-  )
-  xcb_flush(at = OsBlock(os).fn_flush, c = OsBlock(os).conn)
-  return 0
-}
-
 /// Destroys the window, closes the pad and disconnects.
 export fn close(host: Host, os: ptr) -> u32 {
   let fd = OsBlock(os).pad_fd
@@ -520,8 +501,8 @@ export fn close(host: Host, os: ptr) -> u32 {
   return 0
 }
 
-/// The process environment's value of name (libc's getenv), copied into out: its length, or 0xFFFFFFFF when not set.
-export fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32 {
+// The process environment's value of name (libc's getenv), copied into out: its length, or 0xFFFFFFFF when not set.
+fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32 {
   if capacity == 0 { return 0xFFFFFFFF }
   let value = libc_getenv(at = host.sym(library = "libc.so.6", symbol = "getenv"), name = name)
   if value == null { return 0xFFFFFFFF }

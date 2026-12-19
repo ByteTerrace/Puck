@@ -528,7 +528,11 @@ public sealed partial class Checker {
         }
         return Unwrapped(() => {
             if (inner.Kind == SyntaxKind.Binary && inner.Operator is { Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star }) {
-                return Binary(inner, want, Mode.Sat);
+                var made = Binary(inner, want, Mode.Sat);
+                if (made is Operate { Mode: Mode.Sat }) {
+                    Outside(s.Span, "sum or product that saturates", Stand(s.Span, $"wrap({inner.Text})"));
+                }
+                return made;
             }
             if (inner.Kind == SyntaxKind.Invoke && inner.Nodes[0].Kind == SyntaxKind.Name && ArgumentsOf(inner) is [var only]) {
                 var name = inner.Nodes[0].Text;

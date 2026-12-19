@@ -82,6 +82,10 @@ public static class InterfaceChecker {
         foreach (var item in cost.Value.All(SyntaxKind.BudgetItem)) {
             var word = item.Token(TokenKind.Name) is { } w ? item.TextOf(w) : "";
             var number = item.Token(TokenKind.Number) is { } num && ulong.TryParse(item.TextOf(num), System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0;
+            if (System.Numerics.BitOperations.RoundUpToPowerOf2(number) is var whole && whole != number && item.Token(TokenKind.Number) is { } odd) {
+                d.Add("A009", source, odd.Span, $"a bound is a power of two, for each cost is proved to one: {number} would let more through", new Edit(odd.Span, $"{whole}"));
+                number = whole;
+            }
             var unit = item.Has("MiB") ? 1UL << 20 : item.Has("KiB") ? 1UL << 10 : 1;
             switch (word) {
                 case "operations": operations = number; break;

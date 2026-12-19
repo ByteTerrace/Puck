@@ -45,12 +45,12 @@ An image may still be on screen after the implementation takes its own reference
 - Inline all calls. `OpFunctionCall` has caused device loss. Require in-range constant indices for `Function` arrays,
   including nested access chains, to avoid spills. Negative operands make signed remainder unreliable, so forbid
   `OpSRem` and `OpSMod`.
-- Integer divisors must be nonzero constants in every lane and signed divisors must also exclude −1. A shift
-  count must be a constant in `[0, 31]` or ANDed with such a constant. PIR lowering is stricter (`pir.md` §6).
+- An integer divisor must be a nonzero constant in every lane, and no −1 when signed, or be kept from zero by one: the greater of a value and a
+  positive constant, or the lesser of it and one below −1. A shift count must be a constant in `[0, 31]` or ANDed with such a constant. The lowering
+  says in this way what was proved (`pir.md` §6).
 - The emitter generates no storage writes, atomics or subgroup operations.
 
 Open: before allowing compute writes, prove each invocation's writes disjoint from every other invocation's reads and writes.
-Open: lower masked shifts, rewrite proved nonnegative signed `%` as unsigned and diagnose other signed `%` and saturating arithmetic in shader source.
 Open: run `spirv-val --target-env vulkan1.3` at publication.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,

@@ -482,6 +482,14 @@ public sealed partial class Checker {
     }
 
     /// <summary>Records what a type says of the function that holds it: a float, an address, or a type no shader has.</summary>
+    /// <summary>An operation that no GPU has, or that they do not all answer alike: refused in a shader, and in what one calls.</summary>
+    void Outside(Span at, string what, Edit fix) {
+        if (where == Where.Shader) {
+            Error("E003", at, $"a shader has no {what}", fix);
+        }
+        current.OutsideGpu ??= (at, $"a {what}");
+    }
+
     static void Touch(Ty type, Span span, FunctionSymbol f) {
         // A view answers for the address in it, so that holding one is no node's work.
         if (type.HoldsView || type is Ty.Maybe { Of.HoldsView: true }) {
@@ -951,8 +959,8 @@ public sealed partial class Checker {
         }
         foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
-                var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {callee.OutsideGpu!.Value.Type}");
-                Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and float32 only", Stand(span, Zero(callee.Result)));
+                var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {callee.OutsideGpu!.Value.Type}, which no shader has");
+                Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls) {
                 Error("E003", span, $"a shader cannot call '{callee.Name}' of another module; its code is inlined, so write the function here", Stand(span, Zero(callee.Result)));

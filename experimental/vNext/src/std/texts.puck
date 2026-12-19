@@ -76,20 +76,6 @@ fn add(w: &Writer, c: u8) {
   w.used = used + 1
 }
 
-// Adds a number's decimal.
-export fn put_number(w: &Writer, value: u64) {
-  let digits = stack([u8; 20])
-  var first: u64 = 20
-  var left = value
-  for i in 0..20 {
-    first = u64(19 - i)
-    digits[first] = u8(48 + left % 10)
-    left = left / 10
-    if left == 0 { break }
-  }
-  for i in first..20 { add(w = &w, c = digits[i]) }
-}
-
 // Adds bytes as lowercase hex.
 export fn put_hex(w: &Writer, bytes: [u8]) {
   for i in 0..length(bytes) bound 4294967295 {
