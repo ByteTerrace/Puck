@@ -175,13 +175,22 @@ public sealed partial class ReferencePages {
         return pages.Values.Any(p => played.Contains(p.Name) && p.Symbol is { } s && (p == n.Page && n.Path[1] == "state" || s.Fields.Any(f => Holds(f.Variable.Type))));
     }
 
+    /// <summary>The sources with their edits made, in the form of a source.</summary>
+    Dictionary<string, Source> Edited() => changed.ToDictionary(c => c.Key, c => {
+        var text = c.Value.Source.Text;
+        foreach (var (at, with) in c.Value.Edits.OrderByDescending(e => e.At.Start).ThenByDescending(e => e.At.End)) text = text[..at.Start] + with + text[at.End..];
+        var (d, made) = (new Diagnostics(), new Source(c.Key, text));
+        var tree = Parser.Parse(made, d);
+        return d.Any ? made : new Source(c.Key, Formatter.Format(tree));
+    }, StringComparer.Ordinal);
+
+    static void Save(string root, Dictionary<string, Source> next) {
+        foreach (var (file, source) in next) File.WriteAllText(Path.Combine(root, file), source.Text, new UTF8Encoding(false));
+    }
+
     /// <summary>Checks what the edits make and compares its machine code; then writes the files, or nothing.</summary>
     bool Written(string root, string what, Named of, Action<string> say) {
-        var next = changed.ToDictionary(c => c.Key, c => {
-            var text = c.Value.Source.Text;
-            foreach (var (at, with) in c.Value.Edits.OrderByDescending(e => e.At.Start).ThenByDescending(e => e.At.End)) text = text[..at.Start] + with + text[at.End..];
-            return Parser.Parse(new Source(c.Key, text), new Diagnostics()) is var tree ? new Source(c.Key, Formatter.Format(tree)) : null!;
-        }, StringComparer.Ordinal);
+        var next = Edited();
         var touched = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).ToList();
         var why = new string?[touched.Count];
         Parallel.For(0, touched.Count, i => {
@@ -192,7 +201,7 @@ public sealed partial class ReferencePages {
             say($"refused, and nothing is written: {what}\n{no}");
             return false;
         }
-        foreach (var (file, source) in next) File.WriteAllText(Path.Combine(root, file), source.Text, new UTF8Encoding(false));
+        Save(root, next);
         say($"{what}: {changed.Values.Sum(c => c.Edits.Count)} places in {changed.Count} files, and the same machine code in {touched.Count} programs");
         // Pages and laws name things by letters, so a person looks at them.
         var old = of.Path.Length is 2 or 1 ? of.Path[^1] : null;
