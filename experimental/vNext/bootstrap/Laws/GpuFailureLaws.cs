@@ -52,6 +52,59 @@ public static unsafe partial class GpuCallLaws {
         }
     }
 
+    [Law("gpu/zero-extent")]
+    public static void ZeroExtent() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Driver.Rung = w.Work;
+        w.Resize();
+        w.Driver.Window = (0, 0);
+        w.Frame();
+        Assert.Equal(1UL, w.Gpu["swapchains.builds"], "minimized, keep the last chain");
+        w.Resize();
+        w.Frame();
+        w.Frame();
+        Assert.Equal(2UL, w.Gpu["swapchains.builds"], "one replacement on restore");
+    }
+
+    [Law("gpu/view-still-busy")]
+    public static void ViewStillBusy() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        Assert.True(w.Target(), "target");
+        w.Driver.Call("Drawing", "begin_view", w.Device, w.Drawing);
+        w.Draw("drawing.offscreen.view", 7);
+        w.Driver.Fail = "vkWaitForFences";
+        Assert.Equal(0L, w.Driver.Call("Drawing", "end_view", w.Device, w.Drawing), "no pixels while busy");
+        Assert.Equal(0UL, w.Gpu["drawing.offscreen.view.commands"], "recording ended even on timeout");
+        w.Driver.Call("Drawing", "begin_view", w.Device, w.Drawing);
+        w.Draw("drawing.offscreen.view", 7);
+        Assert.True(w.Driver.Call("Drawing", "end_view", w.Device, w.Drawing) != 0, "drain before recording again");
+    }
+
+    [Law("gpu/failed-frames-never-release")]
+    public static void FailedFramesNeverRelease() {
+        using var s = new GpuStandIn(new());
+        var (slice, _, shaders) = Programs();
+        foreach (var shader in shaders) {
+            s.Serve(shader);
+        }
+        var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
+        Publish(region, 1);
+        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "open");
+        long Frame() => s.Call("Frames", "frame", s.Table, area, 1, region, schema, program, 16, 60, 0);
+        Frame();
+        s.Apart(() => s.Call("Frames", "swapchain", s.Table, area));
+        for (var attempt = 0; attempt < 3; attempt++) {
+            s.Fail = "vkQueueSubmit2";
+            Assert.Equal(0L, Frame(), "only submitted work can advance the scene");
+        }
+        Assert.Equal(0L, Frame(), "one submission");
+        Assert.Equal(0L, Frame(), "two submissions");
+        Assert.Equal(1L, Frame(), "three submissions");
+        s.Call("Frames", "finish", s.Table, area, 0, 0);
+    }
+
     [Law("gpu/submit-again")]
     public static void SubmitAgain() {
         using var w = new Window();
