@@ -122,7 +122,9 @@ tick {
   module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
-  `(a + b) & c`. They group, and make vectors, `(x, y)`; an array is `[1, 2, 3]`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
+  `(a + b) & c`. They group, and make vectors, `(x, y)`. An array is `[1, 2, 3]` or `[x]` for one element. Where a value may also stand,
+  the semicolon distinguishes an array type `[T; n]`. The first argument of `claim` names a view type `[T]` or `&[T]`.
+  `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
 - **Functions:** `clamp min max abs round floor`, and a type's name converts: `fixed64(n)`, `fixed32(x)`, which saturates, `u8(n)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
 - **Calls** name every argument, in the order the function declares them: `Bytes.copy(to = p, from = q, count = 8)`. A function whose
@@ -535,7 +537,8 @@ Every name in backticks has to be there: a parameter, a member beside it, a name
 the language. A word like `this_one` is a name, so it stands in backticks. CAPITALS are the system's, and free. So a renamed function is missed
 where it is told of.
 
-An `example` stands directly after its function, and each of its lines holds:
+An `example` stands directly after its function. Each statement starts on its own line. An expression may continue
+inside brackets or before `and` or `or`.
 
 ```puck
 module Pairs
@@ -551,7 +554,8 @@ example {
 
 A line is a bool that has to be true, a `let`, or a call without a result; a `let` may end in `else { return }`, and then its value has to be there. An
 example runs alone: what it calls is its own module's, and reaches no host, foreign code, cell, other module or instruction that not every processor has.
-`puckc` checks it, and the laws run it, interpreted and as machine code.
+`puckc` checks it, and the laws run it, interpreted and as machine code. A trap names the line being tried.
+When a line tests equality and fails, the report includes the two values as they were compared.
 
 Words and examples change no product and no build key. A world that runs takes a save in which they are wrong, and says what is wrong; every other use
 of `puckc` refuses it.

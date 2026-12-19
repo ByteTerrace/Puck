@@ -11,7 +11,7 @@ const behind_panel: u64 = 300000              // how far over the shortest cycle
 const epoch: u64 = 64                         // the presents whose least lag counts as lately
 const doubts: u32 = 3                         // how many returns in a row must come late before one is believed
 
-/// What Os.last_refresh says of the display, 24 bytes.
+/// The display's last refresh and cycle, 24 bytes.
 export struct Refresh {
   at: u64                // when it last refreshed
   cycle: u64             // ns between refreshes, the shortest where they vary; 0 when the system does not say, and then nothing here counts
