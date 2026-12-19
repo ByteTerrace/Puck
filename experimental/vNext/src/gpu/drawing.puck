@@ -16,16 +16,29 @@ const nothing: u32 = 0xFFFFFFFF      // what a pass shows that shows nothing
 // ---- a frame program's bytes (spec/frame.md §4)
 
 const magic_puck: u32 = 0x4B435550      // PUCK
-const magic_frame: u32 = 0x034D5246     // FRM 03
+const magic_frame: u32 = 0x044D5246     // FRM 04
 
 struct Program { puck: u32 frame: u32 target: u32 passes: u32 clear: [float32; 4] }
-struct Pass { vertex: [u8; 32] fragment: [u8; 32] vertices: u32 instances: u32 shown: u32 }
+struct Pass {
+  vertex: [u8; 32]
+  fragment: [u8; 32]
+  vertices: u32
+  instances: u32
+  shown: u32
+  depth: u32                         // whether it is tested against the frame's depth, 0 or 1
+  blend: Blend
+}
+
+// How a pass's colour meets what is there.
+enum Blend: u32 { none = 0 over = 1 add = 2 }
 
 /// What an image is used for, before or after a transition.
 export enum Access: u32 {
   acquired = 0                       // about to be drawn over, once colour output has waited for its acquire
   color_write = 1
   present = 2
+  depth_before = 3                   // the frame before wrote its depth, and none of it is kept
+  depth_test = 4
 }
 
 // ---- what is kept
@@ -36,13 +49,16 @@ export struct View {
   frame: u32                         // of those in flight, 0 or 1
   image: u64
   view: u64
+  depth: u64                         // the depth image, 0 where there is none
+  depth_view: u64
   width: u32
   height: u32
   shown: u64                         // the world's time this view showed, in 1/65536ths of a tick, 0 with no slot
 }
 
-/// A pipeline and the shaders it is of.
-export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] handle: u64 }
+/// A pipeline, the shaders it is of and the rest it was made for: a pass's depth and blend, and whether its frame has
+/// depth.
+export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] how: u64 handle: u64 }
 /// Those of a program, one a pass.
 export struct Pipelines { of: [Pipeline; most_passes] }
 
@@ -50,6 +66,7 @@ export struct Pipelines { of: [Pipeline; most_passes] }
 export struct Prepared {
   program: ptr                       // its bytes, null when the slot is empty
   passes: u32
+  depth: bool                        // whether a pass of it wants depth
   fields: u32                        // the bytes of the plan's present fields
   schema: [u8; 32]                   // and their schema
   uses: Pipelines                    // each pass's, none where its handle is 0
@@ -103,6 +120,7 @@ struct Scope { stage: Vk.PipelineStageFlags2 access: Vk.AccessFlags2 layout: Vk.
 
 fn scope_of(a: Access) -> Scope {
   let output = Vk.PipelineStageFlags2.color_attachment_output
+  let tests = Vk.PipelineStageFlags2.early_fragment_tests | Vk.PipelineStageFlags2.late_fragment_tests
   match a {
     acquired { return Scope(stage = output, access = Vk.AccessFlags2.none, layout = Vk.ImageLayout.undefined) }
     color_write {
@@ -110,6 +128,20 @@ fn scope_of(a: Access) -> Scope {
         stage = output,
         access = Vk.AccessFlags2.color_attachment_write,
         layout = Vk.ImageLayout.color_attachment_optimal,
+      )
+    }
+    depth_before {
+      return Scope(
+        stage = tests,
+        access = Vk.AccessFlags2.depth_stencil_attachment_write,
+        layout = Vk.ImageLayout.undefined,
+      )
+    }
+    depth_test {
+      return Scope(
+        stage = tests,
+        access = Vk.AccessFlags2.depth_stencil_attachment_read | Vk.AccessFlags2.depth_stencil_attachment_write,
+        layout = Vk.ImageLayout.depth_attachment_optimal,
       )
     }
     present { }
@@ -123,7 +155,7 @@ fn scope_of(a: Access) -> Scope {
 
 struct ImageBarrier { dependency: Vk.DependencyInfo barrier: Vk.ImageMemoryBarrier2 }
 
-/// Records that a colour image passes from one access to the next.
+/// Records that an image passes from one access to the next.
 export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
   barrier(
     d = &d,
@@ -131,11 +163,20 @@ export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access
     image = image,
     before = scope_of(a = before),
     after = scope_of(a = after),
+    aspect = if after == Access.depth_test then Vk.ImageAspectFlags.depth else Vk.ImageAspectFlags.color,
     a = &ImageBarrier(stack(size(ImageBarrier))),
   )
 }
 
-fn barrier(d: &Device.Block, commands: ptr, image: u64, before: Scope, after: Scope, a: &ImageBarrier) {
+fn barrier(
+  d: &Device.Block,
+  commands: ptr,
+  image: u64,
+  before: Scope,
+  after: Scope,
+  aspect: Vk.ImageAspectFlags,
+  a: &ImageBarrier,
+) {
   Vk.startImageMemoryBarrier2(s = &a.barrier)
   a.barrier.srcStageMask = before.stage
   a.barrier.srcAccessMask = before.access
@@ -146,7 +187,7 @@ fn barrier(d: &Device.Block, commands: ptr, image: u64, before: Scope, after: Sc
   a.barrier.srcQueueFamilyIndex = Vk.QUEUE_FAMILY_IGNORED
   a.barrier.dstQueueFamilyIndex = Vk.QUEUE_FAMILY_IGNORED
   a.barrier.image = image
-  a.barrier.subresourceRange.aspectMask = Vk.ImageAspectFlags.color
+  a.barrier.subresourceRange.aspectMask = aspect
   a.barrier.subresourceRange.levelCount = 1
   a.barrier.subresourceRange.layerCount = 1
   Vk.startDependencyInfo(s = &a.dependency)
@@ -269,16 +310,12 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   }
   let needs = stack(size(Vk.MemoryRequirements))
   Vk.getBufferMemoryRequirements(d = &d.vk, buffer = s.buffer, pMemoryRequirements = &Vk.MemoryRequirements(needs))
-  let wanted = stack(size(Vk.MemoryAllocateInfo))
-  Vk.startMemoryAllocateInfo(s = &Vk.MemoryAllocateInfo(wanted))
-  Vk.MemoryAllocateInfo(wanted).allocationSize = Vk.MemoryRequirements(needs).size
-  Vk.MemoryAllocateInfo(wanted).memoryTypeIndex = memory_type(
+  // The machine's memory where there is such, else the first that the processor writes and that needs no flush: Vulkan promises one.
+  if not Device.allocate(
     d = &d,
-    among = Vk.MemoryRequirements(needs).memoryTypeBits,
-    m = &Vk.PhysicalDeviceMemoryProperties(stack(size(Vk.PhysicalDeviceMemoryProperties))),
-  )
-  if not Device.created(
-    result = Vk.allocateMemory(d = &d.vk, pAllocateInfo = &Vk.MemoryAllocateInfo(wanted), pMemory = address(s.memory)),
+    needs = &Vk.MemoryRequirements(needs),
+    wants = Vk.MemoryPropertyFlags.host_visible | Vk.MemoryPropertyFlags.host_coherent,
+    rather_not = Vk.MemoryPropertyFlags.device_local,
     out = address(s.memory),
   )
       or Vk.bindBufferMemory(d = &d.vk, buffer = s.buffer, memory = s.memory, memoryOffset = 0) != Vk.Result.success
@@ -309,23 +346,6 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
     pDescriptorCopies = null,
   )
   return true
-}
-
-// The machine's memory where there is such, else the first that the processor writes and that needs no flush: Vulkan
-// promises one.
-fn memory_type(d: &Device.Block, among: u32, m: &Vk.PhysicalDeviceMemoryProperties) -> u32 {
-  Vk.getPhysicalDeviceMemoryProperties(i = &d.instance, physicalDevice = d.physical, pMemoryProperties = &m)
-  let written = Vk.MemoryPropertyFlags.host_visible | Vk.MemoryPropertyFlags.host_coherent
-  var found: u32 = 0
-  var any = false
-  for i in 0..min(m.memoryTypeCount, 32) bound 32 {
-    let has = m.memoryTypes[i].propertyFlags
-    if (among >> i) & 1 == 0 or has & written != written { continue }
-    if has & Vk.MemoryPropertyFlags.device_local == Vk.MemoryPropertyFlags.none { return i }
-    if not any { found = i }
-    any = true
-  }
-  return found
 }
 
 fn free_buffer(d: &Device.Block, s: &Prepared) {
@@ -359,6 +379,7 @@ struct PipelineCall {
   viewport: Vk.PipelineViewportStateCreateInfo
   raster: Vk.PipelineRasterizationStateCreateInfo
   multisample: Vk.PipelineMultisampleStateCreateInfo
+  depth: Vk.PipelineDepthStencilStateCreateInfo
   blend: Vk.PipelineColorBlendStateCreateInfo
   attachment: Vk.PipelineColorBlendAttachmentState
   dynamic: Vk.PipelineDynamicStateCreateInfo
@@ -369,10 +390,19 @@ struct PipelineCall {
 
 // The pipeline for a pass's shaders into out: one that either slot or this program has already, else a new one. One
 // that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked for.
-fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u32, out: &Pipeline) -> Outcome {
-  if find(among = &w.made, pass = &pass, out = &out)
-      or find(among = &w.programs[0].uses, pass = &pass, out = &out)
-      or find(among = &w.programs[1].uses, pass = &pass, out = &out) {
+fn pipeline_for(
+  host: Host,
+  d: &Device.Block,
+  w: &Block,
+  pass: &Pass,
+  deep: bool,
+  number: u32,
+  out: &Pipeline,
+) -> Outcome {
+  let how = if not deep then u64(u32(pass.blend)) else u64(u32(pass.blend)) | 4 | (u64(pass.depth & 1) << 3)
+  if find(among = &w.made, pass = &pass, how = how, out = &out)
+      or find(among = &w.programs[0].uses, pass = &pass, how = how, out = &out)
+      or find(among = &w.programs[1].uses, pass = &pass, how = how, out = &out) {
     return Outcome.ready
   }
   let made = stack(8)
@@ -380,6 +410,7 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
     host = host,
     d = &d,
     pass = &pass,
+    deep = deep,
     layout = w.layout,
     out = made,
     a = &PipelineCall(stack(size(PipelineCall))),
@@ -399,13 +430,14 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
   }
   out.vertex = pass.vertex
   out.fragment = pass.fragment
+  out.how = how
   out.handle = load(u64, made)
   return Outcome.ready
 }
 
-fn find(among: &Pipelines, pass: &Pass, out: &Pipeline) -> bool {
+fn find(among: &Pipelines, pass: &Pass, how: u64, out: &Pipeline) -> bool {
   for i in 0..most_passes {
-    if among.of[i].handle == 0 { continue }
+    if among.of[i].handle == 0 or among.of[i].how != how { continue }
     if digest_equal(a = address(among.of[i].vertex), b = address(pass.vertex))
         and digest_equal(a = address(among.of[i].fragment), b = address(pass.fragment)) {
       Bytes.copy(to = address(out.vertex), from = address(among.of[i].vertex), count = size(Pipeline))
@@ -438,7 +470,15 @@ fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   Bytes.fill(to = address(w.made), value = 0, count = size(Pipelines))
 }
 
-fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, out: ptr, a: &PipelineCall) -> bool {
+fn make_pipeline(
+  host: Host,
+  d: &Device.Block,
+  pass: &Pass,
+  deep: bool,
+  layout: u64,
+  out: ptr,
+  a: &PipelineCall,
+) -> bool {
   if not shader(host = host, d = &d, digest = address(pass.vertex), out = address(a.modules[0])) { return false }
   if not shader(host = host, d = &d, digest = address(pass.fragment), out = address(a.modules[1])) {
     Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
@@ -447,10 +487,13 @@ fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, out: pt
   use_module(s = &a.stages[0], stage = Vk.ShaderStageFlags.vertex, code = a.modules[0])
   use_module(s = &a.stages[1], stage = Vk.ShaderStageFlags.fragment, code = a.modules[1])
   fixed_state(a = &a)
+  meeting(a = &a, pass = &pass)
   a.format = d.format
   Vk.startPipelineRenderingCreateInfo(s = &a.rendering)
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachmentFormats = address(a.format)
+  // Every pipeline of one rendering names the depth it has, those too that do not look at it.
+  if deep { a.rendering.depthAttachmentFormat = Device.depth_format }
   Vk.startGraphicsPipelineCreateInfo(s = &a.info)
   a.info.pNext = address(a.rendering)
   if d.statistics { a.info.flags = Vk.PipelineCreateFlags.capture_statistics_khr }
@@ -461,6 +504,7 @@ fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, out: pt
   a.info.pViewportState = address(a.viewport)
   a.info.pRasterizationState = address(a.raster)
   a.info.pMultisampleState = address(a.multisample)
+  a.info.pDepthStencilState = address(a.depth)
   a.info.pColorBlendState = address(a.blend)
   a.info.pDynamicState = address(a.dynamic)
   a.info.layout = layout
@@ -485,7 +529,7 @@ fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, 
 }
 
 // The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
-// one sample, no blending.
+// one sample.
 fn fixed_state(a: &PipelineCall) {
   Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
   Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
@@ -509,6 +553,24 @@ fn fixed_state(a: &PipelineCall) {
   Vk.startPipelineDynamicStateCreateInfo(s = &a.dynamic)
   a.dynamic.dynamicStateCount = 2
   a.dynamic.pDynamicStates = address(a.states)
+}
+
+// How the pass's fragments meet what is there. Nearer is greater, and as near is drawn over, so that a later pass can draw on what a former
+// one drew, and at 0, endlessly far. One that blends leaves the depth as it is: what is behind it may still come.
+fn meeting(a: &PipelineCall, pass: &Pass) {
+  Vk.startPipelineDepthStencilStateCreateInfo(s = &a.depth)
+  if pass.depth != 0 {
+    a.depth.depthTestEnable = 1
+    a.depth.depthWriteEnable = if pass.blend == Blend.none then 1 else 0
+    a.depth.depthCompareOp = Vk.CompareOp.greater_or_equal
+  }
+  if pass.blend == Blend.none { return }
+  let behind = if pass.blend == Blend.over then Vk.BlendFactor.one_minus_src_alpha else Vk.BlendFactor.one
+  a.attachment.blendEnable = 1
+  a.attachment.srcColorBlendFactor = Vk.BlendFactor.one
+  a.attachment.dstColorBlendFactor = behind
+  a.attachment.srcAlphaBlendFactor = Vk.BlendFactor.one
+  a.attachment.dstAlphaBlendFactor = behind
 }
 
 // ---- prepare: spills (FRM02)
@@ -650,7 +712,7 @@ fn say_refused(host: Host, why: Outcome) {
     absent { n = put(line = line, n = n, text = "the store does not have it") }
     spills { n = put(line = line, n = n, text = "a pipeline spills (FRM02)") }
     truncated { n = put(line = line, n = n, text = "its bytes are cut short") }
-    not_a_program { n = put(line = line, n = n, text = "it is not one of version 3: compose the plan again") }
+    not_a_program { n = put(line = line, n = n, text = "it is not one of version 4: compose the plan again") }
     unsupported { n = put(line = line, n = n, text = "it has more than 16 passes") }
     refused {
       n = put(
@@ -686,10 +748,23 @@ fn prepare_into(
   if not make_layout(d = &d, w = &w) or (present != 0 and not make_buffer(d = &d, w = &w, which = which, s = &s)) {
     return Outcome.refused
   }
+  s.depth = false
   for i in 0..n bound 16 {
     let pass = pass_at(program = program, i = i)
     if Pass(pass).shown != nothing and Pass(pass).shown >= present { return Outcome.not_a_program }
-    let made = pipeline_for(host = host, d = &d, w = &w, pass = &Pass(pass), number = i, out = &w.made.of[i])
+    if Pass(pass).depth > 1 or u32(Pass(pass).blend) > 2 { return Outcome.not_a_program }
+    if Pass(pass).depth != 0 { s.depth = true }
+  }
+  for i in 0..n bound 16 {
+    let made = pipeline_for(
+      host = host,
+      d = &d,
+      w = &w,
+      pass = &Pass(pass_at(program = program, i = i)),
+      deep = s.depth,
+      number = i,
+      out = &w.made.of[i],
+    )
     if made != Outcome.ready { return made }
   }
   s.passes = n
@@ -767,6 +842,7 @@ export enum Drawn: u32 {
 struct FrameCall {
   rendering: Vk.RenderingInfo
   color: Vk.RenderingAttachmentInfo
+  depth: Vk.RenderingAttachmentInfo
   viewport: Vk.Viewport
   scissor: Vk.Rect2D
   copy: Slot
@@ -815,7 +891,12 @@ fn record(
     }
     w.mismatched = wrap(w.mismatched + 1)
   }
-  begin_rendering(d = &d, v = &v, program = s.program, a = &a)
+  // Its swapchain had one before this program could be drawn.
+  if s.depth and v.depth == 0 { return Drawn.no_program }
+  if s.depth {
+    transition(d = &d, commands = v.commands, image = v.depth, before = Access.depth_before, after = Access.depth_test)
+  }
+  begin_rendering(d = &d, v = &v, deep = s.depth, program = s.program, a = &a)
   if s.buffer != 0 {
     Vk.cmdBindDescriptorSets(
       d = &d.vk,
@@ -848,7 +929,7 @@ fn record(
 }
 
 // Begins rendering to all of a view's image, cleared as the program says.
-fn begin_rendering(d: &Device.Block, v: &View, program: ptr, a: &FrameCall) {
+fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &FrameCall) {
   Vk.startRenderingAttachmentInfo(s = &a.color)
   a.color.imageView = v.view
   a.color.imageLayout = Vk.ImageLayout.color_attachment_optimal
@@ -861,6 +942,15 @@ fn begin_rendering(d: &Device.Block, v: &View, program: ptr, a: &FrameCall) {
   a.rendering.layerCount = 1
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachments = address(a.color)
+  // Cleared to 0, endlessly far, and not kept.
+  if deep {
+    Vk.startRenderingAttachmentInfo(s = &a.depth)
+    a.depth.imageView = v.depth_view
+    a.depth.imageLayout = Vk.ImageLayout.depth_attachment_optimal
+    a.depth.loadOp = Vk.AttachmentLoadOp.clear
+    a.depth.storeOp = Vk.AttachmentStoreOp.dont_care
+    a.rendering.pDepthAttachment = address(a.depth)
+  }
   Vk.cmdBeginRendering(d = &d.vk, commandBuffer = v.commands, pRenderingInfo = &a.rendering)
   a.viewport = Vk.Viewport(
     x = 0,

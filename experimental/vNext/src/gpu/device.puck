@@ -19,6 +19,7 @@ export struct Block {
   health: Health                     // either owner of the queue says when the device is lost
   family: u32                        // its family
   waits: bool                        // VK_KHR_present_id2 and VK_KHR_present_wait2, on the surface too
+  depth: bool                        // whether a swapchain has a depth image too: from the first program on that wants one, the worker's
   statistics: bool                   // VK_KHR_pipeline_executable_properties
   os: ptr                            // window of the platform thread, valid until the worker ends
   surface: u64                       // worker after open, read only during swapchain builds and teardown
@@ -370,16 +371,136 @@ fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
 
 /// A view of all of a colour image in the swapchains' format.
 export fn make_view(d: &Block, image: u64, out: ptr) -> bool {
-  return view_of(d = &d, info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))), image = image, out = out)
+  return view_of(
+    d = &d,
+    info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))),
+    image = image,
+    format = d.format,
+    aspect = Vk.ImageAspectFlags.color,
+    out = out,
+  )
 }
 
-fn view_of(d: &Block, info: &Vk.ImageViewCreateInfo, image: u64, out: ptr) -> bool {
+fn view_of(
+  d: &Block,
+  info: &Vk.ImageViewCreateInfo,
+  image: u64,
+  format: Vk.Format,
+  aspect: Vk.ImageAspectFlags,
+  out: ptr,
+) -> bool {
   Vk.startImageViewCreateInfo(s = &info)
   info.image = image
   info.viewType = Vk.ImageViewType.type_2d
-  info.format = d.format
-  info.subresourceRange.aspectMask = Vk.ImageAspectFlags.color
+  info.format = format
+  info.subresourceRange.aspectMask = aspect
   info.subresourceRange.levelCount = 1
   info.subresourceRange.layerCount = 1
   return created(result = Vk.createImageView(d = &d.vk, pCreateInfo = &info, pView = out), out = out)
+}
+
+/// What a depth image holds: how near the nearest is that was drawn there.
+export const depth_format: Vk.Format = Vk.Format.d32_sfloat
+
+/// A depth image of a window's size; image is 0 where there is none.
+export struct Depth { image: u64 memory: u64 view: u64 }
+
+/// Makes a depth image, or false and nothing of it.
+export fn make_depth(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
+  if depth_parts(d = &d, width = width, height = height, out = &out) { return true }
+  free_depth(d = &d, depth = &out)
+  return false
+}
+
+fn depth_parts(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
+  let info = stack(size(Vk.ImageCreateInfo))
+  Vk.startImageCreateInfo(s = &Vk.ImageCreateInfo(info))
+  Vk.ImageCreateInfo(info).imageType = Vk.ImageType.type_2d
+  Vk.ImageCreateInfo(info).format = depth_format
+  Vk.ImageCreateInfo(info).extent.width = width
+  Vk.ImageCreateInfo(info).extent.height = height
+  Vk.ImageCreateInfo(info).extent.depth = 1
+  Vk.ImageCreateInfo(info).mipLevels = 1
+  Vk.ImageCreateInfo(info).arrayLayers = 1
+  Vk.ImageCreateInfo(info).samples = Vk.SampleCountFlags.count_1
+  Vk.ImageCreateInfo(info).usage = Vk.ImageUsageFlags.depth_stencil_attachment
+  if not created(
+    result = Vk.createImage(d = &d.vk, pCreateInfo = &Vk.ImageCreateInfo(info), pImage = address(out.image)),
+    out = address(out.image),
+  ) {
+    return false
+  }
+  let needs = stack(size(Vk.MemoryRequirements))
+  Vk.getImageMemoryRequirements(d = &d.vk, image = out.image, pMemoryRequirements = &Vk.MemoryRequirements(needs))
+  return allocate(
+    d = &d,
+    needs = &Vk.MemoryRequirements(needs),
+    wants = Vk.MemoryPropertyFlags.device_local,
+    rather_not = Vk.MemoryPropertyFlags.none,
+    out = address(out.memory),
+  )
+      and Vk.bindImageMemory(d = &d.vk, image = out.image, memory = out.memory, memoryOffset = 0) == Vk.Result.success
+      and view_of(
+        d = &d,
+        info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))),
+        image = out.image,
+        format = depth_format,
+        aspect = Vk.ImageAspectFlags.depth,
+        out = address(out.view),
+      )
+}
+
+/// Destroys what there is of a depth image.
+export fn free_depth(d: &Block, depth: &Depth) {
+  if depth.view != 0 { Vk.destroyImageView(d = &d.vk, imageView = depth.view) }
+  if depth.image != 0 { Vk.destroyImage(d = &d.vk, image = depth.image) }
+  if depth.memory != 0 { Vk.freeMemory(d = &d.vk, memory = depth.memory) }
+  depth.view = 0
+  depth.image = 0
+  depth.memory = 0
+}
+
+/// Memory of its own for a buffer or an image: of a type that has all it wants and nothing it would rather not have,
+/// else of the first that has what it wants.
+export fn allocate(
+  d: &Block,
+  needs: &Vk.MemoryRequirements,
+  wants: Vk.MemoryPropertyFlags,
+  rather_not: Vk.MemoryPropertyFlags,
+  out: ptr,
+) -> bool {
+  let info = stack(size(Vk.MemoryAllocateInfo))
+  Vk.startMemoryAllocateInfo(s = &Vk.MemoryAllocateInfo(info))
+  Vk.MemoryAllocateInfo(info).allocationSize = needs.size
+  Vk.MemoryAllocateInfo(info).memoryTypeIndex = memory_type(
+    d = &d,
+    among = needs.memoryTypeBits,
+    wants = wants,
+    rather_not = rather_not,
+    m = &Vk.PhysicalDeviceMemoryProperties(stack(size(Vk.PhysicalDeviceMemoryProperties))),
+  )
+  return created(
+    result = Vk.allocateMemory(d = &d.vk, pAllocateInfo = &Vk.MemoryAllocateInfo(info), pMemory = out),
+    out = out,
+  )
+}
+
+fn memory_type(
+  d: &Block,
+  among: u32,
+  wants: Vk.MemoryPropertyFlags,
+  rather_not: Vk.MemoryPropertyFlags,
+  m: &Vk.PhysicalDeviceMemoryProperties,
+) -> u32 {
+  Vk.getPhysicalDeviceMemoryProperties(i = &d.instance, physicalDevice = d.physical, pMemoryProperties = &m)
+  var found: u32 = 0
+  var any = false
+  for i in 0..min(m.memoryTypeCount, 32) bound 32 {
+    let kind = m.memoryTypes[i].propertyFlags
+    if (among >> i) & 1 == 0 or kind & wants != wants { continue }
+    if kind & rather_not == Vk.MemoryPropertyFlags.none { return i }
+    if not any { found = i }
+    any = true
+  }
+  return found
 }
