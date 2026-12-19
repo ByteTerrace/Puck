@@ -27,18 +27,26 @@ public static class FlowLaws {
     /// <summary><c>n = if c then wrap(n + note(p, a)) else wrap(n ^ note(p, b))</c>: only the arm taken is evaluated.</summary>
     sealed record Either(Ask When, int A, int B) : Node;
 
+    /// <summary><c>box.mid.b = wrap(box.mid.b * 31 + k)</c>, for one member of the structs a program with boxes has.</summary>
+    sealed record Put(int Member, int K) : Node;
+    /// <summary>One struct whole from the other: <c>spare = box.mid</c>, or back.</summary>
+    sealed record Copy(bool Back) : Node;
+
     abstract record Ask;
+    sealed record Held(int Member, int K) : Ask;
     /// <summary>A function that leaves its number in memory and answers by what is there: its turn shows, and whether it ran at all.</summary>
     sealed record Note(int K) : Ask;
     sealed record Below(int K) : Ask;
     sealed record Both(bool And, Ask A, Ask B) : Ask;
     sealed record Not(Ask A) : Ask;
 
-    sealed class Writer(Random rng) {
+    /// <param name="boxes">Whether it writes to members of structs, and not to memory, which a tick has none of.</param>
+    /// <param name="leave">How it says return.</param>
+    sealed class Writer(Random rng, bool boxes = false, string leave = "return n") {
         int left = 40, counters;
 
         Ask Asks(int deep) => rng.Next(deep > 0 ? 6 : 2) switch {
-            0 => new Note(rng.Next(1, 99)), 1 => new Below(rng.Next(0, 9)), 5 => new Not(Asks(deep - 1)), var k => new Both(k < 4, Asks(deep - 1), Asks(deep - 1)),
+            0 => boxes ? new Held(rng.Next(Members.Length), rng.Next(0, 9)) : new Note(rng.Next(1, 99)), 1 => new Below(rng.Next(0, 9)), 5 => new Not(Asks(deep - 1)), var k => new Both(k < 4, Asks(deep - 1), Asks(deep - 1)),
         };
 
         /// <param name="loop">Whether a loop is around it.</param>
@@ -48,6 +56,7 @@ public static class FlowLaws {
                 left--;
                 var kind = rng.Next(deep > 0 ? 12 : 4);
                 list.Add(kind switch {
+                    1 or 2 when boxes => rng.Next(6) == 0 ? new Copy(rng.Next(2) == 0) : new Put(rng.Next(Members.Length), rng.Next(1, 99)),
                     0 or 1 => new Step(rng.Next(1, 99), rng.Next(2) == 0), 2 => new Either(Asks(1), rng.Next(1, 99), rng.Next(1, 99)), 3 => new If(Asks(1), Leaving(loop), []),
                     4 or 5 or 6 => new If(Asks(2), Some(deep - 1, loop, part), rng.Next(2) == 0 ? Some(deep - 1, loop, part) : []),
                     7 or 8 => new For(rng.Next(-3, 4), rng.Next(3) == 0 ? null : rng.Next(-3, 9), rng.Next(1, 8), Some(deep - 1, true, part)),
@@ -77,7 +86,7 @@ public static class FlowLaws {
         }
 
         static string Say(Ask a) => a switch {
-            Note n => $"note(p, {n.K})", Below b => $"(n & 7 < {b.K})", Both b => $"({Say(b.A)} {(b.And ? "and" : "or")} {Say(b.B)})", Not n => $"(not {Say(n.A)})", _ => "",
+            Note n => $"note(p, {n.K})", Held h => $"({Members[h.Member]} & 7 < {h.K})", Below b => $"(n & 7 < {b.K})", Both b => $"({Say(b.A)} {(b.And ? "and" : "or")} {Say(b.B)})", Not n => $"(not {Say(n.A)})", _ => "",
         };
 
         public void Write(StringBuilder sb, Node[] list, string? counter = null) {
@@ -119,21 +128,28 @@ public static class FlowLaws {
                         }
                         sb.Append("}\n");
                         break;
-                    case Go g: sb.Append(g.How == "return" ? "return n\n" : $"{g.How}\n"); break;
-                    case Part: sb.Append("n = part(p, n)\n"); break;
+                    case Go g: sb.Append(g.How == "return" ? $"{leave}\n" : $"{g.How}\n"); break;
+                    case Part: sb.Append(boxes ? "n = part(n)\n" : "n = part(p, n)\n"); break;
+                    case Put p: sb.Append($"{Members[p.Member]} = wrap({Members[p.Member]} * 31 + {p.K})\n"); break;
+                    case Copy c: sb.Append(c.Back ? "box.mid = spare\n" : "spare = box.mid\n"); break;
                 }
             }
         }
     }
 
-    /// <summary>The tree walked as the page says: the variable, what memory holds, and how a block was left.</summary>
-    sealed class Walker(Node[] part) {
+    static readonly string[] Members = ["box.a", "box.mid.b", "box.mid.c", "box.d", "spare.b", "spare.c"];
+
+    /// <summary>The tree walked as the page says: the variable, what memory or the structs hold, and how a block was left.</summary>
+    sealed class Walker(Node[] part, bool boxes = false) {
         public ulong Memory;
+        public readonly ulong[] Box = new ulong[Members.Length];
+
+        public static ulong Mix(ulong n, ulong[] box) => box.Aggregate(n, (sum, x) => unchecked(sum * 31 + x));
 
         ulong Count(int k) => Memory = unchecked(Memory * 33 + (ulong)k);
 
         bool Says(Ask a, ulong n) => a switch {
-            Note x => (Count(x.K) & 1) == 1, Below b => (n & 7) < (ulong)b.K, Both { And: true } b => Says(b.A, n) && Says(b.B, n), Both b => Says(b.A, n) || Says(b.B, n), Not x => !Says(x.A, n), _ => false,
+            Note x => (Count(x.K) & 1) == 1, Held h => (Box[h.Member] & 7) < (ulong)h.K, Below b => (n & 7) < (ulong)b.K, Both { And: true } b => Says(b.A, n) && Says(b.B, n), Both b => Says(b.A, n) || Says(b.B, n), Not x => !Says(x.A, n), _ => false,
         };
 
         public string? Walk(Node[] list, ref ulong n, long? counter) {
@@ -170,7 +186,15 @@ public static class FlowLaws {
                         break;
                     }
                     case Go g: return g.How;
+                    case Part when boxes: {
+                        var own = new Walker([], true);   // its structs are its own, and begin as zeros
+                        own.Walk(part, ref n, null);
+                        n = Mix(n, own.Box);
+                        break;
+                    }
                     case Part: Walk(part, ref n, null); break;
+                    case Put p: Box[p.Member] = unchecked(Box[p.Member] * 31 + (ulong)p.K); break;
+                    case Copy c: Box.AsSpan(c.Back ? 4 : 1, 2).CopyTo(Box.AsSpan(c.Back ? 1 : 4)); break;
                 }
                 if (left is not null) {
                     return left;
@@ -222,6 +246,72 @@ public static class FlowLaws {
 
     [Law("front/flow")]
     public static void Flow() => Run(60, 1);
+
+    /// <summary>
+    /// The same trees as a tick's rule over structs in its state, and over structs of a function's own: every member ends as the page reads, on every way
+    /// through. The rule stores the members that some statement of it assigns and no others, so those it leaves alone are neither read nor written.
+    /// </summary>
+    [Law("front/tick-flow")]
+    public static void TickFlow() => Run(120, 2, true);
+
+    /// <summary>The members that a tree assigns somewhere; 6 is the variable.</summary>
+    static IEnumerable<int> Assigned(Node[] list) => list.SelectMany(node => node switch {
+        Step or Part => [6], Put p => [p.Member], Copy { Back: true } => [1, 2], Copy => [4, 5],
+        If i => Assigned(i.Then).Concat(Assigned(i.Else)), For f => Assigned(f.Body), While w => Assigned(w.Body), Match m => m.Bodies.Append(m.Other ?? []).SelectMany(Assigned),
+        _ => Array.Empty<int>(),
+    });
+
+    static unsafe string? TickFault(Node[] part, Node[] main, int seed) {
+        const string Leave = "return mix(n, box, spare)";
+        const string None = "Box(a = 0, mid = Inner(b = 0, c = 0), d = 0)";
+        var sb = new StringBuilder("fn mix(n: u64, box: Box, spare: Inner) -> u64 {\nvar m = n\n").AppendJoin("", Members.Select(m => $"m = wrap(m * 31 + {m})\n"));
+        sb.Append($"return m\n}}\nfn part(start: u64) -> u64 {{\nvar n = start\nvar box = {None}\nvar spare = Inner(b = 0, c = 0)\n");
+        new Writer(new Random(0), true, Leave).Write(sb, part);
+        // A function names nothing as the state does.
+        var own = System.Text.RegularExpressions.Regex.Replace(sb.Append($"{Leave}\n}}\n").ToString(), @"\b(n|box|spare)\b", "my_$1");
+        sb.Clear().Append("module Flow\nenum Six: u8 { k0 = 0 k1 = 1 k2 = 2 k3 = 3 k4 = 4 k5 = 5 }\nstruct Inner { b: u64 c: u64 }\nstruct Box { a: u64 mid: Inner d: u64 }\n").Append(own);
+        sb.Append($"state {{\n  n: u64 = 0\n  box: Box = {None}\n  spare: Inner = Inner(b = 0, c = 0)\n}}\ntick {{\n");
+        new Writer(new Random(0), true, "return").Write(sb, main);
+        sb.Append("}\n");
+        var text = sb.ToString();
+        var c = FrontLaws.Compile(text);
+        if (!c.Succeeded) {
+            return c.Diagnostics.All(d => d.Code is "A005" or "A006") ? "" : $"it does not check:\n{string.Join("\n", c.Diagnostics)}\n{text}";
+        }
+        var product = c.Modules["Flow"];
+        var (box, spare) = (product.State.Locate("box").Offset, product.State.Locate("spare").Offset);
+        int[] at = [box, box + 8, box + 16, box + 24, spare, spare + 8, product.State.Locate("n").Offset];
+        var stored = product.Pir!.Functions.Single(f => f.Name == "tick").Body.All().OfType<Pir.Store>().Select(s => s.Offset).Distinct().Order().ToArray();
+        var assigned = Assigned(main).Distinct().Select(m => at[m]).Order().ToArray();
+        // A loop that never turns, and a copy that another undoes, leave nothing to store.
+        if (stored.Except(assigned).Any()) {
+            return $"it assigns what lies at {string.Join(", ", assigned)} and stores at {string.Join(", ", stored)}:\n{text}";
+        }
+        using var native = Native.Load(Inliner.Run(product.Pir, ["tick"]), ["tick"]);
+        var rng = new Random(seed);
+        for (var run = 0; run < 16; run++) {
+            var walker = new Walker(part, true);
+            var (n, memory) = (run < 8 ? (ulong)run * 9 : (ulong)rng.NextInt64(), new byte[96]);
+            for (var m = 0; m < Members.Length; m++) {
+                walker.Box[m] = (ulong)rng.NextInt64(run < 8 ? 64 : long.MaxValue);
+                BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(at[m]), walker.Box[m]);
+            }
+            BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(at[6]), n);
+            var code = (byte[])memory.Clone();
+            walker.Walk(main, ref n, null);
+            new Interpreter(product.Pir, memory).Call("tick", [0], [0]);
+            fixed (byte* p = code) {
+                native.Call("tick", (nint)p, 0);
+            }
+            ulong[] wants = [.. walker.Box, n];
+            string? Wrong(byte[] there) => Enumerable.Range(0, at.Length).Where(m => BinaryPrimitives.ReadUInt64LittleEndian(there.AsSpan(at[m])) != wants[m])
+                .Select(m => $"{Members.Append("n").ElementAt(m)} is {BinaryPrimitives.ReadUInt64LittleEndian(there.AsSpan(at[m]))} and not {wants[m]}").FirstOrDefault();
+            if ((Wrong(memory) is { } x ? $"as PIR {x}" : Wrong(code) is { } y ? $"as code {y}" : null) is { } wrong) {
+                return $"run {run}: {wrong}, as the page reads:\n{text}";
+            }
+        }
+        return null;
+    }
 
     /// <summary>Every tree one step smaller: without a statement, or with what is inside one in its place.</summary>
     static IEnumerable<Node[]> Smaller(Node[] list) {
@@ -278,11 +368,12 @@ public static class FlowLaws {
         return null;
     }
 
-    public static void Run(int programs, int seed) {
+    public static void Run(int programs, int seed, bool tick = false) {
+        Func<Node[], Node[], int, string?> judge = tick ? TickFault : Fault;
         for (var p = 0; p < programs; p++) {
             var rng = new Random((seed * 7919) + p);
-            var (part, main) = (new Writer(rng).Some(3, false, false), new Writer(rng).Some(4, false, true));
-            var fault = Fault(part, main, p);
+            var (part, main) = (new Writer(rng, tick).Some(3, false, false), new Writer(rng, tick).Some(4, false, true));
+            var fault = judge(part, main, p);
             if (fault is null) {
                 continue;
             }
@@ -290,7 +381,7 @@ public static class FlowLaws {
             for (var less = !Planting.Asks; less;) {
                 less = false;
                 foreach (var (a, b) in Smaller(main).Select(x => (part, x)).Concat(Smaller(part).Select(x => (x, main)))) {
-                    if (Fault(a, b, p) is { Length: > 0 } still) {
+                    if (judge(a, b, p) is { Length: > 0 } still) {
                         (part, main, fault, less) = (a, b, still, true);
                         break;
                     }

@@ -92,10 +92,11 @@ public sealed class Lowering {
             b.Set(input, b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
         }
         b.Run(f.Body);
-        foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
-            b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
-        }
-        return b.Finish("tick", Seq<PType>.Empty, Effect.Sim, []);
+        // Only what the rule assigns goes back: a member it leaves alone keeps its bytes, and costs neither a load nor a store.
+        var written = b.Written(f.Body);
+        var kept = module.Fields.SelectMany(x => b.Leaves(x.Variable)).Where(written.Contains)
+            .Select(l => new Pir.Store(b.Get(l.Variable)[l.Index], self, ModuleSymbol.OffsetOf(layout!, l.Variable.Index, l.Index))).ToArray();
+        return Keeps.Run(b.Finish("tick", Seq<PType>.Empty, Effect.Sim, []), kept);
     }
 
     /// <summary>migrate(old, new, env) -> u32: every field from the old block into the new one; 0 accepts.</summary>
@@ -274,18 +275,25 @@ public sealed class Lowering {
             return false;
         }
 
-        public bool Writes(Seq<Statement> list, Variable v) => Written(list).Contains(v);
+        /// <summary>One of the numbers a variable holds, as <see cref="Ty.Leaves"/> counts them: a struct has one for each member that is no struct.</summary>
+        public readonly record struct Leaf(Variable Variable, int Index);
 
-        HashSet<Variable> Written(IEnumerable<Statement> list) {
-            var set = new HashSet<Variable>();
+        /// <summary>The leaves of fields and variables that a list of statements assigns on some way through it.</summary>
+        public HashSet<Leaf> Written(IEnumerable<Statement> list) {
+            var set = new HashSet<Leaf>();
+            void Whole(Variable v) {
+                if (now.ContainsKey(v)) { set.UnionWith(Leaves(v)); }
+            }
             void Visit(Statement s) {
                 switch (s) {
-                    case Store x: set.Add(x.Place.Root); break;
-                    case Leave:
-                        set.Add(result);
-                        set.Add(left);
+                    case Store x:
+                        for (var i = 0; i < x.Place.Count; i++) { set.Add(new(x.Place.Root, x.Place.Leaf + i)); }
                         break;
-                    case Break or Continue: set.Add(left); break;
+                    case Leave:
+                        Whole(result);
+                        Whole(left);
+                        break;
+                    case Break or Continue: Whole(left); break;
                     case Branch b:
                         foreach (var x in b.Then.Concat(b.Else)) { Visit(x); }
                         break;
@@ -303,11 +311,29 @@ public sealed class Lowering {
             return set;
         }
 
-        /// <summary>The variables that live outside a block and that it writes, in a fixed order.</summary>
-        List<Variable> Merged(IEnumerable<Statement> list) {
+        /// <summary>What lives outside a block and is written in it, in a fixed order: the other leaves of a struct keep the values they had.</summary>
+        List<Leaf> Merged(IEnumerable<Statement> list) {
             var written = Written(list);
-            return [.. now.Keys.Where(written.Contains)];
+            return [.. now.Keys.SelectMany(Leaves).Where(written.Contains)];
         }
+
+        public IEnumerable<Leaf> Leaves(Variable v) => Enumerable.Range(0, now[v].Length).Select(i => new Leaf(v, i));
+        Value[] Values(List<Leaf> leaves) => [.. leaves.Select(l => now[l.Variable][l.Index])];
+
+        /// <summary>New values for some leaves; an array of values may stand in an outer state too, so each is copied before it changes.</summary>
+        void Set(List<Leaf> leaves, Value[] values) {
+            var own = new HashSet<Variable>();
+            for (var i = 0; i < leaves.Count; i++) {
+                var (v, n) = leaves[i];
+                if (own.Add(v)) {
+                    now[v] = (Value[])now[v].Clone();
+                }
+                now[v][n] = values[i];
+            }
+        }
+
+        /// <summary>Fresh names for what some leaves hold after an if or a loop, or in a turn of one.</summary>
+        Value[] Anew(List<Leaf> leaves) => [.. leaves.Select(l => new Value(Fresh(l.Variable.Name), now[l.Variable][l.Index].Type))];
 
         public void Run(Seq<Statement> list) => Run(list, 0);
 
@@ -324,24 +350,21 @@ public sealed class Lowering {
         }
 
         /// <summary>An if: both arms give the merged variables' values, which become its results.</summary>
-        void Either(Value condition, List<Variable> merged, Action then, Action otherwise) {
+        void Either(Value condition, List<Leaf> merged, Action then, Action otherwise) {
             var before = now;
             Region Arm(Action body) {
                 now = new Dictionary<Variable, Value[]>(before);
                 regions.Push(([], []));
                 body();
-                var yields = merged.SelectMany(v => now[v]).ToArray();
-                Add(new Yield(yields));
+                Add(new Yield(Values(merged)));
                 return new Region(Seq<Value>.Empty, regions.Pop().Instrs.ToArray());
             }
             var a = Arm(then);
             var b = Arm(otherwise);
             now = before;
-            var results = merged.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
-            Add(new If(results.SelectMany(r => r).ToArray(), condition, a, results.Count == 0 && b.Body.Count == 1 ? null : b));
-            for (var i = 0; i < merged.Count; i++) {
-                now[merged[i]] = results[i];
-            }
+            var results = Anew(merged);
+            Add(new If(results, condition, a, results.Length == 0 && b.Body.Count == 1 ? null : b));
+            Set(merged, results);
         }
 
         void Statement(Statement s) {
@@ -369,7 +392,7 @@ public sealed class Lowering {
                         var more = new Variable("more", Ty.Bool, VariableKind.Local, default);
                         now[more] = [Constant(PType.Bool, 0)];
                         var some = Emit(v => new Compare(v, Cmp.Lt, round!, Constant(PType.U32, (UInt128)(r.Bound - 1))), "some", PType.Bool);
-                        Either(some, [more], () => now[more] = [One(r.Condition)], () => { });
+                        Either(some, [.. Leaves(more)], () => now[more] = [One(r.Condition)], () => { });
                         return now[more][0];
                     }
                     Either(One(r.Condition), merged, () => Loop(merged, r.Bound, Early(r.Condition) ? null : k => round = k, () => Run(r.Body), r.Body.Any(MayLeaveLoop),
@@ -451,7 +474,7 @@ public sealed class Lowering {
                 var any = Emit(v => new Compare(v, Cmp.Lt, start, end), "any", PType.Bool);
                 Either(any, merged, () => {
                     now[c.Counter] = [start];
-                    Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
+                    Loop([.. Leaves(c.Counter), .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
                         now[c.Counter] = [Emit(v => new Binary(v, Arith.Add, Mode.Proved, now[c.Counter][0], Constant(type, 1)), c.Counter.Name, type)];
                         return Emit(v => new Compare(v, Cmp.Lt, now[c.Counter][0], end), "more", PType.Bool);
                     });
@@ -466,21 +489,20 @@ public sealed class Lowering {
         /// A loop that carries <paramref name="merged"/>. <paramref name="again"/> says whether to run once more and is
         /// asked only where the body did not leave; null runs it to its bound.
         /// </summary>
-        void Loop(List<Variable> merged, long bound, Action<Value>? index, Action body, bool leaves, Func<Value>? again) {
-            if (leaves && !merged.Contains(left)) {
-                merged = [.. merged, left];
+        void Loop(List<Leaf> merged, long bound, Action<Value>? index, Action body, bool leaves, Func<Value>? again) {
+            if (leaves && !merged.Any(l => l.Variable == left)) {
+                merged = [.. merged, .. Leaves(left)];
             }
             var before = now;
-            var inits = merged.SelectMany(v => before[v]).ToArray();
+            var inits = Values(merged);
             now = new Dictionary<Variable, Value[]>(before);
             var ps = new List<Value>();
             if (index is not null) {
                 ps.Add(new Value(Fresh("k"), PType.U32));
             }
-            foreach (var v in merged) {
-                now[v] = [.. before[v].Select(x => new Value(Fresh(v.Name), x.Type))];
-                ps.AddRange(now[v]);
-            }
+            var carried = Anew(merged);
+            Set(merged, carried);
+            ps.AddRange(carried);
             regions.Push(([], []));
             index?.Invoke(ps[0]);
             if (leaves) {
@@ -496,20 +518,18 @@ public sealed class Lowering {
                 } else {
                     var ask = new Variable("more", Ty.Bool, VariableKind.Local, default);
                     now[ask] = [Constant(PType.Bool, 0)];
-                    Either(stays, [ask, .. merged.Where(v => v != left)], () => now[ask] = [again()], () => { });
+                    Either(stays, [.. Leaves(ask), .. merged.Where(l => l.Variable != left)], () => now[ask] = [again()], () => { });
                     more = now[ask][0];
                 }
             } else if (again is not null) {
                 more = again();
             }
-            Add(new Next(merged.SelectMany(v => now[v]).ToArray(), more));
+            Add(new Next(Values(merged), more));
             var region = new Region(ps.ToArray(), regions.Pop().Instrs.ToArray());
             now = before;
-            var results = merged.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
-            Add(new Pir.Loop(results.SelectMany(r => r).ToArray(), index is not null, bound, inits, region));
-            for (var i = 0; i < merged.Count; i++) {
-                now[merged[i]] = results[i];
-            }
+            var results = Anew(merged);
+            Add(new Pir.Loop(results, index is not null, bound, inits, region));
+            Set(merged, results);
         }
 
         /// <summary>A break or continue ends with its loop; a return goes on leaving.</summary>
@@ -692,7 +712,7 @@ public sealed class Lowering {
         Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b) {
             var chosen = new Variable("t", type, VariableKind.Local, default);
             now[chosen] = Zeros(type);
-            Either(condition, [chosen], () => now[chosen] = a(), () => now[chosen] = b());
+            Either(condition, [.. Leaves(chosen)], () => now[chosen] = a(), () => now[chosen] = b());
             var values = now[chosen];
             now.Remove(chosen);
             return values;

@@ -85,3 +85,41 @@ in: bootstrap/Compiler/X64/Machine.cs
 + is Binary { Op: Arith.Add, Mode: Mode.Proved or Mode.Wrap } b && b.A == p
 laws: x86/
 harmless: each turn's value lies between the first and the last, which both are numbers of its type, so no sum that is asked here wraps and the two modes give the same
+
+# What a tick stores (Lower/Lowering.cs): the members its rule assigns, on every way through it.
+
+bug: a rule puts back the members it leaves alone
+in: bootstrap/Compiler/Lower/Keeps.cs
+- if (loaded.TryGetValue(s.Stored.Name, out var from) && from == (s.Address.Name, s.Offset)) {
++ if (false) {
+laws: front/
+
+bug: a member that is asked for after the arm that assigns it is stored in the arm alone
+in: bootstrap/Compiler/Lower/Keeps.cs
+- if (made.TryGetValue(s.Stored.Name, out var i) && uses.GetValueOrDefault(s.Stored.Name) == 0) {
++ if (made.TryGetValue(s.Stored.Name, out var i)) {
+laws: front/
+
+bug: a member keeps what it was where the other arm assigns it
+in: bootstrap/Compiler/Lower/Keeps.cs
+- Else = Arm(x.Else!) };
++ Else = x.Else! with { Body = x.Else!.Body.Take(x.Else.Body.Count - 1).Append(new Yield(((Yield)x.Else.Body[^1]).Values.Where((_, i) => !gone.Contains(i)).ToArray())).ToArray() } };
+laws: front/
+
+bug: a member is stored before another is loaded from where it lies
+in: bootstrap/Compiler/Lower/Keeps.cs
+- var first = body.FindLastIndex(i => i is Load) + 1;
++ var first = 0;
+laws: front/
+
+bug: only the first member that an arm or a loop assigns comes out of it
+in: bootstrap/Compiler/Lower/Lowering.cs
+- return [.. now.Keys.SelectMany(Leaves).Where(written.Contains)];
++ return [.. now.Keys.SelectMany(Leaves).Where(written.Contains).DistinctBy(l => l.Variable)];
+laws: front/
+
+bug: what an arm assigns is there before it and in the other arm too
+in: bootstrap/Compiler/Lower/Lowering.cs
+- if (own.Add(v)) {
++ if (false) {
+laws: front/
