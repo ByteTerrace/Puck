@@ -600,7 +600,8 @@ public static unsafe class GpuLinuxLaws {
             }
         });
         return (child, [.. child.Lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) || l.StartsWith("Validation Warning", StringComparison.Ordinal))],
-            child.Lines.Count(l => l.Contains("VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT", StringComparison.Ordinal)));
+            // each instance says what is on, older layers by the feature's name and 1.4.370 as an item of its list
+            child.Lines.Count(l => l.Contains("VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT", StringComparison.Ordinal) || l.Trim() == "- Synchronization"));
     }
 
     /// <summary>
