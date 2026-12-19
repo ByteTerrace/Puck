@@ -10,7 +10,6 @@ import Device
 import Presents
 import Vk
 
-const none: u32 = 0xFFFFFFFF
 const most_passes: u32 = 16
 const most_entries: u32 = 64         // a pass's push sources
 const most_present: u64 = 1024       // a slot's present fields, bytes
@@ -176,7 +175,9 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   Vk.startShaderModuleCreateInfo(&Vk.ShaderModuleCreateInfo(info))
   Vk.ShaderModuleCreateInfo(info).codeSize = load(u64, length)
   Vk.ShaderModuleCreateInfo(info).pCode = code
-  return Vk.createShaderModule(&d.vk, &Vk.ShaderModuleCreateInfo(info), out) == Vk.Result.success
+  let made = Vk.createShaderModule(&d.vk, &Vk.ShaderModuleCreateInfo(info), out)
+  host.release(code)
+  return made == Vk.Result.success
 }
 
 /// What one vkCreateGraphicsPipelines is given.

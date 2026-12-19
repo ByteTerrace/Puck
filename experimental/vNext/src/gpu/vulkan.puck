@@ -57,7 +57,8 @@ export enum PrimitiveTopology: i32 { point_list = 0 triangle_list = 3 }
 export set QueueFlags: u32 { none = 0 graphics = 1 }
 
 export enum Result: i32 {
-  error_out_of_date_khr = -1000001004 error_surface_lost_khr = -1000000000 success = 0 not_ready = 1 timeout = 2 suboptimal_khr = 1000001003
+  error_out_of_date_khr = -1000001004 error_native_window_in_use_khr = -1000000001 error_surface_lost_khr = -1000000000 error_device_lost = -4
+  success = 0 not_ready = 1 timeout = 2 suboptimal_khr = 1000001003
 }
 
 export set SampleCountFlags: u32 { none = 0 count_1 = 1 }
@@ -108,7 +109,6 @@ export struct PhysicalDeviceProperties {
 
 export struct QueueFamilyProperties { queueFlags: QueueFlags queueCount: u32 timestampValidBits: u32 minImageTransferGranularity: Extent3D }
 
-// memoryHeaps is a VkMemoryHeap.
 export struct SurfaceFormatKHR { format: Format colorSpace: ColorSpaceKHR }
 
 export struct SurfaceCapabilitiesKHR {
@@ -180,7 +180,6 @@ export struct ImageViewCreateInfo {
   subresourceRange: ImageSubresourceRange
 }
 
-// imageOffset is a VkOffset3D.
 export struct ShaderModuleCreateInfo { sType: StructureType pNext: ptr flags: u32 codeSize: u64 pCode: ptr }
 
 export struct PushConstantRange { stageFlags: ShaderStageFlags offset: u32 size: u32 }
@@ -553,6 +552,7 @@ foreign c {
   fn vkGetPipelineExecutablePropertiesKHR(device: ptr, pPipelineInfo: &PipelineInfoKHR, pExecutableCount: ptr, pProperties: ptr) -> Result
   fn vkGetPipelineExecutableStatisticsKHR(device: ptr, pExecutableInfo: &PipelineExecutableInfoKHR, pStatisticCount: ptr, pStatistics: ptr) -> Result
   fn vkDeviceWaitIdle(device: ptr) -> Result
+  fn vkQueueWaitIdle(queue: ptr) -> Result
   fn vkGetDeviceQueue(device: ptr, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr)
 }
 
@@ -584,7 +584,7 @@ export struct Device {
   cmdEndRendering: ptr beginCommandBuffer: ptr endCommandBuffer: ptr resetCommandBuffer: ptr createCommandPool: ptr destroyCommandPool: ptr
   allocateCommandBuffers: ptr cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr cmdDraw: ptr createShaderModule: ptr
   destroyShaderModule: ptr createPipelineLayout: ptr destroyPipelineLayout: ptr createGraphicsPipelines: ptr destroyPipeline: ptr
-  getPipelineExecutablePropertiesKHR: ptr getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr getDeviceQueue: ptr
+  getPipelineExecutablePropertiesKHR: ptr getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr queueWaitIdle: ptr getDeviceQueue: ptr
 }
 
 export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
@@ -629,6 +629,7 @@ export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
   d.getPipelineExecutablePropertiesKHR = vkGetProcAddr(get, d.handle, "vkGetPipelineExecutablePropertiesKHR")
   d.getPipelineExecutableStatisticsKHR = vkGetProcAddr(get, d.handle, "vkGetPipelineExecutableStatisticsKHR")
   d.deviceWaitIdle = vkGetProcAddr(get, d.handle, "vkDeviceWaitIdle")
+  d.queueWaitIdle = vkGetProcAddr(get, d.handle, "vkQueueWaitIdle")
   d.getDeviceQueue = vkGetProcAddr(get, d.handle, "vkGetDeviceQueue")
 }
 
@@ -671,4 +672,5 @@ export fn destroyPipeline(d: &Device, pipeline: u64) { vkDestroyPipeline(d.destr
 export fn getPipelineExecutablePropertiesKHR(d: &Device, pPipelineInfo: &PipelineInfoKHR, pExecutableCount: ptr, pProperties: ptr) -> Result { return vkGetPipelineExecutablePropertiesKHR(d.getPipelineExecutablePropertiesKHR, d.handle, &pPipelineInfo, pExecutableCount, pProperties) }
 export fn getPipelineExecutableStatisticsKHR(d: &Device, pExecutableInfo: &PipelineExecutableInfoKHR, pStatisticCount: ptr, pStatistics: ptr) -> Result { return vkGetPipelineExecutableStatisticsKHR(d.getPipelineExecutableStatisticsKHR, d.handle, &pExecutableInfo, pStatisticCount, pStatistics) }
 export fn deviceWaitIdle(d: &Device) -> Result { return vkDeviceWaitIdle(d.deviceWaitIdle, d.handle) }
+export fn queueWaitIdle(d: &Device, queue: ptr) -> Result { return vkQueueWaitIdle(d.queueWaitIdle, queue) }
 export fn getDeviceQueue(d: &Device, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr) { vkGetDeviceQueue(d.getDeviceQueue, d.handle, queueFamilyIndex, queueIndex, pQueue) }
