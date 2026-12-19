@@ -259,12 +259,19 @@ fn ready(s: i32, events: u16) -> bool {
   return false
 }
 
+// Sends all count bytes; false on a failure or once the process is asked to end. Each send is MSG_DONTWAIT (with
+// MSG_NOSIGNAL), and a full socket is waited on with ready, so a peer that stops reading never holds a quit
+// (stub/quit-in-send).
 export fn send_all(s: u64, bytes: ptr, count: u64) -> bool {
   var at: u64 = 0
   while at < count bound 4294967295 {
-    let done = sys_send(fd(s), bytes + at, min(wrap(count - at), 1048576), 0x4000)
-    if done <= 0 { return false }
-    at = wrap(at + u64(done))
+    let done = sys_send(fd(s), bytes + at, min(wrap(count - at), 1048576), 0x4040)
+    if done < 0 and load(i32, sys_errno()) == 11 {    // EAGAIN: wait until it can take more
+      if not ready(fd(s), 4) { return false }
+    } else {
+      if done <= 0 { return false }
+      at = wrap(at + u64(done))
+    }
   }
   return true
 }
