@@ -19,6 +19,7 @@ foreign sysv "libc.so.6" {
   fn sys_mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr as "mmap" version "GLIBC_2.2.5"
   fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
   fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
+  fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
   fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
   fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
   fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
@@ -133,6 +134,30 @@ export fn release(at: ptr) {
 
 // Linux unwinds through frame pointers (spec/image.md §2): nothing to register.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
+
+// Linux registers no rows, so there are none to remove, and none an unwinder finds.
+export fn remove_unwind(rows: ptr) -> bool { return true }
+export fn unwind_found(pc: ptr) -> bool { return false }
+
+// Address space only (PROT_NONE, MAP_NORESERVE): a pool the node commits pages inside (spec/budget.md §5). Its first
+// page keeps the length, as reserve's do.
+export fn reserve_space(bytes: u64) -> ptr {
+  let length = wrap(min(bytes, 0xFFFFFFFFFF) + 4096 + 4095) / 4096 * 4096
+  let at = sys_mmap(null, length, 0, 0x4022, -1, 0)
+  if u64(at) == 18446744073709551615 { return null }
+  if sys_mprotect(at, 4096, 3) != 0 { return null }
+  store(u64, at, length)
+  return at + 4096
+}
+
+// Makes pages inside a reservation read-write; Linux charges them as they are touched.
+export fn commit_pages(at: ptr, bytes: u64) -> bool { return sys_mprotect(at, bytes, 3) == 0 }
+
+// Returns committed pages to their reservation (MADV_DONTNEED, then no access): their contents are gone.
+export fn decommit_pages(at: ptr, bytes: u64) {
+  sys_madvise(at, bytes, 4)
+  sys_mprotect(at, bytes, 0)
+}
 
 // Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0.
 export fn connect_tcp(ipv4: u32, port: u32) -> u64 {

@@ -1,9 +1,11 @@
 // The two-phase map (spec/image.md §5), host.map's only door to executable memory: check every entry's image, assign
 // every base, then seal every binding, so a failure anywhere unmaps all of it and nothing ran.
 //
-// A mapping is pages the caller gets from map: at 0 the entry count n, then n entries of 64 bytes:
+// A mapping is pages the caller gets from map: at 0 the entry count n, at 8 a view of the plan's bytes the mapping owns
+// (null unless own gave it), then from 64 n entries of 64 bytes:
 //   0 the image's verified bytes (ptr)   8 their length (u64)   16 the base (ptr)   24 the extent (u64)
 //   32 the entry's offset in the plan (u64)   40 the data cells' page (ptr, null if none)   48 the plan (ptr)
+//   56 whether its unwind rows are registered (u32)
 module Map
 import Os
 import Cas
@@ -94,6 +96,7 @@ fn seal(mapping: ptr, i: u32) -> u32 {
   if extent > code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
   let rows = base + u64(Pkm.unwind_rva(image))
   if not Os.add_unwind(rows, Pkm.unwind_count(image), base) { return 100 }
+  store(u32, e + 56, if Pkm.unwind_count(image) > 0 then 1 else 0)
   return 0
 }
 
@@ -128,6 +131,37 @@ fn binding(mapping: ptr, e: ptr, s: u32, value: ptr) -> u32 {
   return 0
 }
 
+// The code addresses of every unwind row of the mapping (each row's first byte), at most capacity of them into out;
+// gives how many.
+export fn unwind_pcs(mapping: ptr, out: ptr, capacity: u32) -> u32 {
+  var n: u32 = 0
+  let entries = load(u32, mapping)
+  for i in 0..entries bound 4096 {
+    let e = entry(mapping, i)
+    let image = load(ptr, e)
+    let base = load(ptr, e + 16)
+    let rows = base + u64(Pkm.unwind_rva(image))
+    for r in 0..Pkm.unwind_count(image) bound 65536 {
+      if n < capacity {
+        store(ptr, out + u64(n) * 8, base + u64(load(u32, rows + u64(r) * 12)))
+        n = n + 1
+      }
+    }
+  }
+  return n
+}
+
+// Gives the mapping the view of its plan's bytes, which unmap then ends.
+export fn own(mapping: ptr, view: ptr) { store(ptr, mapping + 8, view) }
+
+// The address of export ordinal in instance index's mapped binding (spec/abi.md §5 export): the code entry its block
+// names in the plan, or null for the world block, an instance the plan lacks, or an ordinal the image lacks.
+export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
+  if load(u32, mapping) == 0 { return null }
+  let plan = load(ptr, entry(mapping, 0) + 48)
+  return export_address(mapping, Plan.block_code(plan, instance), ordinal)
+}
+
 // The address of export ordinal of code entry index, or null.
 export fn export_address(mapping: ptr, index: u32, ordinal: u32) -> ptr {
   if index >= load(u32, mapping) { return null }
@@ -151,14 +185,20 @@ fn unmapped(mapping: ptr, refusal: u32) -> u32 {
   return refusal
 }
 
-// Unmaps everything a mapping holds (its pages released; the image pool's reuse is the node's budget, spec/image.md §7).
+// Unmaps everything a mapping holds (spec/image.md §7): each binding's unwind rows are deleted first, then its pages
+// released (the image pool's reuse is the node's budget).
 export fn unmap(mapping: ptr) {
   let n = load(u32, mapping)
   for i in 0..n bound 4096 {
     let e = entry(mapping, i)
-    if u64(load(ptr, e + 16)) != 0 { Os.release(load(ptr, e + 16)) }
+    let base = load(ptr, e + 16)
+    if u64(base) != 0 {
+      if load(u32, e + 56) != 0 { Os.remove_unwind(base + u64(Pkm.unwind_rva(load(ptr, e)))) }
+      Os.release(base)
+    }
     if u64(load(ptr, e + 40)) != 0 { Os.release(load(ptr, e + 40)) }
     if u64(load(ptr, e)) != 0 { Cas.drop(load(ptr, e)) }
   }
+  if u64(load(ptr, mapping + 8)) != 0 { Cas.drop(load(ptr, mapping + 8)) }
   Os.release(mapping)
 }
