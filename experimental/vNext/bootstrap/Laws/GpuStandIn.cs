@@ -139,7 +139,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
         new("vkEnumeratePhysicalDevices", "h c o"), new("vkGetPhysicalDeviceProperties", "h o"), new("vkGetPhysicalDeviceQueueFamilyProperties", "h c o"),
         new("vkGetPhysicalDeviceSurfaceSupportKHR", "h u h o"), new("vkEnumerateDeviceExtensionProperties", "h s c o"),
         new("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", "h h o"), new("vkGetPhysicalDeviceSurfaceCapabilities2KHR", "h >PhysicalDeviceSurfaceInfo2KHR ~SurfaceCapabilities2KHR"),
-        new("vkGetPhysicalDeviceSurfaceFormatsKHR", "h h c o"), new("vkGetPhysicalDeviceMemoryProperties", "h o"),
+        new("vkGetPhysicalDeviceSurfaceFormatsKHR", "h h c o"),
         new("vkCreateDevice", "h >DeviceCreateInfo a o"), new("vkDestroyDevice", "h a"), new("vkDestroySurfaceKHR", "h h a"),
         new("vkGetDeviceQueue", "h u u o"), new("vkDeviceWaitIdle", "h"),
         new("vkCreateSwapchainKHR", "h >SwapchainCreateInfoKHR a o"), new("vkDestroySwapchainKHR", "h h a"), new("vkGetSwapchainImagesKHR", "h h c o"),
@@ -153,9 +153,6 @@ internal sealed unsafe class GpuStandIn : StandIn {
         new("vkCreateShaderModule", "h >ShaderModuleCreateInfo a o"), new("vkDestroyShaderModule", "h h a"), new("vkCreatePipelineLayout", "h >PipelineLayoutCreateInfo a o"), new("vkDestroyPipelineLayout", "h h a"),
         new("vkCreateGraphicsPipelines", "h h u >GraphicsPipelineCreateInfo[2] a o"), new("vkDestroyPipeline", "h h a"),
         new("vkGetPipelineExecutablePropertiesKHR", "h >PipelineInfoKHR c o"), new("vkGetPipelineExecutableStatisticsKHR", "h >PipelineExecutableInfoKHR c o"),
-        new("vkCreateImage", "h >ImageCreateInfo a o"), new("vkDestroyImage", "h h a"), new("vkGetImageMemoryRequirements", "h h o"), new("vkBindImageMemory", "h h h h"),
-        new("vkCreateBuffer", "h >BufferCreateInfo a o"), new("vkDestroyBuffer", "h h a"), new("vkGetBufferMemoryRequirements", "h h o"), new("vkBindBufferMemory", "h h h h"),
-        new("vkAllocateMemory", "h >MemoryAllocateInfo a o"), new("vkFreeMemory", "h h a"), new("vkMapMemory", "h h h h u o"), new("vkCmdCopyImageToBuffer", "h h u h u >BufferImageCopy[4]"),
     ];
 
     /// <summary>What a frame calls, as code that answers 0 and does nothing, and a host whose time is a word, for a frame's own cost to be measured.</summary>
@@ -215,7 +212,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
     static readonly Shape[] Shapes = [
         S("ApplicationInfo", 0, 48, (16, "s", -1), (32, "s", -1)), S("InstanceCreateInfo", 1, 64, (24, "ApplicationInfo", -1), (40, "s*", 32), (56, "s*", 48)),
         S("DeviceQueueCreateInfo", 2, 40, (32, "u", 24)), S("DeviceCreateInfo", 3, 72, (24, "DeviceQueueCreateInfo", 20), (40, "s*", 32), (56, "s*", 48), (64, "u", -1)),
-        S("MemoryAllocateInfo", 5, 32), S("FenceCreateInfo", 8, 24), S("SemaphoreCreateInfo", 9, 24), S("BufferCreateInfo", 12, 56, (48, "u", 40)), S("ImageCreateInfo", 14, 88, (72, "u", 64)),
+        S("FenceCreateInfo", 8, 24), S("SemaphoreCreateInfo", 9, 24),
         S("ImageViewCreateInfo", 15, 80), S("ShaderModuleCreateInfo", 16, 40, (32, "b", 24)), S("PipelineShaderStageCreateInfo", 18, 48, (32, "s", -1), (40, "u", -1)),
         S("PipelineVertexInputStateCreateInfo", 19, 48, (24, "u", 20), (40, "u", 32)), S("PipelineInputAssemblyStateCreateInfo", 20, 32), S("PipelineViewportStateCreateInfo", 22, 48, (24, "?", -1), (40, "?", -1)),
         S("PipelineRasterizationStateCreateInfo", 23, 64), S("PipelineMultisampleStateCreateInfo", 24, 48, (32, "u", -1)), S("PipelineColorBlendStateCreateInfo", 26, 56, (32, "PipelineColorBlendAttachmentState", 28)),
@@ -223,16 +220,16 @@ internal sealed unsafe class GpuStandIn : StandIn {
             (40, "PipelineInputAssemblyStateCreateInfo", -1), (48, "?", -1), (56, "PipelineViewportStateCreateInfo", -1), (64, "PipelineRasterizationStateCreateInfo", -1), (72, "PipelineMultisampleStateCreateInfo", -1),
             (80, "?", -1), (88, "PipelineColorBlendStateCreateInfo", -1), (96, "PipelineDynamicStateCreateInfo", -1)),
         S("PipelineLayoutCreateInfo", 30, 48, (24, "u", 20), (40, "PushConstantRange", 32)), S("CommandPoolCreateInfo", 39, 24), S("CommandBufferAllocateInfo", 40, 32), S("CommandBufferBeginInfo", 42, 32, (24, "?", -1)),
-        S("PhysicalDeviceVulkan12Features", 51, 208), S("PhysicalDeviceVulkan13Features", 53, 80),
+        S("PhysicalDeviceVulkan13Features", 53, 80),
         S("SwapchainCreateInfoKHR", 1000001000, 104, (72, "u", 64)), S("PresentInfoKHR", 1000001001, 64, (24, "h", 16), (40, "h", 32), (48, "u", 32), (56, "?", -1)),
         S("RenderingInfo", 1000044000, 72, (48, "RenderingAttachmentInfo", 44), (56, "?", -1), (64, "?", -1)), S("RenderingAttachmentInfo", 1000044001, 72), S("PipelineRenderingCreateInfo", 1000044002, 40, (24, "u", 20)),
-        S("PhysicalDeviceSurfaceInfo2KHR", 1000119000, 24), S("SurfaceCapabilities2KHR", 1000119001, 72), S("SemaphoreTypeCreateInfo", 1000207002, 32),
+        S("PhysicalDeviceSurfaceInfo2KHR", 1000119000, 24), S("SurfaceCapabilities2KHR", 1000119001, 72),
         S("PhysicalDevicePipelineExecutablePropertiesFeaturesKHR", 1000269000, 24), S("PipelineInfoKHR", 1000269001, 24), S("PipelineExecutableInfoKHR", 1000269003, 32),
-        S("PhysicalDeviceSwapchainMaintenance1FeaturesKHR", 1000275000, 24), S("SwapchainPresentFenceInfoKHR", 1000275001, 32, (24, "h", 16)), S("MemoryBarrier2", 1000314000, 48), S("ImageMemoryBarrier2", 1000314002, 96),
-        S("DependencyInfo", 1000314003, 64, (24, "MemoryBarrier2", 20), (40, "?", -1), (56, "ImageMemoryBarrier2", 48)), S("SubmitInfo2", 1000314004, 64, (24, "SemaphoreSubmitInfo", 20), (40, "CommandBufferSubmitInfo", 32), (56, "SemaphoreSubmitInfo", 48)),
+        S("PhysicalDeviceSwapchainMaintenance1FeaturesKHR", 1000275000, 24), S("SwapchainPresentFenceInfoKHR", 1000275001, 32, (24, "h", 16)), S("ImageMemoryBarrier2", 1000314002, 96),
+        S("DependencyInfo", 1000314003, 64, (24, "?", -1), (40, "?", -1), (56, "ImageMemoryBarrier2", 48)), S("SubmitInfo2", 1000314004, 64, (24, "SemaphoreSubmitInfo", 20), (40, "CommandBufferSubmitInfo", 32), (56, "SemaphoreSubmitInfo", 48)),
         S("SemaphoreSubmitInfo", 1000314005, 48), S("CommandBufferSubmitInfo", 1000314006, 32), S("SurfaceCapabilitiesPresentId2KHR", 1000479000, 24), S("PresentId2KHR", 1000479001, 32, (24, "h", 16)),
         S("PhysicalDevicePresentId2FeaturesKHR", 1000479002, 24), S("SurfaceCapabilitiesPresentWait2KHR", 1000480000, 24), S("PhysicalDevicePresentWait2FeaturesKHR", 1000480001, 24), S("PresentWait2InfoKHR", 1000480002, 32),
-        S("Viewport", -1, 24), S("Rect2D", -1, 16), S("PushConstantRange", -1, 12), S("PipelineColorBlendAttachmentState", -1, 32), S("BufferImageCopy", -1, 56),
+        S("Viewport", -1, 24), S("Rect2D", -1, 16), S("PushConstantRange", -1, 12), S("PipelineColorBlendAttachmentState", -1, 32),
     ];
     static readonly Dictionary<string, Shape> Named = Shapes.ToDictionary(s => s.Name);
     static readonly Dictionary<int, Shape> Typed = Shapes.Where(s => s.Type >= 0).ToDictionary(s => s.Type);
@@ -330,7 +327,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
     }
 
     sealed class Shown {
-        public ulong Id, Drawn, Flip;
+        public ulong Id, Flip;
     }
 
     readonly List<Chain> chains = [];
@@ -357,7 +354,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
         }
         if (name == Fail && After == 0) {
             Fail = null;
-            if (name.StartsWith("vkCreate", StringComparison.Ordinal) || name == "vkAllocateMemory") {
+            if (name.StartsWith("vkCreate", StringComparison.Ordinal)) {
                 *(ulong*)P(Called.Single(c => c.Name == name).Arguments.Length - 1) = 0xBAD;
             }
             if (name == "vkWaitForPresent2KHR") {
@@ -404,10 +401,6 @@ internal sealed unsafe class GpuStandIn : StandIn {
                     (*(uint*)(P(3) + (8 * i)), *(uint*)(P(3) + (8 * i) + 4)) = (machine.Formats[i], 0);
                 }
                 return 0;
-            case "vkGetPhysicalDeviceMemoryProperties": {
-                (*(uint*)P(1), *(uint*)(P(1) + 4), *(uint*)(P(1) + 12), *(uint*)(P(1) + 16), *(uint*)(P(1) + 20)) = (3, 2 | 4, 1, 1, 1 | 2 | 4);     // host, the device's, both
-                return 0;
-            }
             case "vkCreateDevice": return Make(0x12, 3);
             case "vkGetDeviceQueue": return Make(0x13, 3);
             case "vkCreateSwapchainKHR": {
@@ -450,15 +443,6 @@ internal sealed unsafe class GpuStandIn : StandIn {
             case "vkCreateShaderModule": return Make(0x26, 3);
             case "vkCreatePipelineLayout": return Make(0x27, 3);
             case "vkCreateGraphicsPipelines": return Make(0x28, 5);
-            case "vkCreateImage": return Make(0x29, 3);
-            case "vkCreateBuffer": return Make(0x2A, 3);
-            case "vkAllocateMemory": return Make(0x2B, 3);
-            case "vkGetImageMemoryRequirements" or "vkGetBufferMemoryRequirements":
-                (*(ulong*)P(2), *(ulong*)(P(2) + 8), *(uint*)(P(2) + 16)) = (name.Contains("Image", StringComparison.Ordinal) ? 65536UL : 1 << 20, 256, name.Contains("Image", StringComparison.Ordinal) ? 6u : 7);
-                return 0;
-            case "vkMapMemory":
-                *(nint*)P(5) = Room(1 << 20);
-                return 0;
             case "vkGetPipelineExecutablePropertiesKHR":
                 *(uint*)P(2) = 2;
                 return 0;
@@ -527,11 +511,11 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 return 0;
             }
             case "vkCmdPipelineBarrier2" or "vkCmdBeginRendering" or "vkCmdEndRendering" or "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
-                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdDraw" or "vkCmdCopyImageToBuffer" or "vkBindImageMemory" or "vkBindBufferMemory": return 0;
+                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdDraw": return 0;
             case "vkDeviceWaitIdle":
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;
-            case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal) || name == "vkFreeMemory":
+            case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal):
                 if (name == "vkDestroySemaphore") {
                     acquired.Remove(H(1));
                 }
@@ -580,7 +564,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
         if (r == -1000000000) {
             lostSurface = chain.Surface;
         }
-        var p = new Shown { Id = (ulong)presents, Drawn = drawn };
+        var p = new Shown { Id = (ulong)presents };
         for (var n = *(nint*)(info + 8); n != 0; n = *(nint*)(n + 8)) {
             switch (*(int*)n) {
                 case 1000479001: p.Id = *(ulong*)*(nint*)(n + 24); break;

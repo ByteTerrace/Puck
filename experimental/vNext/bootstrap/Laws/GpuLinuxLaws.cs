@@ -72,14 +72,14 @@ public static unsafe class GpuLinuxLaws {
 
     /// <summary>A present region (spec/layout.md §10) of the slice's present block (pos: two fixed, 16 bytes) with one
     /// publication in slot 0: pos was <paramref name="previous"/> after tick - 1 and is <paramref name="now"/>.</summary>
-    static nint Region((double X, double Y) previous, (double X, double Y) now, bool previousValid, Digest? schema = null) {
+    static nint Region((double X, double Y) previous, (double X, double Y) now) {
         var r = (nint)NativeMemory.AllocZeroed(64 + 3 * 128);
         *(ulong*)r = (1UL << 2) | 0;
         var s = r + 64;
         *(ulong*)s = 1;
         *(ulong*)(s + 8) = 7;
-        (schema ?? Plans.Slice.PresentSchema).Bytes.CopyTo(new Span<byte>((void*)(s + 16), 32));
-        *(uint*)(s + 52) = previousValid ? 1u : 0u;
+        Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(s + 16), 32));
+        *(uint*)(s + 52) = 1;
         *(long*)(s + 64) = (long)Math.Round(previous.X * 65536);
         *(long*)(s + 72) = (long)Math.Round(previous.Y * 65536);
         *(long*)(s + 80) = (long)Math.Round(now.X * 65536);
@@ -146,7 +146,6 @@ public static unsafe class GpuLinuxLaws {
             NativeMemory.Free((void*)schema);
             return r;
         }
-        public static string Named => string.Join(" ", OsLinuxLaws.Lines.TakeLast(4));
 
         public void Dispose() {
             In("Gpu", "close", memory);
@@ -190,7 +189,7 @@ public static unsafe class GpuLinuxLaws {
         var (_, bytes) = SliceProgram();
         var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
         bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
-        var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        var region = Region((-0.5, -0.2), (0.5, 0.2));
         OsLinuxLaws.Loaded.Serve(bytes);
         try {
             Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare");
@@ -401,7 +400,7 @@ public static unsafe class GpuLinuxLaws {
         Digest.Of(sliceBytes).Bytes.CopyTo(new Span<byte>((void*)digests, 32));
         Digest.Of(three).Bytes.CopyTo(new Span<byte>((void*)(digests + 32), 32));
         Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(digests + 64), 32));
-        var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        var region = Region((-0.5, -0.2), (0.5, 0.2));
         try {
             if (os.Frames("open", os.Table, area, 0) == 0) {
                 throw new LawFailure("the node's Frames open a window and a device, where there are an X server and a Vulkan device");

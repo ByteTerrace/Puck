@@ -32,11 +32,11 @@ public static unsafe partial class GpuCallLaws {
 
         public long Prepare() => Driver.Call("Drawing", "prepare", Driver.Table, Device, Drawing, 0, program, length, 16, schema);
         public bool Begin() => (Driver.Call("Gpu", "begin_frame", Driver.Table, block) & 1) != 0;
-        public void Draw(string view, long tick) => Assert.Equal(0L, Driver.Call("Drawing", "execute", Driver.Table, Device, Drawing, Gpu.At(view), 0, region, tick << 16), "draw");
+        public void Draw() => Assert.Equal(0L, Driver.Call("Drawing", "execute", Driver.Table, Device, Drawing, Gpu.At("view"), 0, region, 7 << 16), "draw");
         public bool Present() => (Driver.Call("Gpu", "present", Driver.Table, block) & 1) != 0;
         public void RefuseSubmit() {
             Assert.True(Begin(), "begin");
-            Draw("view", 7);
+            Draw();
             Driver.Fail = "vkQueueSubmit2";
             Assert.True(!Present(), "submit refused");
         }
@@ -47,7 +47,7 @@ public static unsafe partial class GpuCallLaws {
         public void Work() => Driver.Apart(() => Driver.Call("Swapchains", "work", Driver.Table, Device, Gpu.At("swapchains")));
         public void Frame() {
             Assert.True(Begin(), "the frame begins");
-            Draw("view", 7);
+            Draw();
             Assert.True(Present(), "present");
         }
         public void Dispose() {
@@ -143,7 +143,7 @@ public static unsafe partial class GpuCallLaws {
         w.Driver.Clock += 100_000_000;
         for (var i = 0; i < 3; i++) {
             if (w.Begin()) {
-                w.Draw("view", 7);
+                w.Draw();
                 Assert.True(w.Present(), "the new surface presents");
                 Assert.Equal(5UL, w.Gpu["swapchains.builds"], "the freed place holds the replacement");
                 return;
@@ -184,7 +184,7 @@ public static unsafe partial class GpuCallLaws {
         w.Work();
         Assert.Equal(1UL, w.Gpu["swapchains.builds"], "a size event alone never starts the worker");
         Assert.True(w.Begin(), "the retry begins on the original chain");
-        w.Draw("view", 7);
+        w.Draw();
         Assert.Equal(!lost, w.Present(), "the original image is submitted before the handover");
         Assert.Equal(2, w.Driver.Acquires, "the semaphore is consumed once");
         for (var i = 0; i < 5; i++) {
@@ -216,7 +216,7 @@ public static unsafe partial class GpuCallLaws {
             w.Driver.Fail = failure;
             var before = w.Driver.Acquires;
             if (w.Begin()) {
-                w.Draw("view", 7);
+                w.Draw();
                 Assert.True(!w.Present(), failure);
             }
             w.Frame();
@@ -279,7 +279,7 @@ public static unsafe partial class GpuCallLaws {
             if (!w.Begin()) {
                 Assert.True(w.Begin(), "retry the replacement");
             }
-            w.Draw("view", 7);
+            w.Draw();
             Assert.True(w.Present(), "the replacement works");
             Assert.Equal(2UL, w.Gpu["swapchains.builds"], "a fresh swapchain, with no retired predecessor given to Vulkan");
         }

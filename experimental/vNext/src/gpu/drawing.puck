@@ -10,7 +10,6 @@ import Device
 import Presents
 import Vk
 
-const none: u32 = 0xFFFFFFFF
 const most_passes: u32 = 16
 const most_entries: u32 = 64         // a pass's push sources
 const most_present: u64 = 1024       // a slot's present fields, bytes

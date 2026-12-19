@@ -8,7 +8,7 @@ namespace Puck.Laws;
 /// <summary>
 /// What the GPU modules ask of Vulkan, call for call and byte for byte, over the node's own window code (src/node/frames.puck) and a stand-in for
 /// the driver (GpuStandIn.cs): opening, pacing, two frame programs switched while frames present, resizes, swapchains the driver calls
-/// suboptimal or out of date, a view that is not the screen, and the end. The sessions are recorded in spec/vectors/calls: an edit that should
+/// suboptimal or out of date, and the end. The sessions are recorded in spec/vectors/calls: an edit that should
 /// change nothing changes no line, and one that should shows a reviewer which calls it changed.
 /// </summary>
 public static unsafe partial class GpuCallLaws {
@@ -179,7 +179,7 @@ public static unsafe partial class GpuCallLaws {
             var (a, b) = (i < want.Length ? want[i] : "(the end)", i < got.Length ? got[i] : "(the end)");
             if (a != b) {
                 var session = want.Take(i + 1).LastOrDefault(l => l.StartsWith("session ", StringComparison.Ordinal)) ?? "the header";
-                var at = want.Take(i + 1).LastOrDefault(l => l.StartsWith("frame ", StringComparison.Ordinal) || l is "open" or "view" or "close");
+                var at = want.Take(i + 1).LastOrDefault(l => l.StartsWith("frame ", StringComparison.Ordinal) || l is "open" or "close");
                 throw new LawFailure($"line {i + 1}, in {session.Split(':')[0]}, {at}: recorded '{a}', and now '{b}'; if the change is meant, write it with --write-vectors");
             }
         }

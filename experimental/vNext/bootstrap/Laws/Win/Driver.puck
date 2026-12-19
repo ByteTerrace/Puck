@@ -1,4 +1,4 @@
-// A node for the Windows laws. The law appends 'test' (1 window, 2 shape, 3 present, 4 input, 5 barriers) and
+// A node for the Windows laws. The law appends 'test' (1 window, 2 shape, 3 present, 4 input) and
 // 'program' (the digest from the composed plan). The stub supplies every address including the gates.
 module Driver
 import Os
@@ -7,7 +7,6 @@ import Drawing
 import Gpu
 import Pacer
 import Swapchains
-import Vk
 import Desktop
 
 state {

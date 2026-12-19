@@ -295,7 +295,7 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
   r.world = g.view.shown
   Drawing.transition(&g.device, g.view.commands, g.view.image, Drawing.Access.color_write, Drawing.Access.present)
   if Vk.endCommandBuffer(&g.device.vk, g.view.commands) != Vk.Result.success { return false }
-  if not submit(&g, &c, &g.slots[g.slot & 1], id, &Submission(stack(size(Submission)))) { return false }
+  if not submit(&g, &c, &g.slots[g.slot & 1], &Submission(stack(size(Submission)))) { return false }
   g.state = SlotState.submitted
   r.submit = spent(host, &g)
   let shown = present_image(host, &g, &r, &c, id, &Presentation(stack(size(Presentation))))
@@ -321,7 +321,7 @@ struct Submission {
 }
 
 /// Submits the frame's commands: after its acquire, before its present.
-fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, id: u64, a: &Submission) -> bool {
+fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, a: &Submission) -> bool {
   let output = Vk.PipelineStageFlags2.color_attachment_output
   semaphore_at(&a.wait, s.acquired, output)
   semaphore_at(&a.signal, c.semaphores[g.image & 7], Vk.PipelineStageFlags2.all_commands)      // after the image's transition to PRESENT_SRC
@@ -352,7 +352,7 @@ struct Presentation {
   index: u32
 }
 
-/// Presents the image, with its id, a request for its timing and a fence where there are those. Whether it was presented.
+/// Presents the image, with its id and a fence where supported. Whether it was presented.
 fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, a: &Presentation) -> bool {
   Vk.startPresentInfoKHR(&a.info)
   var tail = address(a.info)
