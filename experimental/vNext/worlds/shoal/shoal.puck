@@ -10,7 +10,7 @@ fn front(school: [Fish; 8]) -> fixed64x2 { return school[0].pos }
 tick {
   for i in 0..8 {
     if fish[i].speed.x == 0 {
-      let n = fixed64(next(sea) & 7)
+      let n = fixed64(i) + fixed64(next(sea) >> 16) / 65536
       fish[i].speed = (0.013 + n * 0.002, 0.021 - n * 0.001)
     }
     fish[i].pos = fish[i].pos + fish[i].speed

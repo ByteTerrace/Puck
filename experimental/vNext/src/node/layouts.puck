@@ -147,7 +147,7 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
 export fn extent(v: &View) -> u32 { return v.bytes }
 export fn bytes_of(v: &View) -> ptr { return v.from }
 
-// Writes the default image over a block of zeros.
+/// Writes defaults over zeros and seeds any streams at genesis.
 export fn defaults(v: &View, block: ptr, world: ptr, instance: ptr) -> bool {
   var run = v.run
   for i in 0..v.runs bound 1048576 {
@@ -251,6 +251,7 @@ fn allowed(kind: u32, at: ptr) -> bool {
 fn seeded(out: ptr, world: ptr, instance: ptr, levels: ptr, depth: u32) -> bool {
   let path = stack(2 + 16 * 65)
   var n: u32 = 0
+  if depth > 16 { return false }
   for i in 0..depth bound 16 {
     let key = Level(levels + u64(i) * size(Level)).key
     let count = u32(load(u16, key))

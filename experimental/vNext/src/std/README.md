@@ -4,6 +4,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 
 | Module | What |
 |---|---|
+| `Chance` | `hash2` and `hash3` key signed lattice coordinates by a seed. Give `chance` or `between` a word from either hash or a tick's `next(sea)` (spec/arithmetic.md §4). |
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |

@@ -271,7 +271,7 @@ public sealed partial class Checker {
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
         if (r.InPlace) {
-            return Bad("T011", s.Span, $"{r} holds an array, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
+            return Bad("T011", s.Span, $"{r} contains an array or stream, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];
         var bad = false;

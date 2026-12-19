@@ -66,6 +66,10 @@ public sealed partial class Checker {
             return null;
         }
         var element = Stored(s.Nodes[0]);
+        if (element.HoldsStream) {
+            Error("LAY14", s.Span, "a stream needs its own state field", Stand(s.Span, "[u32; 1]"));
+            return null;
+        }
         return element.IsUnknown || element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
     }
 

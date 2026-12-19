@@ -439,7 +439,7 @@ public sealed partial class Checker {
                     Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Replace(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
                 } else if (type.InPlace) {
-                    Error("T011", p.Nodes[^1].Span, $"{type} holds an array, so it is reached in place; take a reference to it", Replace(p.Nodes[^1].Span, $"&{type}"));
+                    Error("T011", p.Nodes[^1].Span, $"{type} contains an array or stream, so it is reached in place; take a reference to it", Replace(p.Nodes[^1].Span, $"&{type}"));
                     type = Ty.Unknown;
                 }
                 var pname = p.TextOf(n);
@@ -456,7 +456,7 @@ public sealed partial class Checker {
             f.Result = maybe ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : new Ty.Maybe(Ty.Unknown) : Type(r);
             var (returned, span) = maybe ? (((Ty.Maybe)f.Result).Of, r.Nodes[0].Span) : (f.Result, r.Span);
             if (returned.InPlace) {
-                Error("T011", span, $"{returned} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(span, "u32"));
+                Error("T011", span, $"{returned} contains an array or stream, so it is reached in place and not returned; take a reference to where it goes", Replace(span, "u32"));
                 f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
             if (returned is Ty.Table) {
@@ -717,7 +717,11 @@ public sealed partial class Checker {
             Noted(n.Span, own, null, Uses.Types);
             return own;
         }
-        if (name is "pool" or "handle" or "stream" or "array") {
+        if (name == "stream") {
+            Error("T014", s.Span, "a stream needs its own state field; use next on the field to get a u32", Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
+        if (name is "pool" or "handle" or "array") {
             Error("T014", s.Span, $"'{name}' is not a type; state holds numbers, bools, enums, vectors, structs and arrays written [T; N]", Replace(s.Span, "fixed64"));
             return Ty.Unknown;
         }

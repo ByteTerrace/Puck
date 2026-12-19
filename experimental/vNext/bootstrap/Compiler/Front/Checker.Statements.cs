@@ -318,7 +318,7 @@ public sealed partial class Checker {
             Error("T011", typed!.Value.Span, "a table is a constant; declare it with const", Replace(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         } else if (type is { InPlace: true }) {
-            Error("T011", typed!.Value.Span, $"{type} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(typed!.Value.Span, "u32"));
+            Error("T011", typed!.Value.Span, $"{type} lives in state or memory; use next on a stream or index an array in place", Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
         Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
@@ -333,7 +333,7 @@ public sealed partial class Checker {
             Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
         }
         if (value is { Type: { InPlace: true } whole }) {
-            Error("T011", valueNode!.Value.Span, $"{whole} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(valueNode!.Value.Span, "0"));
+            Error("T011", valueNode!.Value.Span, $"{whole} lives in state or memory; use next on a stream or index an array in place", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
             Error("T026", valueNode!.Value.Span, $"a var may name another place on another way through the code, and {place} names one for good; keep it by let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
@@ -439,7 +439,7 @@ public sealed partial class Checker {
             return null;
         }
         if (place.Type.InPlace) {
-            Error("T011", left.Span, $"{place.Type} holds an array, so it is not assigned whole; assign its members", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            Error("T011", left.Span, $"{place.Type} lives in place; draw with next or assign individual members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (!state) Node(left.Span, "it writes memory");
