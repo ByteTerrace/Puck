@@ -75,7 +75,9 @@ public static unsafe class NodeLaws {
 
     static void Same(IReadOnlyList<Seen> want, IReadOnlyList<Seen> got, NodeHost h) {
         foreach (var (a, b) in want.Zip(got)) {
-            Assert.Equal(a.Tick, b.Tick, $"every tick, in order; the node's log:\n{string.Join('\n', h.Log)}");
+            if (a.Tick != b.Tick) {
+                Assert.Equal(a.Tick, b.Tick, $"every tick, in order; the node's log:\n{string.Join('\n', h.Log)}");  // the log is joined only when it is shown
+            }
             Assert.Bytes(a.Input, b.Input, $"tick {a.Tick}: the sealed input");
             Assert.Equal((a.Plan, a.State, a.Chain), (b.Plan, b.State, b.Chain), $"tick {a.Tick}: its plan, state hash and chain");
         }

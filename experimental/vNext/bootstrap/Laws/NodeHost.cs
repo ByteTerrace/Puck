@@ -180,7 +180,7 @@ public sealed unsafe class MappedModules : IDisposable {
     }
 
     /// <summary>The node (src/node with src/std) and the slice (worlds/slice), compiled once.</summary>
-    public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std"), true));
+    public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
 
     /// <summary>Every source under directories of vNext, named from its root.</summary>
     public static Source[] Sources(params string[] directories) =>
@@ -481,6 +481,7 @@ public sealed unsafe class NodeHost : IDisposable {
         ["commit"] = (nint)(delegate* unmanaged<nint, ulong, uint>)&OnCommit, ["decommit"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnDecommit,
         ["thread"] = (nint)(delegate* unmanaged<uint, ulong, ulong, uint>)&OnThread, ["wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&OnWait,
         ["wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&OnWake,
+        ["sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnSym,
     });
 
     /// <summary>For each given entry, a Puck function of its signature that calls C# through the platform's convention.</summary>
@@ -619,6 +620,10 @@ public sealed unsafe class NodeHost : IDisposable {
         }
         return h.stub.Host("decommit", at, (long)count);
     }, 0UL);
+
+    /// <summary>No library is found: the node a law runs has no window (its os module's open says no), so frames never touch its time.</summary>
+    [UnmanagedCallersOnly]
+    static nint OnSym(nint library, nint name) => 0;
 
     [UnmanagedCallersOnly]
     static uint OnThread(uint ordinal, ulong arg, ulong stack) => Try(h => {

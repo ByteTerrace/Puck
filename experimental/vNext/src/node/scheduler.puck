@@ -7,6 +7,7 @@ module Scheduler
 import Boots
 import Bytes
 import Devices
+import Frames
 import Inputs
 import Layouts
 import Migrations
@@ -98,7 +99,8 @@ fn world_memory(offset: u64) -> ptr { return load(ptr, address(pools)) + offset 
 fn scratch(offset: u64) -> ptr { return load(ptr, address(pools) + 16) + offset }
 fn live(w: &World, node: &State) -> ptr { return scratch(wrap(u64(address(w)) - u64(address(node.worlds))) / size(World) * size(Live)) }
 fn devices() -> ptr { return scratch(u64(worlds_most) * size(Live)) }
-fn fixed_scratch() -> u64 { return wrap(u64(worlds_most) * size(Live) + Devices.room()) }
+fn window_area() -> ptr { return scratch(wrap(u64(worlds_most) * size(Live) + Devices.room())) }
+fn fixed_scratch() -> u64 { return wrap(u64(worlds_most) * size(Live) + Devices.room() + Frames.room()) }
 
 fn kit(g: &Generation) -> ptr { return scratch(g.kit) }
 fn index(g: &Generation) -> ptr { return Kit(scratch(g.kit)).plan }
@@ -558,6 +560,22 @@ fn advance(host: Host, node: &State, w: &World) {
     return
   }
   compute(&w, &w.generations[running], t, out, length, true, 1)
+  published(host, &node, &w, t)
+}
+
+// A world that plays a recording says each tick's pair (spec/input.md §3) in the log: a replay is a check, and the log is
+// the one way out of a node that a run on a machine has. world <family> <id>: tick <t> chain <hex> state <hex>
+fn published(host: Host, node: &State, w: &World, t: u64) {
+  if Live(live(&w, &node)).tape == null { return }
+  let line = stack(256)
+  var at = add_text(line, 0, "tick ")
+  at = add_number(line, at, t)
+  at = add_text(line, at, " chain ")
+  Bytes.hex(line + at, address(w.chain), 32)
+  at = add_text(line, wrap(at + 64), " state ")
+  Bytes.hex(line + at, address(w.hash), 32)
+  store(u8, line + min(wrap(at + 64), 255), 0)
+  log_world(host, &w, line)
 }
 
 // A world whose seats give what its plan cannot take stops before the tick, with its state as it was.
@@ -592,6 +610,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   if refused != 0 {
     keep(&w.rings[a.ring & 1], t, out, length)
     compute(&w, &a, t, out, length, false, 1)
+    published(host, &node, &w, t)
     w.candidate.state = 3
     ring_worker(host, &node)
     return
@@ -600,6 +619,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   keep(&w.rings[b.ring & 1], t, out, length)
   let same = Bytes.equal(address(a.schema), address(b.schema), 32)
   compute(&w, &b, t, out, length, true, if same then 1 else 0)
+  published(host, &node, &w, t)
   if Plans.rate_of(index(&a)) != Plans.rate_of(index(&b)) {
     w.began = due(&w, &a)
     w.since = t
@@ -991,6 +1011,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     log(host, "NOD11 the stub gave no thread for the node's worker")
     return false
   }
+  // The window: the swapchain thread opens it and starts the platform and frame threads; with no display it ends at once.
+  let window = host.thread(wrap(Boots.ordinal(boot) + 2), u64(Boots.ordinal(boot)), 1048576)
   host.seal()
   for i in 0..min(Boots.worlds(boot), worlds_most) { enter(&node.worlds[i], Boots.world(boot, i), Boots.manifest(boot)) }
   ring_worker(host, &node)
@@ -1053,11 +1075,56 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
+// ---- the window's threads (frames.puck), after the worker: the stub starts them by these ordinals
+
+// The swapchain thread: it opens the window and gpu, starts the platform and frame threads, then replaces swapchains and
+// prepares frame programs until stop. argument is run's ordinal.
+export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
+  if not Frames.open(host, window_area()) { return 0 }
+  let run_ordinal = u32(argument & 0xffff)
+  if host.thread(wrap(run_ordinal + 3), 0, 1048576) == 0 or host.thread(wrap(run_ordinal + 4), 0, 1048576) == 0 {
+    log(host, "NOD11 the stub gave no thread for the node's window")
+  }
+  while node.control == 0 bound 4294967295 {
+    if not Frames.swapchain(host, window_area()) { break }
+  }
+  Frames.ended(window_area())
+  return 0
+}
+
+// The platform thread: the os module's events into the device ring, until stop.
+export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
+  while node.control == 0 bound 4294967295 {
+    if not Frames.platform(host, window_area(), events()) { break }
+  }
+  Frames.ended(window_area())
+  return 0
+}
+
+// The frame thread: it draws world 0's scene each frame, and says when it holds nothing older; at stop it closes the window.
+export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
+  watch(&node, 0, true)
+  let s = stack(size(Scene))
+  var held: u64 = 0
+  while node.control == 0 bound 4294967295 {
+    let number = scene(&node, 0, &Scene(s))
+    let now = Frames.frame(host, window_area(), number, Scene(s).region, Scene(s).schema, Scene(s).frame, Scene(s).present, Scene(s).rate)
+    if now != 0 and now != held {
+      held = now
+      drawn(host, &node, 0, held)
+    }
+  }
+  watch(&node, 0, false)
+  Frames.finish(host, window_area())
+  return 0
+}
+
 node Windows {
   os windows
   rate 60
   worlds 4
   retiring 2
+  Headless()
   entry Scheduler()
   budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
 }
@@ -1067,6 +1134,7 @@ node Linux {
   rate 60
   worlds 4
   retiring 2
+  Linux()
   entry Scheduler()
   budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
 }
