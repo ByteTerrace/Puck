@@ -90,12 +90,12 @@ public static class GpuValueLaws {
         May[] Pushed(int at, PType t) => [.. Enumerable.Range(0, t.Lanes).Select(i => May.FromBits(t, BitConverter.ToUInt32(Push, at + (4 * i))))];
 
         /// <summary>What PIR says the instance's program gives. In the vertex stage its floats stay there.</summary>
-        public May[][] Meaning(int instance, (Instr?, string) upset = default, Action<Instr>? reached = null) {
+        public May[][] Meaning(int instance, GpuMeaning? meaning = null) {
             var w = Operands(instance);
             var c = Lanes(Integers, w.AsSpan(12));
             var (scale, turn) = (Pushed(32, Reals), Pushed(48, Reals));
             May[] d = [.. c.Select((x, i) => May.Real32((int)x.Whole >> 8) * scale[i] * turn[i])];
-            var results = new GpuMeaning(Module) { Upset = upset, Reached = reached }.Call($"p{Number(instance)}", [Lanes(Words, w.AsSpan(4)), Lanes(Words, w.AsSpan(8)), c, d,
+            var results = (meaning ?? new GpuMeaning(Module)).Call($"p{Number(instance)}", [Lanes(Words, w.AsSpan(4)), Lanes(Words, w.AsSpan(8)), c, d,
                 Pushed(0, PType.F32), Pushed(8, PType.Vec(Kind.F32, 2)), Pushed(16, PType.Vec(Kind.U32, 3)), Pushed(28, PType.I32)]);
             return InVertex ? [results[0], results[1], [.. Enumerable.Repeat(May.Exactly(0), 4)]] : results;
         }
@@ -234,10 +234,12 @@ public static class GpuValueLaws {
         var reached = new HashSet<Instr>(ReferenceEqualityComparer.Instance);
         for (var i = 0; i < Columns * Rows; i++) {
             reached.Clear();
-            var truth = t.Meaning(i, reached: step => reached.Add(step));
+            var meaning = new GpuMeaning(t.Module) { Reached = reached };
+            var truth = t.Meaning(i, meaning);
             bool Other(Instr step, Value value) {
                 try {
-                    var wrong = t.Meaning(i, (step, value.Name));
+                    meaning.Upset = (step, value.Name);
+                    var wrong = t.Meaning(i, meaning);
                     return Enumerable.Range(0, 12).Any(k => truth[k / 4][k % 4] is { Known: true } a && wrong[k / 4][k % 4] is { Known: true } b && !a.Within(b) && !b.Within(a));
                 } catch (Formats.Refusal) {
                     return true;  // a plain operation left its range
