@@ -187,7 +187,7 @@ public static partial class Step4LinuxLaws {
     /// in order and none missing, while the frame thread presents: its frame reports come during the replay at the
     /// display's rate.
     /// </summary>
-    [Law("step4/replay", Slow = true, Keeps = Gpu.Driver)]
+    [Law("step4/replay", Slow = true)]
     public static void Replay() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");

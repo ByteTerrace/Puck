@@ -573,7 +573,7 @@ public static unsafe class GpuLinuxLaws {
     /// and the caller asks again until it does; the area is released only after both helpers have ended. The area is
     /// mapped pages, released by munmap, so a helper that touches it after that crashes this law's child run.
     /// </summary>
-    [Law("gpu-linux/finish-slow-worker", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/finish-slow-worker", Slow = true)]
     public static void FinishSlowWorker() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -581,6 +581,7 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/finish-slow-worker")) {
             return;
         }
+        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var room = (nuint)os.Frames("room");
         var area = mmap(0, room, 3, 0x22, -1, 0);       // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS: zeroed
