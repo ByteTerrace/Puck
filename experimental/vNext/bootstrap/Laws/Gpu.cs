@@ -17,6 +17,7 @@ public sealed unsafe class Gpu : IDisposable {
     public static Shared<string> Driver { get; } = new("the graphics driver", () => GpuLaws.Drawn(SpirVLaws.Shader("shape", "draw_fragment")).Device,
         keeps: 64);  // a vendor's driver and compiler: NVIDIA's keep 44 on Windows
 
+    readonly IDisposable turn;
     readonly nint instance;
     readonly nint device;
     readonly delegate* unmanaged<nint, byte*, nint> gipa;
@@ -35,7 +36,8 @@ public sealed unsafe class Gpu : IDisposable {
     /// <summary>True when the device reports pipeline statistics (VK_KHR_pipeline_executable_properties).</summary>
     public bool Statistics { get; }
 
-    Gpu(nint lib) {
+    Gpu(nint lib, IDisposable turn) {
+        this.turn = turn;
         gipa = (delegate* unmanaged<nint, byte*, nint>)NativeLibrary.GetExport(lib, "vkGetInstanceProcAddr");
         var app = Alloc<AppInfo>();
         app->SType = 0;
@@ -128,12 +130,21 @@ public sealed unsafe class Gpu : IDisposable {
         Queue = queue;
     }
 
-    /// <summary>Opens the loader and a device, or throws the law's "not run".</summary>
-    public static Gpu Open() {
+    /// <summary>
+    /// Opens the loader and a device, or throws the law's "not run". The device is this run's alone on the machine until it is disposed, on the
+    /// thread that opened it (<see cref="Desktop"/>).
+    /// </summary>
+    public static Gpu Open(TimeSpan? wait = null) {
         if (!NativeLibrary.TryLoad(OperatingSystem.IsWindows() ? "vulkan-1.dll" : "libvulkan.so.1", out var lib)) {
             throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
         }
-        return new Gpu(lib);
+        var turn = Desktop.Turn(wait);
+        try {
+            return new Gpu(lib, turn);
+        } catch {
+            turn.Dispose();
+            throw;
+        }
     }
 
     HashSet<string> DeviceExtensions() {
@@ -264,6 +275,7 @@ public sealed unsafe class Gpu : IDisposable {
             NativeMemory.Free((void*)b);
         }
         blocks.Clear();
+        turn.Dispose();
     }
 
     // Vulkan's C structures (Vulkan 1.3 specification), only the fields these laws set or read.
