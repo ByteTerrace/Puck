@@ -202,7 +202,7 @@ with `PKM25`.
 | 1 | `now_ns` | `fn()->u64` | monotonic nanoseconds; for scheduling and presentation only, never simulation |
 | 2 | `sym` | `fn(ptr,ptr)->ptr` | library name, symbol name (NUL-terminated ASCII) → the address, or 0. `LoadLibraryA`/`GetProcAddress` or `dlopen`/`dlsym`; only `os` modules call it |
 | 3 | `object` | `fn(ptr,ptr)->ptr` | digest (32 bytes), out length (`u64*`) → a read-only view of a verified object in the local store, or 0 if absent |
-| 4 | `fetch` | `fn(ptr)->u32` | digest → makes the object present and verified: 0 present, 1 the channel lacks it, 2 its bytes did not hash to its name (refused, never stored), 3 network failure. Blocks: never on the frame thread |
+| 4 | `fetch` | `fn(ptr)->u32` | digest → makes the object present and verified: 0 present, 1 the store and the channel lack it, 2 its bytes did not hash to its name, the channel's (refused, never stored) or the store's when the channel has no others, 3 network failure, 4 the store refused: it has the object and cannot read it now, for another program holds the file, or it cannot keep what the channel gave (law `stub/fetch-answers`). Blocks: never on the frame thread |
 | 5 | `store` | `fn(ptr,u64,ptr)->u32` | bytes, length, out digest → writes the bytes durably into the store under their SHA-256; 0 ok, 1 failed |
 | 6 | `release` | `fn(ptr)->()` | ends a view `object` gave |
 | 7 | `map` | `fn(ptr,ptr)->u32` | plan digest, out handle (`u64*`) → maps the plan's code in two phases (`spec/image.md` §5); 0 ok, else the number of the refusal (`PKM` code), 100 when the OS gives no pages, or 101 when the code pool has no room |

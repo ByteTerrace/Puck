@@ -89,6 +89,49 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// What a node hears of an object (spec/abi.md §5, fetch): 0 there, or given by the channel; 1 nobody has it; 2 the store's copy is damaged and
+    /// the channel has no other, or gives wrong bytes; 3 the channel does not answer; 4 the store has it and cannot read it now, for another
+    /// program holds the file or a part of it. One that is only held is not asked for, nor written again.
+    /// </summary>
+    [Law("stub/fetch-answers", Slow = true)]
+    public static void FetchAnswers() => FetchAnswersAsync().GetAwaiter().GetResult();
+
+    static async Task FetchAnswersAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        byte[][] objects = [.. new[] { "there", "given", "missing", "damaged", "wrong", "silent", "held", "held in part" }.Select(Encoding.ASCII.GetBytes)];
+        var names = objects.Select(o => Digest.Of(o)).ToArray();
+        channel.Release(1, a.Bytes, $$"""
+              let name = stack(32)
+              let line = stack(8)
+              {{string.Concat(names.Select((n, k) => string.Concat(n.Bytes.ToArray().Select((v, i) => $"store(u8, name + {i}, {v})\n  ")) + $"store(u8, line + {k}, u8(48 + (host.fetch(name) & 7)))\n  "))}}
+              host.log(line, 8)
+              return 0
+            """);
+        var store = StoreAt("fetch-answers", channel, a);
+        string Object(int k) => Path.Combine(store, "objects", Hex(names[k]));
+        foreach (var k in new[] { 0, 3, 6, 7 }) {
+            Put(store, objects[k]);
+        }
+        File.WriteAllText(Object(3), "damagep");
+        channel.Put(objects[1]);
+        channel.Answer = async (path, stream, _) => {
+            if (path == $"/o/{names[4]}") {
+                await HostileChannel.Respond(stream, 200, "wronp"u8.ToArray());
+                return true;
+            }
+            return path == $"/o/{names[5]}";                           // the connection just ends
+        };
+        using var held = Windows ? Hold(Object(6), FileShare.None) : null;
+        using var part = Windows ? new FileStream(Object(7), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite) : null;
+        if (OperatingSystem.IsWindows()) {
+            part!.Lock(4, 1);
+        }
+        Says(await Task.Run(() => Run("run", store)), 0, Windows ? "00122344\n" : "00122300\n", "there, given, missing, damaged, wrong, silent, held, held in part");
+        Assert.True(!channel.Requests.Any(r => r == $"/o/{names[6]}" || r == $"/o/{names[7]}"), "an object that is only held is not asked for");
+    }
+
+    /// <summary>
     /// The active stub missing or damaged under stubs/, as a first install killed before it placed it leaves it, or a disk: the selector
     /// places it again from the store's object, or from the channel when that is damaged too; with neither it runs the previous stub, and
     /// only with none of them refuses. A staged stub is placed again the same way before its trial.

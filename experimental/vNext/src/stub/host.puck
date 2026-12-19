@@ -158,8 +158,9 @@ fn object(digest: ptr, length: ptr) -> ptr {
   return load(ptr, view)
 }
 
-// 4 fetch: makes an object present and verified (0), 1 the channel lacks it (or no server is set), 2 its bytes did
-// not hash to its name, 3 a network failure or a refused response.
+// 4 fetch: makes an object present and verified (0); 1 the store and the channel lack it (or no server is set), 2 its bytes, the store's
+// or the channel's, did not hash to its name and there are no others, 3 a network failure or a refused response, 4 the store refused: it has
+// the object and cannot read it now, or cannot keep it.
 fn fetch(digest: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
@@ -170,7 +171,7 @@ fn fetch(digest: ptr) -> u32 {
   }
   if code == 404 { return 1 }
   if code == 9 { return 2 }
-  return 3
+  return if code == 11 then 4 else 3
 }
 
 // 5 store: the bytes under their SHA-256, written durably; 0 ok, 1 failed.

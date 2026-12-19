@@ -386,14 +386,15 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
 }
 
 // The object named name, opened as Cas.open_object does. One the store lacks, or whose bytes are no longer its name (a failing disk,
-// another program), is fetched from server first, when there is one, and replaces what was there. 0, or object's code: 404 and 9 when
-// there is no server to ask.
+// another program), is fetched from server first, when there is one, and replaces what was there. 0, or object's code: 404 when neither has
+// it, 9 when the store's is damaged and there is no other, 11 when the store has it and cannot read it now.
 export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: ptr) -> u32 {
   let held = Cas.open_object(root, name, view, count)
   if held == 0 { return 0 }
   if held == 3 { return 11 }
   if u64(server) == 0 { return if held == 1 then 404 else 9 }
   let code = object(server, root, name, most, 0)
+  if code == 404 and held == 2 { return 9 }
   if code != 0 { return code }
   return if Cas.open_object(root, name, view, count) == 0 then 0 else 11
 }

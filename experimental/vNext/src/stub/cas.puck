@@ -139,7 +139,8 @@ export fn has(root: ptr, name: ptr) -> bool {
 }
 
 // Reads the object whole into fresh read-write pages and checks its SHA-256 against its name (PKM20's check): 0 with the
-// pages' address at view and the length at count, 1 absent, 2 the bytes do not hash to the name, 3 the OS refused.
+// pages' address at view and the length at count, 1 absent, 2 the bytes do not hash to the name or the disk does not give them all, 3 the
+// OS refused: it is there, and cannot be read now.
 export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
   let path = stack(1024)
   object_path(root, name, path)
@@ -162,8 +163,20 @@ export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
     return 3
   }
   var at: u64 = 0
+  let from = Os.now_ns()
   while at < size bound 4294967295 {
     let got = Os.read(file, pages + at, wrap(size - at))
+    if got == 18446744073709551615 and Os.in_use() {
+      // Another program holds this part of it.
+      if wrap(Os.now_ns() - from) >= patience {
+        note("read", path)
+        Os.close(file)
+        Os.release(pages)
+        return 3
+      }
+      Os.sleep_ms(10)
+      continue
+    }
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }

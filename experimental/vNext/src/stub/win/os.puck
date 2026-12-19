@@ -187,11 +187,11 @@ fn replace_file(from: ptr, to: ptr) -> bool {
   return durable
 }
 
-// Whether the call that just failed did because another program has the file open: ERROR_SHARING_VIOLATION, or the
-// ERROR_ACCESS_DENIED that MoveFileEx gives for it (and for a file this user may not replace).
+// Whether the call that just failed did because another program has the file open: ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION for a part of
+// it, or the ERROR_ACCESS_DENIED that MoveFileEx gives for it (and for a file this user may not replace).
 export fn in_use() -> bool {
   let code = GetLastError()
-  return code == 32 or code == 5
+  return code == 32 or code == 33 or code == 5
 }
 
 // Whether the call that just failed did because nothing has that name: ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND.
