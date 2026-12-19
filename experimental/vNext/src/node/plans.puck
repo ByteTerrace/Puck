@@ -2,10 +2,10 @@
 // gives, its kit, and points into the plan's own bytes, which stay as long as it does.
 //
 // A refusal is a number: 1005 is PLN05, 4006 is BUD06, and 6001 to 6003 are this node's own (README.md).
-module plans
-import bytes
-import reader
-import sha256
+module Plans
+import Bytes
+import Reader
+import Sha256
 
 struct Plan {
   from: ptr length: u64
@@ -58,11 +58,11 @@ fn seat_at(p: &Plan, i: u32) -> ptr { return p.seat + u64(i) * size(Seat) }
 // ---- strings, as the plan holds them: u16 length, then UTF-8
 
 fn compared(a: ptr, b: ptr) -> i32 {
-  return bytes.order(a + 2, u64(load(u16, a)), b + 2, u64(load(u16, b)))
+  return Reader.order(a + 2, u64(load(u16, a)), b + 2, u64(load(u16, b)))
 }
 
 fn named(a: ptr, name: ptr, count: u64) -> bool {
-  return bytes.order(a + 2, u64(load(u16, a)), name, count) == 0
+  return Reader.order(a + 2, u64(load(u16, a)), name, count) == 0
 }
 
 // ---- reading
@@ -70,7 +70,7 @@ fn named(a: ptr, name: ptr, count: u64) -> bool {
 // Reads a plan and checks all of spec/plan.md §7 that needs no other product. 0, or the refusal's number.
 export fn open(p: &Plan, space: u64, from: ptr, length: u64) -> u32 {
   if space < size(Plan) { return 4004 }
-  bytes.clear(address(p), size(Plan))
+  Bytes.fill(address(p), 0, size(Plan))
   p.from = from
   p.length = length
   p.next = address(p) + size(Plan)
@@ -78,130 +78,130 @@ export fn open(p: &Plan, space: u64, from: ptr, length: u64) -> u32 {
   if length < 8 { return 1002 }
   if load(u64, from) != 0x014e4c504b435550 { return 1002 }
   let r = stack(24)
-  reader.open(r, from + 8, length - 8)
-  p.kind = reader.word(r)
-  p.os = reader.word(r)
-  if reader.stopped(r) { return 1001 }
+  Reader.open(r, from + 8, length - 8)
+  p.kind = Reader.word(r)
+  p.os = Reader.word(r)
+  if Reader.stopped(r) { return 1001 }
   if not (p.kind == 1 and p.os == 0 or p.kind == 2 and (p.os == 1 or p.os == 2)) { return 1003 }
-  for i in 0..3 { p.sections[i] = reader.word(r) }
-  let reserved = reader.word(r)
-  if reader.stopped(r) { return 1001 }
+  for i in 0..3 { p.sections[i] = Reader.word(r) }
+  let reserved = Reader.word(r)
+  if Reader.stopped(r) { return 1001 }
   if reserved != 0 { return 1099 }
-  if wrap(u64(p.sections[0]) + u64(p.sections[1]) + u64(p.sections[2])) > reader.left(r) { return 1001 }
+  if wrap(u64(p.sections[0]) + u64(p.sections[1]) + u64(p.sections[2])) > Reader.left(r) { return 1001 }
   var refused = simulation(&p, r)
   if refused != 0 { return refused }
-  if reader.stopped(r) { return 1001 }
-  if reader.place(r) != from + 32 + p.sections[0] { return 1099 }
+  if Reader.stopped(r) { return 1001 }
+  if Reader.place(r) != from + 32 + p.sections[0] { return 1099 }
   refused = presentation(&p, r)
   if refused != 0 { return refused }
-  if reader.stopped(r) { return 1001 }
-  if reader.place(r) != from + 32 + p.sections[0] + p.sections[1] { return 1099 }
+  if Reader.stopped(r) { return 1001 }
+  if Reader.place(r) != from + 32 + p.sections[0] + p.sections[1] { return 1099 }
   budgeted(&p, r)
-  if reader.stopped(r) { return 1001 }
-  if reader.left(r) != 0 { return 1099 }
+  if Reader.stopped(r) { return 1001 }
+  if Reader.left(r) != 0 or Reader.place(r) != from + 32 + p.sections[0] + p.sections[1] + p.sections[2] { return 1099 }
   return sound(&p)
 }
 
 fn simulation(p: &Plan, r: ptr) -> u32 {
-  p.family = reader.string(r)
-  p.rate = reader.word(r)
-  if reader.stopped(r) { return 1001 }
+  p.family = Reader.string(r)
+  p.rate = Reader.word(r)
+  if Reader.stopped(r) { return 1001 }
   if 50400 % max(p.rate, 1) != 0 or p.rate == 0 { return 1004 }
-  p.arena = reader.word(r)
-  p.entry = reader.word(r)
-  p.run = reader.word(r)
-  p.codes = reader.entries(r)
+  p.arena = Reader.word(r)
+  p.entry = Reader.word(r)
+  p.run = Reader.word(r)
+  p.codes = Reader.entries(r)
   p.code = more(&p, u64(p.codes) * size(Code))
   if p.code == null { return 4004 }
   for i in 0..p.codes bound 1048576 {
     let code = code_at(&p, i)
     // One image for each instruction set, sorted; v1 has x86-64 (1) alone.
-    let images = reader.entries(r)
-    let isa = reader.word(r)
-    Code(code).image = reader.skip(r, 32)
-    if not reader.stopped(r) and (images != 1 or isa != 1) { return 1006 }
-    Code(code).slots = reader.entries(r)
-    Code(code).slot = reader.skip(r, u64(Code(code).slots) * 8)
+    let images = Reader.entries(r)
+    let isa = Reader.word(r)
+    Code(code).image = Reader.skip(r, 32)
+    if not Reader.stopped(r) and (images != 1 or isa != 1) { return 1006 }
+    Code(code).slots = Reader.entries(r)
+    Code(code).slot = Reader.skip(r, u64(Code(code).slots) * 8)
     Code(code).sealed = 0
-    if reader.stopped(r) { return 1001 }
+    if Reader.stopped(r) { return 1001 }
   }
-  p.blocks = reader.entries(r)
+  p.blocks = Reader.entries(r)
   p.block = more(&p, u64(p.blocks) * size(Block))
   if p.block == null { return 4004 }
   for i in 0..p.blocks bound 1048576 {
     let block = block_at(&p, i)
-    bytes.clear(block, size(Block))
-    Block(block).key = reader.string(r)
-    Block(block).aliases = reader.half(r)
-    Block(block).was = reader.place(r)
-    for k in 0..Block(block).aliases bound 65535 { let skipped = reader.string(r) }
-    Block(block).layout = reader.skip(r, 32)
-    Block(block).offset = reader.word(r)
-    Block(block).bytes = reader.word(r)
-    Block(block).code = reader.word(r)
-    Block(block).tick = reader.word(r)
-    Block(block).migrate = reader.word(r)
-    Block(block).reads = reader.entries(r)
-    Block(block).read = reader.skip(r, u64(Block(block).reads) * 4)
-    Block(block).writes = reader.entries(r)
-    Block(block).write = reader.skip(r, u64(Block(block).writes) * 4)
-    if reader.stopped(r) { return 1001 }
+    Bytes.fill(block, 0, size(Block))
+    Block(block).key = Reader.string(r)
+    Block(block).aliases = Reader.half(r)
+    Block(block).was = Reader.place(r)
+    for k in 0..Block(block).aliases bound 65535 { let skipped = Reader.string(r) }
+    Block(block).layout = Reader.skip(r, 32)
+    Block(block).offset = Reader.word(r)
+    Block(block).bytes = Reader.word(r)
+    Block(block).code = Reader.word(r)
+    Block(block).tick = Reader.word(r)
+    Block(block).migrate = Reader.word(r)
+    Block(block).reads = Reader.entries(r)
+    Block(block).read = Reader.skip(r, u64(Block(block).reads) * 4)
+    Block(block).writes = Reader.entries(r)
+    Block(block).write = Reader.skip(r, u64(Block(block).writes) * 4)
+    if Reader.stopped(r) { return 1001 }
   }
-  p.steps = reader.entries(r)
-  p.order = reader.skip(r, u64(p.steps) * 4)
+  p.steps = Reader.entries(r)
+  p.order = Reader.skip(r, u64(p.steps) * 4)
   p.step = more(&p, u64(p.steps) * size(Step))
   if p.step == null { return 4004 }
-  p.prevs = reader.entries(r)
-  p.prev = reader.skip(r, u64(p.prevs) * 12)
-  p.seats = reader.entries(r)
+  p.prevs = Reader.entries(r)
+  p.prev = Reader.skip(r, u64(p.prevs) * 12)
+  p.seats = Reader.entries(r)
   p.seat = more(&p, u64(p.seats) * size(Seat))
   if p.seat == null { return 4004 }
   for i in 0..p.seats bound 1048576 {
     let seat = seat_at(&p, i)
-    bytes.clear(seat, size(Seat))
-    Seat(seat).key = reader.string(r)
-    Seat(seat).layout = reader.skip(r, 32)
-    Seat(seat).offset = reader.word(r)
-    if reader.stopped(r) { return 1001 }
+    Bytes.fill(seat, 0, size(Seat))
+    Seat(seat).key = Reader.string(r)
+    Seat(seat).layout = Reader.skip(r, 32)
+    Seat(seat).offset = Reader.word(r)
+    if Reader.stopped(r) { return 1001 }
   }
-  p.ports = reader.entries(r)
+  p.ports = Reader.entries(r)
   p.port = more(&p, u64(p.ports) * size(Port))
   if p.port == null { return 4004 }
   for i in 0..p.ports bound 1048576 {
     let port = p.port + u64(i) * size(Port)
-    Port(port).key = reader.string(r)
-    Port(port).kind = reader.word(r)
-    if not reader.stopped(r) and (Port(port).kind < 1 or Port(port).kind > 3) { return 1099 }
-    let layout = reader.skip(r, 32)
-    Port(port).offset = reader.word(r)
-    Port(port).capacity = reader.word(r)
-    Port(port).most = reader.word(r)
-    let source = reader.string(r)
-    if reader.stopped(r) { return 1001 }
+    Port(port).key = Reader.string(r)
+    Port(port).kind = Reader.word(r)
+    if not Reader.stopped(r) and (Port(port).kind < 1 or Port(port).kind > 3) { return 1099 }
+    let layout = Reader.skip(r, 32)
+    Port(port).offset = Reader.word(r)
+    Port(port).capacity = Reader.word(r)
+    Port(port).most = Reader.word(r)
+    let source = Reader.string(r)
+    if Reader.stopped(r) { return 1001 }
   }
-  p.exports = reader.entries(r)
+  p.exports = Reader.entries(r)
   var last: ptr = null
   for i in 0..p.exports bound 1048576 {
-    let key = reader.string(r)
-    let kind = reader.word(r)
-    if not reader.stopped(r) and (kind < 1 or kind > 2) { return 1099 }
-    let layout = reader.skip(r, 32)
-    let offset = reader.word(r)
-    let count = reader.word(r)
-    if reader.stopped(r) { return 1001 }
+    let key = Reader.string(r)
+    let kind = Reader.word(r)
+    if not Reader.stopped(r) and (kind < 1 or kind > 2) { return 1099 }
+    let layout = Reader.skip(r, 32)
+    let offset = Reader.word(r)
+    let count = Reader.word(r)
+    if Reader.stopped(r) { return 1001 }
     if u64(offset) + u64(count) > u64(p.arena) { return 1008 }
     if last != null and compared(last, key) >= 0 { return 1009 }
     last = key
   }
-  p.migrations = reader.entries(r)
-  p.migration = reader.place(r)
+  p.migrations = Reader.entries(r)
+  p.migration = Reader.place(r)
   last = null
   for i in 0..p.migrations bound 1048576 {
-    let origin = reader.skip(r, 32)
+    let origin = Reader.skip(r, 32)
     let refused = program(&p, r)
-    if reader.stopped(r) { return 1001 }
+    if Reader.stopped(r) { return 1001 }
     if refused != 0 { return refused }
-    if last != null and bytes.order(last, 32, origin, 32) >= 0 { return 1009 }
+    if last != null and Reader.order(last, 32, origin, 32) >= 0 { return 1009 }
     last = origin
   }
   return 0
@@ -210,78 +210,78 @@ fn simulation(p: &Plan, r: ptr) -> u32 {
 // Reads a migration program (spec/plan.md §6) and checks each write against this plan's arena.
 fn program(p: &Plan, r: ptr) -> u32 {
   let arena = u64(p.arena)
-  for i in 0..reader.entries(r) bound 1048576 {
-    let op = reader.word(r)
-    if reader.stopped(r) { return 1001 }
+  for i in 0..Reader.entries(r) bound 1048576 {
+    let op = Reader.word(r)
+    if Reader.stopped(r) { return 1001 }
     var good = false
     if op == 1 {
-      let from = reader.word(r)
-      let to = reader.word(r)
-      good = u64(to) + u64(reader.word(r)) <= arena
+      let from = Reader.word(r)
+      let to = Reader.word(r)
+      good = u64(to) + u64(Reader.word(r)) <= arena
     } else if op == 2 or op == 3 {
-      let from = reader.word(r)
-      let to = reader.word(r)
-      let count = reader.word(r)
-      let narrow = reader.byte(r)
-      let wide = reader.byte(r)
-      let reserved = reader.half(r)
+      let from = Reader.word(r)
+      let to = Reader.word(r)
+      let count = Reader.word(r)
+      let narrow = Reader.byte(r)
+      let wide = Reader.byte(r)
+      let reserved = Reader.half(r)
       good = reserved == 0 and (narrow == 1 or narrow == 2 or narrow == 4) and (wide == 2 or wide == 4 or wide == 8) and narrow < wide
         and wrap(u64(to) + u64(count) * u64(wide)) <= arena
     } else if op == 4 {
-      let pool = reader.word(r)
-      let before = reader.word(r)
-      good = reader.word(r) < before
+      let pool = Reader.word(r)
+      let before = Reader.word(r)
+      good = Reader.word(r) < before
     } else if op == 5 {
-      let first = reader.word(r)
-      let count = reader.word(r)
-      let stride = reader.word(r)
-      let limit = reader.word(r)
+      let first = Reader.word(r)
+      let count = Reader.word(r)
+      let stride = Reader.word(r)
+      let limit = Reader.word(r)
       good = stride >= 8 and wrap(u64(first) + (if count == 0 then 0 else (u64(count) - 1) * u64(stride) + 8)) <= arena
     } else if op == 6 {
-      good = u64(reader.word(r)) + 16 <= arena
-      let instance = reader.string(r)
-      let path = reader.string(r)
+      good = u64(Reader.word(r)) + 16 <= arena
+      let instance = Reader.string(r)
+      let path = Reader.string(r)
     } else if op == 7 {
-      let target = reader.word(r)
-      let offset = reader.word(r)
-      let count = reader.word(r)
+      let target = Reader.word(r)
+      let offset = Reader.word(r)
+      let count = Reader.word(r)
       good = target < p.blocks
       if good { good = Block(block_at(&p, target)).migrate != none }
     }
-    if reader.stopped(r) { return 1001 }
+    if Reader.stopped(r) { return 1001 }
     if not good { return 1011 }
   }
   return 0
 }
 
 fn presentation(p: &Plan, r: ptr) -> u32 {
-  p.present = reader.word(r)
-  p.fields = reader.entries(r)
-  p.field = reader.skip(r, u64(p.fields) * 12)
-  p.frames = reader.entries(r)
-  p.frame = reader.skip(r, u64(p.frames) * 36)
+  p.present = Reader.word(r)
+  p.fields = Reader.entries(r)
+  p.field = Reader.skip(r, u64(p.fields) * 12)
+  p.frames = Reader.entries(r)
+  p.frame = Reader.skip(r, u64(p.frames) * 36)
   return 0
 }
 
 fn budgeted(p: &Plan, r: ptr) {
-  p.budget = reader.skip(r, 64)
+  p.budget = Reader.skip(r, 64)
   var last: ptr = null
-  for i in 0..reader.entries(r) bound 1048576 {
-    let profile = reader.string(r)
-    let times = reader.skip(r, 16)
-    if reader.stopped(r) { return }
+  for i in 0..Reader.entries(r) bound 1048576 {
+    let profile = Reader.string(r)
+    let times = Reader.skip(r, 16)
+    if Reader.stopped(r) { return }
     if last != null and compared(last, profile) >= 0 { p.budget = null }
     last = profile
   }
-  p.worlds = reader.word(r)
-  p.retiring = reader.word(r)
-  p.pools = reader.entries(r)
-  p.pool = reader.place(r)
+  p.worlds = Reader.word(r)
+  p.retiring = Reader.word(r)
+  p.pools = Reader.entries(r)
+  p.pool = Reader.place(r)
   last = null
   for i in 0..p.pools bound 1048576 {
-    let name = reader.string(r)
-    let count = reader.long(r)
-    if reader.stopped(r) { return }
+    let name = Reader.string(r)
+    let count = Reader.long(r)
+    if Reader.stopped(r) { return }
     if last != null and compared(last, name) >= 0 { p.budget = null }
     last = name
   }
@@ -506,10 +506,10 @@ export fn input_of(p: &Plan) -> u64 {
 // The program from a predecessor's arena, and what is left of the plan from there; null when it has none.
 export fn migration_of(p: &Plan, origin: ptr) -> ptr {
   let r = stack(24)
-  reader.open(r, p.migration, wrap(u64(p.from + p.length) - u64(p.migration)))
+  Reader.open(r, p.migration, wrap(u64(p.from + p.length) - u64(p.migration)))
   for i in 0..p.migrations bound 1048576 {
-    let key = reader.skip(r, 32)
-    if bytes.same(key, origin, 32) { return reader.place(r) }
+    let key = Reader.skip(r, 32)
+    if Bytes.equal(key, origin, 32) { return Reader.place(r) }
     let skipped = program(&p, r)
   }
   return null
@@ -520,28 +520,28 @@ export fn after(p: &Plan, at: ptr) -> u64 { return wrap(u64(p.from + p.length) -
 
 // sim_plan, the present schema and the arena digest, 32 bytes each, in that order.
 export fn digests(p: &Plan, out: ptr) {
-  let c = stack(104)
-  sha256.start(c)
-  sha256.take(c, "puck.simplan.v1", 16)
-  sha256.take(c, p.from + 8, 8)
-  sha256.take(c, p.from + 32, u64(p.sections[0]))
-  sha256.finish(c, out)
-  sha256.start(c)
-  sha256.take(c, "puck.present.v1", 16)
-  sha256.take(c, p.from + 32 + p.sections[0], u64(p.sections[1]))
-  sha256.finish(c, out + 32)
-  sha256.start(c)
-  sha256.take(c, "puck.arena.v1", 14)
-  sha256.take(c, address(p.arena), 4)
-  sha256.take(c, address(p.blocks), 4)
+  let c = stack(112)
+  Sha256.begin(c)
+  Sha256.update(c, "puck.simplan.v1", 16)
+  Sha256.update(c, p.from + 8, 8)
+  Sha256.update(c, p.from + 32, u64(p.sections[0]))
+  Sha256.finish(c, out)
+  Sha256.begin(c)
+  Sha256.update(c, "puck.present.v1", 16)
+  Sha256.update(c, p.from + 32 + p.sections[0], u64(p.sections[1]))
+  Sha256.finish(c, out + 32)
+  Sha256.begin(c)
+  Sha256.update(c, "puck.arena.v1", 14)
+  Sha256.update(c, address(p.arena), 4)
+  Sha256.update(c, address(p.blocks), 4)
   for i in 0..p.blocks bound 1048576 {
     let block = block_at(&p, i)
-    sha256.take(c, Block(block).key, 2 + u64(load(u16, Block(block).key)))
-    sha256.take(c, Block(block).layout, 32)
-    sha256.take(c, address(Block(block).offset), 4)
-    sha256.take(c, address(Block(block).bytes), 4)
+    Sha256.update(c, Block(block).key, 2 + u64(load(u16, Block(block).key)))
+    Sha256.update(c, Block(block).layout, 32)
+    Sha256.update(c, address(Block(block).offset), 4)
+    Sha256.update(c, address(Block(block).bytes), 4)
   }
-  sha256.finish(c, out + 64)
+  Sha256.finish(c, out + 64)
 }
 
 // ---- a tick (spec/plan.md §4)
@@ -593,7 +593,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
 export fn previous(p: &Plan, base: ptr) {
   for i in 0..p.prevs bound 1048576 {
     let copy = p.prev + u64(i) * 12
-    bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)))
+    Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)))
   }
 }
 
@@ -610,6 +610,6 @@ export fn tick(p: &Plan, t: u64) {
 export fn show(p: &Plan, base: ptr, out: ptr) {
   for i in 0..p.fields bound 1048576 {
     let field = p.field + u64(i) * 12
-    bytes.copy(out + load(u32, field + 4), base + load(u32, field), u64(load(u32, field + 8)))
+    Bytes.copy(out + load(u32, field + 4), base + load(u32, field), u64(load(u32, field + 8)))
   }
 }

@@ -1,6 +1,6 @@
 // The present region (spec/layout.md §10): three slots, the newest named by one word. The tick thread writes a slot no
 // reader holds; the frame thread pins the newest and reads it. Neither waits for the other.
-module presents
+module Presents
 
 struct Slot { publication: u64 tick: u64 schema: [u8; 32] pins: u32 flags: u32 zero: u64 }
 

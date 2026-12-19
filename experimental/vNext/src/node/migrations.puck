@@ -1,10 +1,10 @@
 // Runs a migration program (spec/plan.md §6): the running arena, read only, into a new one that holds the new plan's defaults.
-module migrations
-import bytes
-import plans
-import reader
-import sha256
-import text
+module Migrations
+import Bytes
+import Plans
+import Reader
+import Sha256
+
 
 struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
 
@@ -13,82 +13,82 @@ foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 // Checks each read against the predecessor's arena before anything runs: 0, or 1011. The plan checked the writes.
 export fn reads(program: ptr, length: u64, arena: u32) -> u32 {
   let r = stack(24)
-  reader.open(r, program, length)
-  for i in 0..reader.word(r) bound 1048576 {
-    let op = reader.word(r)
-    let from = reader.word(r)
+  Reader.open(r, program, length)
+  for i in 0..Reader.word(r) bound 1048576 {
+    let op = Reader.word(r)
+    let from = Reader.word(r)
     var count: u64 = 0
     if op == 1 {
-      let to = reader.word(r)
-      count = u64(reader.word(r))
+      let to = Reader.word(r)
+      count = u64(Reader.word(r))
     } else if op == 2 or op == 3 {
-      let to = reader.word(r)
-      count = u64(reader.word(r))
-      count = wrap(count * u64(reader.byte(r)))
-      let rest = reader.skip(r, 3)
+      let to = Reader.word(r)
+      count = u64(Reader.word(r))
+      count = wrap(count * u64(Reader.byte(r)))
+      let rest = Reader.skip(r, 3)
     } else if op == 4 {
-      count = (u64(reader.word(r)) + 63) / 64 * 8
-      let after = reader.word(r)
+      count = (u64(Reader.word(r)) + 63) / 64 * 8
+      let after = Reader.word(r)
     } else if op == 5 {
-      let rest = reader.skip(r, 12)
+      let rest = Reader.skip(r, 12)
       continue
     } else if op == 6 {
-      let instance = reader.string(r)
-      let path = reader.string(r)
+      let instance = Reader.string(r)
+      let path = Reader.string(r)
       continue
     } else {
-      let offset = reader.word(r)
-      count = u64(reader.word(r))
+      let offset = Reader.word(r)
+      count = u64(Reader.word(r))
       if u64(offset) + count > u64(arena) { return 1011 }
       continue
     }
     if wrap(u64(from) + count) > u64(arena) { return 1011 }
   }
-  return if reader.stopped(r) then 1011 else 0
+  return if Reader.stopped(r) then 1011 else 0
 }
 
 // 0, or 1020 with the reason on the line: what the data would not allow. The old arena is as it was either way.
 export fn run(program: ptr, length: u64, before: ptr, after: ptr, plan: ptr, env: &Env) -> u32 {
   let r = stack(24)
-  reader.open(r, program, length)
-  for i in 0..reader.word(r) bound 1048576 {
-    let op = reader.word(r)
-    let one = reader.word(r)
+  Reader.open(r, program, length)
+  for i in 0..Reader.word(r) bound 1048576 {
+    let op = Reader.word(r)
+    let one = Reader.word(r)
     if op == 1 {
-      let to = reader.word(r)
-      bytes.copy(after + to, before + one, u64(reader.word(r)))
+      let to = Reader.word(r)
+      Bytes.copy(after + to, before + one, u64(Reader.word(r)))
     } else if op == 2 or op == 3 {
-      let to = reader.word(r)
-      let count = reader.word(r)
-      let narrow = reader.byte(r)
-      let wide = reader.byte(r)
-      let rest = reader.half(r)
+      let to = Reader.word(r)
+      let count = Reader.word(r)
+      let narrow = Reader.byte(r)
+      let wide = Reader.byte(r)
+      let rest = Reader.half(r)
       widen(after + to, before + one, count, narrow, wide, op == 2)
     } else if op == 4 {
-      let held = reader.word(r)
-      for slot in reader.word(r)..held bound 16777216 {
+      let held = Reader.word(r)
+      for slot in Reader.word(r)..held bound 16777216 {
         if load(u64, before + one + u64(slot / 64) * 8) >> u64(slot & 63) & 1 != 0 {
           shrunk(&env, one, slot)
           return 1020
         }
       }
     } else if op == 5 {
-      let count = reader.word(r)
-      let stride = reader.word(r)
-      let limit = reader.word(r)
+      let count = Reader.word(r)
+      let stride = Reader.word(r)
+      let limit = Reader.word(r)
       for k in 0..count bound 16777216 {
         let handle = after + one + wrap(u64(k) * u64(stride))
         if load(u32, handle) >= limit { store(u64, handle, 0) }
       }
     } else if op == 6 {
-      let name = reader.string(r)
-      let path = reader.string(r)
-      seed(after + one, env.world, name, wrap(u64(reader.place(r)) - u64(name)))
+      let name = Reader.string(r)
+      let path = Reader.string(r)
+      seed(after + one, env.world, name, wrap(u64(Reader.place(r)) - u64(name)))
     } else {
-      let offset = reader.word(r)
-      let count = reader.word(r)
+      let offset = Reader.word(r)
+      let count = Reader.word(r)
       env.length = 0
-      if carry(plans.carrier_of(plan, one), before + offset, after + plans.offset_of(plan, one), address(env)) != 0 { return 1020 }
+      if carry(Plans.carrier_of(plan, one), before + offset, after + Plans.offset_of(plan, one), address(env)) != 0 { return 1020 }
     }
   }
   return 0
@@ -109,25 +109,23 @@ fn widen(to: ptr, from: ptr, count: u32, narrow: u32, wide: u32, signed: bool) {
 }
 
 fn shrunk(env: &Env, pool: u32, slot: u32) {
-  let line = stack(24)
-  text.begin(line, env.reason, 256)
-  text.words(line, "the pool at ", 12)
-  text.decimal(line, u64(pool))
-  text.words(line, " would shrink but slot ", 23)
-  text.decimal(line, u64(slot))
-  text.words(line, " is live", 8)
-  env.length = wrap(u32(text.used(line)))
+  let line = env.reason
+  var at = Bytes.append(line, 0, "the pool at ")
+  at = wrap(at + Bytes.decimal(line + at, u64(pool)))
+  at = Bytes.append(line, wrap(u32(at)), " would shrink but slot ")
+  at = wrap(at + Bytes.decimal(line + at, u64(slot)))
+  env.length = wrap(u32(Bytes.append(line, wrap(u32(at)), " is live")))
 }
 
 // A new stream (spec/arithmetic.md §4), from the world, the instance's key and the field's path as the plan spells them.
 fn seed(out: ptr, world: ptr, names: ptr, count: u64) {
-  let c = stack(104)
+  let c = stack(112)
   let digest = stack(32)
-  sha256.start(c)
-  sha256.take(c, "puck.stream.v1", 15)
-  sha256.take(c, world, 32)
-  sha256.take(c, names, count)
-  sha256.finish(c, digest)
+  Sha256.begin(c)
+  Sha256.update(c, "puck.stream.v1", 15)
+  Sha256.update(c, world, 32)
+  Sha256.update(c, names, count)
+  Sha256.finish(c, digest)
   let odd = load(u64, digest + 8) << 1 | 1
   let state = wrap((odd + load(u64, digest)) * 6364136223846793005 + odd)
   store(u64, out, state)

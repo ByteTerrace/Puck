@@ -3,10 +3,10 @@
 // state for the layout the world declares: how a device reaches a seat is the node's to say, and no os module's.
 //
 // Events of every kind have their number now. Only a pad's reaches a seat, since a Stick is the one layout a seat has.
-module devices
-import bytes
-import inputs
-import plans
+module Devices
+import Bytes
+import Inputs
+import Plans
 
 struct Event {
   kind: u32      // 1 pad, 2 key, 3 text, 4 pointer, 5 touch
@@ -63,8 +63,8 @@ const stick: [u8; 32] = (
 
 // Whether a device reaches every seat the plan declares: 0, or 6003.
 export fn reaches(plan: ptr) -> u32 {
-  for i in 0..plans.seats(plan) bound 65535 {
-    if not bytes.same(plans.seat_layout(plan, i), address(stick), 32) { return 6003 }
+  for i in 0..Plans.seats(plan) bound 65535 {
+    if not Bytes.equal(Plans.seat_layout(plan, i), address(stick), 32) { return 6003 }
   }
   return 0
 }
@@ -74,7 +74,7 @@ export fn reaches(plan: ptr) -> u32 {
 export fn commands(state: &Pads, plan: ptr, list: ptr) -> ptr {
   store(u16, list, 0)
   var at = list + 2
-  for i in 0..min(plans.seats(plan), pads) bound 4 {
+  for i in 0..min(Plans.seats(plan), pads) bound 4 {
     let held = state.sticks[i & 3]
     if held == 0 { continue }
     store(u16, at, u16(i & 3))

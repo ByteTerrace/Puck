@@ -1,11 +1,11 @@
 // TickInput (spec/input.md §2): sealed by the authority, checked, and applied to the world block; and recordings of one.
 //
 // A plan here has no ports yet (plans.links), so a route, sample, event or acknowledgement names a port that is not there.
-module inputs
-import bytes
-import layouts
-import plans
-import reader
+module Inputs
+import Bytes
+import Layouts
+import Plans
+import Reader
 
 // ---- sealing: the header, then the commands the caller writes at the address this gives, then the end
 
@@ -14,7 +14,7 @@ export fn begin(out: ptr, t: u64, plan: ptr) -> ptr {
   store(u8, out + 8, if plan == null then 0 else 1)
   var at = out + 9
   if plan != null {
-    bytes.copy(at, plan, 32)
+    Bytes.copy(at, plan, 32)
     at = at + 32
   }
   store(u16, at, 0)
@@ -23,7 +23,7 @@ export fn begin(out: ptr, t: u64, plan: ptr) -> ptr {
 
 // The bytes sealed, from out to after the last list; commands end at at.
 export fn finish(out: ptr, at: ptr) -> u64 {
-  bytes.clear(at, 6)
+  Bytes.fill(at, 0, 6)
   return wrap(u64(at) + 6 - u64(out))
 }
 
@@ -43,62 +43,62 @@ fn grows(last: &Last, key: u64) -> bool {
 // after it. 0, or 3001 for INP01 and so on; a recording's record may hold commands alone (3021).
 fn read(r: ptr, t: u64, plan: ptr, seats_only: bool) -> u32 {
   let last = stack(size(Last))
-  let tick = reader.long(r)
-  let flags = reader.byte(r)
-  if reader.stopped(r) { return 3001 }
+  let tick = Reader.long(r)
+  let flags = Reader.byte(r)
+  if Reader.stopped(r) { return 3001 }
   if flags > 1 { return 3002 }
-  if flags == 1 { let switched = reader.skip(r, 32) }
+  if flags == 1 { let switched = Reader.skip(r, 32) }
   var refused: u32 = 0
   var ported = false
-  for i in 0..reader.half(r) bound 65535 {
-    let port = reader.half(r)
-    let world = reader.skip(r, 32)
-    if reader.stopped(r) { return 3001 }
+  for i in 0..Reader.half(r) bound 65535 {
+    let port = Reader.half(r)
+    let world = Reader.skip(r, 32)
+    if Reader.stopped(r) { return 3001 }
     if not grows(&Last(last), u64(port)) and refused == 0 { refused = 3003 }
     ported = true
   }
   Last(last).some = 0
-  for i in 0..reader.half(r) bound 65535 {
-    let seat = reader.half(r)
-    let count = reader.half(r)
-    let command = reader.skip(r, u64(count))
-    if reader.stopped(r) { return 3001 }
+  for i in 0..Reader.half(r) bound 65535 {
+    let seat = Reader.half(r)
+    let count = Reader.half(r)
+    let command = Reader.skip(r, u64(count))
+    if Reader.stopped(r) { return 3001 }
     if refused != 0 { continue }
     if not grows(&Last(last), u64(seat)) { refused = 3003 }
-    else if bytes.zero(command, u64(count)) { refused = 3005 }
+    else if Reader.blank(command, u64(count)) { refused = 3005 }
     else if plan != null { refused = commanded(plan, seat, command, count) }
   }
   Last(last).some = 0
-  for i in 0..reader.half(r) bound 65535 {
-    let port = reader.half(r)
-    let sender = reader.skip(r, 40)
-    let sample = reader.skip(r, u64(reader.word(r)))
-    if reader.stopped(r) { return 3001 }
+  for i in 0..Reader.half(r) bound 65535 {
+    let port = Reader.half(r)
+    let sender = Reader.skip(r, 40)
+    let sample = Reader.skip(r, u64(Reader.word(r)))
+    if Reader.stopped(r) { return 3001 }
     if not grows(&Last(last), u64(port)) and refused == 0 { refused = 3003 }
     ported = true
   }
   Last(last).some = 0
   var before: u32 = 0
-  for i in 0..reader.half(r) bound 65535 {
-    let port = reader.half(r)
-    let sender = reader.skip(r, 32)
-    let sequence = reader.long(r)
-    let event = reader.skip(r, u64(reader.word(r)))
-    if reader.stopped(r) { return 3001 }
+  for i in 0..Reader.half(r) bound 65535 {
+    let port = Reader.half(r)
+    let sender = Reader.skip(r, 32)
+    let sequence = Reader.long(r)
+    let event = Reader.skip(r, u64(Reader.word(r)))
+    if Reader.stopped(r) { return 3001 }
     if port != before { Last(last).some = 0 }
     if (i > 0 and port < before or not grows(&Last(last), sequence)) and refused == 0 { refused = 3003 }
     before = port
     ported = true
   }
   Last(last).some = 0
-  for i in 0..reader.half(r) bound 65535 {
-    let port = reader.half(r)
-    let floor = reader.long(r)
-    if reader.stopped(r) { return 3001 }
+  for i in 0..Reader.half(r) bound 65535 {
+    let port = Reader.half(r)
+    let floor = Reader.long(r)
+    if Reader.stopped(r) { return 3001 }
     if not grows(&Last(last), u64(port)) and refused == 0 { refused = 3003 }
     ported = true
   }
-  if reader.stopped(r) { return 3001 }
+  if Reader.stopped(r) { return 3001 }
   if refused != 0 { return refused }
   if t != 0 and tick != t { return 3011 }
   if seats_only and (flags != 0 or ported) { return 3021 }
@@ -106,24 +106,24 @@ fn read(r: ptr, t: u64, plan: ptr, seats_only: bool) -> u32 {
 }
 
 fn commanded(plan: ptr, seat: u32, command: ptr, count: u32) -> u32 {
-  if seat >= plans.seats(plan) { return 3006 }
-  if count != plans.seat_bytes(plan, seat) { return 3004 }
-  return if layouts.holds(plans.seat_view(plan, seat), command) then 0 else 3014
+  if seat >= Plans.seats(plan) { return 3006 }
+  if count != Plans.seat_bytes(plan, seat) { return 3004 }
+  return if Layouts.holds(Plans.seat_view(plan, seat), command) then 0 else 3014
 }
 
 // Checks a whole sealed TickInput. t 0 takes any tick, and a null plan any seats.
 export fn check(from: ptr, length: u64, t: u64, plan: ptr) -> u32 {
   let r = stack(24)
-  reader.open(r, from, length)
+  Reader.open(r, from, length)
   let refused = read(r, t, plan, false)
-  if refused == 3001 { return refused }
-  return if reader.left(r) != 0 then 3010 else refused
+  if refused == 3001 or refused == 3002 { return refused }
+  return if Reader.left(r) != 0 then 3010 else refused
 }
 
 // ---- applying (spec/input.md §5), to the world block of the plan the tick runs under
 
 export fn neutral(plan: ptr, base: ptr) {
-  for i in 0..plans.seats(plan) bound 65535 { bytes.clear(base + plans.seat_offset(plan, i), u64(plans.seat_bytes(plan, i))) }
+  for i in 0..Plans.seats(plan) bound 65535 { Bytes.fill(base + Plans.seat_offset(plan, i), 0, u64(Plans.seat_bytes(plan, i))) }
 }
 
 // from is a TickInput that check passed for this plan.
@@ -133,7 +133,7 @@ export fn apply(from: ptr, plan: ptr, base: ptr) {
   for i in 0..load(u16, at) {
     let seat = u32(load(u16, at + 2))
     let count = u64(load(u16, at + 4))
-    if seat < plans.seats(plan) { bytes.copy(base + plans.seat_offset(plan, seat), at + 6, count) }
+    if seat < Plans.seats(plan) { Bytes.copy(base + Plans.seat_offset(plan, seat), at + 6, count) }
     at = at + 4 + count
   }
 }
@@ -143,12 +143,12 @@ export fn apply(from: ptr, plan: ptr, base: ptr) {
 // Checks a recording against the world and the plan its seats play in. 6004: it was made in another world.
 export fn recorded(from: ptr, length: u64, world: ptr, plan: ptr) -> u32 {
   if length < 50 { return 3001 }
-  if not bytes.same(from, "puck.recording.v1", 18) { return 3001 }
-  if not bytes.same(from + 18, world, 32) { return 6004 }
+  if not Bytes.equal(from, "puck.recording.v1", 18) { return 3001 }
+  if not Bytes.equal(from + 18, world, 32) { return 6004 }
   let r = stack(24)
-  reader.open(r, from + 50, length - 50)
+  Reader.open(r, from + 50, length - 50)
   var t: u64 = 0
-  while reader.left(r) > 0 bound 4294967295 {
+  while Reader.left(r) > 0 bound 4294967295 {
     t = wrap(t + 1)
     let refused = read(r, t, plan, true)
     if refused != 0 { return refused }
