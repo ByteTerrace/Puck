@@ -143,10 +143,48 @@ fn join(root: ptr) -> bool {
   return true
 }
 
+// The worlds that started without a lock. The launcher fills this list, then only the saver uses it.
+// A page holds the count and all worlds_most WorldIds.
+cell unlocked
+
 // Takes the world whose WorldId is at id for this process, for as long as it runs: <root>/worlds/<WorldId>, which the system lets go of when
 // its holder ends, however it ends. 0 taken; 1 when another process runs it, which is waited for until the time given (now_ns); 2 when the
-// store could not be asked, and failure says why.
+// store could not be asked, and failure says why; 3 when there is no room to remember that.
 export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
+  let result = lock_world(root, id, until)
+  if result != 2 { return result }
+  var list = load(ptr, address(unlocked))
+  if list == null {
+    list = Os.reserve(4096)
+    if list == null { return 3 }
+    store(ptr, address(unlocked), list)
+  }
+  let n = load(u32, list)
+  if n >= worlds_most { return 3 }
+  Bytes.copy(list + 4 + u64(n) * 32, id, 32)
+  store(u32, list, n + 1)
+  return 2
+}
+
+// Only a world's sole writer can claim a new play snapshot for later removal. Two copies at the same tick can
+// write the same snapshot under different checkpoints. Retry a missing lock before either can publish it.
+export fn can_save(root: ptr, id: ptr) -> bool {
+  let list = load(ptr, address(unlocked))
+  if list == null { return true }
+  let n = min(load(u32, list), worlds_most)
+  for i in 0..n bound worlds_most {
+    let world = list + 4 + u64(i) * 32
+    if not Bytes.equal(world, id, 32) { continue }
+    if lock_world(root, id, waits_until()) != 0 { return false }
+    let last = wrap(n - 1)
+    Bytes.copy(world, list + 4 + u64(last) * 32, 32)
+    store(u32, list, last)
+    break
+  }
+  return true
+}
+
+fn lock_world(root: ptr, id: ptr, until: u64) -> u32 {
   let path = stack(1024)
   let n = Bytes.append(path, 0, root)
   let m = Bytes.append(path, u32(min(n, 512)), "/worlds")
@@ -163,9 +201,9 @@ export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
     held = Os.lock_file(path)
   }
   if held != 0 { return 0 }
-  if Os.in_use() { return 1 }
+  let busy = Os.in_use()
   note("lock", path)
-  return 2
+  return if busy then 1 else 2
 }
 
 // Takes the record's trial for one program at a time: <root>/trial, which the system lets go of when its holder ends. The selector holds it

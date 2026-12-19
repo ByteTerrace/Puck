@@ -128,8 +128,11 @@ new identities with the release so a full disk cannot separate them. No identity
 family blocks the update or, for an already installed release, the launch (`REL33`).
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
-exit 3 if all are held. Other lock errors log a warning and the world runs. Reread checkpoints after acquiring the
-worlds so a previous process's final save reaches the boot record.
+exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
+automatic save. Until it succeeds, skip that save. Two copies at the same tick can produce the same snapshot
+with different checkpoints, so neither can safely remove a cancelled save without the lock. The clean-exit
+checkpoint uses a raw snapshot that is never reclaimed. Reread checkpoints after acquiring the worlds so a
+previous process's final save reaches the boot record.
 
 **A device world is saved once a minute as it plays**, so a crash or power cut costs a minute and the time of a save.
 Between two ticks the tick thread copies the arena, and the save thread gives it to `host.save` ([abi §5](abi.md)).

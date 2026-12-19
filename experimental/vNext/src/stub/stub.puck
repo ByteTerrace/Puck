@@ -1393,7 +1393,11 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
           elsewhere = true
           continue
         }
-        say_store(": it runs, but another copy of the game would not know of it")
+        if taken == 3 {
+          say(": there is no memory to track its lock\n")
+          return 1
+        }
+        say_store(": it runs, but automatic saves must wait for a lock")
       }
       Bytes.copy(address(Row(entry).entry.world), id, 32)
       Row(entry).entry.length = u32(family)

@@ -629,7 +629,7 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
   let told = load(u32, address(saves) + 8) != 0
   // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
   let made = stack(8)
-  var code = keep_checkpoint(world, from, world, Keeping.asked)
+  var code = if Cas.can_save(store_root(), world) then keep_checkpoint(world, from, world, Keeping.asked) else 1
   if code == 0 and (not Cas.put_own(store_root(), snapshot, count, body + 143, made + 4) or not Cas.put_own(store_root(), body, 175, name, made)) { code = 1 }
   if code != 0 {
     if code == 1 and not told { refused_save() }
