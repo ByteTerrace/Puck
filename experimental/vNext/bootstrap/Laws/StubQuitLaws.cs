@@ -166,6 +166,39 @@ public static partial class StubLaws {
         Run(two.Name, kill: true);
     }
 
+    /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
+    [Law("stub/quit-many-worlds", Slow = true)]
+    public static void QuitManyWorlds() {
+        var (root, _, _) = NodeStore("quit-many-worlds");
+        var install = Path.Combine(root, "install");
+        var owner = Digest.Of(Convert.FromHexString(Releases.Root));
+        var old = Enumerable.Range(0, 33).Select(i => {
+            var family = "old" + i.ToString("D2", CultureInfo.InvariantCulture);
+            return new InstalledWorld(family, new string('0', 32), WorldId.Make(owner, family, new byte[16]));
+        }).ToArray();
+        File.WriteAllText(install, (RecordOf(root) with { Worlds = old }).Text);
+        using (var p = Start("run", root)) {
+            try {
+                var lines = Said(p, l => l.EndsWith(": accepted 0", StringComparison.Ordinal));
+                Assert.True(lines.LastOrDefault()?.EndsWith(": accepted 0", StringComparison.Ordinal) == true, string.Join('\n', lines));
+                Assert.True(new FileInfo(install).Length < 4096, "the new world fits in one page");
+                Quit(p);
+            } finally {
+                Killed(p);
+            }
+        }
+        var saved = RecordOf(root);
+        Assert.True(saved.Worlds.Take(old.Length).SequenceEqual(old) && saved.Text.Length > 4096, "the old worlds and the new checkpoint cross one page");
+        var kept = saved.Checkpoints.Single();
+        using var q = Start("run", root);
+        try {
+            var lines = Said(q, l => l.Contains(": accepted ", StringComparison.Ordinal));
+            Assert.True(lines.Any(l => l.EndsWith($" from checkpoint {kept.Checkpoint}", StringComparison.Ordinal)), $"the next launch resumes {kept.World}; it said:\n{string.Join('\n', lines)}");
+        } finally {
+            Killed(q);
+        }
+    }
+
     /// <summary>
     /// A kill with no checkpoint (SIGKILL, TerminateProcess): the next launch starts the world at tick 0 again, with the
     /// identity the install record gave it.
