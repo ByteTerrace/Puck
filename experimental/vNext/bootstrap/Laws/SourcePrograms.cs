@@ -446,6 +446,7 @@ public static class SourcePrograms {
             Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
             var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
             var entry = walks ? "run" : product.Symbol!.Tick is null ? "work" : "tick";
+            if (entry == "tick") Assert.True(text.Contains("0..length(marks)", StringComparison.Ordinal), "fixes kept the array loop and its bound");
             var linked = Compiler.X64.Linker.Merge([product.Pir!, kit.Pir!]);
             using var native = Native.Load(linked, [entry]);
             var inlined = Compiler.Inliner.Run(linked, [entry]);

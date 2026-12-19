@@ -749,7 +749,9 @@ public sealed partial class Checker {
             return Bad("E007", inner.Span, "show an indexed fixed number, bool or integer of at most 32 bits, or a vector of them", Stand(call.Span, "0"));
         }
         var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
-        var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span);
+        var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
+            Range = stored.IsFixed ? Range.Any : Range.Of(stored),
+        };
         module.Pass?.Samples.Add(read);
         return read;
     }
