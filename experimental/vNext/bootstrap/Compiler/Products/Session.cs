@@ -247,21 +247,9 @@ public sealed class Session {
             ordered.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
         // A shader has the code of what it calls, so its module is built anew when any module it can reach is.
-        var reached = new List<ModuleProduct>();
-        void Reach(string from) {
-            if (products.TryGetValue(from, out var p) && !reached.Contains(p)) {
-                reached.Add(p);
-                foreach (var next in p.Imports) {
-                    Reach(next);
-                }
-            }
-        }
-        if (syntax.Child(SyntaxKind.Pass) is not null) {
-            foreach (var (from, _) in Checker.ImportsOf(syntax)) {
-                Reach(from);
-            }
-            ordered.AddRange(reached.Select(p => ("code " + p.Name, p.BuildKey)));
-        }
+        var reached = syntax.Child(SyntaxKind.Pass) is null ? []
+            : ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault);
+        ordered.AddRange(reached.Select(p => ("code " + p.Name, p.BuildKey)));
         var code = imports.Keys.Where(products.ContainsKey).ToDictionary(i => i, i => products[i].Symbol!, StringComparer.Ordinal);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
