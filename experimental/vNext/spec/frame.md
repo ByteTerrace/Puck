@@ -31,6 +31,7 @@ Open: other executors, code targets and native Wayland surfaces.
   without any extension, as [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html) does.
   Wait until a submission has reacquired a previously presented image on a later chain on the same queue,
   waited for its acquire semaphore and signalled its slot fence. Only then destroy the old chains, views and semaphores.
+  Release as soon as the slot fence wait succeeds, even when the next acquire fails.
   Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
 

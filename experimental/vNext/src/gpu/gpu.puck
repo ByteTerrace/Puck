@@ -306,6 +306,9 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   )
   if Device.observed(d = &g.device, result = done) != Vk.Result.success { return false }
   r.slot = spent(host = host, g = &g)
+  // This submission waited for its image to come back. Publish that proof even if the next acquire never succeeds.
+  Swapchains.release(s = &g.swapchains, through = s.through)
+  r.release = spent(host = host, g = &g)
   let k = g.swapchains.current & 3
   let got = Vk.acquireNextImageKHR(
     d = &g.device.vk,
@@ -410,14 +413,10 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
   let earlier = Pacer.waits_for(p = &g.pacer)
   if shown and earlier != 0 { r.waited = i32(wait_seen(host = host, g = &g, id = earlier, ns = Pacer.timeout)) }
   r.wait = spent(host = host, g = &g)
-  // This slot's previous submission was waited for before the acquire. It had waited for its image to come back, so that
-  // image's earlier present is done, and with it every present before that one, on a replaced swapchain too.
-  let slot = g.slot & 1
-  Swapchains.release(s = &g.swapchains, through = g.slots[slot].through)
+  // Only a submitted wait can vouch for the earlier presentation of this particular image.
   let image = g.image & 7
-  g.slots[slot].through = c.presented[image]
+  g.slots[g.slot & 1].through = c.presented[image]
   if shown { c.presented[image] = id }
-  r.release = spent(host = host, g = &g)
   if g.device.lost == 0 and g.swapchains.rebuild != Swapchains.Ask.nothing {
     hand_over(host = host, g = &g, required = false)
     r.handover = spent(host = host, g = &g)
