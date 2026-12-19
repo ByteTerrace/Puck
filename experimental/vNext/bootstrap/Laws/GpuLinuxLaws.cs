@@ -507,6 +507,7 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/switch")) {
             return;
         }
+        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var area = (nint)NativeMemory.AlignedAlloc((nuint)os.Frames("room"), 64);
         new Span<byte>((void*)area, (int)os.Frames("room")).Clear();
