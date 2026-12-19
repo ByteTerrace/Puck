@@ -14,7 +14,7 @@ const os_block: u64 = 0
 const gpu_block: u64 = 4096
 const own: u64 = 69632
 
-const opened: u64 = 0          // u32: 1 the window and the GPU are open, 2 they could not be
+const opened: u64 = 0          // u32: 1 the window and the GPU are open, 2 they could not be, 3 finish closed them
 const quit: u64 = 4            // u32: the platform thread asks the swapchain worker to end
 const left: u64 = 8            // u32: how many of the frame and swapchain threads have ended
 const asked: u64 = 16          // u64: the scene number the frame wants prepared (frame thread)
@@ -40,6 +40,7 @@ const uneven: u64 = 312        // u64: the most the world moved more or less tha
 const uneven_count: u64 = 320  // u64: how many frames it did by over 1 ms
 const slowest: u64 = 328       // u64: the present before the longest interval, then its seven parts (frame.md §5), u32 each, 336 to 364
 const slowest_skip: u64 = 364  // u32: the starts the pacer skipped in it
+const slowest_step: u64 = 368  // u64: the swapchain worker's slowest step so far, ns (a pipeline build, on a slow device)
 const line: u64 = 512          // 768 bytes for a report
 const report_every: u64 = 300
 
@@ -87,9 +88,18 @@ export fn open(host: Host, area: ptr) -> bool {
 }
 
 /// One step of the swapchain thread: gpu's worker step (it waits up to 2 ms to be asked), then the frame program the frame
-/// asked for, prepared here and never on the frame thread. False once the frame asks it to end.
+/// asked for, prepared here and never on the frame thread; the slowest step so far is kept for finish's bound. False once
+/// the frame asks it to end.
 export fn swapchain(host: Host, area: ptr) -> bool {
   if load(u32, word(area, quit)) != 0 { return false }
+  let began = host.now_ns()
+  step(host, area)
+  let took = wrap(host.now_ns() - began)
+  if took > load(u64, word(area, slowest_step)) { exchange(u64, word(area, slowest_step), took) }
+  return true
+}
+
+fn step(host: Host, area: ptr) {
   let built = Gpu.work(host, gpu(area))
   // Into the slot the frame does not draw, once no frame in flight uses it: never under execute.
   let want = load(u64, word(area, asked))
@@ -107,7 +117,6 @@ export fn swapchain(host: Host, area: ptr) -> bool {
       exchange(u32, word(area, spare_free), 1)
     }
   }
-  return true
 }
 
 /// One step of the platform thread: the window's events and the pads' into the node's ring, and a changed size told to gpu,
@@ -291,21 +300,40 @@ export fn ended(area: ptr) {
   let was = add(u32, word(area, left), 1)
 }
 
-/// Win32 PeekMessage and DestroyWindow require the creating thread. Keep dispatching for WSI
-/// while the last present drains, then stop the swapchain worker before freeing the surface.
-export fn finish(host: Host, area: ptr, ring: ptr, helpers: u32) {
-  // Allow two seconds for the final handover (ten 100 ms waits), acquire and present.
-  for i in 0..500 {
+/// Ends the window's helpers, then closes the GPU and the window (Win32 PeekMessage and DestroyWindow require the creating
+/// thread, so it keeps dispatching for WSI while the last present drains): the frame thread first, then the swapchain
+/// worker, which serves the frame's handovers until then. True once both have ended and it has closed them. Each waits
+/// within the bound of what it waits on: the frame thread one frame's waits (Gpu.frame_bound_ns), the worker those and
+/// twice its slowest step so far (a slow device's pipeline build). False when a helper is still running past its bound
+/// (NOD12): the area, the os block and the gpu block are still in use, so the caller must not release them; it asks again.
+export fn finish(host: Host, area: ptr, ring: ptr, helpers: u32) -> bool {
+  if load(u32, word(area, opened)) == 3 { return true }
+  let frame_bound = Gpu.frame_bound_ns()
+  var since = host.now_ns()
+  var asked_quit = false
+  var ended_ = false
+  for i in 0..1000000 {
     let done = load(u32, word(area, left))
-    if done >= helpers { break }
-    if wrap(done + 1) == helpers { exchange(u32, word(area, quit), 1) }
+    if done >= helpers {
+      ended_ = true
+      break
+    }
+    if wrap(done + 1) == helpers and not asked_quit {
+      exchange(u32, word(area, quit), 1)
+      asked_quit = true
+      since = host.now_ns()
+    }
+    let limit = if asked_quit then sat(frame_bound + sat(load(u64, word(area, slowest_step)) * 2)) else frame_bound
+    if wrap(host.now_ns() - since) > limit { break }
     if ring != null { let moved = Os.pump(host, os(area), ring) }
     let woken = host.wait(word(area, left), done, 4000000)
   }
-  if load(u32, word(area, left)) < helpers {
-    host.log("window helpers did not stop", 27)
-    return
+  if not ended_ {
+    host.log("NOD12 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again", 115)
+    return false
   }
   let g = Gpu.close(host, gpu(area))
   let o = Os.close(host, os(area))
+  exchange(u32, word(area, opened), 3)
+  return true
 }
