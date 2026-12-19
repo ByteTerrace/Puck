@@ -1,156 +1,92 @@
-// Runs a migration program (spec/plan.md §6): the running arena, read only, into a new one that holds the new plan's defaults.
+/// Runs a migration program (spec/plan.md §6) from the running arena, which it only reads, into a new one at the new
+/// plan's defaults.
 raw module Migrations
-import Bytes
 import Plans
+import Programs
 import Reader
-import Sha256
+import Texts
+import Views
 
-// MigrateEnv (spec/abi.md §1): what a migrate is given, and where its refusal's reason goes.
+/// What a `migrate` is given (spec/abi.md §1), and where the reason of its refusal goes. A world's code has it at an
+/// address.
 export struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
+
+const reason_most: u64 = 256
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 
-// Checks each read against the predecessor's arena before anything runs: 0, or 1011. The plan checked the writes.
-export fn reads(program: ptr, length: u64, arena: u32) -> u32 {
-  let r = stack(24)
-  Reader.open(r = r, from = program, count = length)
-  for i in 0..Reader.word(r = r) bound 1048576 {
-    let op = Reader.word(r = r)
-    let from = Reader.word(r = r)
-    var count: u64 = 0
-    if op == 1 {
-      let to = Reader.word(r = r)
-      count = u64(Reader.word(r = r))
-    } else if op == 2 or op == 3 {
-      let to = Reader.word(r = r)
-      count = u64(Reader.word(r = r))
-      count = wrap(count * u64(Reader.byte(r = r)))
-      let rest = Reader.skip(r = r, count = 3)
-    } else if op == 4 {
-      count = (u64(Reader.word(r = r)) + 63) / 64 * 8
-      let after = Reader.word(r = r)
-    } else if op == 5 {
-      let rest = Reader.skip(r = r, count = 12)
-      continue
-    } else if op == 6 {
-      let instance = Reader.string(r = r)
-      let path = Reader.string(r = r)
-      continue
-    } else {
-      let offset = Reader.word(r = r)
-      count = u64(Reader.word(r = r))
-      if u64(offset) + count > u64(arena) { return 1011 }
-      continue
-    }
-    if wrap(u64(from) + count) > u64(arena) { return 1011 }
-  }
-  return if Reader.stopped(r = r) then 1011 else 0
-}
-
-// 0, or 1020 with the reason on the line: what the data would not allow. The old arena is as it was either way.
-export fn run(program: ptr, length: u64, before: ptr, after: ptr, plan: ptr, env: &Env) -> u32 {
-  let r = stack(24)
-  Reader.open(r = r, from = program, count = length)
-  for i in 0..Reader.word(r = r) bound 1048576 {
-    let op = Reader.word(r = r)
-    let one = Reader.word(r = r)
-    if op == 1 {
-      let to = Reader.word(r = r)
-      Bytes.copy(to = after + to, from = before + one, count = u64(Reader.word(r = r)))
-    } else if op == 2 or op == 3 {
-      let to = Reader.word(r = r)
-      let count = Reader.word(r = r)
-      let narrow = Reader.byte(r = r)
-      let wide = Reader.byte(r = r)
-      let rest = Reader.half(r = r)
-      widen(to = after + to, from = before + one, count = count, narrow = narrow, wide = wide, signed = op == 2)
-    } else if op == 4 {
-      let held = Reader.word(r = r)
-      let kept = Reader.word(r = r)
-      for slot in kept..held bound 16777216 {
-        if (load(u64, before + one + u64(slot / 64) * 8) >> u64(slot & 63)) & 1 != 0 {
-          shrunk(env = &env, pool = one, kept = kept, slot = slot)
-          return 1020
+/// Runs a program that `Programs.reads` found to fit, and says whether the data allowed it: where not, the reason is
+/// written, and the old arena stays the world's.
+export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &Env) -> bool {
+  let r = stack(Reader.Cursor)
+  let op = stack(Programs.Op)
+  Reader.open(r = &r, from = program)
+  for i in 0..Reader.word(r = &r) bound 1048576 {
+    Programs.next(r = &r, op = &op)
+    let from = before[op.from..] else { return false }
+    let to = after[op.to..] else { return false }
+    match op.act {
+      copy {
+        let part = from[0..op.count] else { return false }
+        Views.copy(to = to, from = part)
+      }
+      sext, zext { widen(to = to, from = from, op = &op) }
+      shrink {
+        for slot in op.limit..op.count bound 16777216 {
+          let live = load(u64, from[u64(slot / 64) * 8..]) else { return false }
+          if (live >> u64(slot & 63)) & 1 != 0 {
+            shrunk(env = &env, op = &op, slot = slot)
+            return false
+          }
         }
       }
-    } else if op == 5 {
-      let count = Reader.word(r = r)
-      let stride = Reader.word(r = r)
-      let limit = Reader.word(r = r)
-      for k in 0..count bound 16777216 {
-        let handle = after + one + wrap(u64(k) * u64(stride))
-        if load(u32, handle) >= limit { store(u64, handle, 0) }
+      nullh {
+        for k in 0..op.count bound 16777216 {
+          let rest = to[wrap(u64(k) * u64(op.stride))..] else { return false }
+          let handle = rest[0..8] else { return false }
+          if load(u32, handle) >= op.limit { store(u64, handle, 0) }
+        }
       }
-    } else if op == 6 {
-      let name = Reader.string(r = r)
-      let path = Reader.string(r = r)
-      seed(out = after + one, world = env.world, instance = name, path = path)
-    } else {
-      let offset = Reader.word(r = r)
-      let count = Reader.word(r = r)
-      env.length = 0
-      if carry(
-        at = Plans.carrier_of(p = plan, i = one),
-        before = before + offset,
-        after = after + Plans.offset_of(p = plan, i = one),
-        env = address(env),
-      ) != 0 {
-        return 1020
+      seed {
+        let stream = to[0..16] else { return false }
+        Programs.seed(out = stream, world = claim([u8], env.world, 32), instance = op.instance, path = op.path)
+      }
+      call {
+        let block = &p.blocks[op.block] else { return false }
+        let own = after[block.offset..] else { return false }
+        env.length = 0
+        if carry(at = block.carry, before = address(from), after = address(own), env = &env) != 0 { return false }
       }
     }
   }
-  return 0
+  return true
 }
 
-fn widen(to: ptr, from: ptr, count: u32, narrow: u32, wide: u32, signed: bool) {
-  for i in 0..count bound 268435456 {
-    let at = from + wrap(u64(i) * u64(narrow))
-    var value: u64 = 0
-    if narrow == 1 {
-      value = if signed then wrap(u64(load(i8, at))) else u64(load(u8, at))
-    } else if narrow == 2 {
-      value = if signed then wrap(u64(load(i16, at))) else u64(load(u16, at))
-    } else if narrow == 4 {
-      value = if signed then wrap(u64(load(i32, at))) else u64(load(u32, at))
-    } else {
-      value = load(u64, at)
-    }
-    let out = to + wrap(u64(i) * u64(wide))
-    if wide == 2 {
-      store(u16, out, wrap(u16(value)))
-    } else if wide == 4 {
-      store(u32, out, wrap(u32(value)))
-    } else {
-      store(u64, out, value)
-      if wide == 16 { store(u64, out + 8, if signed and value >> 63 != 0 then 0xffffffffffffffff else 0) }
-    }
+fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
+  let value = stack([u8; 16])
+  for i in 0..op.count bound 268435456 {
+    let rest = from[wrap(u64(i) * u64(op.narrow))..] else { return }
+    let part = rest[0..op.narrow] else { return }
+    let highest = part[wrap(length(part) - 1)] else { return }
+    let fill: u64 = if op.act == Programs.Act.sext and highest >= 128 then 0xffffffffffffffff else 0
+    store(u64, value, fill)
+    store(u64, value[8..], fill)
+    Views.copy(to = value, from = part)
+    let place = to[wrap(u64(i) * u64(op.wide))..] else { return }
+    let out = place[0..op.wide] else { return }
+    Views.copy(to = out, from = value)
   }
 }
 
-fn shrunk(env: &Env, pool: u32, kept: u32, slot: u32) {
-  let line = env.reason
-  var at = Bytes.append(to = line, at = 0, text = "the pool at ")
-  at = wrap(at + Bytes.decimal(to = line + at, value = u64(pool)))
-  at = Bytes.append(to = line, at = wrap(u32(at)), text = " would shrink to ")
-  at = wrap(at + Bytes.decimal(to = line + at, value = u64(kept)))
-  at = Bytes.append(to = line, at = wrap(u32(at)), text = " but slot ")
-  at = wrap(at + Bytes.decimal(to = line + at, value = u64(slot)))
-  env.length = wrap(u32(Bytes.append(to = line, at = wrap(u32(at)), text = " is live")))
-}
-
-// A new stream (spec/arithmetic.md §4), from the world, the instance's key and the field's path as the plan spells them.
-/// Seeds one PCG32 field from its world and two length-prefixed keys.
-export fn seed(out: ptr, world: ptr, instance: ptr, path: ptr) {
-  let digest = stack([u8; 32])
-  let h = stack(Sha256.Hash)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.stream.v1\0")
-  Sha256.update(h = &h, data = claim([u8], world, 32))
-  Sha256.update(h = &h, data = claim([u8], instance, 2 + u64(load(u16, instance))))
-  Sha256.update(h = &h, data = claim([u8], path, 2 + u64(load(u16, path))))
-  Sha256.finish(h = &h, out = digest)
-  let odd = (load(u64, digest[8..]) << 1) | 1
-  let state = wrap((odd + load(u64, digest)) * 6364136223846793005 + odd)
-  store(u64, out, state)
-  store(u64, out + 8, odd)
+fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
+  let w = stack(Texts.Writer)
+  w.to = claim(&[u8], env.reason, reason_most)
+  Texts.put(w = &w, text = "the pool at ")
+  Texts.put_number(w = &w, value = u64(op.from))
+  Texts.put(w = &w, text = " would shrink to ")
+  Texts.put_number(w = &w, value = u64(op.limit))
+  Texts.put(w = &w, text = " but slot ")
+  Texts.put_number(w = &w, value = u64(slot))
+  Texts.put(w = &w, text = " is live")
+  env.length = wrap(u32(w.used))
 }

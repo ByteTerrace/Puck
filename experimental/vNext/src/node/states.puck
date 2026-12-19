@@ -1,22 +1,24 @@
-// The state hash (spec/layout.md §9): each 4 KiB block of an arena, then one hash over the blocks' and what they are the state of.
-raw module States
+/// The state hash (spec/layout.md §9): each 4 KiB of an arena, then one hash over those and what they are the state of.
+module States
 import Xxh3
 
-// state_t of a world's arena after tick t, under the plan whose simulation digest is given, into the 16 bytes at out.
-export fn hash(world: ptr, t: u64, simulation: ptr, arena: ptr, blocks: u32, out: ptr) {
+/// Gives the hash of a world's arena after tick `t`, under the plan whose simulation has that digest.
+export fn hash(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: &[u8; 16]) {
   let h = stack(Xxh3.Hash)
   let part = stack([u8; 16])
   Xxh3.begin(h = &h)
-  Xxh3.update(h = &h, data = claim([u8], "puck.state.v2", 14))
-  Xxh3.update(h = &h, data = claim([u8], world, 32))
+  Xxh3.update(h = &h, data = "puck.state.v2\0")
+  Xxh3.update(h = &h, data = world)
   store(u64, part, t)
   Xxh3.update(h = &h, data = part[0..8])
-  Xxh3.update(h = &h, data = claim([u8], simulation, 32))
-  store(u32, part, blocks)
+  Xxh3.update(h = &h, data = simulation)
+  store(u32, part, u32(length(arena) / 4096))
   Xxh3.update(h = &h, data = part[0..4])
-  for i in 0..blocks bound 1048576 {
-    Xxh3.hash(data = claim([u8], arena + u64(i) * 4096, 4096), out = part)
+  var rest = arena
+  while length(rest) >= 4096 bound 1048576 {
+    Xxh3.hash(data = rest[0..4096], out = part)
     Xxh3.update(h = &h, data = part)
+    rest = rest[4096..]
   }
-  Xxh3.finish(h = &h, out = claim(&[u8], out, 16))
+  Xxh3.finish(h = &h, out = out)
 }

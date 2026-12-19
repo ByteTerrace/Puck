@@ -719,11 +719,13 @@ public sealed partial class Checker {
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
         if (op.Kind == TokenKind.Ampersand) {
-            if (inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) && BindPlace(inner, null, writable: true) is var passed && See(passed) is { } seen) {
+            // Bound once: an index may call something, which an else has run already when it is bound.
+            var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
+            if (passed is not null && See(passed) is { } seen) {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }
-            if (PlaceOf(inner) is { Type: Ty.Record target } place) {
+            if (InMemory(inner) && passed is MemoryRead { Type: Ty.Record target } place) {
                 if (place.Only) {
                     return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
                 }

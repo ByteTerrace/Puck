@@ -9,7 +9,7 @@
 //   selector install <store> <server> <channel> <digest>  the first install, from a stub digest pinned out of band
 //   selector setup <dir> <server> <channel> <digest>      a player's whole install: this selector placed in <dir>, then
 //                                                         the first install into it
-raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Sha256, Texts
+raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Sha256
 import Os
 import Bytes
 import Cpu
@@ -90,7 +90,7 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: ptr, path: ptr) 
   let from = if server == null and load(u8, address(r.server)) != 0 then address(r.server) else server
   let program = stack(Texts.Cursor)
   if Http.open(
-    server = Texts.given(p = from),
+    server = Bytes.given(p = from),
     root = root,
     name = claim([u8], name, 32),
     most = program_most,
@@ -181,7 +181,7 @@ entry(start: ptr) -> u32 {
       return 2
     }
     if not fits(root = b) { return 1 }
-    if not Http.is_server(text = Texts.given(p = c)) or not Http.is_channel(text = Texts.given(p = d)) {
+    if not Http.is_server(text = Bytes.given(p = c)) or not Http.is_channel(text = Bytes.given(p = d)) {
       say(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -\n")
       return 1
     }
@@ -191,7 +191,7 @@ entry(start: ptr) -> u32 {
   }
   let second = Os.argument(start = start, index = 2, buffer = b, capacity = 1024)
   let server = if second == 18446744073709551615 then null else b
-  if second == 1024 or (server != null and not Http.is_server(text = Texts.given(p = server))) {
+  if second == 1024 or (server != null and not Http.is_server(text = Bytes.given(p = server))) {
     say(text = "refused: give an IPv4 address and port\n")
     return 1
   }
@@ -240,7 +240,7 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   Os.close(file = file)
   let after = if Os.platform() == 2 then "/selector" else "/selector.exe"
   let program = claim([u8], bytes, min(size, program_most))
-  if at != size or not Cas.write_program(root = dir, after = Texts.given(p = after), program = program) {
+  if at != size or not Cas.write_program(root = dir, after = Bytes.given(p = after), program = program) {
     return refused(text = "refused: the selector could not be placed")
   }
   Os.release(at = bytes)
@@ -378,7 +378,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     return 1
   }
   let code = Http.object(
-    server = Texts.given(p = server),
+    server = Bytes.given(p = server),
     root = root,
     name = claim([u8], digest, 32),
     most = program_most,
@@ -408,7 +408,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   Bytes.copy(to = trying + min(t, 10), from = digest_text, count = 64)
   store(u8, trying + min(t, 10) + 64, 0)
   Bytes.append(to = trying, at = u32(min(t, 10) + 64), text = if Os.platform() == 2 then "" else ".exe")
-  if not Cas.write_program(root = root, after = Texts.given(p = trying), program = program.rest) {
+  if not Cas.write_program(root = root, after = Bytes.given(p = trying), program = program.rest) {
     return refused(text = "refused: the stub could not be written")
   }
   let full = stack(1024)

@@ -1,101 +1,99 @@
-// What devices do, on its way to seats (spec/input.md §7). The os module's platform thread puts raw events in one bounded
-// ring; the tick thread takes them at each tick's boundary and keeps each pad's newest state. A seat's command is then made
-// from that state for the layout the world declares: how a device reaches a seat is the node's to say, and no os module's.
-//
-// Only a pad's events reach a seat. A close request goes to the scheduler.
-raw module Devices
-import Bytes
-import Inputs
+/// What devices do, on its way to seats (spec/input.md §7). The platform's thread puts raw events in a ring. The tick
+/// thread takes them at each tick and keeps each pad's newest state, and a seat's command is made of that. How a device
+/// reaches a seat is the node's to say, and no platform's.
+module Devices
 import Plans
+import Refusals
+import Texts
+import Views
 
-struct Event {
-  kind: u16   // 1 a pad's axis, 2 a pad's button; 7 the window's, which no seat takes
-  code: u16   // an axis: 0 x, 1 y; a button: its evdev key, from 0x130
-  device: u32  // the platform's name for the device
-  value: i32  // an axis: -32767 to 32767; a button: 1 down, 0 up
-  time: u32   // milliseconds, for latency figures only
+/// What an event tells.
+export enum Kind: u16 { axis = 1 button = 2 window = 7 }
+
+/// What happened at a device.
+export struct Event {
+  kind: Kind
+  code: u16            /// an axis: 0 x, 1 y; a button: its evdev key, from 0x130; the window: 2 asks to close
+  device: u32          /// the platform's name for the device, any number
+  value: i32           /// an axis: -32767 to 32767; a button: 1 down, 0 up
+  time: u32            /// milliseconds, which only figures on latency read
 }
-// events follow at 64
-struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] }
-// A Stick's six bytes followed by ownership. Every u32, including zero, is a device name.
-struct Pad { x: i16 y: i16 buttons: u16 assigned: u16 device: u32 }
-struct Pads { entries: [Pad; 4] }
+/// The platform writes `written` and the events, and the tick thread `read`.
+export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] events: [Event; 1024] }
+/// Pads by number, each a device's for good once it had one.
+export struct Pads { entries: [Pad; 4] }
+export struct Pad { x: i16 y: i16 buttons: u16 assigned: u16 device: u32 }
 
-const pads: u32 = 4
-const most: u32 = 1024
+/// Says in the ring how many events it has room for.
+export fn open(ring: &Ring) { ring.capacity = 1024 }
 
-export fn room() -> u64 { return size(Ring) + u64(most) * size(Event) }
-export fn open(ring: &Ring) { ring.capacity = most }
-
-// From the tick thread: update Pads and report whether the window asked to close.
+/// Takes every event from the ring into the pads, and says whether the window asked to close.
 export fn take(ring: &Ring, state: &Pads) -> bool {
   var closing = false
   while ring.read != ring.written bound 1024 {
-    let event = address(ring) + size(Ring) + (ring.read & u64(most - 1)) * size(Event)
-    let kind = Event(event).kind
-    if kind == 7 and Event(event).code == 2 { closing = true }
-    if kind == 1 or kind == 2 {
-      let pad = number(state = &state, device = Event(event).device)
-      if pad < pads { turn(pad = &state.entries[pad], event = event) }
-    }
+    let event = &ring.events[ring.read & 1023]
+    if event.kind == Kind.window and event.code == 2 { closing = true }
+    if event.kind == Kind.axis or event.kind == Kind.button { turn(state = &state, event = &event) }
     ring.read = wrap(ring.read + 1)
   }
   return closing
 }
 
-// A device's pad number: the one it has, or the first that no device has had. 4 when there is none.
-fn number(state: &Pads, device: u32) -> u32 {
-  for i in 0..pads {
-    if state.entries[i].assigned == 0 {
-      state.entries[i].device = device
-      state.entries[i].assigned = 1
+// Gives an event to the pad its device has, or to the first that none has had yet. A fifth device has none.
+fn turn(state: &Pads, event: &Event) {
+  for i in 0..4 {
+    let pad = &state.entries[i]
+    if pad.assigned == 0 {
+      pad.device = event.device
+      pad.assigned = 1
     }
-    if state.entries[i].device == device { return i }
-  }
-  return pads
-}
-
-fn turn(pad: &Pad, event: ptr) {
-  let code = u32(Event(event).code)
-  let value = Event(event).value
-  if Event(event).kind == 1 {
-    if code > 1 { return }
-    // One deflection has one encoding, and none is -32768 (spec/arithmetic.md §2).
-    let axis = i16(clamp(value, -32767, 32767))
-    if code == 0 { pad.x = axis } else { pad.y = axis }
-  } else if code >= 0x130 and code < 0x140 and value <= 1 {
-    let bit = u16(1) << u16(code & 15)
-    pad.buttons = if value == 1 then pad.buttons | bit else pad.buttons & ~bit
+    if pad.device != event.device { continue }
+    let code = u32(event.code)
+    if event.kind == Kind.axis {
+      // One deflection has one encoding, and none is -32768 (spec/arithmetic.md §2).
+      let axis = i16(clamp(event.value, -32767, 32767))
+      if code == 0 { pad.x = axis }
+      if code == 1 { pad.y = axis }
+    } else if code >= 0x130 and code < 0x140 and event.value <= 1 {
+      let bit = u16(1) << u16(code & 15)
+      pad.buttons = if event.value == 1 then pad.buttons | bit else pad.buttons & ~bit
+    }
+    return
   }
 }
 
-// The Stick's descriptor, by hash: the one layout a pad fills.
+// The name of the Stick's descriptor: the one layout a pad fills.
 const stick: [u8; 32] = [
   0xdd, 0xbd, 0x11, 0xf0, 0x76, 0x0b, 0x91, 0x5d, 0x4a, 0x2a, 0xd5, 0xf3, 0x2d, 0x43, 0xc8, 0xaa, 0x06, 0x91, 0xbd,
   0xab, 0xcf, 0x40, 0x02, 0xd8, 0xf6, 0x5d, 0x25, 0x23, 0xbd, 0x6b, 0x68, 0x72
 ]
 
-// Whether a device reaches every seat the plan declares: 0, or 6003.
-export fn reaches(plan: ptr) -> u32 {
-  for i in 0..Plans.seats(p = plan) bound 65535 {
-    if not Bytes.equal(a = Plans.seat_layout(p = plan, i = i), b = address(stick), count = 32) { return 6003 }
+/// Whether a device can reach every seat of a plan.
+export fn reaches(p: &Plans.Plan) -> Refusals.Why {
+  let seats = p.seats
+  for i in 0..length(seats) bound 65535 {
+    if not Views.equal(a = Plans.name(p = &p, at = seats[i].layout), b = stick) { return Refusals.Why.seat }
   }
-  return 0
+  return Refusals.Why.none
 }
 
-// Writes the commands of a TickInput from the state: seat n takes pad n, and a seat at rest is left out (INP05). Gives the
-// address after them.
-export fn commands(state: &Pads, plan: ptr, list: ptr) -> ptr {
-  store(u16, list, 0)
-  var at = list + 2
-  for i in 0..min(Plans.seats(p = plan), pads) bound 4 {
-    let held = address(state.entries[i & 3])
-    if Bytes.blank(from = held, count = 6) { continue }
-    store(u16, at, u16(i & 3))
-    store(u16, at + 2, 6)
-    Bytes.copy(to = at + 4, from = held, count = 6)
-    at = at + 10
-    store(u16, list, wrap(load(u16, list) + 1))
+/// Writes the commands of an input, how many they are first. Seat n takes pad n, and one at rest is left out (INP05).
+export fn commands(w: &Texts.Writer, state: &Pads, p: &Plans.Plan) {
+  let seats = min(length(p.seats), 4)
+  var count: u64 = 0
+  for i in 0..seats {
+    if moved(pad = &state.entries[i]) { count = wrap(count + 1) }
   }
-  return at
+  Texts.put_low(w = &w, value = count, count = 2)
+  for i in 0..seats {
+    let pad = &state.entries[i]
+    if not moved(pad = &pad) { continue }
+    Texts.put_low(w = &w, value = i, count = 2)
+    Texts.put_low(w = &w, value = 6, count = 2)
+    Texts.put_low(w = &w, value = wrap(u64(pad.x)), count = 2)
+    Texts.put_low(w = &w, value = wrap(u64(pad.y)), count = 2)
+    Texts.put_low(w = &w, value = u64(pad.buttons), count = 2)
+  }
 }
+
+fn moved(pad: &Pad) -> bool { return pad.x != 0 or pad.y != 0 or pad.buttons != 0 }

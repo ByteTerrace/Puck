@@ -194,3 +194,15 @@ export fn number(text: ptr, count: u64) -> u64 {
   }
   return v
 }
+
+/// The text that begins at `p` and ends before a zero, which lies in its first 65,536 bytes; nothing where `p` is null.
+export fn given(p: ptr) -> [u8] {
+  if u64(p) == 0 { return "" }
+  var n: u64 = 0
+  while n < 65536 and load(u8, p + n) != 0 bound 65536 { n = n + 1 }
+  return claim([u8], p, min(n, 65536))
+}
+
+example {
+  equal(a = address(given(p = "store")), b = "store", count = 5)
+}
