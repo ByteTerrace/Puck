@@ -48,11 +48,11 @@ public static partial class StubLaws {
             return dir + (dots % 2 == 0 ? "" : "/") + string.Concat(Enumerable.Repeat("/.", dots / 2)) + "/store";
         }
         Assert.Equal(512, Root(512).Length, "the longest root");
-        if (Windows) {
-            // Windows takes no path over 260 characters here, so what refuses this one is the OS, and says so.
-            Assert.True(Run("put", Root(512), file).Output.StartsWith("refused: the store's write failed (share ", StringComparison.Ordinal), "a root of 512 bytes is the OS's to refuse");
-        } else {
-            Assert.Equal(0, Run("put", Root(512), file).Exit, "a root of 512 bytes");
+        // Windows takes a path over 260 characters only where its user has allowed long ones, so there the OS may refuse this one, and says so.
+        var longest = Run("put", Root(512), file);
+        Console.WriteLine($"stub/store-path-bounds: put into a root of 512 bytes ends {longest.Exit}: {longest.Output.TrimEnd()}");
+        if (!(Windows && longest.Output.StartsWith("refused: the store's write failed (share ", StringComparison.Ordinal))) {
+            Assert.Equal(0, longest.Exit, "a root of 512 bytes");
             Assert.True(Directory.Exists(Path.Combine(dir, "store", "objects")) && !Directory.Exists(Path.Combine(dir, "objects")), "its object is in it");
         }
         foreach (var length in new[] { 513, 700, 1000 }) {
