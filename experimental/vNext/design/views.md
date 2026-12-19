@@ -10,7 +10,7 @@ by a function that took no size, and 264 characters of it ran into the path besi
 
 - **Proved, or an `else` that leaves.** A check that stops the program (Rust, Ada) has no place in a stub, and one that depends on how the program was
   built (Zig) is no check. An `else` is one compare, and the author says what happens.
-- **One kind of fact,** `a + k <= b` of two `u64`s with names. The first version had seventeen ways to learn or to ask one. Each was turned off in turn, and all of
+- **One kind of fact,** `a + k <= b` of two `u64`s with names. The first version had twenty-three ways to learn or to ask one. Each was turned off in turn, and all of
   `src/` that has views checked again (2026-12-19): nothing there needed a sum taken some times over, a name through a conversion, a difference or a greatest of two,
   what a value is at least, what an `else` had asked, or a subtraction proved by facts. One of those had been wrong (`x - y` of a negative `y`).
   A chain of facts and ranges is searched by Bellman and Ford's rounds, with no solver, so every compiler answers alike.

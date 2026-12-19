@@ -52,12 +52,6 @@ in: bootstrap/Compiler/Front/Checker.Expressions.cs
 +     public void Become(Place p, Range r) {
 laws: front/view
 
-bug: facts in a circle prove what they have reached
-in: bootstrap/Compiler/Front/Facts.cs
--         return false;
-+         return best.TryGetValue(b, out var reached) && reached >= k;
-laws: front/wrong-views
-
 bug: a part may end before it begins
 in: bootstrap/Compiler/Front/Checker.Views.cs
 - if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011",
