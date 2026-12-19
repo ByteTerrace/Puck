@@ -50,6 +50,7 @@ const translate_fn: u64 = 56
 const dispatch_fn: u64 = 64
 const get_caps: u64 = 72
 const read_pad: u64 = 80
+const size_pending: u64 = 88
 const high: u64 = 96
 const closing: u64 = 100
 const next_scan: u64 = 104
@@ -123,6 +124,7 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
       store(u32, os + handle, id)
       if request_size(host, os, width, height) == 0 {
         show_window(host.sym("user32.dll", "ShowWindow"), hwnd, 5)     // SW_SHOW: make the player window active
+        store(u32, os + size_pending, 0)  // size() already exposes the initial client extent
         return 0
       }
       host.handle_drop(id)
@@ -163,7 +165,7 @@ fn put(os: ptr, kind: u16, code: u16, device: u32, value: i32) -> bool {
   return true
 }
 
-// One scalar per event: code is the byte count, value hpriors UTF-8 in memory order. Windows replaces
+// One scalar per event: code is the byte count, value holds UTF-8 in memory order. Windows replaces
 // unpaired surrogates with U+FFFD. A pair can straddle dispatches or even pump calls.
 fn character(os: ptr, unit: u16) {
   let first = load(u16, os + high)
@@ -191,6 +193,13 @@ fn character(os: ptr, unit: u16) {
   if k > 0 { put(os, 4, u16(min(k, 4)), 0, load(i32, bytes)) }
 }
 
+// WM_SIZE can arrive synchronously in SetWindowPos outside pump. Keep the latest extent
+// until it can be published, without retaining a borrowed ring pointer between calls.
+fn publish_size(os: ptr, extent: u64) {
+  let value = wrap(i32(((extent >> 32) << 16) | (extent & 0xFFFF)))
+  store(u32, os + size_pending, if put(os, 7, 1, 0, value) then 0 else 1)
+}
+
 fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
   let c = address(callbacks)
   if message == 0x81 { set_data(load(ptr, c + 16), hwnd, -21, load(ptr, ptr(l))) }
@@ -202,7 +211,7 @@ fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
       let extent = (width << 32) | height
       if extent != load(u64, os + dimensions) {
         store(u64, os + dimensions, extent)
-        put(os, 7, 1, 0, wrap(i32((width << 16) | height)))
+        publish_size(os, extent)
       }
       return 0
     }
@@ -297,14 +306,17 @@ fn poll_pads(host: Host, os: ptr) {
 export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   let before = load(u64, ring + 8)
   store(ptr, os + events, ring)
+  if load(u32, os + size_pending) != 0 { publish_size(os, load(u64, os + dimensions)) }
   if load(u32, os + closing) != 0 and put(os, 7, 2, 0, 0) { store(u32, os + closing, 0) }
   let msg = stack(48)
+  let hwnd = ptr(host.handle_get(load(u32, os + handle)))
   for i in 0..4096 {
-    if peek(load(ptr, os + peek_fn), msg, null, 0, 0, 1) == 0 { break }
+    if peek(load(ptr, os + peek_fn), msg, hwnd, 0, 0, 1) == 0 { break }
     translate(load(ptr, os + translate_fn), msg)
     dispatch(load(ptr, os + dispatch_fn), msg)
   }
   poll_pads(host, os)
+  store(ptr, os + events, null)
   return wrap(u32(load(u64, ring + 8) - before))
 }
 
