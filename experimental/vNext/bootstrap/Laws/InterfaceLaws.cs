@@ -4,7 +4,7 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// Declared interfaces (spec/lang.md §7): the hash is the declaration's own (its name, signatures, types, effects and cost
+/// Declared interfaces (spec/lang.md §9): the hash is the declaration's own (its name, signatures, types, effects and cost
 /// ceilings), every implementation conforms to it and carries it, so an importer's image is one image whichever
 /// implementation a plan binds; a platform interface makes its implementations os modules, which alone (with programs and
 /// library modules) declare fixed conventions and call host.sym.
@@ -46,7 +46,7 @@ public static unsafe class InterfaceLaws {
         export fn twice(host: Host) -> u64 { return Clock.scaled(Clock.now(host), 2) }
         """;
 
-    static Compiled Compile(params string[] sources) => new Session().Compile([.. sources.Select((s, i) => new Source($"s{i}.puck", s))], false);
+    static Compiled Compile(params string[] sources) => new Session().Compile([.. sources.Select((s, i) => new Source($"s{i}.puck", s))], sources.Any(s => s.StartsWith("node ", StringComparison.Ordinal)));
 
     static Compiled Good(params string[] sources) {
         var c = Compile(sources);
@@ -156,4 +156,42 @@ public static unsafe class InterfaceLaws {
         var os = Declared.Replace("fn now(host: Host) -> u64", "fn now(host: Host) -> u64\n  fn find(host: Host) -> ptr", StringComparison.Ordinal);
         Good(os, Linux.Replace("export fn scaled", "export fn find(host: Host) -> ptr { return host.sym(\"libc.so.6\", \"abs\") }\nexport fn scaled", StringComparison.Ordinal));
     }
+
+    const string Scheduler = """
+        module sched
+        import Timer
+        state {
+          t: u64 = 0
+        }
+        export fn run(host: Host, node: &State, boot: ptr) -> u32 {
+          node.t = Timer.twice(host)
+          return 0
+        }
+        """;
+
+    static string NodeWith(string instances) =>
+        "node Linux {\n  os linux\n  rate 60\n  worlds 1\n  retiring 2\n" + instances + "\n  entry sched()\n  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }\n}\n";
+
+    /// <summary>
+    /// A plan binds an import of a declared interface to the implementation it instances, whatever else the session
+    /// compiled: here OtherClock comes first and the node instances LinuxClock, so Timer's imports go to LinuxClock's image.
+    /// </summary>
+    [Law("interfaces/compose-binds-instance")]
+    public static void ComposeBindsInstance() {
+        foreach (var (chosen, other) in new[] { ("LinuxClock", "OtherClock"), ("OtherClock", "LinuxClock") }) {
+            var c = Good(Declared, Other, Linux, Importer, Scheduler, NodeWith($"  {chosen}()"));
+            var plan = c.Worlds.Single(w => w.World == "Linux").Plan;
+            var timer = plan.Code.Single(e => e.Image == c.Modules["Timer"].Image);
+            var bound = timer.Slots.Where((s, k) => c.Modules["Timer"].Code!.Imports[k].Kind == ImportKind.Function).Select(s => plan.Code[(int)s.Target].Image).Distinct().ToList();
+            Assert.Equal(1, bound.Count, "Timer's imports go to one image");
+            Assert.True(bound[0] == c.Modules[chosen].Image, $"with {chosen} instanced, Timer's Clock imports bind to it, not to {(bound[0] == c.Modules[other].Image ? other : bound[0].ToString())}");
+            Assert.True(plan.Code.All(e => e.Image != c.Modules[other].Image), $"{other}, which the plan does not instance, is not in it");
+        }
+    }
+
+    [Law("interfaces/refuse-compose-none")]
+    public static void RefuseComposeNone() => Refused("W012", "a plan that imports a declared interface and instances no implementation of it", Declared, Linux, Importer, Scheduler, NodeWith(""));
+
+    [Law("interfaces/refuse-compose-two")]
+    public static void RefuseComposeTwo() => Refused("W012", "a plan that instances two implementations of one declared interface", Declared, Other, Linux, Importer, Scheduler, NodeWith("  LinuxClock()\n  OtherClock()"));
 }

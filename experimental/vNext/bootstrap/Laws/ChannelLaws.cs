@@ -303,6 +303,47 @@ public static class ChannelLaws {
         Assert.Equal(413, (await client.SendAsync("PUT", "/c/test/head", [Plain], new byte[ChannelServer.MaxText + 1])).Status, "a manifest over the text limit");
     });
 
+    /// <summary>
+    /// A body refused unread is still being sent: the server says it will close, ends its side and goes on taking the rest, so
+    /// that a reset never destroys the answer (RFC 9112 §9.6). Each round sends on long after the answer.
+    /// </summary>
+    [Law("channel/refused-body-keeps-its-answer")]
+    public static void RefusedBody() => Run("refused-body", async loop => {
+        var body = new byte[ChannelServer.MaxText + 1];
+        foreach (var request in new[] { "PUT /c/test/head", "POST /r/test" }) {
+            using var tcp = new TcpClient { NoDelay = true };
+            await tcp.ConnectAsync(IPAddress.Loopback, loop.Port);
+            var stream = tcp.GetStream();
+            await stream.WriteAsync(Ascii($"{request} HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nContent-Length: {body.Length}\r\n\r\n"));
+            for (var at = 0; at < body.Length; at += 1 << 18) {
+                await stream.WriteAsync(body.AsMemory(at, Math.Min(1 << 18, body.Length - at)));
+                await Task.Delay(30);
+            }
+            var reply = Encoding.ASCII.GetString(await ReadAll(stream));
+            Assert.True(reply.StartsWith("HTTP/1.1 413 ", StringComparison.Ordinal) && reply.Contains("\r\nConnection: close\r\n", StringComparison.Ordinal), $"{request}: expected 413 and Connection: close, got '{reply}'");
+        }
+        var client = loop.Client();
+        for (var round = 0; round < 50; round++) {
+            Assert.Equal(413, (await client.SendAsync("PUT", "/c/test/head", [Plain], body)).Status, $"round {round}: a manifest over the text limit");
+            Assert.Equal(404, (await client.SendAsync("GET", "/c/test/head")).Status, $"round {round}: the next request opens a new connection");
+        }
+    });
+
+    /// <summary>An answer that comes while the body is going out is the answer, even from a server that takes no more of it (RFC 9112 §9.5).</summary>
+    [Law("channel/answer-while-sending")]
+    public static void AnswerWhileSending() => Task.Run(async () => {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        await using var client = new ChannelClient("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
+        var sending = client.SendAsync("PUT", "/c/test/head", [Plain], new byte[8 << 20]);
+        using var peer = await listener.AcceptTcpClientAsync();
+        var server = new HttpConnection(peer.GetStream());
+        await server.ReadHeadAsync(default);
+        await server.WriteAsync(HttpMessage.Response(413, "Content Too Large", [Plain, ("Connection", "close")], Ascii("too large\n")), default);
+        var reply = await sending.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal((413, "too large\n"), (reply.Status, Encoding.ASCII.GetString(reply.Body)), "the refusal, with most of 8 MiB never read");
+    }).GetAwaiter().GetResult();
+
     static async Task<byte[]> ReadAll(NetworkStream stream) {
         var all = new MemoryStream();
         await stream.CopyToAsync(all).WaitAsync(TimeSpan.FromSeconds(10));

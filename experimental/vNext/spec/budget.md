@@ -33,8 +33,12 @@ u64  bake declared
 u32  n, targets[n]       {str profile, u64 tick ns, u64 frame ns}: declared time targets, sorted by profile
 u32  max worlds          node plans: the most worlds the node admits; world plans 0
 u32  max retiring        node plans: the most plan generations retiring at once; world plans 0
-u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name: code, gpu, scratch, staging, worlds; world plans none
+u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name: code, gpu, scratch, staging, worlds, and any
+                         other the node declares; world plans none
 ```
+
+A node plan declares no `cpu`, `gpu`, `bake` or time target, so those are zero, its needs with them: its memory is its arena
+and its pools. Where the entry's state holds the world table (`worlds: [T; N]`), `N` is `max worlds` (`W011`).
 
 **An operation** (`tick ops`) is one lane of one PIR instruction's result on the longest path, or of what a store
 writes; a sum with its carry is one. Constants, proved facts, moves between lanes and a region's end are free. An `if` costs 1 and its dearer arm, a
@@ -49,8 +53,11 @@ and 256 are a model's figures, as their image names are.
 For plan `B` composed against predecessors `P` (the plans its migrations come from, `spec/plan.md` §6):
 
 ```
-cpu need(B) = max over A in P ∪ {none} of (arena(A) + slots(A))      the plan being replaced, during the swap
-            + arena(B) + slots(B) + envs(B) + inputs(B)
+cpu need(B) = max over A in P ∪ {none} of (arena(A) + slots(A) + beside(A, B))     the plan being replaced, during the swap
+            + arena(B) + slots(B) + running(B)
+running(X)  = envs(X) + inputs(X)                                     what a ticking world has beside its arena and slots
+beside(A, B) = running(A) where running(A) < running(B)               A ticks until the switch: both sets stand
+             = running(A) − running(B) otherwise                      B takes over A's memory at the switch, in place
 arena(X)    = X's arena size (a multiple of 4096)
 slots(X)    = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)           the present region (spec/layout.md §10)
 envs(B)     = Σ over instance blocks of round(24 + 8 × (reads + writes), 8)    each TickEnv (spec/abi.md §1)
@@ -63,7 +70,8 @@ max TickInput(B) = 8 + 1 + 32                                          tick, fla
                  + 2 + 10 × (outbound event ports)
 ```
 
-Older inputs go to the store (durable, on disk), never to memory. The slice, with no predecessor: arena 4096, present
+The retained inputs are a ring in the world's own memory, where each tick's `TickInput` is sealed, so nothing that holds one is
+sized for a kind of seat. Older inputs go to the store (durable, on disk), never to memory. The slice, with no predecessor: arena 4096, present
 region 64 + 3 × 128 = 448, one `TickEnv` of 32, inputs 60 × 61 = 3660: **8236 bytes**, against 64 KiB declared. After an
 edit (a predecessor of the same shape) the need is 12780. The composer refuses a plan whose need exceeds its declaration
 (`BUD01`), naming the largest terms.
@@ -84,7 +92,7 @@ driver prefers a dedicated allocation is counted at its full size.
 
 ## 5. Node pools and admission
 
-The node plan declares its pools (§2). At start, the stub reserves each whole (`host.reserve`), the node commits what it
+The node plan declares its pools (§2), and the node finds each by its name. At start, the stub reserves each whole (`host.reserve`), the node commits what it
 needs, then calls `host.seal`: from then on `reserve` returns 0, the language has no allocation primitive, and every
 admission sub-allocates from a pool or is refused. There is no other path to `VirtualAlloc`, `mmap` or
 `vkAllocateMemory`.
@@ -136,5 +144,5 @@ of private bytes on the 4070 through device creation and one pipeline: that is t
 
 ## Vectors
 
-Law `budget/need`: the CPU need and the largest `TickInput` of the slice's plans (first, and after an edit), and
+Law `budget/swap`: what stands during a swap between plans whose inputs differ in size. Law `budget/need`: the CPU need and the largest `TickInput` of the slice's plans (first, and after an edit), and
 `BUD01`. The budget section's bytes are in every plan vector (`spec/vectors/plan/`), its needs among their values.

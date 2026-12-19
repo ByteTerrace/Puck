@@ -1,0 +1,57 @@
+// The present region (spec/layout.md §10): three slots, the newest named by one word. The tick thread writes a slot no
+// reader holds; the frame thread pins the newest and reads it. Neither waits for the other.
+module Presents
+
+struct Slot { publication: u64 tick: u64 schema: [u8; 32] pins: u32 flags: u32 zero: u64 }
+
+// Where the halves and the slots lie, for a present block of count bytes.
+export fn stride(count: u32) -> u64 { return (64 + (u64(count) + 7 & ~7) + u64(count) + 63) & ~63 }
+export fn room(count: u32) -> u64 { return wrap(64 + stride(count) * 3) }
+fn at(region: ptr, i: u64, count: u32) -> ptr { return region + 64 + wrap(i * stride(count)) }
+export fn before(slot: ptr) -> ptr { return slot + 64 }
+export fn after(slot: ptr, count: u32) -> ptr { return slot + 64 + (u64(count) + 7 & ~7) }
+
+// ---- the tick thread
+
+// A slot to write that is not the newest and that no reader holds, or null: then this tick goes unpublished.
+export fn open(region: ptr, count: u32) -> ptr {
+  let newest = load(u64, region) & 3
+  for k in 1..3 {
+    let slot = at(region, (newest + u64(k)) % 3, count)
+    // One order for both threads: whoever pins after this sees that the slot is closed, and whoever pinned before is seen.
+    let was = exchange(u64, address(Slot(slot).publication), 0)
+    if load(u32, address(Slot(slot).pins)) == 0 { return slot }
+  }
+  return null
+}
+
+// Names a written slot the newest. flags 1 says its previous half is the tick before, under the same schema.
+export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: ptr, flags: u32) {
+  let next = wrap((load(u64, region) >> 2) + 1)
+  Slot(slot).tick = t
+  for i in 0..4 { store(u64, address(Slot(slot).schema) + i * 8, load(u64, schema + i * 8)) }
+  Slot(slot).flags = flags
+  store(u64, address(Slot(slot).publication), next)
+  store(u64, region, next << 2 | wrap(u64(slot) - u64(region) - 64) / max(stride(count), 1) & 3)
+}
+
+// ---- the frame thread
+
+// Pins the newest slot and gives it, or null when nothing is published, or when it was overtaken three times: the frame then
+// draws what it has. The halves stay as they are until unpin.
+export fn pin(region: ptr, count: u32) -> ptr {
+  for attempt in 0..3 {
+    let newest = load(u64, region)
+    if newest >> 2 == 0 { return null }
+    let slot = at(region, newest & 3, count)
+    let others = add(u32, address(Slot(slot).pins), 1)
+    if load(u64, address(Slot(slot).publication)) == newest >> 2 { return slot }
+    unpin(slot)
+  }
+  return null
+}
+
+export fn unpin(slot: ptr) { let others = add(u32, address(Slot(slot).pins), 0xffffffff) }
+export fn tick_of(slot: ptr) -> u64 { return Slot(slot).tick }
+export fn whole(slot: ptr) -> bool { return Slot(slot).flags & 1 != 0 }
+export fn schema_of(slot: ptr) -> ptr { return address(Slot(slot).schema) }

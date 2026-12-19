@@ -138,6 +138,61 @@ public static class ControlLaws {
         Assert.True(shader.Succeeded, $"a pass's blocks end in their value:\n{string.Join("\n", shader.Diagnostics)}");
     }
 
+    /// <summary>The counter fits i8 even when its distance from the first sample does not.</summary>
+    [Law("front/signed-loop-crosses-zero")]
+    public static void SignedLoop() {
+        const string samples = """
+            module Samples
+            export fn fill(dst: ptr) {
+              for i: i8 in -128..127 bound 200 {
+                store(i8, dst + u32(i32(i) + 128), i)
+              }
+            }
+            """;
+        var expected = new byte[256];
+        for (var k = 0; k < 200; k++) {
+            expected[k] = unchecked((byte)(k - 128));
+        }
+        Assert.Bytes(expected, Ran(samples, "fill", 256).Memory, "samples -128 through 71 and the untouched tail");
+    }
+
+    /// <summary>
+    /// A counter takes its endpoints' type (spec/lang.md §4). Two bare whole numbers give it u32, or i32 when either is negative.
+    /// Each loop takes its counter's address as the type it should have, and the checker refuses any other.
+    /// </summary>
+    [Law("front/literal-loop-counter")]
+    public static void LiteralCounter() {
+        static string Loop(string header, string type) => $$"""
+            module L
+            fn keep(to: ptr, x: {{type}}) -> {{type}} { store({{type}}, to, x) return x }
+            export fn f(to: ptr) {
+              var at: u32 = 0
+              for i {{header}} {
+                keep(to + at, i)
+                at = wrap(at + {{(type == "i8" ? 1 : 4)}})
+              }
+            }
+            """;
+        foreach (var (header, type, first, count) in new[] {
+            ("in -8..8", "i32", -8, 16), ("in -8..-5", "i32", -8, 3), ("in (-2)..1 + 1", "i32", -2, 4), ("in 1 - 3..2", "i32", -2, 4), ("in 3..-3", "i32", 0, 0),
+            ("in -2000000..2000000 bound 5", "i32", -2000000, 5),
+            ("in 0..8", "u32", 0, 8), ("in -0..3", "u32", 0, 3), ("in 5 - 3..4", "u32", 2, 2), ("in 4294967290..4294967295", "u32", -6, 5), ("in 1..~0 bound 3", "u32", 1, 3),
+            (": i8 in -3..3", "i8", -3, 6),
+        }) {
+            var size = type == "i8" ? 1 : 4;
+            var expected = new byte[80];
+            for (var k = 0; k < count; k++) {
+                BitConverter.GetBytes(first + k).AsSpan(0, size).CopyTo(expected.AsSpan(k * size));
+            }
+            Assert.Bytes(expected, Ran(Loop(header, type), "f", 80).Memory, $"for i {header}");
+            var other = type == "u32" ? "i32" : "u32";
+            Assert.Equal("T001", string.Join(' ', FrontLaws.Compile(Loop(header, other)).Diagnostics.Select(d => d.Code)), $"for i {header}: the counter is {type}, not {other}");
+        }
+        // A negative endpoint beside a typed one still has that one's type, so an unsigned loop says why it cannot start there.
+        Assert.Equal("T002", string.Join(' ', FrontLaws.Compile("module L\nexport fn f(n: u32) { for i in -8..n bound 9 { } }\n").Diagnostics.Select(d => d.Code)), "-8..n with n: u32");
+        Assert.Equal("T002", string.Join(' ', FrontLaws.Compile("module L\nexport fn f() { for i in -8..3000000000 bound 9 { } }\n").Diagnostics.Select(d => d.Code)), "an end outside i32");
+    }
+
     /// <summary>
     /// A loop's bound bounds its counter (spec/lang.md §4): it starts at the first value and steps by one, so it stays below
     /// first + bound. The emitted loop stops there too, whatever its end says.

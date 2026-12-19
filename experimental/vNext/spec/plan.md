@@ -45,11 +45,13 @@ give a colour edit a new image, a new `sim_plan` (§2) and new state hashes.
 export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as a digest. The
 **interface hash** is the SHA-256 of those bytes. What others rely on: an image's export ordinals and signature hashes
 are the interface's (`spec/image.md` §2); a module whose interface hash is unchanged by an edit needs no importer
-rebuilt. A **declared interface** (`lang.md` §7) is made from its declaration alone: its own name, its functions'
+rebuilt. A **declared interface** (`lang.md` §9) is made from its declaration alone: its own name, its functions'
 signatures, types and effects, and its declared cost ceilings, never an implementer's name or measured costs. Each
 module that implements it is checked against it (the same functions in order, equal signatures, an effect it allows,
 proved costs within the ceilings), records that it implements it, and has it as its interface; so an importer's image
-names one hash and binds, by the seal phase's interface check (`PKM22`), to whichever implementation a plan names. A
+names one hash and binds, by the seal phase's interface check (`PKM22`), to whichever implementation a plan names. The
+composer binds an import of a declared interface to the one implementation the world or node instances (a node instances
+its platform's os module), never to another implementer compiled beside it; none or two is `W012`. A
 `platform` interface is implemented once per platform by its `os` module, and each platform's node plan names its own.
 
 ## 2. The plan's bytes
@@ -78,6 +80,11 @@ Three hashes come from one plan:
 | present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots (`spec/layout.md` §10), the frame program |
 
 The `os` field of the header is the platform; `PlanOs` in the code.
+
+`puckc compose` writes a world plan from each `world` and a node plan from each `node` (`lang.md` §7). In a node plan the
+blocks are the node's instances, its arena holds their state and migrates as a world's does (§6), and its `seats`, `ports`,
+`exports` and present section are empty. The first instance lies at offset 64 or later in every plan, even where the
+world block is empty.
 
 So an edit that changes only presentation (a colour, a shader) changes the plan hash, and with it the chain, but not
 `sim_plan`: state hashes run on unchanged across it.

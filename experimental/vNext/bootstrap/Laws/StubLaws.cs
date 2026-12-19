@@ -49,6 +49,9 @@ public static partial class StubLaws {
     static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
         ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(Src, "stub", "test-root", "root.puck"));
 
+    /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>
+    internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
+
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
     static readonly Lazy<string> Linked = new(() => {
         var dir = Fresh("program");
@@ -121,7 +124,7 @@ public static partial class StubLaws {
 
     sealed record Ran(int Exit, string Output);
 
-    static Process Start(params string[] args) {
+    internal static Process Start(params string[] args) {
         var start = new ProcessStartInfo(Linked.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) {
             start.ArgumentList.Add(a);

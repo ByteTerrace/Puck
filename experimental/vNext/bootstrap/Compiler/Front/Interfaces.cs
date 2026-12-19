@@ -4,7 +4,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// A declared interface (spec/lang.md §5, spec/plan.md §1): functions with signatures and effects, and the cost bounds every
+/// A declared interface (spec/lang.md §9, spec/plan.md §1): functions with signatures and effects, and the cost bounds every
 /// one keeps. Its interface product is made from the declaration alone, so every module that implements it has the same
 /// interface hash and one importer's image binds to any of them. A <c>platform</c> interface is an OS's services: the
 /// modules that implement it are os modules, which alone (with programs) declare fixed conventions and call host.sym.

@@ -206,8 +206,13 @@ public sealed partial class Checker {
     }
 
     /// <summary>An expression's type, learned without reporting or recording anything.</summary>
-    Ty Probe(Syntax s) {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
+    Ty Probe(Syntax s) => Quietly(s, null).Type;
+
+    /// <summary>Whether two bare whole numbers hold a negative one, so that they need a signed type (spec/lang.md §4).</summary>
+    bool EitherNegative(Syntax a, Syntax b) => new[] { a, b }.Any(s => Quietly(s, Ty.I128) is Literal { Range.High.Sign: < 0 });
+
+    Expr Quietly(Syntax s, Ty? want) {
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in records) { quiet.records[k] = v; }
         foreach (var (k, v) in constants) { quiet.constants[k] = v; }
@@ -218,7 +223,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
-        return quiet.Bind(s, null).Type;
+        return quiet.Bind(s, want);
     }
 
     static Expr Vector(Ty.Plain type, List<Expr> parts) {
@@ -276,13 +281,22 @@ public sealed partial class Checker {
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", Insert(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
         }
-        return ReadPlace(Whole(v));
+        return v.Type is Ty.Ref r ? Remembered(r.Target, new Read(Whole(v)), span) : ReadPlace(Whole(v));
     }
 
     /// <summary>How far past a variable's name its declared type reaches, so a fix can add a value after it.</summary>
     int DeclaredTypeLength(Variable v) => declaredTypes.TryGetValue(v, out var end) ? end - v.Span.End : 0;
 
     readonly Dictionary<Variable, int> declaredTypes = [];
+
+    /// <summary>A place in memory, as the expression that reads it.</summary>
+    Expr Remembered(Ty type, Expr at, Span span) {
+        Node(span, "it reads memory");
+        var read = new MemoryRead(type, at);
+        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+    }
+
+    static Expr Past(Expr at, long bytes) => bytes == 0 ? at : new Advance(at, Constant(Ty.U64, bytes));
 
     Expr ReadPlace(Place p) {
         var range = flow.Of(p);
@@ -377,6 +391,10 @@ public sealed partial class Checker {
             }
             var leaf = r.Members.Take(i).Sum(m => m.Type.Leaves.Count());
             var type = r.Members[i].Type;
+            if (from is MemoryRead place) {
+                var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
+                return Remembered(type, Past(place.At, offsets[i]), span);
+            }
             return Part(from, type, leaf, type.Leaves.Count(), -1);
         }
         if (from.Type.Pir is { IsVector: true } v) {
@@ -384,7 +402,8 @@ public sealed partial class Checker {
             if (lane < 0 || lane >= v.Lanes) {
                 return Bad("N010", span, $"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}", Replace(span, "x"));
             }
-            return Part(from, new Ty.Plain(v.Element), 0, 1, lane);
+            return from is MemoryRead vector ? Remembered(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), span)
+                : Part(from, new Ty.Plain(v.Element), 0, 1, lane);
         }
         if (from.Type == Ty.Host) {
             return Bad("N008", all, "a host entry is called, not read", Insert(all.End, "()"));
@@ -415,6 +434,9 @@ public sealed partial class Checker {
         }
         if (!tables.TryGetValue(name, out var table)) {
             var from = Bind(s.Nodes[0], null);
+            if (from is MemoryRead { Type: Ty.Array array } place) {
+                return Indexed(s, place, array);
+            }
             return from.Type.IsUnknown ? from : Bad("T020", s.Span, $"only a table is read by index, and this is {from.Type}", Replace(s.Span, s.Nodes[0].Text));
         }
         var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
@@ -439,6 +461,36 @@ public sealed partial class Checker {
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
+    /// <summary>An element of an array in memory, by an index proved inside it.</summary>
+    Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
+        var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
+        if (at.Type.IsUnknown) {
+            return at;
+        }
+        if (at.Type.Scalar is not { IsInt: true } t) {
+            return Bad("T001", s.Nodes[1].Span, $"an array is read by a whole number, and this is {at.Type}", Stand(s.Nodes[1].Span, "0"));
+        }
+        var last = array.Count - 1;
+        if (!at.Range.Within(new Range(0, last))) {
+            var text = s.Nodes[1].Text;
+            return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}' has elements 0 to {last}",
+                Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
+        }
+        var (size, align) = Measure.Of(array.Element.InMemory(), LayoutRule.State);
+        return Remembered(array.Element, new Advance(place.At, at, Measure.Round(size, align)), s.Span);
+    }
+
+    /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
+    MemoryRead? PlaceOf(Syntax s) {
+        var root = s;
+        while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
+            root = root.Nodes[0];
+        }
+        var place = root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref
+            : root.Kind == SyntaxKind.Invoke && root.Nodes[0].Kind == SyntaxKind.Name && records.ContainsKey(root.Nodes[0].Text);
+        return place && Unwrapped(() => Bind(s, null)) is MemoryRead m ? m : null;
+    }
+
     T Unwrapped<T>(Func<T> bind) {
         var saved = wrapping;
         wrapping = false;
@@ -457,6 +509,12 @@ public sealed partial class Checker {
         if (s.Has("not")) {
             var b = Coerce(Bind(inner, Ty.Bool), Ty.Bool, inner.Span);
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
+        }
+        if (op.Kind == TokenKind.Ampersand) {
+            if (PlaceOf(inner) is { Type: Ty.Record target } place) {
+                return new Retyped(new Ty.Ref(target), place.At);
+            }
+            return diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
@@ -684,7 +742,7 @@ public sealed partial class Checker {
         if (exact.Within(full)) {
             mode = Mode.Proved;  // nothing to wrap or saturate
         }
-        var range = exact.Within(full) ? exact : mode == Mode.Sat ? new Range(BigInteger.Clamp(exact.Low, full.Low, full.High), BigInteger.Clamp(exact.High, full.Low, full.High)) : full;
+        var range = exact.Within(full) ? exact : mode == Mode.Sat ? exact.Saturate(full) : full;
         if (a is Literal x && b is Literal y) {
             var it = Range.IntOf(t);
             var form = mode switch { Mode.Wrap => ".wrap", Mode.Sat => ".sat", _ => "" };
@@ -790,6 +848,12 @@ public sealed partial class Checker {
         }
         if (Same(e.Type, want)) {
             return e;
+        }
+        if (want == Ty.Ptr && (e.Type == Ty.Host || e.Type is Ty.Ref)) {
+            return new Retyped(Ty.Ptr, e);
+        }
+        if (want is Ty.Ref && e is MemoryRead { Type: Ty.Record named } && named == ((Ty.Ref)want).Target) {
+            return Bad("T001", span, $"this is the {named} itself, and {want} is needed here", Insert(span.Start, "&"));
         }
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed) or (Kind.Fixed, Kind.Fixed32) ? "T005" : "T001";
         return Bad(code, span, $"this is {e.Type}, and {want} is needed here", Convert(span, e.Type, want, Text(span)));

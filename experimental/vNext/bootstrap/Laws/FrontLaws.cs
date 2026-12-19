@@ -124,6 +124,25 @@ public static partial class FrontLaws {
 
         """;
 
+    const string Desk = """
+        module Desk
+        struct Seat { name: [u8; 4] score: i64 }
+        struct Pair { a: i32 b: i32 }
+        state {
+          rounds: u32 = 0
+          seats: [Seat; 3] = 0
+          pair: Pair = Pair(a = 1, b = 2)
+        }
+        fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }
+        export fn run(desk: &State, at: u32) -> i64 {
+          let both = desk.pair
+          raise(&desk.seats[min(at, 2)], i64(both.a))
+          desk.rounds = 1
+          return desk.seats[0].score
+        }
+
+        """;
+
     /// <summary>Each planted error: its code, the base program, what is replaced by what.</summary>
     static readonly (string Code, string Base, string From, string To)[] Planted = [
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
@@ -133,7 +152,7 @@ public static partial class FrontLaws {
         ("S001", Lift, "offset: fixed = 0.1", "offset fixed = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
         ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),
         ("S007", Lift, "height = clamp", "on = on && true height = clamp"), ("S008", Lift, "height = clamp", "on = 0 < count < 3 height = clamp"),
-        ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed", "height: fixed"),
+        ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed", "height: fixed"), ("N002", Lift, "fn twice(x: fixed)", "export fn tick() { }\n        fn twice(x: fixed)"),
         ("N003", Lift, "pass paint", "tick { }\npass paint"), ("N004", Stub, "import Math", "import Mth"), ("N005", Stub, "foreign win64 {", "foreign win32 {"), ("N006", Lift, "= 0.01", "= stride"),
         ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.y", "lever.yy"),
         ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
@@ -146,6 +165,15 @@ public static partial class FrontLaws {
         ("T019", Lift, "height + step", "wide(height) + step"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
         ("T023", Lift, "ink: f32x4 =", "a1: f32x4 = (0, 0, 0, 0), a2: f32x4 = (0, 0, 0, 0), a3: f32x4 = (0, 0, 0, 0), a4: f32x4 = (0, 0, 0, 0), a5: f32x4 = (0, 0, 0, 0), a6: f32x4 = (0, 0, 0, 0), a7: f32x4 = (0, 0, 0, 0), ink: f32x4 ="),
         ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
+        ("W001", NodePlanLaws.Fixture, "  rate 60\n", ""), ("W002", NodePlanLaws.Fixture, "rate 60", "rate 11"), ("N002", NodePlanLaws.Fixture, "node Linux", "node Windows"), ("N003", NodePlanLaws.Fixture, "  rate 60\n", "  rate 60\n  rate 30\n"), ("N004", NodePlanLaws.Fixture, "entry sched()", "entry shced()"),
+        ("W009", NodePlanLaws.Fixture, "  os windows\n", ""), ("W009", NodePlanLaws.Fixture, "os windows", "os window"), ("W010", NodePlanLaws.Fixture, "  entry sched()\n", ""), ("W010", NodePlanLaws.Fixture, "entry sched()", "entry os()"),
+        ("W010", NodePlanLaws.Fixture, "boot: ptr) -> u32 {", "boot: ptr, more: u32) -> u32 {"), ("W010", NodePlanLaws.Fixture, "  entry sched()\n", "  entry sched()\n  watch()\n}\nmodule watch tick { }\nnode Third {\n  os linux\n  rate 60\n  worlds 1\n  retiring 1\n  entry sched()\n"),
+        ("W011", NodePlanLaws.Fixture, "  worlds 16\n", ""), ("W011", NodePlanLaws.Fixture, "  retiring 2\n", "  retiring 0\n"), ("W006", NodePlanLaws.Fixture, "scratch 4 MiB, ", ""), ("W006", NodePlanLaws.Fixture, "  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }\n", ""),
+        ("W007", NodePlanLaws.Fixture, "staging 32 MiB", "stagnig 32 MiB"), ("W007", NodePlanLaws.Fixture, "code 16 MiB", "code 16 us @ deck"), ("S004", NodePlanLaws.Fixture, "retiring 2", "retirng 2"), ("S004", NodePlanLaws.Fixture, "node Windows", "nod Windows"),
+        ("R005", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
+        ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T014", Desk, "export fn run", "tick { }\nexport fn run"), ("A003", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3]"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
+        ("T026", Desk, "raise(&desk.seats[min(at, 2)]", "raise(&both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
+        ("T001", Desk, "raise(&desk.seats[min(at, 2)]", "raise(desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed", "offset: f32"), ("E001", Lift, "let step =", "let step: f32 ="), ("E001", Lift, "height + step", "shown(height) + step"), ("E001", Lift, "height = clamp", "half(0.5) height = clamp"),
         ("E002", Lift, "height = clamp", "let b = stack(16) height = clamp"), ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "let t = twice(1)\n    (corner(i) + at2, 0, 1)"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
@@ -215,7 +243,7 @@ public static partial class FrontLaws {
     public static void EveryCode() {
         var compiler = Path.Combine(Paths.Root, "bootstrap", "Compiler");
         var given = new[] { "Front", "Products" }.SelectMany(d => Directory.GetFiles(Path.Combine(compiler, d), "*.cs")).SelectMany(f => DiagnosticCode().Matches(File.ReadAllText(f))).Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
-        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "S009", "W008", "A009", "E009", "E010", "N014", "N015", "R010", "T025"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module; interfaces/refuse-* and interfaces/os-only-*
+        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "S009", "W008", "A009", "E009", "E010", "N014", "N015", "R010", "T025", "W012"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module; interfaces/refuse-* and interfaces/os-only-*
         var page = File.ReadAllText(Path.Combine(Paths.Spec, "lang.md"));
         Assert.Equal("", string.Join(' ', given.Where(c => !shown.Contains(c))), "codes without a planted error");
         Assert.Equal("", string.Join(' ', shown.Where(c => !given.Contains(c)).Order(StringComparer.Ordinal)), "planted codes nothing gives");
@@ -269,12 +297,51 @@ public static partial class FrontLaws {
         Clean(Diagnostics.Apply(error.Source, c.Diagnostics), "the stand-in for the divisor");
     }
 
+    [Law("front/saturation-can-make-zero")]
+    public static void SaturationCanMakeZero() {
+        const string source = """
+            module Steps
+            export fn scale(x: i32) -> u8 {
+              if x == 0 { return 0 }
+              let step = sat(u8(x))
+              return 255 / step
+            }
+            """;
+        var c = Compile(source);
+        Assert.Equal("R002", string.Join(' ', c.Diagnostics.Select(d => d.Code)), "a negative x saturates to zero");
+        Clean(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics, false), "guard the divisor after saturation");
+        Clean(source.Replace("x == 0", "x <= 0", StringComparison.Ordinal), "a positive x stays positive");
+        Clean("""
+            module Magnitude
+            export fn f(x: i32) -> u8 {
+              if x == 0 or x == -2147483648 { return 0 }
+              let step = sat(u8(abs(x)))
+              return 255 / step
+            }
+            """, "a nonzero magnitude cannot saturate down to zero");
+        Clean(source.Replace("u8", "i8", StringComparison.Ordinal).Replace("255", "127", StringComparison.Ordinal),
+            "signed saturation preserves a nonzero value of either sign");
+    }
+
     [Law("front/missing-name-after-main")]
     public static void MissingModuleName() {
         var text = "module Main\nmodule\n";
         var c = Compile(text);
         Assert.True(c.Diagnostics.Any(d => d.Code == "S001"), Told(c));
         Assert.True(Fixed(text).Last.Succeeded, "a missing name next to the suggested one can be repaired");
+    }
+
+    /// <summary>A module that did not check is still there: what imports it is told nothing about it, and its own errors still are.</summary>
+    [Law("front/broken-import")]
+    public static void BrokenImport() {
+        Source[] Files(string words) => [new("main.puck", "module Main\nimport Words\nfn twice(x: u32) -> u32 { return wrap(Words.output(x) + 1) + missing }\n"), new("words.puck", words)];
+        foreach (var (words, codes) in new[] {
+            ("module Words\nexport fn output(x: u32 -> u32 { return x }\n", "N001"), ("module Words\nexport fn output(x: u32) -> u32 { return y }\n", "N001"), ("module Others\n", "N001 N004 N008"),
+        }) {
+            var c = new Session().Check(Files(words));
+            Assert.Equal(codes, string.Join(' ', c.Diagnostics.Where(d => d.Source.Path == "main.puck").Select(d => d.Code).Order(StringComparer.Ordinal)), $"main.puck beside {words}{Told(c)}");
+            Assert.True(words.Contains("Others", StringComparison.Ordinal) || c.Diagnostics.Any(d => d.Source.Path == "words.puck"), "and the broken module says what is wrong with it");
+        }
     }
 
     [Law("front/read-bound")]
@@ -326,8 +393,8 @@ public static partial class FrontLaws {
     [Law("front/damaged")]
     public static void Damaged() {
         var rng = new Random(4);
-        string[] words = ["{", "}", "(", ")", ",", "=", ":", "if", "let", "for", "module", "world", "tick", "state", "0.5", "x", "\"", "->", "..", "@", "*", "-", "//", "\n", "é", "foreign", "migrate", "[", "]", "<", ">"];
-        foreach (var program in new[] { Lift, Stub, Fixture("slice"), FormA("T4"), FormA("T6") }) {
+        string[] words = ["node", "&", "{", "}", "(", ")", ",", "=", ":", "if", "let", "for", "module", "world", "tick", "state", "0.5", "x", "\"", "->", "..", "@", "*", "-", "//", "\n", "é", "foreign", "migrate", "[", "]", "<", ">"];
+        foreach (var program in new[] { Lift, Stub, Desk, NodePlanLaws.Fixture, Fixture("slice"), FormA("T4"), FormA("T6") }) {
             for (var i = 0; i < 400; i++) {
                 var text = program.ReplaceLineEndings("\n");
                 for (var k = rng.Next(1, 5); k > 0; k--) {
