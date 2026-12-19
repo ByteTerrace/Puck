@@ -7,12 +7,23 @@ The one program the OS starts (`spec/executables.md`, `spec/release.md` §4 and 
 | Module | What |
 |---|---|
 | `Stub` | the entry and its verbs: the launch from the install record, the update from the channel, the first install's acceptance, and verbs a person runs (`put`, `get`, `fetch`, `plan`, `image`, `map`, `manifest`, `certificate`) |
-| `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready` |
+| `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready`, `quit` and `checkpoint` |
 | `Map`, `Pkm`, `Plan`, `Pool` | the two-phase map (`spec/image.md` §5) into the image pool, the image and plan readers |
 | `Gates` | the 64 gates' table (`spec/abi.md` §6); their bodies are in each os module |
 | `Cas`, `Http` | the store and the channel client (`spec/channel.md`) |
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
 | `Root` | the compiled-in root: `root.puck` for a release, `test-root/root.puck` for the laws |
+
+## Quit
+
+The stub owns one quit word (HostTable entry 28, in the os module's cell) and listens for it once per process, before an
+update and a launch. On Linux SIGTERM, SIGINT and SIGHUP set it (`sigaction`, a System V handler that writes memory and
+calls `futex`). On Windows the stub is a GUI program with no console, so a launcher or a law sets the manual-reset event
+`Local\puck-quit-<pid>`, which a thread of the stub waits on (the window's `WM_ENDSESSION` does not set it yet); a console's Ctrl+C, close, logoff and
+shutdown set it too where there is a console, and that handler holds the process until the node has returned. Setting the
+word rings the bell the node gave, so the node ends at once, checkpointing its worlds, and the stub exits 0. A kill
+(SIGKILL, `TerminateProcess`) checkpoints nothing. Laws `stub/quit-resume`, `stub/quit-installed` and
+`stub/kill-restart`.
 
 ## Measurement (M3)
 

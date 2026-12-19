@@ -250,6 +250,20 @@ public sealed unsafe class NodeHost : IDisposable {
 
     nint Export(uint ordinal) => (nint)stub.Host("export", (long)mapping, plan.EntryBlock, ordinal);
 
+    /// <summary>
+    /// Asks the node to end as the OS asks the stub (spec/abi.md §5, entry 28): the stub's quit word, then the bell the node
+    /// gave it, rung through the laws' own wake.
+    /// </summary>
+    public void Quit() {
+        var cell = (nint)stub.Host("quit");
+        Volatile.Write(ref *(uint*)cell, 1);
+        var bell = *(nint*)(cell + 8);
+        if (bell != 0) {
+            Interlocked.Increment(ref *(int*)bell);
+            Wake(bell, uint.MaxValue);
+        }
+    }
+
     uint PoolNumber(string name) => (uint)plan.Budget.Pools.ToList().FindIndex(p => p.Name == name);
 
     /// <summary>

@@ -12,12 +12,13 @@ public sealed record BootSwitch(ulong Tick, Digest Plan) {
 
 /// <summary>
 /// A world the node runs: its family, the plan it starts from, its identity, a recording its seats play (zero: devices),
-/// and the switches scheduled for it, ticks ascending.
+/// the switches scheduled for it, ticks ascending, and the checkpoint it resumes from (zero: its plan's genesis).
 /// </summary>
 public sealed record BootWorld(string Family, Digest Plan, Digest World, Digest Recording) {
     public const int MostFamily = 64;
     public const int Size = 32 + 32 + 32 + 4 + MostFamily + 4;
     public Seq<BootSwitch> Switches { get; init; } = Seq<BootSwitch>.Empty;
+    public Digest Checkpoint { get; init; } = Digest.Zero;
 }
 
 /// <summary>The boot record: what the stub tells the node when it calls <c>run</c> (spec/abi.md §1).</summary>
@@ -27,7 +28,7 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
 
     public byte[] Encode() {
         var switches = Worlds.Sum(x => x.Switches.Count);
-        var w = new ByteWriter().U32(Version).U32((uint)(HeaderSize + (BootWorld.Size * Worlds.Count) + (BootSwitch.Size * switches))).U32((uint)Reason).U32(RunOrdinal)
+        var w = new ByteWriter().U32(Version).U32((uint)(HeaderSize + ((BootWorld.Size + Digest.Size) * Worlds.Count) + (BootSwitch.Size * switches))).U32((uint)Reason).U32(RunOrdinal)
             .U64(Sequence).D(Manifest).D(NodePlan).U32(Worlds.Count).U32(0);
         foreach (var x in Worlds) {
             var family = Encoding.UTF8.GetBytes(x.Family);
@@ -35,6 +36,9 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
         }
         foreach (var s in Worlds.SelectMany(x => x.Switches)) {
             w.U64(s.Tick).D(s.Plan);
+        }
+        foreach (var x in Worlds) {
+            w.D(x.Checkpoint);
         }
         return w.ToArray();
     }
@@ -81,8 +85,8 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
         foreach (var c in counts) {
             total += c;
         }
-        Require(size == HeaderSize + ((ulong)BootWorld.Size * n) + ((ulong)BootSwitch.Size * total) && size == (uint)bytes.Length, "size", size,
-            $"{n} worlds and {total} switches take {HeaderSize + ((ulong)BootWorld.Size * n) + ((ulong)BootSwitch.Size * total)} bytes, and it has {bytes.Length}");
+        var whole = HeaderSize + ((ulong)(BootWorld.Size + Digest.Size) * n) + ((ulong)BootSwitch.Size * total);
+        Require(size == whole && size == (uint)bytes.Length, "size", size, $"{n} worlds and {total} switches take {whole} bytes, and it has {bytes.Length}");
         for (var i = 0; i < n; i++) {
             var switches = new List<BootSwitch>();
             for (var k = 0; k < counts[i]; k++) {
@@ -92,6 +96,9 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
                 switches.Add(new BootSwitch(tick, target));
             }
             worlds[i] = worlds[i] with { Switches = switches.ToArray() };
+        }
+        for (var i = 0; i < n; i++) {
+            worlds[i] = worlds[i] with { Checkpoint = r.D("world's checkpoint") };
         }
         return new Boot((BootReason)reason, ordinal, sequence, manifest, plan, worlds.ToArray());
     }

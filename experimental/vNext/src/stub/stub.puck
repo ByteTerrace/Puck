@@ -3,9 +3,10 @@
 // name first), gives the node the HostTable and a read-only boot record, and calls the node's run(host, arena, boot);
 // on 1 it swaps to the plan named by host.next, on 2 it exits for the selector to start the staged stub.
 //
-//   puck run <store> [<server a.b.c.d:port>] [--trial] [--play <family> <recording>]...
+//   puck run <store> [<server a.b.c.d:port>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 //                                                         the launch, from <store>/install; each --play starts that family's
-//                                                         world from a recording instead (spec/release.md §4)
+//                                                         world from a recording instead, with its hot updates and the
+//                                                         checkpoint it resumes after (spec/release.md §4)
 //   puck plan <store> <hash>                              maps a node plan from the store and runs it
 //   puck image <store> <hash> [<ordinal>]                 maps one image with no imports and calls export ordinal as run
 //   puck map <store> <hash>                               maps a plan, counts the unwind rows found, unmaps it, counts again
@@ -101,12 +102,13 @@ entry(start: ptr) -> u32 {
   let has_c = argument(start, 4, c)
   let has_d = argument(start, 5, d)
   if Bytes.equal(verb, "run", 4) and has_a {
-    // run <store> [<server>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]...]...
-    // A play is 768 bytes: the family's 64 bytes and length (u32 at 64), the recording's name at 68, the switch count
-    // (u32 at 100), then up to 16 switches from 104, 40 bytes each (u64 tick, the plan).
+    // run <store> [<server>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+    // A play is 800 bytes: the family's 64 bytes and length (u32 at 64), the recording's name at 68, the switch count
+    // (u32 at 100), up to 16 switches from 104, 40 bytes each (u64 tick, the plan), and the checkpoint at 744 (zero: none).
+    Os.listen_quit()
     var trial = false
     var server = null
-    let plays = stack(12288)
+    let plays = stack(12800)
     var played: u32 = 0
     let word = stack(1024)
     var i: u32 = 3
@@ -117,7 +119,7 @@ entry(start: ptr) -> u32 {
         i = i + 1
       } else {
         if Bytes.equal(word, "--play", 7) {
-          let entry = plays + u64(min(played, 15)) * 768
+          let entry = plays + u64(min(played, 15)) * 800
           let family = stack(1024)
           let digest = stack(1024)
           if played >= 16 or not argument(start, i + 1, family) or not argument(start, i + 2, digest) or not name(digest, entry + 68) { return usage() }
@@ -132,7 +134,7 @@ entry(start: ptr) -> u32 {
             let tick_text = stack(64)
             let plan_text = stack(1024)
             if played == 0 or not argument(start, i + 1, tick_text) or not argument(start, i + 2, plan_text) { return usage() }
-            let entry = plays + u64(min(played - 1, 15)) * 768
+            let entry = plays + u64(min(played - 1, 15)) * 800
             let k = load(u32, entry + 100)
             let tick = Bytes.number(tick_text, Bytes.length(tick_text, 20))
             let previous = if k == 0 then 0 else load(u64, entry + 104 + u64(min(k, 16) - 1) * 40)
@@ -142,6 +144,14 @@ entry(start: ptr) -> u32 {
             if not name(plan_text, at + 8) { return usage() }
             store(u32, entry + 100, k + 1)
             i = i + 3
+            continue
+          }
+          if Bytes.equal(word, "--from", 7) {
+            let checkpoint_text = stack(1024)
+            if played == 0 or not argument(start, i + 1, checkpoint_text) { return usage() }
+            let entry = plays + u64(min(played - 1, 15)) * 800
+            if not Bytes.blank(entry + 744, 32) or not name(checkpoint_text, entry + 744) or Bytes.blank(entry + 744, 32) { return usage() }
+            i = i + 2
             continue
           }
           if i != 3 { return usage() }
@@ -175,7 +185,8 @@ entry(start: ptr) -> u32 {
 }
 
 fn usage() -> u32 {
-  say("puck run <store> [<server>] [--trial] [--play <family> <recording>]... | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
+  say("puck run <store> [<server>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n")
+  say("     | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
   say("     | manifest <file> | certificate <file> | put <store> <file>\n")
   say("     | get <store> <hash> | fetch <store> <server> <hash> [<chunk>] | range <server> <hash> <first> <last>\n")
   say("     | head <server> <channel> [<known> <wait>]\n")
@@ -468,9 +479,10 @@ fn line_value(text: ptr, count: u64, key: ptr) -> ptr {
 }
 
 // A played world for the boot record (spec/release.md §4): the recording (a play, as run parses it) in the store and
-// verified; its tag; the WorldId it carries; commands only (INP21); the family's plan from the manifest; and every plan
-// its scheduled switches name in the store. Writes the 168-byte entry, its switch count at 164; 0, or the exit code after
-// a refusal said why.
+// verified; its tag; the WorldId it carries; commands only (INP21); the family's plan from the manifest; every plan its
+// scheduled switches name in the store; and the checkpoint it resumes after, if any, its world's, with its plan and
+// snapshot in the store. Writes the 200-byte entry, its switch count at 164 and its checkpoint at 168; 0, or the exit code
+// after a refusal said why.
 fn played_world(root: ptr, text: ptr, size: u64, play: ptr, entry: ptr) -> u32 {
   let family = u64(min(load(u32, play + 64), 64))
   let view = stack(8)
@@ -522,14 +534,73 @@ fn played_world(root: ptr, text: ptr, size: u64, play: ptr, entry: ptr) -> u32 {
       return 1
     }
   }
+  if not Bytes.blank(play + 744, 32) {
+    let refused = resumable(root, play + 744, tape + 18)
+    if refused != 0 {
+      Cas.drop(tape)
+      return refused
+    }
+  }
   Bytes.copy(entry + 32, tape + 18, 32)
   Bytes.copy(entry + 64, play + 68, 32)
   store(u32, entry + 96, u32(family))
-  Bytes.fill(entry + 100, 0, 68)
+  Bytes.fill(entry + 100, 0, 100)
   Bytes.copy(entry + 100, play, family)
   store(u32, entry + 164, k)
+  Bytes.copy(entry + 168, play + 744, 32)
   Cas.drop(tape)
   return 0
+}
+
+// A replay's checkpoint (spec/input.md §4): in the store and verified, whole (191 bytes from its tag), of the world given,
+// and its plan and snapshot in the store; 0, or the exit code after a refusal said why.
+fn resumable(root: ptr, checkpoint: ptr, world: ptr) -> u32 {
+  let view = stack(8)
+  let length = stack(8)
+  if Cas.open_object(root, checkpoint, view, length) != 0 {
+    say("refused: the checkpoint ")
+    say_hex(checkpoint, 32)
+    say(" is not in the store, verified\n")
+    return 1
+  }
+  let bytes = load(ptr, view)
+  var refused: u32 = 0
+  if load(u64, length) != 191 or not Bytes.equal(bytes, "puck.checkpoint.v1", 19) {
+    say("refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1\n")
+    refused = 1
+  } else {
+    if not Bytes.equal(bytes + 19, world, 32) {
+      say("refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world\n")
+      refused = 1
+    } else {
+      for k in 0..2 {
+        let named = bytes + (if k == 0 then 95 else 159)
+        if refused == 0 and not Cas.has(root, named) {
+          say(if k == 0 then "refused: the checkpoint's plan " else "refused: the checkpoint's snapshot ")
+          say_hex(named, 32)
+          say(" is not in the store\n")
+          refused = 1
+        }
+      }
+    }
+  }
+  Cas.drop(bytes)
+  return refused
+}
+
+// The checkpoint the install record keeps for the WorldId at world ('checkpoint <WorldId> <hash>'), into out; false for none.
+fn kept_checkpoint(record: ptr, count: u64, world: ptr, out: ptr) -> bool {
+  let id = stack(65)
+  Bytes.hex(id, world, 32)
+  var at: u64 = 0
+  while at < count bound 4096 {
+    if wrap(count - at) > 140 and Bytes.equal(record + at, "checkpoint ", 11) and Bytes.equal(record + at + 11, id, 64) and load(u8, record + at + 75) == 32 {
+      return Bytes.unhex(out, record + at + 76, 32)
+    }
+    while at < count and load(u8, record + at) != 10 bound 4096 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  return false
 }
 
 // Walks a recording's TickInputs (spec/input.md §2) from byte 50: 0 when every tick holds commands only, 1 when a tick
@@ -615,7 +686,8 @@ fn sort_lines(lines: ptr, n: u32) {
   }
 }
 
-// Replaces the install record: its lines but the world lines as they were, then every world line, sorted.
+// Replaces the install record: its lines but the world and checkpoint lines as they were, then every world line, sorted,
+// then the checkpoint lines as they were.
 fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
   let out = Os.reserve(32768)
   var length: u64 = 0
@@ -625,7 +697,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = wrap(wrap(end - at) + 1)
     let piece = min(line, 4096)
-    if not (line > 6 and Bytes.equal(record + at, "world ", 6)) and length < 12288 {
+    if not (line > 6 and Bytes.equal(record + at, "world ", 6)) and not (line > 11 and Bytes.equal(record + at, "checkpoint ", 11)) and length < 12288 {
       Bytes.copy(out + length, record + at, piece)
       length = length + piece
     }
@@ -643,6 +715,17 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
     Bytes.hex(to + 40 + f, entry + 84, 32)
     store(u8, to + 104 + f, 10)
     length = min(length, 16384) + 105 + f
+  }
+  at = 0
+  while at < count bound 4096 {
+    var end = at
+    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
+    let line = wrap(wrap(end - at) + 1)
+    if line > 11 and Bytes.equal(record + at, "checkpoint ", 11) and length < 28672 {
+      Bytes.copy(out + length, record + at, min(line, 4096))
+      length = length + min(line, 4096)
+    }
+    at = wrap(end + 1)
   }
   let written = Cas.write_record(root, "install", out, length)
   Os.release(out)
@@ -1064,9 +1147,9 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32
   }
   if u64(server) != 0 { Host.set_channel(server) }
   // Each replay, checked before anything is written (spec/release.md §4): a refused one leaves the record as it was.
-  let playing = stack(2688)
+  let playing = stack(3200)
   for p in 0..played bound 16 {
-    let refused = played_world(root, text, size, plays + u64(p) * 768, playing + u64(p) * 168)
+    let refused = played_world(root, text, size, plays + u64(p) * 800, playing + u64(p) * 200)
     if refused != 0 { return refused }
   }
   // The worlds to run: each 'world <family> <nonce> <WorldId>' line of the install record keeps a world this machine
@@ -1106,7 +1189,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32
     if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
       var f: u64 = 0
       while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
-      if f > 0 and not has_family(lines, kept, text + at + 6, f) and not has_family_in(plays, played, 768, text + at + 6, f) {
+      if f > 0 and not has_family(lines, kept, text + at + 6, f) and not has_family_in(plays, played, 800, text + at + 6, f) {
         let line = lines + u64(kept) * 128
         Bytes.copy(line, text + at + 6, f)
         store(u32, line + 64, u32(min(f, 64)))
@@ -1128,25 +1211,27 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32
       return 1
     }
   }
-  // The boot record's worlds: each line whose family the manifest gives a plan, but a played family's, which is the
-  // recording's world instead.
-  let worlds = Os.reserve(8192)
+  // The boot record's worlds: each line whose family the manifest gives a plan, with the checkpoint the record keeps for
+  // it, but a played family's, which is the recording's world instead. An entry here is 200 bytes: the boot record's 168,
+  // then the checkpoint (zero: none), which boot puts in the record's trailer.
+  let worlds = Os.reserve(12288)
   var n: u32 = 0
   for i in 0..kept bound 120 {
     let line = lines + u64(i) * 128
     let family = u64(min(load(u32, line + 64), 64))
-    if has_family_in(plays, played, 768, line, family) { continue }
+    if has_family_in(plays, played, 800, line, family) { continue }
     let plan_text = family_plan(text, size, line, family)
-    let entry = worlds + u64(n) * 168
+    let entry = worlds + u64(n) * 200
     if n < 48 and u64(plan_text) != 0 and Bytes.unhex(entry, plan_text, 32) {
       Bytes.copy(entry + 32, line + 84, 32)
       store(u32, entry + 96, u32(family))
       Bytes.copy(entry + 100, line, family)
-      n = n + 1
+      if not kept_checkpoint(record, count, line + 84, entry + 168) { Bytes.fill(entry + 168, 0, 32) }
+      n = wrap(n + 1)
     }
   }
   for p in 0..played bound 16 {
-    Bytes.copy(worlds + u64(min(n, 47)) * 168, playing + u64(p) * 168, 168)
+    Bytes.copy(worlds + u64(min(n, 47)) * 200, playing + u64(p) * 200, 200)
     n = min(wrap(n + 1), 48)
   }
   sort_worlds(worlds, n)
@@ -1157,15 +1242,16 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32
 }
 
 // The boot record (spec/abi.md §1, bootstrap/Formats/Boot.cs), read-only once written: a 96-byte header, then n world
-// entries of 168 bytes (the world plan, the WorldId, the recording or zero, the family's length and its 64 bytes,
-// zero), already sorted by family then identity.
+// entries of 168 bytes (the world plan, the WorldId, the recording or zero, the family's length and its 64 bytes, the
+// switch count), already sorted by family then identity, then each world's switches, then each world's checkpoint.
+// The entries given are 200 bytes: the record's 168, then the checkpoint.
 fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32) -> ptr {
   let count = min(n, 48)
   var total: u64 = 0
   for i in 0..count bound 48 {
-    total = wrap(total + u64(min(load(u32, worlds + u64(i) * 168 + 164), 16)))
+    total = wrap(total + u64(min(load(u32, worlds + u64(i) * 200 + 164), 16)))
   }
-  let size = wrap(96 + 168 * u64(count) + wrap(40 * total))
+  let size = wrap(96 + 200 * u64(count) + wrap(40 * total))
   let pages = (wrap(size + 4095)) / 4096 * 4096
   let record = Os.reserve(pages)
   if u64(record) == 0 { return null }
@@ -1177,15 +1263,15 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
   if u64(manifest) != 0 { Bytes.copy(record + 24, manifest, 32) }
   if u64(node) != 0 { Bytes.copy(record + 56, node, 32) }
   store(u32, record + 88, count)
-  if u64(worlds) != 0 { Bytes.copy(record + 96, worlds, u64(count) * 168) }
+  for i in 0..count bound 48 { Bytes.copy(record + 96 + u64(i) * 168, worlds + u64(i) * 200, 168) }
   // Each world's scheduled switches, in the order of the worlds: a played family's, from its play.
   var at = 96 + 168 * u64(count)
   for i in 0..count bound 48 {
-    let entry = worlds + u64(i) * 168
+    let entry = worlds + u64(i) * 200
     let k = u64(min(load(u32, entry + 164), 16))
     if k > 0 {
       for p in 0..played bound 16 {
-        let play = plays + u64(p) * 768
+        let play = plays + u64(p) * 800
         if load(u32, play + 64) == load(u32, entry + 96) and Bytes.equal(play, entry + 100, u64(min(load(u32, play + 64), 64))) {
           Bytes.copy(record + min(at, 65536), play + 104, k * 40)
         }
@@ -1193,6 +1279,8 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
       at = wrap(at + k * 40)
     }
   }
+  // Then each world's checkpoint, in the order of the worlds.
+  for i in 0..count bound 48 { Bytes.copy(record + min(at, 65536) + u64(i) * 32, worlds + u64(i) * 200 + 168, 32) }
   if not Os.protect(record, pages, false) { return null }
   return record
 }
@@ -1216,17 +1304,17 @@ fn before(a: ptr, b: ptr) -> bool {
   return false
 }
 
-// Sorts n world entries in place (insertion sort: n is at most 48).
+// Sorts n world entries of 200 bytes in place (insertion sort: n is at most 48).
 fn sort_worlds(worlds: ptr, n: u32) {
-  let held = stack(168)
+  let held = stack(200)
   for i in 1..min(n, 48) {
-    Bytes.copy(held, worlds + u64(i) * 168, 168)
+    Bytes.copy(held, worlds + u64(i) * 200, 200)
     var j = i
-    while j > 0 and before(held, worlds + u64(j - 1) * 168) bound 48 {
-      Bytes.copy(worlds + u64(j) * 168, worlds + u64(j - 1) * 168, 168)
+    while j > 0 and before(held, worlds + u64(j - 1) * 200) bound 48 {
+      Bytes.copy(worlds + u64(j) * 200, worlds + u64(j - 1) * 200, 200)
       j = j - 1
     }
-    Bytes.copy(worlds + u64(j) * 168, held, 168)
+    Bytes.copy(worlds + u64(j) * 200, held, 200)
   }
 }
 
@@ -1234,6 +1322,7 @@ fn sort_worlds(worlds: ptr, n: u32) {
 // A swap (run gave 1) closes the gates and waits for every worker to park (Host.swap_begin), maps the plan host.next
 // named, makes it the one that runs (Host.swap_end) and only then unmaps the old one.
 fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first_reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32) -> u32 {
+  Os.listen_quit()
   let host = Host.table(root)
   if u64(host) == 0 {
     say("refused: the HostTable's pages\n")
@@ -1317,7 +1406,10 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
     }
     let result = run(target, host, block, record)
     Os.release(record)
-    if result != 1 { return result }
+    if result != 1 {
+      Os.quit_ended()
+      return result
+    }
     Host.swap_begin()
     Bytes.copy(current, Host.next_plan(), 32)
     reason = 3

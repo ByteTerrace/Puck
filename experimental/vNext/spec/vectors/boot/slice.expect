@@ -1,6 +1,6 @@
 meaning: a fresh node told to run the slice with its seat on a device
 expect: accept
-sha256: 53be31d9647668808a42ba5b35929feeab48821f5d1e1963ab498c3674d3286e
+sha256: ebfe24dc2fc52951e1c5e002ffd037edd1aabb60390a447724c2631e62f7c8eb
 reason: fresh
 run-ordinal: 0
 manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae

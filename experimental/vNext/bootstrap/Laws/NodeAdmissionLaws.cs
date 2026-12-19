@@ -51,9 +51,9 @@ public static class NodeAdmissionLaws {
     [Law("node/boot-schedules")]
     public static void BootSchedules() {
         using var probe = new MappedModules(Node, "Boots");
-        foreach (var name in new[] { "scheduled", "refuse-switch-size", "refuse-switch-order", "refuse-switch-zero" }) {
+        foreach (var name in new[] { "scheduled", "resumed", "refuse-switch-size", "refuse-switch-order", "refuse-switch-zero", "refuse-checkpoint-missing" }) {
             using var bytes = new Room(Hex.ReadVector(File.ReadAllText(Path.Combine(Paths.Vectors, "boot", name + ".hex"))));
-            Assert.Equal(name == "scheduled" ? 1UL : 0UL, probe.Call("Boots", "good", bytes), name);
+            Assert.Equal(name is "scheduled" or "resumed" ? 1UL : 0UL, probe.Call("Boots", "good", bytes), name);
         }
     }
 

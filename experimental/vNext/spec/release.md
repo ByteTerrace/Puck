@@ -112,21 +112,30 @@ manifest <hash>                   the last verified manifest's name
 sequence <n>                      its sequence
 world <family> <nonce> <hash>     zero or more: a world this machine created, with the 32 hex digits of the nonce it
                                   drew at genesis and its WorldId (spec/input.md §1); sorted by family, then nonce
+checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's world resumes after (spec/input.md §4); sorted
+                                  by WorldId, each once
 ```
 
-The `world` lines are why a world keeps its identity. To start a world of a family for the first time, the stub draws
+The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
+(`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
+gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
+boot world (`spec/abi.md` §1) and the world resumes after its tick. A kill leaves the line as it was, so the launch after
+it resumes from the last checkpoint kept, or, with none, at genesis with the same WorldId. To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
 update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
 recording or a checkpoint has no line: that record carries its WorldId. The selector keeps the lines as it finds them.
 
 A replay is a way of running, not installed state, so it is an argument and never a line: `puck run <store> [<server>]
---play <family> <recording> [--switch <tick> <plan>]...`, once per family. The stub checks the recording in the store
+--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`, once per family. The stub checks the recording in the store
 (its name, its tag, commands only, `spec/input.md` §2), takes the WorldId it carries, and puts the recording, that
 WorldId and the scheduled switches in that family's boot world (`spec/abi.md` §1) in place of the record's; it writes no
 world line, so the next plain run is the installed world again. A switch is the authority's decision and not a
 command, so a replay that includes a hot update names it with `--switch`, ticks ascending; every plan it names must be in
 the store, or the run is refused before it starts. Every machine that replays the same arguments switches at the same tick,
-so their hashes agree across the update.
+so their hashes agree across the update. A replay that ends says its checkpoint in the log and keeps no line; `--from`
+names it, and the replay resumes after its tick with the recording's next tick, the switches it names at or before that
+tick behind it. The checkpoint must be in the store, whole, of the recording's world, with its plan and snapshot in the
+store, or the run is refused before it starts.
 
 With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
 shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a

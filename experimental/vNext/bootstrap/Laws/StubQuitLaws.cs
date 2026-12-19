@@ -1,0 +1,194 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Quit and relaunch through the real stub (spec/abi.md §5 entry 28, spec/release.md §4): the stub turns the OS's ways of
+/// asking a process to end (on Windows the event Local\puck-quit-&lt;pid&gt;, as a launcher sets it; on Linux SIGTERM) into
+/// the node's quit, the node checkpoints its worlds and the stub exits 0; the next launch resumes them.
+/// </summary>
+public static partial class StubLaws {
+    /// <summary>A store with this OS's node, the slice and an install record with no world yet; and the golden trace's recording.</summary>
+    static (string Root, byte[] Tape, Recording Recording) NodeStore(string name) {
+        var first = Slices.First.Worlds.Single();
+        var root = Path.Combine(Fresh(name), "store");
+        foreach (var (_, bytes) in MappedModules.Node.Value.Products.Concat(Slices.First.Products)) {
+            Put(root, bytes);
+        }
+        Put(root, NodeLaws.Product.Plan.Encode());
+        Put(root, first.Plan.Encode());
+        var zero = new string('0', 64);
+        var platform = Windows ? "win" : "linux";
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {NodeLaws.Product.Plan.Hash} {NodeLaws.Product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        Put(root, manifest);
+        File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
+        var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
+        var tape = recording.Encode();
+        Put(root, tape);
+        return (root, tape, recording);
+    }
+
+    /// <summary>The stub's lines until one says stop, or it ends, or a minute goes by.</summary>
+    static List<string> Said(Process p, Func<string, bool> stop) {
+        var lines = new List<string>();
+        var watch = Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromSeconds(60)) {
+            var line = p.StandardOutput.ReadLineAsync();
+            if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is null) {
+                break;
+            }
+            lines.Add(line.Result);
+            if (stop(line.Result)) {
+                break;
+            }
+        }
+        return lines;
+    }
+
+    /// <summary>Asks the stub to end as the OS or a launcher does, and gives what it says until it exits, with 0.</summary>
+    static List<string> Quit(Process p) {
+        if (OperatingSystem.IsWindows()) {
+            EventWaitHandle? quit = null;
+            var watch = Stopwatch.StartNew();
+            while (!EventWaitHandle.TryOpenExisting($"Local\\puck-quit-{p.Id}", out quit)) {
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"the stub {p.Id} makes its quit event");
+                Thread.Sleep(20);
+            }
+            using (quit) {
+                quit.Set();
+            }
+        } else {
+            using var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!;
+            kill.WaitForExit();
+            Assert.Equal(0, kill.ExitCode, "kill -TERM");
+        }
+        var rest = Said(p, _ => false);
+        Assert.True(p.WaitForExit(20_000), $"the stub exits within 20 s of the quit; it said:\n{string.Join('\n', rest)}");
+        Assert.Equal(0, p.ExitCode, $"the stub exits 0 after the quit; it said:\n{string.Join('\n', rest)}");
+        return rest;
+    }
+
+    static void Killed(Process p) {
+        p.Kill(true);
+        p.WaitForExit(10_000);
+    }
+
+    /// <summary>The checkpoint a line says the node kept: its name and tick.</summary>
+    static (Digest Name, ulong Tick) KeptBy(IEnumerable<string> lines, string id) {
+        var mark = $"world slice {id}: checkpoint ";
+        var line = lines.Single(l => l.StartsWith(mark, StringComparison.Ordinal));
+        var words = line[mark.Length..].Split(' ');
+        return (Digest.Parse(words[0], "LAW", "checkpoint"), ulong.Parse(words[3].TrimEnd(','), CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// A replay quit at tick 200 and resumed: 'puck run &lt;store&gt; --play slice &lt;recording&gt;' quits after the tick in hand,
+    /// saying its checkpoint and writing nothing in the install record; '--from &lt;checkpoint&gt;' resumes it, and every tick
+    /// line from the next on is the uninterrupted run's (NodeLaws.Model over the real plans).
+    /// </summary>
+    [Law("stub/quit-resume", Slow = true)]
+    public static void QuitResume() {
+        var first = Slices.First.Worlds.Single();
+        var (root, tape, recording) = NodeStore("quit-resume");
+        var head = File.ReadAllText(Path.Combine(root, "install"));
+        var id = Hex(Slice.World)[..8];
+        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004")).Select(s => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}").ToList();
+        bool Ticked(string l) => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal);
+        List<string> before;
+        using (var p = Start("run", root, "--play", "slice", Hex(Digest.Of(tape)))) {
+            try {
+                before = Said(p, l => l == model[200]);
+                Assert.True(before.Contains(model[200]), $"the replay reaches tick 200; it said:\n{string.Join('\n', before.Take(8))}");
+                before.AddRange(Quit(p));
+            } finally {
+                Killed(p);
+            }
+        }
+        var (name, tick) = KeptBy(before, id);
+        var ticks = before.Where(Ticked).ToList();
+        Assert.Equal(string.Join('\n', model.Skip(1).Take((int)tick)), string.Join('\n', ticks), "before the quit, every tick the model's, the last the checkpoint's");
+        Assert.Equal(head, File.ReadAllText(Path.Combine(root, "install")), "a replay's checkpoint is no line of the install record");
+        using var q = Start("run", root, "--play", "slice", Hex(Digest.Of(tape)), "--from", Hex(name));
+        try {
+            var after = Said(q, l => l.Contains("its recording is played", StringComparison.Ordinal));
+            Assert.True(after.Contains($"world slice {id}: resumes after tick {tick} from checkpoint {name}"), $"the relaunch resumes; it said:\n{string.Join('\n', after.Take(8))}");
+            Assert.Equal(string.Join('\n', model.Skip((int)tick + 1)), string.Join('\n', after.Where(Ticked)), $"after tick {tick}, every tick the uninterrupted run's");
+        } finally {
+            Killed(q);
+        }
+    }
+
+    /// <summary>
+    /// An installed world kept across quits (the Deck's "quit, relaunch, state kept"): a quit checkpoints it into the
+    /// install record's line; the next launch resumes it from there, its plan accepted at that tick; a kill keeps no new
+    /// checkpoint, so the launch after it resumes from the same one; and its next quit replaces the line.
+    /// </summary>
+    [Law("stub/quit-installed", Slow = true)]
+    public static void QuitInstalled() {
+        var (root, _, _) = NodeStore("quit-installed");
+        var install = Path.Combine(root, "install");
+        (Digest Name, ulong Tick) Run(Digest? from, bool kill) {
+            using var p = Start("run", root);
+            try {
+                var lines = Said(p, l => l.Contains(": accepted ", StringComparison.Ordinal));
+                var world = InstallRecord.Parse(File.ReadAllText(install)).Worlds.Single().World;
+                var id = Hex(world)[..8];
+                if (from is { } f) {
+                    var resumed = lines.SingleOrDefault(l => l.StartsWith($"world slice {id}: resumes after tick ", StringComparison.Ordinal) && l.EndsWith($" from checkpoint {f}", StringComparison.Ordinal));
+                    Assert.True(resumed is not null, $"the launch resumes from {f}; it said:\n{string.Join('\n', lines)}");
+                    var tick = resumed![$"world slice {id}: resumes after tick ".Length..].Split(' ')[0];
+                    Assert.Equal($"world slice {id}: accepted {tick}", lines[^1], "its plan is accepted at the checkpoint's tick");
+                } else {
+                    Assert.Equal($"world slice {id}: accepted 0", lines[^1], "a world with no checkpoint begins at genesis");
+                }
+                Thread.Sleep(1000);
+                if (kill) {
+                    Killed(p);
+                    return default;
+                }
+                var kept = KeptBy(Quit(p), id);
+                Assert.True(kept.Tick > 30, $"a second of ticks before the quit, not {kept.Tick}");
+                var record = InstallRecord.Parse(File.ReadAllText(install));
+                Assert.Equal(new InstalledCheckpoint(world, kept.Name).Line, string.Concat(record.Checkpoints.Select(c => c.Line)), "the install record keeps the world's checkpoint");
+                return kept;
+            } finally {
+                Killed(p);
+            }
+        }
+        var one = Run(null, kill: false);
+        Run(one.Name, kill: true);
+        Assert.Equal(one.Name, InstallRecord.Parse(File.ReadAllText(install)).Checkpoints.Single().Checkpoint, "a kill keeps no checkpoint");
+        var two = Run(one.Name, kill: false);
+        Assert.True(two.Tick > one.Tick, $"the world went on from tick {one.Tick} to {two.Tick}");
+        Run(two.Name, kill: true);
+    }
+
+    /// <summary>
+    /// A kill with no checkpoint (SIGKILL, TerminateProcess): the next launch starts the world at tick 0 again, with the
+    /// identity the install record gave it.
+    /// </summary>
+    [Law("stub/kill-restart", Slow = true)]
+    public static void KillRestart() {
+        var (root, _, _) = NodeStore("kill-restart");
+        var install = Path.Combine(root, "install");
+        Digest? world = null;
+        for (var run = 0; run < 2; run++) {
+            using var p = Start("run", root);
+            try {
+                var lines = Said(p, l => l.Contains(": accepted ", StringComparison.Ordinal));
+                var record = InstallRecord.Parse(File.ReadAllText(install));
+                world ??= record.Worlds.Single().World;
+                Assert.Equal(world, record.Worlds.Single().World, "the world keeps its identity");
+                Assert.True(record.Checkpoints.Count == 0, "a killed node keeps no checkpoint");
+                Assert.Equal($"world slice {Hex(world.Value)[..8]}: accepted 0", lines.LastOrDefault(), $"launch {run + 1} begins the world at genesis; it said:\n{string.Join('\n', lines)}");
+                Assert.True(!lines.Any(l => l.Contains(" resumes ", StringComparison.Ordinal)), "and resumes nothing");
+                Thread.Sleep(500);
+            } finally {
+                Killed(p);
+            }
+        }
+    }
+}
