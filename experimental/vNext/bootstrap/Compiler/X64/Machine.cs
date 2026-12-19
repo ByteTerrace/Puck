@@ -414,6 +414,12 @@ public sealed partial class Selector {
         if (p.Index is { IsConstant: true } n && (long)n.Constant * p.Scale + past is >= int.MinValue and <= int.MaxValue and var whole && (long)n.Constant is >= int.MinValue and <= int.MaxValue) {
             (p, past) = (p with { Index = null }, whole);
         }
+        if (Moved(p.From, past) is null && (p.From.IsSymbol && p.Index is null || p.From.IsBuffer && past is < -(1 << 30) or > 1 << 30)) {
+            // To the processor each is a place and a displacement already, so a far step from one would be two in one field: it starts from a register.
+            var held = Operand.Reg(made.New(Kind.Ptr));
+            Add(new Operation(Code.Address, [held.Register], [Operand.Memory(1, null, 1, 0), p.From]));
+            p = p with { From = held };
+        }
         if (Moved(p.From, past) is { } near) {
             (p, past) = (p with { From = near }, 0);
         } else if (past is < int.MinValue or > int.MaxValue) {
