@@ -100,7 +100,9 @@ off    field
 ```
 
 The last 32 bytes of every version of the record are that digest, and nothing is believed before it holds. The record is the copy with
-the higher number. A copy that is missing or damaged leaves the other, and the next change writes both again. Where one cannot be read
+the higher number. Equal numbers with different digests leave no way to choose. If they still disagree under the lock,
+refuse both (`REL17`) and ask the player to restore a matching pair. A missing or damaged copy leaves the other,
+and the next change writes both again. Where one cannot be read
 now, or has a whole digest and another version, nothing is read from the other: it says what was true before, and a world that went on
 from there would lose what was played since. With neither copy whole nothing starts (`REL17`), and the message says that the saves are
 still there, and where. Only a store with no whole record and an empty `saves/` is installed into.
@@ -129,10 +131,11 @@ Contention and a full or read-only store do not by themselves mean the disk lack
 ### Replacing the record
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
-   `lock` for a single change. Under `lock`, compare the record's number with that of the copy used to prepare the
+   `lock` for a single change. Under `lock`, compare the record's number and digest with those of the copy used to prepare the
    change. On mismatch retry from the new record. Even first install checks absence under this lock.
 2. Sync the copy relied on, since a writer killed before its flush can have left it in memory alone. Write the other
-   in place and sync it and the root directory: now the change is made. Then write the copy relied on in the same way.
+   in place (recreate an overlong damaged copy so nothing follows the digest) and sync it and the root directory:
+   now the change is made. Then write the copy relied on in the same way.
    Whatever cuts this short costs one of the two copies, and the one left is the old record or the new.
 3. If the sync of the first copy fails, its bytes can be read back and still not be on the disk. Write zeros over its tag and
    sync those, and the change is refused (`REL23`). If that fails too, nobody can say which record the next launch
@@ -142,7 +145,8 @@ Contention and a full or read-only store do not by themselves mean the disk lack
    write (`REL23`). Never bypass the lock on timeout. Release `lock` before waiting for a child.
 
 A record written in place needs no new space where the disk writes over old bytes (ext4, NTFS), so there a full disk can still
-record a trial's end. btrfs and ReFS write changed blocks elsewhere and can refuse. exFAT has not been tried.
+record a trial's end. btrfs and ReFS write changed blocks elsewhere and can refuse. The life of an install
+holds on NTFS, ReFS, ext4 and btrfs, and on exFAT under Linux; exFAT under Windows has not been tried.
 
 Other files are renamed into place from a flushed temporary one. Linux syncs the directories. Windows sets the name through the
 file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileRenameInfo`).
@@ -151,7 +155,8 @@ file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileR
 
 The stub draws a nonce for each new device family and records its identity before `run`. Its federation is the SHA-256 of the root key in the stub, and its maker is zero, since nobody has a key yet. A same-stub update writes
 new identities with the release so a full disk cannot separate them. No identity is evicted. At 120 worlds a new
-family blocks the update or, for an already installed release, the launch (`REL33`).
+family blocks the update or, for an already installed release, the launch (`REL33`). Updates count every family,
+including those replaced by recordings for this launch.
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
 exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
