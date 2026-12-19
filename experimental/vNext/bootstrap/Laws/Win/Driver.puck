@@ -98,8 +98,6 @@ struct Report {
   resized: u64                           // and once resized
   second: u32                            // the second window's size event
   extent: u64                            // the swapchain's at the end
-  samples: [u32; 9]                      // of each of three views, the two centroids and the corner
-  passes: [u32; 3]                       // of three passes over each other: the first alone, the second over it, and alone
   pixel: u32                             // of the client, as the desktop shows it
   builds_at: [u32; 2]                    // the swapchains built when each resize was asked
   refused: u32                           // presents that failed
@@ -136,7 +134,7 @@ export fn worker(host: Host, n: &State, argument: u64) -> u32 {
   let at = ptr(n.memory)
   if argument == 1 {
     while n.stopping == 0 bound 1000000 {
-      Swapchains.work(host, &Memory(at).gpu.device, &Memory(at).gpu.swapchains, Memory(at).gpu.timeline)
+      Swapchains.work(host, &Memory(at).gpu.device, &Memory(at).gpu.swapchains)
     }
     n.stopped = 1
   } else {
@@ -204,32 +202,14 @@ fn device_events(host: Host, os: ptr, q: ptr, window: ptr, out: &Report) -> bool
   return true
 }
 
-fn views(host: Host, g: &Gpu.Block, r: ptr, out: &Report) -> bool {
-  if not Drawing.offscreen(&g.device, &g.drawing, 256, 256) { return false }
-  for i in 0..3 {
-    store(u64, r, if i == 2 then 0 else 4)
-    store(u64, r + 64, 1)
-    store(u64, r + 72, 7)
-    store(u32, r + 116, if i == 0 then 1 else 0)
-    store(i64, r + 144, 32768)
-    store(i64, r + 152, 32768)
-    Drawing.begin_view(&g.device, &g.drawing)
-    if Drawing.execute(host, &g.device, &g.drawing, &g.drawing.offscreen.view, 0, r, 7 * 65536 + 32768) != Drawing.Drawn.whole { return false }
-    let pixels = Drawing.end_view(&g.device, &g.drawing)
-    if pixels == null { return false }
-    if test == 5 {
-      out.passes[0] = load(u32, pixels + (109 * 256 + 128) * 4)
-      out.passes[1] = load(u32, pixels + (132 * 256 + 138) * 4)
-      out.passes[2] = load(u32, pixels + (147 * 256 + 160) * 4)
-      return true
-    }
-    out.samples[i * 3] = load(u32, pixels + (158 * 256 + 160) * 4)
-    out.samples[i * 3 + 1] = load(u32, pixels + (190 * 256 + 192) * 4)
-    out.samples[i * 3 + 2] = load(u32, pixels + (26 * 256 + 26) * 4)
-  }
-  if test != 1 { store(u64, r, 4) }
+/// One publication at rest, or none yet (test 1).
+fn still(r: ptr) {
+  store(u64, r, if test == 1 then 0 else 4)
+  store(u64, r + 64, 1)
+  store(u64, r + 72, 7)
   store(u32, r + 116, 1)
-  return true
+  store(i64, r + 144, 32768)
+  store(i64, r + 152, 32768)
 }
 
 fn drain(host: Host, at: ptr) {
@@ -274,12 +254,7 @@ fn session(host: Host, n: &State, at: ptr, window: ptr) -> bool {
     return false
   }
   for i in 0..32 { store(u8, r + 80 + i, schema[i]) }
-  if test != 3 and not views(host, &Memory(at).gpu, r, &Memory(at).report) { host.log("views failed", 12) return false }
-  if test == 5 {
-    Gpu.close(&Memory(at).gpu)
-    host.release(p)
-    return true
-  }
+  if test != 3 { still(r) }
   if test == 3 { moving(r) }
   n.memory = u64(at)
   if host.thread(1, 1, 1048576) == 0 or host.thread(1, 2, 1048576) == 0 { return false }

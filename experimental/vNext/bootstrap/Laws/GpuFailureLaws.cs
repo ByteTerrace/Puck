@@ -31,7 +31,6 @@ public static unsafe partial class GpuCallLaws {
         }
 
         public long Prepare() => Driver.Call("Drawing", "prepare", Driver.Table, Device, Drawing, 0, program, length, 16, schema);
-        public bool Target() => (Driver.Call("Drawing", "offscreen", Device, Drawing, 256, 128) & 1) != 0;
         public bool Begin() => (Driver.Call("Gpu", "begin_frame", Driver.Table, block) & 1) != 0;
         public void Draw(string view, long tick) => Assert.Equal(0L, Driver.Call("Drawing", "execute", Driver.Table, Device, Drawing, Gpu.At(view), 0, region, tick << 16), "draw");
         public bool Present() => (Driver.Call("Gpu", "present", Driver.Table, block) & 1) != 0;
@@ -45,7 +44,7 @@ public static unsafe partial class GpuCallLaws {
             Driver.Window = (960, 540);
             Driver.Call("Swapchains", "resized", Gpu.At("swapchains"));
         }
-        public void Work() => Driver.Apart(() => Driver.Call("Swapchains", "work", Driver.Table, Device, Gpu.At("swapchains"), (long)Gpu["timeline"]));
+        public void Work() => Driver.Apart(() => Driver.Call("Swapchains", "work", Driver.Table, Device, Gpu.At("swapchains")));
         public void Frame() {
             Assert.True(Begin(), "the frame begins");
             Draw("view", 7);
@@ -73,21 +72,6 @@ public static unsafe partial class GpuCallLaws {
         w.Frame();
         w.Frame();
         Assert.Equal(2UL, w.Gpu["swapchains.builds"], "one replacement on restore");
-    }
-
-    [Law("gpu/view-still-busy")]
-    public static void ViewStillBusy() {
-        using var w = new Window();
-        Assert.Equal(0L, w.Prepare(), "prepare");
-        Assert.True(w.Target(), "target");
-        w.Driver.Call("Drawing", "begin_view", w.Device, w.Drawing);
-        w.Draw("drawing.offscreen.view", 7);
-        w.Driver.Fail = "vkWaitForFences";
-        Assert.Equal(0L, w.Driver.Call("Drawing", "end_view", w.Device, w.Drawing), "no pixels while busy");
-        Assert.Equal(0UL, w.Gpu["drawing.offscreen.view.commands"], "recording ended even on timeout");
-        w.Driver.Call("Drawing", "begin_view", w.Device, w.Drawing);
-        w.Draw("drawing.offscreen.view", 7);
-        Assert.True(w.Driver.Call("Drawing", "end_view", w.Device, w.Drawing) != 0, "drain before recording again");
     }
 
     [Law("gpu/failed-frames-never-release")]
@@ -327,37 +311,11 @@ public static unsafe partial class GpuCallLaws {
         Assert.True(pushed.Contains("32 bytes 0000003f000080bf", StringComparison.Ordinal), $"halfway to (1, -2) is (0.5, -1), got {pushed}");
     }
 
-    [Law("gpu/window-and-view")]
-    public static void WindowAndView() {
-        using var w = new Window();
-        Assert.Equal(0L, w.Prepare(), "prepare");
-        Assert.True(w.Target() && w.Begin(), "both targets");
-        w.Draw("view", 7);
-        w.Driver.Call("Drawing", "begin_view", w.Device, w.Drawing);
-        w.Draw("drawing.offscreen.view", 8);
-        Assert.True(w.Driver.Call("Drawing", "end_view", w.Device, w.Drawing) != 0, "readback");
-        Assert.True(w.Present(), "present window");
-        Assert.Equal(7UL << 16, w.Gpu["pacer.records[1].world"], "the window's time is its own");
-    }
-
-    [Law("gpu/offscreen-failed")]
-    public static void OffscreenFailed() {
-        using var w = new Window();
-        var before = w.Driver.Objects;
-        foreach (var call in new[] { "vkBindImageMemory", "vkCreateImageView", "vkCreateBuffer", "vkAllocateMemory", "vkBindBufferMemory", "vkMapMemory" }) {
-            w.Driver.Fail = call;
-            Assert.True(!w.Target(), call);
-            Assert.Equal(before, w.Driver.Objects, $"release the partial target after {call}");
-        }
-        Assert.True(w.Target(), "one target works after the failures");
-        Assert.True(!w.Target(), "a second does not overwrite the first");
-    }
-
     [Law("gpu/open-failed")]
     public static void OpenFailed() {
         foreach (var call in new[] { "vkCreateInstance", "vkEnumeratePhysicalDevices", "vkCreateDevice", "vkGetPhysicalDeviceSurfaceFormatsKHR", "vkCreateCommandPool",
             "vkAllocateCommandBuffers", "vkCreateSemaphore", "vkCreateFence", "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", "vkCreateSwapchainKHR", "vkGetSwapchainImagesKHR", "vkCreateImageView" }) {
-            using var s = new GpuStandIn(new()) { Fail = call, After = call == "vkCreateFence" ? 34 : 0 };
+            using var s = new GpuStandIn(new()) { Fail = call, After = call == "vkCreateFence" ? 33 : 0 };
             var area = s.Room((int)s.Call("Frames", "room"));
             Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 1, $"opening fails at {call}");
             Assert.Equal(0, s.Objects, $"release everything after {call}");

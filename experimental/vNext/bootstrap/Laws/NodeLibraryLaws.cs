@@ -505,7 +505,7 @@ public static unsafe class NodeLibraryLaws {
             var slot = Read(pinned);
             Assert.Equal((t, t, 1u, 1u, Plans.Slice.PresentSchema), (slot.Publication, slot.Tick, slot.Pins, slot.Flags, slot.Schema), $"the slot of tick {t}");
             Assert.True(slot.Previous.All(b => b == t - 1) && slot.Current.All(b => b == t), "both halves");
-            Assert.Equal((PresentSlot.Latest(t, (int)((pinned - region - 64) / PresentSlot.Stride(P))), t), (*(ulong*)region.At, Call("Presents", "tick_of", pinned)), "the word that names it");
+            Assert.Equal((PresentSlot.Latest(t, (int)((pinned - region - 64) / PresentSlot.Stride(P))), t), (*(ulong*)region.At, *(ulong*)(pinned + 8)), "the word that names it");
             Call("Presents", "unpin", pinned);
             Assert.Equal(0u, Read(pinned).Pins, "and its pin is given back");
         }
@@ -519,7 +519,7 @@ public static unsafe class NodeLibraryLaws {
         Publish(21);
         Publish(22, false);
         var newest = (long)Call("Presents", "pin", region, P);
-        Assert.Equal(21UL, Call("Presents", "tick_of", newest), "the newest is still the last published");
+        Assert.Equal(21UL, *(ulong*)(newest + 8), "the newest is still the last published");
         Call("Presents", "unpin", newest);
         Call("Presents", "unpin", held);
         Publish(23);

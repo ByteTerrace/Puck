@@ -22,15 +22,13 @@ public static unsafe partial class GpuCallLaws {
         public IReadOnlyDictionary<int, (uint, uint)> Sizes { get; init; } = new Dictionary<int, (uint, uint)>();
         /// <summary>The frames at which the scene changes, so that its frame program is prepared beside the one drawn.</summary>
         public int[] Switches { get; init; } = [];
-        /// <summary>Whether it ends with views that are not the screen, read back.</summary>
-        public bool Views { get; init; }
     }
 
     static readonly Session[] Sessions = [
         new("timed", "every extension, on a display the system tells of", new() {
             Acquires = new Dictionary<int, int> { [27] = -1000001004, [31] = 2, [35] = 1000001003 }, Presents = new Dictionary<int, int> { [20] = 1000001003, [21] = 1000001003, [38] = -1000001004 },
-        }, 52, true) { Sizes = new Dictionary<int, (uint, uint)> { [10] = (960, 540) }, Switches = [14, 44], Views = true },
-        new("bare", "no optional extension, nothing known of the display, and swapchains retired by the timeline", new() { Cycle = 0, Optional = false, Statistics = false, AnySize = true, Images = 2, Formats = [43], Presents = new Dictionary<int, int> { [6] = -1000001004 } }, 14, true),
+        }, 52, true) { Sizes = new Dictionary<int, (uint, uint)> { [10] = (960, 540) }, Switches = [14, 44] },
+        new("bare", "no optional extension, nothing known of the display, and swapchains retired without fences", new() { Cycle = 0, Optional = false, Statistics = false, AnySize = true, Images = 2, Formats = [43], Presents = new Dictionary<int, int> { [6] = -1000001004 } }, 14, true),
         new("waited", "nothing known of the display, so that the wait for the present before paces", new() { Cycle = 0 }, 340, false) { Sizes = new Dictionary<int, (uint, uint)> { [60] = (800, 450), [130] = (1024, 600) }, Switches = [40, 90, 200] },
         new("suboptimal", "a driver that calls each swapchain suboptimal until it is replaced", new() {
             Acquires = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003), Presents = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003),
@@ -89,9 +87,6 @@ public static unsafe partial class GpuCallLaws {
                 s.Clock += 300_000;                        // what the node does between
                 s.Apart(() => s.Call("Frames", "swapchain", s.Table, area));
             }
-            if (session.Views) {
-                Views(s, area + layout["gpu.device"], area + layout["gpu.drawing"], area + layout["gpu.drawing.offscreen.view"], region);
-            }
             s.Lines.Add("close");
             s.Call("Frames", "ended", area);
             s.Call("Frames", "ended", area);
@@ -119,14 +114,6 @@ public static unsafe partial class GpuCallLaws {
         (*(long*)(slot + 64), *(long*)(slot + 72)) = ((long)(t - 1) * 655, -(long)(t - 1) * 327);
         (*(long*)(slot + 80), *(long*)(slot + 88)) = ((long)t * 655, -(long)t * 327);
         *(ulong*)region = (t << 2) | (t % 3);
-    }
-
-    static void Views(GpuStandIn s, nint device, nint drawing, nint view, nint region) {
-        s.Lines.Add("view");
-        Assert.Equal(1L, s.Call("Drawing", "offscreen", device, drawing, 256, 128) & 1, "an offscreen target");
-        s.Call("Drawing", "begin_view", device, drawing);
-        Assert.Equal(0L, s.Call("Drawing", "execute", s.Table, device, drawing, view, 1, region, (40 << 16) + 32768), "the program of three passes is recorded");
-        Assert.True(s.Call("Drawing", "end_view", device, drawing) != 0, "the pixels are mapped");
     }
 
     /// <summary>

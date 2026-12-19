@@ -11,6 +11,7 @@ import Drawing
 import Gpu
 import Os
 import Pacer
+import Presents
 import Swapchains
 import Device
 
@@ -102,7 +103,7 @@ export fn open(host: Host, a: &Area, ring: ptr) -> bool {
 export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
-  Swapchains.work(host, &a.gpu.device, &a.gpu.swapchains, a.gpu.timeline)
+  Swapchains.work(host, &a.gpu.device, &a.gpu.swapchains)
   prepare(host, &a)
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
@@ -268,16 +269,12 @@ fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
 
 /// The newest slot, pinned while read (spec/layout.md §10).
 fn report_slot(l: &Line, region: ptr, present: u32) {
-  let latest = load(u64, region)
-  let p = u64(min(present, 1024))
-  let half = (p + 7) & 0xFFFFFFFFFFFFFFF8
-  let stride = (64 + half + p + 63) & 0xFFFFFFFFFFFFFFC0
-  let s = region + 64 + (latest & 3) * stride
-  let pinned = add(u32, s + 48, 1)
-  let tick = load(u64, s + 8)
-  let x = if p >= 16 then load(i64, s + 64 + half) else 0
-  let y = if p >= 16 then load(i64, s + 64 + half + 8) else 0
-  let unpinned = add(u32, s + 48, 0xFFFFFFFF)
+  let slot = Presents.pin(region, present)
+  let there = slot != null and present >= 16
+  let tick = if slot != null then Presents.Slot(slot).tick else 0
+  let x = if there then load(i64, Presents.after(slot, present)) else 0
+  let y = if there then load(i64, Presents.after(slot, present) + 8) else 0
+  if slot != null { Presents.unpin(slot) }
   digits(&l, tick)
   text(&l, " pos ")
   signed(&l, x)

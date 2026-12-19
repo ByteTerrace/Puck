@@ -87,8 +87,6 @@ public static unsafe class GpuLinuxLaws {
         return r;
     }
 
-    static byte Srgb(float v) => (byte)Math.Round(255 * (v <= 0.0031308f ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055));
-
     sealed class Session : IDisposable {
         public OsLinuxLaws.Loaded Os { get; }
         /// <summary>The GPU modules' block (Gpu.Block), and what is in it by the names the source has.</summary>
@@ -131,7 +129,7 @@ public static unsafe class GpuLinuxLaws {
         public long In(string module, string export, params long[] args) => Os.In(module, export, args);
 
         /// <summary>One step of the swapchain worker.</summary>
-        public void Work() => In("Swapchains", "work", Os.Table, Device, Swapchains, (long)Gpu["timeline"]);
+        public void Work() => In("Swapchains", "work", Os.Table, Device, Swapchains);
         /// <summary>The frame's parts, as the node's frame thread calls them.</summary>
         public void Pace() => In("Gpu", "pace", Os.Table, memory);
         public bool Begin() => (In("Gpu", "begin_frame", Os.Table, memory) & 1) != 0;
@@ -139,13 +137,6 @@ public static unsafe class GpuLinuxLaws {
         public bool Present() => (In("Gpu", "present", Os.Table, memory) & 1) != 0;
         /// <summary>The swapchain's extent.</summary>
         public (ulong Width, ulong Height) Extent { get { var c = $"swapchains.chains[{Gpu["swapchains.current"] & 3}]"; return (Gpu[$"{c}.width"], Gpu[$"{c}.height"]); } }
-
-        /// <summary>A view into the offscreen target: begun, the program of slot 0 recorded into it, and what that came to.</summary>
-        public long View(nint region, long at) {
-            In("Drawing", "begin_view", Device, Drawing);
-            return In("Drawing", "execute", Os.Table, Device, Drawing, Gpu.At("drawing.offscreen.view"), 0, region, at);
-        }
-        public nint EndView() => (nint)In("Drawing", "end_view", Device, Drawing);
 
         /// <summary>prepare with the slice plan's present size and schema.</summary>
         public long Prepare(nint program, int length) {
@@ -166,70 +157,6 @@ public static unsafe class GpuLinuxLaws {
         }
     }
 
-    /// <summary>
-    /// The slice's shape drawn by the gpu module's executor into an offscreen view of 256 x 256 in the swapchain's format
-    /// (B8G8R8A8_SRGB): pos interpolated at alpha 1/2 between the slot's halves, then the current half alone when the
-    /// slot says the previous half is not valid. Tolerance: each channel within 2 of the sRGB encoding of the linear
-    /// colour, sampled at least 2 pixels inside the triangle (whose corners are at + 0.1 x (-0.5, -0.5), (0, 0.5),
-    /// (0.5, -0.5)) and 10 pixels outside it.
-    /// </summary>
-    [Law("gpu-linux/shape", Alone = true, Slow = true)]
-    public static void Shape() {
-        using var s = new Session(320, 180);
-        var (program, bytes) = SliceProgram();
-        var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
-        bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
-        try {
-            Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: the pipeline built and checked for spills (0 ready, 2 FRM02)");
-            Assert.Equal(1L, s.In("Drawing", "offscreen", s.Device, s.Drawing, 256, 256) & 1, "an offscreen target");
-            byte[] shape = [Srgb(1f), Srgb(0.6f), Srgb(0.1f)];
-            byte[] clear = [Srgb(program.Clear[0]), Srgb(program.Clear[1]), Srgb(program.Clear[2])];
-            byte[] Draw(nint region, uint alpha) {
-                Assert.Equal(0L, s.View(region, (7 << 16) + alpha), "execute");
-                if (Environment.GetEnvironmentVariable(FaultVariable) is { Length: > 0 } fault) {
-                    // Drawing.transition from what the target is not in: after no write of its colour (0, acquired), or in a copy's layout (2)
-                    s.In("Drawing", "transition", s.Device, (long)s.Gpu["drawing.offscreen.view.commands"], (long)s.Gpu["drawing.offscreen.view.image"], fault == "write" ? 0 : 2, 1);
-                }
-                var px = s.EndView();
-                Assert.True(px != 0, "end_view gives the pixels");
-                return new ReadOnlySpan<byte>((void*)px, 256 * 256 * 4).ToArray();
-            }
-            void Near(byte[] pixels, byte[] rgb, double x, double y, string what) {
-                var (px, py) = ((int)Math.Round((x + 1) / 2 * 256), (int)Math.Round((y + 1) / 2 * 256));
-                var at = (py * 256 + px) * 4;
-                var got = new[] { pixels[at + 2], pixels[at + 1], pixels[at] };     // BGRA
-                Assert.True(rgb.Zip(got).All(c => Math.Abs(c.First - c.Second) <= 2), $"{what} at pixel ({px}, {py}): expected {Convert.ToHexString(rgb)}, got {Convert.ToHexString(got)} (within 2 per channel)");
-            }
-            // the triangle's centroid is at + (0, -1/60)
-            var lerped = Region((0, 0), (0.5, 0.5), true);
-            var a = Draw(lerped, 32768);
-            Near(a, shape, 0.25, 0.25 - 1 / 60.0, "interpolated: the shape at at = (0.25, 0.25)");
-            Near(a, clear, 0.5, 0.5 - 1 / 60.0, "interpolated: nothing at the current pos");
-            Near(a, clear, -0.8, -0.8, "interpolated: the clear colour in a corner");
-            var current = Region((0, 0), (0.5, 0.5), false);
-            var b = Draw(current, 32768);
-            Near(b, shape, 0.5, 0.5 - 1 / 60.0, "previous half not valid: the shape at the current pos");
-            Near(b, clear, 0.25, 0.25 - 1 / 60.0, "previous half not valid: nothing at the interpolated pos");
-            var empty = (nint)NativeMemory.AllocZeroed(64 + 3 * 128);
-            var c = Draw(empty, 32768);
-            Near(c, clear, 0.25, 0.25 - 1 / 60.0, "nothing published: no shape");
-            // a slot of another schema is not read (spec/layout.md §10): FRM09, and no present fields drawn
-            var foreign = Region((0, 0), (0.5, 0.5), true, Digest.Of([1, 2, 3]));
-            Assert.Equal(3L, s.View(foreign, (7 << 16) + 32768), "execute refuses a slot of another schema (3, FRM09)");
-            var dpx = s.EndView();
-            var d = new ReadOnlySpan<byte>((void*)dpx, 256 * 256 * 4).ToArray();
-            Near(d, clear, 0.25, 0.25 - 1 / 60.0, "another schema: no shape");
-            Near(d, clear, 0.5, 0.5 - 1 / 60.0, "another schema: no shape at the current pos either");
-            Assert.True(OsLinuxLaws.Lines.Any(l => l.StartsWith("FRM09", StringComparison.Ordinal)), "FRM09 is logged");
-            NativeMemory.Free((void*)foreign);
-            Console.WriteLine($"shape: drawn and read back on {Session.Named}; features 0x{s.Features:x}");
-            NativeMemory.Free((void*)lerped);
-            NativeMemory.Free((void*)current);
-            NativeMemory.Free((void*)empty);
-        } finally {
-            NativeMemory.Free((void*)p);
-        }
-    }
 
     /// <summary>
     /// The frame session on the window, as the node runs it, on three threads: the frame thread (begin_frame, execute with
@@ -405,7 +332,7 @@ public static unsafe class GpuLinuxLaws {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: no session for gamescope to nest in");
         }
-        var lines = ChildRun.Of([.. ChildRun.Only("gpu-linux/present", "gpu-linux/shape"), "os-linux/"], start => start.Environment[ChildVariable] = "1", ["/usr/bin/gamescope", "-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", OsLinuxLaws.NestedRate(), "--"]).Lines;
+        var lines = ChildRun.Of([.. ChildRun.Only("gpu-linux/present"), "os-linux/"], start => start.Environment[ChildVariable] = "1", ["/usr/bin/gamescope", "-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", OsLinuxLaws.NestedRate(), "--"]).Lines;
         var mine = lines.Where(l => l.StartsWith("present", StringComparison.Ordinal) || l.StartsWith("stall: ", StringComparison.Ordinal) || l.StartsWith("display:", StringComparison.Ordinal) || l.StartsWith("pass ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
         foreach (var l in mine) {
             Console.WriteLine("gamescope: " + l);
@@ -415,9 +342,8 @@ public static unsafe class GpuLinuxLaws {
     }
 
     /// <summary>
-    /// The shape, present and switch laws again under the Khronos validation layer with synchronization
-    /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature). That it would is shown
-    /// first, by two planted faults.
+    /// The present and switch laws again under the Khronos validation layer with synchronization validation, in a child process: they hold and the layer
+    /// reports nothing (no hazard, no missing feature).
     /// </summary>
     [Law("gpu-linux/validated", Alone = true, Slow = true)]
     public static void Validated() {
@@ -429,37 +355,25 @@ public static unsafe class GpuLinuxLaws {
         if (!manifests.Any(File.Exists)) {
             throw new LawFailure("not run: the Khronos validation layer is not installed");
         }
-        // No report says something only of a layer that is there and sees: each planted fault is reported.
-        foreach (var (fault, report) in new[] { ("write", "SYNC-HAZARD-WRITE-AFTER-WRITE"), ("layout", "VUID-VkImageMemoryBarrier2-oldLayout-01197") }) {
-            var planted = Validating(fault, "gpu-linux/shape");
-            Assert.True(planted.Reports.Any(l => l.Contains(report, StringComparison.Ordinal)), $"the layer reports the planted fault '{fault}' as {report}: {planted.Reports.Count} reports; {planted.Run.Summary}");
-        }
-        var (child, reports, watched) = Validating(null, "gpu-linux/shape", "gpu-linux/present", "gpu-linux/switch");
+        var (child, reports, watched) = Validating("gpu-linux/present", "gpu-linux/switch");
         Assert.True(reports.Count == 0, $"the validation layer reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
-        Console.WriteLine($"validated: {child.Summary}; no validation reports, from {watched} instances with synchronization validation; two planted faults are reported");
-        Assert.True(child.Held(3), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
-        Assert.True(watched >= 3, $"each of the three laws' instances has the layer, with synchronization validation on ({watched} say so)");
+        Console.WriteLine($"validated: {child.Summary}; no validation reports, from {watched} instances with synchronization validation");
+        Assert.True(child.Held(2), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
+        Assert.True(watched >= 2, $"each of the two laws' instances has the layer, with synchronization validation on ({watched} say so)");
     }
 
     /// <summary>Laws in a child under the Khronos layer with synchronization validation: what it reports, and how many instances say it watches them.</summary>
-    static (ChildRun Run, List<string> Reports, int Watched) Validating(string? fault, params string[] laws) {
+    static (ChildRun Run, List<string> Reports, int Watched) Validating(params string[] laws) {
         var child = ChildRun.Of(ChildRun.Only(laws), start => {
             start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
             start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
             start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,info";
             start.Environment[ChildVariable] = "1";
-            if (fault is not null) {
-                start.Environment[FaultVariable] = fault;
-            }
         });
         return (child, [.. child.Lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) || l.StartsWith("Validation Warning", StringComparison.Ordinal))],
             // each instance says what is on, older layers by the feature's name and 1.4.370 as an item of its list
             child.Lines.Count(l => l.Contains("VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT", StringComparison.Ordinal) || l.Trim() == "- Synchronization"));
     }
-
-    /// <summary>Set for a child whose gpu-linux/shape plants a fault: "write", a transition that does not wait for what was drawn, or "layout", one from a
-    /// layout that the target is not in.</summary>
-    const string FaultVariable = "PUCK_LAWS_FAULT";
 
     /// <summary>
     /// A hot switch of frame programs while frames present, through the node's Frames and its threads: every 60 frames the

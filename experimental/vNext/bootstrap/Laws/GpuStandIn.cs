@@ -145,7 +145,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
         new("vkCreateSwapchainKHR", "h >SwapchainCreateInfoKHR a o"), new("vkDestroySwapchainKHR", "h h a"), new("vkGetSwapchainImagesKHR", "h h c o"),
         new("vkCreateImageView", "h >ImageViewCreateInfo a o"), new("vkDestroyImageView", "h h a"), new("vkCreateSemaphore", "h >SemaphoreCreateInfo a o"), new("vkDestroySemaphore", "h h a"),
         new("vkCreateFence", "h >FenceCreateInfo a o"), new("vkDestroyFence", "h h a"), new("vkGetFenceStatus", "h h"), new("vkWaitForFences", "h u h[1] u h"), new("vkResetFences", "h u h[1]"),
-        new("vkGetSemaphoreCounterValue", "h h o"), new("vkAcquireNextImageKHR", "h h h h h o"), new("vkQueuePresentKHR", "h >PresentInfoKHR"), new("vkWaitForPresent2KHR", "h h >PresentWait2InfoKHR"),
+        new("vkAcquireNextImageKHR", "h h h h h o"), new("vkQueuePresentKHR", "h >PresentInfoKHR"), new("vkWaitForPresent2KHR", "h h >PresentWait2InfoKHR"),
         new("vkQueueSubmit2", "h u >SubmitInfo2[1] h"), new("vkCmdPipelineBarrier2", "h >DependencyInfo"), new("vkCmdBeginRendering", "h >RenderingInfo"), new("vkCmdEndRendering", "h"),
         new("vkBeginCommandBuffer", "h >CommandBufferBeginInfo"), new("vkEndCommandBuffer", "h"), new("vkResetCommandBuffer", "h u"),
         new("vkCreateCommandPool", "h >CommandPoolCreateInfo a o"), new("vkDestroyCommandPool", "h h a"), new("vkAllocateCommandBuffers", "h >CommandBufferAllocateInfo o"),
@@ -202,7 +202,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
     });
 
     static bool InFrame(string name) => name.StartsWith("vkCmd", StringComparison.Ordinal) || name.EndsWith("CommandBuffer", StringComparison.Ordinal) || name is "vkGetFenceStatus" or "vkWaitForFences" or "vkResetFences"
-        or "vkGetSemaphoreCounterValue" or "vkAcquireNextImageKHR" or "vkQueuePresentKHR" or "vkWaitForPresent2KHR" or "vkQueueSubmit2";
+        or "vkAcquireNextImageKHR" or "vkQueuePresentKHR" or "vkWaitForPresent2KHR" or "vkQueueSubmit2";
 
     static readonly Lazy<Native> Commands = new(() => Entries(Native.Platform, [.. Called.Select(c => (c.Name, c.Arguments.Length))]));
 
@@ -335,7 +335,6 @@ internal sealed unsafe class GpuStandIn : StandIn {
 
     readonly List<Chain> chains = [];
     readonly Dictionary<ulong, ulong> fences = [];            // when each is signalled, or never
-    readonly List<(ulong Value, ulong At)> timeline = [];
     ulong drawn, lastFlip;
     int acquires, presents, answered;
 
@@ -495,9 +494,6 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 }
                 fences[*(ulong*)P(2)] = ulong.MaxValue;
                 return 0;
-            case "vkGetSemaphoreCounterValue":
-                *(ulong*)P(2) = timeline.Where(t => t.At <= Clock).Select(t => t.Value).DefaultIfEmpty(0UL).Max();
-                return 0;
             case "vkAcquireNextImageKHR": {
                 var chain = Swapchain(H(1));
                 Assert.True(!chain.Retired, "acquiring from a retired swapchain");
@@ -514,11 +510,6 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 Clock += 120_000;
                 var at = Math.Max(Clock, drawn) + 2_000_000 + Some(700_000);
                 drawn = at;
-                for (var (i, signals) = (0, *(nint*)(P(2) + 56)); i < *(uint*)(P(2) + 48); i++) {
-                    if (*(ulong*)(signals + (48 * i) + 24) is var value && value != 0) {
-                        timeline.Add((value, at));
-                    }
-                }
                 if (H(3) != 0) {
                     fences[H(3)] = at;
                 }

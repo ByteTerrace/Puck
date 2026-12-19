@@ -24,11 +24,11 @@ Open: other executors, code targets and native Wayland surfaces.
   even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
   last chain is destroyed. A never-presented chain is released at handover. Otherwise release after two later presents.
-  Destroy the released chain, views and semaphores once all present fences signal or, without fences, the timeline
-  reaches its last frame. Hold the frame gate from `begin_frame` through present and exclusively for destruction
+  By then the frame slot's fence has said that its last frame is drawn. Destroy the released chain, views and semaphores once all present
+  fences signal, where there are any. Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
 
-Open: ensure completion without fences. The fallback timeline signals at `COLOR_ATTACHMENT_OUTPUT`, before the final transition is guaranteed complete.
+Open: without `VK_EXT_swapchain_maintenance1` nothing says that the last present is off the screen when its chain is destroyed.
 
 ## 2. The GPU subset
 

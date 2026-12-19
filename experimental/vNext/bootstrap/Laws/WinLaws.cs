@@ -50,9 +50,6 @@ public static partial class StubLaws {
         var world = slice.Worlds.Single().Plan;
         Assert.Equal(16u, world.PresentSize, "two fixed coordinates");
         var frame = slice.Worlds.Single().Bytes[world.FrameProgram];
-        if (test == 5) {
-            frame = Slice.Three(FrameProgram.Decode(frame)).Encode();
-        }
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Win");
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
             $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
@@ -131,11 +128,6 @@ public static partial class StubLaws {
     [Law("gpu-win/shape", Alone = true, Slow = true)]
     public static void Shape() {
         var r = Run(2);
-        for (var i = 0; i < 3; i++) {
-            Near(r.Word($"samples[{i * 3}]"), i == 0, "interpolated centroid");
-            Near(r.Word($"samples[{(i * 3) + 1}]"), i == 1, "current centroid");
-            Near(r.Word($"samples[{(i * 3) + 2}]"), false, "corner");
-        }
         Assert.Equal((640UL << 32) | 360, r["extent"], "worker and platform agree on client pixels");
         Client(r, true);
     }
@@ -292,21 +284,12 @@ public static partial class StubLaws {
         return fault;
     }
 
-    /// <summary>Three passes over each other in one rendering, read back as BGRA.</summary>
-    [Law("gpu-win/passes", Alone = true, Slow = true)]
-    public static void Passes() {
-        var r = Run(5);
-        Assert.Equal(0xff00ff00u, r.Word("passes[0]"), "the first pass, where nothing is over it");
-        Assert.Equal(0xff0000ffu, r.Word("passes[1]"), "the second pass, over the first");
-        Assert.Equal(0xff0000ffu, r.Word("passes[2]"), "and by itself");
-    }
-
-    [Law("gpu-win/validated", Alone = true, Slow = true, Within = 180)]   // three laws of frames under validation, in a child
+    [Law("gpu-win/validated", Alone = true, Slow = true, Within = 180)]   // two laws of frames under validation, in a child
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
         }
-        string[] laws = ["gpu-win/shape", "gpu-win/passes", "gpu-win/present"];
+        string[] laws = ["gpu-win/shape", "gpu-win/present"];
         var child = ChildRun.Of(ChildRun.Only(laws), start => {
             start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
             start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
@@ -328,6 +311,6 @@ public static partial class StubLaws {
         if (unable.Length > 0) {
             throw new LawFailure($"not run: {string.Join("; ", unable.Select(l => $"{l[..l.IndexOf(' ', StringComparison.Ordinal)]}, since {l[(l.IndexOf("not run: ", StringComparison.Ordinal) + 9)..]}"))}. Under synchronization validation {string.Join(" and ", held)} ran and held, and nothing that ran was reported");
         }
-        Console.WriteLine("validated: shape, passes and present with synchronization validation, zero reports");
+        Console.WriteLine("validated: shape and present with synchronization validation, zero reports");
     }
 }

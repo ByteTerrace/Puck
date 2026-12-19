@@ -1,7 +1,8 @@
 // Swapchains (spec/frame.md §1), built and retired by the swapchain worker and never by the frame thread. The worker rebuilds only when the
-// surface's extent is not the swapchain's or the driver asked, and retires a replaced one once its presents are done: by their fences
-// (VK_EXT_swapchain_maintenance1), else by the timeline. It destroys only while the frame thread is between frames (the gate): a layer such as
-// MangoHud frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks still use it, which Vulkan allows.
+// surface's extent is not the swapchain's or the driver asked, and retires a replaced one once its presents are done: after two later presents, whose
+// frames waited for its last one to be drawn, and by its presents' fences where there are any (VK_EXT_swapchain_maintenance1). It destroys only
+// while the frame thread is between frames (the gate): a layer such as MangoHud frees a swapchain's state in vkDestroySwapchainKHR while its acquire
+// and present hooks still use it, which Vulkan allows.
 module Swapchains
 import Device
 import Pacer
@@ -188,9 +189,8 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 // ---- the worker
 
 /// One step of the swapchain worker (its thread calls it in a loop): waits up to 2 ms to be asked, builds when the extent changed or the
-/// swapchain is out of date, answers the frame thread, then destroys every replaced swapchain whose presents are done. timeline is the
-/// semaphore that the frames' submissions count on.
-export fn work(host: Host, d: &Device.Block, s: &Block, timeline: u64) {
+/// swapchain is out of date, answers the frame thread, then destroys every replaced swapchain whose presents are done.
+export fn work(host: Host, d: &Device.Block, s: &Block) {
   host.wait(address(s.go), u32(Ask.nothing), 2000000)
   let asked = exchange(Ask, address(s.go), Ask.nothing)
   if asked != Ask.nothing {
@@ -201,18 +201,15 @@ export fn work(host: Host, d: &Device.Block, s: &Block, timeline: u64) {
     exchange(u32, address(s.built), 1)
     host.wake(address(s.built), 1)
   }
-  retire(host, &d, &s, timeline)
+  retire(host, &d, &s)
 }
 
-fn retire(host: Host, d: &Device.Block, s: &Block, timeline: u64) {
+fn retire(host: Host, d: &Device.Block, s: &Block) {
   let fenced = d.features & Device.Features.maintenance != Device.Features.none
-  let done = stack(8)
-  if not fenced and Vk.getSemaphoreCounterValue(&d.vk, timeline, done) != Vk.Result.success { return }
   var held = false
   for i in 0..4 {
     if s.chains[i].state != State.retiring or s.chains[i].released != 1 { continue }
-    let waits = if fenced then s.chains[i].outstanding != 0 else load(u64, done) < s.chains[i].last
-    if waits { continue }
+    if fenced and s.chains[i].outstanding != 0 { continue }
     if not held { held = take_gate(host, &s) }
     if held {
       destroy(&d, &s, &s.chains[i])

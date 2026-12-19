@@ -182,7 +182,7 @@ laws: gpu/edits
 bug: the shape is drawn before its image is ready
 in: src/gpu/
 - semaphore_at(&a.wait, s.acquired, output)
-+ semaphore_at(&a.wait, s.acquired, Vk.PipelineStageFlags2.copy)
++ semaphore_at(&a.wait, s.acquired, Vk.PipelineStageFlags2.none)
 laws: gpu/ gpu-win/
 
 bug: a pushed value is the tick before's

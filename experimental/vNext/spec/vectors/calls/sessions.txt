@@ -17,877 +17,820 @@ open
 log Stand-in GPU
 9 vkEnumerateDeviceExtensionProperties(1100000002, null, count 500, out)
 10 vkGetPhysicalDeviceSurfaceCapabilities2KHR(1100000002, PhysicalDeviceSurfaceInfo2KHR#24{10=f0000001 14=5}, SurfaceCapabilities2KHR#72{8:SurfaceCapabilitiesPresentId2KHR#24{8:SurfaceCapabilitiesPresentWait2KHR#24{}}})
-11 vkCreateDevice(1100000002, DeviceCreateInfo#72{8:PhysicalDeviceVulkan13Features#80{8:PhysicalDeviceVulkan12Features#208{8:PhysicalDevicePresentId2FeaturesKHR#24{8:PhysicalDevicePresentWait2FeaturesKHR#24{8:PhysicalDeviceSwapchainMaintenance1FeaturesKHR#24{8:PhysicalDevicePipelineExecutablePropertiesFeaturesKHR#24{10=1} 10=1} 10=1} 10=1} a4=1} 34=1 40=1} 14=1 18:DeviceQueueCreateInfo#40{14=1 18=1 20:[3f800000]} 30=5 38:["VK_KHR_swapchain" "VK_KHR_present_id2" "VK_KHR_present_wait2" "VK_EXT_swapchain_maintenance1" "VK_KHR_pipeline_executable_properties"]}, -, out)
+11 vkCreateDevice(1100000002, DeviceCreateInfo#72{8:PhysicalDeviceVulkan13Features#80{8:PhysicalDevicePresentId2FeaturesKHR#24{8:PhysicalDevicePresentWait2FeaturesKHR#24{8:PhysicalDeviceSwapchainMaintenance1FeaturesKHR#24{8:PhysicalDevicePipelineExecutablePropertiesFeaturesKHR#24{10=1} 10=1} 10=1} 10=1} 34=1 40=1} 14=1 18:DeviceQueueCreateInfo#40{14=1 18=1 20:[3f800000]} 30=5 38:["VK_KHR_swapchain" "VK_KHR_present_id2" "VK_KHR_present_wait2" "VK_EXT_swapchain_maintenance1" "VK_KHR_pipeline_executable_properties"]}, -, out)
 12 vkGetDeviceQueue(1200000002, 1, 0, out)
 13 vkGetPhysicalDeviceSurfaceFormatsKHR(1100000002, 5f0000001, count 64, out)
-14 vkGetPhysicalDeviceMemoryProperties(1100000002, out)
-15 vkCreateCommandPool(1200000002, CommandPoolCreateInfo#24{10=2 14=1}, -, out)
-16 vkAllocateCommandBuffers(1200000002, CommandBufferAllocateInfo#32{10=4 14=24 1c=3}, out)
-17 vkCreateSemaphore(1200000002, SemaphoreCreateInfo#24{}, -, out)
-18 vkCreateFence(1200000002, FenceCreateInfo#24{10=1}, -, out)
-again 17 18
-19 vkCreateFence(1200000002, FenceCreateInfo#24{}, -, out)
-again 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19
-20 vkCreateSemaphore(1200000002, SemaphoreCreateInfo#24{8:SemaphoreTypeCreateInfo#32{10=1}}, -, out)
-21 vkGetPhysicalDeviceSurfaceCapabilitiesKHR(1100000002, 5f0000001, out)
-22 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=500 30=2d0 34=1 38=10 50=1 54=1 58=2 5c=1}, -, out)
-23 vkGetSwapchainImagesKHR(1200000002, 200000002e, count 8, out)
-24 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=2e00 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-25 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=2e01 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-26 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=2e02 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
+14 vkCreateCommandPool(1200000002, CommandPoolCreateInfo#24{10=2 14=1}, -, out)
+15 vkAllocateCommandBuffers(1200000002, CommandBufferAllocateInfo#32{10=4 14=24 1c=2}, out)
+16 vkCreateSemaphore(1200000002, SemaphoreCreateInfo#24{}, -, out)
+17 vkCreateFence(1200000002, FenceCreateInfo#24{10=1}, -, out)
+again 16 17
+18 vkCreateFence(1200000002, FenceCreateInfo#24{}, -, out)
+again 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18 18
+19 vkGetPhysicalDeviceSurfaceCapabilitiesKHR(1100000002, 5f0000001, out)
+20 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=500 30=2d0 34=1 38=10 50=1 54=1 58=2 5c=1}, -, out)
+21 vkGetSwapchainImagesKHR(1200000002, 200000002b, count 8, out)
+22 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=2b00 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+23 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=2b01 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+24 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=2b02 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
 frame 1
 wait 2000000
-27 vkCreatePipelineLayout(1200000002, PipelineLayoutCreateInfo#48{20=1 28:PushConstantRange#12{0=11 8=20}}, -, out)
-28 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=37c 20:892 bytes 08c47b2e28fadfc7}, -, out)
-29 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=1c0 20:448 bytes baaca093541340b0}, -, out)
-30 vkCreateGraphicsPipelines(1200000002, 0, 1, GraphicsPipelineCreateInfo#144{8:PipelineRenderingCreateInfo#40{14=1 18:[32]} 10=40 14=2 18:[PipelineShaderStageCreateInfo#48{14=1 18=36 1c=26 20:"main"} PipelineShaderStageCreateInfo#48{14=10 18=37 1c=26 20:"main"}] 20:PipelineVertexInputStateCreateInfo#48{} 28:PipelineInputAssemblyStateCreateInfo#32{14=3} 38:PipelineViewportStateCreateInfo#48{14=1 20=1} 40:PipelineRasterizationStateCreateInfo#64{38=3f800000} 48:PipelineMultisampleStateCreateInfo#48{14=1} 58:PipelineColorBlendStateCreateInfo#56{1c=1 20:PipelineColorBlendAttachmentState#32{1c=f}} 60:PipelineDynamicStateCreateInfo#32{14=2 18:[0 1]} 68=35 6c=27 88=ffffffff}, -, out)
-31 vkDestroyShaderModule(1200000002, 2600000036, -)
-32 vkDestroyShaderModule(1200000002, 2600000037, -)
-33 vkGetPipelineExecutablePropertiesKHR(1200000002, PipelineInfoKHR#24{10=38 14=28}, count 0, null)
-34 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=38 14=28}, count 0, null)
-35 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=38 14=28}, count 3, out)
-36 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=38 14=28 18=1}, count 0, null)
-37 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=38 14=28 18=1}, count 3, out)
+25 vkCreatePipelineLayout(1200000002, PipelineLayoutCreateInfo#48{20=1 28:PushConstantRange#12{0=11 8=20}}, -, out)
+26 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=37c 20:892 bytes 08c47b2e28fadfc7}, -, out)
+27 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=1c0 20:448 bytes baaca093541340b0}, -, out)
+28 vkCreateGraphicsPipelines(1200000002, 0, 1, GraphicsPipelineCreateInfo#144{8:PipelineRenderingCreateInfo#40{14=1 18:[32]} 10=40 14=2 18:[PipelineShaderStageCreateInfo#48{14=1 18=33 1c=26 20:"main"} PipelineShaderStageCreateInfo#48{14=10 18=34 1c=26 20:"main"}] 20:PipelineVertexInputStateCreateInfo#48{} 28:PipelineInputAssemblyStateCreateInfo#32{14=3} 38:PipelineViewportStateCreateInfo#48{14=1 20=1} 40:PipelineRasterizationStateCreateInfo#64{38=3f800000} 48:PipelineMultisampleStateCreateInfo#48{14=1} 58:PipelineColorBlendStateCreateInfo#56{1c=1 20:PipelineColorBlendAttachmentState#32{1c=f}} 60:PipelineDynamicStateCreateInfo#32{14=2 18:[0 1]} 68=32 6c=27 88=ffffffff}, -, out)
+29 vkDestroyShaderModule(1200000002, 2600000033, -)
+30 vkDestroyShaderModule(1200000002, 2600000034, -)
+31 vkGetPipelineExecutablePropertiesKHR(1200000002, PipelineInfoKHR#24{10=35 14=28}, count 0, null)
+32 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=35 14=28}, count 0, null)
+33 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=35 14=28}, count 3, out)
+34 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=35 14=28 18=1}, count 0, null)
+35 vkGetPipelineExecutableStatisticsKHR(1200000002, PipelineExecutableInfoKHR#32{10=35 14=28 18=1}, count 3, out)
 frame 2
-wait 4988021
-38 vkGetSemaphoreCounterValue(1200000002, 220000002d, out)
-39 vkWaitForFences(1200000002, 1, [2300000009], 1, 5f5e100)
-40 vkAcquireNextImageKHR(1200000002, 200000002e, 5f5e100, 2200000008, 0, out)
-41 vkResetFences(1200000002, 1, [2300000009])
-42 vkResetCommandBuffer(2500000005, 0)
-43 vkBeginCommandBuffer(2500000005, CommandBufferBeginInfo#32{10=1})
-44 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2e00 44=2000 48=1 50=1 58=1}})
-45 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=2f 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-46 vkCmdSetViewport(2500000005, 0, 1, Viewport#24{8=44a00000 c=44340000 14=3f800000})
-47 vkCmdSetScissor(2500000005, 0, 1, Rect2D#16{8=500 c=2d0})
-48 vkCmdBindPipeline(2500000005, 0, 2800000038)
-49 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 00c0233c0080a3bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-50 vkCmdDraw(2500000005, 3, 1, 0, 0)
-51 vkCmdEndRendering(2500000005)
-52 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2e00 44=2000 48=1 50=1 58=1}})
-53 vkEndCommandBuffer(2500000005)
-54 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=30 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=1 20=400}]}, 2300000009)
-55 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[1]} 10=1 18:[2200000030] 20=1 28:[200000002e] 30:[0]})
-56 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=1 18=5f5e100})
+wait 4989521
+36 vkWaitForFences(1200000002, 1, [2300000008], 1, 5f5e100)
+37 vkAcquireNextImageKHR(1200000002, 200000002b, 5f5e100, 2200000007, 0, out)
+38 vkResetFences(1200000002, 1, [2300000008])
+39 vkResetCommandBuffer(2500000005, 0)
+40 vkBeginCommandBuffer(2500000005, CommandBufferBeginInfo#32{10=1})
+41 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2b00 44=2000 48=1 50=1 58=1}})
+42 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=2c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+43 vkCmdSetViewport(2500000005, 0, 1, Viewport#24{8=44a00000 c=44340000 14=3f800000})
+44 vkCmdSetScissor(2500000005, 0, 1, Rect2D#16{8=500 c=2d0})
+45 vkCmdBindPipeline(2500000005, 0, 2800000035)
+46 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 00c0233c0080a3bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+47 vkCmdDraw(2500000005, 3, 1, 0, 0)
+48 vkCmdEndRendering(2500000005)
+49 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2b00 44=2000 48=1 50=1 58=1}})
+50 vkEndCommandBuffer(2500000005)
+51 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=2d 14=22 20=10000}}, 2300000008)
+52 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[1]} 10=1 18:[220000002d] 20=1 28:[200000002b] 30:[0]})
+53 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=1 18=5f5e100})
 frame 3
 wait 6814438
-57 vkGetFenceStatus(1200000002, 230000002c)
-58 vkResetFences(1200000002, 1, [230000002c])
-again 38
-59 vkWaitForFences(1200000002, 1, [230000000b], 1, 5f5e100)
-60 vkAcquireNextImageKHR(1200000002, 200000002e, 5f5e100, 220000000a, 0, out)
-61 vkResetFences(1200000002, 1, [230000000b])
-62 vkResetCommandBuffer(2500000006, 0)
-63 vkBeginCommandBuffer(2500000006, CommandBufferBeginInfo#32{10=1})
-64 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2e01 44=2000 48=1 50=1 58=1}})
-65 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=31 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-66 vkCmdSetViewport(2500000006, 0, 1, Viewport#24{8=44a00000 c=44340000 14=3f800000})
-67 vkCmdSetScissor(2500000006, 0, 1, Rect2D#16{8=500 c=2d0})
-68 vkCmdBindPipeline(2500000006, 0, 2800000038)
-69 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes f610583c83bcd7bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-70 vkCmdDraw(2500000006, 3, 1, 0, 0)
-71 vkCmdEndRendering(2500000006)
-72 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2e01 44=2000 48=1 50=1 58=1}})
-73 vkEndCommandBuffer(2500000006)
-74 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=32 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=2 20=400}]}, 230000000b)
-75 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[2]} 10=1 18:[2200000032] 20=1 28:[200000002e] 30:[1]})
-76 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=2 18=5f5e100})
+54 vkGetFenceStatus(1200000002, 230000002a)
+55 vkResetFences(1200000002, 1, [230000002a])
+56 vkWaitForFences(1200000002, 1, [230000000a], 1, 5f5e100)
+57 vkAcquireNextImageKHR(1200000002, 200000002b, 5f5e100, 2200000009, 0, out)
+58 vkResetFences(1200000002, 1, [230000000a])
+59 vkResetCommandBuffer(2500000006, 0)
+60 vkBeginCommandBuffer(2500000006, CommandBufferBeginInfo#32{10=1})
+61 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2b01 44=2000 48=1 50=1 58=1}})
+62 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=2e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+63 vkCmdSetViewport(2500000006, 0, 1, Viewport#24{8=44a00000 c=44340000 14=3f800000})
+64 vkCmdSetScissor(2500000006, 0, 1, Rect2D#16{8=500 c=2d0})
+65 vkCmdBindPipeline(2500000006, 0, 2800000035)
+66 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes f610583c83bcd7bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+67 vkCmdDraw(2500000006, 3, 1, 0, 0)
+68 vkCmdEndRendering(2500000006)
+69 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2b01 44=2000 48=1 50=1 58=1}})
+70 vkEndCommandBuffer(2500000006)
+71 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=2f 14=22 20=10000}}, 230000000a)
+72 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[2]} 10=1 18:[220000002f] 20=1 28:[200000002b] 30:[1]})
+73 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=2 18=5f5e100})
 frame 4
 wait 6853875
-again 57 58 38 39 40 41 42 43
-77 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2e02 44=2000 48=1 50=1 58=1}})
-78 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=33 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 46 47 48
-79 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 7be8bd3c429e3dbccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-80 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2e02 44=2000 48=1 50=1 58=1}})
-again 53
-81 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=34 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=3 20=400}]}, 2300000009)
-82 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[3]} 10=1 18:[2200000034] 20=1 28:[200000002e] 30:[2]})
-83 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=3 18=5f5e100})
+again 54 55 36 37 38 39 40
+74 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2b02 44=2000 48=1 50=1 58=1}})
+75 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=30 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 43 44 45
+76 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 7be8bd3c429e3dbccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+77 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2b02 44=2000 48=1 50=1 58=1}})
+again 50
+78 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=31 14=22 20=10000}}, 2300000008)
+79 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[3]} 10=1 18:[2200000031] 20=1 28:[200000002b] 30:[2]})
+80 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=3 18=5f5e100})
 frame 5
 wait 6893311
-again 57 58 38 59 60 61 62 63
-84 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2e00 44=2000 48=1 50=1 58=1}})
-85 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=2f 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 66 67 68
-86 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 3de4073d21af87bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-87 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2e00 44=2000 48=1 50=1 58=1}})
-again 73
-88 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=30 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=4 20=400}]}, 230000000b)
-89 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[4]} 10=1 18:[2200000030] 20=1 28:[200000002e] 30:[0]})
-90 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=4 18=5f5e100})
+again 54 55 56 57 58 59 60
+81 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2b00 44=2000 48=1 50=1 58=1}})
+82 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=2c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 63 64 65
+83 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 3de4073d21af87bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+84 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2b00 44=2000 48=1 50=1 58=1}})
+again 70
+85 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=2d 14=22 20=10000}}, 230000000a)
+86 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[4]} 10=1 18:[220000002d] 20=1 28:[200000002b] 30:[0]})
+87 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=4 18=5f5e100})
 frame 6
 wait 6932748
-again 57 58 38 39 40 41 42 43
-91 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2e01 44=2000 48=1 50=1 58=1}})
-92 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=31 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 46 47 48
-93 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 3dd4303d218fb0bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-94 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2e01 44=2000 48=1 50=1 58=1}})
-again 53
-95 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=32 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=5 20=400}]}, 2300000009)
-96 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[5]} 10=1 18:[2200000032] 20=1 28:[200000002e] 30:[1]})
-again 83
+again 54 55 36 37 38 39 40
+88 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2b01 44=2000 48=1 50=1 58=1}})
+89 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=2e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 43 44 45
+90 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 3dd4303d218fb0bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+91 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2b01 44=2000 48=1 50=1 58=1}})
+again 50
+92 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=2f 14=22 20=10000}}, 2300000008)
+93 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[5]} 10=1 18:[220000002f] 20=1 28:[200000002b] 30:[1]})
+again 80
 frame 7
-97 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=5 18=e750cb})
+94 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=5 18=e752bf})
 wait 7232734
-again 57 58 38 59 60 61 62 63
-98 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2e02 44=2000 48=1 50=1 58=1}})
-99 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=33 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 66 67 68
-100 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes d8b9593dc064d9bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-101 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2e02 44=2000 48=1 50=1 58=1}})
-again 73
-102 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=34 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=6 20=400}]}, 230000000b)
-103 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[6]} 10=1 18:[2200000034] 20=1 28:[200000002e] 30:[2]})
-again 90
+again 54 55 56 57 58 59 60
+95 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=2b02 44=2000 48=1 50=1 58=1}})
+96 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=500 20=2d0 24=1 2c=1 30:RenderingAttachmentInfo#72{10=30 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 63 64 65
+97 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes d8b9593dc064d9bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+98 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=2b02 44=2000 48=1 50=1 58=1}})
+again 70
+99 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=31 14=22 20=10000}}, 230000000a)
+100 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[6]} 10=1 18:[2200000031] 20=1 28:[200000002b] 30:[2]})
+again 87
 frame 8
-104 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=6 18=e791e6})
+101 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=6 18=e793da})
 wait 7072170
-again 57 58 38 39 40 41 42 43 44 45 46 47 48
-105 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes ec54813d602201bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 52 53
-106 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=30 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=7 20=400}]}, 2300000009)
-107 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[7]} 10=1 18:[2200000030] 20=1 28:[200000002e] 30:[0]})
-108 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=5 18=5f5e100})
+again 54 55 36 37 38 39 40 41 42 43 44 45
+102 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes ec54813d602201bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 49 50 51
+103 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[7]} 10=1 18:[220000002d] 20=1 28:[200000002b] 30:[0]})
+104 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=5 18=5f5e100})
 frame 9
-109 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=7 18=e791e6})
+105 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=7 18=e793da})
 wait 7111607
-again 57 58 38 59 60 61 62 63 64 65 66 67 68
-110 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes eccc953d609215bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71 72 73
-111 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=32 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=8 20=400}]}, 230000000b)
-112 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[8]} 10=1 18:[2200000032] 20=1 28:[200000002e] 30:[1]})
-113 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=6 18=5f5e100})
+again 54 55 56 57 58 59 60 61 62 63 64 65
+106 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes eccc953d609215bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68 69 70 71
+107 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[8]} 10=1 18:[220000002f] 20=1 28:[200000002b] 30:[1]})
+108 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=6 18=5f5e100})
 frame 10
-114 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=8 18=e791e6})
+109 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=8 18=e793da})
 wait 7151043
-again 57 58 38 39 40 41 42 43 77 78 46 47 48
-115 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes ec44aa3d60022abdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 80 53
-116 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=34 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=9 20=400}]}, 2300000009)
-117 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[9]} 10=1 18:[2200000034] 20=1 28:[200000002e] 30:[2]})
-118 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=7 18=5f5e100})
-again 21
-119 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=2e 64=20}, -, out)
-120 vkGetSwapchainImagesKHR(1200000002, 2000000039, count 8, out)
-121 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3900 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-122 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3901 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-123 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3902 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
+again 54 55 36 37 38 39 40 74 75 43 44 45
+110 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes ec44aa3d60022abdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 77 50 78
+111 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[9]} 10=1 18:[2200000031] 20=1 28:[200000002b] 30:[2]})
+112 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=7 18=5f5e100})
+again 19
+113 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=2b 64=20}, -, out)
+114 vkGetSwapchainImagesKHR(1200000002, 2000000036, count 8, out)
+115 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3600 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+116 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3601 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+117 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3602 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
 frame 11
-124 vkWaitForPresent2KHR(1200000002, 200000002e, PresentWait2InfoKHR#32{10=9 18=e78052})
+118 vkWaitForPresent2KHR(1200000002, 200000002b, PresentWait2InfoKHR#32{10=9 18=e78246})
 wait 7167696
-again 57 58 38 59
-125 vkAcquireNextImageKHR(1200000002, 2000000039, 5f5e100, 220000000a, 0, out)
-again 61 62 63
-126 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3900 44=2000 48=1 50=1 58=1}})
-127 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-128 vkCmdSetViewport(2500000006, 0, 1, Viewport#24{8=44700000 c=44070000 14=3f800000})
-129 vkCmdSetScissor(2500000006, 0, 1, Rect2D#16{8=3c0 c=21c})
-again 68
-130 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes ecbcbe3d60723ebdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-131 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3900 44=2000 48=1 50=1 58=1}})
-again 73
-132 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3b 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=a 20=400}]}, 230000000b)
-133 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[a]} 10=1 18:[220000003b] 20=1 28:[2000000039] 30:[0]})
-134 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=a 18=5f5e100})
+again 54 55 56
+119 vkAcquireNextImageKHR(1200000002, 2000000036, 5f5e100, 2200000009, 0, out)
+again 58 59 60
+120 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3600 44=2000 48=1 50=1 58=1}})
+121 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=37 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+122 vkCmdSetViewport(2500000006, 0, 1, Viewport#24{8=44700000 c=44070000 14=3f800000})
+123 vkCmdSetScissor(2500000006, 0, 1, Rect2D#16{8=3c0 c=21c})
+again 65
+124 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes ecbcbe3d60723ebdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+125 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3600 44=2000 48=1 50=1 58=1}})
+again 70
+126 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=38 14=22 20=10000}}, 230000000a)
+127 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[a]} 10=1 18:[2200000038] 20=1 28:[2000000036] 30:[0]})
+128 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=a 18=5f5e100})
 frame 12
 wait 6923800
-again 57 58 38 39
-135 vkAcquireNextImageKHR(1200000002, 2000000039, 5f5e100, 2200000008, 0, out)
-again 41 42 43
-136 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3901 44=2000 48=1 50=1 58=1}})
-137 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-138 vkCmdSetViewport(2500000005, 0, 1, Viewport#24{8=44700000 c=44070000 14=3f800000})
-139 vkCmdSetScissor(2500000005, 0, 1, Rect2D#16{8=3c0 c=21c})
-again 48
-140 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 1f3ad33d90e752bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-141 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3901 44=2000 48=1 50=1 58=1}})
-again 53
-142 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3d 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=b 20=400}]}, 2300000009)
-143 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[b]} 10=1 18:[220000003d] 20=1 28:[2000000039] 30:[1]})
-144 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=b 18=5f5e100})
-145 vkDestroyImageView(1200000002, 210000002f, -)
-146 vkDestroySemaphore(1200000002, 2200000030, -)
-147 vkDestroyImageView(1200000002, 2100000031, -)
-148 vkDestroySemaphore(1200000002, 2200000032, -)
-149 vkDestroyImageView(1200000002, 2100000033, -)
-150 vkDestroySemaphore(1200000002, 2200000034, -)
-151 vkDestroySwapchainKHR(1200000002, 200000002e, -)
+again 54 55 36
+129 vkAcquireNextImageKHR(1200000002, 2000000036, 5f5e100, 2200000007, 0, out)
+again 38 39 40
+130 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3601 44=2000 48=1 50=1 58=1}})
+131 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=39 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+132 vkCmdSetViewport(2500000005, 0, 1, Viewport#24{8=44700000 c=44070000 14=3f800000})
+133 vkCmdSetScissor(2500000005, 0, 1, Rect2D#16{8=3c0 c=21c})
+again 45
+134 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 1f3ad33d90e752bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+135 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3601 44=2000 48=1 50=1 58=1}})
+again 50
+136 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=3a 14=22 20=10000}}, 2300000008)
+137 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[b]} 10=1 18:[220000003a] 20=1 28:[2000000036] 30:[1]})
+138 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=b 18=5f5e100})
+139 vkDestroyImageView(1200000002, 210000002c, -)
+140 vkDestroySemaphore(1200000002, 220000002d, -)
+141 vkDestroyImageView(1200000002, 210000002e, -)
+142 vkDestroySemaphore(1200000002, 220000002f, -)
+143 vkDestroyImageView(1200000002, 2100000030, -)
+144 vkDestroySemaphore(1200000002, 2200000031, -)
+145 vkDestroySwapchainKHR(1200000002, 200000002b, -)
 frame 13
 wait 6959736
-again 57 58 38 59 125 61 62 63
-152 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3902 44=2000 48=1 50=1 58=1}})
-153 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68
-154 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 1fb2e73d905767bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-155 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3902 44=2000 48=1 50=1 58=1}})
-again 73
-156 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3f 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=c 20=400}]}, 230000000b)
-157 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[c]} 10=1 18:[220000003f] 20=1 28:[2000000039] 30:[2]})
-158 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=c 18=5f5e100})
+again 54 55 56 119 58 59 60
+146 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3602 44=2000 48=1 50=1 58=1}})
+147 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3b 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65
+148 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 1fb2e73d905767bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+149 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3602 44=2000 48=1 50=1 58=1}})
+again 70
+150 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=3c 14=22 20=10000}}, 230000000a)
+151 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[c]} 10=1 18:[220000003c] 20=1 28:[2000000036] 30:[2]})
+152 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=c 18=5f5e100})
 frame 14
 wait 6802673
-again 57 58 38 39 135 41 42 43
-159 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3900 44=2000 48=1 50=1 58=1}})
-160 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 51
-161 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3900 44=2000 48=1 50=1 58=1}})
-again 53
-162 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3b 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=d 20=400}]}, 2300000009)
-163 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[d]} 10=1 18:[220000003b] 20=1 28:[2000000039] 30:[0]})
-164 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=d 18=5f5e100})
+again 54 55 36 129 38 39 40
+153 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3600 44=2000 48=1 50=1 58=1}})
+154 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=37 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 48
+155 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3600 44=2000 48=1 50=1 58=1}})
+again 50
+156 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=38 14=22 20=10000}}, 2300000008)
+157 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[d]} 10=1 18:[2200000038] 20=1 28:[2000000036] 30:[0]})
+158 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=d 18=5f5e100})
 frame 15
 wait 6819326
-again 57 58 38 59 125 61 62 63
-165 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3901 44=2000 48=1 50=1 58=1}})
-166 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68
-167 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 00000000000000000000003f00000000000000000000803f000000000000803f)
-again 70 68
-168 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0000803e0000803e0000003f0000000000000000000000000000803f0000803f)
-again 70 68
-169 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0f51083ec81b88bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-170 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3901 44=2000 48=1 50=1 58=1}})
-again 73
-171 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3d 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=e 20=400}]}, 230000000b)
-172 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[e]} 10=1 18:[220000003d] 20=1 28:[2000000039] 30:[1]})
-again 158
+again 54 55 56 119 58 59 60
+159 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3601 44=2000 48=1 50=1 58=1}})
+160 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=39 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65
+161 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 00000000000000000000003f00000000000000000000803f000000000000803f)
+again 67 65
+162 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0000803e0000803e0000003f0000000000000000000000000000803f0000803f)
+again 67 65
+163 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0f51083ec81b88bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+164 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3601 44=2000 48=1 50=1 58=1}})
+again 70
+165 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=3a 14=22 20=10000}}, 230000000a)
+166 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[e]} 10=1 18:[220000003a] 20=1 28:[2000000036] 30:[1]})
+again 152
 frame 16
-173 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=e 18=e74513})
+167 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=e 18=e74707})
 wait 7142095
-again 57 58 38 39 135 41 42 43
-174 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3902 44=2000 48=1 50=1 58=1}})
-175 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48
-176 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 00000000000000000000003f00000000000000000000803f000000000000803f)
-again 50 48
-177 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 0000803e0000803e0000003f0000000000000000000000000000803f0000803f)
-again 50 48
-178 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 768a123e305192bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-179 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3902 44=2000 48=1 50=1 58=1}})
-again 53
-180 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3f 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=f 20=400}]}, 2300000009)
-181 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[f]} 10=1 18:[220000003f] 20=1 28:[2000000039] 30:[2]})
-again 164
+again 54 55 36 129 38 39 40
+168 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3602 44=2000 48=1 50=1 58=1}})
+169 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3b 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45
+170 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 00000000000000000000003f00000000000000000000803f000000000000803f)
+again 47 45
+171 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 0000803e0000803e0000003f0000000000000000000000000000803f0000803f)
+again 47 45
+172 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 768a123e305192bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+173 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3602 44=2000 48=1 50=1 58=1}})
+again 50
+174 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=3c 14=22 20=10000}}, 2300000008)
+175 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[f]} 10=1 18:[220000003c] 20=1 28:[2000000036] 30:[2]})
+again 158
 frame 17
-182 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=f 18=e7862e})
+176 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=f 18=e78822})
 wait 7181532
-again 57 58 38 59 125 61 62 63 126 127 128 129 68 167 70 68 168 70 68
-183 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 76c61c3e30899cbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71 131 73
-184 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3b 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=10 20=400}]}, 230000000b)
-185 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[10]} 10=1 18:[220000003b] 20=1 28:[2000000039] 30:[0]})
-186 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=e 18=5f5e100})
+again 54 55 56 119 58 59 60 120 121 122 123 65 161 67 65 162 67 65
+177 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 76c61c3e30899cbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68 125 70 126
+178 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[10]} 10=1 18:[2200000038] 20=1 28:[2000000036] 30:[0]})
+179 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=e 18=5f5e100})
 frame 18
-187 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=10 18=e7862e})
+180 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=10 18=e78822})
 wait 7220968
-again 57 58 38 39 135 41 42 43 136 137 138 139 48 176 50 48 177 50 48
-188 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 7602273e30c1a6bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 141 53
-189 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3d 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=11 20=400}]}, 2300000009)
-190 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[11]} 10=1 18:[220000003d] 20=1 28:[2000000039] 30:[1]})
-191 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=f 18=5f5e100})
+again 54 55 36 129 38 39 40 130 131 132 133 45 170 47 45 171 47 45
+181 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 7602273e30c1a6bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 135 50 136
+182 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[11]} 10=1 18:[220000003a] 20=1 28:[2000000036] 30:[1]})
+183 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=f 18=5f5e100})
 frame 19
-192 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=11 18=e7862e})
+184 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=11 18=e78822})
 wait 7237621
-again 57 58 38 59 125 61 62 63 152 153 128 129 68 167 70 68 168 70 68
-193 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 763e313e30f9b0bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71 155 73
-194 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3f 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=12 20=400}]}, 230000000b)
-195 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[12]} 10=1 18:[220000003f] 20=1 28:[2000000039] 30:[2]})
-196 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=10 18=5f5e100})
+again 54 55 56 119 58 59 60 146 147 122 123 65 161 67 65 162 67 65
+185 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 763e313e30f9b0bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68 149 70 150
+186 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[12]} 10=1 18:[220000003c] 20=1 28:[2000000036] 30:[2]})
+187 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=10 18=5f5e100})
 frame 20
-197 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=12 18=e7862e})
+188 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=12 18=e78822})
 wait 7077058
-again 57 58 38 39 135 41 42 43 159 160 138 139 48 176 50 48 177 50 48
-198 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 767a3b3e3031bbbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 161 53
-199 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3b 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=13 20=400}]}, 2300000009)
-200 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[13]} 10=1 18:[220000003b] 20=1 28:[2000000039] 30:[0]})
-201 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=11 18=5f5e100})
+again 54 55 36 129 38 39 40 153 154 132 133 45 170 47 45 171 47 45
+189 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 767a3b3e3031bbbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 155 50 156
+190 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[13]} 10=1 18:[2200000038] 20=1 28:[2000000036] 30:[0]})
+191 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=11 18=5f5e100})
 frame 21
-202 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=13 18=e7862e})
+192 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=13 18=e78822})
 wait 7116494
-again 57 58 38 59 125 61 62 63 165 166 128 129 68 167 70 68 168 70 68
-203 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 76b6453e3069c5bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71 170 73
-204 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=3d 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=14 20=400}]}, 230000000b)
-205 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[14]} 10=1 18:[220000003d] 20=1 28:[2000000039] 30:[1]}) = 1000001003
-206 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=12 18=5f5e100})
-again 21
-207 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=39 64=20}, -, out)
-208 vkGetSwapchainImagesKHR(1200000002, 2000000040, count 8, out)
-209 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4000 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-210 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4001 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-211 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4002 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
+again 54 55 56 119 58 59 60 159 160 122 123 65 161 67 65 162 67 65
+193 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 76b6453e3069c5bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68 164 70 165
+194 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[14]} 10=1 18:[220000003a] 20=1 28:[2000000036] 30:[1]}) = 1000001003
+195 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=12 18=5f5e100})
+again 19
+196 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=36 64=20}, -, out)
+197 vkGetSwapchainImagesKHR(1200000002, 200000003d, count 8, out)
+198 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3d00 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+199 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3d01 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+200 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=3d02 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
 frame 22
-212 vkWaitForPresent2KHR(1200000002, 2000000039, PresentWait2InfoKHR#32{10=14 18=e7749a})
+201 vkWaitForPresent2KHR(1200000002, 2000000036, PresentWait2InfoKHR#32{10=14 18=e7768e})
 wait 7155931
-again 57 58 38 39
-213 vkAcquireNextImageKHR(1200000002, 2000000040, 5f5e100, 2200000008, 0, out)
-again 41 42 43
-214 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4000 44=2000 48=1 50=1 58=1}})
-215 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=41 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-216 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 76f24f3e30a1cfbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-217 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4000 44=2000 48=1 50=1 58=1}})
-again 53
-218 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=42 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=15 20=400}]}, 2300000009)
-219 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[15]} 10=1 18:[2200000042] 20=1 28:[2000000040] 30:[0]}) = 1000001003
-220 vkWaitForPresent2KHR(1200000002, 2000000040, PresentWait2InfoKHR#32{10=15 18=5f5e100})
-again 21
-221 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=40 64=20}, -, out)
-222 vkGetSwapchainImagesKHR(1200000002, 2000000047, count 8, out)
-223 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4700 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-224 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4701 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-225 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4702 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
+again 54 55 36
+202 vkAcquireNextImageKHR(1200000002, 200000003d, 5f5e100, 2200000007, 0, out)
+again 38 39 40
+203 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=3d00 44=2000 48=1 50=1 58=1}})
+204 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=3e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+205 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 76f24f3e30a1cfbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+206 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=3d00 44=2000 48=1 50=1 58=1}})
+again 50
+207 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=3f 14=22 20=10000}}, 2300000008)
+208 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[15]} 10=1 18:[220000003f] 20=1 28:[200000003d] 30:[0]}) = 1000001003
+209 vkWaitForPresent2KHR(1200000002, 200000003d, PresentWait2InfoKHR#32{10=15 18=5f5e100})
+again 19
+210 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=3d 64=20}, -, out)
+211 vkGetSwapchainImagesKHR(1200000002, 2000000044, count 8, out)
+212 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4400 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+213 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4401 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+214 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4402 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
 frame 23
 wait 6907534
-again 57 58 38 59
-226 vkAcquireNextImageKHR(1200000002, 2000000047, 5f5e100, 220000000a, 0, out)
-again 61 62 63
-227 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4700 44=2000 48=1 50=1 58=1}})
-228 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=48 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-229 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0f315a3ec8dbd9bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-230 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4700 44=2000 48=1 50=1 58=1}})
-again 73
-231 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=49 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=16 20=400}]}, 230000000b)
-232 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[16]} 10=1 18:[2200000049] 20=1 28:[2000000047] 30:[0]})
-233 vkWaitForPresent2KHR(1200000002, 2000000047, PresentWait2InfoKHR#32{10=16 18=5f5e100})
-234 vkDestroyImageView(1200000002, 210000003a, -)
-235 vkDestroySemaphore(1200000002, 220000003b, -)
-236 vkDestroyImageView(1200000002, 210000003c, -)
-237 vkDestroySemaphore(1200000002, 220000003d, -)
-238 vkDestroyImageView(1200000002, 210000003e, -)
-239 vkDestroySemaphore(1200000002, 220000003f, -)
-240 vkDestroySwapchainKHR(1200000002, 2000000039, -)
+again 54 55 56
+215 vkAcquireNextImageKHR(1200000002, 2000000044, 5f5e100, 2200000009, 0, out)
+again 58 59 60
+216 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4400 44=2000 48=1 50=1 58=1}})
+217 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=45 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+218 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0f315a3ec8dbd9bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+219 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4400 44=2000 48=1 50=1 58=1}})
+again 70
+220 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=46 14=22 20=10000}}, 230000000a)
+221 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[16]} 10=1 18:[2200000046] 20=1 28:[2000000044] 30:[0]})
+222 vkWaitForPresent2KHR(1200000002, 2000000044, PresentWait2InfoKHR#32{10=16 18=5f5e100})
+223 vkDestroyImageView(1200000002, 2100000037, -)
+224 vkDestroySemaphore(1200000002, 2200000038, -)
+225 vkDestroyImageView(1200000002, 2100000039, -)
+226 vkDestroySemaphore(1200000002, 220000003a, -)
+227 vkDestroyImageView(1200000002, 210000003b, -)
+228 vkDestroySemaphore(1200000002, 220000003c, -)
+229 vkDestroySwapchainKHR(1200000002, 2000000036, -)
 frame 24
 wait 6925187
-again 57 58 38 39
-241 vkAcquireNextImageKHR(1200000002, 2000000047, 5f5e100, 2200000008, 0, out)
-again 41 42 43
-242 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4701 44=2000 48=1 50=1 58=1}})
-243 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-244 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 0f6d643ec813e4bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-245 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4701 44=2000 48=1 50=1 58=1}})
-again 53
-246 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=4b 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=17 20=400}]}, 2300000009)
-247 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[17]} 10=1 18:[220000004b] 20=1 28:[2000000047] 30:[1]})
-248 vkWaitForPresent2KHR(1200000002, 2000000047, PresentWait2InfoKHR#32{10=17 18=5f5e100})
-249 vkDestroyImageView(1200000002, 2100000041, -)
-250 vkDestroySemaphore(1200000002, 2200000042, -)
-251 vkDestroyImageView(1200000002, 2100000043, -)
-252 vkDestroySemaphore(1200000002, 2200000044, -)
-253 vkDestroyImageView(1200000002, 2100000045, -)
-254 vkDestroySemaphore(1200000002, 2200000046, -)
-255 vkDestroySwapchainKHR(1200000002, 2000000040, -)
+again 54 55 36
+230 vkAcquireNextImageKHR(1200000002, 2000000044, 5f5e100, 2200000007, 0, out)
+again 38 39 40
+231 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4401 44=2000 48=1 50=1 58=1}})
+232 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=47 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+233 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 0f6d643ec813e4bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+234 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4401 44=2000 48=1 50=1 58=1}})
+again 50
+235 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=48 14=22 20=10000}}, 2300000008)
+236 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[17]} 10=1 18:[2200000048] 20=1 28:[2000000044] 30:[1]})
+237 vkWaitForPresent2KHR(1200000002, 2000000044, PresentWait2InfoKHR#32{10=17 18=5f5e100})
+238 vkDestroyImageView(1200000002, 210000003e, -)
+239 vkDestroySemaphore(1200000002, 220000003f, -)
+240 vkDestroyImageView(1200000002, 2100000040, -)
+241 vkDestroySemaphore(1200000002, 2200000041, -)
+242 vkDestroyImageView(1200000002, 2100000042, -)
+243 vkDestroySemaphore(1200000002, 2200000043, -)
+244 vkDestroySwapchainKHR(1200000002, 200000003d, -)
 frame 25
 wait 6964624
-again 57 58 38 59 226 61 62 63
-256 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4702 44=2000 48=1 50=1 58=1}})
-257 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-258 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0fa96e3ec84beebdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-259 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4702 44=2000 48=1 50=1 58=1}})
-again 73
-260 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=4d 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=18 20=400}]}, 230000000b)
-261 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[18]} 10=1 18:[220000004d] 20=1 28:[2000000047] 30:[2]})
-262 vkWaitForPresent2KHR(1200000002, 2000000047, PresentWait2InfoKHR#32{10=18 18=5f5e100})
+again 54 55 56 215 58 59 60
+245 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4402 44=2000 48=1 50=1 58=1}})
+246 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=49 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+247 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0fa96e3ec84beebdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+248 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4402 44=2000 48=1 50=1 58=1}})
+again 70
+249 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=4a 14=22 20=10000}}, 230000000a)
+250 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[18]} 10=1 18:[220000004a] 20=1 28:[2000000044] 30:[2]})
+251 vkWaitForPresent2KHR(1200000002, 2000000044, PresentWait2InfoKHR#32{10=18 18=5f5e100})
 frame 26
 wait 6807560
-again 57 58 38 39 241 41 42 43
-263 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4700 44=2000 48=1 50=1 58=1}})
-264 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=48 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-265 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 0fe5783ec883f8bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-266 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4700 44=2000 48=1 50=1 58=1}})
-again 53
-267 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=49 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=19 20=400}]}, 2300000009)
-268 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[19]} 10=1 18:[2200000049] 20=1 28:[2000000047] 30:[0]})
-269 vkWaitForPresent2KHR(1200000002, 2000000047, PresentWait2InfoKHR#32{10=19 18=5f5e100})
+again 54 55 36 230 38 39 40
+252 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4400 44=2000 48=1 50=1 58=1}})
+253 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=45 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+254 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 0fe5783ec883f8bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+255 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4400 44=2000 48=1 50=1 58=1}})
+again 50
+256 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=46 14=22 20=10000}}, 2300000008)
+257 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[19]} 10=1 18:[2200000046] 20=1 28:[2000000044] 30:[0]})
+258 vkWaitForPresent2KHR(1200000002, 2000000044, PresentWait2InfoKHR#32{10=19 18=5f5e100})
 frame 27
 wait 6846997
-again 57 58 38 59 226 61 62 63
-270 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4701 44=2000 48=1 50=1 58=1}})
-271 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-272 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 8890813ee45d01becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-273 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4701 44=2000 48=1 50=1 58=1}})
-again 73
-274 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=4b 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=1a 20=400}]}, 230000000b)
-275 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[1a]} 10=1 18:[220000004b] 20=1 28:[2000000047] 30:[1]})
-again 262
+again 54 55 56 215 58 59 60
+259 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4401 44=2000 48=1 50=1 58=1}})
+260 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=47 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+261 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 8890813ee45d01becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+262 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4401 44=2000 48=1 50=1 58=1}})
+again 70
+263 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=48 14=22 20=10000}}, 230000000a)
+264 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[1a]} 10=1 18:[2200000048] 20=1 28:[2000000044] 30:[1]})
+again 251
 frame 28
-276 vkWaitForPresent2KHR(1200000002, 2000000047, PresentWait2InfoKHR#32{10=1a 18=e74513})
+265 vkWaitForPresent2KHR(1200000002, 2000000044, PresentWait2InfoKHR#32{10=1a 18=e74707})
 wait 7146983
-again 57 58 38 39
-277 vkAcquireNextImageKHR(1200000002, 2000000047, 5f5e100, 2200000008, 0, out) = -1000001004
-again 21
-278 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=47 64=20}, -, out)
-279 vkGetSwapchainImagesKHR(1200000002, 200000004e, count 8, out)
-280 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4e00 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-281 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4e01 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-282 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4e02 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
+again 54 55 36
+266 vkAcquireNextImageKHR(1200000002, 2000000044, 5f5e100, 2200000007, 0, out) = -1000001004
+again 19
+267 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=44 64=20}, -, out)
+268 vkGetSwapchainImagesKHR(1200000002, 200000004b, count 8, out)
+269 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4b00 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+270 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4b01 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+271 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=4b02 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
 frame 29
-wait 16359667
-again 38 39
-283 vkAcquireNextImageKHR(1200000002, 200000004e, 5f5e100, 2200000008, 0, out)
-again 41 42 43
-284 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4e00 44=2000 48=1 50=1 58=1}})
-285 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4f 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-286 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 3bcb8b3e98940bbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-287 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4e00 44=2000 48=1 50=1 58=1}})
-again 53
-288 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=50 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=1b 20=400}]}, 2300000009)
-289 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[1b]} 10=1 18:[2200000050] 20=1 28:[200000004e] 30:[0]})
-290 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=1b 18=5f5e100})
+wait 16360167
+again 36
+272 vkAcquireNextImageKHR(1200000002, 200000004b, 5f5e100, 2200000007, 0, out)
+again 38 39 40
+273 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4b00 44=2000 48=1 50=1 58=1}})
+274 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+275 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 3bcb8b3e98940bbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+276 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4b00 44=2000 48=1 50=1 58=1}})
+again 50
+277 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=4d 14=22 20=10000}}, 2300000008)
+278 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[1b]} 10=1 18:[220000004d] 20=1 28:[200000004b] 30:[0]})
+279 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=1b 18=5f5e100})
 frame 30
 wait 6903086
-again 57 58 38 59
-291 vkAcquireNextImageKHR(1200000002, 200000004e, 5f5e100, 220000000a, 0, out)
-again 61 62 63
-292 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4e01 44=2000 48=1 50=1 58=1}})
-293 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=51 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-294 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 88ea903ee4b110becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-295 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4e01 44=2000 48=1 50=1 58=1}})
-again 73
-296 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=52 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=1c 20=400}]}, 230000000b)
-297 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[1c]} 10=1 18:[2200000052] 20=1 28:[200000004e] 30:[1]})
-298 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=1c 18=5f5e100})
-299 vkDestroyImageView(1200000002, 2100000048, -)
-300 vkDestroySemaphore(1200000002, 2200000049, -)
-301 vkDestroyImageView(1200000002, 210000004a, -)
-302 vkDestroySemaphore(1200000002, 220000004b, -)
-303 vkDestroyImageView(1200000002, 210000004c, -)
-304 vkDestroySemaphore(1200000002, 220000004d, -)
-305 vkDestroySwapchainKHR(1200000002, 2000000047, -)
+again 54 55 56
+280 vkAcquireNextImageKHR(1200000002, 200000004b, 5f5e100, 2200000009, 0, out)
+again 58 59 60
+281 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4b01 44=2000 48=1 50=1 58=1}})
+282 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+283 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 88ea903ee4b110becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+284 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4b01 44=2000 48=1 50=1 58=1}})
+again 70
+285 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=4f 14=22 20=10000}}, 230000000a)
+286 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[1c]} 10=1 18:[220000004f] 20=1 28:[200000004b] 30:[1]})
+287 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=1c 18=5f5e100})
+288 vkDestroyImageView(1200000002, 2100000045, -)
+289 vkDestroySemaphore(1200000002, 2200000046, -)
+290 vkDestroyImageView(1200000002, 2100000047, -)
+291 vkDestroySemaphore(1200000002, 2200000048, -)
+292 vkDestroyImageView(1200000002, 2100000049, -)
+293 vkDestroySemaphore(1200000002, 220000004a, -)
+294 vkDestroySwapchainKHR(1200000002, 2000000044, -)
 frame 31
 wait 6939023
-again 57 58 38 39 283 41 42 43
-306 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4e02 44=2000 48=1 50=1 58=1}})
-307 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=53 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-308 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 8808963ee4cd15becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-309 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4e02 44=2000 48=1 50=1 58=1}})
-again 53
-310 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=54 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=1d 20=400}]}, 2300000009)
-311 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[1d]} 10=1 18:[2200000054] 20=1 28:[200000004e] 30:[2]})
-312 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=1d 18=5f5e100})
+again 54 55 36 272 38 39 40
+295 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4b02 44=2000 48=1 50=1 58=1}})
+296 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=50 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+297 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 8808963ee4cd15becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+298 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4b02 44=2000 48=1 50=1 58=1}})
+again 50
+299 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=51 14=22 20=10000}}, 2300000008)
+300 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[1d]} 10=1 18:[2200000051] 20=1 28:[200000004b] 30:[2]})
+301 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=1d 18=5f5e100})
 frame 32
 wait 6781959
-again 57 58 38 59
-313 vkAcquireNextImageKHR(1200000002, 200000004e, 5f5e100, 220000000a, 0, out) = 2
+again 54 55 56
+302 vkAcquireNextImageKHR(1200000002, 200000004b, 5f5e100, 2200000009, 0, out) = 2
 frame 33
-again 38 59 291 61 62 63
-314 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4e00 44=2000 48=1 50=1 58=1}})
-315 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4f 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-316 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 00dea83e009c28becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-317 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4e00 44=2000 48=1 50=1 58=1}})
-again 73
-318 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=50 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=1e 20=400}]}, 230000000b)
-319 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[1e]} 10=1 18:[2200000050] 20=1 28:[200000004e] 30:[0]})
-320 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=1e 18=5f5e100})
+again 56 280 58 59 60
+303 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4b00 44=2000 48=1 50=1 58=1}})
+304 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+305 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 00dea83e009c28becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+306 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4b00 44=2000 48=1 50=1 58=1}})
+again 70
+307 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=4d 14=22 20=10000}}, 230000000a)
+308 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[1e]} 10=1 18:[220000004d] 20=1 28:[200000004b] 30:[0]})
+309 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=1e 18=5f5e100})
 frame 34
 wait 6798612
-again 57 58 38 39 283 41 42 43
-321 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4e01 44=2000 48=1 50=1 58=1}})
-322 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=51 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-323 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 00fcad3e00b82dbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-324 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4e01 44=2000 48=1 50=1 58=1}})
-again 53
-325 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=52 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=1f 20=400}]}, 2300000009)
-326 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[1f]} 10=1 18:[2200000052] 20=1 28:[200000004e] 30:[1]})
-again 312
+again 54 55 36 272 38 39 40
+310 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4b01 44=2000 48=1 50=1 58=1}})
+311 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=4e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+312 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 00fcad3e00b82dbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+313 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4b01 44=2000 48=1 50=1 58=1}})
+again 50
+314 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=4f 14=22 20=10000}}, 2300000008)
+315 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[1f]} 10=1 18:[220000004f] 20=1 28:[200000004b] 30:[1]})
+again 301
 frame 35
-327 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=1f 18=e74513})
+316 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=1f 18=e74707})
 wait 7121382
-again 57 58 38 59 291 61 62 63
-328 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4e02 44=2000 48=1 50=1 58=1}})
-329 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=53 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-330 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 001ab33e00d432becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-331 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4e02 44=2000 48=1 50=1 58=1}})
-again 73
-332 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=54 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=20 20=400}]}, 230000000b)
-333 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[20]} 10=1 18:[2200000054] 20=1 28:[200000004e] 30:[2]})
-again 320
+again 54 55 56 280 58 59 60
+317 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=4b02 44=2000 48=1 50=1 58=1}})
+318 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=50 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+319 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 001ab33e00d432becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+320 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=4b02 44=2000 48=1 50=1 58=1}})
+again 70
+321 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=51 14=22 20=10000}}, 230000000a)
+322 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[20]} 10=1 18:[2200000051] 20=1 28:[200000004b] 30:[2]})
+again 309
 frame 36
-334 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=20 18=e7862e})
+323 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=20 18=e78822})
 wait 7160818
-again 57 58 38 39
-335 vkAcquireNextImageKHR(1200000002, 200000004e, 5f5e100, 2200000008, 0, out) = 1000001003
-again 41 42 43 284 285 138 139 48 176 50 48 177 50 48
-336 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 0038b83e00f037becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 287 53
-337 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=50 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=21 20=400}]}, 2300000009)
-338 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[21]} 10=1 18:[2200000050] 20=1 28:[200000004e] 30:[0]})
-339 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=1f 18=5f5e100})
-again 21
-340 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=4e 64=20}, -, out)
-341 vkGetSwapchainImagesKHR(1200000002, 2000000055, count 8, out)
-342 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5500 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-343 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5501 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-344 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5502 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
+again 54 55 36
+324 vkAcquireNextImageKHR(1200000002, 200000004b, 5f5e100, 2200000007, 0, out) = 1000001003
+again 38 39 40 273 274 132 133 45 170 47 45 171 47 45
+325 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 0038b83e00f037becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 276 50 277
+326 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[21]} 10=1 18:[220000004d] 20=1 28:[200000004b] 30:[0]})
+327 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=1f 18=5f5e100})
+again 19
+328 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=4b 64=20}, -, out)
+329 vkGetSwapchainImagesKHR(1200000002, 2000000052, count 8, out)
+330 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5200 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+331 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5201 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+332 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5202 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
 frame 37
-345 vkWaitForPresent2KHR(1200000002, 200000004e, PresentWait2InfoKHR#32{10=21 18=e7749a})
+333 vkWaitForPresent2KHR(1200000002, 200000004b, PresentWait2InfoKHR#32{10=21 18=e7768e})
 wait 7200255
-again 57 58 38 59
-346 vkAcquireNextImageKHR(1200000002, 2000000055, 5f5e100, 220000000a, 0, out)
-again 61 62 63
-347 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5500 44=2000 48=1 50=1 58=1}})
-348 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=56 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-349 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0056bd3e000c3dbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-350 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5500 44=2000 48=1 50=1 58=1}})
-again 73
-351 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=57 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=22 20=400}]}, 230000000b)
-352 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[22]} 10=1 18:[2200000057] 20=1 28:[2000000055] 30:[0]})
-353 vkWaitForPresent2KHR(1200000002, 2000000055, PresentWait2InfoKHR#32{10=22 18=5f5e100})
+again 54 55 56
+334 vkAcquireNextImageKHR(1200000002, 2000000052, 5f5e100, 2200000009, 0, out)
+again 58 59 60
+335 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5200 44=2000 48=1 50=1 58=1}})
+336 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=53 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+337 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0056bd3e000c3dbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+338 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5200 44=2000 48=1 50=1 58=1}})
+again 70
+339 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=54 14=22 20=10000}}, 230000000a)
+340 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[22]} 10=1 18:[2200000054] 20=1 28:[2000000052] 30:[0]})
+341 vkWaitForPresent2KHR(1200000002, 2000000052, PresentWait2InfoKHR#32{10=22 18=5f5e100})
 frame 38
 wait 6933574
-again 57 58 38 39
-354 vkAcquireNextImageKHR(1200000002, 2000000055, 5f5e100, 2200000008, 0, out)
-again 41 42 43
-355 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5501 44=2000 48=1 50=1 58=1}})
-356 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=58 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-357 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 0074c23e002842becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-358 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5501 44=2000 48=1 50=1 58=1}})
-again 53
-359 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=59 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=23 20=400}]}, 2300000009)
-360 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[23]} 10=1 18:[2200000059] 20=1 28:[2000000055] 30:[1]})
-361 vkWaitForPresent2KHR(1200000002, 2000000055, PresentWait2InfoKHR#32{10=23 18=5f5e100})
-362 vkDestroyImageView(1200000002, 210000004f, -)
-363 vkDestroySemaphore(1200000002, 2200000050, -)
-364 vkDestroyImageView(1200000002, 2100000051, -)
-365 vkDestroySemaphore(1200000002, 2200000052, -)
-366 vkDestroyImageView(1200000002, 2100000053, -)
-367 vkDestroySemaphore(1200000002, 2200000054, -)
-368 vkDestroySwapchainKHR(1200000002, 200000004e, -)
+again 54 55 36
+342 vkAcquireNextImageKHR(1200000002, 2000000052, 5f5e100, 2200000007, 0, out)
+again 38 39 40
+343 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5201 44=2000 48=1 50=1 58=1}})
+344 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=55 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+345 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 0074c23e002842becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+346 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5201 44=2000 48=1 50=1 58=1}})
+again 50
+347 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=56 14=22 20=10000}}, 2300000008)
+348 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[23]} 10=1 18:[2200000056] 20=1 28:[2000000052] 30:[1]})
+349 vkWaitForPresent2KHR(1200000002, 2000000052, PresentWait2InfoKHR#32{10=23 18=5f5e100})
+350 vkDestroyImageView(1200000002, 210000004c, -)
+351 vkDestroySemaphore(1200000002, 220000004d, -)
+352 vkDestroyImageView(1200000002, 210000004e, -)
+353 vkDestroySemaphore(1200000002, 220000004f, -)
+354 vkDestroyImageView(1200000002, 2100000050, -)
+355 vkDestroySemaphore(1200000002, 2200000051, -)
+356 vkDestroySwapchainKHR(1200000002, 200000004b, -)
 frame 39
 wait 6969511
-again 57 58 38 59 346 61 62 63
-369 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5502 44=2000 48=1 50=1 58=1}})
-370 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-371 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0092c73e004447becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-372 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5502 44=2000 48=1 50=1 58=1}})
-again 73
-373 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=5b 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=24 20=400}]}, 230000000b)
-374 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[24]} 10=1 18:[220000005b] 20=1 28:[2000000055] 30:[2]})
-375 vkWaitForPresent2KHR(1200000002, 2000000055, PresentWait2InfoKHR#32{10=24 18=5f5e100})
+again 54 55 56 334 58 59 60
+357 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5202 44=2000 48=1 50=1 58=1}})
+358 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=57 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+359 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0092c73e004447becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+360 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5202 44=2000 48=1 50=1 58=1}})
+again 70
+361 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=58 14=22 20=10000}}, 230000000a)
+362 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[24]} 10=1 18:[2200000058] 20=1 28:[2000000052] 30:[2]})
+363 vkWaitForPresent2KHR(1200000002, 2000000052, PresentWait2InfoKHR#32{10=24 18=5f5e100})
 frame 40
 wait 6812448
-again 57 58 38 39 354 41 42 43
-376 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5500 44=2000 48=1 50=1 58=1}})
-377 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=56 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-378 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 00b0cc3e00604cbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-379 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5500 44=2000 48=1 50=1 58=1}})
-again 53
-380 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=57 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=25 20=400}]}, 2300000009)
-381 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[25]} 10=1 18:[2200000057] 20=1 28:[2000000055] 30:[0]})
-382 vkWaitForPresent2KHR(1200000002, 2000000055, PresentWait2InfoKHR#32{10=25 18=5f5e100})
+again 54 55 36 342 38 39 40
+364 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5200 44=2000 48=1 50=1 58=1}})
+365 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=53 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+366 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 00b0cc3e00604cbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+367 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5200 44=2000 48=1 50=1 58=1}})
+again 50
+368 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=54 14=22 20=10000}}, 2300000008)
+369 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[25]} 10=1 18:[2200000054] 20=1 28:[2000000052] 30:[0]})
+370 vkWaitForPresent2KHR(1200000002, 2000000052, PresentWait2InfoKHR#32{10=25 18=5f5e100})
 frame 41
 wait 6851884
-again 57 58 38 59 346 61 62 63
-383 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5501 44=2000 48=1 50=1 58=1}})
-384 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=58 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-385 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 00ced13e007c51becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-386 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5501 44=2000 48=1 50=1 58=1}})
-again 73
-387 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=59 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=26 20=400}]}, 230000000b)
-388 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[26]} 10=1 18:[2200000059] 20=1 28:[2000000055] 30:[1]}) = -1000001004
-again 375 21
-389 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=55 64=20}, -, out)
-390 vkGetSwapchainImagesKHR(1200000002, 200000005c, count 8, out)
-391 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5c00 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-392 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5c01 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
-393 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5c02 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
-again 17
+again 54 55 56 334 58 59 60
+371 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5201 44=2000 48=1 50=1 58=1}})
+372 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=55 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+373 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 00ced13e007c51becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+374 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5201 44=2000 48=1 50=1 58=1}})
+again 70
+375 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=56 14=22 20=10000}}, 230000000a)
+376 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[26]} 10=1 18:[2200000056] 20=1 28:[2000000052] 30:[1]}) = -1000001004
+again 363 19
+377 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{10=c0 18=f0000001 1c=5 20=3 24=32 2c=3c0 30=21c 34=1 38=10 50=1 54=1 58=2 5c=1 60=52 64=20}, -, out)
+378 vkGetSwapchainImagesKHR(1200000002, 2000000059, count 8, out)
+379 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5900 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+380 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5901 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
+381 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=5902 1c=2000 20=1 24=32 38=1 40=1 48=1}, -, out)
+again 16
 frame 42
-394 vkWaitForPresent2KHR(1200000002, 2000000055, PresentWait2InfoKHR#32{10=26 18=e7337f})
-wait 16151500
-again 57 58 38 39
-395 vkAcquireNextImageKHR(1200000002, 200000005c, 5f5e100, 2200000008, 0, out)
-again 41 42 43
-396 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5c00 44=2000 48=1 50=1 58=1}})
-397 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5d 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 48
-398 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 00ecd63e009856becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-399 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5c00 44=2000 48=1 50=1 58=1}})
-again 53
-400 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=5e 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=27 20=400}]}, 2300000009)
-401 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[27]} 10=1 18:[220000005e] 20=1 28:[200000005c] 30:[0]})
-402 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=27 18=5f5e100})
+382 vkWaitForPresent2KHR(1200000002, 2000000052, PresentWait2InfoKHR#32{10=26 18=e73573})
+wait 16152000
+again 54 55 36
+383 vkAcquireNextImageKHR(1200000002, 2000000059, 5f5e100, 2200000007, 0, out)
+again 38 39 40
+384 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5900 44=2000 48=1 50=1 58=1}})
+385 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 45
+386 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 00ecd63e009856becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+387 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5900 44=2000 48=1 50=1 58=1}})
+again 50
+388 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=5b 14=22 20=10000}}, 2300000008)
+389 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[27]} 10=1 18:[220000005b] 20=1 28:[2000000059] 30:[0]})
+390 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=27 18=5f5e100})
 frame 43
 wait 6899647
-again 57 58 38 59
-403 vkAcquireNextImageKHR(1200000002, 200000005c, 5f5e100, 220000000a, 0, out)
-again 61 62 63
-404 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5c01 44=2000 48=1 50=1 58=1}})
-405 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5f 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68 167 70 68 168 70 68
-406 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 000adc3e00b45bbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-407 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5c01 44=2000 48=1 50=1 58=1}})
-again 73
-408 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=60 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=28 20=400}]}, 230000000b)
-409 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[28]} 10=1 18:[2200000060] 20=1 28:[200000005c] 30:[1]})
-410 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=28 18=5f5e100})
-411 vkDestroyImageView(1200000002, 2100000056, -)
-412 vkDestroySemaphore(1200000002, 2200000057, -)
-413 vkDestroyImageView(1200000002, 2100000058, -)
-414 vkDestroySemaphore(1200000002, 2200000059, -)
-415 vkDestroyImageView(1200000002, 210000005a, -)
-416 vkDestroySemaphore(1200000002, 220000005b, -)
-417 vkDestroySwapchainKHR(1200000002, 2000000055, -)
+again 54 55 56
+391 vkAcquireNextImageKHR(1200000002, 2000000059, 5f5e100, 2200000009, 0, out)
+again 58 59 60
+392 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5901 44=2000 48=1 50=1 58=1}})
+393 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65 161 67 65 162 67 65
+394 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 000adc3e00b45bbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+395 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5901 44=2000 48=1 50=1 58=1}})
+again 70
+396 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=5d 14=22 20=10000}}, 230000000a)
+397 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[28]} 10=1 18:[220000005d] 20=1 28:[2000000059] 30:[1]})
+398 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=28 18=5f5e100})
+399 vkDestroyImageView(1200000002, 2100000053, -)
+400 vkDestroySemaphore(1200000002, 2200000054, -)
+401 vkDestroyImageView(1200000002, 2100000055, -)
+402 vkDestroySemaphore(1200000002, 2200000056, -)
+403 vkDestroyImageView(1200000002, 2100000057, -)
+404 vkDestroySemaphore(1200000002, 2200000058, -)
+405 vkDestroySwapchainKHR(1200000002, 2000000052, -)
 frame 44
 wait 6935584
-again 57 58 38 39 395 41 42 43
-418 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5c02 44=2000 48=1 50=1 58=1}})
-419 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=61 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48 176 50 48 177 50 51
-420 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5c02 44=2000 48=1 50=1 58=1}})
-again 53
-421 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=62 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=29 20=400}]}, 2300000009)
-422 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[29]} 10=1 18:[2200000062] 20=1 28:[200000005c] 30:[2]})
-423 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=29 18=5f5e100})
+again 54 55 36 383 38 39 40
+406 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5902 44=2000 48=1 50=1 58=1}})
+407 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45 170 47 45 171 47 48
+408 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5902 44=2000 48=1 50=1 58=1}})
+again 50
+409 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=5f 14=22 20=10000}}, 2300000008)
+410 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[29]} 10=1 18:[220000005f] 20=1 28:[2000000059] 30:[2]})
+411 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=29 18=5f5e100})
 frame 45
 wait 6955736
-again 57 58 38 59 403 61 62 63
-424 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5c00 44=2000 48=1 50=1 58=1}})
-425 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5d 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68
-426 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0046e63e00ec65becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-427 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5c00 44=2000 48=1 50=1 58=1}})
-again 73
-428 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=5e 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=2a 20=400}]}, 230000000b)
-429 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[2a]} 10=1 18:[220000005e] 20=1 28:[200000005c] 30:[0]})
-430 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2a 18=5f5e100})
+again 54 55 56 391 58 59 60
+412 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5900 44=2000 48=1 50=1 58=1}})
+413 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65
+414 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0046e63e00ec65becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+415 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5900 44=2000 48=1 50=1 58=1}})
+again 70
+416 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=5b 14=22 20=10000}}, 230000000a)
+417 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[2a]} 10=1 18:[220000005b] 20=1 28:[2000000059] 30:[0]})
+418 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2a 18=5f5e100})
 frame 46
 wait 6795173
-again 57 58 38 39 395 41 42 43
-431 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5c01 44=2000 48=1 50=1 58=1}})
-432 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5f 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 138 139 48
-433 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 0064eb3e00086bbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51
-434 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5c01 44=2000 48=1 50=1 58=1}})
-again 53
-435 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=60 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=2b 20=400}]}, 2300000009)
-436 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[2b]} 10=1 18:[2200000060] 20=1 28:[200000005c] 30:[1]})
-again 423
+again 54 55 36 383 38 39 40
+419 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5901 44=2000 48=1 50=1 58=1}})
+420 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 132 133 45
+421 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 0064eb3e00086bbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48
+422 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5901 44=2000 48=1 50=1 58=1}})
+again 50
+423 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=5d 14=22 20=10000}}, 2300000008)
+424 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[2b]} 10=1 18:[220000005d] 20=1 28:[2000000059] 30:[1]})
+again 411
 frame 47
-437 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2b 18=e750cb})
+425 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2b 18=e752bf})
 wait 7117943
-again 57 58 38 59 403 61 62 63
-438 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5c02 44=2000 48=1 50=1 58=1}})
-439 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=61 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 128 129 68
-440 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 0082f03e002470becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71
-441 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5c02 44=2000 48=1 50=1 58=1}})
-again 73
-442 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=62 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=2c 20=400}]}, 230000000b)
-443 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[2c]} 10=1 18:[2200000062] 20=1 28:[200000005c] 30:[2]})
-again 430
+again 54 55 56 391 58 59 60
+426 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=5902 44=2000 48=1 50=1 58=1}})
+427 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=3c0 20=21c 24=1 2c=1 30:RenderingAttachmentInfo#72{10=5e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 122 123 65
+428 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 0082f03e002470becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68
+429 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=5902 44=2000 48=1 50=1 58=1}})
+again 70
+430 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=5f 14=22 20=10000}}, 230000000a)
+431 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[2c]} 10=1 18:[220000005f] 20=1 28:[2000000059] 30:[2]})
+again 418
 frame 48
-444 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2c 18=e791e6})
+432 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2c 18=e793da})
 wait 7157379
-again 57 58 38 39 395 41 42 43 396 397 138 139 48
-445 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 00a0f53e004075becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 399 53
-446 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=5e 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=2d 20=400}]}, 2300000009)
-447 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[2d]} 10=1 18:[220000005e] 20=1 28:[200000005c] 30:[0]})
-448 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2b 18=5f5e100})
+again 54 55 36 383 38 39 40 384 385 132 133 45
+433 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 00a0f53e004075becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 387 50 388
+434 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[2d]} 10=1 18:[220000005b] 20=1 28:[2000000059] 30:[0]})
+435 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2b 18=5f5e100})
 frame 49
-449 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2d 18=e791e6})
+436 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2d 18=e793da})
 wait 7174032
-again 57 58 38 59 403 61 62 63 404 405 128 129 68
-450 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 00befa3e005c7abecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71 407 73
-451 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=60 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=2e 20=400}]}, 230000000b)
-452 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[2e]} 10=1 18:[2200000060] 20=1 28:[200000005c] 30:[1]})
-453 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2c 18=5f5e100})
+again 54 55 56 391 58 59 60 392 393 122 123 65
+437 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 00befa3e005c7abecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68 395 70 396
+438 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[2e]} 10=1 18:[220000005d] 20=1 28:[2000000059] 30:[1]})
+439 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2c 18=5f5e100})
 frame 50
-454 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2e 18=e791e6})
+440 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2e 18=e793da})
 wait 7213469
-again 57 58 38 39 395 41 42 43 418 419 138 139 48
-455 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 00dcff3e00787fbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 420 53
-456 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=62 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=2f 20=400}]}, 2300000009)
-457 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[2f]} 10=1 18:[2200000062] 20=1 28:[200000005c] 30:[2]})
-458 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2d 18=5f5e100})
+again 54 55 36 383 38 39 40 406 407 132 133 45
+441 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 00dcff3e00787fbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 408 50 409
+442 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[2f]} 10=1 18:[220000005f] 20=1 28:[2000000059] 30:[2]})
+443 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2d 18=5f5e100})
 frame 51
-459 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2f 18=e791e6})
+444 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2f 18=e793da})
 wait 7252905
-again 57 58 38 59 403 61 62 63 424 425 128 129 68
-460 vkCmdPushConstants(2500000006, 2700000035, 11, 0, 20, 32 bytes 007d023f004a82becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 70 71 427 73
-461 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=5e 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=30 20=400}]}, 230000000b)
-462 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[30]} 10=1 18:[220000005e] 20=1 28:[200000005c] 30:[0]})
-463 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2e 18=5f5e100})
+again 54 55 56 391 58 59 60 412 413 122 123 65
+445 vkCmdPushConstants(2500000006, 2700000032, 11, 0, 20, 32 bytes 007d023f004a82becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 67 68 415 70 416
+446 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[30]} 10=1 18:[220000005b] 20=1 28:[2000000059] 30:[0]})
+447 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2e 18=5f5e100})
 frame 52
-464 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=30 18=e791e6})
+448 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=30 18=e793da})
 wait 7092342
-again 57 58 38 39 395 41 42 43 431 432 138 139 48
-465 vkCmdPushConstants(2500000005, 2700000035, 11, 0, 20, 32 bytes 000c053f00d884becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 50 51 434 53
-466 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=60 14=22 20=10000} SemaphoreSubmitInfo#48{10=2d 14=22 18=31 20=400}]}, 2300000009)
-467 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002c]} 10=1 18:[31]} 10=1 18:[2200000060] 20=1 28:[200000005c] 30:[1]})
-468 vkWaitForPresent2KHR(1200000002, 200000005c, PresentWait2InfoKHR#32{10=2f 18=5f5e100})
-view
-469 vkCreateImage(1200000002, ImageCreateInfo#88{14=1 18=32 1c=100 20=80 24=1 28=1 2c=1 30=1 38=11}, -, out)
-470 vkGetImageMemoryRequirements(1200000002, 2900000063, out)
-471 vkAllocateMemory(1200000002, MemoryAllocateInfo#32{10=10000 18=1}, -, out)
-472 vkBindImageMemory(1200000002, 2900000063, 2b00000064, 0)
-473 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=63 1c=29 20=1 24=32 38=1 40=1 48=1}, -, out)
-474 vkCreateBuffer(1200000002, BufferCreateInfo#56{18=20000 20=2}, -, out)
-475 vkGetBufferMemoryRequirements(1200000002, 2a00000066, out)
-476 vkAllocateMemory(1200000002, MemoryAllocateInfo#32{10=100000}, -, out)
-477 vkBindBufferMemory(1200000002, 2a00000066, 2b00000067, 0)
-478 vkMapMemory(1200000002, 2b00000067, 0, ffffffffffffffff, 0, out)
-479 vkResetCommandBuffer(2500000007, 0)
-480 vkBeginCommandBuffer(2500000007, CommandBufferBeginInfo#32{10=1})
-481 vkCmdPipelineBarrier2(2500000007, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=63 44=29 48=1 50=1 58=1}})
-482 vkCmdBeginRendering(2500000007, RenderingInfo#72{1c=100 20=80 24=1 2c=1 30:RenderingAttachmentInfo#72{10=65 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-483 vkCmdSetViewport(2500000007, 0, 1, Viewport#24{8=43800000 c=43000000 14=3f800000})
-484 vkCmdSetScissor(2500000007, 0, 1, Rect2D#16{8=100 c=80})
-485 vkCmdBindPipeline(2500000007, 0, 2800000038)
-486 vkCmdPushConstants(2500000007, 2700000035, 11, 0, 20, 32 bytes 00000000000000000000003f00000000000000000000803f000000000000803f)
-487 vkCmdDraw(2500000007, 3, 1, 0, 0)
-again 485
-488 vkCmdPushConstants(2500000007, 2700000035, 11, 0, 20, 32 bytes 0000803e0000803e0000003f0000000000000000000000000000803f0000803f)
-again 487 485
-489 vkCmdPushConstants(2500000007, 2700000035, 11, 0, 20, 32 bytes 00dcff3e00787fbecdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 487
-490 vkCmdEndRendering(2500000007)
-491 vkCmdPipelineBarrier2(2500000007, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 24=1 28=800 30=2 34=6 38=ffffffff 3c=ffffffff 40=63 44=29 48=1 50=1 58=1}})
-492 vkCmdCopyImageToBuffer(2500000007, 2900000063, 6, 2a00000066, 1, BufferImageCopy#56{10=1 1c=1 2c=100 30=80 34=1})
-493 vkEndCommandBuffer(2500000007)
-494 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{20=1 28:CommandBufferSubmitInfo#32{10=7 14=25}}, 230000000c)
-495 vkWaitForFences(1200000002, 1, [230000000c], 1, 3b9aca00)
-496 vkResetFences(1200000002, 1, [230000000c])
+again 54 55 36 383 38 39 40 419 420 132 133 45
+449 vkCmdPushConstants(2500000005, 2700000032, 11, 0, 20, 32 bytes 000c053f00d884becdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 47 48 422 50 423
+450 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[31]} 10=1 18:[220000005d] 20=1 28:[2000000059] 30:[1]})
+451 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2f 18=5f5e100})
 close
-497 vkDeviceWaitIdle(1200000002)
-498 vkDestroyImageView(1200000002, 210000005d, -)
-499 vkDestroySemaphore(1200000002, 220000005e, -)
-500 vkDestroyImageView(1200000002, 210000005f, -)
-501 vkDestroySemaphore(1200000002, 2200000060, -)
-502 vkDestroyImageView(1200000002, 2100000061, -)
-503 vkDestroySemaphore(1200000002, 2200000062, -)
-504 vkDestroySwapchainKHR(1200000002, 200000005c, -)
-505 vkDestroySemaphore(1200000002, 2200000008, -)
-506 vkDestroyFence(1200000002, 2300000009, -)
-507 vkDestroySemaphore(1200000002, 220000000a, -)
-508 vkDestroyFence(1200000002, 230000000b, -)
-509 vkDestroyFence(1200000002, 230000000c, -)
-510 vkDestroyFence(1200000002, 230000000d, -)
-511 vkDestroyFence(1200000002, 230000000e, -)
-512 vkDestroyFence(1200000002, 230000000f, -)
-513 vkDestroyFence(1200000002, 2300000010, -)
-514 vkDestroyFence(1200000002, 2300000011, -)
-515 vkDestroyFence(1200000002, 2300000012, -)
-516 vkDestroyFence(1200000002, 2300000013, -)
-517 vkDestroyFence(1200000002, 2300000014, -)
-518 vkDestroyFence(1200000002, 2300000015, -)
-519 vkDestroyFence(1200000002, 2300000016, -)
-520 vkDestroyFence(1200000002, 2300000017, -)
-521 vkDestroyFence(1200000002, 2300000018, -)
-522 vkDestroyFence(1200000002, 2300000019, -)
-523 vkDestroyFence(1200000002, 230000001a, -)
-524 vkDestroyFence(1200000002, 230000001b, -)
-525 vkDestroyFence(1200000002, 230000001c, -)
-526 vkDestroyFence(1200000002, 230000001d, -)
-527 vkDestroyFence(1200000002, 230000001e, -)
-528 vkDestroyFence(1200000002, 230000001f, -)
-529 vkDestroyFence(1200000002, 2300000020, -)
-530 vkDestroyFence(1200000002, 2300000021, -)
-531 vkDestroyFence(1200000002, 2300000022, -)
-532 vkDestroyFence(1200000002, 2300000023, -)
-533 vkDestroyFence(1200000002, 2300000024, -)
-534 vkDestroyFence(1200000002, 2300000025, -)
-535 vkDestroyFence(1200000002, 2300000026, -)
-536 vkDestroyFence(1200000002, 2300000027, -)
-537 vkDestroyFence(1200000002, 2300000028, -)
-538 vkDestroyFence(1200000002, 2300000029, -)
-539 vkDestroyFence(1200000002, 230000002a, -)
-540 vkDestroyFence(1200000002, 230000002b, -)
-541 vkDestroyFence(1200000002, 230000002c, -)
-542 vkDestroySemaphore(1200000002, 220000002d, -)
-543 vkDestroyCommandPool(1200000002, 2400000004, -)
-544 vkDestroyPipeline(1200000002, 2800000038, -)
-545 vkDestroyPipelineLayout(1200000002, 2700000035, -)
-546 vkDestroyImageView(1200000002, 2100000065, -)
-547 vkDestroyImage(1200000002, 2900000063, -)
-548 vkDestroyBuffer(1200000002, 2a00000066, -)
-549 vkFreeMemory(1200000002, 2b00000064, -)
-550 vkFreeMemory(1200000002, 2b00000067, -)
-551 vkDestroyDevice(1200000002, -)
-552 vkDestroySurfaceKHR(1000000001, 5f0000001, -)
-553 vkDestroyInstance(1000000001, -)
-asked of the device by name: vkAcquireNextImageKHR vkAllocateCommandBuffers vkAllocateMemory vkBeginCommandBuffer vkBindBufferMemory vkBindImageMemory vkCmdBeginRendering vkCmdBindPipeline vkCmdCopyImageToBuffer vkCmdDraw vkCmdEndRendering vkCmdPipelineBarrier2 vkCmdPushConstants vkCmdSetScissor vkCmdSetViewport vkCreateBuffer vkCreateCommandPool vkCreateFence vkCreateGraphicsPipelines vkCreateImage vkCreateImageView vkCreatePipelineLayout vkCreateSemaphore vkCreateShaderModule vkCreateSwapchainKHR vkDestroyBuffer vkDestroyCommandPool vkDestroyFence vkDestroyImage vkDestroyImageView vkDestroyPipeline vkDestroyPipelineLayout vkDestroySemaphore vkDestroyShaderModule vkDestroySwapchainKHR vkDeviceWaitIdle vkEndCommandBuffer vkFreeMemory vkGetBufferMemoryRequirements vkGetDeviceQueue vkGetFenceStatus vkGetImageMemoryRequirements vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutableStatisticsKHR vkGetSemaphoreCounterValue vkGetSwapchainImagesKHR vkMapMemory vkQueuePresentKHR vkQueueSubmit2 vkResetCommandBuffer vkResetFences vkWaitForFences vkWaitForPresent2KHR
-asked of the instance by name: vkCreateDevice vkDestroyDevice vkDestroyInstance vkDestroySurfaceKHR vkEnumerateDeviceExtensionProperties vkEnumeratePhysicalDevices vkGetDeviceProcAddr vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceProperties vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceSurfaceCapabilities2KHR vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceSupportKHR
+452 vkDeviceWaitIdle(1200000002)
+453 vkDestroyImageView(1200000002, 210000005a, -)
+454 vkDestroySemaphore(1200000002, 220000005b, -)
+455 vkDestroyImageView(1200000002, 210000005c, -)
+456 vkDestroySemaphore(1200000002, 220000005d, -)
+457 vkDestroyImageView(1200000002, 210000005e, -)
+458 vkDestroySemaphore(1200000002, 220000005f, -)
+459 vkDestroySwapchainKHR(1200000002, 2000000059, -)
+460 vkDestroySemaphore(1200000002, 2200000007, -)
+461 vkDestroyFence(1200000002, 2300000008, -)
+462 vkDestroySemaphore(1200000002, 2200000009, -)
+463 vkDestroyFence(1200000002, 230000000a, -)
+464 vkDestroyFence(1200000002, 230000000b, -)
+465 vkDestroyFence(1200000002, 230000000c, -)
+466 vkDestroyFence(1200000002, 230000000d, -)
+467 vkDestroyFence(1200000002, 230000000e, -)
+468 vkDestroyFence(1200000002, 230000000f, -)
+469 vkDestroyFence(1200000002, 2300000010, -)
+470 vkDestroyFence(1200000002, 2300000011, -)
+471 vkDestroyFence(1200000002, 2300000012, -)
+472 vkDestroyFence(1200000002, 2300000013, -)
+473 vkDestroyFence(1200000002, 2300000014, -)
+474 vkDestroyFence(1200000002, 2300000015, -)
+475 vkDestroyFence(1200000002, 2300000016, -)
+476 vkDestroyFence(1200000002, 2300000017, -)
+477 vkDestroyFence(1200000002, 2300000018, -)
+478 vkDestroyFence(1200000002, 2300000019, -)
+479 vkDestroyFence(1200000002, 230000001a, -)
+480 vkDestroyFence(1200000002, 230000001b, -)
+481 vkDestroyFence(1200000002, 230000001c, -)
+482 vkDestroyFence(1200000002, 230000001d, -)
+483 vkDestroyFence(1200000002, 230000001e, -)
+484 vkDestroyFence(1200000002, 230000001f, -)
+485 vkDestroyFence(1200000002, 2300000020, -)
+486 vkDestroyFence(1200000002, 2300000021, -)
+487 vkDestroyFence(1200000002, 2300000022, -)
+488 vkDestroyFence(1200000002, 2300000023, -)
+489 vkDestroyFence(1200000002, 2300000024, -)
+490 vkDestroyFence(1200000002, 2300000025, -)
+491 vkDestroyFence(1200000002, 2300000026, -)
+492 vkDestroyFence(1200000002, 2300000027, -)
+493 vkDestroyFence(1200000002, 2300000028, -)
+494 vkDestroyFence(1200000002, 2300000029, -)
+495 vkDestroyFence(1200000002, 230000002a, -)
+496 vkDestroyCommandPool(1200000002, 2400000004, -)
+497 vkDestroyPipeline(1200000002, 2800000035, -)
+498 vkDestroyPipelineLayout(1200000002, 2700000032, -)
+499 vkDestroyDevice(1200000002, -)
+500 vkDestroySurfaceKHR(1000000001, 5f0000001, -)
+501 vkDestroyInstance(1000000001, -)
+asked of the device by name: vkAcquireNextImageKHR vkAllocateCommandBuffers vkBeginCommandBuffer vkCmdBeginRendering vkCmdBindPipeline vkCmdDraw vkCmdEndRendering vkCmdPipelineBarrier2 vkCmdPushConstants vkCmdSetScissor vkCmdSetViewport vkCreateCommandPool vkCreateFence vkCreateGraphicsPipelines vkCreateImageView vkCreatePipelineLayout vkCreateSemaphore vkCreateShaderModule vkCreateSwapchainKHR vkDestroyCommandPool vkDestroyFence vkDestroyImageView vkDestroyPipeline vkDestroyPipelineLayout vkDestroySemaphore vkDestroyShaderModule vkDestroySwapchainKHR vkDeviceWaitIdle vkEndCommandBuffer vkGetDeviceQueue vkGetFenceStatus vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutableStatisticsKHR vkGetSwapchainImagesKHR vkQueuePresentKHR vkQueueSubmit2 vkResetCommandBuffer vkResetFences vkWaitForFences vkWaitForPresent2KHR
+asked of the instance by name: vkCreateDevice vkDestroyDevice vkDestroyInstance vkDestroySurfaceKHR vkEnumerateDeviceExtensionProperties vkEnumeratePhysicalDevices vkGetDeviceProcAddr vkGetPhysicalDeviceProperties vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceSurfaceCapabilities2KHR vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceSupportKHR
 asked of the loader by name: vkCreateInstance vkEnumerateInstanceExtensionProperties
 
-session bare: no optional extension, nothing known of the display, and swapchains retired by the timeline
+session bare: no optional extension, nothing known of the display, and swapchains retired without fences
 open
 1 vkEnumerateInstanceExtensionProperties(null, count 500, out)
 2 vkCreateInstance(InstanceCreateInfo#64{18:ApplicationInfo#48{2c=403000} 30=2 38:["VK_KHR_surface" "VK_KHR_stage_surface"]}, -, out)
@@ -899,207 +842,178 @@ open
 8 vkGetPhysicalDeviceSurfaceSupportKHR(1100000002, 1, 5f0000001, out)
 log Stand-in GPU
 9 vkEnumerateDeviceExtensionProperties(1100000002, null, count 500, out)
-10 vkCreateDevice(1100000002, DeviceCreateInfo#72{8:PhysicalDeviceVulkan13Features#80{8:PhysicalDeviceVulkan12Features#208{a4=1} 34=1 40=1} 14=1 18:DeviceQueueCreateInfo#40{14=1 18=1 20:[3f800000]} 30=1 38:["VK_KHR_swapchain"]}, -, out)
+10 vkCreateDevice(1100000002, DeviceCreateInfo#72{8:PhysicalDeviceVulkan13Features#80{34=1 40=1} 14=1 18:DeviceQueueCreateInfo#40{14=1 18=1 20:[3f800000]} 30=1 38:["VK_KHR_swapchain"]}, -, out)
 11 vkGetDeviceQueue(1200000002, 1, 0, out)
 12 vkGetPhysicalDeviceSurfaceFormatsKHR(1100000002, 5f0000001, count 64, out)
-13 vkGetPhysicalDeviceMemoryProperties(1100000002, out)
-14 vkCreateCommandPool(1200000002, CommandPoolCreateInfo#24{10=2 14=1}, -, out)
-15 vkAllocateCommandBuffers(1200000002, CommandBufferAllocateInfo#32{10=4 14=24 1c=3}, out)
-16 vkCreateSemaphore(1200000002, SemaphoreCreateInfo#24{}, -, out)
-17 vkCreateFence(1200000002, FenceCreateInfo#24{10=1}, -, out)
-again 16 17
-18 vkCreateFence(1200000002, FenceCreateInfo#24{}, -, out)
-19 vkCreateSemaphore(1200000002, SemaphoreCreateInfo#24{8:SemaphoreTypeCreateInfo#32{10=1}}, -, out)
-20 vkGetPhysicalDeviceSurfaceCapabilitiesKHR(1100000002, 5f0000001, out)
-21 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{18=f0000001 1c=5 20=2 24=2b 2c=280 30=168 34=1 38=10 50=1 54=2 58=2 5c=1}, -, out)
-22 vkGetSwapchainImagesKHR(1200000002, 200000000e, count 8, out)
-23 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=e00 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
-again 16
-24 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=e01 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
-again 16
+13 vkCreateCommandPool(1200000002, CommandPoolCreateInfo#24{10=2 14=1}, -, out)
+14 vkAllocateCommandBuffers(1200000002, CommandBufferAllocateInfo#32{10=4 14=24 1c=2}, out)
+15 vkCreateSemaphore(1200000002, SemaphoreCreateInfo#24{}, -, out)
+16 vkCreateFence(1200000002, FenceCreateInfo#24{10=1}, -, out)
+again 15 16
+17 vkGetPhysicalDeviceSurfaceCapabilitiesKHR(1100000002, 5f0000001, out)
+18 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{18=f0000001 1c=5 20=2 24=2b 2c=280 30=168 34=1 38=10 50=1 54=2 58=2 5c=1}, -, out)
+19 vkGetSwapchainImagesKHR(1200000002, 200000000b, count 8, out)
+20 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=b00 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
+again 15
+21 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=b01 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
+again 15
 frame 1
 wait 2000000
-25 vkGetSemaphoreCounterValue(1200000002, 220000000d, out)
-26 vkCreatePipelineLayout(1200000002, PipelineLayoutCreateInfo#48{20=1 28:PushConstantRange#12{0=11 8=20}}, -, out)
-27 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=37c 20:892 bytes 08c47b2e28fadfc7}, -, out)
-28 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=1c0 20:448 bytes baaca093541340b0}, -, out)
-29 vkCreateGraphicsPipelines(1200000002, 0, 1, GraphicsPipelineCreateInfo#144{8:PipelineRenderingCreateInfo#40{14=1 18:[2b]} 14=2 18:[PipelineShaderStageCreateInfo#48{14=1 18=14 1c=26 20:"main"} PipelineShaderStageCreateInfo#48{14=10 18=15 1c=26 20:"main"}] 20:PipelineVertexInputStateCreateInfo#48{} 28:PipelineInputAssemblyStateCreateInfo#32{14=3} 38:PipelineViewportStateCreateInfo#48{14=1 20=1} 40:PipelineRasterizationStateCreateInfo#64{38=3f800000} 48:PipelineMultisampleStateCreateInfo#48{14=1} 58:PipelineColorBlendStateCreateInfo#56{1c=1 20:PipelineColorBlendAttachmentState#32{1c=f}} 60:PipelineDynamicStateCreateInfo#32{14=2 18:[0 1]} 68=13 6c=27 88=ffffffff}, -, out)
-30 vkDestroyShaderModule(1200000002, 2600000014, -)
-31 vkDestroyShaderModule(1200000002, 2600000015, -)
+22 vkCreatePipelineLayout(1200000002, PipelineLayoutCreateInfo#48{20=1 28:PushConstantRange#12{0=11 8=20}}, -, out)
+23 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=37c 20:892 bytes 08c47b2e28fadfc7}, -, out)
+24 vkCreateShaderModule(1200000002, ShaderModuleCreateInfo#40{18=1c0 20:448 bytes baaca093541340b0}, -, out)
+25 vkCreateGraphicsPipelines(1200000002, 0, 1, GraphicsPipelineCreateInfo#144{8:PipelineRenderingCreateInfo#40{14=1 18:[2b]} 14=2 18:[PipelineShaderStageCreateInfo#48{14=1 18=11 1c=26 20:"main"} PipelineShaderStageCreateInfo#48{14=10 18=12 1c=26 20:"main"}] 20:PipelineVertexInputStateCreateInfo#48{} 28:PipelineInputAssemblyStateCreateInfo#32{14=3} 38:PipelineViewportStateCreateInfo#48{14=1 20=1} 40:PipelineRasterizationStateCreateInfo#64{38=3f800000} 48:PipelineMultisampleStateCreateInfo#48{14=1} 58:PipelineColorBlendStateCreateInfo#56{1c=1 20:PipelineColorBlendAttachmentState#32{1c=f}} 60:PipelineDynamicStateCreateInfo#32{14=2 18:[0 1]} 68=10 6c=27 88=ffffffff}, -, out)
+26 vkDestroyShaderModule(1200000002, 2600000011, -)
+27 vkDestroyShaderModule(1200000002, 2600000012, -)
 frame 2
-again 25
-32 vkWaitForFences(1200000002, 1, [2300000009], 1, 5f5e100)
-33 vkAcquireNextImageKHR(1200000002, 200000000e, 5f5e100, 2200000008, 0, out)
-34 vkResetFences(1200000002, 1, [2300000009])
-35 vkResetCommandBuffer(2500000005, 0)
-36 vkBeginCommandBuffer(2500000005, CommandBufferBeginInfo#32{10=1})
-37 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=e00 44=2000 48=1 50=1 58=1}})
-38 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=f 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-39 vkCmdSetViewport(2500000005, 0, 1, Viewport#24{8=44200000 c=43b40000 14=3f800000})
-40 vkCmdSetScissor(2500000005, 0, 1, Rect2D#16{8=280 c=168})
-41 vkCmdBindPipeline(2500000005, 0, 2800000016)
-42 vkCmdPushConstants(2500000005, 2700000013, 11, 0, 20, 32 bytes 00c0233c0080a3bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-43 vkCmdDraw(2500000005, 3, 1, 0, 0)
-44 vkCmdEndRendering(2500000005)
-45 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=e00 44=2000 48=1 50=1 58=1}})
-46 vkEndCommandBuffer(2500000005)
-47 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=10 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=1 20=400}]}, 2300000009)
-48 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[2200000010] 20=1 28:[200000000e] 30:[0]})
-again 25
+28 vkWaitForFences(1200000002, 1, [2300000008], 1, 5f5e100)
+29 vkAcquireNextImageKHR(1200000002, 200000000b, 5f5e100, 2200000007, 0, out)
+30 vkResetFences(1200000002, 1, [2300000008])
+31 vkResetCommandBuffer(2500000005, 0)
+32 vkBeginCommandBuffer(2500000005, CommandBufferBeginInfo#32{10=1})
+33 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=b00 44=2000 48=1 50=1 58=1}})
+34 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=c 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+35 vkCmdSetViewport(2500000005, 0, 1, Viewport#24{8=44200000 c=43b40000 14=3f800000})
+36 vkCmdSetScissor(2500000005, 0, 1, Rect2D#16{8=280 c=168})
+37 vkCmdBindPipeline(2500000005, 0, 2800000013)
+38 vkCmdPushConstants(2500000005, 2700000010, 11, 0, 20, 32 bytes 00c0233c0080a3bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+39 vkCmdDraw(2500000005, 3, 1, 0, 0)
+40 vkCmdEndRendering(2500000005)
+41 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=b00 44=2000 48=1 50=1 58=1}})
+42 vkEndCommandBuffer(2500000005)
+43 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=d 14=22 20=10000}}, 2300000008)
+44 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[220000000d] 20=1 28:[200000000b] 30:[0]})
 frame 3
-again 25
-49 vkWaitForFences(1200000002, 1, [230000000b], 1, 5f5e100)
-50 vkAcquireNextImageKHR(1200000002, 200000000e, 5f5e100, 220000000a, 0, out)
-51 vkResetFences(1200000002, 1, [230000000b])
-52 vkResetCommandBuffer(2500000006, 0)
-53 vkBeginCommandBuffer(2500000006, CommandBufferBeginInfo#32{10=1})
-54 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=e01 44=2000 48=1 50=1 58=1}})
-55 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=11 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-56 vkCmdSetViewport(2500000006, 0, 1, Viewport#24{8=44200000 c=43b40000 14=3f800000})
-57 vkCmdSetScissor(2500000006, 0, 1, Rect2D#16{8=280 c=168})
-58 vkCmdBindPipeline(2500000006, 0, 2800000016)
-59 vkCmdPushConstants(2500000006, 2700000013, 11, 0, 20, 32 bytes 00c0233c0080a3bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-60 vkCmdDraw(2500000006, 3, 1, 0, 0)
-61 vkCmdEndRendering(2500000006)
-62 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=e01 44=2000 48=1 50=1 58=1}})
-63 vkEndCommandBuffer(2500000006)
-64 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=12 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=2 20=400}]}, 230000000b)
-65 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[2200000012] 20=1 28:[200000000e] 30:[1]})
-again 25
+45 vkWaitForFences(1200000002, 1, [230000000a], 1, 5f5e100)
+46 vkAcquireNextImageKHR(1200000002, 200000000b, 5f5e100, 2200000009, 0, out)
+47 vkResetFences(1200000002, 1, [230000000a])
+48 vkResetCommandBuffer(2500000006, 0)
+49 vkBeginCommandBuffer(2500000006, CommandBufferBeginInfo#32{10=1})
+50 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=b01 44=2000 48=1 50=1 58=1}})
+51 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=e 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+52 vkCmdSetViewport(2500000006, 0, 1, Viewport#24{8=44200000 c=43b40000 14=3f800000})
+53 vkCmdSetScissor(2500000006, 0, 1, Rect2D#16{8=280 c=168})
+54 vkCmdBindPipeline(2500000006, 0, 2800000013)
+55 vkCmdPushConstants(2500000006, 2700000010, 11, 0, 20, 32 bytes 00c0233c0080a3bbcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+56 vkCmdDraw(2500000006, 3, 1, 0, 0)
+57 vkCmdEndRendering(2500000006)
+58 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=b01 44=2000 48=1 50=1 58=1}})
+59 vkEndCommandBuffer(2500000006)
+60 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=f 14=22 20=10000}}, 230000000a)
+61 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[220000000f] 20=1 28:[200000000b] 30:[1]})
 frame 4
-again 25 32 33 34 35 36 37 38 39 40 41
-66 vkCmdPushConstants(2500000005, 2700000013, 11, 0, 20, 32 bytes 00c0a33c008023bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 43 44 45 46
-67 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=10 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=3 20=400}]}, 2300000009)
-again 48 25
+again 28 29 30 31 32 33 34 35 36 37
+62 vkCmdPushConstants(2500000005, 2700000010, 11, 0, 20, 32 bytes 00c0a33c008023bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 39 40 41 42 43 44
 frame 5
-again 25 49 50 51 52 53 54 55 56 57 58
-68 vkCmdPushConstants(2500000006, 2700000013, 11, 0, 20, 32 bytes 00a0f53c004075bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 60 61 62 63
-69 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=12 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=4 20=400}]}, 230000000b)
-again 65 25
+again 45 46 47 48 49 50 51 52 53 54
+63 vkCmdPushConstants(2500000006, 2700000010, 11, 0, 20, 32 bytes 00a0f53c004075bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 56 57 58 59 60 61
 frame 6
-again 25 32 33 34 35 36 37 38 39 40 41
-70 vkCmdPushConstants(2500000005, 2700000013, 11, 0, 20, 32 bytes 00c0233d0080a3bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 43 44 45 46
-71 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=10 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=5 20=400}]}, 2300000009)
-again 48 25
+again 28 29 30 31 32 33 34 35 36 37
+64 vkCmdPushConstants(2500000005, 2700000010, 11, 0, 20, 32 bytes 00c0233d0080a3bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 39 40 41 42 43 44
 frame 7
-again 25 49 50 51 52 53 54 55 56 57 58
-72 vkCmdPushConstants(2500000006, 2700000013, 11, 0, 20, 32 bytes 00b04c3d0060ccbccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 60 61 62 63
-73 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=12 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=6 20=400}]}, 230000000b)
-74 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[2200000012] 20=1 28:[200000000e] 30:[1]}) = -1000001004
-again 20
-75 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{18=f0000001 1c=5 20=2 24=2b 2c=280 30=168 34=1 38=10 50=1 54=2 58=2 5c=1 60=e 64=20}, -, out)
-76 vkGetSwapchainImagesKHR(1200000002, 2000000017, count 8, out)
-77 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=1700 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
-again 16
-78 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=1701 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
-again 16 25 25
+again 45 46 47 48 49 50 51 52 53 54
+65 vkCmdPushConstants(2500000006, 2700000010, 11, 0, 20, 32 bytes 00b04c3d0060ccbccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 56 57 58 59 60
+66 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[220000000f] 20=1 28:[200000000b] 30:[1]}) = -1000001004
+again 17
+67 vkCreateSwapchainKHR(1200000002, SwapchainCreateInfoKHR#104{18=f0000001 1c=5 20=2 24=2b 2c=280 30=168 34=1 38=10 50=1 54=2 58=2 5c=1 60=b 64=20}, -, out)
+68 vkGetSwapchainImagesKHR(1200000002, 2000000014, count 8, out)
+69 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=1400 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
+again 15
+70 vkCreateImageView(1200000002, ImageViewCreateInfo#80{18=1401 1c=2000 20=1 24=2b 38=1 40=1 48=1}, -, out)
+again 15
 frame 8
-again 25 32
-79 vkAcquireNextImageKHR(1200000002, 2000000017, 5f5e100, 2200000008, 0, out)
-again 34 35 36
-80 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=1700 44=2000 48=1 50=1 58=1}})
-81 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=18 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 39 40 41
-82 vkCmdPushConstants(2500000005, 2700000013, 11, 0, 20, 32 bytes 00a0753d0040f5bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 43 44
-83 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=1700 44=2000 48=1 50=1 58=1}})
-again 46
-84 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=19 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=7 20=400}]}, 2300000009)
-85 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[2200000019] 20=1 28:[2000000017] 30:[0]})
-again 25
+again 28
+71 vkAcquireNextImageKHR(1200000002, 2000000014, 5f5e100, 2200000007, 0, out)
+again 30 31 32
+72 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=1400 44=2000 48=1 50=1 58=1}})
+73 vkCmdBeginRendering(2500000005, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=15 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 35 36 37
+74 vkCmdPushConstants(2500000005, 2700000010, 11, 0, 20, 32 bytes 00a0753d0040f5bccdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 39 40
+75 vkCmdPipelineBarrier2(2500000005, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=1400 44=2000 48=1 50=1 58=1}})
+again 42
+76 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=7 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=16 14=22 20=10000}}, 2300000008)
+77 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[2200000016] 20=1 28:[2000000014] 30:[0]})
 frame 9
-again 25 49
-86 vkAcquireNextImageKHR(1200000002, 2000000017, 5f5e100, 220000000a, 0, out)
-again 51 52 53
-87 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=1701 44=2000 48=1 50=1 58=1}})
-88 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=1a 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
-again 56 57 58
-89 vkCmdPushConstants(2500000006, 2700000013, 11, 0, 20, 32 bytes 00488f3d00100fbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 60 61
-90 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=1701 44=2000 48=1 50=1 58=1}})
-again 63
-91 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=1b 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=8 20=400}]}, 230000000b)
-92 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[220000001b] 20=1 28:[2000000017] 30:[1]})
-again 25
-93 vkDestroyImageView(1200000002, 210000000f, -)
-94 vkDestroySemaphore(1200000002, 2200000010, -)
-95 vkDestroyImageView(1200000002, 2100000011, -)
-96 vkDestroySemaphore(1200000002, 2200000012, -)
-97 vkDestroySwapchainKHR(1200000002, 200000000e, -)
+again 45
+78 vkAcquireNextImageKHR(1200000002, 2000000014, 5f5e100, 2200000009, 0, out)
+again 47 48 49
+79 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 20=400 28=100 34=2 38=ffffffff 3c=ffffffff 40=1401 44=2000 48=1 50=1 58=1}})
+80 vkCmdBeginRendering(2500000006, RenderingInfo#72{1c=280 20=168 24=1 2c=1 30:RenderingAttachmentInfo#72{10=17 14=21 18=2 2c=1 34=3d4ccccd 38=3d4ccccd 3c=3da3d70a 40=3f800000}})
+again 52 53 54
+81 vkCmdPushConstants(2500000006, 2700000010, 11, 0, 20, 32 bytes 00488f3d00100fbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 56 57
+82 vkCmdPipelineBarrier2(2500000006, DependencyInfo#64{30=1 38:ImageMemoryBarrier2#96{10=400 18=100 30=2 34=3b9acdea 38=ffffffff 3c=ffffffff 40=1401 44=2000 48=1 50=1 58=1}})
+again 59
+83 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=9 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=1 38:SemaphoreSubmitInfo#48{10=18 14=22 20=10000}}, 230000000a)
+84 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{10=1 18:[2200000018] 20=1 28:[2000000014] 30:[1]})
+85 vkDestroyImageView(1200000002, 210000000c, -)
+86 vkDestroySemaphore(1200000002, 220000000d, -)
+87 vkDestroyImageView(1200000002, 210000000e, -)
+88 vkDestroySemaphore(1200000002, 220000000f, -)
+89 vkDestroySwapchainKHR(1200000002, 200000000b, -)
 frame 10
-again 25 32 79 34 35 36 80 81 39 40 41
-98 vkCmdPushConstants(2500000005, 2700000013, 11, 0, 20, 32 bytes 00c0a33d008023bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 43 44 83 46
-99 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=19 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=9 20=400}]}, 2300000009)
-again 85 25
+again 28 71 30 31 32 72 73 35 36 37
+90 vkCmdPushConstants(2500000005, 2700000010, 11, 0, 20, 32 bytes 00c0a33d008023bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 39 40 75 42 76 77
 frame 11
-again 25 49 86 51 52 53 87 88 56 57 58
-100 vkCmdPushConstants(2500000006, 2700000013, 11, 0, 20, 32 bytes 0038b83d00f037bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 60 61 90 63
-101 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=1b 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=a 20=400}]}, 230000000b)
-again 92 25
+again 45 78 47 48 49 79 80 52 53 54
+91 vkCmdPushConstants(2500000006, 2700000010, 11, 0, 20, 32 bytes 0038b83d00f037bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 56 57 82 59 83 84
 frame 12
-again 25 32 79 34 35 36 80 81 39 40 41
-102 vkCmdPushConstants(2500000005, 2700000013, 11, 0, 20, 32 bytes 00b0cc3d00604cbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 43 44 83 46
-103 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=19 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=b 20=400}]}, 2300000009)
-again 85 25
+again 28 71 30 31 32 72 73 35 36 37
+92 vkCmdPushConstants(2500000005, 2700000010, 11, 0, 20, 32 bytes 00b0cc3d00604cbdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 39 40 75 42 76 77
 frame 13
-again 25 49 86 51 52 53 87 88 56 57 58
-104 vkCmdPushConstants(2500000006, 2700000013, 11, 0, 20, 32 bytes 0028e13d00d060bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 60 61 90 63
-105 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=a 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=6 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=1b 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=c 20=400}]}, 230000000b)
-again 92 25
+again 45 78 47 48 49 79 80 52 53 54
+93 vkCmdPushConstants(2500000006, 2700000010, 11, 0, 20, 32 bytes 0028e13d00d060bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 56 57 82 59 83 84
 frame 14
-again 25 32 79 34 35 36 80 81 39 40 41
-106 vkCmdPushConstants(2500000005, 2700000013, 11, 0, 20, 32 bytes 00a0f53d004075bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
-again 43 44 83 46
-107 vkQueueSubmit2(1300000003, 1, SubmitInfo2#64{14=1 18:SemaphoreSubmitInfo#48{10=8 14=22 20=400} 20=1 28:CommandBufferSubmitInfo#32{10=5 14=25} 30=2 38:[SemaphoreSubmitInfo#48{10=19 14=22 20=10000} SemaphoreSubmitInfo#48{10=d 14=22 18=d 20=400}]}, 2300000009)
-again 85 25
+again 28 71 30 31 32 72 73 35 36 37
+94 vkCmdPushConstants(2500000005, 2700000010, 11, 0, 20, 32 bytes 00a0f53d004075bdcdcccc3d000000000000803f9a99193fcdcccc3d0000803f)
+again 39 40 75 42 76 77
 close
-108 vkDeviceWaitIdle(1200000002)
-109 vkDestroyImageView(1200000002, 2100000018, -)
-110 vkDestroySemaphore(1200000002, 2200000019, -)
-111 vkDestroyImageView(1200000002, 210000001a, -)
-112 vkDestroySemaphore(1200000002, 220000001b, -)
-113 vkDestroySwapchainKHR(1200000002, 2000000017, -)
-114 vkDestroySemaphore(1200000002, 2200000008, -)
-115 vkDestroyFence(1200000002, 2300000009, -)
-116 vkDestroySemaphore(1200000002, 220000000a, -)
-117 vkDestroyFence(1200000002, 230000000b, -)
-118 vkDestroyFence(1200000002, 230000000c, -)
-119 vkDestroySemaphore(1200000002, 220000000d, -)
-120 vkDestroyCommandPool(1200000002, 2400000004, -)
-121 vkDestroyPipeline(1200000002, 2800000016, -)
-122 vkDestroyPipelineLayout(1200000002, 2700000013, -)
-123 vkDestroyDevice(1200000002, -)
-124 vkDestroySurfaceKHR(1000000001, 5f0000001, -)
-125 vkDestroyInstance(1000000001, -)
-asked of the device by name: vkAcquireNextImageKHR vkAllocateCommandBuffers vkAllocateMemory vkBeginCommandBuffer vkBindBufferMemory vkBindImageMemory vkCmdBeginRendering vkCmdBindPipeline vkCmdCopyImageToBuffer vkCmdDraw vkCmdEndRendering vkCmdPipelineBarrier2 vkCmdPushConstants vkCmdSetScissor vkCmdSetViewport vkCreateBuffer vkCreateCommandPool vkCreateFence vkCreateGraphicsPipelines vkCreateImage vkCreateImageView vkCreatePipelineLayout vkCreateSemaphore vkCreateShaderModule vkCreateSwapchainKHR vkDestroyBuffer vkDestroyCommandPool vkDestroyFence vkDestroyImage vkDestroyImageView vkDestroyPipeline vkDestroyPipelineLayout vkDestroySemaphore vkDestroyShaderModule vkDestroySwapchainKHR vkDeviceWaitIdle vkEndCommandBuffer vkFreeMemory vkGetBufferMemoryRequirements vkGetDeviceQueue vkGetFenceStatus vkGetImageMemoryRequirements vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutableStatisticsKHR vkGetSemaphoreCounterValue vkGetSwapchainImagesKHR vkMapMemory vkQueuePresentKHR vkQueueSubmit2 vkResetCommandBuffer vkResetFences vkWaitForFences vkWaitForPresent2KHR
-asked of the instance by name: vkCreateDevice vkDestroyDevice vkDestroyInstance vkDestroySurfaceKHR vkEnumerateDeviceExtensionProperties vkEnumeratePhysicalDevices vkGetDeviceProcAddr vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceProperties vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceSupportKHR
+95 vkDeviceWaitIdle(1200000002)
+96 vkDestroyImageView(1200000002, 2100000015, -)
+97 vkDestroySemaphore(1200000002, 2200000016, -)
+98 vkDestroyImageView(1200000002, 2100000017, -)
+99 vkDestroySemaphore(1200000002, 2200000018, -)
+100 vkDestroySwapchainKHR(1200000002, 2000000014, -)
+101 vkDestroySemaphore(1200000002, 2200000007, -)
+102 vkDestroyFence(1200000002, 2300000008, -)
+103 vkDestroySemaphore(1200000002, 2200000009, -)
+104 vkDestroyFence(1200000002, 230000000a, -)
+105 vkDestroyCommandPool(1200000002, 2400000004, -)
+106 vkDestroyPipeline(1200000002, 2800000013, -)
+107 vkDestroyPipelineLayout(1200000002, 2700000010, -)
+108 vkDestroyDevice(1200000002, -)
+109 vkDestroySurfaceKHR(1000000001, 5f0000001, -)
+110 vkDestroyInstance(1000000001, -)
+asked of the device by name: vkAcquireNextImageKHR vkAllocateCommandBuffers vkBeginCommandBuffer vkCmdBeginRendering vkCmdBindPipeline vkCmdDraw vkCmdEndRendering vkCmdPipelineBarrier2 vkCmdPushConstants vkCmdSetScissor vkCmdSetViewport vkCreateCommandPool vkCreateFence vkCreateGraphicsPipelines vkCreateImageView vkCreatePipelineLayout vkCreateSemaphore vkCreateShaderModule vkCreateSwapchainKHR vkDestroyCommandPool vkDestroyFence vkDestroyImageView vkDestroyPipeline vkDestroyPipelineLayout vkDestroySemaphore vkDestroyShaderModule vkDestroySwapchainKHR vkDeviceWaitIdle vkEndCommandBuffer vkGetDeviceQueue vkGetFenceStatus vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutableStatisticsKHR vkGetSwapchainImagesKHR vkQueuePresentKHR vkQueueSubmit2 vkResetCommandBuffer vkResetFences vkWaitForFences vkWaitForPresent2KHR
+asked of the instance by name: vkCreateDevice vkDestroyDevice vkDestroyInstance vkDestroySurfaceKHR vkEnumerateDeviceExtensionProperties vkEnumeratePhysicalDevices vkGetDeviceProcAddr vkGetPhysicalDeviceProperties vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceSupportKHR
 asked of the loader by name: vkCreateInstance vkEnumerateInstanceExtensionProperties
 
 session waited: nothing known of the display, so that the wait for the present before paces
-8730 calls, sha256 c60a3ffe254f30eaa84d10f949609247ddd78c2249b05c7d9234e54960a27025
+8386 calls, sha256 3c68b228e2087b5369ab33f85d0013457e50c823cf82e0e080183b0f2b37b346
 log Stand-in GPU
-log frames: 300 in 4981 ms, call-to-call mean 16604 us, longest 33489 us, 0 refreshes; shown tick 302 pos 197810 -98754; extent 1024x600 builds 3; display unknown 0 us, started 0 us before a refresh; world uneven by 16822 us, 6 by over 1 ms; longest after present 60: gate 0 slot 2 acquire 0 record 8 submit 121 present 60 wait 32995 release 0 handover 0 us, then 300 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
+log frames: 300 in 4981 ms, call-to-call mean 16604 us, longest 33489 us, 0 refreshes; shown tick 302 pos 197810 -98754; extent 1024x600 builds 3; display unknown 0 us, started 0 us before a refresh; world uneven by 16822 us, 6 by over 1 ms; longest after present 60: gate 0 slot 2 acquire 0 record 8 submit 121 present 60 wait 32996 release 0 handover 0 us, then 300 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
 
 session suboptimal: a driver that calls each swapchain suboptimal until it is replaced
-7664 calls, sha256 7f7e3693bb44c6e0176ddf467cf8101700f3ee7fabe3c56edaa0e227212223e8
+7320 calls, sha256 7f8d8023bc498aff60c8e7368ba73c57f31c7511bfe763ba7209577120d24c8f
 log Stand-in GPU
-log frames: 300 in 4999 ms, call-to-call mean 16666 us, longest 16683 us, 299 refreshes; shown tick 302 pos 197810 -98754; extent 1280x720 builds 7; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 101: gate 0 slot 2 acquire 0 record 5 submit 121 present 60 wait 9359 release 0 handover 4 us, then 7129 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
+log frames: 300 in 4999 ms, call-to-call mean 16666 us, longest 16683 us, 299 refreshes; shown tick 302 pos 197810 -98754; extent 1280x720 builds 7; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 101: gate 0 slot 1 acquire 0 record 5 submit 121 present 60 wait 9359 release 0 handover 4 us, then 7129 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
 
 session variable: a display whose cycle varies
-7724 calls, sha256 55124127e015e1a79a71a4736f21cb7ec2472d7cb082373f66837fe43cd25eae
+7380 calls, sha256 e11ad8a74560871dfadadc7c87e42345a89bbd0303353fcbda9d2eef74bbe315
 log Stand-in GPU
-log frames: 300 in 5084 ms, call-to-call mean 16946 us, longest 16950 us, 0 refreshes; shown tick 302 pos 197810 -98754; extent 1600x900 builds 2; display variable 16650 us, started 0 us before a refresh; world uneven by 283 us, 0 by over 1 ms; longest after present 46: gate 0 slot 2 acquire 0 record 5 submit 121 present 60 wait 0 release 0 handover 0 us, then 16760 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
+log frames: 300 in 5084 ms, call-to-call mean 16946 us, longest 16950 us, 0 refreshes; shown tick 302 pos 197810 -98754; extent 1600x900 builds 2; display variable 16650 us, started 0 us before a refresh; world uneven by 283 us, 0 by over 1 ms; longest after present 46: gate 0 slot 1 acquire 0 record 5 submit 121 present 60 wait 0 release 0 handover 0 us, then 16760 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
 
 session fixed: a fixed display over many frames and swapchains
-15323 calls, sha256 3018543510443cba943708d5b744e7a664e3bc981278e9795deb57912b8c27eb
+14679 calls, sha256 5f3ceb126e6f8706a833822333df066292944f78ff77131d5da5e84665a9989b
 log Stand-in GPU
-log frames: 300 in 4999 ms, call-to-call mean 16666 us, longest 16683 us, 299 refreshes; shown tick 302 pos 197810 -98754; extent 960x540 builds 2; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 200: gate 0 slot 2 acquire 0 record 8 submit 121 present 60 wait 9398 release 0 handover 0 us, then 7091 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
-log frames: 300 in 5000 ms, call-to-call mean 16666 us, longest 16683 us, 300 refreshes; shown tick 602 pos 394310 -196854; extent 640x360 builds 4; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 320: gate 0 slot 2 acquire 0 record 5 submit 121 present 60 wait 9307 release 0 handover 0 us, then 7185 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
+log frames: 300 in 4999 ms, call-to-call mean 16666 us, longest 16683 us, 299 refreshes; shown tick 302 pos 197810 -98754; extent 960x540 builds 2; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 200: gate 0 slot 1 acquire 0 record 8 submit 121 present 60 wait 9399 release 0 handover 0 us, then 7091 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
+log frames: 300 in 5000 ms, call-to-call mean 16666 us, longest 16683 us, 300 refreshes; shown tick 602 pos 394310 -196854; extent 640x360 builds 4; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 320: gate 0 slot 1 acquire 0 record 5 submit 121 present 60 wait 9307 release 0 handover 0 us, then 7185 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere

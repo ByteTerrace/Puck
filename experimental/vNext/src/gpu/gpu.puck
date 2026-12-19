@@ -42,8 +42,6 @@ export struct Block {
   pacer: Pacer.Block
   drawing: Drawing.Block
   pool: u64                          // of every command buffer
-  timeline: u64                      // the semaphore that counts the presents whose frames the GPU has drawn
-  completed: u64                     // its last polled value
   slots: [Slot; 2]
   slot: u32                          // the one this frame uses, 0 or 1
   state: SlotState                   // of that slot, retained across a failed recording or submit
@@ -89,10 +87,9 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   return Device.Opened.ready
 }
 
-struct Commands { buffers: [ptr; 3] }
+struct Commands { buffers: [ptr; 2] }
 
-/// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence), the present fences, the timeline, and what the offscreen
-/// view is recorded in.
+/// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence) and the present fences.
 fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
   let info = stack(size(Vk.CommandPoolCreateInfo))
   Vk.startCommandPoolCreateInfo(&Vk.CommandPoolCreateInfo(info))
@@ -102,37 +99,25 @@ fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
   let wanted = stack(size(Vk.CommandBufferAllocateInfo))
   Vk.startCommandBufferAllocateInfo(&Vk.CommandBufferAllocateInfo(wanted))
   Vk.CommandBufferAllocateInfo(wanted).commandPool = g.pool
-  Vk.CommandBufferAllocateInfo(wanted).commandBufferCount = 3
+  Vk.CommandBufferAllocateInfo(wanted).commandBufferCount = 2
   if Vk.allocateCommandBuffers(&d.vk, &Vk.CommandBufferAllocateInfo(wanted), address(commands.buffers)) != Vk.Result.success { return false }
   for i in 0..2 {
     g.slots[i].commands = commands.buffers[i]
     if not make_semaphore(&d, address(g.slots[i].acquired)) { return false }
     if not make_fence(&d, Vk.FenceCreateFlags.signaled, address(g.slots[i].done)) { return false }
   }
-  g.drawing.offscreen.commands = commands.buffers[2]
-  if not make_fence(&d, Vk.FenceCreateFlags.none, address(g.drawing.offscreen.fence)) { return false }
   if d.features & Device.Features.maintenance != Device.Features.none {
     for i in 0..most_fences {
       if not make_fence(&d, Vk.FenceCreateFlags.none, address(g.free[i])) { return false }
       g.free_count = i + 1
     }
   }
-  return make_timeline(&d, address(g.timeline))
+  return true
 }
 
 fn make_semaphore(d: &Device.Block, out: ptr) -> bool {
   let info = stack(size(Vk.SemaphoreCreateInfo))
   Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(info))
-  return Device.created(Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out), out)
-}
-
-fn make_timeline(d: &Device.Block, out: ptr) -> bool {
-  let info = stack(size(Vk.SemaphoreCreateInfo))
-  let type = stack(size(Vk.SemaphoreTypeCreateInfo))
-  Vk.startSemaphoreTypeCreateInfo(&Vk.SemaphoreTypeCreateInfo(type))
-  Vk.SemaphoreTypeCreateInfo(type).semaphoreType = Vk.SemaphoreType.timeline
-  Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(info))
-  Vk.SemaphoreCreateInfo(info).pNext = type
   return Device.created(Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out), out)
 }
 
@@ -154,10 +139,8 @@ export fn close(g: &Block) {
     Vk.destroySemaphore(&g.device.vk, g.slots[i].acquired)
     Vk.destroyFence(&g.device.vk, g.slots[i].done)
   }
-  Vk.destroyFence(&g.device.vk, g.drawing.offscreen.fence)
   for i in 0..min(g.free_count, most_fences) bound 32 { Vk.destroyFence(&g.device.vk, g.free[i]) }
   for i in 0..min(g.fenced_count, most_fences) bound 32 { Vk.destroyFence(&g.device.vk, g.fenced[i].fence) }
-  Vk.destroySemaphore(&g.device.vk, g.timeline)
   Vk.destroyCommandPool(&g.device.vk, g.pool)
   Drawing.close(&g.device, &g.drawing)
   Device.close(&g.device)
@@ -203,7 +186,7 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
   return said
 }
 
-/// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences and the timeline (never waits on them), acquires an
+/// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences (never waits on them), acquires an
 /// image (bounded by 100 ms) and begins its command buffer: g.view is then what to draw to. False when the frame is skipped.
 export fn begin_frame(host: Host, g: &Block) -> bool {
   let began = host.now_ns()
@@ -232,7 +215,6 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     Pacer.switch_to(&g.pacer)
   }
   if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
-  Vk.getSemaphoreCounterValue(&g.device.vk, g.timeline, address(g.completed))
   if Vk.waitForFences(&g.device.vk, 1, address(s.done), 1, Pacer.timeout) != Vk.Result.success { return false }
   r.slot = spent(host, &g)
   let k = g.swapchains.current & 3
@@ -297,7 +279,7 @@ fn hand_over(host: Host, g: &Block, how: Swapchains.Ask) {
   g.handovers = wrap(g.handovers + 1)
 }
 
-/// Ends the frame: the image to PRESENT_SRC, submitted after its acquire and signalling its present semaphore and the timeline, presented with its
+/// Ends the frame: the image to PRESENT_SRC, submitted after its acquire and signalling its present semaphore, presented with its
 /// id and a present fence, then a wait for an earlier present if that went to this swapchain, which bounds the queue (100 ms at most); a rebuild
 /// asked this frame hands the swapchain to the worker. Whether it was presented.
 export fn present(host: Host, g: &Block) -> bool {
@@ -335,16 +317,14 @@ struct Submission {
   submit: Vk.SubmitInfo2
   wait: Vk.SemaphoreSubmitInfo
   commands: Vk.CommandBufferSubmitInfo
-  signals: [Vk.SemaphoreSubmitInfo; 2]
+  signal: Vk.SemaphoreSubmitInfo
 }
 
-/// Submits the frame's commands: after its acquire, before its present, and counted on the timeline.
+/// Submits the frame's commands: after its acquire, before its present.
 fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, id: u64, a: &Submission) -> bool {
   let output = Vk.PipelineStageFlags2.color_attachment_output
   semaphore_at(&a.wait, s.acquired, output)
-  semaphore_at(&a.signals[0], c.semaphores[g.image & 7], Vk.PipelineStageFlags2.all_commands)      // after the image's transition to PRESENT_SRC
-  semaphore_at(&a.signals[1], g.timeline, output)
-  a.signals[1].value = id
+  semaphore_at(&a.signal, c.semaphores[g.image & 7], Vk.PipelineStageFlags2.all_commands)      // after the image's transition to PRESENT_SRC
   Vk.startCommandBufferSubmitInfo(&a.commands)
   a.commands.commandBuffer = g.view.commands
   Vk.startSubmitInfo2(&a.submit)
@@ -352,8 +332,8 @@ fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, id: u64, a: &Submission) ->
   a.submit.pWaitSemaphoreInfos = address(a.wait)
   a.submit.commandBufferInfoCount = 1
   a.submit.pCommandBufferInfos = address(a.commands)
-  a.submit.signalSemaphoreInfoCount = 2
-  a.submit.pSignalSemaphoreInfos = address(a.signals)
+  a.submit.signalSemaphoreInfoCount = 1
+  a.submit.pSignalSemaphoreInfos = address(a.signal)
   return Vk.queueSubmit2(&g.device.vk, g.device.queue, 1, &a.submit, s.done) == Vk.Result.success
 }
 
