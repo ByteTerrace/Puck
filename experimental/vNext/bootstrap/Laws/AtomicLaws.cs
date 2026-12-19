@@ -80,13 +80,13 @@ public static unsafe class AtomicLaws {
         }
         """;
 
-    static readonly Shared<Module> Lowered = new("the atomic operations, lowered", () => {
+    static readonly Lazy<Module> Lowered = new(() => {
         var c = FrontLaws.Compile(Source);
         Assert.True(c.Succeeded, $"the atomic operations compile:\n{string.Join("\n", c.Diagnostics)}");
         return c.Modules["Atomics"].Pir!;
     });
 
-    static readonly Shared<Native> Code = new("the atomic operations, as code", () => Native.Load(Lowered.Value, [.. Lowered.Value.Functions.Select(f => f.Name)]));
+    static readonly Lazy<Native> Code = new(() => Native.Load(Lowered.Value, [.. Lowered.Value.Functions.Select(f => f.Name)]));
 
     static void Together(params Action[] bodies) {
         var threads = bodies.Select(b => new Thread(() => b())).ToList();

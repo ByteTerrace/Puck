@@ -257,7 +257,7 @@ public static class Int {
             throw Fixed.ByZero(op);
         }
         if (Signed(t) && a == MinOf(t) && b == -1) {
-            throw new Refusal("FIX07", $"{t.Name} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN, or use div.sat");
+            throw new Refusal("FIX07", $"{t.Name} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN");
         }
     }
 

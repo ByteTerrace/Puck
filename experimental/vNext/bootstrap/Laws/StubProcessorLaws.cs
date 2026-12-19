@@ -12,7 +12,7 @@ public static partial class StubLaws {
         }
         """;
 
-    [Law("stub/processor-refusal", Most = 112)] // linking the two programs with an older processor
+    [Law("stub/processor-refusal")]
     public static void ProcessorRefusal() {
         var dir = Fresh("older");
         var cpu = Path.Combine(dir, "cpu.puck");

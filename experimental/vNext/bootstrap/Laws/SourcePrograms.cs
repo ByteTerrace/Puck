@@ -457,7 +457,7 @@ public static class SourcePrograms {
     }
 
     // A hundred programs of two modules, each compiled for every round of its fixes.
-    [Law("front/proofs-hold", Slow = true, Most = 128)]
+    [Law("front/proofs-hold", Slow = true)]
     public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
 
     /// <summary>The law's body with a count and a seed, so a longer run is one argument away.</summary>

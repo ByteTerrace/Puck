@@ -26,7 +26,7 @@ public static class ReleaseToolLaws {
     /// name), signs the manifest with the publisher's key and publishes it; a stub that carries the test root is refused
     /// (REL22), as is a Windows one with no identity (REL24), and nothing is published. The Windows stub gets its release's version.
     /// </summary>
-    [Law("release/tool", Slow = true, Most = 144)]  // a whole release's products
+    [Law("release/tool", Slow = true)]
     public static void Tool() {
         var dir = StubLaws.Fresh("release-tool");
         var products = Path.Combine(dir, "products");

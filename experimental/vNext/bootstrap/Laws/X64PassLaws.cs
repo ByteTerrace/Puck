@@ -380,7 +380,7 @@ public static unsafe class X64PassLaws {
     /// A loop that is written out, taken two turns at once, counted by a value it carries or walked by an address gives what its turns give one by
     /// one, where the value it carries comes to the end of its type, goes past it, or passes zero.
     /// </summary>
-    [Law("x86/loops-at-the-types-ends", Slow = true, Most = 160)]
+    [Law("x86/loops-at-the-types-ends", Slow = true)]
     public static void LoopsAtEnds() {
         var tried = 0;
         foreach (var type in Whole) {

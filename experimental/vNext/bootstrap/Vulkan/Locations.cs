@@ -18,9 +18,10 @@ public static class Locations {
     /// The registry of an installed SDK or package whose headers are of a version, or null: VULKAN_SDK's, LunarG's own directory on Windows, or a Linux
     /// distribution's.
     /// </summary>
-    public static string? Find(string version) {
+    public static string? Find(string version, string? sdk = null) {
         var roots = new List<string>();
-        if (Environment.GetEnvironmentVariable("VULKAN_SDK") is { Length: > 0 } sdk) {
+        sdk ??= Environment.GetEnvironmentVariable("VULKAN_SDK");
+        if (sdk is { Length: > 0 }) {
             roots.Add(sdk);
         }
         if (OperatingSystem.IsWindows() && Directory.Exists(@"C:\VulkanSDK")) {
