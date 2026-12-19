@@ -47,6 +47,19 @@ public sealed class Inliner {
         return done;
     }
 
+    /// <summary>Whether a call of a function would take a <c>u64x4</c> apart and put it together again, which is slower than what it is for.</summary>
+    static bool InParts(Function f) => f.Params.Select(p => p.Type).Concat(f.Results).Any(t => t is { Kind: Kind.U64, Lanes: 4 });
+
+    /// <summary>Refuses a module in which such a call is left.</summary>
+    public static void Refuse(Module m) {
+        foreach (var f in m.Functions) {
+            if (Rewrite.All(f.Body).OfType<Call>().FirstOrDefault(c => m.Functions.FirstOrDefault(g => g.Name == c.Callee) is { } g && InParts(g)) is { } call) {
+                throw new Refusal("R013", $"'{f.Name}' calls '{call.Callee}', which takes or gives a u64x4 and so has its body put there; {(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
+                    ? "it has a stack(...), so give it the buffer's address" : $"that would pass {Whole} operations, so call it from fewer places")}");
+            }
+        }
+    }
+
     /// <summary>The functions <paramref name="roots"/> reach, with the tables, cells and externals those use.</summary>
     public static Module Reached(Module m, IEnumerable<string> roots) {
         var all = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -85,6 +98,9 @@ public sealed class Inliner {
             return false;  // An import, or a frame's buffer: that one keeps a frame of its own, so no caller holds it longer.
         }
         var size = Make(callee).Size;
+        if (InParts(f)) {
+            return caller + size <= Whole;
+        }
         // A function the image is entered by stays whatever its calls do, so each of them adds a copy.
         var added = sites.GetValueOrDefault(callee) - (kept.Contains(callee) ? 0 : 1);
         return size <= Always || (size <= Largest && size * added <= Growth && caller + size <= Whole);

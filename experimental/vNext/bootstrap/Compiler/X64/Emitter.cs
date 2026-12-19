@@ -119,6 +119,8 @@ public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Cons
     public static Spot Const(ulong v) => new(3, 0, default, v);
     /// <summary>Sixteen bytes of memory, which only an xmm register reads or writes.</summary>
     public static Spot AllOf(Mem m) => new(4, 0, m, 0);
+    /// <summary>Thirty-two, which only a ymm register does.</summary>
+    public static Spot WholeOf(Mem m) => new(6, 0, m, 0);
     /// <summary>An address itself, which no move changes: from rbp, or a symbol's. It is only read.</summary>
     public static Spot Where(Mem m) => new(5, 0, m, 0);
     public Gpr Gpr => (Gpr)Number;
@@ -142,7 +144,7 @@ public static class ParallelMove {
                 continue;
             }
             var held = pending[0].To;
-            var spare = held.Kind is 1 or 4 ? Spot.Of(Xmm.X15) : Spot.Of(Gpr.R10);
+            var spare = held.Kind is 1 or 4 or 6 ? Spot.Of(Xmm.X15) : Spot.Of(Gpr.R10);
             One(a, spare, held, through);
             for (var i = 0; i < pending.Count; i++) {
                 if (pending[i].From == held) {
@@ -171,6 +173,12 @@ public static class ParallelMove {
             case (4, 4):
                 a.LoadAll(Xmm.X14, from.Memory);
                 a.StoreAll(to.Memory, Xmm.X14);
+                break;
+            case (1, 6): a.LoadWhole(to.Xmm, from.Memory); break;
+            case (6, 1): a.StoreWhole(to.Memory, from.Xmm); break;
+            case (6, 6):
+                a.LoadWhole(Xmm.X14, from.Memory);
+                a.StoreWhole(to.Memory, Xmm.X14);
                 break;
             case (2, 0): a.Store(to.Memory, from.Gpr, 8); break;
             case (2, 1): a.Store(to.Memory, from.Xmm); break;
@@ -202,7 +210,7 @@ public sealed partial class Emitter {
     const Gpr Rax = Gpr.Rax, R10 = Gpr.R10, R11 = Gpr.R11;
     const ulong MaxFixed = long.MaxValue;
 
-    readonly Assembler a = new();
+    readonly Assembler a;
     readonly MachineFunction f;
     readonly Allocator.Result homes;
     readonly Label[] labels;
@@ -222,6 +230,7 @@ public sealed partial class Emitter {
 
     Emitter(MachineFunction f, bool needsFrame) {
         this.f = f;
+        a = new Assembler { Wide = f.Slots.Contains(4) };
         homes = Allocator.Allocate(f);
         labels = [.. Enumerable.Range(0, f.Labels).Select(_ => a.NewLabel())];
         prologue = new Frame(a);
@@ -342,6 +351,9 @@ public sealed partial class Emitter {
     }
 
     void Epilogue() {
+        if (a.Wide) {
+            a.ClearUppers();
+        }
         if (framed) {
             if (frame > 0) {
                 a.Arith(Alu.Add, Gpr.Rsp, frame);
@@ -385,7 +397,7 @@ public sealed partial class Emitter {
         : o.IsMemory ? throw new InvalidOperationException($"{now.Code} takes no operand from memory; load it first") : Spot.Where(AddressOf(o));
     Spot SpotOf(int register) {
         var h = homes.Homes[register];
-        return !h.InRegister ? f.IsPacked[register] ? Spot.AllOf(Slot(h.Number)) : Spot.At(Slot(h.Number)) : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
+        return !h.InRegister ? f.Slots[register] switch { 1 => Spot.At(Slot(h.Number)), 2 => Spot.AllOf(Slot(h.Number)), _ => Spot.WholeOf(Slot(h.Number)) } : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
     }
 
     Spot SpotOf(Place p, bool incoming) => p.Kind switch {
@@ -669,6 +681,9 @@ public sealed partial class Emitter {
             moves.Add((Spot.Of(R11), SpotOf(o.Uses[^1])));
         }
         ParallelMove.Emit(a, moves);
+        if (a.Wide) {
+            a.ClearUppers();
+        }
         if (call.Thunk is { } thunk) {
             if (call.Target is { } through) {
                 a.Load(R11, Mem.Of(through));

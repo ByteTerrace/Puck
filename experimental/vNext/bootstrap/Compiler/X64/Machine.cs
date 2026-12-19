@@ -125,10 +125,10 @@ public static class Places {
 public sealed class MachineFunction(string name) {
     public string Name { get; } = name;
     public List<Operation> Operations { get; } = [];
-    /// <summary>Whether each virtual register holds a float32 or four u32 (an xmm) or anything else (a general register).</summary>
+    /// <summary>Whether each virtual register holds a float32 or a packed vector (an xmm or a ymm) or anything else (a general register).</summary>
     public List<bool> IsFloat { get; } = [];
-    /// <summary>Whether it holds four u32, which a frame keeps in two slots.</summary>
-    public List<bool> IsPacked { get; } = [];
+    /// <summary>The slots a frame keeps it in: two for four u32, four for four u64, and one for all else.</summary>
+    public List<int> Slots { get; } = [];
     /// <summary>The whole 16s each buffer takes, which the frame reserves and the fill writes; <see cref="Operation.Number"/> indexes it.</summary>
     public List<int> Buffers { get; } = [];
     /// <summary>What <see cref="Operand.Of"/> names, and how many bytes it has.</summary>
@@ -140,13 +140,13 @@ public sealed class MachineFunction(string name) {
 
     public int New(Kind k) {
         IsFloat.Add(k == Kind.Float32);
-        IsPacked.Add(false);
+        Slots.Add(1);
         return IsFloat.Count - 1;
     }
 
-    public int NewPacked() {
+    public int NewPacked(Kind k) {
         IsFloat.Add(true);
-        IsPacked.Add(true);
+        Slots.Add(k == Kind.U64 ? 4 : 2);
         return IsFloat.Count - 1;
     }
 }
@@ -231,7 +231,7 @@ public sealed partial class Selector {
     /// <summary>A bool the machine needs as a value, though its compare was held back for a branch.</summary>
     Operand[] Define(Value v) {
         if (Packed(v.Type)) {
-            return values[v.Name] = [Operand.Reg(made.NewPacked())];
+            return values[v.Name] = [Operand.Reg(made.NewPacked(v.Type.Kind))];
         }
         var regs = Enumerable.Range(0, v.Type.Lanes * Parts(v.Type.Kind)).Select(_ => Operand.Reg(made.New(Part(v.Type.Kind)))).ToArray();
         values[v.Name] = regs;
@@ -360,8 +360,8 @@ public sealed partial class Selector {
             if (!Packed(v.Type)) {
                 return Define(v);
             }
-            var lanes = Enumerable.Range(0, 4).Select(_ => Operand.Reg(made.New(Kind.U32))).ToArray();
-            packs.Add(() => values[v.Name] = [Pack(PackedOp.Build, 0, lanes)]);
+            var lanes = Enumerable.Range(0, 4).Select(_ => Operand.Reg(made.New(v.Type.Kind))).ToArray();
+            packs.Add(() => values[v.Name] = [Pack(v.Type.Kind, PackedOp.Build, 0, lanes)]);
             return lanes;
         }).Select(o => o.Register).ToArray();
         return (defines, () => packs.ForEach(p => p()));

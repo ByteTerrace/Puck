@@ -18,7 +18,7 @@ public static class SourcePrograms {
 
     sealed class Generator(Random rng, bool walks) {
         static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
-        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed64", "fixed64", "fixed32", "bool", "fixed64x2", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
+        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed64", "fixed64", "fixed32", "bool", "fixed64x2", "u64x4", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
         // The enums and the set by name: Phase is the module's own, and the others its neighbour's.
         public Dictionary<string, Names> Named { get; } = [];
         // Whether the code being written is the neighbour's, which names its own types bare and knows no others.
@@ -94,7 +94,7 @@ public static class SourcePrograms {
                     "i8" => Pick("0", "1", "-1", "5", "-128", "127"), "i16" => Pick("0", "1", "-1", "300", "-32768", "32767"), "u16" => Pick("0", "1", "255", "65535"),
                     "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
                     "Hue" or "Phase" or "Mask" => Any(type), "Duo" => $"{Said("Duo")}(hue = {Any("Hue")}, n = {Pick("0", "-1", "7")}, mask = {Any("Mask")})",
-                    "fixed64x2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
+                    "fixed64x2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "u64x4" => Pick("(0, 1, 2, 18446744073709551615)", "(4294967295, 5, 4294967295, 7)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
                     "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
             }
@@ -120,6 +120,14 @@ public static class SourcePrograms {
                 "fixed64x2" => rng.Next(9) switch {
                     0 or 1 => $"({V("fixed64")}, {V("fixed64")})", 2 => $"({V("fixed64x2")} * {V("fixed64")})", 3 => $"{Pick("min", "max")}({V("fixed64x2")}, {V("fixed64x2")})", 4 => $"clamp({V("fixed64x2")}, (-4, -1), (4, 1))",
                     5 => $"(if {V("bool")} then {V("fixed64x2")} else {V("fixed64x2")})", 6 => Pick($"(-{V("fixed64x2")})", $"abs({V("fixed64x2")})"), 7 => $"({V("fixed64x2")} / {V("fixed64")})", _ => $"({V("fixed64x2")} {Pick("+", "-")} {V("fixed64x2")})",
+                },
+                // What is slow for four u64 is written all the same: the fix writes its lanes.
+                "u64x4" => (rng.Next(12), Value(type, 0), Value(Pick(type, "u64"), 0)) switch {
+                    (0, _, _) => $"({V("u64")}, {V("u64")}, {V("u64")}, {V("u64")})", (1, _, _) => $"(if {V("bool")} then {V(type)} else {V(type)})", (2, var a, _) => $"({a} {Pick("<<", ">>")} {Value("u64", 0)})", (3, var a, var b) => $"({a} {Pick("&", "|", "^")} {b})",
+                    (4, var a, var b) => Pick($"{Pick("min", "max")}({a}, {b})", $"(~{a})", $"bswap({a})", $"clamp({a}, 1, 100)"), (5, var a, var b) => $"{Pick("sat", "wrap")}({a} {Pick("+", "-", "*")} {b})",
+                    (6, var a, _) => $"({a} {Pick("/", "%")} {Value("u64", 0)})", (7, _, _) => $"wrap({V(type)} + {V(Pick(type, "u64"))})", (8, _, _) => $"(({V(type)} & 4294967295) * ({V(type)} >> {rng.Next(32, 64)}))",
+                    (9, _, _) when scope.Where(v => v.Type == type).Select(v => v.Name).FirstOrDefault() is { } v => $"({string.Join(", ", Enumerable.Range(0, 4).Select(_ => $"{v}.{Pick("x", "y", "z", "w")}"))})",
+                    (10, _, _) => $"({V(type)} {Pick("&", "^")} {V(Pick(type, "u64"))})", _ => $"({V(type)} {Pick("<<", ">>")} {rng.Next(64)})",
                 },
                 "Hue" or "Phase" => rng.Next(kit ? 5 : 7) switch {
                     0 or 1 => $"(if {V("bool")} then {V(type)} else {V(type)})", 2 => $"{Said(type)}({V(Named[type].Whole)})", 3 => $"{(type == "Hue" ? Said("hues") : "phases")}[{V("u32")}]",
@@ -272,8 +280,8 @@ public static class SourcePrograms {
                 default: {
                     var targets = scope.Where(v => v.Mutable).ToList();
                     var (name, type, _) = targets[rng.Next(targets.Count)];
-                    if (type is "fixed64x2" or "Pair" or "Duo" && rng.Next(2) == 0) {
-                        var (part, of) = type switch { "fixed64x2" => (Pick("x", "y"), "fixed64"), "Duo" => Pick("hue", "n", "mask") is var d ? (d, d switch { "hue" => "Hue", "n" => "i32", _ => "Mask" }) : default, _ => Pick("n", "f", "w") is var m ? (m, m switch { "n" => "i32", "f" => "fixed64", _ => "u64" }) : default };
+                    if (type is "fixed64x2" or "u64x4" or "Pair" or "Duo" && rng.Next(2) == 0) {
+                        var (part, of) = type switch { "fixed64x2" => (Pick("x", "y"), "fixed64"), "u64x4" => (Pick("x", "y", "z", "w"), "u64"), "Duo" => Pick("hue", "n", "mask") is var d ? (d, d switch { "hue" => "Hue", "n" => "i32", _ => "Mask" }) : default, _ => Pick("n", "f", "w") is var m ? (m, m switch { "n" => "i32", "f" => "fixed64", _ => "u64" }) : default };
                         Line($"{name}.{part} = {Value(of, 3)}");
                         break;
                     }
@@ -344,7 +352,7 @@ public static class SourcePrograms {
             Neighbour();
             sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
             sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
-                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\n");
+                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "u64x4" => "(0, 0, 0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\n");
             sb.Append($"const primes: [u32; 5] = [2, 3, 5, 7, 11]\nconst phases: [Phase; 3] = [{Any("Phase")}, {Any("Phase")}, {Any("Phase")}]\nfn none(v: i32) {{ let same = v }}\n");
             if (walks) {
                 sb.Append("struct Item { flags: u32 value: u32 kind: u8 step: u32 score: i64 }\nfn raise(item: &Item, by: u32) { if item.flags & 1 == 0 { item.value = wrap(item.value + by + item.step) } }\n");
@@ -354,7 +362,8 @@ public static class SourcePrograms {
                 Line($"return {Value("i64", 2)}");
                 return sb.Append("}\n").ToString();
             }
-            sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {Said(f.Type)}"))}) -> Given {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = p{f.Name}\n"))}");
+            // A u64x4 does not go to a function this large (R013), so it has one lane of it.
+            sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {(f.Type == "u64x4" ? "u64" : Said(f.Type))}"))}) -> Given {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = {(f.Type == "u64x4" ? $"(p{f.Name}, 0, 5, p{f.Name})" : "p" + f.Name)}\n"))}");
             Code("f");
             Line($"return {Gives()}");
             if (node) {
@@ -363,13 +372,13 @@ public static class SourcePrograms {
                 memory = true;
                 Code("m");
                 foreach (var f in fields) Line($"Room(p).{f.Name} = m{f.Name}");
-                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = m{f.Name}"))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = m{f.Name}{(f.Type == "u64x4" ? ".x" : "")}"))})");
                 Line("if gave.odd { Room(p).odd = true }");
                 Line("return gave.value");
             } else {
                 sb.Append("}\ntick {\n");
                 Code("");
-                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}"))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}{(f.Type == "u64x4" ? ".w" : "")}"))})");
                 Line("if gave.odd { odd = true }");
                 Line("d = gave.value");
             }
@@ -377,7 +386,7 @@ public static class SourcePrograms {
         }
     }
 
-    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("q", "Pair"),
+    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
         ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
     // Every scalar of a program's state, or of the struct its node code is given, and where it lies.
@@ -387,6 +396,7 @@ public static class SourcePrograms {
             "Duo" => Of(at + duo.Offsets["hue"], "Hue").Concat(Of(at + duo.Offsets["n"], "i32")).Concat(Of(at + duo.Offsets["mask"], "Mask")),
             "bool" => [(at, PType.Bool)],
             "fixed64x2" => [(at, PType.Fixed64), (at + 8, PType.Fixed64)],
+            "u64x4" => Enumerable.Range(0, 4).Select(k => (at + (8 * k), PType.Of(Kind.U64))),
             "Pair" => [(at + pair.Offsets["n"], PType.I32), (at + pair.Offsets["f"], PType.Fixed64), (at + pair.Offsets["w"], PType.Of(Kind.U64))],
             _ => [(at, PType.Of(Kinds.Named(type)!.Value))],
         };

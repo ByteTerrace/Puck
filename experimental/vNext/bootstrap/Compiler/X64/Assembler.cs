@@ -422,7 +422,9 @@ public sealed class Assembler {
     // ---- scalar single precision
 
     public void Move(Xmm d, Xmm s) {
-        if (d != s) {
+        if (d != s && Wide) {
+            Whole(0x6F, d, 0, s);
+        } else if (d != s) {
             Op(0, false, 1, 0x28, (int)d, (Gpr)s);
         }
     }
@@ -478,6 +480,50 @@ public sealed class Assembler {
     public void RestoreAligned(Xmm d, Mem m) => Op(0, false, 1, 0x28, (int)d, m);
     public void SaveControl(Mem m) => Op(0, false, 1, 0xAE, 3, m);
     public void LoadControl(Mem m) => Op(0, false, 1, 0xAE, 2, m);
+
+    // ---- four u64 (AVX2, VEX.256.66: three operands, at any address)
+
+    /// <summary>Whether the code holds 32-byte values: a register then moves whole, whatever is in it.</summary>
+    public bool Wide { get; init; }
+
+    void Vex(int map, int opcode, int reg, int first, int index, int rm, bool word) {
+        Byte(0xC4);
+        Byte((reg < 8 ? 0x80 : 0) | (index < 8 ? 0x40 : 0) | (rm < 8 ? 0x20 : 0) | map);
+        Byte((word ? 0x80 : 0) | (~first & 15) << 3 | 5);
+        Byte(opcode);
+    }
+
+    /// <summary>A 0F instruction by its opcode, or a 0F 38 one by 38 and its opcode.</summary>
+    public void Whole(int opcode, Xmm d, Xmm x, Xmm y) {
+        Vex(opcode > 0xFF ? 2 : 1, opcode & 0xFF, (int)d, (int)x, 0, (int)y, false);
+        Direct((int)d, (int)y);
+    }
+    void Whole(int opcode, Xmm r, Mem m) {
+        Vex(1, opcode, (int)r, 0, (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0, false);
+        Address((int)r, m);
+    }
+    void Whole(int map, int opcode, int reg, int first, Xmm rm, int immediate, bool word = false) {
+        Vex(map, opcode, reg, first, 0, (int)rm, word);
+        Direct(reg, (int)rm);
+        Byte(immediate);
+    }
+    public void LoadWhole(Xmm d, Mem m) => Whole(0x10, d, m);
+    public void StoreWhole(Mem m, Xmm s) => Whole(0x11, s, m);
+    public void ShiftWords(Xmm d, Xmm s, int count, bool left) => Whole(1, 0x73, left ? 6 : 2, (int)d, s, count);
+    /// <summary>The four words in any order: by halves of words where each stays in its half of the register, which is sooner done (vpshufd, vpermq).</summary>
+    public void ShuffleWords(Xmm d, Xmm s, int lanes) {
+        var (x, y) = (lanes & 3, lanes >> 2 & 3);
+        if ((x | y) < 2 && lanes >> 4 == (lanes & 15 | 0b1010)) {
+            Whole(1, 0x70, (int)d, 0, s, (x == 0 ? 0b0100 : 0b1110) | (y == 0 ? 0b0100 : 0b1110) << 4);
+        } else {
+            Whole(3, 0x00, (int)d, 0, s, lanes, word: true);
+        }
+    }
+    public void Broadcast(Xmm d, Xmm s) => Whole(0x3859, d, 0, s);
+    public void UpperHalf(Xmm d, Xmm s) => Whole(3, 0x39, (int)s, 0, d, 1);
+    public void Join(Xmm d, Xmm low, Xmm high) => Whole(3, 0x38, (int)d, (int)low, high, 1);
+    /// <summary>vzeroupper: what other code does to 16 bytes is slow on some processors while the upper halves hold anything.</summary>
+    public void ClearUppers() { Byte(0xC5); Byte(0xF8); Byte(0x77); }
 
     // ---- layout
 

@@ -584,6 +584,11 @@ public sealed class Lowering {
                         if (o.Mode == Mode.Sat) {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
+                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 }) {
+                            // The checker proved both below 2^32. The back end reads that off a mask, and makes none.
+                            Value Half(Value of) => Emit(v => new Binary(v, Arith.And, Mode.Proved, of, Constant(PType.Of(Kind.U64), uint.MaxValue)), "half", of.Type);
+                            (a, b) = (Half(a), Half(b));
+                        }
                     }
                     return [Emit(v => new Binary(v, o.Op, o.Mode, a, b), "t", o.Type.Held!)];
                 }
