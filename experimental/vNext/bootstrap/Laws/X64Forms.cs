@@ -178,34 +178,6 @@ public static unsafe class X64Forms {
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
 
-    /// <summary>What a form of floats gives: IEEE 754 to the nearest, as .NET's own; the lesser and the greater as minss and maxss.</summary>
-    static BigInteger[] Floating(Form f, BigInteger[][] v) {
-        var head = f.Line.Split(' ')[0];
-        float R(int operand, int k) => BitConverter.UInt32BitsToSingle((uint)v[operand][v[operand].Length == 1 ? 0 : k]);
-        static BigInteger Bits(float x) => BitConverter.SingleToUInt32Bits(x);
-        float Nearest(BigInteger n) {
-            var m = BigInteger.Abs(n);
-            var shift = (int)Math.Max(0, (long)m.GetBitLength() - 24);
-            var (q, r, half) = (m >> shift, m & ((BigInteger.One << shift) - 1), shift == 0 ? BigInteger.One : BigInteger.One << (shift - 1));
-            q += r > half || (r == half && !q.IsEven) ? 1 : 0;
-            return n.Sign * (float)(int)q * MathF.ScaleB(1, shift);
-        }
-        return [.. Enumerable.Range(0, f.Type.Lanes).Select(k => head switch {
-            "add" => Bits(R(0, k) + R(1, k)), "sub" => Bits(R(0, k) - R(1, k)), "mul" => Bits(R(0, k) * R(1, k)), "div" => Bits(R(0, k) / R(1, k)),
-            "min" => Bits(R(0, k) < R(1, k) ? R(0, k) : R(1, k)), "max" => Bits(R(0, k) > R(1, k) ? R(0, k) : R(1, k)),
-            "neg" => Bits(-R(0, k)), "abs" => Bits(MathF.Abs(R(0, k))),
-            "eq" => R(0, k) == R(1, k) ? 1 : 0, "ne" => R(0, k) != R(1, k) ? 1 : 0, "lt" => R(0, k) < R(1, k) ? 1 : 0, "le" => R(0, k) <= R(1, k) ? 1 : 0, "gt" => R(0, k) > R(1, k) ? 1 : 0, "ge" => R(0, k) >= R(1, k) ? 1 : 0,
-            "select" => v[0][0].IsZero ? v[2][k] : v[1][k],
-            "clamp" => (R(0, k) > R(1, k) ? R(0, k) : R(1, k)) is var up ? Bits(up < R(2, k) ? up : R(2, k)) : 0,
-            "extract" => v[0][int.Parse(f.Line[^1..])],
-            "insert" => k == int.Parse(f.Line.Split(", ")[1]) ? v[1][0] : v[0][k],
-            "convert" when f.Operands[0].IsInt => Bits(Nearest(v[0][k])),
-            "convert" when f.Operands[0].IsFixed => Bits(Nearest(v[0][k]) / 65536),
-            "convert" when f.Operands[0].Kind == Kind.Snorm16 => Bits(MathF.Max((float)v[0][k] / 32767f, -1f)),
-            _ => throw new NotSupportedException(f.Name),
-        })];
-    }
-
     /// <summary>The forms that stand, each with no constant and with each operand as one.</summary>
     static readonly Lazy<List<Form>> Standing = new(() => {
         // What no scalar of a kind has, no vector of it has either, which spares the verifier most of its refusals.
@@ -300,19 +272,14 @@ public static unsafe class X64Forms {
                     }
                     var machine = (byte[])memory.Clone();
                     string Case() => $"{f.Name}{(f.Fixed < 0 ? "" : $", {"xyz"[f.Fixed]} a constant")} of {string.Join(" and ", v.Select((x, o) => f.Operands[o].IsFloat ? string.Join(", ", x.Select(b => BitConverter.UInt32BitsToSingle((uint)b).ToString("R"))) : string.Join(", ", x)))}, seed {seed}";
-                    BigInteger[] want;
-                    if (f.Operands.Append(f.Type).Any(o => o.IsFloat)) {
-                        want = Floating(f, v);
-                    } else {
-                        try {
-                            new Interpreter(module, memory).Call($"f{i}", [0]);
-                        } catch (Refusal r) when (r.Code == "FIX04") {
-                            continue;  // clamp's bounds crossed: fixed has no answer, and the front end proves them in order
-                        } catch (Refusal r) {
-                            throw new LawFailure($"{Case()}: the interpreter refuses it: {r.Message}");
-                        }
-                        want = Read(memory, f.Type);
+                    try {
+                        new Interpreter(module, memory).Call($"f{i}", [0]);
+                    } catch (Refusal r) when (r.Code == "FIX04") {
+                        continue;  // clamp's bounds crossed: fixed has no answer, and the front end proves them in order
+                    } catch (Refusal r) {
+                        throw new LawFailure($"{Case()}: the interpreter refuses it: {r.Message}");
                     }
+                    var want = Read(memory, f.Type);
                     shown++;
                     fixed (byte* m = machine) {
                         native.Call($"f{i}", (nint)m);
