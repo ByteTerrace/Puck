@@ -19,6 +19,27 @@ internal static class M2 {
     public static void Held(string run, string law, IReadOnlyList<string> model, IReadOnlyList<string> lines, string said, params (string Key, string Value)[] about) =>
         Held(Environment.GetEnvironmentVariable("PUCK_M2_DIR"), run, law, model, lines, said, about);
 
+    /// <summary>
+    /// The same of a long replay, whose file holds each <paramref name="every"/>th line alone, with the SHA-256 of every line up to it: two
+    /// files that are equal are of replays equal in every tick, and two that differ part within that many ticks.
+    /// </summary>
+    public static void Held(string run, string law, IReadOnlyList<string> model, IReadOnlyList<string> lines, string said, int every, params (string Key, string Value)[] about) {
+        Held(null, run, law, model, lines, said);
+        Record(Environment.GetEnvironmentVariable("PUCK_M2_DIR"), run, law, Thinned(lines, every), [("ticks", $"{lines.Count}, a line for each {every}"), .. about]);
+    }
+
+    internal static List<string> Thinned(IReadOnlyList<string> lines, int every) {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var kept = new List<string>();
+        for (var i = 0; i < lines.Count; i++) {
+            hash.AppendData(Encoding.ASCII.GetBytes(lines[i] + "\n"));
+            if ((i + 1) % every == 0 || i + 1 == lines.Count) {
+                kept.Add($"{lines[i]} through {Convert.ToHexStringLower(hash.GetCurrentHash())}");
+            }
+        }
+        return kept;
+    }
+
     internal static void Held(string? dir, string run, string law, IReadOnlyList<string> model, IReadOnlyList<string> lines, string said, params (string Key, string Value)[] about) {
         if (lines.Count == 0) {
             throw new LawFailure($"the node gave no tick lines; it said: {said}");
@@ -143,13 +164,17 @@ public static class M2Laws {
         }
         M2.Held(dir, "run", "m2/planted", model, model, "nothing");
         Assert.Equal(2, Directory.GetFiles(Path.Combine(dir, "run")).Length, "a replay that holds leaves its lines and what made them");
+        // A long replay's file holds one line in so many, and still says of every line whether it was the same.
+        var (thin, other) = (M2.Thinned(model, 3), M2.Thinned([.. model[..4], "tick 5 of another", .. model[5..]], 3));
+        Assert.Equal("tick 3 of the model, tick 6 of the model, tick 8 of the model", string.Join(", ", thin.Select(l => l[..l.IndexOf(" through", StringComparison.Ordinal)])), "every third line, and the last");
+        Assert.True(thin[0] == other[0] && thin[1] != other[1] && thin[2] != other[2], "a line that differs shows in the next one kept, and in all after it");
     }
 
     /// <summary>
     /// M2 across machines: in each run directory of evidence/m2 every machine's .lines are byte for byte the same, each one
     /// what its .about's sha256 names. A run is named by the plans it ran, so two that differ computed another history from
     /// the same plans and inputs; the law names the first tick where they part. Every run is of the slice's plans as they are
-    /// now (stub/play-trace's two), so evidence of plans that have moved on is replaced, not kept. Not run until some run has
+    /// now (stub/play-trace's two and m2/replay's), so evidence of plans that have moved on is replaced, not kept. Not run until some run has
     /// two machines: lines from two laws on one machine compare nothing across machines.
     /// </summary>
     [Law("m2/agree")]
@@ -157,7 +182,7 @@ public static class M2Laws {
         var root = Path.Combine(Paths.Root, "evidence", "m2");
         var runs = Directory.Exists(root) ? Directory.GetDirectories(root).Select(d => Path.GetFileName(d)!).Order(StringComparer.Ordinal).ToArray() : [];
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
-        string[] current = [$"slice-{first.Plan.Hash}", $"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}"];
+        string[] current = [M2Replay.Run, $"slice-{first.Plan.Hash}", $"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}"];
         var stale = runs.Except(current).ToArray();
         Assert.True(stale.Length == 0, $"evidence/m2 holds runs of plans that are not the slice's now; replace them: {string.Join(", ", stale)}");
         OneCompiler(root);

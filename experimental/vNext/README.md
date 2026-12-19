@@ -67,6 +67,11 @@ Each law's private memory is bounded and fails by its own name: 80 MiB above wha
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
 
+Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
+the state, and holds every tick's chain and state to the model. With `PUCK_M2_DIR` set, it and the other replays (`stub/play-trace`,
+`step4/replay`) write what they saw there, named by `PUCK_M2_MACHINE`; a machine's files go in `evidence/m2`, where `m2/agree`
+compares them with the other machines'.
+
 Each law's time is bounded too, to 60 seconds; one that takes over a third of that on an idle machine names more beside its name
 (`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. One that passes its
 bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach. Waiting for the
