@@ -86,9 +86,12 @@ public static partial class Step4LinuxLaws {
             return found;
         }
 
-        /// <summary>Takes the window named name from its client, as soon as it is there: the window alone is destroyed, or the client's whole
-        /// connection ended (KillClient), as xkill does. False when none came within 20 s.</summary>
-        public static bool Take(string display, string name, bool whole) {
+        /// <summary>What another client can do to a window: ask it to close as a window manager does, destroy it, or have the server end its client's whole
+        /// connection (KillClient), as xkill does.</summary>
+        public enum End { Ask, Destroy, Cut }
+
+        /// <summary>Does that to the window named name as soon as it is there. False when none came within 20 s, or one that was taken still stands.</summary>
+        public static bool Ends(string display, string name, End how) {
             var c = xcb_connect(display, 0);
             try {
                 var root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(c)).Data;
@@ -96,12 +99,29 @@ public static partial class Step4LinuxLaws {
                 if (!SpinWait.SpinUntil(() => (found = Find(c, root, name)) != 0, 20_000)) {
                     return false;
                 }
-                _ = whole ? xcb_kill_client(c, found) : xcb_destroy_window(c, found);
+                if (how == End.Ask) {
+                    var message = stackalloc uint[8];
+                    new Span<uint>(message, 8).Clear();
+                    (message[0], message[1], message[2], message[3]) = (33 | 32 << 8, found, Atom(c, "WM_PROTOCOLS"), Atom(c, "WM_DELETE_WINDOW"));
+                    xcb_send_event(c, 0, found, 0, message);
+                } else {
+                    _ = how == End.Cut ? xcb_kill_client(c, found) : xcb_destroy_window(c, found);
+                }
                 Done(c);
-                return Find(c, root, name) == 0;
+                return how == End.Ask || Find(c, root, name) == 0;
             } finally {
                 xcb_disconnect(c);
             }
+        }
+
+        /// <summary>How many windows the root has.</summary>
+        public static int Windows(string display) {
+            var c = xcb_connect(display, 0);
+            var tree = xcb_query_tree_reply(c, xcb_query_tree(c, *(uint*)xcb_setup_roots_iterator(xcb_get_setup(c)).Data), 0);
+            var n = xcb_query_tree_children_length(tree);
+            free(tree);
+            xcb_disconnect(c);
+            return n;
         }
 
         /// <summary>Asks the window named name for width x height; false when there is no such window.</summary>
@@ -196,13 +216,13 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>
-    /// The node ends when its window is taken from it, as if it was asked to close: it says why in one line, keeps the world's
-    /// checkpoint and exits 0, and the next start resumes after that tick. Another client destroys the window, or the connection goes
-    /// (the server ends this one client's, or is killed itself): while frames present, and before the GPU is open on the window.
-    /// The server is an Xwayland of the law's own.
+    /// Every end of the window is the node's: it keeps the world's checkpoint and exits 0, nothing of it is left on the server, and the next
+    /// start resumes after that tick. The window is asked to close, or taken, of which one line says why: another client destroys it, or the
+    /// connection goes (the server ends this one client's, or is killed itself), while frames present and before the GPU is open on the
+    /// window. The server is an Xwayland of the law's own.
     /// </summary>
-    [Law("step4/x-gone", Slow = true, Within = 120)]
-    public static void XGone() {
+    [Law("step4/x-ends", Slow = true, Within = 120)]
+    public static void XEnds() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) || !File.Exists("/usr/bin/Xwayland")) {
             throw new LawFailure("not run: an X server of the law's own needs Xwayland and a Wayland session");
         }
@@ -214,11 +234,9 @@ public static partial class Step4LinuxLaws {
         ulong kept = 0;
         var newest = Digest.Zero;
         const string connection = "the X server's connection is gone", window = "another client destroyed the window";
-        foreach (var (what, presenting, says, take) in new (string, bool, string, Func<XServer, bool>)[] {
-            ("the window destroyed", true, window, server => X.Take(server.Display, "puck", false)),
-            ("the window destroyed as it opens", false, window, server => X.Take(server.Display, "puck", false)),
-            ("the client cut off as its window opens", false, connection, server => X.Take(server.Display, "puck", true)),
-            ("the X server killed", true, connection, server => server.Kill()),
+        foreach (var (what, presenting, says, end) in new (string, bool, string?, X.End?)[] {
+            ("asked to close", true, null, X.End.Ask), ("the window destroyed", true, window, X.End.Destroy), ("the window destroyed as it opens", false, window, X.End.Destroy),
+            ("the client cut off as its window opens", false, connection, X.End.Cut), ("the X server killed", true, connection, null),
         }) {
             using var server = new XServer();
             var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -229,14 +247,15 @@ public static partial class Step4LinuxLaws {
             p.BeginOutputReadLine();
             try {
                 Assert.True(!presenting || Wait(l => FrameReport().IsMatch(l), 30_000), $"{what}: frames present on the law's server first: {Log()}");
-                Assert.True(take(server), $"{what}: the node's window, named puck, was on the law's server, and is gone: {Log()}");
+                Assert.True(end is { } how ? X.Ends(server.Display, "puck", how) : server.Kill(), $"{what}: the node's window, named puck, was on the law's server: {Log()}");
                 var since = Stopwatch.StartNew();
                 Assert.True(p.WaitForExit(10_000), $"{what}: the node ends within 10 s; its log: {Log()}");
                 p.WaitForExit();
                 var took = since.ElapsedMilliseconds;
                 Assert.True(kept == 0 || lines.Any(l => l.Contains($": resumes after tick {kept} ", StringComparison.Ordinal)), $"{what}: the world resumes after tick {kept}: {Log()}");
                 Assert.Equal(0, p.ExitCode, $"{what}: the exit code");
-                Assert.Equal(1, lines.Count(l => l.StartsWith(says, StringComparison.Ordinal)), $"{what}: one line says why: {Log()}");
+                Assert.Equal(says ?? "", string.Join(" | ", new[] { connection, window }.SelectMany(why => lines.Where(l => l.StartsWith(why, StringComparison.Ordinal)).Select(_ => why))), $"{what}: one line says why, where the window was taken: {Log()}");
+                Assert.True(end is null || X.Windows(server.Display) == 0, $"{what}: no window is left on the server");
                 var checkpoint = lines.Select(l => Regex.Match(l, "^world slice [0-9a-f]+: checkpoint ([0-9a-f]{64}) after tick ([0-9]+)$")).SingleOrDefault(m => m.Success);
                 Assert.True(checkpoint is not null, $"{what}: the world is saved: {Log()}");
                 var record = InstallRecord.Parse(File.ReadAllText(Path.Combine(store.Path, "install"))).Checkpoints.Single();
@@ -245,7 +264,7 @@ public static partial class Step4LinuxLaws {
                 var tick = ulong.Parse(checkpoint.Groups[2].Value, CultureInfo.InvariantCulture);
                 Assert.True(tick > kept, $"{what}: it ticked on, {kept} then {tick}");
                 kept = tick;
-                Console.WriteLine($"x-gone: {what}: the node ended {took} ms later, saved after tick {tick}");
+                Console.WriteLine($"x-ends: {what}: the node ended {took} ms later, saved after tick {tick}");
             } finally {
                 if (!p.HasExited) {
                     p.Kill(true);

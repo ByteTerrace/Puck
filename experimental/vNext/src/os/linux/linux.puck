@@ -48,15 +48,17 @@ foreign sysv {
   fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
 
-// The os block the node gives (zeroed): the compiler places it (size(OsBlock) fits the node's 4096 bytes, os-linux/block).
+// The os block the node gives (zeroed): the compiler places it (size(OsBlock) fits the node's 4096 bytes, os-linux/asked).
 struct Range { low: i32 high: i32 }
+/// Why the node is to be told that the window closes, until a ring has room for it; told once the window is gone and the node knows.
+enum Close: u32 { none = 0 asked = 1 destroyed = 2 lost = 3 told = 4 }
 struct OsBlock {
   conn: ptr              // the xcb connection, null when closed
   window: u32
   delete_atom: u32       // WM_DELETE_WINDOW
   width: u32
   height: u32
-  gone: u32              // 1 once another client destroyed the window, 2 once the node was told that it or the connection is gone
+  close: Close
   pad_fd: i32            // the gamepad's evdev file, -1 for none
   fn_poll: ptr           // the library functions the platform thread calls, resolved once at open
   fn_error: ptr
@@ -99,7 +101,11 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
   let c = xcb_connect(connect, null, null)
   if c == null { return 2 }
   let error = host.sym("libxcb.so.1", "xcb_connection_has_error")
-  if xcb_connection_has_error(error, c) != 0 { return 2 }
+  OsBlock(os).fn_disconnect = host.sym("libxcb.so.1", "xcb_disconnect")
+  if xcb_connection_has_error(error, c) != 0 {
+    xcb_disconnect(OsBlock(os).fn_disconnect, c)         // one that failed is the caller's to release all the same
+    return 2
+  }
   OsBlock(os).conn = c
   OsBlock(os).fn_error = error
   OsBlock(os).fn_poll = host.sym("libxcb.so.1", "xcb_poll_for_event")
@@ -108,12 +114,10 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
   OsBlock(os).fn_configure = host.sym("libxcb.so.1", "xcb_configure_window")
   OsBlock(os).fn_read = host.sym("libc.so.6", "read")
   OsBlock(os).fn_close = host.sym("libc.so.6", "close")
-  OsBlock(os).fn_disconnect = host.sym("libxcb.so.1", "xcb_disconnect")
   OsBlock(os).fn_destroy = host.sym("libxcb.so.1", "xcb_destroy_window")
   let setup = xcb_get_setup(host.sym("libxcb.so.1", "xcb_get_setup"), c)
   // xcb_setup_roots_iterator returns {data, rem, index} in rax:rdx; data, the first screen, is rax
   let screen = xcb_setup_roots_iterator(host.sym("libxcb.so.1", "xcb_setup_roots_iterator"), setup)
-  if screen == null { return 3 }
   let root = load(u32, screen)
   let wid = xcb_generate_id(host.sym("libxcb.so.1", "xcb_generate_id"), c)
   let values = stack(16)
@@ -191,25 +195,29 @@ fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value:
   return true
 }
 
+/// Tells the node, as soon as the ring has room, that the window was asked to close, or is gone: another client destroyed it, or the
+/// connection is gone (the server ended it, or died), which gives no event for ever and no error unless asked. That it is gone is told once,
+/// with a line that says why. Nothing else here has to ask: a reply waited for on such a connection is null at once, and a request is dropped.
+fn tell_close(host: Host, os: ptr, ring: ptr) -> bool {
+  let lost = OsBlock(os).close == Close.none and xcb_connection_has_error(OsBlock(os).fn_error, OsBlock(os).conn) != 0
+  let why = if lost then Close.lost else OsBlock(os).close
+  if why == Close.none or why == Close.told or not put(host, os, ring, 7, 2, 0, 0) { return false }
+  if why == Close.destroyed { host.log("another client destroyed the window; the node ends as if it was closed", 70) }
+  if why == Close.lost { host.log("the X server's connection is gone, and the window with it; the node ends as if the window was closed", 100) }
+  OsBlock(os).close = if why == Close.asked then Close.none else Close.told
+  return true
+}
+
 /// The platform thread's work: every queued window event and pad event into the ring. Returns how many it moved.
 /// Kinds: 1 pad axis (code: 0 left x, 1 left y, 3 right x, 4 right y; value -32767..32767), 2 pad button (code: the
-/// evdev key, value 1 down, 0 up), 7 window (code 1 size: value width << 16 | height; code 2 close). A window that is gone is
-/// told to the node as a close, once, with a line that says why, by the first poll that finds nothing and a ring with room.
-/// Another client may destroy it (DestroyNotify), or the connection be gone (the server ended it, or died), which gives no
-/// event for ever and no error unless asked. Nothing else here has to ask: a reply waited for on such a connection is null
-/// at once, and a request is dropped.
+/// evdev key, value 1 down, 0 up), 7 window (code 1 size: value width << 16 | height; code 2 close).
 export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   var moved: u32 = 0
   let c = OsBlock(os).conn
   while moved < 4096 bound 4096 {
     let e = xcb_poll_for_event(OsBlock(os).fn_poll, c)
     if e == null {
-      let destroyed = OsBlock(os).gone == 1
-      if OsBlock(os).gone != 2 and (destroyed or xcb_connection_has_error(OsBlock(os).fn_error, c) != 0) and put(host, os, ring, 7, 2, 0, 0) {
-        OsBlock(os).gone = 2
-        if destroyed { host.log("another client destroyed the window; the node ends as if it was closed", 70) } else { host.log("the X server's connection is gone, and the window with it; the node ends as if the window was closed", 100) }
-        moved = moved + 1
-      }
+      if tell_close(host, os, ring) { moved = moved + 1 }
       break
     }
     let kind = u32(load(u8, e) & 0x7F)
@@ -226,8 +234,8 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
         put(host, os, ring, 7, 1, 0, i32((w & 0x7FFF) << 16 | (h & 0xFFFF)))
       }
     }
-    if kind == 33 and load(u32, e + 12) == OsBlock(os).delete_atom { put(host, os, ring, 7, 2, 0, 0) }
-    if kind == 17 { OsBlock(os).gone = 1 }
+    if kind == 33 and load(u32, e + 12) == OsBlock(os).delete_atom { OsBlock(os).close = Close.asked }
+    if kind == 17 { OsBlock(os).close = Close.destroyed }
     libc_free(OsBlock(os).fn_free, e)
     moved = moved + 1
   }

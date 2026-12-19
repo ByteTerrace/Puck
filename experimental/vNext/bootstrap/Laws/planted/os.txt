@@ -1,0 +1,110 @@
+# The window system's module on Linux (src/os/linux), and the end of the node's window.
+
+bug: a full ring loses a close
+in: src/os/linux/linux.puck
+- OsBlock(os).close = if why == Close.asked then
++ OsBlock(os).close = if why != Close.none then
+laws: os-linux/
+
+bug: the wish to close is read and dropped
+in: src/os/linux/linux.puck
+- { OsBlock(os).close = Close.asked }
++ { OsBlock(os).display_dirty = 1 }
+laws: os-linux/
+
+bug: a destroyed window is not told
+in: src/os/linux/linux.puck
+- if kind == 17 {
++ if kind == 18 {
+laws: os-linux/ step4/x-ends
+
+bug: an event is never given back
+in: src/os/linux/linux.puck
+- libc_free(OsBlock(os).fn_free, e)
++ if kind != 12 { libc_free(OsBlock(os).fn_free, e) }
+laws: os-linux/
+
+bug: a ring one short of full is full
+in: src/os/linux/linux.puck
+- wrap(written - load(u64, ring + 16)) >= capacity
++ wrap(written - load(u64, ring + 16)) >= capacity - 1
+laws: os-linux/
+
+bug: every event comes at no time
+in: src/os/linux/linux.puck
+- wrap(u32((wrap(host.now_ns() - OsBlock(os).started) / 1000000) & 0xFFFFFFFF))
++ wrap(u32((wrap(host.now_ns() - OsBlock(os).started) / 1000000) & 0))
+laws: os-linux/
+
+bug: the size asked for waits for the next flush
+in: src/os/linux/linux.puck
+- xcb_flush(OsBlock(os).fn_flush, OsBlock(os).conn)
++ if width_ == 0 { xcb_flush(OsBlock(os).fn_flush, OsBlock(os).conn) }
+laws: os-linux/
+
+bug: a stick's right half is measured on its left one's range
+in: src/os/linux/linux.puck
+- if code >= 3 then code - 1 else code)
++ if code >= 3 then code - 3 else code)
+laws: os-linux/
+
+bug: the first pad is read though Steam's is there
+in: src/os/linux/linux.puck
+- if chosen < 0 or (is_steam and not steam) {
++ if chosen < 0 {
+laws: os-linux/
+
+bug: the pad that Steam's takes the place of stays open
+in: src/os/linux/linux.puck
+- if chosen >= 0 { libc_close(OsBlock(os).fn_close, chosen) }
++ if chosen >= 64 { libc_close(OsBlock(os).fn_close, chosen) }
+laws: os-linux/
+
+bug: a shortcut's game is the constant half of its id
+in: src/os/linux/linux.puck
+- { app = game >> 32 }
++ { app = game & 0xFFFFFFFF }
+laws: os-linux/
+
+bug: an interlaced mode refreshes at half its rate
+in: src/os/linux/linux.puck
+- if (flags & 0x10) != 0 { num = num * 2 }
++ if (flags & 0x10) != 0 { num = num * 1 }
+laws: os-linux/
+
+bug: the refresh is the first display's, whichever the window is on
+in: src/os/linux/linux.puck
+- let want = if under != 0 then under else first
++ let want = first
+laws: os-linux/
+
+bug: a display that changed is not read again
+in: src/os/linux/linux.puck
+- kind == wrap(OsBlock(os).randr_event + 1)) or
++ kind == wrap(OsBlock(os).randr_event + 2)) or
+laws: os-linux/
+
+bug: a connection that failed is kept
+in: src/os/linux/linux.puck
+- xcb_disconnect(OsBlock(os).fn_disconnect, c)         // one that failed is the caller's to release all the same
++ OsBlock(os).conn = null
+laws: os-linux/
+
+bug: finish waits on when every helper has ended
+in: src/node/frames.puck
+- if done >= helpers {
++ if done > helpers {
+laws: gpu/finish-waits
+
+bug: finish is done while a helper runs
+in: src/node/frames.puck
+- if done >= helpers {
++ if wrap(done + 1) >= helpers {
+laws: gpu/finish-waits
+
+bug: a window lost while it opens is not told
+in: src/node/frames.puck
+-     if ring != null { let moved = Os.pump(host, address(a.os), ring) }
+-     let closed
++     let closed
+laws: step4/x-ends

@@ -95,7 +95,7 @@ worker stops. It closes the GPU before destroying the window. The tick thread wa
 and the worker to finish before returning to the stub.
 
 On Linux a window that another client destroys, or whose X connection is lost (the server ended it, or died), even while it opens,
-is a window close too: the log says so in one line, the worlds keep their checkpoints and `run` returns 0 (`step4/x-gone`).
+is a window close too: the log says so in one line, the worlds keep their checkpoints and `run` returns 0 (`step4/x-ends`).
 
 ## What other threads call
 

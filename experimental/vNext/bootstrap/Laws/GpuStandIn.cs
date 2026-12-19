@@ -13,7 +13,7 @@ namespace Puck.Laws;
 /// thread runs it all: what the swapchain thread does at a handover is done inside the wake that asks for it. So a session gives the same
 /// calls on every machine and in every run.
 /// </summary>
-internal sealed unsafe class GpuStandIn : IDisposable {
+internal sealed unsafe class GpuStandIn : StandIn {
     /// <summary>What the machine is like, and what befalls it, by the number of the call that meets it (from 1).</summary>
     public sealed record Machine {
         public bool Optional { get; init; } = true;             // present_id2, present_wait2, swapchain_maintenance1 and the instance extensions they need
@@ -35,24 +35,11 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     public const ulong Refresh = 16_666_667;
     const int Suboptimal = 1000001003, OutOfDate = -1000001004;
 
-    [ThreadStatic] static GpuStandIn? current;
     readonly Machine machine;
-    readonly Native doors, commands;
-    readonly ProductLaws.Mapping code;
-    readonly string[] order;
-    readonly Dictionary<Digest, (nint At, int Length)> objects = [];
-    readonly List<nint> memory = [];
+    readonly Native commands = Commands.Value;
 
-    /// <summary>The GPU modules and the node's Frames, as the node has them; their Os is the stand-in's.</summary>
-    public static Compiled Compiled => MappedModules.Node.Value;
-    public nint Table { get; }
-    public ulong Clock { get; set; } = 1_000_000_000;
-    /// <summary>What was called and said, a line each; <c>frame n</c> and the like are the law's own marks.</summary>
-    public List<string> Lines { get; } = [];
     /// <summary>The entry points asked for by name, with whom they were asked of.</summary>
     public SortedSet<string> Names { get; } = new(StringComparer.Ordinal);
-    /// <summary>Whether calls are written down.</summary>
-    public bool Records { get; set; } = true;
     /// <summary>What the swapchain thread does when it is rung.</summary>
     public Action? Rung { get; set; }
     /// <summary>The window's size, which the surface's extent follows.</summary>
@@ -70,7 +57,6 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     public int Surfaces { get; private set; }
     readonly HashSet<ulong> surfaces = [];
     ulong lostSurface;
-    Exception? fault;
     bool apart;
 
     const string Os = """
@@ -96,105 +82,13 @@ internal sealed unsafe class GpuStandIn : IDisposable {
 
     static ModuleProduct Module(string name) => (name == "Stage" ? Stage : MappedModules.Node).Value.Modules[name];
 
-    public GpuStandIn(Machine machine) {
-        Assert.True(Compiled.Succeeded, string.Join("\n", Compiled.Diagnostics));
-        this.machine = machine;
-        commands = Commands.Value;
-        order = Order(Module, "Stage", "Frames");
-        CodeSlot Slot(PkmImport i) => i.Kind switch {
-            ImportKind.DataCell => CodeSlot.DataCell,
-            ImportKind.Platform => CodeSlot.PlatformThunk,
-            _ => new CodeSlot((uint)Array.FindIndex(order, m => Module(m).Interface.Hash == i.Interface), i.Ordinal),
-        };
-        code = new(Plans.Slice with { Code = order.Select(m => new CodeEntry(Module(m).Image, Module(m).Code!.Imports.Select(Slot).ToArray())).ToArray() }, ProductLaws.Objects(Compiled, Stage.Value));
-        doors = Native.Load(OsLinuxLaws.HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", .. Enumerable.Range(0, 10).Select(i => $"call{i}")], new Dictionary<string, nint> {
-            ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
-            ["host_now"] = (nint)(delegate* unmanaged<ulong>)&Now,
-            ["host_sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Sym,
-            ["host_object"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Object,
-            ["host_wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&Wait,
-            ["host_wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&Wake,
-        });
-        Table = Room(4096);
-        HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>((void*)Table, 32));
-        (*(uint*)(Table + 32), *(uint*)(Table + 36), *(uint*)(Table + 40), *(uint*)(Table + 44), *(uint*)(Table + 52)) = (1, 2, 1, 4096, (uint)HostTable.Entries.Count);
-        foreach (var name in new[] { "log", "now_ns", "sym", "object", "wait", "wake", "quiescent" }) {
-            *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name))) = doors.Body(name);
-        }
-    }
-
-    /// <summary>The modules that some rest on, and those, each after what it imports, with the implementation of Os given for the interface.</summary>
-    public static string[] Order(Func<string, ModuleProduct> module, string os, params string[] roots) {
-        var found = new List<string>();
-        void Add(string name) {
-            foreach (var i in module(name).Imports.Select(i => i == "Os" ? os : i)) {
-                Add(i);
-            }
-            if (!found.Contains(name)) {
-                found.Add(name);
-            }
-        }
-        foreach (var root in roots) {
-            Add(root);
-        }
-        return [.. found];
-    }
-
-    /// <summary>64-aligned zeroed memory that lives as long as this does.</summary>
-    public nint Room(int bytes) {
-        var at = (nint)NativeMemory.AlignedAlloc((nuint)Math.Max(bytes, 8), 64);
-        new Span<byte>((void*)at, Math.Max(bytes, 8)).Clear();
-        memory.Add(at);
-        return at;
-    }
-
-    public nint Room(ReadOnlySpan<byte> given) {
-        var at = Room(given.Length);
-        given.CopyTo(new Span<byte>((void*)at, given.Length));
-        return at;
-    }
-
-    /// <summary>An object host.object gives, by its name; where its name lies.</summary>
-    public nint Serve(byte[] bytes) {
-        var d = Digest.Of(bytes);
-        if (!objects.ContainsKey(d)) {
-            objects[d] = (Room(bytes), bytes.Length);
-        }
-        return Room(d.Bytes);
-    }
-
-    /// <summary>Calls a module's export by name, with what it takes; a fault of the stand-in's is thrown here.</summary>
-    public long Call(string module, string export, params long[] args) {
-        var exports = Module(module).Interface.Exports;
-        var ordinal = Enumerable.Range(0, exports.Count).Single(i => exports[i].Name == export);
-        Enter.Fits($"{module}.{export}", exports[ordinal].Signature.Args.Count, args.Length);
-        var before = current;
-        current = this;
-        try {
-            var r = doors.Call($"call{args.Length}", [(long)code.Export((uint)Array.IndexOf(order, module), (uint)ordinal), .. args]);
-            if (fault is { } e) {
-                fault = null;
-                throw new LawFailure($"in the stand-in, during {module}.{export}: {e.Message}");
-            }
-            return r;
-        } finally {
-            current = before;
-        }
-    }
-
-    /// <summary>An export to be called over and over, with nothing in the way: a door of this platform's convention, and what it is given first.
-    /// This thread's calls reach this stand-in from here on.</summary>
-    public (nint Door, long Export) Entered(string module, string export, int arguments) {
-        current = this;
-        var exports = Module(module).Interface.Exports;
-        return (doors.Entry($"call{arguments}"), code.Export((uint)Array.IndexOf(order, module), (uint)Enumerable.Range(0, exports.Count).Single(i => exports[i].Name == export)));
-    }
+    public GpuStandIn(Machine machine) : base(Module, "Stage", "Frames", Compiled, Stage.Value) => this.machine = machine;
 
     /// <summary>From here the host's time, waits and wakes are code that does nothing else either.</summary>
     public void Hush() {
         Silent.Value.Call("set", (long)Clock);
         foreach (var name in new[] { "now_ns", "wait", "wake" }) {
-            *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name))) = Silent.Value.Body(name);
+            Gives(name, Silent.Value);
         }
     }
 
@@ -206,70 +100,27 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         apart = was;
     }
 
-    public void Dispose() {
-        current = current == this ? null : current;
-        code.Dispose();
-        doors.Dispose();
-        foreach (var at in memory) {
-            NativeMemory.AlignedFree((void*)at);
+    protected override nint Found(string library, string name) {
+        if (name != "surface") {
+            return commands.Entry(name);
         }
-    }
-
-    // ---- the host
-
-    static T Try<T>(Func<GpuStandIn, T> body, T failed) {
-        try {
-            // The native caller still has to run to its return, including looking up the next destroy command.
-            return body(current!);
-        } catch (Exception e) {
-            current!.fault ??= e;
-            return failed;
-        }
-    }
-
-    [UnmanagedCallersOnly] static void Log(nint p, ulong n) => Try(s => { s.Say($"log {Encoding.UTF8.GetString((byte*)p, (int)n)}"); return 0; }, 0);
-    [UnmanagedCallersOnly] static ulong Now() => Try(s => s.Clock, 0UL);
-
-    [UnmanagedCallersOnly] static nint Object(nint digest, nint length) => Try(s => {
-        if (!s.objects.TryGetValue(new Digest(new ReadOnlySpan<byte>((void*)digest, 32)), out var o)) {
-            return 0;
-        }
-        *(long*)length = o.Length;
-        return o.At;
-    }, (nint)0);
-
-    [UnmanagedCallersOnly] static nint Sym(nint library, nint name) => Try(s => {
-        var text = Marshal.PtrToStringUTF8(name)!;
-        if (text != "surface") {
-            return s.commands.Entry(text);
-        }
-        var surface = 0x5F0000000UL + (ulong)++s.Surfaces;
-        s.surfaces.Add(surface);
+        var surface = 0x5F0000000UL + (ulong)++Surfaces;
+        surfaces.Add(surface);
         return (nint)surface;
-    }, (nint)0);
+    }
 
-    [UnmanagedCallersOnly] static uint Wait(nint address, uint expected, ulong ns) => Try(s => {
-        if (Volatile.Read(ref *(uint*)address) != expected) {
-            return 1u;
+    protected override uint Waited(nint address, uint expected, ulong ns) {
+        if (!apart) {
+            Clock += ns;
+            Say($"wait {ns}");
         }
-        if (!s.apart) {
-            s.Clock += ns;
-            s.Say($"wait {ns}");
-        }
-        return 2u;
-    }, 2u);
+        return 2;
+    }
 
     /// <summary>The frame thread rings the swapchain thread's word with what it asks; every other word it wakes is 0.</summary>
-    [UnmanagedCallersOnly] static void Wake(nint address, uint count) => Try(s => {
-        if (!s.apart && *(uint*)address != 0) {
-            s.Apart(() => s.Rung?.Invoke());
-        }
-        return 0;
-    }, 0);
-
-    void Say(string line) {
-        if (Records) {
-            Lines.Add(line);
+    protected override void Woken(nint address) {
+        if (!apart && *(uint*)address != 0) {
+            Apart(() => Rung?.Invoke());
         }
     }
 
@@ -354,16 +205,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     static bool InFrame(string name) => name.StartsWith("vkCmd", StringComparison.Ordinal) || name.EndsWith("CommandBuffer", StringComparison.Ordinal) || name is "vkGetFenceStatus" or "vkWaitForFences" or "vkResetFences"
         or "vkGetSemaphoreCounterValue" or "vkAcquireNextImageKHR" or "vkQueuePresentKHR" or "vkWaitForPresent2KHR" or "vkQueueSubmit2" or "vkGetPastPresentationTimingEXT";
 
-    static readonly Shared<Native> Commands = new("the stand-in Vulkan's commands", () => {
-        var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
-        var s = new StringBuilder($"module commands\n\nextern @driver {conv} \"laws\" \"driver\" (u32{string.Concat(Enumerable.Repeat(", u64", 8))}) -> (u64) effect node\n");
-        for (var i = 0; i < Called.Length; i++) {
-            var n = Called[i].Arguments.Length;
-            s.Append($"\nfn @{Called[i].Name}({string.Join(", ", Enumerable.Range(0, n).Select(k => $"%a{k}: u64"))}) -> (u64) effect node {{\n  %which = const u32 {i}\n  %zero = const u64 0\n")
-                .Append($"  %r = call @driver(%which, {string.Join(", ", Enumerable.Range(0, 8).Select(k => k < n ? $"%a{k}" : "%zero"))}) -> (u64)\n  return %r\n}}\n");
-        }
-        return Native.Load(s.ToString(), [.. Called.Select(c => c.Name)], new Dictionary<string, nint> { ["driver"] = (nint)(delegate* unmanaged<uint, long, long, long, long, long, long, long, long, ulong>)&Driver });
-    });
+    static readonly Shared<Native> Commands = new("the stand-in Vulkan's commands", () => Entries(Native.Platform, [.. Called.Select(c => (c.Name, c.Arguments.Length))]));
 
     /// <summary>A structure: its VkStructureType (-1 where it has none), its size in C, and where its pointers are: what they point to and where the count is (-1: one).</summary>
     sealed record Shape(string Name, int Type, int Size, (int At, string To, int Count)[] Pointers);
@@ -456,20 +298,21 @@ internal sealed unsafe class GpuStandIn : IDisposable {
 
     // ---- what each command answers
 
-    [UnmanagedCallersOnly]
-    static ulong Driver(uint which, long a0, long a1, long a2, long a3, long a4, long a5, long a6, long a7) => Try(s => {
-        var (c, a) = (Called[which], new[] { a0, a1, a2, a3, a4, a5, a6, a7 });
+    protected override ulong Failed => unchecked((ulong)-4L);
+
+    protected override ulong Asked(int which, long* given) {
+        var (c, a) = (Called[which], new Span<long>(given, 8).ToArray());
         if (c.Name is "vkGetInstanceProcAddr" or "vkGetDeviceProcAddr") {
-            var name = Marshal.PtrToStringUTF8((nint)a1)!;
-            s.Names.Add($"{(c.Name == "vkGetDeviceProcAddr" ? "device" : a0 == 0 ? "loader" : "instance")} {name}");
-            return s.machine.Quiet && InFrame(name) ? (ulong)Silent.Value.Entry(name) : Called.Any(k => k.Name == name) ? (ulong)s.commands.Entry(name) : throw new LawFailure($"the stand-in has no {name}");
+            var name = Marshal.PtrToStringUTF8((nint)a[1])!;
+            Names.Add($"{(c.Name == "vkGetDeviceProcAddr" ? "device" : a[0] == 0 ? "loader" : "instance")} {name}");
+            return machine.Quiet && InFrame(name) ? (ulong)Silent.Value.Entry(name) : Called.Any(k => k.Name == name) ? (ulong)commands.Entry(name) : throw new LawFailure($"the stand-in has no {name}");
         }
-        var line = s.Records ? $"{c.Name}({string.Join(", ", c.Arguments.Select((k, i) => Argument(k, a, i)))})" : "";
-        s.Clock += 500;
-        var r = s.Answer(c.Name, a);
-        s.Say(r == 0 ? line : $"{line} = {r}");
+        var line = Records ? $"{c.Name}({string.Join(", ", c.Arguments.Select((k, i) => Argument(k, a, i)))})" : "";
+        Clock += 500;
+        var r = Answer(c.Name, a);
+        Say(r == 0 ? line : $"{line} = {r}");
         return (ulong)(uint)r;
-    }, unchecked((ulong)-4L));
+    }
 
     ulong made;
     /// <summary>What was made and is not yet destroyed: each is destroyed once, and before its device.</summary>
