@@ -201,7 +201,9 @@ goes): healthy is the node's judgment, given by
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
 acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. Where it cannot write the record (a full
 disk, a program that holds it) it says `REL23` and launches `active` as the record stands: a trial not yet made waits, with its one
-attempt, for a launch that can write (law `stub/selector-held`). No step leaves the
+attempt, for a launch that can write (law `stub/selector-held`). The selector holds `<store>/trial`, a file the system releases when its
+holder ends, for as long as a trial runs: a second copy of the game that meets it launches `active` and leaves the record alone
+(law `stub/copies-trial`). No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
 
 **A stub and its release go together.** A node plan may need what only its release's stub has, so `manifest` and `sequence` stay the

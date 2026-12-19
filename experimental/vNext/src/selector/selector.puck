@@ -255,6 +255,22 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attemp
   return rolled_back(staged)
 }
 
+// try_stub, by one copy of the game at a time: <store>/trial, which the system lets go of when its holder ends, is held for as long as the
+// trial runs. The trial of another copy is neither made twice nor rolled back under it.
+fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attempted: bool, code: ptr) -> u32 {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(n, 900)), "/trial")
+  let lock = Os.lock_file(path)
+  if lock == 0 and Os.in_use() {
+    say("another copy of the game is trying the new stub; running the active one\n")
+    return run_active
+  }
+  let next = try_stub(root, server, record, count, staged, attempted, code)
+  if lock != 0 { Os.close(lock) }
+  return next
+}
+
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
   let record = stack(40960)
@@ -279,7 +295,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
       Bytes.copy(staged, trial, 64)
       let code = stack(8)
       store(u32, code, 1)
-      let next = try_stub(root, server, record, count, staged, load(u8, attempts) != 48, code)
+      let next = try_alone(root, server, record, count, staged, load(u8, attempts) != 48, code)
       if next == ended { return load(u32, code) }
       if next == again { continue }
     }
