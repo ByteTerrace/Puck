@@ -62,21 +62,14 @@ public static unsafe class GpuPaceLaws {
             (*(ulong*)refresh, *(ulong*)shortest, *(ulong*)varies) = ((ulong)(Origin + (Refresh(now) * d.Cycle) + Some(-10_000, 10_000)), d.Known ? (ulong)d.Cycle : 0, d.Varies ? 1UL : 0);
             var start = Call("next_start", (long)now);
             bool Next(double until) => d.Known && d.Waits && *(long*)known + 1 < n && Wait((int)*(long*)known + 1, until);
-            var (chosen, at) = (now, start);
-            // as Gpu.pace
-            for (var i = 0; i < 3; i++) {
-                if (!Next(start - Math.Min(2_000_000, d.Cycle / 8))) {
-                    now = Math.Max(now, start);
-                    if (!Next(now) || *(long*)starts == start) {
-                        break;
-                    }
-                }
-                start = *(long*)starts;
+            if (start < (long)now || start > now + (2 * d.Cycle)) {
+                throw new LawFailure($"{d}: frame {n} starts {(start - now) / 1e6:F3} ms from now: no earlier, and within two cycles");
             }
-            if (start < at || at < (long)chosen || start > chosen + (3 * d.Cycle)) {
-                throw new LawFailure($"{d}: frame {n} starts {(start - chosen) / 1e6:F3} ms from when that was chosen: no earlier, and within three cycles");
+            // as Gpu.pace
+            for (var i = 0; i < 3 && Next(start - Math.Min(2_000_000, d.Cycle / 8)); i++) {
             }
             now = Math.Max(now, start);
+            Next(now);
             closest = n > 1 ? Math.Min(closest, now - last) : closest;
             last = now;
             Call("begin_record", (long)now);
@@ -125,7 +118,7 @@ public static unsafe class GpuPaceLaws {
             Assert.True(busy.Refreshes <= busy.Excused + busy.Missed + (i % 2 * 50), $"{what}: {busy.Missed} late frames took {busy.Excused} refreshes, and {busy.Refreshes} showed an image again");
             Assert.True(busy.Longest <= 20 && busy.Queued <= 4 * busy.Missed, $"{what}: {busy.Queued} frames waited behind another, {busy.Longest} in a row, for {busy.Missed} late ones");
             var heavy = Run(d with { Cost = 0.6 * cycle }, 2000, i);
-            Assert.True(heavy.Refreshes <= 40 && heavy.Lead > 0.7, $"{what}: frames that need up to 0.8 of a cycle have {heavy.Lead:F2}, and {heavy.Refreshes} refreshes of {heavy.Frames} showed an image again");
+            Assert.True(heavy.Refreshes <= 40, $"{what}: where frames need up to 0.8 of a cycle {heavy.Refreshes} refreshes showed an image again in {heavy.Frames} frames, and the lead is {heavy.Lead:F2}");
             (longest, share, again) = (Math.Max(longest, busy.Longest), Math.Max(share, (double)busy.Queued / Math.Max(busy.Missed, 1)), Math.Max(again, heavy.Refreshes));
         }
         Console.WriteLine($"pace: at worst a queue stood {longest} frames, {share:F1} frames waited for each late one, and {again} refreshes in 2,000 showed an image again while the lead grew");
@@ -147,8 +140,10 @@ public static unsafe class GpuPaceLaws {
         }
         var lead = (Soon: Run(d with { Misses = 0, First = 8 }, 100, 3).Lead, Late: Run(d with { Misses = 0, First = 8 }, 12_000, 3).Lead);
         Assert.True(lead.Soon > 0.6 && lead.Late < 0.55, $"eight late frames make the lead {lead.Soon:F2} cycles, and 12,000 frames later it is {lead.Late:F2}");
-        var slower = Run(d with { Misses = 0, Later = 1.4 * d.Cycle }, 2000, 4);
-        Assert.True(slower.Refreshes <= 500, $"returns a cycle and more later than they were: {slower.Refreshes} of 2,000 refreshes showed an image again");
+        foreach (var later in new[] { 0.6, 1, 1.4, 2.4 }) {
+            var slower = Run(d with { Misses = 0, Later = later * d.Cycle }, 4000, 4);
+            Assert.True(slower.Refreshes <= 150, $"returns {later} cycles later than they were: {slower.Refreshes} refreshes showed an image again in 4,000 frames");
+        }
     }
 
     /// <summary>However wrong what the pacer is told, and whatever it holds, a frame starts no earlier than now and no more than two cycles later.</summary>

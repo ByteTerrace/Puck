@@ -175,21 +175,15 @@ fn spent(host: Host, g: &Block) -> u32 {
 }
 
 /// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). While it waits, it waits for the oldest
-/// present not known to have taken effect, whose return may move the start; and at the start it asks once more.
+/// present not known to have taken effect, and at the start it asks once more.
 export fn pace(host: Host, g: &Block) -> u64 {
   if not Os.last_refresh(host, g.device.os, address(g.pacer.display)) or g.pacer.display.cycle > Pacer.timeout { g.pacer.display.cycle = 0 }
-  var at = Pacer.next_start(&g.pacer, host.now_ns())
+  let at = Pacer.next_start(&g.pacer, host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
   let whole = g.pacer.display.cycle != 0 and g.swapchains.built == 1 and not g.swapchains.replacing
-  for i in 0..3 {
-    if whole and seen_next(host, &g, sat(at - wrap(host.now_ns() + margin))) {
-      at = g.pacer.start
-      continue
-    }
-    Pacer.sleep(host, &g.pacer, at)
-    if not whole or not seen_next(host, &g, 0) or g.pacer.start == at { break }
-    at = g.pacer.start
-  }
+  for i in 0..3 { if not whole or not seen_next(host, &g, sat(at - wrap(host.now_ns() + margin))) { break } }
+  Pacer.sleep(host, &g.pacer, at)
+  let last = whole and seen_next(host, &g, 0)
   return at
 }
 

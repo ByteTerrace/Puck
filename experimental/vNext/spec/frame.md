@@ -223,8 +223,7 @@ objects are destroyed after the timeline passes the last frame that used them.
 **The frame's record** (`Record` in `src/gpu/pacer.puck`, which says what each word is). The pacer keeps what M7 needs of each of the last 64
 presents, present `n` at `n mod 64`, 128 bytes: where the frame thread's time went, when the frame was due, the refresh it is believed to be
 seen at, and the world's time it showed. `Frames` counts every present from its record, and each 300 it writes one `frames:` line to the node's
-log (`src/node/frames.puck`, `report`): the interval between starts, how many more refreshes than frames there were by the system's word, the
-display, how unevenly the world moved, and the longest interval's parts, which add up to it: a wait nobody times shows as `elsewhere`.
+log (`src/node/frames.puck`, `report`): the interval between starts, how many refreshes there were by the system's word, the display, how unevenly the world moved, and the longest interval's parts, which add up to it: a wait nobody times shows as `elsewhere`.
 
 ## 6. Present timing and pacing
 
@@ -242,12 +241,11 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
 **Pacing** (`src/gpu/pacer.puck`, which is given times and gives times, and knows no Vulkan):
 
 - **Fixed cycle:** a frame starts a **lead** before the first refresh it can still make that the present before it is not believed to hold. It
-  is drawn for that start. A start that has passed is not made up. A frame waits for its start two cycles at most, and one more where it
-  learns while it waits that the one before came late.
+  is drawn for that start. A start that has passed is not made up. A frame waits for its start two cycles at most.
 - **What a present holds** is the refresh it aimed at, until something says otherwise: that it was presented after it, or that its return came
   late. How long a return takes after its refresh is the system's own (10.7 ms of 16.7 under KWin), so a return is
-  judged by the least lag of the last 64 to 128 presents: half a cycle or more beyond it is a refresh later, one and a half two. The presents behind
-  move with it. Nobody waits for `n - 1` to start `n + 1`.
+  judged by the least lag of the last 64 to 128 presents, those left out that were believed elsewhere than they aimed: half a cycle or more beyond
+  it is a refresh later, one and a half two. The presents behind move with it. Nobody waits for `n - 1` to start `n + 1`.
 - **The lead** is half a cycle, 1 ms longer after each frame that came late, and a cycle at most. What was added halves in 4,096 x ln 2 frames, 47 s at
   60 Hz. Open: frames that need more than half a cycle of the GPU's time miss one now and then while it shrinks; their own time, by two
   timestamps in the command buffer, belongs there as the least lead.

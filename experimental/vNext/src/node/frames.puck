@@ -234,14 +234,13 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
 }
 
 /// The report of so many frames:
-///   frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> refreshes more than
-///   frames;
+///   frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> refreshes;
 ///   shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
 ///   display <fixed, variable or unknown> <us> us, started <us> us before a refresh;
 ///   world uneven by <us> us, <n> by over 1 ms; longest after present <n>: gate <us> slot <us> acquire <us> record <us>
 ///   submit <us> present <us> wait <us> release <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1>
 ///   tries with no image, <us> elsewhere. These add up to the longest, so a wait nobody timed shows as elsewhere.
-/// Refreshes more than frames are those that showed an image again, one for each frame that came too late and for each the pacer held back.
+/// The refreshes are by the system's word, 0 where it does not say: each more than there were frames showed an image again.
 fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   l.length = 0
   text(&l, "frames: ")
@@ -253,8 +252,8 @@ fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   text(&l, " us, longest ")
   digits(&l, t.longest / 1000)
   text(&l, " us, ")
-  digits(&l, sat(t.refreshes - t.counted))
-  text(&l, " refreshes more than frames; shown tick ")
+  digits(&l, t.refreshes)
+  text(&l, " refreshes; shown tick ")
   report_slot(&l, region, present)
   report_display(&l, &g)
   text(&l, " us before a refresh; world uneven by ")

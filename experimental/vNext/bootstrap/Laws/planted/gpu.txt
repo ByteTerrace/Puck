@@ -18,10 +18,26 @@ in: src/gpu/pacer.puck
 + wrap(at - since))) + cycle - 1) / max(cycle, 1)
 laws: gpu/pace
 
-bug: late frames do not lengthen the lead
+bug: a return that comes late does not lengthen the lead
 in: src/gpu/pacer.puck
-- p.lead = wrap(p.lead + late_step)
-+ p.lead = wrap(p.lead + 0)
+-   if late != 0 {
+-     p.lead = wrap(p.lead + late_step)
++   if late != 0 {
++     p.lead = wrap(p.lead + 0)
+laws: gpu/pace
+
+bug: a frame presented after its refresh does not lengthen the lead
+in: src/gpu/pacer.puck
+- now > holds {
+-     p.lead = wrap(p.lead + late_step)
++ now > holds {
++     p.lead = wrap(p.lead + 0)
+laws: gpu/pace
+
+bug: a lag is learned from a present believed elsewhere than it aimed
+in: src/gpu/pacer.puck
+-   if p.records[r].moved == 0 {
++   if p.records[r].moved < 2 {
 laws: gpu/pace
 
 bug: what late frames added to the lead stays
@@ -62,9 +78,8 @@ laws: gpu/pace
 
 bug: the frame that waits for its start does not learn
 in: src/gpu/pacer.puck
--       p.start = wrap(p.start + cycle)
--     }
-+     }
+- p.holds = wrap(p.holds + cycle)
++ p.holds = wrap(p.holds + 0)
 laws: gpu/pace
 
 bug: the least lag is for ever

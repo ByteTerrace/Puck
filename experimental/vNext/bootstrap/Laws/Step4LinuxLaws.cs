@@ -13,14 +13,14 @@ namespace Puck.Laws;
 /// sees is the node's log on the stub's output: its frame reports (frames.puck) every 300 frames.
 /// </summary>
 public static partial class Step4LinuxLaws {
-    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes more than frames; shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
+    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes; shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
-    // Up to the target and no further: what follows names the clock the pacer trusts, in as many words as there are clocks.
+    // The display's cycle, which the pacer keeps to.
     [GeneratedRegex(@"; display \w+ (\d+) us, ")]
     private static partial Regex PaceTarget();
 
-    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds, int TargetUs);
+    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Refreshes, ulong Tick, long X, long Y, int Width, int Height, int Builds, int TargetUs);
 
     /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
     /// name and asks for a size.</summary>
@@ -174,7 +174,7 @@ public static partial class Step4LinuxLaws {
             Assert.True(Wait(() => reports.Count >= 5, 20_000), $"two more reports after the resize; the log: {string.Join(" | ", lines)}");
             var resized = reports[^1];
             foreach (var r in reports) {
-                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Late} refreshes more than frames; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}; extent {r.Width}x{r.Height}, {r.Builds} swapchains built");
+                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Refreshes} refreshes; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}; extent {r.Width}x{r.Height}, {r.Builds} swapchains built");
             }
             Assert.Equal((960, 540), (resized.Width, resized.Height), "the swapchain follows the window to 960 x 540");
             Assert.True(resized.Builds > moved.Builds, $"the worker rebuilt it ({moved.Builds}, then {resized.Builds} swapchains built)");

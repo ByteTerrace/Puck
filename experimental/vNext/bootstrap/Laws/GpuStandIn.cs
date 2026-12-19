@@ -18,7 +18,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     public sealed record Machine {
         public bool Optional { get; init; } = true;             // present_id2, present_wait2, swapchain_maintenance1 and the instance extensions they need
         public bool Statistics { get; init; } = true;
-        public ulong Cycle { get; init; } = Refresh;             // Os.last_refresh's: 0 where it does not say
+        public ulong Cycle { get; init; } = Refresh - 16_667;    // Os.last_refresh's, a thousandth short, as a mode may be: 0 where it does not say
         public bool Varies { get; init; }                        // and whether it varies
         public int Images { get; init; } = 3;
         public uint[] Formats { get; init; } = [44, 50];
