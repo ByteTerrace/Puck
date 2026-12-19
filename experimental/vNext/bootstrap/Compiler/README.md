@@ -26,7 +26,7 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 | Stage | Where | Method |
 |---|---|---|
 | lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
-| check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
+| check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs`, `Interfaces.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
 | lower | `Lower/Lowering.cs` | structured SSA made directly (Braun et al.); an early exit is a flag, since PIR has none; unused values removed |
 | inline | `Lower/Inliner.cs` | callees first (Scheifler); the model below; constants then folded by the reference interpreter's arithmetic |
 | x86-64 | `X64/` | selection to operations on virtual registers; linear scan (Poletto and Sarkar) over dataflow liveness; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table; a 128-bit integer is two registers (`Wide.cs`), and its division a routine (`Routines.cs`) |
@@ -85,7 +85,7 @@ a second spelling of the motion rule directly against the fixed evaluator. `x86/
 PCG32 as integer code with the field digest from Formats. The language has no stream field type yet.
 
 The full run includes the generated source and PIR programs and the measurements. `--fast` skips every law marked `Slow` unless
-`--require` names it: those programs (`front/proofs-hold`, `x86/programs`), all of `measure/`, and each law that runs a whole stub, node or device.
+`--require` names it: those programs (`front/proofs-hold`, `x86/programs`), all of `measure/`, `std/`'s SHA-384, P-384 and bench laws, `release/`'s tool and signing laws, `runner/writes-in-one-place`, and each law that runs a whole stub, node or device.
 The parser's nesting limit and typed branch fixups follow lessons from the old Puck
 (`src/Puck.Transpiler/Parsing/PuckParser.Expressions.cs:15` and
 `src/Puck.AdvancedGamingBrick.Forge/ThumbEmitter.cs:59`).
@@ -134,4 +134,4 @@ with its padding and bookkeeping, beside .NET's 1.85 (1.84 to 1.86). `Cpu.featur
 **Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
 most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the
 file's write time. By stage, median and worst: read 0.2, 0.3; parse 0.05, 0.13; check 0.3, 0.6; lower 0.4, 2.4; x86-64 0.2, 0.5;
-SPIR-V 0.5, 1.0; image 0.1, 0.3; compose 0.2, 1.7; write 0.9, 1.1. `spirv-val` is the publisher's gate and is not in these.
+SPIR-V 0.5, 1.0; image 0.1, 0.3; compose 0.2, 1.7; write 0.9, 1.1. `spirv-val` is not in these (open: publication does not run it yet; only the laws do).
