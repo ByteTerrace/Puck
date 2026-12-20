@@ -1,6 +1,6 @@
-/// Implements the 29-entry host function table handed to the node (`spec/abi.md`), plus shared state for mapped code,
-/// worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value. Raw
-/// module because calls exchange addresses across the launcher-node boundary.
+/// Implements the 29-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
+/// code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value.
+/// Raw module because calls exchange addresses across the launcher-node boundary.
 raw module Host
 import Os
 import Cas
@@ -14,7 +14,7 @@ import Saves
 import Terminal
 import Texts
 
-// SHA-256(tag("puck.host.v1") || table text), spec/abi.md.
+// SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8; 32] = [
   217, 214, 118, 199, 153, 0, 216, 97, 189, 218, 139, 21, 58, 87, 31, 242, 90, 61, 59, 246, 79, 214, 132, 69, 184, 68,
   59, 39, 200, 195, 167, 24
@@ -222,7 +222,7 @@ fn map(plan: ptr, handle: ptr) -> u32 {
   return u32(refused)
 }
 
-// unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md).
+// unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).
 //
 // retiring is incremented before publishing handle in its slot and decremented after clearing the slot, so retiring == 0
 // proves no slot is queued. A reader observing 0 before the increment leaves reclamation to a later call; unmap itself
@@ -304,7 +304,7 @@ fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   return Map.export_instance(mapping = ptr(handle), instance = instance, ordinal = ordinal)
 }
 
-// reserve: reserves address space for a node pool sorted by name during startup only (spec/budget.md).
+// reserve: reserves address space for a node pool sorted by name during startup only (spec/budget.md §5).
 // Returns null after seal(), for an unknown or already reserved pool (including code), or if bytes exceeds the plan limit.
 fn reserve(pool: u32, bytes: u64) -> ptr {
   let s = &State(address(state))
@@ -326,7 +326,8 @@ fn commit(at: ptr, bytes: u64) -> u32 { return if Os.commit_pages(at = at, bytes
 // decommit: returns committed pages to their reservation, discarding their contents.
 fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at = at, bytes = bytes) }
 
-// thread: spawns a worker thread running worker export ordinal via worker_loop; returns thread id (1..=64) or 0.
+// thread: spawns a worker thread running worker export ordinal via worker_loop (`spec/abi.md` §6); returns
+// thread id (1..=64) or 0.
 fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   let n = add(u32, address(Run(address(run)).count), 1)
   if n >= 64 { return 0 }
@@ -379,7 +380,8 @@ export fn begin(mapping: ptr, code: u32, block: ptr) {
   r.code = code
 }
 
-/// Closes all gates and waits until no gate call is pinned and no worker remains starting or running.
+/// Closes all gates and waits until no gate call is pinned and no worker remains starting or running. A worker blocked
+/// in `wait` is not waited for, although it keeps a return address into the node (`spec/abi.md` §6).
 export fn swap_begin() {
   Gates.close_all()
   while Gates.pinned() != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
@@ -419,7 +421,7 @@ fn quiescent() {
   reclaim()
 }
 
-// gate: registers gate index (`spec/abi.md`) and returns its OS-callable address, or null on invalid index/class.
+// gate: registers gate index (`spec/abi.md` §6) and returns its OS-callable address, or null on invalid index/class.
 fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr {
   if not Gates.set(index = index, class = class, target = target, closed = closed) { return null }
   return Os.gate_address(index = index)
@@ -443,13 +445,14 @@ fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 // cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline.
 fn cpu() -> u64 { return u64(Cpu.features()) }
 
-// ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md`).
+// ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §5).
 fn ready() { Saves.ready() }
 
 // quit: returns the OS quit-signal cell address.
 fn quit() -> ptr { return Os.quit_cell() }
 
-// checkpoint: advances world from parent digest from to checkpoint digest digest; returns a Saves.Kept code.
+// checkpoint: advances world from parent digest from to checkpoint digest digest (`spec/release.md` §4);
+// returns a Saves.Kept code.
 fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   let name = claim([u8], digest, 32)
   return u32(Saves.checkpoint(world = claim([u8], world, 32), from = claim([u8], from, 32), name = name))

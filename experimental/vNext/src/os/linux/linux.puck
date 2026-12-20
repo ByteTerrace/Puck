@@ -158,7 +158,7 @@ struct Block {
   card: u32              // index into `cards` driving the window; written before `cycle`
   crtc: u32              // active CRTC id on that card,
   pipe: u32              // and its vblank pipe index
-  pumps: u32             // pump count; `varies` is re-read every 256th pump (~1 s)
+  pumps: u32             // pump count; `varies` is re-read every 256th pump (~1 s), as no event reports a change
   varies: u64            // VRR_ENABLED value (0 or 1)
   cycle: u64             // ns per refresh from mode timing, 0 if unknown; published last
   fn_open: ptr           // library entry points resolved once in `open`
@@ -623,7 +623,8 @@ export fn close(host: Host, os: &[u8; 4096]) {
   w.conn = null
 }
 
-// Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as `host.now_ns`.
+// Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as `host.now_ns`. The call takes
+// 1 us, and 30 at most (Steam Machine, 2026-12-19).
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let w = &Block(address(os))
   let cycle = w.cycle

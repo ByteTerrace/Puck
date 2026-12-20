@@ -1,5 +1,5 @@
-/// Updates the install record (`spec/release.md`) for trial launcher promotion and world checkpoints. Raw module
-/// because save state and atomic handshake words are shared across threads.
+/// Updates the install record (`spec/release.md` §4 and §5) for trial launcher promotion and world checkpoints. Raw
+/// module because save state and atomic handshake words are shared across threads.
 raw module Saves
 import Os
 import Boots

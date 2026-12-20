@@ -1,7 +1,7 @@
-/// Launcher executable (`spec/executables.md`, `spec/release.md`) invoked by the selector. Reads the install record,
-/// fetches updates, maps the node plan (`Map`), builds the host table and boot record, and invokes `run` with the host
-/// table, arena, and boot record. Return value `1` hot-swaps to the next node plan; `2` exits so the selector restarts
-/// into a staged launcher. Raw module because it enters mapped code and builds raw ABI structures.
+/// Launcher executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the selector. Reads the install
+/// record, fetches updates, maps the node plan (`Map`), builds the host table and boot record, and invokes `run` with
+/// the host table, arena, and boot record. Return value `1` hot-swaps to the next node plan; `2` exits so the selector
+/// restarts into a staged launcher. Raw module because it enters mapped code and builds raw ABI structures.
 ///
 ///     puck run <store> [<server>] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
@@ -350,7 +350,8 @@ fn sort(rows: &[Boots.Entry; 48], count: u32) {
   }
 }
 
-// Builds the read-only boot record (`spec/abi.md`): header, world entries, and scheduled switches. Returns null on OOM.
+// Builds the read-only boot record (`spec/abi.md` §1): header, world entries, and scheduled switches. Returns null on
+// OOM.
 fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   let count = min(l.worlds, 48)
   var switches: u32 = 0
@@ -395,7 +396,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     Terminal.explain(text = Terminal.no_memory())
     return u32(Exit.refused)
   }
-  // Reserve the first plan's arena for process lifetime; swapped plans reuse it (`spec/abi.md`).
+  // Reserve the first plan's arena for process lifetime; swapped plans reuse it (`spec/abi.md` §6).
   var arena = null
   var arena_bytes: u32 = 0
   var retiring = null

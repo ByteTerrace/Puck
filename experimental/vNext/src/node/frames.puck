@@ -1,9 +1,10 @@
 /// Runs the node's window threads (platform, swapchain, and frame) called by the scheduler exports of those names. Raw
 /// module because platform and GPU APIs take addresses and the three threads share atomic handoff words.
 ///
-/// The platform thread opens the window and writes input events to the node ring (`spec/input.md`). The swapchain
-/// thread prepares frame programs and rebuilds swapchains; the frame thread only draws (`spec/frame.md`). Shared state
-/// lives in one `Area` in the scratch pool, where each field has a single writer and handoff flags are written last.
+/// The platform thread opens the window and writes input events to the node ring (`spec/input.md` §7). The swapchain
+/// thread prepares frame programs and rebuilds swapchains; the frame thread only draws (`spec/frame.md` §5). Shared
+/// state lives in one `Area` in the scratch pool, where each field has a single writer and handoff flags are written
+/// last (`spec/pir.md` §3.4).
 raw module Frames
 import Drawing
 import Gpu
@@ -334,7 +335,7 @@ fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32)
   report_longest(w = &w, longest = t.longest, r = &t.before, next = &t.after)
 }
 
-// Pins the newest presentation slot while reading tick and the first two raw i64 values (`spec/layout.md`).
+// Pins the newest presentation slot while reading tick and the first two raw i64 values (`spec/layout.md` §10).
 fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
   let slot = Presents.pin(region = region, count = present)
   let there = slot != null and present >= 16

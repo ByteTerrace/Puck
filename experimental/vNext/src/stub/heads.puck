@@ -1,5 +1,5 @@
-/// Verifies a release channel head (`spec/release.md`): signer chain, monotonic sequence continuity from the installed
-/// manifest, and presence of all platform-required objects in the local store.
+/// Verifies a release channel head (`spec/release.md` §3): signer chain, monotonic sequence continuity from the
+/// installed manifest, and presence of all platform-required objects in the local store.
 raw module Heads
 import Os
 import Cas

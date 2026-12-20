@@ -1,4 +1,4 @@
-/// Computes the XXH3-128 state fingerprint (`spec/layout.md`) over 4 KiB pages of a world arena and its identity
+/// Computes the XXH3-128 state fingerprint (`spec/layout.md` §9) over 4 KiB pages of a world arena and its identity
 /// fields.
 module States
 import Xxh3

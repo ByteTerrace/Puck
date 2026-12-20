@@ -1,5 +1,5 @@
 /// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`). Raw module because compiled ticks take
-/// raw addresses (`spec/abi.md`) and callers supply index memory.
+/// raw addresses (`spec/abi.md` §1) and callers supply index memory.
 ///
 /// All indexed views reference the caller's plan bytes, which must remain valid for the lifetime of the `Plan`.
 raw module Plans
@@ -31,7 +31,7 @@ export struct Plan {
   previous: [u8]       /// copy descriptor list applied before each tick
   shown: [u8]          /// copy descriptor list populating the presentation block
   frame: [u8]          /// 32-byte SPIR-V frame program digest, or empty when no pass exists
-  deepest: u64         /// maximum proved stack depth across entry points in bytes (`spec/budget.md`)
+  deepest: u64         /// maximum proved stack depth across entry points in bytes (`spec/budget.md` §2)
   worlds: u32 retiring: u32
   entry: u32 run: u32
   simulation: [u8] presentation: [u8]
@@ -130,7 +130,7 @@ export fn text(p: &Plan, at: u32) -> [u8] {
 
 // Parsing and format validation.
 
-/// Parses `bytes` into `p` using `memory` (sized by `room`) and runs all self-contained `spec/plan.md` checks.
+/// Parses `bytes` into `p` using `memory` (sized by `room`) and runs all self-contained `spec/plan.md` §7 checks.
 export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   p.bytes = bytes
   p.spare = memory
@@ -309,7 +309,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   return .none
 }
 
-// Cross-record invariant checks (`spec/plan.md`).
+// Cross-record invariant checks (`spec/plan.md` §2 to §4).
 
 fn sound(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
@@ -517,7 +517,7 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   return if Layouts.holds(v = &layout[0], block = command) then .none else .command_value
 }
 
-/// Returns the maximum serialized TickInput size in bytes for a port-free plan (`spec/budget.md`).
+/// Returns the maximum serialized TickInput size in bytes for a port-free plan (`spec/budget.md` §3).
 export fn input_most(p: &Plan) -> u64 {
   let seats = p.seats
   var most: u64 = 51
@@ -542,7 +542,8 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   return none
 }
 
-/// Computes the SHA-256 digests for `p`'s simulation section, presentation section, and arena layout (`spec/plan.md`).
+/// Computes the SHA-256 digests for `p`'s simulation section, presentation section, and arena layout (`spec/plan.md`
+/// §2, §3).
 export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
   let h = stack(Sha256.Hash)
   Sha256.begin(h = &h)
@@ -575,9 +576,9 @@ export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u
   Sha256.finish(h = &h, out = arena)
 }
 
-// Tick wiring and execution (`spec/plan.md`).
+// Tick wiring and execution (`spec/plan.md` §4).
 
-/// Returns the total byte size required for all instance TickEnv records and pointer arrays (`spec/budget.md`).
+/// Returns the total byte size required for all instance TickEnv records and pointer arrays (`spec/budget.md` §3).
 export fn surroundings(p: &Plan) -> u64 {
   let blocks = p.blocks
   var total: u64 = 0

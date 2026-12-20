@@ -1,4 +1,4 @@
-/// Implements the 64 call gates (`spec/abi.md`): the only function addresses handed to the OS and drivers. Each gate
+/// Implements the 64 call gates (`spec/abi.md` §6): the only function addresses handed to the OS and drivers. Each gate
 /// trampoline lives in the launcher (`stub/win/os.puck` and `stub/linux/os.puck`), so its address remains valid across
 /// a node swap. Calls arriving while a gate is closed or closing return the fallback value registered for that gate.
 /// Raw module because gate targets are addresses of mapped node code.

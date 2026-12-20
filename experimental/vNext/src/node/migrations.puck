@@ -1,4 +1,4 @@
-/// Executes a validated migration program (`spec/plan.md`) from a read-only source arena into a default-initialized
+/// Executes a validated migration program (`spec/plan.md` §6) from a read-only source arena into a default-initialized
 /// target arena. Raw module because compiled `migrate` blocks take raw addresses.
 raw module Migrations
 import Layouts
@@ -8,7 +8,7 @@ import Reader
 import Texts
 import Views
 
-/// Execution context passed to compiled `migrate` code (`spec/abi.md`) and buffer descriptor for refusal messages.
+/// Execution context passed to compiled `migrate` code (`spec/abi.md` §1) and buffer descriptor for refusal messages.
 export struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
 
 const reason_most: u64 = 256

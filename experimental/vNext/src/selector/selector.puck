@@ -1,6 +1,7 @@
 /// Release selector (`spec/release.md` §4): reads the install record, verifies the launcher digest, tries any staged
 /// trial once with --trial (rolling back unless promoted), and otherwise runs the active launcher. Exit code 2 means a
-/// new launcher was staged and the record is re-read. Uses raw pointers for OS paths and argument buffers.
+/// new launcher was staged and the record is re-read. No step may leave the machine without a launcher that starts.
+/// Uses raw pointers for OS paths and argument buffers.
 ///
 ///     selector [<store> [<server>]]
 ///
@@ -40,8 +41,8 @@ fn is_named(path: ptr, name: [u8; 32]) -> bool {
   return same
 }
 
-// Ensures the stub matching `name` exists on disk and hashes to `name`. If missing or corrupt, fetches it from the
-// channel and places it again.
+// Ensures the stub matching `name` exists on disk and hashes to `name`. If missing or corrupt, places it again from the
+// store's object, which is fetched from the channel if it is missing or corrupt itself.
 fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> bool {
   let path = Cas.stub_path(root = root, name = name, out = stack([u8; 1024]))
   if is_named(path = path, name = name) {
@@ -299,7 +300,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
       code[0] = 1
       let next = try_alone(root = root, server = server, r = &r, code = &code)
       if next == .ended {
-        // Report non-zero trial exit codes; exit 0 is silent.
+        // A launcher on trial shows the player nothing, because another one may still run, so its end is reported here.
         if code[0] != 0 { Terminal.tell_end(code = code[0]) }
         return code[0]
       }

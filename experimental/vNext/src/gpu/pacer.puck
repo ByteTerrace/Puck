@@ -1,5 +1,5 @@
-/// Computes frame start times (`spec/frame.md`) on the host monotonic clock (ns) using display refresh timestamps and
-/// present-wait completions. Owned and written exclusively by the frame thread.
+/// Computes frame start times (`spec/frame.md` §6) on the host monotonic clock (ns) using display refresh timestamps
+/// and present-wait completions. Owned and written exclusively by the frame thread.
 raw module Pacer
 
 /// Maximum wait timeout for a single frame operation (100 ms, in ns).
@@ -14,7 +14,7 @@ const doubts: u32 = 3                         // Consecutive late completions re
 /// Last observed display refresh and cycle interval reported by the platform (monotonic ns).
 export struct Refresh {
   at: u64                // Timestamp of the last refresh, ns.
-  cycle: u64             // Refresh period (ns), or shortest period for VRR; 0 disables pacing math.
+  cycle: u64             // Refresh period (ns), or shortest period for VRR; 0 if unreported, then nothing is paced.
   varies: u64            // 1 for variable-refresh displays, 0 for fixed-rate.
 }
 
@@ -48,7 +48,7 @@ export struct Block {
   display: Refresh
   presented: u64         // Latest assigned present ID.
   first: u64             // First present ID on the active swapchain.
-  seen: u64              // Highest present ID confirmed displayed.
+  seen: u64              // Highest present ID whose present wait completed.
   asked: u64             // Timestamp when seen + 1 was last polled incomplete, ns.
   start: u64             // Scheduled start timestamp for the next frame, ns.
   holds: u64             // Predicted refresh timestamp for the next frame, ns.
@@ -232,9 +232,10 @@ export fn presented(p: &Block, id: u64, now: u64) {
   }
 }
 
-/// Returns the earlier present ID to wait on to bound the queue, or `0` if no wait is required. Waits for every present
-/// on the first four frames of a swapchain, then `2` plus lag in cycles (capped at `4`), or `1` back when display cycle
-/// is unknown).
+/// Returns the earlier present ID to wait on to bound the queue, or `0` if no wait is required. The first four presents
+/// of a swapchain are waited for themselves, so the queue is empty and the lag observed is not that of a late frame.
+/// After that it is the present 2 before the last plus the lag in whole cycles (at most 4), or the one before the last
+/// when the display cycle is unknown.
 export fn waits_for(p: &Block) -> u64 {
   let back: u64 = if p.presented < wrap(p.first + 4) then 0
       else if p.display.cycle == 0 then 1

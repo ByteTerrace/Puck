@@ -1,6 +1,6 @@
-/// Handles first installation and pre-launch release updates (`spec/release.md`). A refused channel head leaves the
-/// install record unchanged so the installed release keeps running. Raw module because install records are copied
-/// verbatim to and from disk.
+/// Handles first installation and pre-launch release updates (`spec/release.md` §3 to §5). A refused channel head
+/// leaves the install record unchanged so the installed release keeps running. Raw module because install records are
+/// copied verbatim to and from disk.
 raw module Updates
 import Bytes
 import Cas

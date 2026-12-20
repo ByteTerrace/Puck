@@ -1,5 +1,5 @@
-/// Opens layout descriptors (`spec/layout.md`), writes default images, and validates external or restored bytes. Pools
-/// and handles are rejected (`Refusals.Why.pools`).
+/// Opens layout descriptors (`spec/layout.md` §4), writes default images, and validates external or restored bytes
+/// (§8). Pools and handles are rejected (`Refusals.Why.pools`).
 module Layouts
 import Programs
 import Reader
@@ -137,7 +137,7 @@ fn held(r: &Reader.Cursor) -> u32 {
   return type
 }
 
-// Parses type entry i and computes its size and alignment (`spec/layout.md`). Results are invalid if r.cut is set.
+// Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
 fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   let types = v.types
   let one = &types[i] else { return .type_index }
@@ -227,7 +227,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     one.align = of.align
     if form > 3 { return .layout_rest }
     if one.held != 0 {
-      // 1-byte discriminant followed by aligned payload storage sized to the largest variant (`spec/layout.md`).
+      // 1-byte discriminant followed by aligned payload storage sized to the largest variant (`spec/layout.md` §2).
       if of.bytes != 1 or one.names != 0 { return .type_kind }
       one.room = align            // First aligned offset after the 1-byte discriminant.
       let end = u64(one.room) + u64(most)

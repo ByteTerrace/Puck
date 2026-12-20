@@ -1,5 +1,5 @@
-/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md`, `spec/input.md`). Raw module
-/// because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
+/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §4, `spec/input.md` §6). Raw
+/// module because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
 ///
 /// The `run` thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// `worker` thread prepares plans, retires displaced plans, and stores reports. Every shared word has one writer at a
@@ -66,7 +66,7 @@ struct Offer { plan: [u8; 32] release: [u8; 32] at: u64 asked: u32 taken: u32 }
 
 struct Mark { tick: u64 chain: [u8; 32] state: [u8; 16] }
 
-// Seat-command recording accumulated from tick 1 in the worlds pool (`spec/input.md`).
+// Seat-command recording accumulated from tick 1 in the worlds pool (`spec/input.md` §2).
 struct Kept {
   memory: u64 bytes: u64
   length: u64      // Bytes recorded so far; 0 when recording is disabled.
@@ -110,7 +110,7 @@ struct World {
   save_failed: u32  // 1 while the latest save failed and has already been logged.
 }
 
-// Periodic save handoff (`spec/release.md`): tick thread copies arena into the saves pool; save thread persists it.
+// Periodic save handoff (`spec/release.md` §4): tick thread copies arena into the saves pool; save thread persists it.
 struct Saver {
   word: u32        // 0 free, 1 copy ready to save, 2 publishing checkpoint (shutdown waits).
   bell: u32        // Wake counter for save_thread.
@@ -148,7 +148,7 @@ cell save_pool
 fn follows() -> bool { return Boots.follow(boot = &Boots.Boot(Pools(address(pools)).boot)) }
 fn counted() -> u64 { return Boots.Boot(Pools(address(pools)).boot).ticks }
 
-// watch has no Host parameter, so cache the host wake entry point (`spec/abi.md`).
+// watch has no Host parameter, so cache the host wake entry point (`spec/abi.md` §5).
 foreign puck { fn wake(address_word: ptr, count: u32) }
 fn bind_wake(table: ptr) { Pools(address(pools)).wake = load(ptr, table + 56 + 16 * 8) }
 
@@ -164,14 +164,14 @@ struct Live { tape: [u8] }
 
 const worlds_most: u32 = 4
 const kept_most: u64 = 16777216      // 16 MiB recording cap: 19 B/tick idle, 47 B/tick with stick (>1.5 h at 60 Hz).
-// Startup retry window and poll interval (`spec/input.md`). Exceeds Microsoft Defender's 10 s cloud-check hold
+// Startup retry window and poll interval (`spec/input.md` §4). Exceeds Microsoft Defender's 10 s cloud-check hold
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
-// Healthy uptime required (ns) before calling ready when no world can start (`spec/release.md`).
+// Healthy uptime required (ns) before calling ready when no world can start (`spec/release.md` §4).
 const proof: u64 = 5000000000
 const never: u64 = 0xffffffffffffffff
 const nowhere: u64 = 0xffffffffffffffff
@@ -198,7 +198,7 @@ fn kept(r: &Ring, t: u64) -> &[u8] {
   return claim(&[u8], at, min(r.stride, 4294967295))
 }
 
-// First-fit pool allocator (`spec/budget.md`): selects the lowest 64-byte-aligned gap that fits.
+// First-fit pool allocator (`spec/budget.md` §5): selects the lowest 64-byte-aligned gap that fits.
 
 // Returns the start or end offset of extent i (generations 0..=2, input rings 3..=4, recording 5 per world).
 fn extent(node: &State, scratched: bool, i: u32 in 0..24, end: bool) -> u64 {
@@ -344,7 +344,7 @@ fn log_world(host: Host, w: &World, text: [u8]) {
   log(host = host, text = text_of(w = &line))
 }
 
-// Plan preparation on the worker thread (`spec/input.md`).
+// Plan preparation on the worker thread (`spec/input.md` §6).
 
 // Returns the replay recording bytes for w, or empty when playing from live devices.
 fn tape(w: &World, node: &State) -> [u8] {
@@ -537,7 +537,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     k[0].shadows = claim(&[u8], at, u64(first_block.bytes))
   }
 
-  // Reuse the active plan's input ring if it fits; otherwise allocate the alternate ring (`spec/budget.md`).
+  // Reuse the active plan's input ring if it fits; otherwise allocate the alternate ring (`spec/budget.md` §3).
   let around = Plans.surroundings(p = &p)
   let second = wrap(u64(g.rate) * most)
   g.ring = 0
@@ -667,7 +667,7 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
   return .none
 }
 
-// State fingerprints and input hash chain (`spec/layout.md`, `spec/input.md`).
+// State fingerprints and input hash chain (`spec/layout.md` §9, `spec/input.md` §3).
 
 fn hash_state(w: &World, g: &Generation, t: u64, out: &[u8; 16]) {
   States.hash(world = w.id, t = t, simulation = g.simulation, arena = arena(g = &g), out = out)
@@ -699,7 +699,7 @@ fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
   Sha256.finish(h = &h, out = w.chain)
 }
 
-// Tick execution on the tick thread (`spec/plan.md`).
+// Tick execution on the tick thread (`spec/plan.md` §4).
 
 // Seals tick t's seat commands (from recording or devices) and optional switch digest into out.
 // Returns empty slice if commands fail validation against the plan.
@@ -823,7 +823,8 @@ fn compute(w: &World, g: &Generation, t: u64, input: [u8], applied: bool, flags:
   w.tick = t
 }
 
-// Records tick hash chain and state fingerprint in the 64-entry ring visible once w.tick advances.
+// Records tick hash chain and state fingerprint in the 64-entry ring visible once w.tick advances
+// (`spec/input.md` §3).
 fn mark(m: &Mark, w: &World, t: u64) {
   m.tick = t
   m.chain = w.chain
@@ -869,7 +870,7 @@ fn advance(host: Host, node: &State, w: &World) {
   if w.scheduled != 0 and t == w.offer.at { ring_worker(host = host, node = &node) }
 }
 
-// Logs "world <family> <id>: tick <t> chain <hex> state <hex>" for replayed ticks (`spec/input.md`).
+// Logs "world <family> <id>: tick <t> chain <hex> state <hex>" for replayed ticks (`spec/input.md` §3).
 fn published(host: Host, node: &State, w: &World, t: u64) {
   if length(tape(w = &w, node = &node)) == 0 { return }
   let line = stack(Texts.Writer)
@@ -1146,7 +1147,7 @@ fn crowded(node: &State) -> bool {
   return retiring >= Pools(address(pools)).retiring
 }
 
-// Starts a boot world from genesis or its checkpoint (`spec/input.md`). Falls back from newer to older checkpoint if
+// Starts a boot world from genesis or its checkpoint (`spec/input.md` §4). Falls back from newer to older checkpoint if
 // restoration fails; never resets a played world to genesis if both checkpoints fail.
 fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   let entry = &Boots.entries(boot = &Boots.Boot(Pools(address(pools)).boot))[i] else { return }
@@ -1246,8 +1247,8 @@ fn say_start(host: Host, w: &World, before: [u8], name: [u8], between: [u8], why
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
-// Prepares generation 0 for a boot world (genesis or checkpoint) and hands it to the tick thread as ready. On refusal,
-// releases everything that it prepared.
+// Prepares generation 0 for a boot world (genesis or checkpoint, `spec/input.md` §4) and hands it to the tick thread as
+// ready. On refusal, releases everything that it prepared.
 fn started(
   host: Host,
   node: &State,
@@ -1343,7 +1344,7 @@ fn started(
   return .none
 }
 
-// Loads and verifies a checkpoint for world w into held.
+// Loads and verifies a checkpoint (`spec/input.md` §4) for world w into held.
 fn opened_checkpoint(host: Host, w: &World, checkpoint: [u8; 32], held: &Identities.Checkpoint) -> Refusals.Why {
   let opened = stack(Texts.Cursor)
   let why = saved(host = host, w = &w, name = checkpoint, to = &opened)
@@ -1355,7 +1356,7 @@ fn opened_checkpoint(host: Host, w: &World, checkpoint: [u8; 32], held: &Identit
   return if whole then .none else .checkpoint
 }
 
-// Restores held.snapshot into g's arena, validates layouts (`spec/layout.md`), and checks its state fingerprint.
+// Restores held.snapshot into g's arena, validates layouts (`spec/layout.md` §8), and checks its state fingerprint.
 fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint) -> Refusals.Why {
   let r = stack(Texts.Cursor)
   let why = saved(host = host, w = &w, name = held.snapshot, to = &r)
@@ -1452,7 +1453,7 @@ fn discard(host: Host, node: &State, w: &World, g: &Generation) {
   w.reserved = 0
 }
 
-// Stores the unsigned prepare acknowledgement (`spec/input.md`) in the local store.
+// Stores the unsigned prepare acknowledgement (`spec/input.md` §6) in the local store.
 fn acknowledge(host: Host, w: &World, g: &Generation, before: [u8; 32]) -> bool {
   let bytes = stack([u8; 154])
   let body = stack(Texts.Writer)
@@ -1467,7 +1468,7 @@ fn acknowledge(host: Host, w: &World, g: &Generation, before: [u8; 32]) -> bool 
   return host.store(bytes = address(bytes), length = length(bytes), digest = address(w.prepared)) == 0
 }
 
-// Stores a release outcome report (`spec/input.md`) and logs it.
+// Stores a release outcome report (`spec/input.md` §6) and logs it.
 fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
   let report = stack(Texts.Writer)
   report.to = stack([u8; 1024])
@@ -1485,6 +1486,8 @@ fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
   Texts.put(w = &report, text = outcome)
   Texts.put(w = &report, text = "\n")
   let text = text_of(w = &report)
+  // Nothing sends reports yet, so a failed store loses nothing that the log has not. Whoever sends them must ask for
+  // this result: after a failure w.report names a file that is not there.
   let failed = host.store(bytes = address(text), length = length(text), digest = address(w.report))
   w.reports = wrap(w.reports + 1)
   log_world(host = host, w = &w, text = outcome)
@@ -1507,7 +1510,7 @@ export fn offer(host: Host, node: &State, i: u32, plan: [u8; 32], from_release: 
   return true
 }
 
-/// Returns the device event ring address (`spec/input.md`), or null before initialization.
+/// Returns the device event ring address (`spec/input.md` §7), or null before initialization.
 export fn events() -> ptr { return Pools(address(pools)).events }
 
 /// Signals the node to stop after finishing the current tick and worker step, then checkpointing each world.
@@ -1668,7 +1671,7 @@ fn enter(w: &World, entry: &Boots.Entry, from_release: [u8; 32]) {
 
 // Returns 0 (healthy now) when every world completed a tick in this run, not counting worlds without a valid save. If
 // there are only such worlds, returns the deadline after which the node counts as healthy; otherwise never. A healthy
-// node promotes a trial launcher (`spec/release.md`).
+// node promotes a trial launcher (`spec/release.md` §4).
 fn judged(node: &State, count: u32, now: u64) -> u64 {
   var ticked = false
   for i in 0..min(count, worlds_most) {
@@ -1682,13 +1685,14 @@ fn judged(node: &State, count: u32, now: u64) -> u64 {
   return if ticked then 0 else wrap(now + proof)
 }
 
-/// Runs all worlds listed in `boot` until shutdown (`spec/abi.md`). Returns `0` on clean exit, `4` on fatal display
+/// Runs all worlds listed in `boot` until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
 /// failure, or `5` on host-table mismatch (ABI01) or startup failure.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 5 }  // ABI01: host log is unusable.
   Pools(address(pools)).boot = boot
   if not begin(host = host, node = &node, boot = boot) { return 5 }
-  // Read quit after bell; the host rings bell after setting quit so waits cannot miss a shutdown signal.
+  // Read quit after bell; the host rings bell after setting quit so waits cannot miss a shutdown signal (`spec/abi.md`
+  // §5).
   let quit = host.quit()
   store(ptr, quit + 8, address(node.bell))
   var proven = never
@@ -1752,7 +1756,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   return 4
 }
 
-// Checkpoints each active or dormant world that advanced at least one tick during this run (`spec/input.md`).
+// Checkpoints each active or dormant world that advanced at least one tick during this run (`spec/input.md` §4).
 // Live worlds update the install record; replay worlds only log their checkpoint digest.
 fn keep_world(host: Host, w: &World) {
   if (w.state != .active and w.state != .dormant) or w.tick <= w.resumed { return }
@@ -1793,7 +1797,7 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
   if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
 }
 
-// Periodic saving (`spec/release.md`).
+// Periodic saving (`spec/release.md` §4).
 
 fn saves() -> ptr { return SavePool(address(save_pool)).at }
 

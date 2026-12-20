@@ -1,6 +1,6 @@
-/// Orchestrates Vulkan initialization, frame pacing, image acquisition, presentation, and shutdown (`spec/frame.md`).
-/// Subsystems live in `Device`, `Swapchains`, `Pacer`, `Drawing`, and generated `Vk`. The frame thread allocates or
-/// destroys nothing and bounds every wait by `frame_bound_ns`.
+/// Orchestrates Vulkan initialization, frame pacing, image acquisition, presentation, and shutdown (`spec/frame.md`
+/// §5). Subsystems live in `Device`, `Swapchains`, `Pacer`, `Drawing`, and generated `Vk`. The frame thread allocates
+/// or destroys nothing and bounds every wait by `frame_bound_ns`.
 raw module Gpu
 import Device
 import Drawing
@@ -373,8 +373,9 @@ fn hand_over(host: Host, g: &Block, required: bool) {
   g.handovers = wrap(g.handovers + 1)
 }
 
-/// Ends recording, submits, presents `Block.view`, and waits on an earlier present to bound queue depth. Returns `true`
-/// if `Vk.queuePresentKHR` succeeded or returned suboptimal.
+/// Ends recording, submits, presents `Block.view`, and waits on an earlier present to bound queue depth. Then hands the
+/// swapchain to the worker if a rebuild was requested. Returns `true` if `Vk.queuePresentKHR` succeeded or returned
+/// suboptimal.
 export fn present(host: Host, g: &Block) -> bool {
   let shown = finish_frame(
     host = host,

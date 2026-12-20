@@ -1,4 +1,4 @@
-/// Manages the local content-addressed store (`spec/channel.md`, `spec/abi.md`). Published artifacts live under
+/// Manages the local content-addressed store (`spec/channel.md` §4, `spec/abi.md` §5). Published artifacts live under
 /// objects/, and local saves and recordings under saves/ (never fetched from the network), each named by its lowercase
 /// hex SHA-256 content digest. Files are written and flushed under tmp/ before renaming into place so readers never
 /// observe partial bytes.
@@ -97,7 +97,7 @@ fn object_path(root: ptr, folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> p
   return path_of(root = root, after = Bytes.given(p = after), name = name, out = &out)
 }
 
-// Duration (500 ms) to retry while another program, such as a scanner or a backup, holds a file (`spec/release.md`).
+// Duration (500 ms) to retry while another program, such as a scanner or a backup, holds a file (`spec/release.md` §4).
 const patience: u64 = 500000000
 
 /// Returns the monotonic deadline (in nanoseconds) for a retry wait starting now.

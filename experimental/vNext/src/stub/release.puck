@@ -1,5 +1,5 @@
-/// Parses canonical release manifests and signer certificates (`spec/release.md`). Validates formatting, ordering, and
-/// key/signature encodings; signature verification belongs to Heads.
+/// Parses canonical release manifests and signer certificates (`spec/release.md` §1 and §2). Validates formatting,
+/// ordering, and key/signature encodings; signature verification belongs to Heads.
 raw module Release
 import Bytes
 import Http

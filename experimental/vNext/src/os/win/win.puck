@@ -180,7 +180,7 @@ fn acquire_class(host: Host) -> bool {
   let c = &Callbacks(address(callbacks))
   if c.windows == 0 {
     // Set per-monitor DPI awareness V2 before creating any window; Vulkan queries window size on frame/swapchain threads
-    // too. Process-wide setting: succeeding calls confirm it is already set.
+    // too. It can be set once per process, so a later first window finds it already set.
     let set = process_dpi(at = user(host = host, symbol = "SetProcessDpiAwarenessContext"), context = ptr(per_monitor))
     if set == 0 {
       let current = thread_dpi(at = user(host = host, symbol = "GetThreadDpiAwarenessContext"))
@@ -610,7 +610,7 @@ fn follow_display(host: Host, s: &Block) {
 }
 
 // Returns refresh cycle (ns) and scanline counts across active paths for `device`. Uses virtual mode rates for Windows
-// 11 dynamic refresh rate, picks the slowest mirrored path, and reads at most 64 paths.
+// 11 dynamic refresh rate and picks the slowest mirrored path. Returns none when there are more than 64 paths.
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   let paths = stack([Path; 64])
   let modes = stack([Mode; 128])
@@ -662,7 +662,8 @@ fn same(a: [u16; 32], b: [u16; 32]) -> bool {
 
 // Resolves live VRR reporting via NVAPI when available. With FIFO presentation, drivers handle VRR automatically when
 // enabled. Intel IGCL and AMD ADL report only monitor capability, not live state, so pacing treats them as fixed until
-// VK_EXT_present_timing (refreshInterval) is available.
+// VK_EXT_present_timing (refreshInterval) is available: frames paced for a display that could vary and does not would
+// miss a refresh about every second.
 fn find_driver(host: Host, s: &Block, device: [u16; 32]) {
   let query = host.sym(library = "nvapi64.dll", symbol = "nvapi_QueryInterface")
   if query == null { return }

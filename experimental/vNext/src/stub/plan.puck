@@ -1,5 +1,5 @@
-/// Minimal plan parser for the launcher (`spec/plan.md`, `spec/budget.md`): extracts code images, block offsets, and
-/// pool capacities.
+/// Minimal plan parser for the launcher (`spec/plan.md` §2, `spec/budget.md` §2): extracts code images, block offsets,
+/// and pool capacities.
 module Plan
 import Texts
 import Views

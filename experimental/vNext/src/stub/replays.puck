@@ -1,4 +1,4 @@
-/// Validates replay configurations and constructs boot entries from saved recordings (`spec/release.md`). Checks all
+/// Validates replay configurations and constructs boot entries from saved recordings (`spec/release.md` §4). Checks all
 /// required artifacts before the launcher modifies the install record. Raw module because recordings are accessed
 /// directly from OS-reserved store pages.
 raw module Replays
@@ -135,7 +135,7 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
 // more: tick record contains a switch, route, sample, event, or acknowledgement (INP21).
 enum Walk { whole cut more }
 
-// Walks all tick records in a recording (`spec/input.md`), verifying they contain only seat commands.
+// Walks all tick records in a recording (`spec/input.md` §2), verifying they contain only seat commands.
 fn walk(ticks: [u8]) -> Walk {
   let r = stack(Texts.Cursor)
   r.rest = ticks

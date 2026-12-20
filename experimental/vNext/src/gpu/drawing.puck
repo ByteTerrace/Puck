@@ -1,7 +1,7 @@
-/// Prepares and records frame programs (`spec/frame.md`). Each program slot owns its pass pipelines (reusing identical
-/// pipelines shared across slots) and a host-visible buffer sized for one presentation slot per frame in flight.
-/// Preparation targets the inactive slot and activates on a frame boundary so pipelines and buffers never mutate during
-/// recording.
+/// Prepares and records frame programs (`spec/frame.md` §2 to §4). Each program slot owns its pass pipelines (reusing
+/// identical pipelines shared across slots) and a host-visible buffer sized for one presentation slot per frame in
+/// flight. Preparation targets the inactive slot and activates on a frame boundary so pipelines and buffers never
+/// mutate during recording.
 raw module Drawing
 import Bytes
 import Device
@@ -13,7 +13,7 @@ const most_passes: u32 = 16
 const frames: u64 = 2                // Frames in flight.
 const nothing: u32 = 0xFFFFFFFF      // Sentinel offset for passes that read no present fields.
 
-// Frame program binary format (`spec/frame.md`).
+// Frame program binary format (`spec/frame.md` §4).
 
 const magic_puck: u32 = 0x4B435550      // PUCK
 const magic_frame: u32 = 0x044D5246     // FRM 04
@@ -188,7 +188,7 @@ export enum Outcome {
   refused                        // Missing shader object, pipeline creation error, or allocation failure.
 }
 
-// Push constants per pass (`spec/frame.md`): buffer word offsets for current and prior halves, interpolation factor,
+// Push constants per pass (`spec/frame.md` §3): buffer word offsets for current and prior halves, interpolation factor,
 // and framebuffer dimensions in pixels.
 struct Pushed { now: u32 before: u32 between: float32 width: float32 height: float32 }
 
@@ -630,7 +630,8 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   return true
 }
 
-// Matches spill statistics refused by spec/frame.md (RADV SGPR/VGPR/Scratch, NVIDIA Stack Size; ignores Local Memory Size).
+// Matches spill statistics refused by spec/frame.md §2 (RADV SGPR/VGPR/Scratch, NVIDIA Stack Size; ignores Local Memory
+// Size).
 fn spill_statistic(name: ptr) -> bool {
   return Device.same(a = name, b = "Spilled SGPRs")
       or Device.same(a = name, b = "Spilled VGPRs")
@@ -744,7 +745,7 @@ fn prepare_into(
 
 fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
 
-// Presentation slot reading (`spec/layout.md`).
+// Presentation slot reading (`spec/layout.md` §10).
 
 struct Slot { read: Read previous: bool tick: u64 }
 enum Read {
@@ -753,8 +754,9 @@ enum Read {
   mismatched                     // Slot schema digest differs from the program's plan.
 }
 
-// Copies the presentation slot covering world time at (1/65,536-tick units) into into.
-// Falls back to the prior slot if a newer tick was published after at.
+// Copies the presentation slot covering world time at (1/65,536-tick units) into into. The slot of tick t holds the
+// world at t - 1 and at t, and serves the times from t to t + 1. Falls back to the prior slot if a newer tick was
+// published after at.
 fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
   copy.read = .nothing
   copy.tick = 0

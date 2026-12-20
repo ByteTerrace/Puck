@@ -729,7 +729,7 @@ fn signature_of(path: ptr) -> u32 {
   return status
 }
 
-/// Returns `none` if `path` satisfies the Authenticode continuity policy (`spec/release.md`), or the WinVerifyTrust
+/// Returns `none` if `path` satisfies the Authenticode continuity policy (`spec/release.md` §5), or the WinVerifyTrust
 /// status code if rejected. Unsigned launchers permit any successor.
 export fn unfit_to_follow(path: ptr) -> u32? {
   // Signed launchers require the successor to match the current launcher's WinVerifyTrust status.
@@ -764,7 +764,7 @@ export fn thread_id() -> u64 { return u64(GetCurrentThreadId()) }
 struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 otherwise: ptr }
 cell quitting
 
-/// Returns the address of the ABI quit cell (`spec/abi.md`).
+/// Returns the address of the ABI quit cell (`spec/abi.md` §5).
 export fn quit_cell() -> ptr { return address(quitting) }
 
 // Sets asked once and wakes the node bell thread.
@@ -918,7 +918,7 @@ export fn wake(at: ptr, count: u32) {
   if count == 1 { WakeByAddressSingle(at = at) } else { WakeByAddressAll(at = at) }
 }
 
-// 64 Win64 gate trampolines (`spec/abi.md`). Unused argument registers/slots are ignored by the target.
+// 64 Win64 gate trampolines (`spec/abi.md` §6). Unused argument registers/slots are ignored by the target.
 foreign win64 {
   fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
     return Gates.enter(index = 0, a = a, b = b, c = c, d = d, e = e, f = f)

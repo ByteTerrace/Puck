@@ -1,7 +1,10 @@
 /// Manages swapchain creation, handovers, and deferred retirement. The swapchain worker creates and destroys
 /// swapchains; the frame thread only acquires and presents. Destruction happens only during handover or while holding
 /// the gate because layers such as MangoHud access swapchain state from acquire/present hooks concurrently with
-/// `Vk.destroySwapchainKHR` (`spec/frame.md`).
+/// `Vk.destroySwapchainKHR` (`spec/frame.md` §1).
+///
+/// Retirement needs no Vulkan extension: an image presented later on a swapchain was acquired again and waited for, so
+/// the earlier presents are done.
 raw module Swapchains
 import Device
 import Pacer
@@ -283,7 +286,7 @@ export fn give_depth(d: &Device.Block, s: &Block) -> bool {
   return true
 }
 
-/// Destroys a retired swapchain and destroys its surface once no other chain references it.
+/// Destroys a retired swapchain, and a surface that was replaced once no other chain references it.
 export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
   clear(d = &d, c = &c)
   if c.surface != d.surface { release_surface(d = &d, s = &s, surface = c.surface) }
@@ -316,6 +319,9 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 // Worker thread entry points.
 
 /// Waits up to 2 ms for a handover request, retires finished swapchains, and rebuilds when requested.
+// During a handover the frame thread cannot acquire or present until it has its turn again, even after a timeout.
+// Finished chains are destroyed then, before building, because a storm of resizes can leave no gap between frames to do
+// it in.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
   let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
   let asked = exchange(Ask, address(s.go), .nothing)

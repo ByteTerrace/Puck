@@ -1,4 +1,4 @@
-/// Manages the process-wide virtual address pool for mapped code (`spec/image.md`, `spec/budget.md`). Raw module
+/// Manages the process-wide virtual address pool for mapped code (`spec/image.md` §5, `spec/budget.md` §5). Raw module
 /// because it tracks OS-reserved memory pages and page-granularity allocations.
 raw module Pool
 import Os

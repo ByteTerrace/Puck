@@ -1,4 +1,4 @@
-/// Parses and validates PKM v2 module image files (`spec/image.md`).
+/// Parses and validates PKM v2 module image files (`spec/image.md` §2).
 module Pkm
 import Texts
 import Views

@@ -1,5 +1,5 @@
-/// Bridges raw platform input events into world seat commands (`spec/input.md`). The platform thread appends events to
-/// a single-producer ring; the tick thread drains them into controller slots and serializes seat commands each tick.
+/// Bridges raw platform input events into world seat commands (`spec/input.md` §7). The platform thread appends events
+/// to a single-producer ring; the tick thread drains them into controller slots and serializes seat commands each tick.
 module Devices
 import Pads
 import Plans
@@ -7,7 +7,7 @@ import Refusals
 import Texts
 import Views
 
-/// Input event category (`spec/input.md`).
+/// Input event category (`spec/input.md` §7).
 export enum Kind: u16 {
   none = 0 axis = 1 button = 2 key = 3 text = 4 pointer = 5 pointer_button = 6 window = 7 pad = 8
 }
@@ -100,7 +100,7 @@ fn changed(pad: &Pad, event: &Event) {
   }
   let code = u32(event.code)
   if event.kind == .axis {
-    // Clamp out -32768 so axis magnitudes stay symmetric (`spec/arithmetic.md`).
+    // Clamp out -32768 so axis magnitudes stay symmetric (`spec/arithmetic.md` §2).
     let axis = i16(clamp(event.value, -32767, 32767))
     if code == 0 { pad.x = axis }
     if code == 1 { pad.y = axis }
@@ -172,7 +172,7 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   w.to[before] = u8(min(count, 4)) else { return }
 }
 
-// Maps signed axis (-32767..=32767) to raw fixed64 in -1..=1 (`spec/arithmetic.md`).
+// Maps signed axis (-32767..=32767) to raw fixed64 in -1..=1 (`spec/arithmetic.md` §2).
 fn pushed(axis: i16) -> u64 { return wrap(u64(raw(fixed64(axis) / 32767))) }
 
 fn moved(pad: &Pad) -> bool { return pad.x != 0 or pad.y != 0 or pad.buttons != 0 }

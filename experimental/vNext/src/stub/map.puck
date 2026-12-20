@@ -1,5 +1,6 @@
-/// Maps all code images of a plan atomically (`spec/image.md`): verifies all images, allocates code-pool space, binds
-/// imports, applies page protections, and registers unwind tables. Raw module because mapped code uses raw addresses.
+/// Maps all code images of a plan atomically (`spec/image.md` §5): verifies all images, allocates code-pool space,
+/// binds imports, applies page protections, and registers unwind tables. Raw module because mapped code uses raw
+/// addresses.
 raw module Map
 import Os
 import Bytes

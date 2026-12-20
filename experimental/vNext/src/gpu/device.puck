@@ -383,7 +383,7 @@ fn formats(d: &Block, a: &Formats) -> bool {
   )) >= 0
 }
 
-// Prefers B8G8R8A8_SRGB, then R8G8B8A8_SRGB, then B8G8R8A8_UNORM in SRGB_NONLINEAR (`spec/frame.md`).
+// Prefers B8G8R8A8_SRGB, then R8G8B8A8_SRGB, then B8G8R8A8_UNORM in SRGB_NONLINEAR (`spec/frame.md` §1).
 fn choose_format(d: &Block, a: &Formats) -> bool {
   if not formats(d = &d, a = &a) { return false }
   d.format = first_of(

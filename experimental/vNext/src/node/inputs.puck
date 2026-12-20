@@ -1,5 +1,5 @@
-/// Encodes, validates, and applies TickInput records and recordings (`spec/input.md`). Plans executed by this node have
-/// no ports (NOD01), so any route, sample, event, or acknowledgement fails validation.
+/// Encodes, validates, and applies TickInput records and recordings (`spec/input.md` §2). Plans executed by this node
+/// have no ports (NOD01), so any route, sample, event, or acknowledgement fails validation.
 module Inputs
 import Identities
 import Plans
@@ -60,7 +60,7 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   return if why == .none and length(r.rest) != 0 then .input_rest else why
 }
 
-/// Zero-fills every seat region in `arena` according to `p` (`spec/input.md`).
+/// Zero-fills every seat region in `arena` according to `p` (`spec/input.md` §5).
 export fn neutral(p: &Plans.Plan, arena: &[u8]) {
   let seats = p.seats
   for i in 0..length(seats) {
@@ -85,7 +85,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   }
 }
 
-// Recording validation and extraction (`spec/input.md`).
+// Recording validation and extraction (`spec/input.md` §2).
 
 /// Validates recording `tape` header, world identity `world`, and every tick record against `p`.
 export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why {

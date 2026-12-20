@@ -1,4 +1,5 @@
-/// Decodes migration program operations (`spec/plan.md`) and validates that reads and writes stay within arena bounds.
+/// Decodes migration program operations (`spec/plan.md` §6) and validates that reads and writes stay within arena
+/// bounds.
 module Programs
 import Reader
 import Sha256
@@ -180,7 +181,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
   return not r.cut
 }
 
-/// Derives a deterministic 16-byte random stream seed (`spec/arithmetic.md`) from `world`, `instance`, and field
+/// Derives a deterministic 16-byte random stream seed (`spec/arithmetic.md` §4) from `world`, `instance`, and field
 /// `path`.
 export fn seed(out: &[u8; 16], world: [u8; 32], instance: [u8], path: [u8]) {
   let digest = stack([u8; 32])

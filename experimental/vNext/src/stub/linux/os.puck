@@ -510,7 +510,7 @@ export fn wake(at: ptr, count: u32) { let _ = sys_syscall(202, at, 129, min(coun
 struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 }
 cell quitting
 
-/// Returns the address of the ABI quit cell (`spec/abi.md`).
+/// Returns the address of the ABI quit cell (`spec/abi.md` §5).
 export fn quit_cell() -> ptr { return address(quitting) }
 
 // Async-signal-safe: sets asked once and wakes the node bell via futex(2).
@@ -557,7 +557,7 @@ export fn listen_quit() {
 /// Marks that the node has returned and shutdown may proceed.
 export fn quit_ended() { exchange(u32, address(Quit(address(quitting)).ended), 1) }
 
-// 64 System V gate trampolines (`spec/abi.md`). Unused argument registers are ignored by the target.
+// 64 System V gate trampolines (`spec/abi.md` §6). Unused argument registers are ignored by the target.
 foreign sysv {
   fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
     return Gates.enter(index = 0, a = a, b = b, c = c, d = d, e = e, f = f)
