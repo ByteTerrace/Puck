@@ -150,7 +150,8 @@ public sealed partial class ReferencePages {
         return text.ToString();
     }
 
-    static string NameOf(Syntax item) => item.TextOf(item.Declared!.Value);
+    /// <summary>An item's name. An exported state has none of its own, and others call it State.</summary>
+    static string NameOf(Syntax item) => item.Declared is { } name ? item.TextOf(name) : "State";
 
     /// <summary>What a function may give, where that is an enum: its names with what is said of each.</summary>
     string Given(Page p, Syntax item) {
