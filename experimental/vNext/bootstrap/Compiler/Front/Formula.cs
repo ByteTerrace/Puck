@@ -300,6 +300,7 @@ public sealed partial class Checker {
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
             plan = Formula.Binary(op, x, y);
+            if (op == Arith.Sub && a.Type == b.Type) plan = plan with { Bounds = plan.Bounds.Meet(Apart(a, b)) };
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }
@@ -328,7 +329,8 @@ public sealed partial class Checker {
         LearnSide(a, b, op);
         LearnSide(b, a, op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op });
         void LearnSide(Expr name, Expr other, Cmp relation) {
-            if (Named(name) is null) return;
+            // A number, or a difference of two, whatever its sign.
+            if (Named(name) is null && !((name is Apply { Op: UnaryOp.Abs, A: var of } ? of : name) is Operate { Op: Arith.Sub, A: var x, B: var y } && x.Type == name.Type && y.Type == name.Type)) return;
             var f = Formula.Of(other);
             var step = f.To(Fixed.Scale(name.Type.Pir!.Kind));
             if (f.Bounds.IsEmpty) {

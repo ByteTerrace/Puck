@@ -182,11 +182,35 @@ public sealed partial class Checker {
 
     // ---- what is known
 
+    /// <summary>The name for a number, or for one of a vector's, that facts are of; null where it has none.</summary>
+    static Term? TermOf(Expr e, int lane = -1) => e switch {
+        Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } when e.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
+        MemoryRead { Holds: { } held } => new(held, 0),
+        _ => null,
+    };
+
+    /// <summary>Where a difference lies by what was asked of its two sides together: for a vector, that of any of its numbers.</summary>
+    Range Apart(Expr a, Expr b) {
+        if (Linear(a) is var (x, p) && Linear(b) is var (y, q)) {
+            return flow.Apart(x, y) is { } known ? known.IsEmpty ? known : new(known.Low + p - q, known.High + p - q) : Range.Any;
+        }
+        if (a.Type != b.Type || a.Type.Pir is not { } t) {
+            return Range.Any;
+        }
+        var all = Range.Nothing;
+        for (var i = 0; i < t.Lanes; i++) {
+            if (TermOf(a, t.IsVector ? i : -1) is not { } one || TermOf(b, t.IsVector ? i : -1) is not { } two || flow.Apart(one, two) is not { } here) {
+                return Range.Any;
+            }
+            all = all.Join(here);
+        }
+        return all;
+    }
+
     /// <summary>A whole number as a name and a constant, where what it was made of is proved: what wraps or saturates is no fact (spec/lang.md §11).</summary>
     static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : e switch {
         Literal l => (default, l.Range.Low),
-        Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } => (new Term(root, p.Leaf), 0),
-        MemoryRead { Holds: { } held } => (new Term(held, 0), 0),
+        Read or MemoryRead => TermOf(e) is { } name ? (name, 0) : null,
         Sequence q => Linear(q.Then),
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul, A: Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } }, B: Literal by } when by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),

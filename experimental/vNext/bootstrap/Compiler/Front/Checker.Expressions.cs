@@ -1499,6 +1499,7 @@ public sealed partial class Checker {
         }
         var exact = Range.Arith(op, a.Range, b.Range);
         if (op == Arith.Mul && exact.Low < 0 && a is Read && a == b) exact = exact with { Low = 0 };
+        if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
             if (exact is { Low.Sign: < 0, High.Sign: >= 0 } && Proves(b, 0, a)) exact = exact with { Low = 0 };
             if (exact is { Low.Sign: 0, High.Sign: > 0 } && Proves(b, 1, a)) exact = exact with { Low = 1 };
@@ -1679,6 +1680,11 @@ public sealed partial class Checker {
             Refine(inner, r);
         } else if (e is Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal { Range.Low: var by } } o && !r.IsEmpty) {
             Refine(o.A, o.Op == Arith.Add ? new(r.Low - by, r.High - by) : new(r.Low + by, r.High + by));
+        } else if (e is Apply { Op: UnaryOp.Abs, A: var of } && r.High.Sign >= 0) {
+            Refine(of, new(-r.High, r.High));
+        } else if (e is Operate { Op: Arith.Sub, Mode: Mode.Proved, A: var a, B: var b } && !r.IsEmpty && (Linear(a) ?? (TermOf(a) is { } i ? (i, 0) : null)) is var (x, plus) && (Linear(b) ?? (TermOf(b) is { } j ? (j, 0) : null)) is var (y, more)) {
+            if (r.High < a.Range.High - b.Range.Low) flow.Learn(x, plus - more - r.High, y);
+            if (r.Low > a.Range.Low - b.Range.High) flow.Learn(y, more - plus + r.Low, x);
         }
     }
 
