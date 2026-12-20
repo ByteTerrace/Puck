@@ -136,6 +136,41 @@ A tick, migration or pass reserves them.
 - Functions return values with `return`. A final call can end a statement
   block. Stage blocks end with their value. Recursion is forbidden.
 
+### Functions for several types
+
+`where` makes a function for each type of a group, and a call chooses one:
+
+```puck
+fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
+  let q = a / b
+  return if a % b > 0 then wrap(q + 1) else q
+}
+```
+
+| Group | Types |
+|---|---|
+| `unsigned` | `u8`, `u16`, `u32`, `u64`, `u128` |
+| `whole` | these and `i8` to `i128` |
+| `fraction` | `fixed64`, `unit64`, `float32` |
+| `where T in u32, u64` | the types listed |
+
+The function is checked for every type where it is written. A problem names the
+types it occurs for. `fraction` excludes `float32` when a parameter of type `T`
+has a range, since ranges prove nothing of a float.
+
+A call takes the type that its typed arguments and the place of its result allow
+together. Bare numbers are checked against it afterwards. When several types
+remain, give one number its type, as in `ceil_divide(a = 10u32, b = 4)`.
+
+In such a function `T`, `Tx2`, `Tx3` and `Tx4` are types and `T(x)` converts.
+`bits(T)` is the type's width as a bare number, also in a range. `unsigned(T)`
+and `signed(T)` have the same width, `wide(T)` twice the width. `unit(T)` is
+`unit64` for `fixed64` and `unit64`, and `float32` for itself. These also convert,
+as in `wide(T)(a) * wide(T)(b)`, and form vectors, as in `unit(T)x2`.
+
+Only the versions that are called are compiled. Such a function is called in its
+own module only, so it cannot be exported. Its `every` is tried for each type but `float32`.
+
 ### Operators and loops
 
 Precedence from low to high is `or`, `and`, `not`, comparisons
@@ -175,8 +210,10 @@ fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
 }
 ```
 
-A constant can call a function of its own module. Evaluation allows no
-floats or cross-module calls and at most 4,194,304 steps. Use an array
+A constant can call a function, also one of another module that is not raw.
+Elsewhere a simulation call that is given only constants is worked out too when
+the module compiles, if it takes fewer than 65,536 steps.
+Evaluation allows no floats and at most 4,194,304 steps. Use an array
 comprehension for a computed table as in [Angles](../src/std/angles.puck).
 Constants and table elements can also be vectors or structs, as in
 `const zones: [Zone; 2] = [Zone(at = (0, 4)), Zone(at = (9, 4))]`.

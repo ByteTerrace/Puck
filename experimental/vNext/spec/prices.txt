@@ -93,6 +93,10 @@ Presents.pin                 36.6
 Presents.publish             10.3
 Presents.room                2.6
 Presents.unpin               6.0
+Primes.factor                66041678.3
+Primes.is_prime              3492.6
+Primes.next_prime            2692279.4
+Primes.nth                   14278714.6
 Rates.step                   12.0
 Rates.step2                  18.6
 Rates.step3                  25.4
@@ -113,7 +117,7 @@ Sha384.begin                 2.9
 Sha384.finish                367.1 + 309.5 each
 Sha384.hash                  736.6 + 618.9 each
 Sha384.update                363.7 + 309.5 each
-Sorts.by_key                 848.9 + 15.0 each
+Sorts.by_key                 840.0 + 15.8 each
 Springs.follow               164.0
 Springs.follow2              182.0
 Springs.follow3              200.9
@@ -162,10 +166,10 @@ Zorder.level2                1.4
 Zorder.level3                2.3
 Zorder.next2                 10.9
 Zorder.next3                 15.1
-world cells                  5954.9
+world cells                  5610.6
 world court                  188.9
 world marks                  6.9
 world moon                   14.3
 world shoal                  159.4
 world slice                  13.1
-world stroll                 374.6
+world stroll                 76.0

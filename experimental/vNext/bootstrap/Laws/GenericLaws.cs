@@ -1,0 +1,198 @@
+using System.Numerics;
+using System.Text;
+using System.Text.RegularExpressions;
+using Puck.Compiler;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Random functions for several types, each against the same written by hand for every type: the same types are refused, and the others come to
+/// the same code, so to the same bits for every input. What such a function asks of a number's bits is put to big integers.
+/// </summary>
+static partial class GenericLaws {
+    static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
+    static readonly Kind[] Unsigned = [.. Whole.Where(k => !PType.Of(k).IsSigned)], Fraction = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
+
+    [GeneratedRegex(@"\b(?:(unsigned|signed|wide|unit|bits)\(T\)|T)(x2)?(?!\w)")]
+    private static partial Regex Types();
+
+    /// <summary>A text with T as a type by its name; null where the type has not what the text asks for.</summary>
+    static string? By(Kind k, string text) {
+        var (t, missing) = (PType.Of(k), false);
+        var by = Types().Replace(text, m => {
+            string? name = m.Groups[1].Value switch {
+                "" => k.Name, "bits" => $"{t.Width}",
+                "unit" => t.IsFixed ? "unit64" : t.IsFloat ? "float32" : null,
+                _ when !t.IsInt => null,
+                "wide" => t.Width == 128 ? null : $"{(t.IsSigned ? "i" : "u")}{2 * t.Width}",
+                var sign => $"{(sign == "signed" ? "i" : "u")}{t.Width}",
+            };
+            missing |= name is null;
+            return name + m.Groups[2].Value;
+        });
+        return missing ? null : by;
+    }
+
+    /// <summary>A function with T: what stands before and after its name, what it is for, and how it is called: with names, or with bare numbers that get their type from the others or from the place of the result.</summary>
+    sealed record Body(string Takes, string Does, string Group, Kind[] Kinds, (string Name, string Type, string Given)[] Parameters) {
+        public string Print(string name) => $"fn {name}({Takes}) -> T where T in {Group} {Does}";
+        public string? Print(string name, Kind k) => By(k, $"fn {name}({Takes}) -> T {Does}");
+    }
+
+    sealed class Maker(Random rng, bool whole) {
+        T One<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Leaf() => whole ? One("a", "a", "b", "b", "0", "1", "3", "T(k)", "T(bits(T))", $"{rng.Next(300)}") : One("a", "a", "b", "v.x", "v.y", "0", "1", "0.5", "0.1");
+        string Truth(int size) => $"{One("a", "b", Make(size))} {One("<", "<=", "==", ">")} {Make(size)}";
+
+        /// <summary>An expression of type T. It may not fit some of the types, which is as much asked as what does.</summary>
+        public string Make(int size) {
+            if (size <= 0) {
+                return Leaf();
+            }
+            string X() => Make(rng.Next(size));
+            return whole ? rng.Next(20) switch {
+                0 or 1 => $"wrap({X()} {One("+", "-", "*")} ({X()}))", 2 => $"sat(({X()}) {One("+", "-", "*")} ({X()}))", 3 => $"({X()}) / b", 4 => $"({X()}) % b", 5 => $"(({X()}) {One("&", "|", "^")} ({X()}))",
+                6 => $"(({X()}) >> T(k))", 7 => $"({One("a", X())} + {X()})", 8 => $"{One("min", "max")}({X()}, {X()})", 9 => $"(if {Truth(size - 1)} then {X()} else {X()})",
+                10 => $"wrap(T((wide(T)({One("a", "b")}) * wide(T)({X()})) >> bits(T)))", 11 => $"wrap(T({One("popcount", "lzcnt", "tzcnt", "isqrt")}(unsigned(T)(a & ~T(0)))))", 12 => $"{One("popcount", "lzcnt", "tzcnt", "isqrt")}({One("a", "b", X())})",
+                13 => $"(~({X()}))", 14 => $"wrap(T(signed(T)(b) {One("-", "+")} 1))", 15 => $"clamp({X()}, 0, {One("3", "100", "T(bits(T))", "200")})", 16 => $"g(a = {One("a", "b", $"T({X()})")}, k = k)", 17 => $"T(clamp(wide(T)({One("a", "b")}) * wide(T)({X()})))",
+                18 => $"{One("", "T")}(clamp({X()}))", _ => $"wrap(T(bits(T) - k))",
+            } : rng.Next(14) switch {
+                0 or 1 => $"({X()} + {X()})", 2 => $"({X()} - {X()})", 3 or 4 => $"({X()}) * ({X()})", 5 => $"abs({X()})", 6 => $"clamp({X()}, -1, 1)", 7 => $"(if {Truth(size - 1)} then {X()} else {X()})",
+                8 => $"unit(T)(clamp(a, -1, 1)) * ({X()})", 9 => $"sqrt(max({X()}, 0))", 10 => $"({X()}) / b", 11 => $"{One("min", "max")}({X()}, {X()})", 12 => $"clamp({X()})", _ => $"g(a = {One("a", "b", $"T({X()})")}, k = k)",
+            };
+        }
+
+        public Body Make() {
+            // The first thing that is made is a small one which the other may call: for all the types of the group, so that what calls it is right for as many.
+            var (group, kinds) = !whole ? ("fraction", Fraction) : rng.Next(3) switch { 0 => ("whole", Whole), 1 => ("unsigned", Unsigned), _ => Some() };
+            var ranged = whole || rng.Next(2) == 0;
+            var b = !ranged ? "T" : whole ? One("T in 1..", "T in 1..", "T in 1..=100") : "T in 1..";
+            var parts = (Takes: $"a: T, b: {b}, k: u32 in 0..bits(T)", Parameters: new List<(string, string, string)> { ("a", "T", One("a", "a", "1")), ("b", "T", One("b", "b", whole ? "3" : "1")), ("k", "u32", "k") });
+            if (!whole) {
+                parts.Takes += ", v: Tx2";
+                parts.Parameters.Add(("v", "Tx2", One("v", "(1, 0)")));
+            }
+            var gives = Make(rng.Next(1, 5));
+            var does = rng.Next(4) switch {
+                0 => $"{{ let q{One("", ": T")} = {Make(2)} return {One("q", $"min(q, {gives})")} }}",
+                1 when whole => $"{{ var s: T = {Make(1)} for i in 0..bits(T) {{ s = s ^ (({Make(1)}) >> T(i)) }} return {One("s", $"max({gives}, s)")} }}",
+                2 => $"{{ if {Truth(1)} {{ return {Make(1)} }} return {gives} }}",
+                _ => $"{{ return {gives} }}",
+            };
+            // A range proves nothing of a float, so a group has none for what asks for one.
+            return new(parts.Takes, does, group, [.. kinds.Where(k => !ranged || k != Kind.Float32)], [.. parts.Parameters]);
+
+            (string, Kind[]) Some() {
+                Kind[] of = [.. Whole.Where(_ => rng.Next(3) == 0).DefaultIfEmpty(Kind.U32)];
+                return (string.Join(", ", of.Select(k => k.Name)), of);
+            }
+        }
+    }
+
+    static (Body, string G, Func<Kind, string?> By) Made(Random rng) {
+        var whole = rng.Next(3) != 0;
+        var body = new Maker(rng, whole).Make();
+        // Right for every type there is, and called with the bare word that the caller's T says.
+        var g = whole ? "fn g(a: T, k: u32) -> T where T in whole { return a ^ T(bits(T) & 127 & k & 7) }" : "fn g(a: T, k: u32) -> T where T in fraction { return a * 0.5 }";
+        return (body, g, k => By(k, g[..g.IndexOf(" where", StringComparison.Ordinal)] + g[g.IndexOf(" {", StringComparison.Ordinal)..]));
+    }
+
+    static string Called(Body body, string name, Kind k) => By(k, $"fn c({string.Join(", ", body.Parameters.Select(p => $"{p.Name}: {(p.Name == "b" && body.Takes.Contains("b: T in", StringComparison.Ordinal) ? Regex.Match(body.Takes, "b: ([^,]*)").Groups[1].Value : p.Name == "k" ? "u32 in 0..bits(T)" : p.Type)}"))}) -> T {{ return {name}({string.Join(", ", body.Parameters.Select(p => $"{p.Name} = {p.Given}"))}) }}")!;
+
+    static string Code(Compiled c) => string.Concat(c.Modules.Values.Single().Pir!.Functions.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
+
+    /// <summary>The types that each refusal names.</summary>
+    static HashSet<string> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => Regex.Match(d.Problem, "^with T as ([^:]*): ") is { Success: true } m ? m.Groups[1].Value.Split(", ") : body.Kinds.Select(k => k.Name))];
+
+    public static void Check(Random rng, int seed, int functions) {
+        var (same, refused) = (0, 0);
+        for (var n = 0; n < functions; n++) {
+            var (body, g, by) = Made(rng);
+            var written = $"{g}\n{body.Print("f")}\n";
+            void Same(bool holds, string words) => Assert.True(holds, $"seed {seed}: {words}\n{written}");
+            var hand = body.Kinds.ToDictionary(k => k, k => body.Print("f", k) is { } f ? FrontLaws.Compile($"raw module M\n{by(k)}\n{f}\n{Called(body, "f", k)}\n") : null);
+            var right = hand.Where(h => h.Value is { Succeeded: true }).Select(h => h.Key).ToList();
+            var all = FrontLaws.Compile($"raw module M\n{written}");
+            var told = all.Succeeded ? [] : Refused(all, body);
+            Same(told.SetEquals(body.Kinds.Except(right).Select(k => k.Name)), $"by hand it is wrong for {string.Join(", ", body.Kinds.Except(right).Select(k => k.Name).DefaultIfEmpty("none"))}, and with T for {string.Join(", ", told.DefaultIfEmpty("none"))}: {string.Join('\n', all.Diagnostics)}");
+            refused += body.Kinds.Length - right.Count;
+            if (right.Count == 0) {
+                continue;
+            }
+            var fit = written.Replace($"T in {body.Group} {{", $"T in {string.Join(", ", right.Select(k => k.Name))} {{", StringComparison.Ordinal);
+            foreach (var k in right) {
+                var called = FrontLaws.Compile($"raw module M\n{fit}{Called(body, "f", k)}\n");
+                Same(called.Succeeded, $"called for {k.Name}: {string.Join('\n', called.Diagnostics)}");
+                var (a, b) = (Code(called).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal), Code(hand[k]!));
+                // By hand g stands in the module whether it is called or not.
+                b = a.Contains("@g(", StringComparison.Ordinal) ? b : string.Concat(hand[k]!.Modules.Values.Single().Pir!.Functions.Where(f => f.Name != "g").OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
+                Same(a == b, $"for {k.Name} it comes to other code than by hand:\n{a}\n{b}");
+                same++;
+            }
+        }
+        Console.WriteLine($"front/formulas: {functions} functions with T, the same as {same} by hand, and {refused} refused alike");
+    }
+
+    static readonly (string Name, Func<BigInteger, int, BigInteger> Right)[] Counts = [
+        ("popcount", (n, _) => Enumerable.Range(0, 128).Count(i => !(n >> i).IsEven)),
+        ("lzcnt", (n, width) => Enumerable.Range(0, width).TakeWhile(i => (n >> (width - 1 - i)).IsEven).Count()),
+        ("tzcnt", (n, width) => Enumerable.Range(0, width).TakeWhile(i => (n >> i).IsEven).Count()),
+        ("isqrt", (n, _) => Root(n)),
+    ];
+
+    static BigInteger Root(BigInteger n) {
+        var (low, high) = (BigInteger.Zero, BigInteger.One << 65);
+        while (high - low > 1) {
+            var middle = (low + high) / 2;
+            (low, high) = middle * middle <= n ? (middle, high) : (low, middle);
+        }
+        return low;
+    }
+
+    /// <summary>The counts of bits and the whole root, for each unsigned type: as machine code, in the interpreter, and for a constant.</summary>
+    public static void Bits(Random rng, int seed) {
+        var (text, known) = (new StringBuilder("raw module Counts\n"), new List<(string Name, Kind Kind, BigInteger N)>());
+        foreach (var (name, _) in Counts) {
+            text.Append($"fn {name}_of(x: T) -> T where T in unsigned {{ return {name}(x) }}\n");
+            foreach (var k in Unsigned) {
+                var n = Any(PType.Of(k).Width);
+                known.Add((name, k, n));
+                // What calls it takes a u128 in two parts, and no answer is longer than 64 bits.
+                text.Append($"fn {name}_{k.Name}(high: u64, low: u64) -> u64 {{ let x: {k.Name} = {(k == Kind.U128 ? "(u128(high) << 64) | u128(low)" : $"wrap({k.Name}(low))")} return wrap(u64({name}_of(x = x))) }}\n");
+                text.Append($"const {name}_{k.Name}_known: {k.Name} = {name}_of(x = {k.Name}({n}))\nfn {name}_{k.Name}_folded() -> u64 {{ return wrap(u64({name}_{k.Name}_known)) }}\n");
+                text.Append($"fn {name}_{k.Name}_bare() -> u64 {{ return wrap(u64({name}({k.Name}({n})))) }}\n");
+            }
+        }
+        var made = FrontLaws.Compile($"{text}");
+        Assert.True(made.Succeeded, $"the counts check: {string.Join('\n', made.Diagnostics)}");
+        var product = made.Modules["Counts"];
+        string[] roots = [.. known.SelectMany(k => new[] { $"{k.Name}_{k.Kind.Name}", $"{k.Name}_{k.Kind.Name}_folded", $"{k.Name}_{k.Kind.Name}_bare" })];
+        using var native = Native.Load(Compiler.Inliner.Run(product.Pir!, roots), roots);
+        var believed = new Interpreter(Lowering.Believed(product.Symbol!).Module, []);
+        foreach (var ((name, right), k) in Counts.SelectMany(c => Unsigned.Select(k => (c, k)))) {
+            var (width, entry) = (PType.Of(k).Width, $"{name}_{k.Name}");
+            for (var run = 0; run < 40; run++) {
+                var n = Any(width);
+                var (high, low) = ((ulong)(n >> 64), (ulong)(n & ulong.MaxValue));
+                var (want, code, read) = (right(n, width), (ulong)native.Call(entry, (long)high, (long)low), believed.Call(entry, [high], [low])[0][0]);
+                Assert.True(code == want && read == want, $"seed {seed}: {name} of the {k.Name} {n} is {want}; the code gives {code}, the interpreter {read}");
+            }
+            var of = known.First(x => x.Name == name && x.Kind == k).N;
+            foreach (var way in new[] { "folded", "bare" }) {
+                Assert.True((ulong)native.Call($"{entry}_{way}") == right(of, width), $"seed {seed}: {name} of the {k.Name} {of} is {right(of, width)}; the constant is {(ulong)native.Call($"{entry}_{way}")}");
+            }
+        }
+
+        // Each power of two and each square, with what lies one beside it, and any number of any length.
+        BigInteger Any(int width) {
+            var bits = rng.Next(width + 1);
+            var of = (((BigInteger)rng.NextInt64() << 63) | rng.NextInt64()) << 2 | rng.Next(4);
+            of &= (BigInteger.One << bits) - 1;
+            var root = Root(of);
+            var n = rng.Next(5) switch { 0 => (BigInteger.One << bits) + rng.Next(-1, 2), 1 or 2 => (root * root) + rng.Next(-1, 2), 3 => (BigInteger.One << width) - 1 - rng.Next(3), _ => of };
+            return BigInteger.Min(BigInteger.Max(n, 0), (BigInteger.One << width) - 1);
+        }
+    }
+}

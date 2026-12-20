@@ -1,3 +1,5 @@
+using Puck.Formats;
+
 namespace Puck.Compiler;
 
 /// <summary>Which sources make a program here, so that nobody types them: ours, and each world. A <c>*</c> stands for the files of a directory.</summary>
@@ -91,6 +93,11 @@ public sealed partial class ReferencePages {
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
+            if (n.Path.Length == 2 && n.Item.Child(SyntaxKind.Where) is not null && n.Page.Symbol is { } several) {
+                var versions = several.Functions.Where(f => f.Of?.Name == name).ToList();
+                say(versions.Count == 0 ? "  Nothing calls it for any type." : $"  It is called for {string.Join(", ", versions.Select(f => f.Effect.HasFlag(Pir.Effect.Gpu) || made.Priced(n.Page, f.Name) is not { IsUnknown: false } cost ? f.Chosen!.Value.Kind.Name
+                    : $"{f.Chosen!.Value.Kind.Name} ({Told(cost.Time(f.Name))})"))}.");
+            }
             if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).Append(n.Page.Symbol.Begin).FirstOrDefault(f => f?.Name == name) is { } function) {
                 say($"  It {Does(function.Effect)}.");
                 var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
