@@ -1317,7 +1317,7 @@ public sealed partial class Checker {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
                 // Below nothing there is nothing, as a timer wants it; what a number does past its other end only its author knows.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
-                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there, or {Asks(a)}", Replace(all, $"sat({Text(all)})"));
+                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there{(type.Type.IsVector ? "" : $", or {Asks(a, b)}")}", Replace(all, $"sat({Text(all)})"));
                 }
                 return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Stand(all, $"wrap({Text(all)})"));
             }
