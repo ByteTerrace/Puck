@@ -219,7 +219,7 @@ public sealed class Parser {
     }
 
     /// <summary>
-    /// <c>interface Os platform { fn name(params) -> type node; cost { operations N, stack S KiB } }</c>: the functions a
+    /// <c>interface Os platform { fn name(params) -> type node; cost { picoseconds N, stack S KiB } }</c>: the functions a
     /// module that implements it exports, in order, with the bounds every one keeps.
     /// </summary>
     void Interface() {
@@ -246,7 +246,7 @@ public sealed class Parser {
                 while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
                     var i = Mark();
                     if (Kind != TokenKind.Name) {
-                        Stray("a bound (operations N or stack N KiB)");
+                        Stray("a bound (picoseconds N or stack N KiB)");
                         continue;
                     }
                     Take();

@@ -22,6 +22,11 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 The selector and stub call `Cpu.lacks` before reading arguments. On failure they report the missing feature to standard
 output and exit 1. If the write fails, a Windows GUI launch shows a message box and Linux tries standard error.
 
+## Endings and the log
+
+`Terminal` keeps the last line that began with `refused`, and the plain words that `explain` gave for it. `tell_end` makes the
+player's message of the two, and `enter` opens the log ([release §4](../../spec/release.md#what-the-player-is-told-and-the-log)).
+
 ## Disk check
 
 Before sweeping temporary files or publishing anything, the selector and stub try the store's own locks and, on Linux,

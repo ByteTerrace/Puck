@@ -40,7 +40,7 @@ world Hall {
 }
 ```
 
-The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. A function gets a value and gives a value back, and the tick assigns it: `eye = Springs.follow2(s = eye, ...)`. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
+The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. A function gets a value and gives a value back, and the tick assigns it: `eye = Springs.follow2(s = eye, ...)`. What is small comes back so; what is large, as a lift with its calls and doors, is changed where it stands: `Lifts.step(car = &car[0])` (§6). Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Where nothing around it does, a whole number is an `i32` and a decimal a `fixed64`; in a pass, in a function that only passes call and in one that takes or gives `float32` and no fixed number, a decimal is a `float32`. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
@@ -470,6 +470,8 @@ export fn run(host: Host, desk: &State, boot: ptr) -> u32 {
   that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. Callers of
   an export pass its reference as `&Seat` when the struct is exported (§10) and as a `ptr` when it is not, as `&State` never is. A
   reference or the `Host` passes where a `ptr` is needed.
+- **In a tick** `&car[c]` passes a struct that lies in an array or has an array in it, and `fn step(car: &Car)` reads and changes it there. A state field that is a struct without
+  an array has no such place: it goes by value. In a raw module a reference is node code, since other threads may write what it reads.
 - `Seat(p)` is the struct at the address `p`, to read, assign or refer to with `&`. Its members may then be `ptr`s too.
 - `address(w.name)` is where a member lies, and `size(Seat)` the bytes of a type or of a place, by `layout.md` §2.
 
@@ -513,7 +515,7 @@ interface Os platform {
   fn vulkan(host: Host) -> ptr
   fn open(host: Host, own: &[u8; 4096], title: [u8]) -> u64?
   fn scale(x: u64) -> u64 pure
-  cost { operations 65536, stack 256 KiB }
+  cost { picoseconds 65536, stack 256 KiB }
 }
 
 raw module Linux implements Os
@@ -532,7 +534,7 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 - Its functions take and give what any export may (§11), but no struct or enum: neither it nor what implements it has a type or a constant
   that others see.
 - Unless it says `pure`, a function is node code. A pure implementation may use scratch. Floats require a float in its signature.
-- `cost` bounds every function's proved operations and stack.
+- `cost` bounds every function's time (`budget.md` §2) and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds. It binds by the declared hash and retains its own raw mark (`plan.md` §1).
 - Only a program (a module with `entry`), an os module (one that implements a `platform` interface) or a module that
@@ -711,8 +713,8 @@ of `puckc` refuses it.
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
-make the program check, a zero for an unknown name or a statement removed: those are marked as stand-ins, and `--fix`
-applies the others and leaves them to the author. With `--fix --json` each output line is a remaining
+make the program check: a zero for an unknown name, a statement removed, or a `wrap`, `min` or `clamp` around what is not proved, since what happens past a range is the author's to say.
+Those are marked as stand-ins, and `--fix` applies the others and leaves them to the author. With `--fix --json` each output line is a remaining
 diagnostic and its offsets refer to the edited file. Adding or dropping arguments, choosing a result on failure,
 and reordering calls that may write or advance a stream are choices for the author.
 What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...), with a place and a fix.

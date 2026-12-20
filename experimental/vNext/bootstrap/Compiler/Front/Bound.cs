@@ -124,7 +124,10 @@ public abstract record Callee(Ty Result) {
 
 // ---- statements
 
-public abstract record Statement;
+public abstract record Statement {
+    /// <summary>Where it starts in the source; 0 for one that the checker made for another.</summary>
+    public int Start { get; set; }
+}
 /// <summary>A <c>var</c> without a first value: it holds zeros, which definite assignment keeps anyone from reading.</summary>
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;

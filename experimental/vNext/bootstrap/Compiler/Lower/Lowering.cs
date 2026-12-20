@@ -180,7 +180,7 @@ public sealed partial class Lowering {
         public Value? State { get; set; }
 
         public Body(Lowering owner, FunctionSymbol function) {
-            (this.owner, this.function) = (owner, function);
+            (this.owner, this.function, at) = (owner, function, function.Syntax.Span.Start);
             result = new Variable("result", function.Result, VariableKind.Local, default);
             flagged = NeedsFlag(function.Body, false);
             regions.Push(([], []));
@@ -197,6 +197,9 @@ public sealed partial class Lowering {
 
         // ---- values and instructions
 
+        /// <summary>The statement that runs now.</summary>
+        int at;
+
         string Fresh(string name) {
             var n = names.GetValueOrDefault(name);
             names[name] = n + 1;
@@ -211,7 +214,7 @@ public sealed partial class Lowering {
 
         public void Set(Variable v, Value[] values) => now[v] = values;
         public Value[] Get(Variable v) => now[v];
-        void Add(Instr i) => regions.Peek().Instrs.Add(i);
+        void Add(Instr i) => regions.Peek().Instrs.Add(i with { Mark = new(at) });
 
         public Value Emit(Func<Value, Instr> make, string name, PType type) {
             var v = new Value(Fresh(name), type);
@@ -336,7 +339,10 @@ public sealed partial class Lowering {
 
         void Run(Seq<Statement> list, int from) {
             for (var i = from; i < list.Count; i++) {
+                var outside = at;
+                at = list[i].Start > 0 ? list[i].Start : at;
                 Statement(list[i]);
+                at = outside;
                 if (i + 1 < list.Count && MayLeave(list[i])) {
                     var rest = list.Skip(i + 1).ToArray();
                     var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), "here", PType.Bool);

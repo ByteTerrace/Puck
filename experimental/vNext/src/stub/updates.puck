@@ -132,6 +132,7 @@ fn say_verdict(verdict: Heads.Verdict, after: [u8]) {
     damaged { refuse(text = "refused PKM20", after = after) }
     missing {
       refuse(text = "refused: the channel gave no bytes for an object the head needs", after = after)
+      Terminal.explain(text = Terminal.no_files())
     }
     other_stub {
       refuse(text = "refused: the head's stub for this platform is not the pinned digest", after = after)
@@ -239,6 +240,9 @@ export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], af
         text = "refused REL33: this install has 120 worlds, as many as it can keep, and the release has a world of another family",
         after = after,
       )
+      Terminal.explain(
+        text = "This folder has as many worlds as it can keep. Install the game once more in another folder to play on.\n",
+      )
       return false
     }
     let born = &r.worlds[i]
@@ -261,6 +265,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
   let code = get_head(server = server, channel = channel, known = "", head = &head)
   if code != Http.Code.got {
     Terminal.say_number(before = "refused: the channel gave no head (", number = u64(u32(code)), after = ")\n")
+    Terminal.explain(text = Terminal.no_files())
     return false
   }
   let m = stack(Release.Manifest)
@@ -317,5 +322,6 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
     return true
   }
   Terminal.say(text = "refused: this store already has a different install\n")
+  Terminal.explain(text = "There is another game in that folder. Choose an empty one.\n")
   return false
 }

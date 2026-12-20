@@ -228,7 +228,7 @@ public sealed partial class Checker {
             Noted(member.Span, left.Text, name, null, Uses.Calls);
             current.OutsideCalls.Add((symbol, s.Span));
             current.Effect |= export.Effect;
-            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which requires the host" : null;
+            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
             if (export.Effect != Effect.Pure) {
                 current.Beyond ??= (s.Span, $"'{symbol.Name}' is not a pure module function");
             }
@@ -370,7 +370,7 @@ public sealed partial class Checker {
                 }
                 if (!whole && LongNumber(a) is { } error) return error;
                 if ((a.Exact?.Bounds.Low ?? a.Range.Low) < 0) {
-                    return Bad("R014", first.Span, "sqrt needs a value proved at least zero in every lane", Replace(first.Span, $"max({first.Text}, 0)"));
+                    return Bad("R014", first.Span, "sqrt needs a value proved at least zero in every lane", Stand(first.Span, $"max({first.Text}, 0)"));
                 }
                 if (a.Exact is { } f) {
                     BigInteger scale = Formats.Fixed.Scale(a.Type.Pir!.Kind);
@@ -486,7 +486,7 @@ public sealed partial class Checker {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");
                 if (bytes > 1 << 20) {
-                    return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one stack buffer holds; reserve it from a pool", Replace(first.Span, "1048576"));
+                    return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one stack buffer holds; reserve it from a pool", Stand(first.Span, "1048576"));
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
@@ -638,7 +638,7 @@ public sealed partial class Checker {
             return value;
         }
         if (value.Type.Pir is not { IsNumeric: true } t) {
-            return Bad("T006", x.Span, $"clamp takes numbers, and this is {value.Type}", Replace(s.Span, x.Text));
+            return Bad("T006", x.Span, $"clamp takes numbers, and this is {value.Type}", Stand(s.Span, x.Text));
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
@@ -685,7 +685,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (a.Type.Pir is not { IsNumeric: true } ta) {
-            return Bad("T006", l.Span, $"{(op == Arith.Min ? "min" : "max")} takes numbers, and this is {a.Type}", Replace(s.Span, l.Text));
+            return Bad("T006", l.Span, $"{(op == Arith.Min ? "min" : "max")} takes numbers, and this is {a.Type}", Stand(s.Span, l.Text));
         }
         if (a.Type != b.Type && !(b.Type.Pir is { } tb && tb.Element == ta.Element && (tb.IsVector != ta.IsVector))) {
             return Mismatch(a.Type, b.Type, l, r);
@@ -701,7 +701,7 @@ public sealed partial class Checker {
     Expr Absolute(Expr a, Syntax s, Syntax inner) {
         if (a.Type.IsUnknown) return a;
         if (a.Type.Pir is not { IsNumeric: true } t) {
-            return Bad("T006", inner.Span, $"abs takes a number, and this is {a.Type}", Replace(s.Span, inner.Text));
+            return Bad("T006", inner.Span, $"abs takes a number, and this is {a.Type}", Stand(s.Span, inner.Text));
         }
         if (t.IsInt && !t.IsSigned) {
             return Bad("T019", s.Span, $"a {a.Type} is never negative", Replace(s.Span, inner.Text));
@@ -807,7 +807,7 @@ public sealed partial class Checker {
             return new Cast(to, ConvertOp.Convert, a);
         }
         if (t is not { IsNumeric: true } || scalar == PType.Ptr || (t.IsFloat && !scalar.IsFloat) || (t.IsFixed && scalar.IsInt)) {
-            return Bad("T001", inner.Span, t is { IsFixed: true } ? $"a fraction becomes a whole number by round or floor, not {name}" : $"no conversion takes {a.Type} to {to}", Replace(s.Span, t is { IsFixed: true, IsVector: false } ? $"round({inner.Text})" : Zero(to)));
+            return Bad("T001", inner.Span, t is { IsFixed: true } ? $"a fraction becomes a whole number by round or floor, not {name}" : $"no conversion takes {a.Type} to {to}", Stand(s.Span, t is { IsFixed: true, IsVector: false } ? $"round({inner.Text})" : Zero(to)));
         }
         return Converted(to, a, mode, s.Span, inner);
     }
@@ -832,7 +832,7 @@ public sealed partial class Checker {
                 if (t.Kind == Kind.Unit64 && !a.Range.Within(new Range(-131072, 131071))) {
                     string Bound(string value) => from.IsVector ? "(" + string.Join(", ", Enumerable.Repeat(value, from.Lanes)) + ")" : value;
                     return Bad("R001", inner.Span, "unit64 holds -2 to just below 2; prove the range or clamp it",
-                        Replace(inner.Span, $"clamp({inner.Text}, {Bound("-2")}, {Bound("1.99998")})"));
+                        Stand(inner.Span, $"clamp({inner.Text}, {Bound("-2")}, {Bound("1.99998")})"));
                 }
                 long Scale(BigInteger x) => Formats.Fixed.Rescale(from.Kind, t.Kind, (long)x);
                 return a is Literal l0 ? Fixeds(to, l0.Lanes.Select(x => Scale(Literals.Value(from.Element, x))))
@@ -848,7 +848,7 @@ public sealed partial class Checker {
             var ft = t.Kind;
             if (ft == Kind.Unit64 && !a.Range.Within(new Range(-2, 1))) {
                 return Bad("R001", inner.Span, "unit64 holds -2 to just below 2, so no whole number past 1; prove the range or clamp it",
-                    from.IsVector ? Stand(inner.Span, "0") : Replace(inner.Span, from.IsSigned ? $"clamp({inner.Text}, -2, 1)" : $"min({inner.Text}, 1)"));
+                    from.IsVector ? Stand(inner.Span, "0") : Stand(inner.Span, from.IsSigned ? $"clamp({inner.Text}, -2, 1)" : $"min({inner.Text}, 1)"));
             }
             return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
         }
@@ -866,7 +866,7 @@ public sealed partial class Checker {
         return mode switch {
             Mode.Wrap => new Cast(to, ConvertOp.Wrap, a),
             Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Saturate(full) },
-            _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(span, $"wrap({t.Element}({inner.Text}))")),
+            _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Stand(span, $"wrap({t.Element}({inner.Text}))")),
         };
     }
 

@@ -206,6 +206,7 @@ public sealed partial class Checker {
         var told = false;
         var previous = 0;
         foreach (var s in block.Nodes) {
+            var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
                     Error("X001", s.Span, "each statement of an example starts on its own line", Insert(s.Span.Start, "\n  "));
@@ -232,6 +233,7 @@ public sealed partial class Checker {
                     list.Add(made);
                 }
             }
+            list.Skip(first).ToList().ForEach(x => x.Start = s.Span.Start);
         }
         foreach (var v in mine) {
             Retire(v);
@@ -414,7 +416,7 @@ public sealed partial class Checker {
         var typed = ResultNode(s);
         var type = typed is { } t ? Type(t) : null;
         if (type is Ty.Table) {
-            Error("T011", typed!.Value.Span, "a table is a constant; declare it with const", Replace(typed!.Value.Span, "u32"));
+            Error("T011", typed!.Value.Span, "a table is a constant; declare it with const", Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         } else if (type is { InPlace: true }) {
             Error("T011", typed!.Value.Span, $"{type} lives in state or memory; use next on a stream or index an array in place", Stand(typed!.Value.Span, "u32"));
@@ -449,7 +451,7 @@ public sealed partial class Checker {
             return null;
         }
         if (type is null && value is null) {
-            Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
+            Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", StandAt(n.End, " = 0"));
         }
         var variable = new Variable(s.TextOf(n), type ?? value?.Type ?? Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
         if (typed is { } spelled) {
@@ -538,7 +540,7 @@ public sealed partial class Checker {
         if (p.Type == p.Root.Type) {
             flow.Assign(p.Root);
         } else if (p.Root.Kind == VariableKind.Local && !flow.Assigned(p.Root)) {
-            Error("A001", left.Span, $"'{p.Root.Name}' has no value yet, so a part of it cannot be set", Insert(p.Root.Span.End + DeclaredTypeLength(p.Root), $" = {Zero(p.Root.Type)}"));
+            Error("A001", left.Span, $"'{p.Root.Name}' has no value yet, so a part of it cannot be set", StandAt(p.Root.Span.End + DeclaredTypeLength(p.Root), $" = {Zero(p.Root.Type)}"));
             return null;
         }
         return value.Type.IsUnknown ? null : Written(p, value);
@@ -706,7 +708,7 @@ public sealed partial class Checker {
         }
         if (of is not null && of.Values.Where(v => !seen.Contains(v.Name)).Select(v => v.Name).ToList() is { Count: > 0 } missed) {
             var at = others.Count > 0 ? others[0].Span.Start : s.Token(TokenKind.CloseBrace)?.Start ?? s.Span.End;
-            Error("A010", s.Operator!.Value.Span, $"this match says nothing for {string.Join(", ", missed.Take(4).Select(m => $"'{m}'"))}{(missed.Count > 4 ? $" and {missed.Count - 4} more" : "")}; every name of {of} has an arm", Insert(at, $" {string.Join(", ", missed)} {{ }} "));
+            Error("A010", s.Operator!.Value.Span, $"this match says nothing for {string.Join(", ", missed.Take(4).Select(m => $"'{m}'"))}{(missed.Count > 4 ? $" and {missed.Count - 4} more" : "")}; every name of {of} has an arm", StandAt(at, $" {string.Join(", ", missed)} {{ }} "));
         }
         Seq<Statement> rest;
         if (others.Count > 0) {
@@ -788,7 +790,7 @@ public sealed partial class Checker {
             return Otherwise(s.Nodes[^2], result);
         }
         if (where == Where.Shader) {
-            Error("E003", s.Nodes[^2].Span, "this loop is not proved to end within its bound, and a shader cannot stop there; say what it gives then", Insert(s.Nodes[^2].Span.End, $" else {{ return {Zero(result)} }}"));
+            Error("E003", s.Nodes[^2].Span, "this loop is not proved to end within its bound, and a shader cannot stop there; say what it gives then", StandAt(s.Nodes[^2].Span.End, $" else {{ return {Zero(result)} }}"));
         }
         current.Effect |= Effect.Sim;
         current.OutsideGpu ??= (s.Span, "a loop that its bound may end");
@@ -827,7 +829,7 @@ public sealed partial class Checker {
             if (first.Type != end.Type) {
                 Mismatch(first.Type, end.Type, parts[0], parts[1]);
             } else {
-                Error("T001", parts[1].Span, $"a loop counts whole numbers, and this is {end.Type}", Stand(parts[0].Span, "0"), Replace(parts[1].Span, "1"));
+                Error("T001", parts[1].Span, $"a loop counts whole numbers, and this is {end.Type}", Stand(parts[0].Span, "0"), Stand(parts[1].Span, "1"));
             }
             return null;
         }
@@ -841,7 +843,7 @@ public sealed partial class Checker {
                 return null;
             }
         } else if (trips > 1 << 20) {
-            Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", Insert(parts[1].Span.End, " bound 1024"));
+            Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", StandAt(parts[1].Span.End, " bound 1024"));
             return null;
         } else {
             bound = (long)BigInteger.Max(1, trips);
@@ -888,7 +890,7 @@ public sealed partial class Checker {
         if (s.Nodes[1].Text == "unbounded") {
             const string why = "it can wait indefinitely in an unbounded loop";
             if (where != Where.Function) {
-                Error(where == Where.Shader ? "E003" : "E002", s.Nodes[1].Span, "a tick and a shader always end, so each loop of theirs has a bound", Replace(s.Nodes[1].Span, "bound 64"));
+                Error(where == Where.Shader ? "E003" : "E002", s.Nodes[1].Span, "a tick and a shader always end, so each loop of theirs has a bound", Stand(s.Nodes[1].Span, "bound 64"));
             }
             current.Node ??= why;
             current.Beyond ??= (s.Nodes[1].Span, why);
@@ -943,7 +945,7 @@ public sealed partial class Checker {
             value = Bind(node, result);
             value = value.Type == Ty.None ? Bad("T022", node.Span, "this call gives no value", Stand(node.Span, Zero(result))) : Coerce(value, result, node.Span);
         } else if (result != Ty.None && !result.IsUnknown) {
-            Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", Insert(s.Span.End, " " + Zero(result)));
+            Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", StandAt(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
         if (value is { Type.IsUnknown: true }) {
@@ -1036,7 +1038,7 @@ public sealed partial class Checker {
                 if (d.Token(TokenKind.Number, nth) is not { } n || int.TryParse(d.TextOf(n), out var count) && count > 0) {
                     return d.Token(TokenKind.Number, nth) is { } given ? int.Parse(d.TextOf(given), System.Globalization.CultureInfo.InvariantCulture) : 1;
                 }
-                Error("R008", n.Span, $"draw takes a whole number of {what}, at least 1", Replace(n.Span, "3"));
+                Error("R008", n.Span, $"draw takes a whole number of {what}, at least 1", Stand(n.Span, "3"));
                 return 1;
             }
             (pass.Draw, pass.Instances) = (Count(0, "vertices"), Count(1, "instances"));
@@ -1149,7 +1151,7 @@ public sealed partial class Checker {
         if (type.IsUnknown || type.Pir is { Kind: Kind.Float32 or Kind.I32 or Kind.U32 }) {
             return type;
         }
-        Error("E003", s.Span, $"a fragment takes float32, i32, u32 and their vectors, and this is {type}", Replace(s.Span, "float32"));
+        Error("E003", s.Span, $"a fragment takes float32, i32, u32 and their vectors, and this is {type}", Stand(s.Span, "float32"));
         return Ty.Unknown;
     }
 
@@ -1169,7 +1171,7 @@ public sealed partial class Checker {
         }
         f.Body = Statements(block, f.Result);
         if (!flow.Dead) {
-            Error("A007", block.Span, "a stage's block ends in the value it gives", Insert(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), " (0, 0, 0, 1) "));
+            Error("A007", block.Span, "a stage's block ends in the value it gives", StandAt(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), " (0, 0, 0, 1) "));
         }
         foreach (var p in f.Parameters) {
             Retire(p);

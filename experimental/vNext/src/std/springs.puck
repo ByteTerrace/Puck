@@ -28,6 +28,13 @@ export struct Spring3 {
 // moves gives both a share.
 struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
 
+// 1 / 20, 1 / 19 and so on to 1 / 2.
+const shares: [unit64; 19] = [
+  0.05, 0.05263157894736842105, 0.05555555555555555556, 0.05882352941176470588, 0.0625, 0.06666666666666666667,
+  0.07142857142857142857, 0.07692307692307692308, 0.08333333333333333333, 0.09090909090909090909, 0.1,
+  0.11111111111111111111, 0.125, 0.14285714285714285714, 0.16666666666666666667, 0.2, 0.25, 0.33333333333333333333, 0.5
+]
+
 // With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
 // tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
 // method 1): nothing grows, whatever the arguments.
@@ -36,15 +43,15 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   let drag = calm + calm
   // 2 pi * speed / hz, and 2 at most: the number is 2 pi * 2^46.
   let angle = sat(raw(max(speed, 0.01)) * (442139859501778 / i64(hz)))
+  let a = unit_raw(angle)
   var x: unit64 = 1
   var y: unit64 = 0
   for i in 0..19 {
-    let part = unit_raw(angle / (20 - i64(i)))
+    let part = a * shares[i]
     let next = part * (x - drag * y)
     x = 1 - part * y
     y = next
   }
-  let a = unit_raw(angle)
   let slope = x - drag * y
   let way = 1 - a * y
   let cross = a * slope

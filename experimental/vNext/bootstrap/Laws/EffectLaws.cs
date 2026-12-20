@@ -60,7 +60,7 @@ public static class EffectLaws {
                 continue;
             }
             var declared = chain[i] != Hop.Import;
-            done += (declared ? $"interface I{i} {{\n  fn f{i}(a: i32) -> i32{(chain[i] == Hop.Pure ? " pure" : "")}\n  cost {{ operations {65536 << 2 * i}, stack {256 << 2 * i} KiB }}\n}}\n" : "")
+            done += (declared ? $"interface I{i} {{\n  fn f{i}(a: i32) -> i32{(chain[i] == Hop.Pure ? " pure" : "")}\n  cost {{ picoseconds {65536 << 2 * i}, stack {256 << 2 * i} KiB }}\n}}\n" : "")
                 + $"raw module M{i}{(declared ? $" implements I{i}" : "")}\n{imports}{Table}{module}export {function}";
             wider |= chain[i] == Hop.Pure && (does & (Fact.Node | Fact.Floats)) != 0;
             does = chain[i] switch { Hop.Pure => Fact.None, Hop.Interface => Fact.Node, _ => does };
