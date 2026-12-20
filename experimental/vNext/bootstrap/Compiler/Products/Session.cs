@@ -228,8 +228,10 @@ public sealed class Session(Shelf? shelf = null) {
                 }
                 // Further fixes are tried in the next round of `--fix`.
                 for (var i = 0; i < all.Count; i++) {
-                    if ((i < MostTried ? Left(same.Key, [all[i]]) : Trust.Suggestion) is var trust && trust < all[i].Trust) {
-                        trusted.Add(all[i], trust);
+                    // A refused fix may still show the intent. A refused suggestion shows nothing.
+                    var trust = i < MostTried ? Left(same.Key, [all[i]]) : all[i].Trust == Trust.Fix ? Trust.Suggestion : Trust.Fix;
+                    if (trust < Trust.Fix) {
+                        trusted.Add(all[i], all[i].Trust == Trust.Suggestion ? Trust.Placeholder : trust);
                     }
                 }
             }
