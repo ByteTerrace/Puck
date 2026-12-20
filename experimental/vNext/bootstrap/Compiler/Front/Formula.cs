@@ -331,9 +331,11 @@ public sealed partial class Checker {
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }
-        return b.Exact is not null && (a.Exact is null || y.Bits > x.Bits)
-            ? Exact(value, plan, right, b.Type) : Exact(value, plan, left, a.Type);
+        return SecondFirst(a, b) ? Exact(value, plan, right, b.Type) : Exact(value, plan, left, a.Type);
     }
+
+    /// <summary>Which of two sides to round first where both together are too long: one that is a formula yet, since a name is rounded, and of two the longer.</summary>
+    static bool SecondFirst(Expr a, Expr b) => b.Exact is not null && (a.Exact is null || Formula.Of(b).Bits > Formula.Of(a).Bits);
 
     /// <summary>
     /// A whole number beside a fixed one as the number that it is, so that <c>speed * i</c> needs no conversion. Both stay as they are where it may be more
