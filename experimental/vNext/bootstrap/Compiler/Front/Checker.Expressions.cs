@@ -84,7 +84,8 @@ public sealed partial class Checker {
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }
-        var e = Opened(Quick(BindPlace(s, want?.Bare), s));
+        // A destination's range belongs to the outer clamp, never to an operand of a formula.
+        var e = Opened(Quick(BindPlace(s, want is Ty.Plain { Limits: not null } && ShortClamp(s) ? want : want?.Bare), s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
@@ -108,7 +109,7 @@ public sealed partial class Checker {
             return Perhaps(s.Nodes[0], kept);
         }
         var of = kept.Some.Of!;
-        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : of.Bare);
+        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : ShortClamp(s) ? of : of.Bare);
         if (e.Type.IsUnknown || Same(e.Type, kept)) {
             return e;
         }
@@ -1454,9 +1455,9 @@ public sealed partial class Checker {
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
-                var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(b, out var at)
-                    ? Insert(at, "=") : Replace(span, p.Limit(Text(span), e.Range));
-                return Bad("R015", span, $"this value is not proved to fit {p}", fix);
+                string Show(Range r) => $"{Bounds.Spell(p.Type.Kind, r.Low)} to {Bounds.Spell(p.Type.Kind, r.High)}";
+                return Bad("R015", span, $"this value is not proved to fit {p.Type} (proved: {Show(e.Range)}, promised: {Show(p.Domain)}), use clamp(...) or give a let or assignment an else that leaves",
+                    Stand(span, $"clamp({Text(span)})"));
             }
             // An assignment's else tests what will actually be stored. Keep it once,
             // even if the formula reads memory or has more than one lane.

@@ -514,7 +514,8 @@ public sealed partial class Checker {
         : leaves.Dequeue() is var lanes ? new Literal(type, lanes) { Range = lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)) } : null!;
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
-        var need = BuiltIns.GetValueOrDefault(name, 1);
+        var args = ArgumentsOf(s);
+        var need = name == "clamp" && args.Count == 1 ? 1 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
         if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "swap_if" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "swap_if" ? 1 : 0)) {
             return UnknownValue;
@@ -523,7 +524,6 @@ public sealed partial class Checker {
             Node(s.Span, "it asks which processor state the OS enables", true);
             return new ReadXcr0();
         }
-        var args = ArgumentsOf(s);
         var first = args[0].Value;
         switch (name) {
             case "next": {
@@ -548,7 +548,7 @@ public sealed partial class Checker {
                 var allowed = name == "wrap" ? "whole numbers or unit64" : "whole numbers";
                 return Bad("T019", s.Span, $"{name} needs {allowed}, but this expression gives {value.Type}", Replace(s.Span, $"({first.Text})"));
             }
-            case "clamp": return Unwrapped(() => Clamped(s, args, want));
+            case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
             case "min" or "max": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
@@ -842,6 +842,31 @@ public sealed partial class Checker {
         });
     }
 
+    static bool ShortClamp(Syntax s) {
+        while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+        return s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "clamp" } && ArgumentsOf(s).Count == 1;
+    }
+
+    Expr ClampTo(Syntax s, Syntax x, Ty? want) {
+        if (want is not Ty.Plain p || p.Limits is null && !p.Type.IsInt)
+            return Bad("R018", s.Span, "clamp needs bounds from a declared range or a whole-number type, or write clamp(value, low, high)", Stand(s.Span, x.Text));
+
+        var value = Bind(x, p.Type.IsInt && !Flexible(x) ? null : p.Bare);
+        if (value.Type.IsUnknown) return value;
+        if (value.Type.Pir is not { } t || t.Kind != p.Type.Kind && !(t.IsInt && p.Type.IsInt))
+            return Coerce(value, p.Bare, x.Span);
+        var type = new Ty.Plain(p.Type with { Lanes = t.Lanes });
+        if (t.Kind != p.Type.Kind) value = Converted(type, value, Mode.Sat, s.Span, x);
+        if (value.Range.Within(p.Domain)) return value;
+
+        // The ends are stored lane values. Rounding once commutes with clamping to
+        // these steps, so even a full-width formula needs no extra precision here.
+        Literal End(BigInteger n) => new(type, Enumerable.Repeat(Literals.Bits(type.Type.Element, n), t.Lanes).ToArray()) { Range = Range.Exactly(n) };
+        var (low, high) = (End(p.Domain.Low), End(p.Domain.High));
+        return value is Literal v ? FoldLimits(type, v, low, high)
+            : new Limit(type, value, low, high) { Range = value.Range.Saturate(p.Domain) };
+    }
+
     Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
         if (Flexible(x)) {
@@ -869,8 +894,10 @@ public sealed partial class Checker {
             var (a, b) = (Formula.Of(low), Formula.Of(high));
             if (!a.AtMost(b))
                 return Bad("R006", s.Span, "clamp's lower bound is not proved at or below its upper bound", Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})"));
+            var formula = Formula.Of(value);
+            if (a.Constant && b.Constant && a.AtMost(formula) && formula.AtMost(b)) return value;
             return Exact(new Limit(value.Type, value, low, high),
-                Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, Formula.Of(value), a), b), x.Span, value.Type);
+                Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, formula, a), b), x.Span, value.Type);
         }
         if (!t.IsFloat && low.Range.High > high.Range.Low) {
             var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second));
@@ -879,6 +906,7 @@ public sealed partial class Checker {
                     low is Literal && high is Literal ? [Replace(lo.Span, hi.Text), Replace(hi.Span, lo.Text)] : [Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
             }
         }
+        if (!t.IsFloat && low is Literal && high is Literal && low.Range.High <= value.Range.Low && value.Range.High <= high.Range.Low) return value;
         if (where == Where.Constant && !t.IsFloat && value is Literal v && low is Literal l && high is Literal h)
             return FoldLimits((Ty.Plain)value.Type, v, l, h);
         var limited = new Limit(value.Type, value, low, high);
@@ -1004,6 +1032,7 @@ public sealed partial class Checker {
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
         var scalar = Plains[name].Pir!;
+        if (scalar.IsInt && ShortClamp(inner)) return Bind(inner, new Ty.Plain(scalar));
         if (Flexible(inner)) {
             var literal = Bind(inner, new Ty.Plain(scalar));
             return scalar.IsFixed ? Stored(literal) : literal;

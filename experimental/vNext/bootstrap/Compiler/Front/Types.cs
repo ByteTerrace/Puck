@@ -21,14 +21,6 @@ public abstract record Ty {
     public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
         public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
         public Plain Lane => new(Type.Element, Limits);
-        public string Limit(string value, Range range) {
-            if (Type.IsInt && Limits is { } b) {
-                if (range.Low >= b.Low) return $"min({value}, {b.High})";
-                if (range.High <= b.High) return $"max({value}, {b.Low})";
-            }
-            return Clamp(value);
-        }
-        public string Clamp(string value) => Limits is { } b ? $"clamp({value}, {Bounds.Spell(Type.Kind, b.Low)}, {Bounds.Spell(Type.Kind, b.High)})" : value;
     }
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;

@@ -870,8 +870,6 @@ public sealed partial class Checker {
         return ownState = new Ty.Record("State", members, "");
     }
 
-    readonly Dictionary<Bounds, int> openEnds = new(ReferenceEqualityComparer.Instance);
-
     Ty Type(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             var type = Type(baseType);
@@ -904,9 +902,7 @@ public sealed partial class Checker {
                 Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
-            var ranged = p with { Limits = limits };
-            if (p.Type.IsFixed && open is { } at && high < lane.Domain.High) openEnds[limits] = at.End;
-            return ranged;
+            return p with { Limits = limits };
         }
         if (Viewed(s, false) is { } view) {
             return view;
