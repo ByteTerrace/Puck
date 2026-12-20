@@ -786,29 +786,7 @@ public sealed class Parser {
         }
         switch (Word) {
             case "let" or "var":
-                var isLet = Is("let");
-                Take();
-                var names = Mark();
-                var split = Accept(TokenKind.OpenParen);
-                if (split) {
-                    NameList("a lane");
-                    Expect(TokenKind.CloseParen, ")");
-                    Close(names, SyntaxKind.Bindings);
-                } else {
-                    DeclaredName("the value", "x");
-                }
-                if (Accept(TokenKind.Colon)) {
-                    Type();
-                }
-                if (isLet || split) {
-                    Expect(TokenKind.Assign, "=");
-                    Expression();
-                    Failing();
-                } else if (Accept(TokenKind.Assign)) {
-                    Expression();
-                    Failing();
-                }
-                Close(m, isLet ? SyntaxKind.Let : SyntaxKind.Var);
+                Local(m, true);
                 break;
             case "if":
                 If(m);
@@ -851,7 +829,7 @@ public sealed class Parser {
             case "return":
                 Take();
                 if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
-                    Expression();
+                    Given();
                 }
                 Close(m, SyntaxKind.Return);
                 break;
@@ -877,10 +855,48 @@ public sealed class Parser {
         depth--;
     }
 
+    /// <summary><c>let x = value</c> or <c>var x = value</c>; what it does where the value is not there follows unless an <c>if</c> asks that.</summary>
+    void Local(int m, bool answers) {
+        var isLet = Is("let");
+        Take();
+        var names = Mark();
+        var split = Accept(TokenKind.OpenParen);
+        if (split) {
+            NameList("a lane");
+            Expect(TokenKind.CloseParen, ")");
+            Close(names, SyntaxKind.Bindings);
+        } else {
+            DeclaredName("the value", "x");
+        }
+        if (Accept(TokenKind.Colon)) {
+            Type();
+        }
+        if (isLet || split ? Expect(TokenKind.Assign, "=") | true : Accept(TokenKind.Assign)) {
+            if (answers) {
+                Given();
+                Failing();
+            } else {
+                Expression();
+            }
+        }
+        Close(m, isLet ? SyntaxKind.Let : SyntaxKind.Var);
+    }
+
+    /// <summary>A value, and what is taken where a call gives none: <c>below(at) else above(at)</c>.</summary>
+    void Given() {
+        var m = Mark();
+        Expression();
+        while (Is("else") && KindAt(1) != TokenKind.OpenBrace && !(KindAt(1) == TokenKind.Name && source.Slice(tokens[at + 1].Span) is "return" or "break" or "continue")) {
+            Take();
+            Expression();
+            Close(m, SyntaxKind.Instead);
+        }
+    }
+
     /// <summary>After an expression at a statement's start: an assignment, a block's value, or a call.</summary>
     void EndStatement(int m) {
         if (Accept(TokenKind.Assign)) {
-            Expression();
+            Given();
             Failing();
             Close(m, SyntaxKind.Assign);
         } else {
@@ -898,7 +914,11 @@ public sealed class Parser {
 
     void If(int m) {
         Take();
-        Expression();
+        if (Is("let")) {
+            Local(Mark(), false);
+        } else {
+            Expression();
+        }
         if (Is("then")) {
             ThenElse(m);
             EndStatement(m);

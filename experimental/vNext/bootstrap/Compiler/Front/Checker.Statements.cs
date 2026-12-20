@@ -601,6 +601,9 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 2) {
             return null;
         }
+        if (s.Nodes[0].Kind == SyntaxKind.Let) {
+            return IfThere(s, result);
+        }
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
         var before = flow;
         flow = before.Clone();
@@ -611,10 +614,55 @@ public sealed partial class Checker {
         Narrow(condition, false);
         var otherwise = Seq<Statement>.Empty;
         if (s.Nodes.Count > 2) {
-            otherwise = s.Nodes[2].Kind == SyntaxKind.If ? If(s.Nodes[2], result) is { } nested ? new[] { nested } : Seq<Statement>.Empty : Statements(s.Nodes[2], result);
+            otherwise = Else(s.Nodes[2], result);
         }
         flow = Flow.Join(afterThen, flow);
         return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise);
+    }
+
+    /// <summary>An else: a block, or one more if, with what that runs before itself.</summary>
+    Seq<Statement> Else(Syntax s, Ty result) {
+        if (s.Kind != SyntaxKind.If) {
+            return Statements(s, result);
+        }
+        var made = If(s, result);
+        var all = made is null ? before ?? [] : [.. before ?? [], made];
+        before = null;
+        return all.ToArray();
+    }
+
+    /// <summary><c>if let k = f() { ... } else { ... }</c>: the block has the value where it is there, or where every access it needs lies inside.</summary>
+    Statement? IfThere(Syntax s, Ty result) {
+        var (whole, mine) = (flow, new List<Variable>());
+        flow = whole.Clone();
+        // Every check goes to this mark, and the checks nest: past the last one the block runs.
+        var missing = new Break();
+        bool Misses(Branch b) => b.Else is [var only] && ReferenceEquals(only, missing);
+        (ahead, failing) = ([], new Statement[] { missing });
+        var kept = Local(s.Nodes[0], mine);
+        var steps = ahead;
+        (ahead, failing) = (null, null);
+        if (steps.OfType<Branch>().All(b => !Misses(b)) && kept is not null) {
+            Error("T032", s.Nodes[0].Span, "this always has a value, so there is nothing to ask; write the let before the block", Stand(s.Nodes[0].Span, "true"));
+        }
+        var then = Statements(s.Nodes[1], result);
+        foreach (var v in mine) {
+            Retire(v);
+        }
+        var afterThen = flow;
+        flow = whole.Clone();
+        var otherwise = s.Nodes.Count < 3 ? Seq<Statement>.Empty : Else(s.Nodes[2], result);
+        flow = Flow.Join(afterThen, flow);
+        var all = kept is null ? steps : [.. steps, kept];
+        // With one check the else stands at it. With more, a flag says whether all held, so that neither block is written twice.
+        var checks = all.Count(x => x is Branch b && Misses(b));
+        var there = new Read(Whole(new Variable("there", Ty.Bool, VariableKind.Local, s.Span)));
+        var inside = checks > 1 ? new Statement[] { new Store(there.Place, Constant(Ty.Bool, 1)) } : then;
+        for (var i = all.Count - 1; i >= 0; i--) {
+            inside = all[i] is Branch b && Misses(b) ? new Statement[] { b with { Then = inside, Else = checks > 1 ? Seq<Statement>.Empty : otherwise } } : inside.Prepend(all[i]).ToArray();
+        }
+        before = checks > 1 ? [.. all.OfType<Store>().Select(x => new Declare(x.Place.Root)), new Store(there.Place, Constant(Ty.Bool, 0)), .. inside] : [.. inside];
+        return checks > 1 ? new Branch(there, then, otherwise) : null;
     }
 
     /// <summary>
@@ -893,7 +941,13 @@ public sealed partial class Checker {
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
-                var given = Coerce(Bind(node, maybe.Of), maybe.Of, node.Span);
+                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead ? BindPlace(node, maybe.Of) : null;
+                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe)) {
+                    var passes = new Leave(answer);  // what it calls may give none, and then so does this
+                    said[passes] = node.Span;
+                    return passes;
+                }
+                var given = Coerce(answer is null or { Type: Ty.Maybe } ? Bind(node, maybe.Of) : answer, maybe.Of, node.Span);
                 if (given.Type.IsUnknown) {
                     return null;
                 }

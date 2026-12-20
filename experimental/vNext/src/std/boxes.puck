@@ -155,8 +155,7 @@ fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / m
 /// of no length is in it all the way or never. For a ray take a way that leaves the world. Both parts are rounded down,
 /// by less than one 2^62nd.
 export fn crossed(of: Box, from: fixed64x2, by: fixed64x2) -> Span? {
-  let span = crossed3(of = flat(of = of), from = (from, 0), by = (by, 0)) else { return none }
-  return span
+  return crossed3(of = flat(of = of), from = (from, 0), by = (by, 0))
 }
 
 example {

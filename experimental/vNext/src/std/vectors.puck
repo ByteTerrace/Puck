@@ -258,8 +258,7 @@ fn normalize(v: i64x4) -> unit64x4? {
 
 /// Normalize a four-component direction, or return none at the origin.
 export fn unit4(v: unit64x4) -> unit64x4? {
-  let d = normalize(v = (raw(v.x), raw(v.y), raw(v.z), raw(v.w))) else { return none }
-  return d
+  return normalize(v = (raw(v.x), raw(v.y), raw(v.z), raw(v.w)))
 }
 
 example {
