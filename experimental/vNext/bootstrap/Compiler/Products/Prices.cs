@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Puck.Formats;
 
 namespace Puck.Compiler;
 
@@ -30,7 +31,13 @@ public static class Prices {
             foreach (var w in made.Worlds) now.Add($"world {w.World}", new(Nanoseconds(w.Plan.Budget.TickTime), 0));
             if (directory != Programs.Standard) continue;
             foreach (var m in made.Modules.Values) {
-                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, f.Name));
+                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
+                // One for several types is priced alone, for the widest that one register holds.
+                foreach (var g in m.Interface.Generics) {
+                    var (kind, export) = g.Versions.Where(v => Pir.PType.Of(v.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Kind).Width);
+                    var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
+                    now.Add($"{m.Name}.{g.Name} for {kind.Name}", Of(made.Modules, m, alone, export.Name));
+                }
             }
         }
         var width = now.Keys.Max(n => n.Length);
@@ -50,11 +57,11 @@ public static class Prices {
 
     static double Nanoseconds(ulong picoseconds) => picoseconds == ulong.MaxValue ? double.PositiveInfinity : picoseconds / 1e3;
 
-    static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, string function) {
+    static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function) {
         (double Time, bool IsUnknown) Run(ulong? elements) {
             var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
             Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var c) ? c : costs[m.Name] = new(m.Machine!) { Elements = elements, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-            var cost = Of(module);
+            var cost = costs[module.Name] = new(code) { Elements = elements, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
             return (Nanoseconds(cost.Time(function)), cost.IsUnknown);
         }
         if (Run(null) is { IsUnknown: false } known) return new(known.Time, 0);

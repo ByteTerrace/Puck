@@ -76,6 +76,7 @@ sealed class HeldPlaces {
             case MemoryWrite w:
                 Look(w.At);
                 Look(w.Value);
+                Look(w.At);  // the value is written there once it is made
                 Written(w.Type);
                 break;
         }
@@ -130,6 +131,10 @@ sealed class HeldPlaces {
         }
         if (e is not Invoke call) {
             return;
+        }
+        // An argument that refers to a place is used once all of them are there.
+        foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref or Ty.View)) {
+            Look(arg);
         }
         var writable = call.Args.Select(a => (Arg: a, Type: a.Type switch { Ty.Ref r => r.Target, Ty.View { Writes: true } v => v.Element, _ => null })).Where(x => x.Type is not null).ToList();
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref)) {

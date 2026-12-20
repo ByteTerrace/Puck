@@ -125,7 +125,8 @@ fn fill(entries: &[Entry]) -> Refusal {
     if refused != .none { return refused }
     let code = u64(e.image.constants_at)
     let rest = wrap(u64(e.image.extent) - code)
-    if not Os.protect(at = e.at, bytes = code, executable = true) { return .pages }
+    // A module that only keeps state, or has only functions for several types, has no code.
+    if code > 0 and not Os.protect(at = e.at, bytes = code, executable = true) { return .pages }
     if rest > 0 and not Os.protect(at = e.at + code, bytes = rest, executable = false) { return .pages }
     if not Os.add_unwind(rows = e.at + u64(e.image.unwind_at), count = e.image.unwind, base = e.at) {
       return .pages
