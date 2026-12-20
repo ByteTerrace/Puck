@@ -105,15 +105,6 @@ public sealed partial class Lowering {
                         return f.Op == Form.Neg ? Negative(a) : Magnitude(a, BelowZero(a));
                     })];
                 case Form.Vector: return [.. f.Parts.SelectMany(Aligned)];
-                case Form.Factor: {
-                    var values = Numerators(f.A);
-                    var rounded = End(f.A, f.Leaf!.Type.Pir!, supplied: values);
-                    return [.. Enumerable.Range(0, f.Lanes).Select(i => {
-                        if (!f.Rounds(i)) return Scale(values[i % values.Length], f.A.Count(f.Unit), bits);
-                        var lane = rounded.Type.IsVector ? Lane(rounded, i) : rounded;
-                        return Scale(new Number(As(lane, I64, ConvertOp.Raw)), f.B.Count(f.Unit), bits);
-                    })];
-                }
                 case Form.If: {
                     var condition = One(f.Leaf!);
                     var lanes = f.Lanes;
@@ -214,17 +205,28 @@ public sealed partial class Lowering {
                     () => [Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)], () => [WideAnswer()]))[0];
         }
 
-        // Quotient and remainder of magnitudes. Only the three-word case needs a
-        // software loop here. The smaller divisions use the selector's constant reciprocals.
-        (Number Q, Number R) Divide(Number n, Number d, BigInteger? divisor) {
+        // Quotient and remainder of magnitudes, by a divisor of at most `most`. Three words by one are two divisions, the remainder of the
+        // upper words before the lower (Knuth, TAOCP 2, 4.3.1, exercise 16). Only three by more than one need a loop.
+        (Number Q, Number R) Divide(Number n, Number d, BigInteger? divisor, BigInteger most) {
+            (Value Q, Value R) Of(Value a, Value b) {
+                var q = Op(Arith.Div, a, b);
+                return (q, Op(Arith.Sub, a, Op(Arith.Mul, q, b)));
+            }
+            Value By(PType type, BigInteger top) {
+                if (divisor is { } k) return Integer(type, k);
+                var unsigned = As(d.Low, type);
+                return Emit(v => new Prove(v, unsigned, 1, top, false), "den", type);
+            }
             if (n.High is null) {
                 var type = n.Bits == 64 ? U64 : U128;
-                var a = As(n.Low, type);
-                var unsigned = As(d.Low, type);
-                var b = divisor is { } k ? Integer(type, k) :
-                    Emit(v => new Prove(v, unsigned, 1, (BigInteger.One << type.Width) - 1, false), "den", type);
-                var q = Op(Arith.Div, a, b);
-                return (new(As(q, n.Low.Type)), new(As(Op(Arith.Sub, a, Op(Arith.Mul, q, b)), n.Low.Type)));
+                var (q, r) = Of(As(n.Low, type), By(type, (BigInteger.One << type.Width) - 1));
+                return (new(As(q, n.Low.Type)), new(As(r, n.Low.Type)));
+            }
+            if (most <= ulong.MaxValue) {
+                var b = By(U128, ulong.MaxValue);
+                var (high, over) = Of(As(n.High, U128), b);
+                var (low, rest) = Of(Op(Arith.Or, Op(Arith.Shl, over, 64), As(n.Low, U128)), b);
+                return (new(As(low, U64), As(high, I128)), new(As(rest, U64), Integer(I128, 0)));
             }
             var work = new Variable("division", Ty.I64, VariableKind.Local, default);
             now[work] = [.. n.Words, .. Num(0, 192).Words];
@@ -257,16 +259,16 @@ public sealed partial class Lowering {
             return new(low, Op(Arith.Shr, n.High, shift));
         }
 
-        Number Quotient(Number n, Number d, BigInteger? divisor, bool floor) {
+        Number Quotient(Number n, Number d, BigInteger? divisor, BigInteger most, bool floor) {
             var neg = BelowZero(n);
             if (divisor is null) {
                 var other = BelowZero(d);
                 d = Magnitude(d, other);
-                var (quot, rem) = Divide(Magnitude(n, neg), d, null);
+                var (quot, rem) = Divide(Magnitude(n, neg), d, null, most);
                 return Rounded(quot, rem, Test(Cmp.Ne, neg, other));
             }
             if (divisor == 1) return n;
-            var (q, r) = Divide(Magnitude(n, neg), d, divisor);
+            var (q, r) = Divide(Magnitude(n, neg), d, divisor, most);
             return Rounded(q, r, neg);
 
             Number Rounded(Number whole, Number rest, Value sign) {
@@ -307,7 +309,7 @@ public sealed partial class Lowering {
         // For sqrt(N/D), first find floor(N/D) and retain the fraction. The integer part
         // must be q(q+1) for the fraction to matter, and then the boundary is exactly 1/4.
         Number Root(Number n, BigInteger divisor) {
-            var (whole, rest) = divisor.IsOne ? (n, Num(0, n.Bits)) : Divide(n, Num(divisor, n.Bits), divisor);
+            var (whole, rest) = divisor.IsOne ? (n, Num(0, n.Bits)) : Divide(n, Num(divisor, n.Bits), divisor, divisor);
             var square = As(Resize(whole, 128).Low, U128);
             if (whole.High is not null) {
                 square = Take(Test(Cmp.Gt, whole.High, Integer(I128, ulong.MaxValue)), Integer(U128, UInt128.MaxValue), square);
@@ -327,9 +329,9 @@ public sealed partial class Lowering {
             return new(As(Op(Arith.Add, q, Bit(up, U64)), I64, ConvertOp.Narrow));
         }
 
-        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved, Number[]? supplied = null) {
+        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved) {
             var t = type.Element;
-            if (supplied is null && divisor is null && f.Op == Form.Vector && f.Parts.All(p => p.Lanes == 1)) {
+            if (divisor is null && f.Op == Form.Vector && f.Parts.All(p => p.Lanes == 1)) {
                 var elements = f.Parts.Select(p => End(p, t, conversion, root: root, mode: mode)).ToArray();
                 return Emit(v => new Construct(v, elements), "vector", type);
             }
@@ -339,7 +341,7 @@ public sealed partial class Lowering {
             // In a multiply-add with an integral offset, only the low bit of the
             // offset affects the rounding of the product. Postpone the addition
             // until the answer is one word if even the two tie choices fit.
-            if (supplied is null && !root && divisor is null && type == Ty.Unit64.Pir &&
+            if (!root && divisor is null && type == Ty.Unit64.Pir &&
                 f is { Op: Form.Add or Form.Sub, A.Op: Form.Product, B.Op: Form.Read }
                 && f.A.To(scale) == new Step(1, scale) && f.B.To(scale) == new Step(1, 1)
                 && f.A.Bounds.Within(Formula.Times(Range.Of(I64), scale))) {
@@ -351,7 +353,7 @@ public sealed partial class Lowering {
             }
             // Translating by whole steps commutes with rounding except at a tie.
             // A fractional constant then needs no run-time division.
-            if (supplied is null && t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
+            if (t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
                 && f.A is { Op: Form.Read, Leaf.Type.Pir: var from } && from == type && f.B.Op == Form.Number) {
                 var offset = f.B.To(scale);
                 var rounded = offset.Round(f.B.Bounds.Low);
@@ -364,10 +366,15 @@ public sealed partial class Lowering {
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
             var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
             var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(Formula.Times(f.Bounds, step.N));
-            var terms = supplied ?? Numerators(f, fast, unsignedPair);
+            var terms = Numerators(f, fast, unsignedPair);
             var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
             var bits = Size(f.EndBits(step));
-            if (divisor is not null) bits = Math.Max(bits, Size(Formula.Width(Formula.Times(divisor.Range, step.D))));
+            var most = BigInteger.Zero;
+            if (divisor is not null) {
+                var by = Formula.Times(divisor.Range, step.D);
+                bits = Math.Max(bits, Size(Formula.Width(by)));
+                most = BigInteger.Max(BigInteger.Abs(by.Low), BigInteger.Abs(by.High));
+            }
             Value LaneEnd(int i) {
                 var n = terms[i % terms.Length];
                 Value FixedWord(Value word) => t.Kind == Kind.Fixed32
@@ -387,9 +394,9 @@ public sealed partial class Lowering {
                 n = Scale(n, step.N, unsignedPair ? 128 : bits);
                 Number result;
                 if (root) result = Root(n, step.D);
-                else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, false);
+                else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, most, false);
                 else if (step.D.IsPowerOfTwo) result = Shift(n, (int)step.D.GetBitLength() - 1, floor);
-                else result = Quotient(n, Num(step.D, bits), step.D, floor);
+                else result = Quotient(n, Num(step.D, bits), step.D, step.D, floor);
                 if (t.IsInt) {
                     if (mode == Mode.Sat) {
                         var limits = Range.Of(t);

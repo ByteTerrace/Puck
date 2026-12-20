@@ -46,6 +46,11 @@ into other modules as the plan binds them. Foreign and indirect calls charge onl
 the call. Saturate at `u64.MAX`. The model assumes memory in the first cache and
 jumps guessed right. It cannot refuse a plan.
 
+`puckc prices` says it for each function that std exports and each world's tick. [The board](prices.txt) has
+the nanoseconds of the last landing, and the command names what became dearer since. A view's length is its
+caller's, so such a function has a price for the call and one for each element. Whoever lands a change writes
+the board anew with `--keep`, so branches never meet in it.
+
 **Frame operations.** Count five commands per pass (begin, bind, push, draw, end).
 **Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee, into
 other modules as the plan binds them. Charge foreign and indirect calls 8 MiB, what Linux gives a thread, since a driver

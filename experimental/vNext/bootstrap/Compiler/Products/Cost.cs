@@ -36,8 +36,8 @@ public sealed class Cost(MachineCode code) {
     const int Returned = -1;
     /// <summary>Of a callee that is longer than the processor looks ahead, the time is found once.</summary>
     const ulong Long = 500;
-    /// <summary>So many turns or more are no count that anybody gave, but a counter's whole range.</summary>
-    const ulong Nobody = uint.MaxValue;
+    /// <summary>So many turns or more are no count that anybody gave, but a counter's whole range, or all that a view can have of elements of up to 4 KiB.</summary>
+    const ulong Nobody = uint.MaxValue / 4096;
 
     /// <summary>The turns that a loop is given whose count nobody can know; without it, its bound.</summary>
     public ulong? Elements { get; init; }

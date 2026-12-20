@@ -255,7 +255,7 @@ Worlds and nodes share a namespace. A world declares a rate dividing 50,400,
 seats, instances and a [budget](budget.md). Bind each input by name.
 Name repeated instances separately, as in `left: Lift(lever = pad)`.
 A renamed instance preserves identity with `Elevator(lever = pad) from Lift`.
-See [plan §4](plan.md#4-one-tick-in-order) for scheduling.
+Instances tick in the order the block lists them ([plan §4](plan.md#4-one-tick-in-order)).
 
 ## 9. Interfaces
 
