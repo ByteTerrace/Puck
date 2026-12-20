@@ -5,20 +5,20 @@ module Rates
 export struct Rate {
   /// How far it went in the last tick.
   step: fixed64 = 0
-  /// What is too little for a whole step yet.
-  rest: i64 = 0
+  /// What is too little for a whole step yet, below the ticks of a second.
+  rest: i64 in -4294967295..4294967296 = 0
 }
 /// A rate in the plane, with the members of `Rate`.
-export struct Rate2 { step: fixed64x2 = (0, 0) rest: i64x2 = (0, 0) }
+export struct Rate2 { step: fixed64x2 = (0, 0) rest: i64x2 in -4294967295..4294967296 = (0, 0) }
 /// A rate in space, with the members of `Rate`.
-export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 = (0, 0, 0) }
+export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 in -4294967295..4294967296 = (0, 0, 0) }
 /// A rate in turns, with the members of `Rate`.
-export struct Turn { step: unit64 = 0 rest: i64 = 0 }
+export struct Turn { step: unit64 = 0 rest: i64 in -4294967295..4294967296 = 0 }
 
-struct Share { whole: i64 rest: i64 }
+struct Share { whole: i64 rest: i64 in -4294967295..4294967296 }
 
 // Widen before adding, even a small remainder can carry past either end of i64.
-fn share(units: i64, hz: u32 in 1.., rest: i64) -> Share {
+fn share(units: i64, hz: u32 in 1.., rest: i64 in -4294967295..4294967296) -> Share {
   let divisor = i128(hz)
   let total = i128(units) + i128(rest)
   return Share(whole = i64(clamp(total / divisor)), rest = i64(total % divisor))

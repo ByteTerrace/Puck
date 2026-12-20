@@ -223,27 +223,13 @@ public sealed partial class Lowering {
             return CompareNumbers(c.Op, Of(x), Of(y));
         }
 
-        // A shift and a bias, when even the biased sum fits. For an unbounded sum,
-        // test whether the high word is just the sign and add the carry *after* shifting.
-        Value ShiftToWord(Value n, int shift, bool held, bool biasFits) {
-            if (n.Type == I64 && biasFits) {
-                var odd = Op(Arith.And, Op(Arith.Shr, n, shift), 1);
-                return Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, n, (1L << (shift - 1)) - 1), odd), shift);
-            }
-            var low = As(n, I64);
+        // A sum of one word, shifted: by a bias where even the biased sum fits, and else with the carry added after the shift.
+        Value WordShifted(Value n, int shift, bool biasFits) {
             var half = 1L << (shift - 1);
-            Value Rounded(Value q, Mode mode) {
-                var carry = Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, Op(Arith.And, low, 2 * half - 1), half - 1), Op(Arith.And, q, 1)), shift);
-                return Op(Arith.Add, q, carry, mode);
-            }
-            Value Common() => Rounded(Op(Arith.Shr, low, shift), Mode.Wrap);
-            Value WideAnswer() => Rounded(As(Op(Arith.Shr, n, shift), I64), Mode.Sat);
-            if (n.Type == I64) return Common();
-            if (!held) return WideAnswer();
-            var high = As(Op(Arith.Shr, n, 64), I64);
-            return Chosen(Test(Cmp.Eq, high, Op(Arith.Shr, low, 63)), Ty.I64, () => [Common()], () =>
-                Chosen(Test(Cmp.Gt, Op(Arith.Add, As(high, U64), half), Integer(U64, 2 * half - 1)), Ty.I64,
-                    () => [Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)], () => [WideAnswer()]))[0];
+            var q = Op(Arith.Shr, n, shift);
+            var odd = Op(Arith.And, q, 1);
+            return biasFits ? Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, n, half - 1), odd), shift)
+                : Op(Arith.Add, q, Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, Op(Arith.And, n, 2 * half - 1), half - 1), odd), shift), Mode.Wrap);
         }
 
         // Quotient and remainder of magnitudes, by a divisor of at most `most`. Three words by one are two divisions, the remainder of the
@@ -520,7 +506,7 @@ public sealed partial class Lowering {
                     if (n.Bits == 128 && (shift >= 32 || !held)) {
                         return FixedWord(RoundedPair(n.Low, shift, held, bits > 128));
                     }
-                    return FixedWord(ShiftToWord(n.Low, shift, held, bits == 64));
+                    return FixedWord(n.Bits == 128 ? MostlyWord(n.Low, shift, bits > 128) : WordShifted(n.Low, shift, bits == 64));
                 }
                 var constant = !root && divisors is null && !step.D.IsPowerOfTwo;
                 var quick = constant ? ByFraction(n, f.Bounds, step, floor) : null;
@@ -560,15 +546,28 @@ public sealed partial class Lowering {
             return Emit(v => new Construct(v, lanes), "vector", type);
         }
 
-        Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) {
+        // Most sums of places fit one word when they are biased, and then one shift is all.
+        Value MostlyWord(Value pair, int shift, bool saturated) {
+            var biased = Biased(pair, shift, Mode.Wrap);
+            var word = As(biased, I64);
+            Value Fixed64(Value raw) => As(raw, PType.Fixed64, ConvertOp.Raw);
+            return Chosen(Test(Cmp.Eq, As(Op(Arith.Shr, biased, 64), I64), Op(Arith.Shr, word, 63)), Ty.Fixed64, () => [Fixed64(Op(Arith.Shr, word, shift))], () => {
+                var cut = As(Op(Arith.Shr, biased, shift), I64, ConvertOp.Narrow);
+                // The bias may carry a pair out that is held at its greatest.
+                return [Fixed64(saturated ? Take(Test(Cmp.Lt, biased, pair), Integer(I64, long.MaxValue), cut) : cut)];
+            })[0];
+        }
+
+        Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) =>
+            // A carry out of the pair already puts the answer past the positive end.
+            As(Op(Arith.Shr, Biased(pair, shift, saturate ? Mode.Sat : Mode.Wrap, parity, sticky), shift), I64, held ? ConvertOp.Narrow : ConvertOp.Wrap);
+
+        Value Biased(Value pair, int shift, Mode mode, Value? parity = null, Value? sticky = null) {
             var bottom = As(pair, U64);
             var odd = sticky is null ? Op(Arith.And, Op(Arith.Shr, bottom, shift), 1)
                 : Bit(Test(Cmp.Ne, Op(Arith.Or, sticky, Op(Arith.And, bottom, 1L << shift)), Integer(U64, 0)), U64);
             if (parity is not null) odd = Op(Arith.Xor, odd, parity);
-            var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
-            // A carry out of the pair already puts the answer past the positive end.
-            var biased = Op(Arith.Add, pair, As(bias, I128), saturate ? Mode.Sat : Mode.Wrap);
-            return As(Op(Arith.Shr, biased, shift), I64, held ? ConvertOp.Narrow : ConvertOp.Wrap);
+            return Op(Arith.Add, pair, As(Op(Arith.Add, odd, (1L << (shift - 1)) - 1), I128), mode);
         }
     }
 }
