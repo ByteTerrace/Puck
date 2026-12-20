@@ -140,6 +140,8 @@ by hash from a signed release. The program stays pinned as long as the slot uses
 The platform thread owns the window. The frame thread waits for its start, then for a frame slot and acquisition
 (100 ms each). Skip on timeout. Record passes using the prepared program and
 the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
+A plan with the schema of the one drawn is drawn at once by its program. For any other, draw the plan before from its own region
+until the new program is prepared.
 On recording or submission allocation failure keep the acquired image and signalled semaphore for retry. Only a successful
 submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
 again. Never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
