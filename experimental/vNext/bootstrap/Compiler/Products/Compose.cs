@@ -127,6 +127,11 @@ public static class Composer {
             }
             return here.Count > 0 ? here[0] : implementers[0];
         }
+        // A tick's time goes through what it calls, as this plan binds it, by the lengths it gives (spec/budget.md §2).
+        var timed = new Dictionary<string, Cost>();
+        Cost Timed(ModuleProduct m) => timed.TryGetValue(m.Name, out var cost) ? cost : timed[m.Name] = new(m.Machine!, _ => 0) {
+            Others = e => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Timed(Target(m, x.Interface.BindingHash)) : null,
+        };
         // One mapped binding for each image bound one way: what an image imports comes before it.
         uint Entry(ModuleProduct m) {
             var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
@@ -166,7 +171,7 @@ public static class Composer {
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, stick, (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)StickLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
-                world.Instances.Aggregate(0UL, (sum, i) => sum + modules[i.Module].Time), 5UL * (ulong)(frame?.Passes.Count ?? 0),
+                world.Instances.Aggregate(0UL, (sum, i) => modules[i.Module] is { Tick: not Block.None } m ? X64.Zen2.Saturated(sum, Timed(m).Time("tick")) : sum), 5UL * (ulong)(frame?.Passes.Count ?? 0),
                 world.Instances.Select(i => modules[i.Module].Stack).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });

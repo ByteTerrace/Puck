@@ -535,12 +535,14 @@ public sealed partial class Checker {
         }
     }
 
+    static bool IsLength(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0].Text == "length" && ArgumentsOf(s) is [_];
+
     /// <summary><c>u64 in 0..length(items)</c> and <c>u64 in 0..n</c>: a result that ends at a parameter of its own function. Null where it is any other type.</summary>
     Ty? Ended(FunctionSymbol f, Syntax s) {
         if (s.Kind != SyntaxKind.RangedType || s.Nodes is not [var number, var first, var last]) {
             return null;
         }
-        var length = last.Kind == SyntaxKind.Invoke && last.Nodes[0].Text == "length" && ArgumentsOf(last) is [_];
+        var length = IsLength(last);
         var named = length ? ArgumentsOf(last)[0].Value : last;
         var at = named.Kind == SyntaxKind.Name ? f.Parameters.FindIndex(p => p.Name == named.Text) : -1;
         if (at < 0 || constants.ContainsKey(named.Text)) {

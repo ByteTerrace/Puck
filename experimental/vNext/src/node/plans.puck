@@ -183,7 +183,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   let code_room = more(p = &p, count = code_count * size(Code)) else { return Refusals.Why.room }
   let codes = claim(&[Code], code_room, code_count) else { return Refusals.Why.room }
   p.codes = codes
-  for i in 0..length(codes) bound 4294967295 {
+  for i in 0..length(codes) {
     // One image for each instruction set, sorted; v1 has x86-64 (1) alone.
     if Reader.entries(r = &r) != 1 or Reader.word(r = &r) != 1 { return Refusals.Why.code }
     codes[i].image = passed(p = &p, r = &r, count = 32)
@@ -195,7 +195,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   let block_room = more(p = &p, count = block_count * size(Block)) else { return Refusals.Why.room }
   let blocks = claim(&[Block], block_room, block_count) else { return Refusals.Why.room }
   p.blocks = blocks
-  for i in 0..length(blocks) bound 4294967295 {
+  for i in 0..length(blocks) {
     let block = &blocks[i]
     block.key = passed_text(p = &p, r = &r)
     block.aliases = Reader.half(r = &r)
@@ -216,14 +216,14 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   let step_room = more(p = &p, count = step_count * size(Step)) else { return Refusals.Why.room }
   let steps = claim(&[Step], step_room, step_count) else { return Refusals.Why.room }
   p.steps = steps
-  for i in 0..length(steps) bound 4294967295 { steps[i].block = Reader.word(r = &r) }
+  for i in 0..length(steps) { steps[i].block = Reader.word(r = &r) }
   p.previous = Reader.skip(r = &r, count = u64(Reader.entries(r = &r)) * 12)
 
   let seat_count = u64(Reader.entries(r = &r))
   let seat_room = more(p = &p, count = seat_count * size(Seat)) else { return Refusals.Why.room }
   let seats = claim(&[Seat], seat_room, seat_count) else { return Refusals.Why.room }
   p.seats = seats
-  for i in 0..length(seats) bound 4294967295 {
+  for i in 0..length(seats) {
     seats[i].key = passed_text(p = &p, r = &r)
     seats[i].layout = passed(p = &p, r = &r, count = 32)
     seats[i].offset = Reader.word(r = &r)
@@ -325,7 +325,7 @@ fn sound(p: &Plan) -> Refusals.Why {
     if p.run == none or entry.code == none { return Refusals.Why.plan_kind }
   }
   var end: u64 = 0
-  for i in 0..length(blocks) bound 4294967295 {
+  for i in 0..length(blocks) {
     let block = &blocks[i]
     if repeated(p = &p, i = i) { return Refusals.Why.unsorted }
     let offset = u64(block.offset)
@@ -378,9 +378,9 @@ fn next_key(r: &Reader.Cursor, first: bool) -> [u8] {
 fn sealable(p: &Plan) -> bool {
   let codes = p.codes
   var left = length(codes)
-  for round in 0..length(codes) bound 4294967295 {
+  for round in 0..length(codes) {
     var sealed: u64 = 0
-    for i in 0..length(codes) bound 4294967295 {
+    for i in 0..length(codes) {
       if codes[i].sealed != 0 { continue }
       var ready = true
       for s in 0..codes[i].slot_count bound 4294967295 {
@@ -405,17 +405,17 @@ fn ordered(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
   let steps = p.steps
   if length(steps) + 1 != length(blocks) { return Refusals.Why.order }
-  for i in 0..length(steps) bound 4294967295 {
+  for i in 0..length(steps) {
     let block = &blocks[steps[i].block] else { return Refusals.Why.order }
     if steps[i].block == 0 or block.pending != 0 { return Refusals.Why.order }
     block.pending = 1
   }
-  for i in 0..length(steps) bound 4294967295 {
+  for i in 0..length(steps) {
     let block = &blocks[steps[i].block] else { return Refusals.Why.order }
     for k in 0..block.read_count bound 4294967295 {
       let at = word(p = &p, list = block.reads, i = k)
       var held = false
-      for n in 0..length(blocks) bound 4294967295 {
+      for n in 0..length(blocks) {
         if at < blocks[n].offset or u64(at) >= u64(blocks[n].offset) + u64(blocks[n].bytes) { continue }
         if blocks[n].pending != 0 { return Refusals.Why.order }
         held = true
@@ -436,7 +436,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if not inside(r = &r, source = p.arena, to = world) { return Refusals.Why.outside }
   }
   let seats = p.seats
-  for i in 0..length(seats) bound 4294967295 {
+  for i in 0..length(seats) {
     if seats[i].offset >= world { return Refusals.Why.outside }
     if i > 0 {
       let key = text(p = &p, at = seats[i].key)
@@ -517,7 +517,7 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
 export fn input_most(p: &Plan) -> u64 {
   let seats = p.seats
   var most: u64 = 51
-  for i in 0..length(seats) bound 4294967295 { most = wrap(most + 4 + u64(seats[i].bytes)) }
+  for i in 0..length(seats) { most = wrap(most + 4 + u64(seats[i].bytes)) }
   return most
 }
 
@@ -558,7 +558,7 @@ export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u
   store(u32, words, p.arena)
   store(u32, words[4..], wrap(u32(length(blocks))))
   Sha256.update(h = &h, data = words)
-  for i in 0..length(blocks) bound 4294967295 {
+  for i in 0..length(blocks) {
     let key = text(p = &p, at = blocks[i].key)
     store(u16, words, wrap(u16(length(key))))
     Sha256.update(h = &h, data = words[0..2])
@@ -577,7 +577,7 @@ export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u
 export fn surroundings(p: &Plan) -> u64 {
   let blocks = p.blocks
   var total: u64 = 0
-  for i in 1..length(blocks) bound 4294967295 {
+  for i in 1..length(blocks) {
     total = wrap(total + size(Env) + (u64(blocks[i].read_count) + u64(blocks[i].write_count)) * 8)
   }
   return total
@@ -587,7 +587,7 @@ export fn surroundings(p: &Plan) -> u64 {
 export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   let steps = p.steps
   var at = envs
-  for i in 0..length(steps) bound 4294967295 {
+  for i in 0..length(steps) {
     let block = &p.blocks[steps[i].block] else { return }
     steps[i].self = base + block.offset
     steps[i].env = at
@@ -610,7 +610,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
 /// Runs tick `t` of every instance, in the plan's order.
 export fn advance(p: &Plan, t: u64) {
   let steps = p.steps
-  for i in 0..length(steps) bound 4294967295 {
+  for i in 0..length(steps) {
     Env(steps[i].env).tick = t
     if steps[i].call != null { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
   }
