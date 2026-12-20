@@ -1241,12 +1241,29 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
-            var (a, b) = Pair(l, r, want, arith, asItIs.Contains(s));
-            if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < 128
-                && !new Range(a.Range.Low << (int)by, a.Range.High << (int)by).Within(Range.Of(held))) {
-                return Bad("T002", s.Span, $"these numbers make up to {a.Range.High << (int)by}, and {a.Type} does not hold it", Stand(s.Span, l.Text));
+            Expr Made() {
+                var (a, b) = Pair(l, r, want, arith, asItIs.ContainsKey(s));
+                if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < 128
+                    && !new Range(a.Range.Low << (int)by, a.Range.High << (int)by).Within(Range.Of(held))) {
+                    return Bad("T002", s.Span, $"these numbers make up to {a.Range.High << (int)by}, and {a.Type} does not hold it", Stand(s.Span, l.Text));
+                }
+                if (asItIs.ContainsKey(s)) {
+                    var (x, y) = (Said(l, a), Said(r, b));
+                    asItIs[s] = x is null || y is null || x == y ? x ?? y : Ty.Unknown;
+                }
+                return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s));
             }
-            return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.Contains(s));
+            if (failing is null || wrapping || mode != Mode.Proved || asItIs.ContainsKey(s)) {
+                return Made();
+            }
+            // Where an else stands after it, the whole is worked out as it is, and what its type does not hold goes there.
+            var outer = asItIs;
+            asItIs = [];
+            AsItIs(s);
+            var made = Made();
+            var of = asItIs.GetValueOrDefault(s);
+            asItIs = outer;
+            return of == Ty.Unknown ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1271,7 +1288,24 @@ public sealed partial class Checker {
     }
 
     /// <summary>The sums, differences, products, quotients, remainders, masks and right shifts that are worked out as they are, without their type's ends.</summary>
-    readonly HashSet<Syntax> asItIs = [];
+    /// With each stands the type that its names have, null where it has none, or <see cref="Ty.Unknown"/> where they have several.
+    Dictionary<Syntax, Ty?> asItIs = [];
+
+    /// <summary>The type that a side of a sum has by its names; a bare number has none.</summary>
+    Ty? Said(Syntax s, Expr e) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } ? Said(s.Nodes[0], e) : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
+
+    /// <summary>A whole number in this type where that holds it; the else is taken where it does not.</summary>
+    Expr Held(Expr e, Ty type) {
+        var full = Range.Of(type.Pir!);
+        if (!e.Range.Within(full)) {
+            var (store, name) = Keep(e);
+            ahead!.Add(store);
+            if (e.Range.Low < full.Low) Fail(new Comparison(Cmp.Ge, name, Constant(e.Type, full.Low)));
+            if (e.Range.High > full.High) Fail(new Comparison(Cmp.Le, name, Constant(e.Type, full.High)));
+            e = ReadPlace(name.Place);
+        }
+        return In(e, type);
+    }
 
     /// <summary>Refuses what only a type gives a meaning where no operand has one; null where one does, or where these are the names of an enum.</summary>
     Expr? Typeless(Syntax s, string what, Ty? want) {
@@ -1319,7 +1353,7 @@ public sealed partial class Checker {
         if (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) {
             AsItIs(s.Nodes[0]);
         } else if (s is { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr && !s.Has("and") && !Doubled(s)) {
-            asItIs.Add(s);
+            asItIs.TryAdd(s, null);
             AsItIs(s.Nodes[0]);
             AsItIs(s.Nodes[^1]);
         }
@@ -1592,9 +1626,9 @@ public sealed partial class Checker {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
                 // Below nothing there is nothing, as a timer wants it; what a number does past its other end only its author knows.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
-                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there{(type.Type.IsVector ? "" : $", or {Asks(a, b)}")}", Replace(all, $"sat({Text(all)})"));
+                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there{(type.Type.IsVector ? "" : $", or {Asks(a, b)}, or give the let or the assignment an else")}", Replace(all, $"sat({Text(all)})"));
                 }
-                return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Stand(all, $"wrap({Text(all)})"));
+                return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, {(type.Type.IsVector ? "" : "give the let or the assignment an else, ")}or write wrap(...) or sat(...)", Stand(all, $"wrap({Text(all)})"));
             }
         }
         if (exact.Within(full)) {
