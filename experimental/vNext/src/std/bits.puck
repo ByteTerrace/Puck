@@ -99,3 +99,18 @@ example {
   ceil_power(x = 17) == 32
   ceil_power(x = all) == 0
 }
+
+/// Turns a word end for end: the lowest bit becomes the highest.
+export fn reverse(x: u64) -> u64 {
+  var v = x
+  for i in 0..3 {
+    let m = fermat(k = i)
+    let n = u64(1 << i)
+    v = ((v & m) << n) | ((v >> n) & m)
+  }
+  return bswap(v)
+}
+
+example {
+  reverse(x = 3) == 0xC000000000000000
+}

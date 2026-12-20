@@ -1,0 +1,95 @@
+/// Putting things in order by a number. Things of the same number stay in the order they had.
+module Sorts
+
+fn insert(keys: &[u64], ids: &[u32]) -> bool {
+  for i in 1..length(keys) bound 16 {
+    let key = keys[i]
+    let id = ids[i] else { return false }
+    var j = i
+    while j > 0 bound 16 {
+      let left = keys[j - 1] else { return false }
+      if left <= key { break }
+      keys[j] = left else { return false }
+      ids[j] = ids[j - 1] else { return false }
+      j = j - 1
+    }
+    keys[j] = key else { return false }
+    ids[j] = id else { return false }
+  }
+  return true
+}
+
+fn digit(key: u64, place: u64 in 0..8) -> u64 in 0..256 { return (key >> (place * 8)) & 255 }
+
+// Where each digit's things begin, and then one walk forward, so that what lower digits put in order stays so.
+fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], place: u64 in 0..8) -> bool {
+  let starts = stack([u64; 256])
+  for i in 0..length(keys) bound 4294967295 {
+    let d = digit(key = keys[i], place = place)
+    starts[d] = wrap(starts[d] + 1)
+  }
+  var sum: u64 = 0
+  for d in 0..256 {
+    let count = starts[d]
+    starts[d] = sum
+    sum = wrap(sum + count)
+  }
+  for i in 0..length(keys) bound 4294967295 {
+    let d = digit(key = keys[i], place = place)
+    let at = starts[d]
+    starts[d] = wrap(at + 1)
+    to[at] = keys[i] else { return false }
+    to_ids[at] = ids[i] else { return false }
+  }
+  return true
+}
+
+/// Sorts `keys` from the least to the greatest and takes `ids` along, the numbers of the things that the keys are of.
+/// Above 16 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
+/// too short. It walks once for each byte in which keys differ, so it costs the same however disordered they are.
+export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
+  let n = length(keys)
+  if n != length(ids) { return false }
+  if n <= 16 { return insert(keys = keys, ids = ids) }
+  let other = room[0..n] else { return false }
+  let other_ids = room_ids[0..n] else { return false }
+  let first = keys[0]
+  var differ: u64 = 0
+  for i in 1..n bound 4294967295 { differ = differ | (keys[i] ^ first) }
+  var away = false
+  for place: u64 in 0..8 {
+    if digit(key = differ, place = place) == 0 { continue }
+    let done = if away then scatter(keys = other, ids = other_ids, to = keys, to_ids = ids, place = place)
+        else scatter(keys = keys, ids = ids, to = other, to_ids = other_ids, place = place)
+    if not done { return false }
+    away = not away
+  }
+  if away {
+    for i in 0..n bound 4294967295 {
+      keys[i] = other[i] else { return false }
+      ids[i] = other_ids[i] else { return false }
+    }
+  }
+  return true
+}
+
+// Twenty things with the numbers 0 and 1 by turns: the even ones come first, each half in the order it had.
+fn evens_first() -> bool {
+  let keys = stack([u64; 20])
+  let ids = stack([u32; 20])
+  let room = stack([u64; 20])
+  let room_ids = stack([u32; 20])
+  for i in 0..20 {
+    keys[i] = u64(i & 1)
+    ids[i] = i
+  }
+  return by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+      and ids[0] == 0
+      and ids[9] == 18
+      and ids[10] == 1
+      and ids[19] == 19
+}
+
+example {
+  evens_first()
+}
