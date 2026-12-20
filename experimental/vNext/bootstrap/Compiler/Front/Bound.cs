@@ -37,7 +37,12 @@ public abstract record Expr(Ty Type) {
 
 /// <summary>A constant, one entry per lane, as PIR holds its bits.</summary>
 public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
-public sealed record Read(Place Place) : Expr(Place.Type);
+public sealed record Read(Place Place) : Expr(Place.Type) {
+    /// <summary>Where the source names it, for a reference.</summary>
+    public Span? At { get; init; }
+}
+/// <summary>The address of the struct that a name of an enum holds, and where the source takes it: a reference to it ends where another name may be written.</summary>
+public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty.Enum Of, string Text, Span Span) : Expr(To) { public override bool Eager => Address.Eager; }
 /// <summary>The start of a field held in place, in the tick's block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary><c>&amp;state</c>: a tick's own state, given to a function of its module. The fields that the tick keeps as values are in memory for the call, and read again after it.</summary>
@@ -155,7 +160,10 @@ public sealed record Fault(Expr At) : Statement;
 public sealed record Break : Statement;
 public sealed record Continue : Statement;
 /// <summary>What is run for its effect: a call, or an atomic whose word nobody wants.</summary>
-public sealed record Do(Expr Call) : Statement;
+public sealed record Do(Expr Call) : Statement {
+    /// <summary>The type of what a copy writes word by word.</summary>
+    public Ty? Overwrites { get; init; }
+}
 public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement;
 
 // ---- a module

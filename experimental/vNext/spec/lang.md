@@ -305,7 +305,7 @@ inequality are defined. Ordering is absent.
 A name may hold a value: `enum At { shelf deck(u8 in 0..4) go(Go) }`, a number, vector,
 bool, enum or a struct of them without arrays. Two values belong in a struct. Write
 `at = .deck(3)`. `==` compares the name and what it holds together. What a name holds is
-taken out in its arm, as a copy: `match at { shelf { } deck(d) { n = u32(d) } go { } }`.
+taken out in its arm, as a copy (§11 for the place itself): `match at { shelf { } deck(d) { n = u32(d) } go { } }`.
 A pass asks it by `match shown(at)` (§1).
 
 Where something outside gives the numbers, an enum has them, over a signed or
@@ -391,6 +391,13 @@ Bind references, fixed-length views and views containing views only as
 parameters or inferred `let` bindings. A function’s buffers must not
 escape through a return, a store or another argument to the same call.
 Views cannot occur in state, inputs, constants, cells or foreign calls.
+
+`if let b = &brick[i] { b.hits = 1 }` and `match &key[k].at { go(g) { g.far = 2 } ... }`
+name a struct that a `T?` or a name of an enum holds, where it stands. Other values
+are taken out as copies. Such a name ends at whatever may write an enum of that
+type, whichever index it has: an assignment, or a call that is given a writable
+place with one in it. Using it later is `E014`, and so is a call that is given both.
+It lies in an array or behind a reference, since a tick keeps other fields as values.
 See [ABI §1](abi.md) for exports.
 
 ## Form

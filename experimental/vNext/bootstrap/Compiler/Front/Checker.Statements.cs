@@ -189,6 +189,11 @@ public sealed partial class Checker {
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
             Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, problem, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
         }
+        if (ends) {
+            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 ? $"this names what '{place.Text}' holds, and the call is given that place to write as well; give it one of the two"
+                : $"{name} names what '{place.Text}' held, and that may be another now; take it again, or use it before", place.Text.Length == 0 ? [] : [Stand(place.Span, place.Text)]));
+            ends = false;
+        }
         said.Clear();
         if (!flow.Dead && f.Result != Ty.None) {
             // A last call that gives what the function does is most plainly its result.
@@ -705,6 +710,7 @@ public sealed partial class Checker {
             }
             Error("N011", root.Span, v.Kind switch {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
+                VariableKind.Local when taken.Contains(v) => $"'{name}' is what its arm took out, by its value; assign the whole that was asked, with another value in it",
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input when v.Type is Ty.Owner o => $"only '{o.Module}' writes its state; ask one of its functions",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
@@ -813,7 +819,14 @@ public sealed partial class Checker {
         if (s.Nodes.Count == 0) {
             return Seq<Statement>.Empty;
         }
-        var subject = Bind(s.Nodes[0], null);
+        // match &key[k].at { ... }: an arm names the struct that is there, where it stands.
+        var (asked, lies) = (s.Nodes[0], (MemoryRead?)null);
+        if (asked is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [var inner] }
+            && Unwrapped(() => BindPlace(inner, null, writable: true)) is MemoryRead { Only: false, Type: Ty.Enum { Holds: true, Optional: false } } there) {
+            (asked, lies) = (inner, there);
+            Turned(inner, Uses.Addresses);
+        }
+        var subject = lies ?? Bind(asked, null);
         // In a pass it stands where it is shown, and what a name holds is read there.
         var place = (subject as Sampled)?.Place;
         var of = (place?.Type ?? subject.Type) as Ty.Enum;
@@ -826,6 +839,13 @@ public sealed partial class Checker {
             of = null;
         }
         var made = new List<Statement>();
+        if (lies is not null) {
+            // Where it lies is kept, and the number that stands there first.
+            var (store, at) = Keep(lies.At);
+            made.Add(store);
+            lies = lies with { At = at };
+            subject = lies with { Type = of!.Bared };
+        }
         if (subject is not Read && of is not null) {
             place = place is null ? null : Steady(place, made);
             subject = place is null ? subject : ((Sampled)subject) with { Indices = place.Indices };
@@ -840,12 +860,16 @@ public sealed partial class Checker {
             Statement? first = null;
             if (arm.Child(SyntaxKind.Bindings)?.Token(TokenKind.Name) is { } named && Text(named.Span) is { Length: > 0 } text && text != "_") {
                 // Where what is asked is already refused, its name stands all the same, and nothing more is said of it.
-                holds = place is not null && value?.Of is not null ? NameFor(text, named.Span, Inside(place, value)) : new Variable(text, value?.Of ?? Ty.Unknown, VariableKind.Local, named.Span);
+                var struct_ = lies is not null ? value?.Of as Ty.Record : null;
+                holds = place is not null && value?.Of is not null ? NameFor(text, named.Span, Inside(place, value))
+                    : new Variable(text, struct_ is not null ? new Ty.Ref(struct_) : value?.Of ?? Ty.Unknown, VariableKind.Local, named.Span);
                 if (!shownAs.ContainsKey(holds)) {
                     Introduce(holds);
                     flow.Assign(holds);
+                    taken.Add(holds);
                 }
-                first = place is null && value?.Of is { } of ? Written(Whole(holds), new Taken(of, subject, value)) : null;
+                first = place is null && value?.Of is { } of_ ? Written(Whole(holds), lies is null ? new Taken(of_, subject, value)
+                    : struct_ is not null ? Held(lies.At, of!, value, s.Nodes[0].Span, asked.Text) : lies with { Type = of_, At = Past(lies.At, of!.Placed.Room) }) : null;
             }
             var body = arm.Child(SyntaxKind.Block) is { } block ? Statements(block, result) : Seq<Statement>.Empty;
             if (holds is not null) {
@@ -891,8 +915,11 @@ public sealed partial class Checker {
             Arm(others[0]);
         }
         flow = after ?? before;
-        return made.Concat(of is null || arms.Count == 0 ? Seq<Statement>.Empty : Arms(subject, place is null ? of : (Ty.Enum)subject.Type, arms)).ToArray();
+        return made.Concat(of is null || arms.Count == 0 ? Seq<Statement>.Empty : Arms(subject, (Ty.Enum)subject.Type, arms)).ToArray();
     }
+
+    /// <summary>The names that arms have given to what they took out.</summary>
+    readonly HashSet<Variable> taken = [];
 
     /// <summary>The names a match tries one after another. Past them it searches, which takes a step for each doubling and nests no deeper.</summary>
     const int Tried = 16;
@@ -901,7 +928,7 @@ public sealed partial class Checker {
     static Seq<Statement> Arms(Expr subject, Ty.Enum of, List<(List<BigInteger> Numbers, Seq<Statement> Body)> arms) {
         if (of.Holds) {
             // The number stands in the first byte, and is asked for as an enum's that holds nothing.
-            var bare = of with { Values = of.Values.Select(v => v with { Of = null }).ToArray() };
+            var bare = of.Bared;
             var name = Whole(new Variable("name", bare, VariableKind.Local, default));
             return Arms(new Read(name), bare, arms).Prepend(new Store(name, new Taken(bare, subject, null))).ToArray();
         }

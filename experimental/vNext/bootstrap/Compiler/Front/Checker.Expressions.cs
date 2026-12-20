@@ -551,7 +551,7 @@ public sealed partial class Checker {
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", StandAt(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
         }
-        return v.Type is not Ty.Ref r ? ReadPlace(Whole(v)) : module.Raw ? Remembered(r.Target, new Read(Whole(v)), span) : Through(r.Target, new Read(Whole(v)), false);
+        return v.Type is not Ty.Ref r ? ReadPlace(Whole(v)) : new Read(Whole(v)) { At = span } is var at && module.Raw ? Remembered(r.Target, at, span) : Through(r.Target, at, false);
     }
 
     /// <summary>How far past a variable's name its declared type reaches, so a fix can add a value after it.</summary>
@@ -907,6 +907,15 @@ public sealed partial class Checker {
         return value;
     }
 
+    /// <summary>A reference to the struct that a name holds in a place.</summary>
+    HeldPlace Held(Expr at, Ty.Enum of, Ty.Value name, Span span, string text) {
+        ends = true;
+        return new HeldPlace(new Ty.Ref((Ty.Record)name.Of!), Past(at, of.Placed.Room), of, text, span);
+    }
+
+    /// <summary>Whether the code being checked names what an enum holds, so that such names have to be followed to their end.</summary>
+    bool ends;
+
     // ---- operators
 
     Expr Unary(Syntax s, Ty? want, bool saturate = false) {
@@ -932,6 +941,22 @@ public sealed partial class Checker {
                 }
                 Turned(inner, Uses.Addresses);
                 return new Retyped(new Ty.Ref(target), place.At);
+            }
+            if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
+                if (only) {
+                    return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
+                }
+                if (!kept.Optional) {
+                    return Bad("T026", s.Span, $"{kept} is asked by match: 'match &{inner.Text} {{ ... }}', whose arms name what is there", Stand(s.Span, inner.Text));
+                }
+                if (kept.Some.Of is not Ty.Record there) {
+                    return Bad("T026", s.Span, $"what is there is {kept.Some.Of} and no struct, so take it by its value, and assign '{inner.Text}' whole", Replace(s.Span, inner.Text));
+                }
+                Turned(inner, Uses.Addresses);
+                return Once(m.At, at => new Build(new Ty.Maybe(new Ty.Ref(there)), new Expr[] { Held(at, kept, kept.Some, s.Span, inner.Text), new Comparison(Cmp.Ne, m with { Type = kept.Number, At = at }, Constant(kept.Number, 0)) }));
+            }
+            if (held is { Type: Ty.Enum { Holds: true } }) {
+                return Bad("T026", s.Span, $"'{inner.Text}' lies in no array, so take what it holds by its value, and assign {held.Name} whole", Replace(s.Span, inner.Text));
             }
             if (held is { Type: Ty.Record { InPlace: false } }) {
                 return Bad("T026", s.Span, $"'{inner.Text}' is passed by its value, and a function gives the new one back: {held.Name} = ...; only what lies in an array, or has one in it, is changed where it stands", Stand(s.Span, inner.Text));
