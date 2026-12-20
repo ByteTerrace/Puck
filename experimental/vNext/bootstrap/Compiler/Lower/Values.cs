@@ -18,7 +18,7 @@ namespace Puck.Compiler;
 /// carries and moves (Cocke and Kennedy, <i>An Algorithm for Reduction of Operator Strength</i>, CACM 1977).</item>
 /// </list>
 /// </summary>
-public sealed class Values {
+public sealed partial class Values {
     /// <summary>The addresses one loop may carry for its counters: each holds a register while the loop runs. A further one is scaled each time.</summary>
     const int Carried = 3;
     /// <summary>How far past a register an address may lie: a displacement is 32 bits, and what is added to it later stays inside them.</summary>
@@ -93,7 +93,10 @@ public sealed class Values {
         if (Constant(condition) is not null) {
             return Make(r, Here.Level);
         }
+        var known = facts.Count;
+        Learn(condition, holds);
         var made = Make(r, Here.Level, () => answers[condition.Name] = Literal(PType.Bool, holds ? 1 : 0, blocks.Count - 1));
+        facts.RemoveRange(known, facts.Count - known);
         answers.Remove(condition.Name);
         return made;
     }
@@ -198,6 +201,10 @@ public sealed class Values {
             }
             next = instead!;
         }
+        if (next is Compare compared && Decided(compared) is { } holds) {
+            next = new Const(compared.Result, new UInt128[] { holds ? 1u : 0u });
+        }
+        Describe(next);
         if (next is Select { Result.Type.IsVector: false } choice) {
             choices[choice.Result.Name] = choice;
         }
@@ -488,7 +495,14 @@ public sealed class Values {
             }
         }
         walks.Add(walk);
+        var known = facts.Count;
+        Turning(l, inits);
         var body = Make(l.Body, level);
+        facts.RemoveRange(known, facts.Count - known);
+        if (l.Ends && ((Next)body.Body[^1]) is { While: { } goes } last && Always(goes, body)) {
+            // It is proved to end, and never would: no run comes here, since what the branches around it say cannot all hold.
+            body = body with { Body = More(body.Body.Take(body.Body.Count - 1), [last with { While = Literal(PType.Bool, 0, blocks.Count - 1) }]) };
+        }
         walks.RemoveAt(walks.Count - 1);
         if (walk.Moving.Count == 0) {
             return l with { Inits = inits, Body = body };
@@ -499,6 +513,11 @@ public sealed class Values {
         return new Loop(More(l.Results, walk.Moving.Select(_ => Fresh(PType.Ptr))), l.Index, l.Bound, More(inits, walk.Moving.Select(m => m.Start)),
             new Region(More(ps, walk.Moving.Select(m => m.At)), More(body.Body.Take(body.Body.Count - 1), moves.Append<Instr>(end with { Values = More(end.Values, moves.Select(m => m.Result)) }))), l.Ends);
     }
+
+    /// <summary>Whether a condition holds on every way through the region that gives it.</summary>
+    bool Always(Value condition, Region r) => Constant(condition) is { } known ? !known.IsZero
+        : r.Body.OfType<If>().FirstOrDefault(i => i.Results.Contains(condition)) is { Else: { } other } x && x.Results.ToList().IndexOf(condition) is var k
+            && Always(((Yield)x.Then.Body[^1]).Values[k], x.Then) && Always(((Yield)other.Body[^1]).Values[k], other);
 
     /// <summary>What a turn adds to a parameter, as a constant modulo 2^64, when its next value is the body's own sum of the two.</summary>
     ulong? Step(Region body, Value p, Value next) {
