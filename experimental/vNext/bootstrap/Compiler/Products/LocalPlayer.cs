@@ -75,6 +75,16 @@ public static partial class LocalPlayer {
         && mean <= 25_000 && longest <= 100_000 && refreshes <= count + (count / 10);
 
     /// <summary>Runs one world locally. Zero <paramref name="ticks"/> watches edits, otherwise verify the checkpoint after that many additional headless ticks.</summary>
+    /// <summary>Opens the file that keeps a second player out of <paramref name="root"/> while this one runs.</summary>
+    static FileStream Alone(string family, string root) {
+        var path = Path.Combine(root, "running");
+        try {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        } catch (IOException) when (File.Exists(path)) {
+            throw new IOException($"World `{family}` is already running from `{root}`. Close its window first.");
+        }
+    }
+
     /// <param name="dice">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
     /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
     public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool frames, Shelf shelf) {
@@ -96,7 +106,7 @@ public static partial class LocalPlayer {
         if (names[0].Length is 0 or > 64) throw new IOException("World name must be 1 to 64 characters long");
         var family = names[0];
         var root = Directory.CreateDirectory(Path.Combine(output, "run", family)).FullName;
-        using var exclusive = new FileStream(Path.Combine(root, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var exclusive = Alone(family, root);
         var exists = InstallRecord.Files(root).Any(File.Exists);
         var record = exists ? InstallRecord.Of(root) : new InstallRecord();
         Require.That(record.Channel == "test" && record.Server == "" && record.Worlds.All(w => w.Of.Family == family)
@@ -109,14 +119,13 @@ public static partial class LocalPlayer {
         }
         var rolled = record.Worlds[0].Of.Nonce.TrimEnd('0').PadLeft(1, '0');
         if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"Existing world uses dice `{rolled}`; pass `--fresh --dice {dice}` to start a new world");
-        Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
         var saved = Last(root, record);
         Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "Requested tick count would overflow `u64`");
         var objects = Path.Combine(root, "objects");
         var session = new Session(shelf) { Cuts = true };
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
         var initial = session.Compile([.. snapshot.Values], true);
-        foreach (var d in initial.Said) Console.Error.WriteLine(d);
+        foreach (var d in initial.All.Concat(session.Unsaid(initial))) Console.Error.WriteLine(d);
         if (initial.All.Count != 0) return 1;
         var world = initial.Worlds.Single(w => w.World == family);
         // The node plan is stored as element 0 ahead of its artifact bytes.
@@ -146,6 +155,7 @@ public static partial class LocalPlayer {
         // When filtering launcher output, forward all lines except healthy frame reports.
         process.OutputDataReceived += (_, e) => { if (e.Data is { } line && !Smooth(line)) Console.WriteLine(line); };
         if (!process.Start()) throw new IOException("Failed to start the launcher executable");
+        Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
         if (process.StartInfo.RedirectStandardOutput) process.BeginOutputReadLine();
         shelf.Write();
         if (ticks == 0) {

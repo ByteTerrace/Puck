@@ -52,6 +52,10 @@ public sealed class Session(Shelf? shelf = null) {
     public IReadOnlyDictionary<string, WorldProduct> Running => running;
     public void Accept(WorldProduct world) => running[world.World] = world;
 
+    readonly HashSet<(string Path, string Code, string Of)> told = [];
+    /// <summary>Returns the remarks not returned before for the same text, so that a message at every save repeats none.</summary>
+    internal IEnumerable<Diagnostic> Unsaid(Compiled result) => result.Remarks.Where(d => told.Add((d.Source.Path, d.Code, d.Source.Slice(d.Span).ToString())));
+
     /// <summary>Allows local migrations to truncate arrays and clamp values to narrower ranges.</summary>
     public bool Cuts { get; init; }
 

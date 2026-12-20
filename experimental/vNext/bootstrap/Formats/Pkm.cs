@@ -189,7 +189,7 @@ public static class Binding {
                 Require.That(target.Interface == import.Interface, "PKM22", $"Code entry {e} slot {s} imports interface {import.Interface}, but target entry {slot.Target} provides {target.Interface}. Compose the plan again against the locked interface.");
                 Require.That(slot.Ordinal < target.Exports.Count, "PKM21", $"Code entry {e} slot {s} targets export ordinal {slot.Ordinal}, out of range for entry {slot.Target} ({target.Exports.Count} {(target.Exports.Count == 1 ? "export" : "exports")}). Compose the plan again.");
                 var export = target.Exports[(int)slot.Ordinal];
-                Require.That(export.Signature == import.Signature, "PKM23", $"Code entry {e} slot {s} expects signature {import.Signature}, but export {slot.Ordinal} has {export.Signature}. Recompile the importer against the interface.");
+                Require.That(export.Signature == import.Signature, "PKM23", $"Code entry {e} slot {s} expects signature {import.Signature}, but export {slot.Ordinal} has {export.Signature}. Rebuild both modules with the same compiler: their types differ, or where the call passes its values.");
             }
         }
     }
