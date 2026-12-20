@@ -51,7 +51,8 @@ public static class Prices {
             foreach (var w in made.Worlds) now.Add($"world {w.World}", new(new(Nanoseconds(w.Usual()), 0), new(Nanoseconds(w.Plan.Budget.TickTime), 0)));
             if (directory != Programs.Standard) continue;
             foreach (var m in made.Modules.Values) {
-                // A function with `usual` blocks is priced by them: each alone, as the copy that a caller gets.
+                // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
+                // calls, and the versions or calls it does not describe keep their price.
                 var blocks = Usuals.Price(made.Modules, m);
                 foreach (var b in blocks) {
                     if (b.Refused is { } why) {
@@ -70,10 +71,9 @@ public static class Prices {
                     now.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));
                     shares[line] = b.Shares;
                 }
-                bool Usual(string name) => blocks.Any(b => b.Function == name);
-                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && !Usual(f.Name))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
+                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
-                foreach (var g in m.Interface.Generics.Where(g => !Usual(g.Name))) {
+                foreach (var g in m.Interface.Generics) {
                     var (widest, _) = g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width);
                     foreach (var (choice, export) in g.Versions.Where(v => v.Choice.Kind == widest.Kind)) {
                     var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);

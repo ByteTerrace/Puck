@@ -61,9 +61,6 @@ example {
   spread3(x = 0x200000) == 0
 }
 
-// A world of cubes, 1,024 to a side, makes a cube's key from its place.
-usual(x: u32 in 0..1024) { spread3(x = x) }
-
 /// Packs bits 0, 3, ..., 60 of `x` into the low 21 bits of a `u32`, reversing `spread3`.
 export fn gather3(x: u64) -> u32 {
   var v = x & (triad(k = 0) >> 3)
@@ -72,9 +69,6 @@ export fn gather3(x: u64) -> u32 {
 }
 
 every(x: u64) { spread3(x = gather3(x = x)) == x & (triad(k = 0) >> 3) }
-
-// The same world finds the place of a cube from its key.
-usual(x: u64 in 0..1073741824) { gather3(x = x) }
 
 /// Returns `true` if `y` has a higher most-significant set bit than `x` (`lzcnt(y) < lzcnt(x)`).
 export fn above(x: u64, y: u64) -> bool { return (y & ~x) > x }
@@ -103,11 +97,6 @@ every(count: u32 in 0..=bits(T)) {
 example {
   low_mask(count = 5) == 31u8
   low_mask(count = 64) == 0xFFFFFFFFFFFFFFFFu64
-}
-
-// The first so many of 64 lamps are lit, none and all included.
-usual(count: u32 in 0..=64) {
-  let mask: u64 = low_mask(count = count)
 }
 
 /// Returns the minimum number of bits needed to represent `x` (`0` for `0`; `4` for `8..=15`).
@@ -139,9 +128,6 @@ every(x: T) {
   (p == 0) == (x == 0 or x > T(1) << T(bits(T) - 1))
   p == 0 or (popcount(p) == 1 and p >= x and p / 2 < x)
 }
-
-// Room for so many things.
-usual(x: u64 in 1..=4096) { ceil_power(x = x) }
 
 /// Reverses the 64 bits of `x`, swapping bit 0 with bit 63.
 export fn reverse(x: u64) -> u64 {
