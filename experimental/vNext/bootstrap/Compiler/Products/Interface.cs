@@ -30,7 +30,7 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
 /// own: <c>PUCKIFC 0D</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
-/// the module that declares it; its inputs in order with their types; its exports in ordinal order; its functions for several types, each
+/// the module that declares it; its inputs in order with their types, and behind all else those that are numbers; its exports in ordinal order; its functions for several types, each
 /// with what it is for every one; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
@@ -47,12 +47,14 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     // An implementation binds by the declared contract, also where it is raw and the contract is not, or has inputs of its own.
     public Digest BindingHash => contract?.Hash ?? Hash;
     ModuleInterface? contract;
-    internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own) => raw == usesRaw && own.Count == 0 ? this
-        : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics };
+    internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own, Seq<InterfaceConstant> numbers) => raw == usesRaw && own.Count == 0 && numbers.Count == 0 ? this
+        : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics, Numbers = numbers };
     /// <summary>What the byte behind the name says: whether it is raw, whether it implements a contract, and whether that one is raw.</summary>
-    const int IsRaw = 1, Implements = 2, OfRaw = 4;
+    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8;
     /// <summary>What a seat gives, or the module whose instance is asked.</summary>
     public Seq<(string Name, Ty Type)> Inputs => inputs;
+    /// <summary>The inputs that are numbers, with what each is where the world gives none; no values where it has to.</summary>
+    public Seq<InterfaceConstant> Numbers { get; init; } = Seq<InterfaceConstant>.Empty;
     public Seq<InterfaceExport> Exports => exports;
     /// <summary>The functions for several types that it exports, in the order of its source.</summary>
     public Seq<InterfaceGeneric> Generics { get; init; } = Seq<InterfaceGeneric>.Empty;
@@ -68,7 +70,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// <summary>What is left of it without such names.</summary>
     public ModuleInterface Without(IReadOnlySet<string> untold) => new(module, inputs, exports.Where(e => !untold.Contains(e.Name.Split(FunctionSymbol.Made)[0])).ToArray(),
         types.Where(t => !untold.Contains(t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).ToArray(), constants.Where(c => !untold.Contains(c.Name)).ToArray(), raw) {
-        contract = contract, Untold = untold, Generics = Generics.Where(g => !untold.Contains(g.Name)).ToArray(),
+        contract = contract, Untold = untold, Numbers = Numbers, Generics = Generics.Where(g => !untold.Contains(g.Name)).ToArray(),
     };
 
     /// <summary>Every name it exports: what a slip is near.</summary>
@@ -173,14 +175,16 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         foreach (var t in types) {
             rest.U32(Of(t));
         }
-        rest.U32(constants.Count);
-        foreach (var c in constants) {
-            rest.Str(c.Name).U32(Of(c.Type)).U32(c.Values.Count);
-            foreach (var v in c.Values) {
-                rest.U64((ulong)(v & ulong.MaxValue)).U64((ulong)(v >> 64));
+        foreach (var list in Numbers.Count > 0 ? new[] { constants, Numbers } : [constants]) {
+            rest.U32(list.Count);
+            foreach (var c in list) {
+                rest.Str(c.Name).U32(Of(c.Type)).U32(c.Values.Count);
+                foreach (var v in c.Values) {
+                    rest.U64((ulong)(v & ulong.MaxValue)).U64((ulong)(v >> 64));
+                }
             }
         }
-        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
     static void WriteNames(ByteWriter w, Seq<string> names) {
@@ -202,7 +206,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var flags = r.U8("raw");
-        Require.That(flags is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "invalid raw flag; compile the module again");
+        Require.That((flags & ~HasNumbers) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "invalid raw flag; compile the module again");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -239,19 +243,24 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         for (var n = r.U32("exported type count"); n > 0; n--) {
             types.Add(At(ref r, table));
         }
-        var constants = new List<InterfaceConstant>();
-        for (var n = r.U32("constant count"); n > 0; n--) {
-            var (name, type) = (r.Str("constant name", "PLN99"), At(ref r, table));
-            var values = new List<UInt128>();
-            for (var k = r.U32("constant length"); k > 0; k--) {
-                var low = r.U64("constant value");
-                values.Add(new UInt128(r.U64("constant value"), low));
+        InterfaceConstant[] Constants(ref ByteReader r) {
+            var list = new List<InterfaceConstant>();
+            for (var n = r.U32("constant count"); n > 0; n--) {
+                var (name, type) = (r.Str("constant name", "PLN99"), At(ref r, table));
+                var values = new List<UInt128>();
+                for (var k = r.U32("constant length"); k > 0; k--) {
+                    var low = r.U64("constant value");
+                    values.Add(new UInt128(r.U64("constant value"), low));
+                }
+                list.Add(new InterfaceConstant(name, type, values.ToArray()));
             }
-            constants.Add(new InterfaceConstant(name, type, values.ToArray()));
+            return [.. list];
         }
+        var constants = Constants(ref r);
+        var numbers = (flags & HasNumbers) == 0 ? [] : Constants(ref r);
         r.End("PLN99");
-        ModuleInterface Face(Seq<(string, Ty)> of, int raw) => new(module, of, exports.ToArray(), types.ToArray(), constants.ToArray(), (flags & raw) != 0) { Generics = generics.ToArray() };
-        return (flags & Implements) == 0 ? Face(inputs.ToArray(), IsRaw) : Face(Seq<(string, Ty)>.Empty, OfRaw).ForImplementation((flags & IsRaw) != 0, inputs.ToArray());
+        ModuleInterface Face(Seq<(string, Ty)> of, int raw) => new(module, of, exports.ToArray(), types.ToArray(), constants, (flags & raw) != 0) { Generics = generics.ToArray(), Numbers = (flags & Implements) == 0 ? numbers : [] };
+        return (flags & Implements) == 0 ? Face(inputs.ToArray(), IsRaw) : Face(Seq<(string, Ty)>.Empty, OfRaw).ForImplementation((flags & IsRaw) != 0, inputs.ToArray(), numbers);
     }
 
     static Ty At(ref ByteReader r, List<Ty> table) {

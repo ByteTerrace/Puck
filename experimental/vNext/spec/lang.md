@@ -377,6 +377,14 @@ binds an earlier instance and imports its module. Only the owner writes
 its state. `export state` permits direct reads, and `shown(keys.key)`
 in a pass.
 
+A number input such as `input speed: fixed64 in 0..=10 = 1.5` is given by the world, as in
+`fast: Lift(keys = Keys, speed = 3)`: a literal or a constant that a module exports. Without `=` each
+instance has to be given one. It is a number, a vector, a bool or an enum whose names hold nothing.
+`begin`, `tick` and a pass read it like a constant, and a function takes it as a parameter.
+The module is checked once, for the whole range. So no length, range or constant goes by it:
+take the most there can be, and `input count: u32 in 0..=12 = 6`. It is no state. Another number takes
+effect with the next plan, and what `begin` made of the old one stays.
+
 - Calling through an instance supplies the first `&State` argument
   implicitly. The call runs immediately and cannot return a view.
   Functions can take instances as parameters.

@@ -5,7 +5,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>What a name stands for inside code: each is one set of PIR values while the code runs.</summary>
-public enum VariableKind { Local, Parameter, State, Old, Input }
+public enum VariableKind { Local, Parameter, State, Old, Input, Number }
 
 public sealed class Variable(string name, Ty type, VariableKind kind, Span span, int index = 0) {
     public string Name { get; } = name;
@@ -16,7 +16,7 @@ public sealed class Variable(string name, Ty type, VariableKind kind, Span span,
     public int Index { get; } = index;
     /// <summary>Whether code after its declaration may assign it.</summary>
     public bool Mutable { get; init; }
-    /// <summary>For a field of another module's state, the input that this module asks it by.</summary>
+    /// <summary>For a field of another module's state, the input that this module asks it by; for a number as a shader is shown it, the number.</summary>
     public Variable? Of { get; init; }
     public override string ToString() => Name;
 }
@@ -135,6 +135,8 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
 public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At) {
     /// <summary>For a constant, all of its numbers in order, and for a table those of each element; the offset counts them.</summary>
     public UInt128[][]? Rows { get; init; }
+    /// <summary>The number that the world gives, where it is one.</summary>
+    public Variable? Number { get; init; }
 }
 /// <summary>A struct that is shown: it is no value but stands for its place, whose members are read where they are used.</summary>
 public sealed record ShownStruct(ShownPlace Place) : Expr(new Ty.Record(((Ty.Record)Place.Type).Name, [], ((Ty.Record)Place.Type).Home)) { public override bool Eager => false; }
@@ -290,6 +292,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public Syntax Syntax { get; } = syntax;
     public Source Source => Syntax.Tree.Source;
     public List<Variable> Inputs { get; } = [];
+    /// <summary>The inputs that are numbers, which the world gives each instance, and what each is where it gives none (spec/lang.md §3).</summary>
+    public List<(Variable Variable, Seq<UInt128>? Start)> Numbers { get; } = [];
     public List<FieldSymbol> Fields { get; } = [];
     public List<(string Name, Span Span)> Retired { get; } = [];
     public List<FunctionSymbol> Functions { get; } = [];

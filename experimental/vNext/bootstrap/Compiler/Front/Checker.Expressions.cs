@@ -561,6 +561,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in shownAs) { quiet.shownAs[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
+        quiet.module.Numbers.AddRange(module.Numbers);
         quiet.module.Cells.AddRange(module.Cells);
         return quiet;
     }
@@ -630,10 +631,12 @@ public sealed partial class Checker {
     const string PictureSize = "screen_size";
 
     IEnumerable<string> Visible() => locals.Keys.Concat(constants.Keys).Concat(where is Where.Shader ? [PictureSize] : [])
-        .Concat(where is Where.Tick ? module.Fields.Select(f => f.Variable.Name).Concat(module.Inputs.Select(i => i.Name)) : []);
+        .Concat(where is Where.Tick ? module.Fields.Select(f => f.Variable.Name).Concat(module.Inputs.Select(i => i.Name)) : [])
+        .Concat(where is Where.Tick or Where.Shader ? module.Numbers.Select(n => n.Variable.Name) : []);
 
     Variable? Find(string name) => locals.TryGetValue(name, out var v) ? v
-        : module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Variable ?? module.Inputs.FirstOrDefault(i => i.Name == name);
+        : module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Variable ?? module.Inputs.FirstOrDefault(i => i.Name == name)
+            ?? (constants.ContainsKey(name) ? null : module.Numbers.FirstOrDefault(n => n.Variable.Name == name).Variable);
 
     static Place Whole(Variable v) => new(v, 0, v.Type.Leaves.Count(), -1, v.Type);
 
@@ -649,8 +652,14 @@ public sealed partial class Checker {
             Noted(span, "", "state", v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span);
         }
-        if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick) {
+        if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick || v.Kind == VariableKind.Number && where is not (Where.Tick or Where.Shader)) {
             return OutOfReach(v, span);
+        }
+        if (v.Kind == VariableKind.Number) {
+            Noted(span, "", v.Name, null, Uses.Reads);
+            if (where == Where.Shader && !Fits(v.Type)) {
+                return Bad("E003", span, $"this is {v.Type}, and shaders have bool, i32, u32 and float32 only; show it", Replace(span, $"shown({v.Name})"));
+            }
         }
         if (v.Kind is VariableKind.State or VariableKind.Input) {
             Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
@@ -699,6 +708,9 @@ public sealed partial class Checker {
                 }
                 break;
             }
+            case not Where.Migrate when v.Kind == VariableKind.Number:
+                return Bad("N009", span, $"'{v.Name}' is what the world gives an instance, and a length, a range or a constant is one for all of them. Take the most there can be here, and let begin and tick go by the number, as with input count: u32 in 0..=12 = 6",
+                    Stand(span, v.Type is Ty.Plain { IsWhole: true } ? $"{v.Type.Domain.High}" : Zero(v.Type)));
         }
         return Bad("N009", span, $"'{v.Name}' is {what}, which only the tick reads", Stand(span, Zero(v.Type)));
     }

@@ -89,8 +89,9 @@ public sealed partial class Checker {
     /// <param name="answers">What this module's constants were worked out to before, which need not be done again.</param>
     /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
     /// <param name="settled">Whether its migrate is done or has nothing to come from, so that nobody looks at it.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null) {
-        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled };
+    /// <param name="given">What the world gives for its numbers: they are constants then, as whoever makes the code wants them. Null where every number is meant.</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {
             c.module.Silent = c.unsaid ?? (() => throw new InvalidOperationException($"'{c.Text(c.untold[0])}' in {c.module.Name} was refused without a word"));
@@ -122,7 +123,7 @@ public sealed partial class Checker {
 
     /// <summary>The module that an input asks; null where it is a seat's record, of another module or this one's own.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
-        input.Nodes.Count > 0 && input.Nodes[^1] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Language.Contains(name)
+        input.Nodes.Count > 0 && input.Nodes[0] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Language.Contains(name)
             && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
@@ -277,6 +278,37 @@ public sealed partial class Checker {
 
     string Fresh(string name) => Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n));
 
+    /// <summary>What a world gives for a number of a module: literals, and constants that modules export. Null where it was refused.</summary>
+    internal static Seq<UInt128>? NumberOf(Syntax value, Ty type, string name, IReadOnlyDictionary<string, ModuleInterface> modules, Diagnostics diagnostics) {
+        var c = new Checker(value, diagnostics, new Doors(modules, [.. modules.Keys]), null, null, null);
+        foreach (var m in modules.Keys) {
+            c.declared.Add(m, ("an import", default));
+            c.module.Imports.Add(m);
+        }
+        // Where it lies outside, that is said in the world's words.
+        if (c.ConstantExpression(value, type is Ty.Plain p ? p.Bare : type, $"'{name}'") is not { Type.IsUnknown: false } known) {
+            return null;
+        }
+        var lanes = Lanes(known, type);
+        if (type is Ty.Plain { Limits: { } within } of && lanes.Select(l => Literals.Value(of.Type.Element, l)).Where(n => n < within.Low || n > within.High).Select(n => (BigInteger?)n).FirstOrDefault() is { } outside) {
+            string Said(BigInteger n) => Bounds.Spell(of.Type.Kind, n);
+            c.Error("T002", value.Span, $"'{name}' takes {Said(within.Low)} to {Said(within.High)}, and this is {Said(outside)}", of.Type.IsVector ? Stand(value.Span, Zero(type)) : Stand(value.Span, Said(outside < within.Low ? within.Low : within.High)));
+            return null;
+        }
+        return lanes;
+    }
+
+    /// <summary>Every lane of a constant, also of one that the source says once for all.</summary>
+    static Seq<UInt128> Lanes(Expr known, Ty type) => Constants(known, type)[0] is var l && l.Count == type.Held!.Lanes ? l : Enumerable.Repeat(l[0], type.Held!.Lanes).ToArray();
+
+    static Literal Literally(Ty type, Seq<UInt128> lanes) => new(type, lanes) {
+        Range = type.Held!.IsFloat ? default : lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)),
+    };
+    Seq<Seq<UInt128>>? given;
+
+    /// <summary>Some value of a number's type: 0 where it has that.</summary>
+    internal static Seq<UInt128> Least(Ty type) => Enumerable.Repeat(type.HasZero ? 0 : type is Ty.Enum e ? Literals.Bits(e.Whole, e.Values[0].Number) : Literals.Bits(type.Held!.Element, type.Domain.Low), type.Held!.Lanes).ToArray();
+
     // ---- the module's items
 
     void NeedsRaw(Span span, string what = "a bare address", string instead = "pass a view [T] or &[T] instead") {
@@ -312,6 +344,13 @@ public sealed partial class Checker {
         foreach (var name in constants.Keys.ToList()) {
             Constant(name, constants[name].Span);
         }
+        for (var i = 0; i < module.Numbers.Count; i++) {
+            var (v, _) = module.Numbers[i];
+            if (items.First(s => s.Kind == SyntaxKind.Input && s.Token(TokenKind.Name, 1)?.Span == v.Span) is { Nodes: [_, var start] }
+                && ConstantExpression(start, v.Type, $"what '{v.Name}' is where the world gives nothing") is { Type.IsUnknown: false } known) {
+                module.Numbers[i] = (v, Lanes(known, v.Type));
+            }
+        }
         State(items);
         foreach (var g in generics.Values) {
             Checked(g);
@@ -322,7 +361,7 @@ public sealed partial class Checker {
             }
         }
         // Keep fields and inputs in Find for out-of-reach diagnostics, but reserve their names only where they are in scope.
-        foreach (var field in module.Fields.Select(f => f.Variable).Concat(module.Inputs)) {
+        foreach (var field in module.Fields.Select(f => f.Variable).Concat(module.Inputs).Concat(module.Numbers.Select(n => n.Variable))) {
             declared.Remove(field.Name);
         }
         foreach (var f in module.Functions.ToList()) {
@@ -335,7 +374,7 @@ public sealed partial class Checker {
         foreach (var field in module.Fields) {
             declared.Add(field.Variable.Name, ("a state field visible", field.Variable.Span));
         }
-        foreach (var input in module.Inputs) {
+        foreach (var input in module.Inputs.Concat(module.Numbers.Select(n => n.Variable))) {
             declared.Add(input.Name, ("an input visible", input.Span));
         }
         Once(items, SyntaxKind.Begin, "begin", s => {
@@ -384,10 +423,23 @@ public sealed partial class Checker {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
                 }
-                var type = asked is not null ? Asked(s.Nodes[^1]) : s.Nodes.Count > 0 ? Stored(s.Nodes[^1]) : Ty.Unknown;
+                var type = asked is not null ? Asked(s.Nodes[0]) : s.Nodes.Count > 0 ? Stored(s.Nodes[0]) : Ty.Unknown;
+                if (type is Ty.Plain { IsUnknown: false } or Ty.Enum { Holds: false, Optional: false }) {
+                    if (Declare(s.TextOf(n), "an input", n.Span)) {
+                        if (given is { } all) {
+                            constants.Add(s.TextOf(n), s);
+                            constantValues.Add(s.TextOf(n), Literally(type is Ty.Plain p ? p.Bare : type, all[module.Numbers.Count]));
+                        }
+                        module.Numbers.Add((new Variable(s.TextOf(n), type, VariableKind.Number, n.Span, module.Numbers.Count), null));
+                    }
+                    break;
+                }
+                if (s.Nodes.Count > 1) {
+                    Error("T009", s.Nodes[1].Span, $"only a number begins as something where the world gives none; '{s.TextOf(n)}' is given a seat or an instance", Replace(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
+                }
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat) {
-Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gives: a struct without arrays that is zeros at rest, or places for several, [T?; 4]; {type} is none of them", Stand(s.Span, ""));
+                    Error("T009", s.Nodes[0].Span, $"an input is a module to ask, what a seat gives, a struct without arrays that is zeros at rest, or places for several, [T?; 4], or a number, a bool or an enum that the world gives; {type} is none of them", Stand(s.Span, ""));
                     type = Ty.Unknown;
                 }
                 if (Declare(s.TextOf(n), "an input", n.Span)) {

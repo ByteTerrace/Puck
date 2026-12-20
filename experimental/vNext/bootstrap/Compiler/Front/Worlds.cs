@@ -7,7 +7,8 @@ public sealed record SeatSymbol(string Name, Ty Type, Span Span);
 public sealed record PortSymbol(string Name, Ty Type, string World, string Export, Span Span);
 public sealed record ExportSymbol(string Name, Ty Type, string Seat, Span Span);
 /// <summary>An instance: its key, its module, its earlier keys, and what each of the module's inputs is bound to, in input order.</summary>
-public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Span Span);
+/// <param name="Given">What it is given for each number of its module; null where the module's own word holds.</param>
+public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Seq<Seq<UInt128>?> Given, Span Span);
 
 /// <summary>A checked world or node: what the composer turns into a plan.</summary>
 public sealed class WorldSymbol(string name, Syntax syntax) {
@@ -205,16 +206,26 @@ public sealed partial class WorldChecker {
             return;
         }
         var bound = new Dictionary<string, string>(StringComparer.Ordinal);
+        var numbers = new Dictionary<string, Seq<UInt128>?>(StringComparer.Ordinal);
+        string[] takes = [.. face.Inputs.Select(x => x.Name), .. face.Numbers.Select(x => x.Name)];
         var sources = world.Seats.Select(s => s.Name).Concat(world.Ports.Select(p => p.Name)).ToList();
         var list = i.Child(SyntaxKind.Arguments);
         foreach (var a in list?.All(SyntaxKind.Argument) ?? []) {
             var name = a.Token(TokenKind.Assign) is not null ? a.Token(TokenKind.Name) : null;
             var value = a.Nodes[^1];
-            if (name is not { } n || face.Inputs.All(x => x.Name != a.TextOf(n))) {
+            if (name is not { } n || !takes.Contains(a.TextOf(n))) {
                 var given = name is { } g ? a.TextOf(g) : "";
-                var near = name is null ? face.Inputs.FirstOrDefault(x => !bound.ContainsKey(x.Name)).Name : Nearest.To(given, face.Inputs.Select(x => x.Name)) ?? face.Inputs.FirstOrDefault().Name;
+                var near = name is null ? takes.FirstOrDefault(x => !bound.ContainsKey(x)) : Nearest.To(given, takes) ?? takes.FirstOrDefault();
                 Error("W004", a.Span, name is null ? $"'{module}' takes its inputs by name" : $"'{module}' has no input '{given}'",
                     near is null ? Replace(list!.Value.Span, "()") : name is { } wrong ? Replace(wrong.Span, near) : Insert(a.Span.Start, $"{near} = "));
+                continue;
+            }
+            if (face.Numbers.FirstOrDefault(x => x.Name == a.TextOf(n)) is { } number) {
+                if (!bound.TryAdd(number.Name, value.Text)) {
+                    Error("T021", a.Span, $"'{number.Name}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
+                } else {
+                    numbers.Add(number.Name, Checker.NumberOf(value, number.Type, number.Name, modules.Where(m => m.Value is not null).ToDictionary(m => m.Key, m => m.Value!), diagnostics));
+                }
                 continue;
             }
             var asked = face.Inputs.First(x => x.Name == a.TextOf(n)).Type;
@@ -243,13 +254,14 @@ public sealed partial class WorldChecker {
                 Error("T021", a.Span, $"'{a.TextOf(n)}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
             }
         }
-        var unbound = face.Inputs.Where(x => !bound.ContainsKey(x.Name)).Select(x => x.Name).ToList();
+        var unbound = takes.Where(x => !bound.ContainsKey(x) && face.Numbers.FirstOrDefault(f => f.Name == x)?.Values.Count is null or 0).ToList();
         if (unbound.Count > 0) {
             if (!Told(i.Span)) {
                 var source = sources.FirstOrDefault();
-                string? Asks(string u) => face.Inputs.First(x => x.Name == u).Type is Ty.Owner { Module: var owner } ? world.Instances.FirstOrDefault(x => x.Module == owner)?.Key ?? owner : null;
+                string? Asks(string u) => face.Numbers.FirstOrDefault(x => x.Name == u) is { } number ? Checker.Zero(number.Type)
+                    : face.Inputs.First(x => x.Name == u).Type is Ty.Owner { Module: var owner } ? world.Instances.FirstOrDefault(x => x.Module == owner)?.Key ?? owner : null;
                 var text = string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}").Concat(unbound.Select(u => $"{u} = {Asks(u) ?? source ?? "pad"}")));
-                Error("W005", i.Span, $"input {string.Join(", ", unbound.Select(u => $"'{u}'"))} of '{module}' is bound to nothing; bind it to {(unbound.All(u => Asks(u) is not null) ? "an instance above" : "a seat or port")}",
+                Error("W005", i.Span, $"input {string.Join(", ", unbound.Select(u => $"'{u}'"))} of '{module}' is bound to nothing; bind it to {(unbound.All(u => face.Numbers.Any(x => x.Name == u)) ? $"a value of {string.Join(" and ", unbound.Select(u => face.Numbers.First(x => x.Name == u).Type))}" : unbound.All(u => Asks(u) is not null) ? "an instance above" : "a seat or port")}",
                     source is null && unbound.Any(u => Asks(u) is null) ? [Insert(i.Span.Start, "seat pad\n  "), Replace(list!.Value.Span, $"({text})")] : [Replace(list!.Value.Span, $"({text})")]);
             }
             return;
@@ -258,7 +270,7 @@ public sealed partial class WorldChecker {
         foreach (var w in was.Where(w => declared.TryGetValue(w, out _))) {
             Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, $"'{w}' names {declared[w]} in this world, so it cannot also be an earlier name", Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
-        world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), key.Span));
+        world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), face.Numbers.Select(x => numbers.GetValueOrDefault(x.Name)).ToArray(), key.Span));
     }
 
     /// <summary>The instance that another asks: one of its module, and above it, for the block is the order of time.</summary>
