@@ -72,11 +72,23 @@ public sealed partial class Checker {
         }
         var type = Ty.FromLayout(old.Type);
         var read = $"old.{old.Key}";
-        if (f.Variable.Type is Ty.Plain p && type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
-        if (Same(type, f.Variable.Type)) {
+        return Carry(type, f.Variable.Type, read);
+    }
+
+    static string Carry(Ty type, Ty to, string read) {
+        if (to is Ty.Plain p && type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
+        if (Same(type, to)) {
             return read;
         }
-        if (f.Variable.Type is Ty.Enum now) {
+        if (type is Ty.Record before && to is Ty.Record after) {
+            var parts = after.Members.Select(m => {
+                var old = before.Members.FirstOrDefault(o => m.Name == o.Name || m.Was.Contains(o.Name));
+                var value = old is null ? Zero(m.Type) : Carry(old.Type, m.Type, $"{read}.{old.Name}");
+                return $"{m.Name} = {value}";
+            });
+            return $"{after}({string.Join(", ", parts)})";
+        }
+        if (to is Ty.Enum now) {
             var (number, whole) = (type is Ty.Enum ? $"{type.Held}({read})" : read, type.Held);
             if (whole is not { IsInt: true, IsVector: false }) {
                 return Zero(now);
@@ -86,10 +98,10 @@ public sealed partial class Checker {
             var moved = type is Ty.Enum old2 ? old2.Values.Select(v => (v.Number, Now: now.Successor(v.Name))).Where(v => v.Now is not null && v.Now.Number != v.Number).ToList() : [];
             return string.Concat(moved.Select(v => $"if {number} == {v.Number} then {now}.{v.Now!.Name} else ")) + $"{now}({fits})";
         }
-        if (type is Ty.Enum numbers && f.Variable.Type.Scalar is { IsInt: true } plain) {
+        if (type is Ty.Enum numbers && to.Scalar is { IsInt: true } plain) {
             return Range.Of(numbers.Whole).Within(Range.Of(plain)) ? $"{plain}({read})" : $"sat({plain}({read}))";
         }
-        if (type.Pir is { } a && f.Variable.Type.Pir is { } b && a.Lanes == b.Lanes) {
+        if (type.Pir is { } a && to.Pir is { } b && a.Lanes == b.Lanes) {
             if (a.IsFixed && b.IsInt) {
                 return b.Kind == Kind.I64 ? $"round({read})" : $"sat(round({read}))";
             }
@@ -98,24 +110,33 @@ public sealed partial class Checker {
                 return Range.Of(a).Within(Range.Of(b)) ? cast : $"sat({cast})";
             }
         }
-        return ConvertText(type, f.Variable.Type, read);
+        return ConvertText(type, to, read);
     }
 
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
-        var lines = symbol.Fields.Select(f => {
-            if (!f.Variable.Type.InPlace) return $"  {f.Variable.Name} = {Carried(f, symbol, previous)}";
-            var old = previous.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
-            if (f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.InPlace) {
-                var from = Ty.FromLayout(b.Element);
-                var read = $"old.{old.Key}[i]";
-                if (a.Element is Ty.Plain p && p.Type == from.Pir && !from.Domain.Within(p.Domain)) read = p.Clamp(read);
-                if (Same(from, a.Element) || a.Element is Ty.Plain plain && plain.Type == from.Pir)
-                    return $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = {read} }}";
+        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
+            if (to is Ty.Array a && from is Ty.Array b) {
+                var i = depth == 0 ? "i" : $"i{depth}";
+                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1))
+                    yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
+            } else if (to is Ty.Record r && from is Ty.Record old && r.InPlace) {
+                foreach (var m in r.Members) {
+                    if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o)
+                        foreach (var line in InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth)) yield return line;
+                }
+            } else if (!to.InPlace) {
+                yield return $"{target} = {Carry(from, to, read)}";
             }
-            return $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
-        });
+        }
+        var lines = new List<string>();
+        foreach (var f in symbol.Fields) {
+            var name = f.Variable.Name;
+            if (!f.Variable.Type.InPlace) lines.Add($"  {name} = {Carried(f, symbol, previous)}");
+            else if (previous.Root.Fields.FirstOrDefault(x => x.Key == name || f.Was.Contains(x.Key)) is { } old)
+                lines.AddRange(InPlace(f.Variable.Type, Ty.FromLayout(old.Type), name, $"old.{old.Key}", 0).Select(line => "  " + line));
+        }
         return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
     }
 
