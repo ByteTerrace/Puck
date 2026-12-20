@@ -112,6 +112,9 @@ public sealed partial class Checker {
             return e;  // a match or a let goes on from its place
         }
         if (e.Type is Ty.Maybe maybe) {
+            if (failing is null && current.Result.IsBroken) {
+                return UnknownValue;  // a return may give it, where the function gives what may be none
+            }
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
                 return Bad("T032", span, "this may be none; put it in a let or assignment with an else that leaves", fix);
@@ -201,6 +204,9 @@ public sealed partial class Checker {
             return Over(q.Then);
         }
         IEnumerable<(Expr, BigInteger)> all = [(e, 0)];
+        if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
+            return Over(c.A);
+        }
         if (e is not Operate { Type: Ty.Plain { IsWhole: true } } o) {
             return all;
         }
@@ -208,13 +214,23 @@ public sealed partial class Checker {
         return o.Op switch {
             Arith.Min => [.. all, .. Over(o.A), .. Over(o.B)],
             Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Over(o.A)],
-            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A)],
+            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || o.B is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || o.A is Literal ? Less(o.B, -a.High) : []],
             _ => all,
         };
+    }
+
+    /// <summary>The high part of a product: where x is below 2^n, (x * y) >> n is less than y, or both are zero.</summary>
+    static IEnumerable<(Expr, BigInteger)> Scaled(Operate shift) {
+        if (shift is not { A: Operate { Op: Arith.Mul, Mode: Mode.Proved } of, B: Literal by } || of.A.Range.Low < 0 || of.B.Range.Low < 0) {
+            return [];
+        }
+        var whole = BigInteger.One << (int)by.Range.Low;
+        IEnumerable<(Expr, BigInteger)> Part(Expr x, Expr y) => x.Range.High < whole ? Over(y).Select(o => (o.At, o.Less + (y.Range.Low >= 1 ? 1 : 0))) : [];
+        return [.. Part(of.A, of.B), .. Part(of.B, of.A)];
     }
 
     /// <summary>What a number is at least, and by how much it is more at least: itself, and each side of a sum, by the least that the other side adds.</summary>
@@ -268,7 +284,7 @@ public sealed partial class Checker {
         var e = Unwrapped(() => Bind(s, Ty.U64));
         // Behind an else it has its name already.
         var value = e is Read { Place.Root: var root } && ahead is [.., Store { Place.Root: var last, Value: var given }] && last == root ? given : e;
-        while (value is Cast c) {
+        while (value is Cast c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             value = c.A;
         }
         sum = value is Operate { Mode: Mode.Proved, Op: Arith.Add } o ? o : null;
@@ -484,7 +500,7 @@ public sealed partial class Checker {
         var type = args[0].Value;
         var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
-            return diagnostics.Any ? UnknownValue : Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
+            return Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
         }
         Node(s.Span, "it says what lies at an address");
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
@@ -506,7 +522,7 @@ public sealed partial class Checker {
         var element = (Ty?)named;
         if (named is null) {
             if (Made(first) is not (var made, { } written)) {
-                return diagnostics.Any ? UnknownValue : Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
+                return Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
             }
             if (Whole(written, "a buffer's length") is not { } n) {
                 return UnknownValue;
@@ -608,6 +624,10 @@ public sealed partial class Checker {
     Statement? Copied(Expr target, Syntax left, Syntax right) {
         if (Entire(target) is { Writes: false } || target is MemoryRead { Only: true }) {
             Error("N011", left.Span, $"'{left.Text}' only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
+        }
+        if (target is not MemoryRead { Type: Ty.Record } && Entire(target) is null) {
+            Error("T011", left.Span, $"'{left.Text}' is {target.Type}, which names a place and is not assigned; assign its parts", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (Arrays(target, type => Like(Bind(right, type), type, right.Span, Stand(new Span(left.Span.Start, right.Span.End), "")), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {

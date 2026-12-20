@@ -45,7 +45,7 @@ public sealed partial class Words {
         SyntaxKind.Module => n.Exported, SyntaxKind.Interface => n.Kind == SyntaxKind.InterfaceFunction, _ => n.Kind == SyntaxKind.Export,
     });
 
-    static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue) : [];
+    static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Field) : [];
 
     // ---- the comments
 
@@ -74,16 +74,24 @@ public sealed partial class Words {
         }
     }
 
+    bool Lost(Span of) => tree.Lost.Any(l => l.Start <= of.End && (of.Start <= l.End || !tree.Source.Slice(new Span(l.End, of.Start)).Contains('\n')));
+    IEnumerable<Span> Items => tree.Root.Nodes.SelectMany(n => n.Nodes).Select(n => n.Span);
+
     void Check() {
         for (var i = 0; i < tree.Tokens.Count; i++) {
             if (tree.Tokens[i].Trivia < 3) {
                 continue;
             }
             foreach (var (aside, lines) in Comments(tree, i)) {
-                if ((aside ? beside : above).TryGetValue(aside ? i - 1 : i, out var place)) {
+                var stands = (aside ? beside : above).TryGetValue(aside ? i - 1 : i, out var place);
+                // Where the parser was lost, neither what a comment stands on is known nor what that has.
+                if (tree.Lost.Count > 0 && Lost(stands ? new Span(lines[0].Start, place.Item.Span.End) : Items.Append(lines[0]).First(s => s.Start <= lines[0].Start && lines[0].Start <= s.End))) {
+                    continue;
+                }
+                if (stands) {
                     Read(place, lines);
                 } else {
-                    diagnostics.Rewrite("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), "/// tells another module what an export, its module or a member is, and this stands on none of them; // is for who reads the code",
+                    diagnostics.Remark("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), "/// tells another module what an export, its module or a member is, and this stands on none of them; // is for who reads the code",
                         [.. lines.Select(l => new Edit(new Span(l.Start, l.Start + 3), "//"))]);
                 }
             }
@@ -139,7 +147,7 @@ public sealed partial class Words {
         }
         if (Checker.ImportsOf(p.Module).Any(i => i.Name == first)) {
             return path.Length == 1 || !faces.TryGetValue(first, out var face) || face is null
-                || (path.Length == 2 ? face.Names.Contains(path[1]) : Holds(face.Type(path[1]), path.AsSpan(2)));
+                || face.Untold.Contains(path[1]) || (path.Length == 2 ? face.Names.Contains(path[1]) : Holds(face.Type(path[1]), path.AsSpan(2)));
         }
         var at = first == Checker.NameOf(p.Module, 1) ? 1 : 0;
         if (at == path.Length || path.Length == 1 && Checker.Language.Contains(first)) {

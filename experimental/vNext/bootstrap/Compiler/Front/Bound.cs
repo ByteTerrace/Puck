@@ -16,6 +16,8 @@ public sealed class Variable(string name, Ty type, VariableKind kind, Span span,
     public int Index { get; } = index;
     /// <summary>Whether code after its declaration may assign it.</summary>
     public bool Mutable { get; init; }
+    /// <summary>For a field of another module's state, the input that this module asks it by.</summary>
+    public Variable? Of { get; init; }
     public override string ToString() => Name;
 }
 
@@ -261,12 +263,15 @@ public sealed class PassSymbol(string name) {
     public int Draw { get; set; } = 3;
     public int Instances { get; set; } = 1;
 
-    /// <summary>The state fields it shows and where each lies in the bytes that are copied for it, in state layout; what they take together.</summary>
-    public (Seq<(int Field, int Offset, int Size)> Fields, int Size) Shown(LayoutDescriptor? state) {
-        var (fields, end) = (new List<(int Field, int Offset, int Size)>(), 0);
-        foreach (var field in Samples.Select(s => s.Field.Index).Distinct().Order()) {
-            var (size, align) = Measure.Of(state!.Root.Fields[field].Type, LayoutRule.State);
-            fields.Add((field, Measure.Round(end, align), size));
+    /// <summary>
+    /// The state fields it shows, its own, whose input is -1, and those of the instances that its inputs ask, and where each lies in the bytes that are copied
+    /// for it, in state layout; what they take together.
+    /// </summary>
+    public (Seq<(int Input, int Field, int Offset, int Size)> Fields, int Size) Shown(LayoutDescriptor? state) {
+        var (fields, end) = (new List<(int Input, int Field, int Offset, int Size)>(), 0);
+        foreach (var field in Samples.Select(s => s.Field).DistinctBy(f => (f.Of?.Index, f.Index)).OrderBy(f => f.Of?.Index ?? -1).ThenBy(f => f.Index)) {
+            var (size, align) = Measure.Of(field.Of is null ? state!.Root.Fields[field.Index].Type : field.Type.ToLayout(), LayoutRule.State);
+            fields.Add((field.Of?.Index ?? -1, field.Index, Measure.Round(end, align), size));
             end = fields[^1].Offset + size;
         }
         return (fields.ToArray(), end);
@@ -288,6 +293,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
     /// <summary>What its constants were worked out to, by the hash of the function that was run and what it was given: the next check asks here first.</summary>
+    /// <summary>Tells what was refused where no word of it was: nothing that does not check passes for what does. Null where every word was said.</summary>
+    public Action? Silent { get; set; }
     public Dictionary<(Digest Body, string Given), BigInteger[][]> Answers { get; set; } = [];
     /// <summary>The type that each decimal of its text was given, by where it stands.</summary>
     public Dictionary<Span, Ty> Decimals { get; } = [];
@@ -296,8 +303,6 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public FunctionSymbol? Begin { get; set; }
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
-    /// <summary>What is said of a migrate whose work is done: the module is built without it.</summary>
-    public Diagnostic? Spent { get; set; }
     public FunctionSymbol? Entry { get; set; }
     /// <summary>Each name in its code that an item, an import or the host declares.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];

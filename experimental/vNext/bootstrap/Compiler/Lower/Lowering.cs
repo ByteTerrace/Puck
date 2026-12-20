@@ -86,10 +86,10 @@ public sealed partial class Lowering {
     static readonly PushBlock Frame = new("frame", 20, new PushMember[] {
         new(0, "now", PType.U32), new(4, "before", PType.U32), new(8, "between", PType.Float32), new(12, "width", PType.Float32), new(16, "height", PType.Float32),
     });
-    bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State!).Size > 0;
+    bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State).Size > 0;
 
     /// <summary>Where a field lies in the bytes that are copied for the pass.</summary>
-    int ShownAt(int field) => drawn!.Shown(module.State!).Fields.First(f => f.Field == field).Offset;
+    int ShownAt(Variable field) => drawn!.Shown(module.State).Fields.First(f => (f.Input, f.Field) == (field.Of?.Index ?? -1, field.Index)).Offset;
 
     static Seq<Binding?> Unbound(int n) => new Binding?[n];
 
@@ -120,11 +120,10 @@ public sealed partial class Lowering {
         b.Parameter("env", PType.Ptr);
         b.Old = old;
         b.State = made;
-        // What it returns before assigning keeps what was derived for it, or its default: both stand there already.
+        // What it does not assign, or returns before assigning, keeps what was derived for it, or its default: both stand there already.
         var returns = f.Body.Any(Body.MayReturn);
-        // A field that only the arms of an if or a match assign has a value after them, so it has one before.
         foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace && (returns || !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable)))) {
-            b.Set(field.Variable, returns ? b.LoadAll(module.State!, field.Variable.Index, field.Variable.Type, made) : b.Zeros(field.Variable.Type));
+            b.Set(field.Variable, b.LoadAll(module.State!, field.Variable.Index, field.Variable.Type, made));
         }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace)) {
@@ -851,7 +850,7 @@ public sealed partial class Lowering {
                 var bytes = Emit(v => new Binary(v, Arith.Mul, Mode.Wrap, at, Constant(PType.U32, (uint)stride)), "t", PType.U32);
                 past = past is null ? bytes : Emit(v => new Binary(v, Arith.Add, Mode.Wrap, past, bytes), "t", PType.U32);
             }
-            return (owner.ShownAt(s.Field.Index) + s.Offset, past);
+            return (owner.ShownAt(s.Field) + s.Offset, past);
         }
 
         /// <summary>

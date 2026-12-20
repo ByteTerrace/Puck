@@ -144,7 +144,7 @@ static class Records {
     public static byte[] Of(ModuleProduct p) => new ByteWriter().Questions(p.Asked).Questions(p.Calls)
         .Text(p.Name).Part(p.Interface.Encode()).D(p.Image).Part(p.State.Encode()).U32(p.Tick).U32(p.Migrate).U32(p.Begin)
         .Each(p.Passes, static (w, x) => w.Text(x.Name).U8(x.Clear is null ? 0 : 1).Each(x.Clear ?? [], static (w, c) => w.F32(c)).U8(x.Depth ? 1 : 0).U32((uint)x.Blend)
-            .Each(x.Fields, static (w, f) => w.I32(f.Field).I32(f.Offset).I32(f.Size)).I32(x.Size).U32(x.Vertices).U32(x.Instances).D(x.Vertex).D(x.Fragment))
+            .Each(x.Fields, static (w, f) => w.I32(f.Input).I32(f.Field).I32(f.Offset).I32(f.Size)).I32(x.Size).U32(x.Vertices).U32(x.Instances).D(x.Vertex).D(x.Fragment))
         .Each(p.Imports, static (w, x) => w.Text(x)).D(p.BuildKey).D(p.MachineKey).Each(p.Roots, static (w, x) => w.Text(x))
         .Each(p.Shaders, static (w, x) => w.D(x.Key).Part(x.Value)).Each(p.Bodies, static (w, x) => w.Text(x.Key).D(x.Value)).Each(p.Bytes, static (w, x) => w.D(x.Key).Part(x.Value))
         .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Text(Printer.Print(p.Pir!)).ToArray();
@@ -161,7 +161,7 @@ static class Records {
             Passes = r.Each(static (ref ByteReader r) => {
                 var (name, clears, clear) = (r.Text(), r.U8("whether it clears") != 0, r.Each(static (ref ByteReader r) => r.F32("colour")));
                 return new PassProduct(name, clears ? clear : null, r.U8("depth") != 0, (Blend)r.U32("blend"),
-                    r.Each(static (ref ByteReader r) => (r.I32("field"), r.I32("offset"), r.I32("size"))), r.I32("size"), r.U32("vertices"), r.U32("instances"), r.D("vertex"), r.D("fragment"));
+                    r.Each(static (ref ByteReader r) => (r.I32("input"), r.I32("field"), r.I32("offset"), r.I32("size"))), r.I32("size"), r.U32("vertices"), r.U32("instances"), r.D("vertex"), r.D("fragment"));
             }),
             Imports = r.Each(static (ref ByteReader r) => r.Text()), BuildKey = r.D("build key"), MachineKey = r.D("machine key"), Roots = r.Each(static (ref ByteReader r) => r.Text()),
             Shaders = r.Each(static (ref ByteReader r) => (r.D("stage"), r.Part().ToArray())).ToDictionary(), Bodies = r.Each(static (ref ByteReader r) => (r.Text(), r.D("body"))).ToDictionary(),

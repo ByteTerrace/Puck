@@ -10,7 +10,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     public required IReadOnlyList<Diagnostic> Words { get; init; }
     public IReadOnlyList<Diagnostic> All => [.. Diagnostics, .. Words];
 
-    /// <summary>What may go from the sources and is wrong nowhere: a migrate whose work is done. It is said, and stops nothing.</summary>
+    /// <summary>What is wrong nowhere: a migrate whose work is done, or a comment for others where nobody else sees it. It is said, and stops nothing.</summary>
     public required IReadOnlyList<Diagnostic> Remarks { get; init; }
     public IReadOnlyList<Diagnostic> Said => [.. All, .. Remarks];
 
@@ -167,8 +167,9 @@ public sealed class Session(Shelf? shelf = null) {
             if (Module(modules[name], name, worlds, products, faces, declared, d, words, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
-            } else if (!checking && !unbuilt && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
-                d.Add("F004", migrate.Tree.Source, migrate.Span, $"no previous layout for '{name}' is available to migrate; use the running world's output directory or remove the migrate for a new world", new Edit(migrate.Span, "", StandIn: true));
+            }
+            if (flawed.Contains(name)) {
+                faces[name] = null;
             }
             errors.AddRange(d.All);
         }
@@ -198,7 +199,8 @@ public sealed class Session(Shelf? shelf = null) {
             errors.AddRange(d.All);
         }
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
-        return new Compiled(Placed(errors), products, planned, rebuilt, stages) { Words = Placed(words), Remarks = [.. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
+        var said = Diagnostic.Once(Placed(errors).Concat(Placed(words))).ToLookup(d => errors.All.Contains(d with { Also = [] }));
+        return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
@@ -255,17 +257,21 @@ public sealed class Session(Shelf? shelf = null) {
         // An image and a shader have the code of what they call, but for a module whose functions stay behind its interface.
         var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
-        var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
+        var migrate = syntax.Child(SyntaxKind.Migrate);
         var text = Builder.Source(syntax, name);
-        var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
+        var (previous, two, done) = migrate is { } own ? Previous(name, worlds, Builder.Tokens(own)) : default;
         if (two) {
-            var node = syntax.Child(SyntaxKind.Migrate)!.Value;
+            var node = migrate!.Value;
             d.Add("F005", source, node.Span, $"the running worlds hold '{name}' in two layouts, and one migrate reads one; bring them to one version first", new Edit(node.Span, ""));
             return null;
         }
         // One that migrates is made for the layout that it comes from.
         if (previous is not null) {
             from.Add(("old", previous.Hash));
+        }
+        var settled = done || migrate is not null && previous is null && !checking;
+        if (settled) {
+            from.Add(("migrated", Digest.Zero));
         }
         var key = Builder.Key(default, text, from);
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Asked)) {
@@ -275,9 +281,12 @@ public sealed class Session(Shelf? shelf = null) {
             Changed(taken, latest.GetValueOrDefault(name) ?? taken);
             return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf)));
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, below: below, answers: latest.GetValueOrDefault(name)?.Answers));
-        // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
-        if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, settled: settled, below: below, answers: latest.GetValueOrDefault(name)?.Answers));
+        if (!brokenHere && !d.Any && !(syntax.Child(SyntaxKind.Migrate) is not null && previous is null)) {  // what a migrate finds is not known without the layout before
+            symbol.Silent?.Invoke();
+        }
+        // What imports a broken one has no product to carry its examples. Neither has convert.
+        if (rewritten is not null || checking && !brokenHere && !d.Any && unbuilt) {
             Examples(words, symbol.Answers);
         }
         if (rewritten is not null) {
@@ -285,18 +294,30 @@ public sealed class Session(Shelf? shelf = null) {
             return null;
         }
         if (d.Any || brokenHere) {
+            // The mistakes of its examples are told with its own.
+            var beside = new Diagnostics();
+            Examples(beside, symbol.Answers);
+            words.AddRange([.. beside.All.Where(e => syntax.All(SyntaxKind.Example).Any(x => x.Span.Start <= e.Span.Start && e.Span.End <= x.Span.End))]);
+            // What it shows that is whole others are checked against, so their mistakes are told with its own.
+            try {
+                // What a block that was refused is for is not known.
+                symbol.Functions.ForEach(f => f.Effect = Pir.Effect.Pure);
+                faces[name] = Whole(syntax, Builder.FaceOf(symbol, implemented), d.All.Select(e => e.Span).Concat(syntax.Tree.Lost).ToList());
+            } catch (Refusal) {
+                // Nothing of it is.
+            }
             return null;
         }
-        if (unbuilt || symbol.Migrate is not null && previous is null) {
-            if (checking && Checker.ImportsOf(syntax).All(i => !failed.Contains(i.Name))) {
+        if (unbuilt) {
+            if (Checker.ImportsOf(syntax).All(i => !failed.Contains(i.Name))) {
                 try {
-                    var draft = Builder.FaceOf(symbol);
-                    faces[name] = implemented is null ? draft : InterfaceChecker.Conform(draft, implemented);
+                    var draft = Whole(syntax, Builder.FaceOf(symbol), []);
+                    faces[name] = implemented is null || draft is null ? draft : InterfaceChecker.Conform(draft, implemented);
                 } catch (Refusal r) {
                     d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
                 }
             }
-            return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
+            return null;
         }
         if (Made(symbol, latest.GetValueOrDefault(name)) is not { } product) {
             return null;
@@ -344,7 +365,7 @@ public sealed class Session(Shelf? shelf = null) {
             var answers = p.Answers;
             return p with {
                 Source = source, Symbol = null,
-                LateSymbol = () => stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, previous, platforms, failed, names, below: below, answers: answers)),
+                LateSymbol = () => stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, previous, platforms, failed, names, settled: settled, below: below, answers: answers)),
             };
         }
 
@@ -361,11 +382,18 @@ public sealed class Session(Shelf? shelf = null) {
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
         ModuleSymbol? Examples(Diagnostics wrong, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, previous, platforms, failed, names, true, below, answers));
+            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, previous, platforms, failed, names, true, settled, below, answers));
+
+        // Why the migrate of a product that has none does not run.
+        Diagnostic? Idle(ModuleProduct p) => migrate is not { } m || p.Migrates || checking && !done && previous is null ? null : new Diagnostic("F004", source, m.Span,
+            done ? "this migrate is done: the world that runs has gone through it, or began after it. Leave it for older saves, or take it out"
+            : previous is null ? $"this migrate has nothing to do: nothing of '{name}' ran before, so it begins as its state says"
+            : "this migrate does not run: the state that runs has this layout, and nothing tells its old numbers from new ones. What has another unit takes another name, as in 'cm: fixed64 = 0 from m', and then cm = old.m * 100",
+            [new Edit(m.Span, "", StandIn: true)]) { Remark = true };
 
         // Examples that were right, and held where they are tried, are so while the module, their text and all that they ask are the same.
         ModuleProduct Shown(ModuleProduct p) {
-            p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = [], Remark = migrates ? p.Symbol!.Spent : null };
+            p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p) };
             if (syntax.Child(SyntaxKind.Example) is null) {
                 return p;
             }
@@ -390,9 +418,34 @@ public sealed class Session(Shelf? shelf = null) {
         }
     }
 
-    /// <summary>The state layout a module's instances have in the running plans, found by each instance's key and its earlier ones.</summary>
-    (LayoutDescriptor? Layout, bool Two) Previous(string module, Dictionary<string, Syntax> worlds) {
-        var layouts = new List<LayoutDescriptor>();
+    /// <summary>
+    /// The interface of a module that did not check, without what rests on a mistake: what has one in its own head, or a type that has. Null where what its
+    /// instances are given does.
+    /// </summary>
+    static ModuleInterface? Whole(Syntax module, ModuleInterface face, IReadOnlyList<Span> mistakes) {
+        var (untold, names) = (new HashSet<string>(StringComparer.Ordinal), face.Names.ToHashSet(StringComparer.Ordinal));
+        foreach (var n in module.Nodes) {
+            var head = new Span(n.Span.Start, n.Child(SyntaxKind.Block)?.Span.Start ?? n.Span.End);
+            var wrong = mistakes.Where(m => m.Start <= head.End && head.Start <= m.End).ToList();
+            if (n.Kind is SyntaxKind.Input or SyntaxKind.State && (n.Kind == SyntaxKind.Input || n.Exported) && wrong.Count > 0) {
+                return null;
+            }
+            if (n.Declared is { } named ? n.Exported && (wrong.Count > 0 || !names.Contains(n.TextOf(named))) : wrong.Count > 0) {
+                untold.UnionWith(n.Declared is { } of ? [n.TextOf(of)] : wrong.SelectMany(m => Words(module.Tree.Source.Slice(m))));
+            }
+        }
+        untold.UnionWith(face.Exports.Where(e => e.Parameters.Append(e.Result).Any(t => t.IsBroken)).Select(e => e.Name.Split(FunctionSymbol.Made)[0]));
+        untold.UnionWith(face.Generics.Where(g => g.Versions.Any(v => v.As.Parameters.Append(v.As.Result).Any(t => t.IsBroken))).Select(g => g.Name));
+        untold.UnionWith(face.Types.Where(t => t.IsBroken).Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name));
+        untold.UnionWith(face.Constants.Where(c => c.Type.IsBroken).Select(c => c.Name));
+        return face.Inputs.Any(i => i.Type.IsBroken) ? null : face.Without(untold);
+
+        static IEnumerable<string> Words(string text) => text.Split([.. text.Where(c => !char.IsAsciiLetterOrDigit(c) && c != '_').Distinct()], StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>The state layout that a module's instances have in the running plans, found by each instance's key and its earlier ones, whether it is two, and whether all are behind its migrate.</summary>
+    (LayoutDescriptor? Layout, bool Two, bool Done) Previous(string module, Dictionary<string, Syntax> worlds, string migrate) {
+        var found = new List<(LayoutDescriptor Layout, bool Done)>();
         foreach (var (name, world) in worlds) {
             if (!running.TryGetValue(name, out var old)) {
                 continue;
@@ -404,11 +457,12 @@ public sealed class Session(Shelf? shelf = null) {
                 }
                 var keys = (i.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? []).Prepend(Checker.NameOf(i, 0)).ToList();
                 if (old.Plan.Blocks.FirstOrDefault(b => keys.Contains(b.Key)) is { } block) {
-                    layouts.Add(old.Layout(block.Layout));
+                    found.Add((old.Layout(block.Layout), old.Plan.Migrations.Any(m => m.From == MigrationEntry.Done(block.Key, migrate).From)));
                 }
             }
         }
-        var distinct = layouts.DistinctBy(l => l.Hash).ToList();
-        return (distinct.FirstOrDefault(), distinct.Count > 1);
+        // One with the layout of another that is done began after the migrate.
+        var open = found.Where(f => !found.Any(d => d.Done && d.Layout.Hash == f.Layout.Hash)).Select(f => f.Layout).FirstOrDefault();
+        return (open, open is not null && found.Any(f => f.Layout.Hash != open.Hash), open is null && found.Count > 0);
     }
 }

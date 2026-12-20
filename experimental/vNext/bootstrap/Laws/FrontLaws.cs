@@ -219,7 +219,7 @@ public static partial class FrontLaws {
         ("T029", Kinds, "export const most", "enum Tone { low }\nexport const tone: Tone = .low\nexport const most"),
         ("T030", Kinds, "match m.row.phase {", "match m.count { idle { } }\n  match m.row.phase {"), ("T030", Kinds, "match m.row.phase {", "match m.row.uses { read { } }\n  match m.row.phase {"), ("A010", Kinds, "    busy { m.row.phase = .idle }\n", ""), ("N010", Kinds, "    busy {", "    bussy {"), ("N002", Kinds, "    busy {", "    idle { } busy {"), ("A012", Kinds, "    busy {", "    else { } busy {"),
         ("N001", Kinds, "import Kinds\n", ""), ("N010", Kinds, "&Kinds.Shape)", "&Kinds.Shpe)"), ("N010", Kinds, "Kinds.most", "Kinds.mots"), ("N010", Kinds, ".busy }", ".bsy }"), ("N008", Kinds, "Kinds.most", "Kinds.Shape"), ("N008", Kinds, "Kinds.most", "Kinds.grow"), ("N008", Kinds, "Kinds.most", "Kinds.most()"), ("T011", Kinds, "Kinds.most", "Kinds.sizes"), ("R005", Kinds, "sizes[1]", "sizes[2]"),
-        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = &m.row)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = address(p.side))"), ("T001", Kinds, "| .write", "| 2"), ("T001", Kinds, "== .busy", "== 1"), ("T001", Kinds, "== .busy", "== Kinds.Place.left"), ("T007", Kinds, "== .busy", "> .idle"), ("T006", Kinds, "= .busy }", "= .busy + 1 }"),
+        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = &m.row)"), ("E012", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = address(p.side))"), ("T001", Kinds, "| .write", "| 2"), ("T001", Kinds, "== .busy", "== 1"), ("T001", Kinds, "== .busy", "== Kinds.Place.left"), ("T007", Kinds, "== .busy", "> .idle"), ("T006", Kinds, "= .busy }", "= .busy + 1 }"),
         ("T037", Kinds, "== .busy", "== Phase.busy"), ("T037", Kinds, "match m.row.phase", "let it = .busy match m.row.phase"), ("T038", Kinds, "== .busy", "== .busy and u32(m.row.phase) == 1"), ("T038", Kinds, "= .busy }", "= Phase(1) }"),
         ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "add(Phase, address(p), .busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
         ("W001", Node, "  rate 60\n", ""), ("W002", Node, "rate 60", "rate 11"), ("N002", Node, "node Linux", "node Windows"), ("N003", Node, "  rate 60\n", "  rate 60\n  rate 30\n"), ("N004", Node, "entry sched()", "entry shced()"),
@@ -245,7 +245,7 @@ public static partial class FrontLaws {
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
         ("R008", Lift, "draw 3", "draw 0"), ("R009", Stub, "for i in 0..4 { sum = wrap(sum + table[i]) }", "for i in 0..load(u32, buffer) { sum = wrap(sum + i) }"),
-        ("A001", Lift, "let step = lever.dir.y * stride", "var step: fixed64"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= half(x = 2)"),
+        ("A001", Lift, "let step = lever.dir.y * stride", "var step: fixed64"), ("A002", Lift, "pass paint", "migrate { height = old.height height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= half(x = 2)"),
         ("A005", Lift, "height = clamp", "break height = clamp"), ("A006", Lift, "return x * 2", "return x * 2 return x"), ("A007", Lift, "{ return x * 2 }", "{ if x > 0 { return x } }"), ("A008", Lift, "let step = lever.dir.y * stride", "var step"),
         ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
@@ -332,7 +332,7 @@ public static partial class FrontLaws {
             Assert.True(at >= 0, $"the base program holds '{from}'");
             var text = program[..at] + to + program[(at + from.Length)..];
             var c = Compile(text);
-            var codes = c.All.Select(d => d.Code).Distinct();
+            var codes = c.Said.Select(d => d.Code).Distinct();
             Assert.True(program == View ? codes.SequenceEqual([code]) : codes.Contains(code),
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");

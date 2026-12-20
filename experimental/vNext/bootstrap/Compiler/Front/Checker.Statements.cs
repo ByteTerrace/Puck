@@ -82,10 +82,11 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
+    bool settled;
+
+    /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §2).</summary>
     void Migrate(Syntax s) {
-        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
-            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]);
+        if (settled || module.Previous is { } running && module.State is { } same && running.Root == same.Root) {
             return;
         }
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
@@ -94,29 +95,20 @@ public sealed partial class Checker {
             return;
         }
         Code(f, b, Where.Migrate);
+        if (module.Previous is not { } previous || module.State is not { } state || last.Dead) {
+            return;
+        }
+        static bool Says(Syntax s, string name) => s.Kind == SyntaxKind.Name && s.Text == name || s.Nodes.Any(n => Says(n, name));
         // What type an unknown one has was refused elsewhere, and its assignment with it.
-        var missing = module.Fields.Where(x => !x.Variable.Type.InPlace && !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
+        var open = Derive.Open(previous, state);
+        var missing = module.Fields.Where(x => open.Contains(x.Variable.Name) && !x.Variable.Type.IsUnknown && !(x.Variable.Type.InPlace ? Says(b, x.Variable.Name) : last.Assigned(x.Variable))).ToList();
         if (missing.Count > 0) {
-            var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
-            Error("A002", s.Operator!.Value.Span, $"a migrate assigns each field without arrays once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
+            var text = string.Concat(missing.SelectMany(m => Carries(m, previous)).Select(line => $" {line}"));
+            Error("A002", s.Operator!.Value.Span, $"nothing derives {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} from the state that runs, and this migrate gives {(missing.Count == 1 ? "it" : "them")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
         }
     }
 
-    /// <summary>How a field most plainly comes from its predecessor: what a fix writes in a migrate.</summary>
-    static string Carried(FieldSymbol f, ModuleSymbol symbol, LayoutDescriptor? previous) {
-        var old = previous?.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
-        if (old is null) {
-            if (previous is null) {
-                return $"old.{f.Variable.Name}";
-            }
-            var field = symbol.Syntax.Child(SyntaxKind.State)!.Value.All(SyntaxKind.Field).First(s => s.Span == f.All);
-            return field.Nodes.Skip(1).FirstOrDefault(n => n.Kind != SyntaxKind.Lineage) is { Tree: not null } value ? value.Text : Zero(f.Variable.Type);
-        }
-        var type = Ty.FromLayout(old.Type);
-        var read = $"old.{old.Key}";
-        return Carry(type, f.Variable.Type, read);
-    }
-
+    /// <summary>How a value most plainly comes from its predecessor: what a fix writes in a migrate.</summary>
     static string Carry(Ty type, Ty to, string read) {
         if (type is Ty.Enum { Optional: true } && !Same(type, to)) {
             return $"{read} else {Zero(to)}";
@@ -172,7 +164,15 @@ public sealed partial class Checker {
 
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
-        var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
+        var open = Derive.Open(previous, symbol.State!);
+        var text = $"migrate {{\n{string.Join('\n', symbol.Fields.Where(f => open.Contains(f.Variable.Name)).SelectMany(f => Carries(f, previous)).Select(line => "  " + line))}\n}}";
+        // One that is done makes room.
+        return symbol.Syntax.Child(SyntaxKind.Migrate) is { } done ? new Edit(done.Span, text, StandIn: true)
+            : new Edit(Span.At((symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value).Span.End), $"\n{text}\n", StandIn: true);
+    }
+
+    /// <summary>What a migrate says for a field that nothing derives, as plainly as it can.</summary>
+    static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
             if (Same(from, to)) yield break;
             if ((from, to) is (Ty.Enum { Optional: true } there, Ty.Enum { Optional: true } here)) {
@@ -205,15 +205,10 @@ public sealed partial class Checker {
                 yield return $"{target} = {Carry(from, to, read)}";
             }
         }
-        var lines = new List<string>();
-        foreach (var f in symbol.Fields) {
-            var name = f.Variable.Name;
-            var was = previous.Root.Fields.FirstOrDefault(x => x.Key == name || f.Was.Contains(x.Key));
-            if (!f.Variable.Type.InPlace && !(was is not null && Told(Ty.FromLayout(was.Type), f.Variable.Type))) lines.Add($"  {name} = {Carried(f, symbol, previous)}");
-            else if (was is { } old)
-                lines.AddRange(InPlace(f.Variable.Type, Ty.FromLayout(old.Type), name, $"old.{old.Key}", 0).Select(line => "  " + line));
-        }
-        return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
+        var name = f.Variable.Name;
+        var old = previous.Root.Fields.First(x => x.Key == name || f.Was.Contains(x.Key));
+        var (type, read) = (Ty.FromLayout(old.Type), $"old.{old.Key}");
+        return f.Variable.Type.InPlace || Told(type, f.Variable.Type) ? InPlace(f.Variable.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Variable.Type, read)}"];
     }
 
     /// <summary>The flow at the end of the last block of code.</summary>
@@ -259,9 +254,8 @@ public sealed partial class Checker {
 
     void Introduce(Variable v) {
         Local(v, v.Span);
-        if (Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
-            locals.Add(v.Name, v);
-        }
+        Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span);
+        locals[v.Name] = v;  // where the name was taken too: that is told once, and what follows means this one
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
             leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": float32x{leaf.Lanes}" : ": float32");
     }
@@ -269,6 +263,8 @@ public sealed partial class Checker {
     void Retire(Variable v) {
         if (locals.GetValueOrDefault(v.Name) == v) {
             locals.Remove(v.Name);
+        }
+        if (declared.TryGetValue(v.Name, out var d) && d.Span == v.Span) {
             declared.Remove(v.Name);
         }
     }
@@ -300,6 +296,9 @@ public sealed partial class Checker {
                 statementStart = s.Span.Start;
                 var kept = mine.Count;
                 var made = Statement(s, result, mine);
+                if (s.Kind is not (SyntaxKind.If or SyntaxKind.For or SyntaxKind.While)) {
+                    Doubt(s, asks: false);
+                }
                 statementStart = priorStart;
                 if (before is { } checks) {
                     list.AddRange(checks);
@@ -381,6 +380,9 @@ public sealed partial class Checker {
             // An example may put a question to the every before it.
             var of = !every && i > 1 && Asks(items[i - 1]) ? i - 2 : i - 1;
             if (of < 0 || items[of].Kind != SyntaxKind.Function || items[of].Declared is not { } n || s.Child(SyntaxKind.Block) is not { } block) {
+                if (of >= 0 && Lost(new Span(items[of].Span.Start, s.Span.Start))) {
+                    continue;  // what stands before it was not read
+                }
                 Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
@@ -428,6 +430,70 @@ public sealed partial class Checker {
             Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
         }
         chosen = saved;
+        return f;
+    }
+
+    /// <summary>
+    /// <c>stack(State)</c> in an example: the module's own state in a buffer, as it begins in a world. Its defaults are there, its streams are seeded, and
+    /// its begin has run with inputs at rest, where that asks no other instance.
+    /// </summary>
+    Expr Beginning(Syntax s, Syntax first) {
+        if (OwnState() is not { } own) {
+            return Bad("T026", first.Span, "this module has no state", Stand(s.Span, "0"));
+        }
+        if (!showing) {
+            return Bad("T026", first.Span, "only an example makes a state of its own; a function takes one, as own: &State", Stand(s.Span, "0"));
+        }
+        if (module.State is not { } layout) {
+            return UnknownValue;
+        }
+        if (layout.Size > 1 << 20) {
+            return Bad("R008", first.Span, $"this state has {layout.Size} bytes, and a buffer holds at most 1048576", Stand(s.Span, "0"));
+        }
+        begun ??= Begun(layout);
+        current.Calls.Add((begun, s.Span));
+        var (store, at) = Keep(new Buffer(Math.Max(8, layout.Size)));
+        return new Sequence(new[] { store, new Do(new Invoke(new Callee.Local(begun), new Expr[] { at })) }, new Retyped(new Ty.Ref(own), at));
+    }
+
+    FunctionSymbol? begun;
+
+    /// <summary>The function that makes of a buffer of zeros what state begins as.</summary>
+    FunctionSymbol Begun(LayoutDescriptor layout) {
+        var f = new FunctionSymbol($"state{FunctionSymbol.Made}begun", module.Syntax.Child(SyntaxKind.State)!.Value) { Effect = Effect.Sim };
+        var at = new Variable("at", Ty.Ptr, VariableKind.Parameter, default);
+        f.Parameters.Add(at);
+        var body = new List<Statement>();
+        var image = new byte[(layout.Size + 7) / 8 * 8];
+        layout.Defaults.CopyTo(image, 0);
+        foreach (var (path, to) in Arena.Streams(layout)) {
+            var stream = Pcg32.SeedField(Digest.Of("example"u8), module.Name, path);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to), stream.State);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to + 8), stream.Inc);
+        }
+        var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(image).ToArray();
+        if (Array.FindLastIndex(words, w => w != 0) + 1 is > 0 and var count) {
+            var table = new Table($"state{FunctionSymbol.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
+            module.Tables.Add(table);
+            var i = new Variable("i", Ty.U32, VariableKind.Local, default);
+            var nth = new Read(Whole(i)) { Range = new(0, count - 1) };
+            body.Add(new Count(i, Constant(Ty.U32, 0), Constant(Ty.U32, count), count, new Statement[] {
+                new MemoryWrite(Ty.U64, new Advance(new Read(Whole(at)), nth, 8), new TableRead(Ty.U64, table.Name, nth)),
+            }));
+        }
+        static bool Reads(Syntax of, string name) => of.Kind == SyntaxKind.Name && of.Text == name || of.Nodes.Any(n => Reads(n, name));
+        if (module.Begin is { } begin && !module.Inputs.Any(i => i.Type is Ty.Owner && Reads(begin.Syntax, i.Name))) {
+            Expr env = Constant(Ty.Ptr, 0);
+            if (module.Inputs.Count > 0) {
+                var (rest, zeros) = Keep(new Buffer(module.Inputs.Max(i => i.Type is Ty.Owner ? 8 : Math.Max(8, Measure.Of(i.Type.InMemory(), LayoutRule.State).Size))));
+                (var made, env) = Keep(new Buffer(24 + 8 * module.Inputs.Count));
+                body.AddRange([rest, made, .. module.Inputs.Select(i => new MemoryWrite(Ty.Ptr, new Advance(env, Constant(Ty.U64, 24 + 8 * i.Index)), zeros))]);
+            }
+            f.Calls.Add((begin, begin.Syntax.Span));
+            body.Add(new Do(new Invoke(new Callee.Local(begin), new[] { new Read(Whole(at)), env })));
+        }
+        f.Body = body.ToArray();
+        module.Functions.Add(f);
         return f;
     }
 
@@ -540,6 +606,11 @@ public sealed partial class Checker {
                     : $"{value.Type} gives {count} values and there are {names.Count} names; use _ to skip a value",
                     count > names.Count ? Insert(group.Span.End - 1, string.Concat(Enumerable.Repeat(", _", count - names.Count))) : Stand(group.Span, names[0].Text));
             }
+            foreach (var n in names.Where(n => n.Text is not ("_" or ""))) {
+                var refused = new Variable(n.Text, Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
+                Introduce(refused);
+                mine.Add(refused);
+            }
             return;
         }
         // Save even an entirely discarded result: the call may write through a view.
@@ -581,7 +652,10 @@ public sealed partial class Checker {
         Expr? value = null;
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
             alone = v.Span;
+            var around = nameless;
+            nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
             value = Bind(v, type);
+            nameless = around;
             if (type is not null) {
                 value = Coerce(value, type, v.Span);
             }
@@ -614,6 +688,7 @@ public sealed partial class Checker {
         }
         if (type is null && value is null) {
             Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", StandAt(n.End, " = 0"));
+            LoseLine(Span.At(n.End + 1));
         }
         var variable = new Variable(s.TextOf(n), type ?? value?.Type ?? Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
         if (typed is { } spelled) {
@@ -724,7 +799,7 @@ public sealed partial class Checker {
         value = Coerce(value, p.Type, right.Span);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
-                Error("A002", s.Span, $"a migrate assigns each field without arrays once, whole, and '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
+                Error("A002", s.Nodes[0].Span, $"a migrate assigns each field without arrays once, whole, and '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
                 return null;
             }
         }
@@ -839,6 +914,7 @@ public sealed partial class Checker {
         }
         alone = s.Nodes[0].Span;
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        Doubt(s.Nodes[0]);
         var before = flow;
         flow = before.Clone();
         Narrow(condition, true);
@@ -918,6 +994,7 @@ public sealed partial class Checker {
             Turned(inner, Uses.Addresses);
         }
         var subject = lies ?? Bind(asked, null);
+        Doubt(asked);
         // In a pass it stands where it is shown, and what a name holds is read there.
         var place = (subject as Sampled)?.Place;
         var of = (place?.Type ?? subject.Type) as Ty.Enum;
@@ -1075,7 +1152,7 @@ public sealed partial class Checker {
         loops++;
         var statements = Statements(body, result);
         loops--;
-        before.Unsure |= flow.Unsure;
+        before.InDoubt.UnionWith(flow.InDoubt);
         flow = before;
         return statements;
     }
@@ -1116,7 +1193,8 @@ public sealed partial class Checker {
             return null;
         }
         Expr first, end;
-        if (type is null && Flexible(parts[0]) && Flexible(parts[1])) {
+        var bare = type is null && Flexible(parts[0]) && Flexible(parts[1]);
+        if (bare) {
             type = EitherNegative(parts[0], parts[1]) ? Ty.I32 : Ty.U32;
         }
         if (type is null) {
@@ -1124,8 +1202,22 @@ public sealed partial class Checker {
         } else {
             (first, end) = (Coerce(Bind(parts[0], type), type, parts[0].Span), Coerce(Bind(parts[1], type), type, parts[1].Span));
         }
-        if (first.Type.IsUnknown || end.Type.IsUnknown) {
+        // With ends that were refused its body is checked all the same, and of its counter nothing is said.
+        Statement? Refused(Ty of) {
+            Havoc(body);
+            var made = new Variable(s.TextOf(n), of, VariableKind.Local, n.Span);
+            Introduce(made);
+            var before = flow;
+            flow = before.Clone();
+            flow.Assign(made);
+            flow.InDoubt.Add(made);
+            Loop(body, result);
+            flow = before;
+            Retire(made);
             return null;
+        }
+        if (first.Type.IsUnknown || end.Type.IsUnknown) {
+            return Refused(type ?? (first.Type.IsUnknown ? end.Type : first.Type));
         }
         if (first.Type != end.Type || first.Type.Scalar is not { IsInt: true }) {
             if (first.Type != end.Type) {
@@ -1133,7 +1225,7 @@ public sealed partial class Checker {
             } else {
                 Error("T001", parts[1].Span, $"a loop counts whole numbers, and this is {end.Type}", Stand(parts[0].Span, "0"), Stand(parts[1].Span, "1"));
             }
-            return null;
+            return Refused(Ty.Unknown);
         }
         var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
         var trips = first.Range.IsEmpty || end.Range.IsEmpty ? 0 : end.Range.High - first.Range.Low + extra;
@@ -1142,11 +1234,11 @@ public sealed partial class Checker {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
             if (s.Nodes[^2].Kind != SyntaxKind.Block && first is Literal && end is Literal && trips > bound) {
                 Error("R009", parts[2].Span, $"this loop runs {trips} times, which is past its bound", Replace(parts[2].Span, $"{trips}"));
-                return null;
+                return Refused(first.Type);
             }
         } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // a view's length is known where it is made
             Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", StandAt(parts[1].Span.End, " bound 1024"));
-            return null;
+            return Refused(first.Type);
         } else {
             bound = (long)BigInteger.Max(1, trips);
         }
@@ -1174,6 +1266,9 @@ public sealed partial class Checker {
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
+        if (bare) {
+            counters[counter] = n.End;
+        }
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
@@ -1196,6 +1291,7 @@ public sealed partial class Checker {
         var nth = ++current.Loops;
         Havoc(body);
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        Doubt(s.Nodes[0]);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
             const string why = "it can wait indefinitely in an unbounded loop";
@@ -1325,6 +1421,7 @@ public sealed partial class Checker {
         }
         if (call.Kind != SyntaxKind.Invoke) {
             Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Stand(call.Span, ""));
+            LoseLine(Span.At(call.Span.End + 1));
             return null;
         }
         if (call.Nodes[0] is { Kind: SyntaxKind.Name, Text: "store" }) {
@@ -1334,7 +1431,11 @@ public sealed partial class Checker {
             var args = ArgumentsOf(call);
             var type = MemoryType(args[0].Value);
             var at = Storing(call.Span, () => Bind(args[1].Value, where == Where.Tick ? new Ty.View(Byte, true) : Ty.Ptr));
-            if (type is not null && See(at) is { } bytes) {
+            if (type is null) {
+                Bind(args[2].Value, null);
+                return null;
+            }
+            if (See(at) is { } bytes) {
                 if (!bytes.Type.Writes) {
                     Error("N011", args[1].Value.Span, $"{bytes.Type} only reads; take &[u8] to write", Stand(call.Span, ""));
                     return null;
@@ -1346,6 +1447,7 @@ public sealed partial class Checker {
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);
             var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
             if (where is Where.Tick or Where.Migrate or Where.Shader) {
+                Outermost(where == Where.Shader ? "E003" : "E002", call.Span);
                 Error(where == Where.Shader ? "E003" : "E002", call.Span, $"store writes memory, which {(where == Where.Shader ? "shaders" : "simulation")} cannot reach; assign a state field", Stand(call.Span, ""));
                 return null;
             }
@@ -1355,6 +1457,11 @@ public sealed partial class Checker {
         alone = call.Span;
         var bound = Bind(call, null);
         if (bound is Invoke { Type: var answer } && answer != Ty.None) {
+            if (answer == current.Result && current.Syntax.Child(SyntaxKind.Block)?.Nodes is [.., var end] && end == s) {
+                Error("T022", s.Span, $"{FunctionSymbol.Said(current.Name)} gives its value with 'return'", Insert(s.Span.Start, "return "));
+                flow.Dead = true;
+                return new Do(bound);
+            }
             Error("T022", call.Span, $"'{call.Nodes[0].Text}' gives {answer}, and nothing takes it; use it, or write let _ = to pass over it", new Edit(Span.At(call.Span.Start), "let _ = ", StandIn: false));
         }
         if (bound is Invoke or AtomicUpdate) {
@@ -1484,6 +1591,7 @@ public sealed partial class Checker {
             }
             if (p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
                 Error("N005", p.Nodes[0].Span, $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'", Replace(p.Nodes[0].Span, "vertex_index"));
+                f.Parameters.Add(new Variable(p.TextOf(n), Ty.Unknown, VariableKind.Parameter, n.Span, 0));
                 continue;
             }
             f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, p.Nodes[0].Text == "vertex_index" ? 0 : 1));

@@ -55,6 +55,9 @@ public sealed partial class Checker {
                 : Bad("N001", callee.Span, $"no type that converts stands here; {string.Join(", ", Beside.Select(b => $"{b}(T)"))} of a number's type do", Stand(s.Span, "0"));
         }
         var name = callee.Text;
+        if (Headless.Contains(name)) {
+            return UnknownValue;
+        }
         if (generics.TryGetValue(name, out var g)) {
             return GenericCall(s, g, want);
         }
@@ -168,12 +171,13 @@ public sealed partial class Checker {
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
     bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false, IReadOnlyList<string?>? names = null) {
         var args = ArgumentsOf(s);
+        more |= name is "min" or "max";
         if (args.Count == need || (more && args.Count > need)) {
             return true;
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
-        var count = name == "clamp" ? "one or three" : need.ToString();
+        var count = name switch { "clamp" => "one or three", "min" or "max" => "two or more", _ => need.ToString() };
         Error("T018", s.Span, $"'{name}' takes {count} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
@@ -226,7 +230,7 @@ public sealed partial class Checker {
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
         if (where == Where.Constant) {
-            return args is null || f.Result.IsUnknown || diagnostics.Any ? UnknownValue : Known(s, f, args);
+            return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
         return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.End, args);
@@ -276,7 +280,7 @@ public sealed partial class Checker {
             all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
         }
         (wrapping, counting) = outside;
-        if (diagnostics.Any) {
+        if (Refused) {
             return (null, null);
         }
         if (all.FirstOrDefault(g => g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) is { } bad) {
@@ -541,7 +545,7 @@ public sealed partial class Checker {
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
         }
-        if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !diagnostics.Any) {
+        if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !Refused) {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
         }
@@ -591,7 +595,7 @@ public sealed partial class Checker {
                 parts[i] = Began(r.Members[i].Type, new(r.Members[i].Start ?? r.Members[i].Type.Starts));
             }
         }
-        var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null).Select(i => r.Members[i]).ToList();
+        var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null && !r.Members[i].Type.IsBroken).Select(i => r.Members[i]).ToList();
         if (missing.Count > 0) {
             var list = s.Child(SyntaxKind.Arguments)!.Value;
             return Bad("T021", s.Span, $"{r} needs a value for {string.Join(", ", missing.Select(m => $"'{m.Name}'"))}",
@@ -601,13 +605,16 @@ public sealed partial class Checker {
             return Bad("T033", wrong.First.Node.Span, $"{r} takes '{wrong.Second.Name}' here and '{wrong.First.Name}' elsewhere; its members stand in the order it declares: {string.Join(", ", r.Members.Select(m => m.Name))}",
                 Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
         }
-        return bad ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
+        return bad || parts.Contains(null) ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
     }
 
     /// <summary>The constant that a type begins as.</summary>
     static Expr Began(Ty type, Queue<Seq<UInt128>> leaves) => type is Ty.Record r ? new Build(r, r.Members.Select(m => Began(m.Type, leaves)).ToArray())
         : type is Ty.Enum { Holds: true } e ? Worded(e, [.. e.WordTypes.Select(_ => leaves.Dequeue()[0])])
         : leaves.Dequeue() is var lanes ? new Literal(type, lanes) { Range = lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)) } : null!;
+
+    /// <summary>A text that can stand wherever the call around it stood.</summary>
+    static string Enclosed(Syntax s) => s.Kind is SyntaxKind.Conditional or SyntaxKind.Binary or SyntaxKind.Unary ? $"({s.Text})" : s.Text;
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
         var args = ArgumentsOf(s);
@@ -626,7 +633,7 @@ public sealed partial class Checker {
                 if (where != Where.Tick) return Bad("E005", s.Span, "only a tick draws from a stream", Stand(s.Span, "0"));
                 if (RootOf(first) is not { Kind: SyntaxKind.Name } root || Find(root.Text) is not { Kind: VariableKind.State }
                     || Bind(first, null) is not MemoryRead read || read.Type != Ty.Stream) {
-                    return Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
+                    return Nothing(first) ? UnknownValue : Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
                 }
                 Turned(first, Uses.Writes);
                 return new Draw(read.At);
@@ -646,6 +653,7 @@ public sealed partial class Checker {
                 return Bad("T019", s.Span, $"{name} needs {allowed}, but this expression gives {value.Type}", Replace(s.Span, $"({first.Text})"));
             }
             case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
+            case "min" or "max" when args.Count > 2: return Unwrapped(() => Least(s, name == "min" ? Arith.Min : Arith.Max, args.Select(a => a.Value).ToArray(), want));
             case "min" or "max": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
@@ -777,9 +785,12 @@ public sealed partial class Checker {
                 if (type is not null && See(from) is { } bytes) {
                     return Start(type, bytes, args[1].Value, first, Stand(s.Span, Zero(type))) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
                 }
+                if (type is null) {
+                    return UnknownValue;
+                }
                 var at = Coerce(from, Ty.Ptr, args[1].Value.Span);
                 Node(s.Span, "it reads memory");
-                return type is null || at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
+                return at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
             }
             case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Stand(s.Span, "0"));
             case "exchange" or "add" or "swap_if": {
@@ -799,6 +810,7 @@ public sealed partial class Checker {
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
+            case "stack" when first is { Kind: SyntaxKind.Name, Text: "State" } && !module.Declarations.ContainsKey("State"): return Beginning(s, first);
             case "stack" when Buffered(s, first) is { } buffer: return buffer;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
@@ -817,7 +829,7 @@ public sealed partial class Checker {
             case "size": {
                 var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : BesideIn(first) is { } beside ? beside
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
-                return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
+                return type is null || type.IsBroken ? type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address" when Lengths(first) is { } whole: {
@@ -835,12 +847,12 @@ public sealed partial class Checker {
                     Turned(first, Uses.Addresses);
                     return new SymbolAddress(imported.Name);
                 }
-                if (first.Kind != SyntaxKind.Name && (diagnostics.Any || Unsaid(first))) {
+                if (first.Kind != SyntaxKind.Name && Unsaid(first)) {
                     return UnknownValue;  // the place rests on something already refused
                 }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
                 if (functions.TryGetValue(symbol, out var g)) {
-                    if (g.Parameters.Any(p => AbiOf(p.Type) is null) || g.Result != Ty.None && AbiOf(g.Result) is null) {
+                    if (g.Parameters.Any(p => !p.Type.IsBroken && AbiOf(p.Type) is null) || g.Result != Ty.None && !g.Result.IsBroken && AbiOf(g.Result) is null) {
                         return Bad("T012", first.Span, "a function called by address passes scalars only; pass a pointer for an aggregate", Stand(s.Span, "null"));
                     }
                 } else if (ResolveTable(symbol, first.Span) is null && !module.Cells.Contains(symbol)) {
@@ -943,7 +955,7 @@ public sealed partial class Checker {
                     return name is "round" or "floor" ? Rounded(inner, name, x, want, Mode.Sat) : Conversion(inner, name, x, Mode.Sat);
                 }
             }
-            return Bad("T019", s.Span, "sat takes one +, -, *, abs or conversion giving whole numbers", Replace(s.Span, inner.Text));
+            return Bad("T019", s.Span, "sat takes one +, -, *, abs or conversion giving whole numbers", Replace(s.Span, Enclosed(inner)));
         });
     }
 
@@ -990,6 +1002,9 @@ public sealed partial class Checker {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
         want = Shared(want, x, lo, hi);
         if (Flexible(x)) {
+            if (new[] { lo, hi }.Any(e => Own(e) is { IsUnknown: true } && Bind(e, null).Type.IsUnknown)) {
+                return UnknownValue;  // what is wrong with it is told, and the first value has no type from it
+            }
             want = (Own(lo) ?? Own(hi)) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
         }
         var value = Bind(x, want);
@@ -1041,6 +1056,19 @@ public sealed partial class Checker {
         return new Literal(type, values.Select(n => Literals.Bits(t, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
     }
 
+    /// <summary>The least or the greatest of several, one after the other; what has a type by itself gives it to the bare numbers.</summary>
+    Expr Least(Syntax s, Arith op, Seq<Syntax> of, Ty? want) {
+        want = Shared(want, of);
+        var typed = of.FirstOrDefault(x => !Flexible(x) && !Open(x));
+        var type = typed.Tree is null ? want ?? Alone([.. of]) : Own(typed) is { } own ? ElementOf(own) : want;
+        var values = of.Select(x => Bind(x, Flexible(x) || Open(x) ? type : want)).ToList();
+        var least = values[0];
+        for (var i = 1; i < values.Count && !least.Type.IsUnknown; i++) {
+            least = Least(s, op, least, values[i], of[i - 1], of[i]);
+        }
+        return values.Any(v => v.Type.IsUnknown) ? UnknownValue : least;
+    }
+
     Expr Least(Syntax s, Arith op, Expr a, Expr b, Syntax l, Syntax r) {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
@@ -1069,7 +1097,7 @@ public sealed partial class Checker {
             return Bad("T006", inner.Span, $"abs takes a number, and this is {a.Type}", Stand(s.Span, inner.Text));
         }
         if (t.IsInt && !t.IsSigned) {
-            return Bad("T019", s.Span, $"a {a.Type} is never negative", Replace(s.Span, inner.Text));
+            return Bad("T019", s.Span, $"a {a.Type} is never negative", Replace(s.Span, Enclosed(inner)));
         }
         var full = Range.Of(t.Element);
         if (t.IsInt && a.Range.Low == full.Low) {
@@ -1269,7 +1297,7 @@ public sealed partial class Checker {
     // are shader expressions, so neither a live state read nor a CPU address enters one.
     ShownPlace? Sample(Syntax call, Syntax part, ShownPlace root, Syntax? start = null) {
         if (part.Kind == SyntaxKind.Name || part == start) {
-            if (root.Rows is null && !shownAs.ContainsValue(root)) {
+            if (root is { Rows: null, Field.Of: null } && !shownAs.ContainsValue(root)) {
                 Noted(part.Span, "", "state", root.Field.Name, Uses.Reads);
             }
             return root.Type.IsUnknown ? null : root;
@@ -1301,6 +1329,31 @@ public sealed partial class Checker {
         }
         return outer.Type.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane
             ? outer with { Offset = outer.Offset + lane * (outer.Rows is null ? v.Kind.Size : 1), Type = ((Ty.Plain)outer.Type).Lane } : null;
+    }
+
+    /// <summary>The input by which an expression asks an instance above.</summary>
+    Variable? Asking(Syntax s) => s.Kind == SyntaxKind.Name && Find(s.Text) is { Kind: VariableKind.Input, Type: Ty.Owner } input ? input : null;
+
+    /// <summary>A field of the state of an instance that an input asks, as a shader is shown it.</summary>
+    ShownPlace? Owned(Syntax s, Variable input, Moment moment) {
+        var (owner, member) = (((Ty.Owner)input.Type).Module, s.Token(TokenKind.Name)!.Value);
+        Noted(s.Nodes[0].Span, "", input.Name, null, Uses.Reads);
+        if (doors.To(owner) is not { } face) {
+            return null;
+        }
+        if (face.Type("State") is not Ty.Record state) {
+            Error("N010", member.Span, $"'{owner}' does not show its state; write 'export state' there", Stand(s.Span, "0"));
+            return null;
+        }
+        var name = s.TextOf(member);
+        var i = state.Find(name);
+        if (i < 0) {
+            var near = Nearest.To(name, state.Members.Select(m => m.Name));
+            Error("N010", member.Span, $"the state of '{owner}' has no field '{name}'; it has {string.Join(", ", state.Members.Select(m => m.Name))}", near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
+            return null;
+        }
+        Noted(member.Span, state, name, Uses.Reads);
+        return new(new Variable(name, state.Members[i].Type, VariableKind.State, member.Span, i) { Of = input }, 0, Seq<(Expr, int)>.Empty, state.Members[i].Type, moment);
     }
 
     /// <summary>The constant that an expression is, or the element of a table, as a place that a shader can be shown; null where it is neither.</summary>
@@ -1410,12 +1463,19 @@ public sealed partial class Checker {
             : Held(place);
         Expr Held(Syntax place) {
             for (var p = place; ; p = p.Nodes[0]) {
+                if (p.Kind == SyntaxKind.Select && Asking(p.Nodes[0]) is { } input) {
+                    return Owned(p, input, moment) is { } field && Sample(s, place, field, p) is { } there ? ShownAt(s.Span, place.Span, there) : UnknownValue;
+                }
                 if (Constants(p) is { } root) {
                     return Sample(s, place, root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
                 }
                 if (p.Kind is not (SyntaxKind.Select or SyntaxKind.Element)) {
-                    if (p.Kind == SyntaxKind.Name && IsImport(p.Text) && doors.To(p.Text) is null) {
-                        return UnknownValue;  // the import is refused already
+                    if (Nothing(place) || p.Kind == SyntaxKind.Name && (IsImport(p.Text) && doors.To(p.Text) is null || Find(p.Text) is { Type.IsUnknown: true })) {
+                        return UnknownValue;  // the name, the import or the input is refused already
+                    }
+                    if (Asking(p) is { Type: Ty.Owner { Module: var owner } }) {
+                        return Bad("E007", place.Span, $"'{p.Text}' is a {owner}, whole; show a field of its state", Stand(p.Span,
+                            doors.To(owner)?.Type("State") is Ty.Record { Members: [var first, ..] } ? $"{p.Text}.{first.Name}" : "0"));
                     }
                     return Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
                 }

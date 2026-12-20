@@ -42,7 +42,10 @@ public sealed record Copy(uint From, uint To, uint Length);
 public sealed record Seat(string Key, Digest Layout, uint Offset);
 public sealed record Port(string Key, PortKind Kind, Digest Layout, uint Offset, uint Capacity, uint MaxBytes, string Source);
 public sealed record PlanExport(string Key, ExportKind Kind, Digest Layout, uint Offset, uint Size);
-public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program);
+public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
+    /// <summary>That a block's state has gone through this migrate of its module, or began after it. It comes from no arena and has no ops.</summary>
+    public static MigrationEntry Done(string block, string migrate) => new(Hash.Tagged("puck.migrated.v1", new ByteWriter().Str(block).Bytes(Encoding.UTF8.GetBytes(migrate)).ToArray()), Seq<MigrationOp>.Empty);
+}
 
 /// <summary>A device profile's declared time targets (spec/budget.md §2).</summary>
 public sealed record TimeTarget(string Profile, ulong TickNs, ulong FrameNs);
