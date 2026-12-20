@@ -31,13 +31,14 @@ public sealed partial class Checker {
     /// <summary>Adds the lanes of a vector. In a fixed-point formula the sum stays exact.</summary>
     /// <param name="saturates">Holds an integer sum at the ends of its type, for <c>sat</c>.</param>
     Expr Summed(Syntax s, Syntax inner, Ty? want, bool saturates = false) {
-        var lanes = LanesOf(inner);
+        // What a product of `unit64` gives depends on the type that is wanted, so the lanes are asked for it too.
+        var lanes = Flexible(inner) ? LanesOf(inner) : want is { Pir.Kind: Kind.Fixed64 } && Unwrapped(() => Own(inner))?.Pir is { Kind: Kind.Unit64 } unit && Unwrapped(() => Quietly(inner, Lanes(Kind.Fixed64, unit.Lanes))).Type.Pir is { Kind: Kind.Fixed64 } ? unit.Lanes : 0;
         // In a comparison, and in a sum before an `else`, only what is compared or stored has to fit.
         var (later, compared) = (lanesLater, asItIs.ContainsKey(s));
         var exacts = (later || compared || failing is not null) && !wrapping && where != Where.Shader;
         var of = WithWrapping(wrapping, () => {
             lanesLater = exacts;
-            return Bind(inner, Flexible(inner) && lanes is > 1 and <= 4 && want?.Pir is { IsNumeric: true } to ? new Ty.Plain(PType.Vec(to.Kind, lanes)) : null);
+            return Bind(inner, lanes is >= 1 and <= MostLanes && want?.Pir is { IsNumeric: true, IsVector: false } to ? Lanes(to.Kind, lanes) : null);
         });
         if (of.Type.IsUnknown) {
             return of;

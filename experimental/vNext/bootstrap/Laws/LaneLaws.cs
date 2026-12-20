@@ -12,6 +12,8 @@ namespace Puck.Laws;
 /// Generator: random bodies over <c>TxN</c> with <c>sum</c>, <c>all</c> and <c>any</c>, for <c>fraction</c>, <c>signed</c> or listed types and
 /// random limits of <c>N</c>. For one lane the written function leaves out <c>sum</c>, <c>all</c> and <c>any</c>, which ask for a vector there.
 /// Compare refused versions, the PIR of a call in the same module and the image of a caller in another module.
+/// <see cref="Single"/> writes one body once over <c>T</c> and once over <c>TxN</c> with <c>N = 1</c>, and compares the codes of refusals and the PIR.
+/// A third of its modules declare a function <c>sum</c> of their own, which both then call.
 /// </remarks>
 static partial class LaneLaws {
     [GeneratedRegex(@"\bunit\(T\)xN\b")]
@@ -33,7 +35,7 @@ static partial class LaneLaws {
 
     sealed record Body(string Takes, string Gives, string Does, string Group, Choice[] Choices, (string Name, string Type)[] Parameters);
 
-    sealed class Maker(Random rng) {
+    sealed class Maker(Random rng, bool own = false) {
         bool whole;
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
 
@@ -51,7 +53,7 @@ static partial class LaneLaws {
         }
 
         string Number(int size) => size <= 0 || rng.Next(3) == 0 ? One("s", "s", "1", "N", whole ? "3" : "0.5") : rng.Next(5) switch {
-            0 => $"(s * {Number(size - 1)})", 1 => $"abs(sum({Vector(size - 1)}))", 2 => $"g(a = {One("a", "b", "max(a, b)")})", _ => $"sum({Vector(size - 1)})",
+            0 => $"(s * {Number(size - 1)})", 1 or 2 when own => $"sum(x = {Vector(size - 1)})", 1 => $"abs(sum({Vector(size - 1)}))", 2 => $"g(a = {One("a", "b", "max(a, b)")})", _ => $"sum({Vector(size - 1)})",
         };
 
         string Truth(int size) => rng.Next(4) == 0 ? $"s {One("<", ">=")} {Number(size)}" : $"{One("all", "any")}({Vector(size)} {One("<", "<=", ">", ">=")} {(rng.Next(3) == 0 ? One("0", "s", "1") : Vector(size))})";
@@ -123,9 +125,57 @@ static partial class LaneLaws {
                 }
             }
         }
+        Single(rng, seed, functions);
         Assert.True(same > functions, $"seed {seed}: only {same} versions of {functions} functions were accepted");
         Console.WriteLine($"front/formulas: {functions} functions over lanes matched {same} written out ({crossed} cross-module) and {refused} rejected versions");
 
         static string Names(IEnumerable<Choice> of) => string.Join(", ", of.Select(k => k.Name).Order(StringComparer.Ordinal).DefaultIfEmpty("none"));
+    }
+
+    /// <summary>Checks that a function of single numbers and its version for one lane accept and refuse the same programs, with the same codes and the same code.</summary>
+    static void Single(Random rng, int seed, int functions) {
+        var (accepted, refused, owned) = (0, 0, 0);
+        const string Types = "T in i8, i16, i32, i64, i128, fixed64, unit64, float32";
+        for (var n = 0; n < functions; n++) {
+            var own = rng.Next(3) == 0;
+            var body = new Maker(rng, own).Make();
+            var group = body.Group[..body.Group.IndexOf(", N in", StringComparison.Ordinal)];
+            string Module(bool lanes) {
+                string Text(string text) {
+                    if (lanes) return text;
+                    // `sum`, `all` and `any` ask for a vector, unless the module has a function of the name.
+                    text = Regex.Replace(Vectors().Replace(Units().Replace(text, "unit(T)"), m => m.Groups[1].Value), @"\bN\b", "1");
+                    return Regex.Replace(text, own ? @"\b(all|any)\(" : @"\b(sum|all|any)\(", "(");
+                }
+                var limits = lanes ? ", N in 1..=1" : "";
+                var helper = $"fn g(a: TxN) -> T where {Types}{limits} {{ return {(own ? "clamp(a, 0, 1) / 4" : "sum(max(min(a, 1), 0) / 4)")} }}";
+                var mine = own ? $"fn sum(x: TxN) -> T where {Types}{limits} {{ return max(x, 0) / 2 }}\n" : "";
+                return $"raw module M\n{Text($"{mine}{helper}\nfn f({body.Takes}) -> {body.Gives} where {group}{limits} {body.Does}")}\n";
+            }
+            var (plain, laned) = (Module(false), Module(true));
+            var (one, two) = (FrontLaws.Compile(plain), FrontLaws.Compile(laned));
+            // Compare the codes for each type. How many problems one type has depends on where the first one ends the check.
+            var kinds = body.Choices.Select(c => c.Kind.Name).Distinct().ToList();
+            string Told(Compiled c) => string.Join(", ", c.All.SelectMany(d => (d.Message.For is { All: false, Parameter: "T" } of ? of.Types : kinds).Select(k => $"{d.Code} for {k}")).Order(StringComparer.Ordinal).Distinct());
+            void Same(bool holds, string words) => Assert.True(holds, $"seed {seed}: one lane and a single number part: {words}\n{plain}{laned}");
+            Same(Told(one) == Told(two), $"a number is refused with [{Told(one)}], one lane with [{Told(two)}]: {string.Join('\n', one.Diagnostics.Concat(two.Diagnostics).Take(3))}");
+            owned += own ? 1 : 0;
+            if (!one.Succeeded) {
+                refused++;
+                continue;
+            }
+            accepted++;
+            foreach (var k in body.Choices.Select(c => c.Kind).Distinct()) {
+                string Called(string text, int lanes) {
+                    var c = FrontLaws.Compile($"{text}{By(new Choice(k, 1), $"fn c({body.Takes}) -> {body.Gives} {{ return f({string.Join(", ", body.Parameters.Select(p => $"{p.Name} = {p.Name}"))}) }}")}\n");
+                    Same(c.Succeeded, $"called for {k.Name}: {string.Join('\n', c.Diagnostics)}");
+                    return lanes == 0 ? Code(c) : Regex.Replace(Code(c), @"('\w+?)x1\b", "$1");
+                }
+                var (a, b) = (Called(plain, 0), Called(laned, 1));
+                Same(a == b, $"other code for {k.Name}:\n{a}\n{b}");
+            }
+        }
+        Assert.True(accepted > functions / 4 && refused > functions / 20, $"seed {seed}: {accepted} accepted and {refused} refused of {functions}, so one side is hardly tried");
+        Console.WriteLine($"front/formulas: {accepted} functions of one lane accepted and {refused} refused like those of a single number, {owned} beside a function `sum`");
     }
 }
