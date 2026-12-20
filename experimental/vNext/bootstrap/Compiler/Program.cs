@@ -117,7 +117,7 @@ public static class Program {
     }
 
     static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json) {
-        var files = Files.Find(paths);
+        var files = verb == "format" ? Files.Given(paths) : Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         if (verb == "check") {

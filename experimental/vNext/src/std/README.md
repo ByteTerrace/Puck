@@ -1,12 +1,8 @@
 # Standard modules
 
 From `experimental/vNext`, run `puckc reference src/std` for signatures and examples.
-Use `puckc ask Vectors.unit` to find callers. Supply the modules a world imports
-when building it, including their imports.
-
-```text
-puckc compose worlds/marks src/std/bits.puck src/std/chance.puck --out out/marks
-```
+Use `puckc ask Vectors.unit` to find callers. Write `import Vectors` and every
+command finds the module and what it imports. A new one goes in a file of its name.
 
 - [Cells](../../worlds/cells/cells.puck) orders spatial keys with [Zorder](zorder.puck)
   and sorts them with their object numbers using [Sorts](sorts.puck).

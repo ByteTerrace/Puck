@@ -19,6 +19,12 @@ public static class Programs {
         return null;
     }
 
+    /// <summary>The directory of the standard modules, each in a file of its name; null outside of a checkout.</summary>
+    public static string? Standard { get; } = (Home() ?? Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "src", "std") : null;
+
+    /// <summary>The names of the standard modules, for one that is misspelt or not imported.</summary>
+    public static IEnumerable<string> StandardNames => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck").Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
+
     public static List<IReadOnlyList<string>> All(string home) {
         IEnumerable<string> Found(string path) => !path.Contains('*') ? [Path.Combine(home, path)] : Directory.GetFiles(Path.Combine(home, Path.GetDirectoryName(path)!), Path.GetFileName(path));
         return [.. Ours.Select(l => (IReadOnlyList<string>)[.. l.Split(' ').SelectMany(Found)]),

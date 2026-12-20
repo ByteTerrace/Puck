@@ -102,7 +102,7 @@ public sealed class Session {
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
         }
-        foreach (var s in sources.OrderBy(s => s.Path, StringComparer.Ordinal)) {
+        foreach (var s in sources.OrderBy(s => !s.Standard).ThenBy(s => s.Path, StringComparer.Ordinal)) {
             if (errors.Full && rewritten is null) {
                 break;
             }
@@ -136,7 +136,8 @@ public sealed class Session {
                     continue;
                 }
                 var kind = moduleName ? "module or interface" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world";
-                errors.Add("N002", tree.Source, token.Span, $"another {kind} is named '{name}'; choose a distinct name", new Edit(token.Span, name + "2", StandIn: true));
+                var other = (group.TryGetValue(name, out var same) ? same : modules.TryGetValue(name, out same) ? same : interfaces[name]).Tree.Source;
+                errors.Add("N002", tree.Source, token.Span, $"{(other.Standard && !tree.Source.Standard ? $"the language has a module '{name}' of its own, which is used here too" : $"another {kind} is named '{name}'{(other == tree.Source ? "" : $", in {other.Path}")}")}; choose a distinct name", new Edit(token.Span, name + "2", StandIn: true));
             }
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
@@ -149,7 +150,7 @@ public sealed class Session {
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
-        string[] names = [.. modules.Keys, .. interfaces.Keys];
+        string[] names = [.. modules.Keys, .. interfaces.Keys, .. Programs.StandardNames.Where(n => !modules.ContainsKey(n))];
         foreach (var name in Order(modules, errors, flawed)) {
             if (errors.Full && rewritten is null) {
                 break;

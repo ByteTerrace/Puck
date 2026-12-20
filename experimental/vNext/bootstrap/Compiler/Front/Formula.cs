@@ -161,6 +161,11 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
                 ? Across(Math.Max(a.Lanes, b.Lanes), i => Range.Arith(op, a.Lane(i).Bounds, b.Lane(i).Bounds))
                 : Range.Arith(op, a.Bounds, b.Bounds);
             if (product.Low < 0 && a.SameValue(b)) product = product with { Low = 0 };
+            // x(c - x) = c²/4 - (x - c/2)², in the two factors' common steps.
+            if (a.Unit == b.Unit && b.Op == Form.Sub && a.SameValue(b.B) && b.A.Op == Form.Number) {
+                var c = b.A.At(b.Unit).Low;
+                product = product with { High = BigInteger.Min(product.High, c * c / 4) };
+            }
             return new(Form.Product, a.Unit.Times(b.Unit), product, Math.Min(2, a.Degree + b.Degree), null, a, b);
         }
         var step = a.With(b);
