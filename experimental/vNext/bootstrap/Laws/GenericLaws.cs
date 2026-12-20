@@ -52,14 +52,15 @@ static partial class GenericLaws {
                 return Leaf();
             }
             string X() => Make(rng.Next(size));
-            return whole ? rng.Next(18) switch {
+            return whole ? rng.Next(20) switch {
                 0 or 1 => $"wrap({X()} {One("+", "-", "*")} ({X()}))", 2 => $"sat(({X()}) {One("+", "-", "*")} ({X()}))", 3 => $"({X()}) / b", 4 => $"({X()}) % b", 5 => $"(({X()}) {One("&", "|", "^")} ({X()}))",
                 6 => $"(({X()}) >> T(k))", 7 => $"({One("a", X())} + {X()})", 8 => $"{One("min", "max")}({X()}, {X()})", 9 => $"(if {Truth(size - 1)} then {X()} else {X()})",
                 10 => $"wrap(T((wide(T)({One("a", "b")}) * wide(T)({X()})) >> bits(T)))", 11 => $"wrap(T({One("popcount", "lzcnt", "tzcnt", "isqrt")}(unsigned(T)(a & ~T(0)))))", 12 => $"{One("popcount", "lzcnt", "tzcnt", "isqrt")}({One("a", "b", X())})",
-                13 => $"(~({X()}))", 14 => $"wrap(T(signed(T)(b) {One("-", "+")} 1))", 15 => $"clamp({X()}, 0, {One("3", "100", "T(bits(T))", "200")})", 16 => $"g(a = {One("a", "b", $"T({X()})")}, k = k)", _ => $"wrap(T(bits(T) - k))",
-            } : rng.Next(13) switch {
+                13 => $"(~({X()}))", 14 => $"wrap(T(signed(T)(b) {One("-", "+")} 1))", 15 => $"clamp({X()}, 0, {One("3", "100", "T(bits(T))", "200")})", 16 => $"g(a = {One("a", "b", $"T({X()})")}, k = k)", 17 => $"T(clamp(wide(T)({One("a", "b")}) * wide(T)({X()})))",
+                18 => $"{One("", "T")}(clamp({X()}))", _ => $"wrap(T(bits(T) - k))",
+            } : rng.Next(14) switch {
                 0 or 1 => $"({X()} + {X()})", 2 => $"({X()} - {X()})", 3 or 4 => $"({X()}) * ({X()})", 5 => $"abs({X()})", 6 => $"clamp({X()}, -1, 1)", 7 => $"(if {Truth(size - 1)} then {X()} else {X()})",
-                8 => $"unit(T)(clamp(a, -1, 1)) * ({X()})", 9 => $"sqrt(max({X()}, 0))", 10 => $"({X()}) / b", 11 => $"{One("min", "max")}({X()}, {X()})", _ => $"g(a = {One("a", "b", $"T({X()})")}, k = k)",
+                8 => $"unit(T)(clamp(a, -1, 1)) * ({X()})", 9 => $"sqrt(max({X()}, 0))", 10 => $"({X()}) / b", 11 => $"{One("min", "max")}({X()}, {X()})", 12 => $"clamp({X()})", _ => $"g(a = {One("a", "b", $"T({X()})")}, k = k)",
             };
         }
 
