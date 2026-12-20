@@ -122,8 +122,8 @@ Sha384.hash                  709.1 + 609.7 each
 Sha384.update                302.9 + 305.7 each
 Sorts.by_key                 3553.4 + 1.2 each
 Springs.follow               78.3
-Springs.follow2              87.4
-Springs.follow3              100.9
+Springs.follow2              89.1
+Springs.follow3              100.6
 Texts.follows                5.4 + 0.9 each
 Texts.number                 35.4
 Texts.put                    3.1 + 0.6 each
