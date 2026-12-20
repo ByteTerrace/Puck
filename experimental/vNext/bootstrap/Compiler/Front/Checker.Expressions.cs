@@ -164,6 +164,10 @@ public sealed partial class Checker {
             case SyntaxKind.Binary: return Binary(s, want, Mode.Proved);
             case SyntaxKind.Conditional: return Conditional(s, want);
             case SyntaxKind.Instead: return Instead(s, want);
+            case SyntaxKind.Dotted: return Dotted(s, want);
+            case SyntaxKind.Select when want is Ty.Enum known && TypeNamed(s.Nodes[0]) == known && s.Token(TokenKind.Name) is { } shorter:
+                diagnostics.Rewrite("T037", source, s.Span, $"this is {known} here, so its name stands alone: .{s.TextOf(shorter)}", Replace(s.Span, $".{s.TextOf(shorter)}"));
+                return ValueOf(known, s.TextOf(shorter), shorter.Span, s.Span);
             case SyntaxKind.Select: return Selected(s);
             case SyntaxKind.Element: return Element(s);
             case SyntaxKind.Part: return PartOf(s);
@@ -255,7 +259,7 @@ public sealed partial class Checker {
     Expr Text(string text) {
         if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
         if (!strings.TryGetValue(text, out var name)) {
-            name = $"text_{strings.Count}";
+            name = $"text{FunctionSymbol.Made}{strings.Count}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text).Select(b => (UInt128)b).ToArray()));
         }
@@ -309,6 +313,7 @@ public sealed partial class Checker {
 
     static Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Number => s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
+        SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
@@ -382,7 +387,7 @@ public sealed partial class Checker {
 
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
     Checker Quiet() {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken, known) {
+        var quiet = new Checker(module.Syntax, new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, floats = floats, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
             ahead = failing is null ? null : [], failing = failing,
         };
@@ -555,7 +560,7 @@ public sealed partial class Checker {
     /// <summary>The type an expression names, such as <c>Seat</c> or <c>Vk.SubmitInfo2</c>; null where it names none.</summary>
     Ty? TypeNamed(Syntax s) => s.Kind switch {
         SyntaxKind.Name => TypeNoted(s.Span, Own(s.Text, s.Span)),
-        SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && imports.TryGetValue(module.Text, out var face) => TypeNoted(n.Span, face.Type(s.TextOf(n))),
+        SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && IsImport(module.Text) && doors.To(module.Text) is { } face => TypeNoted(n.Span, face.Type(s.TextOf(n))),
         _ => null,
     };
 
@@ -575,7 +580,26 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
-    bool ModuleNamed(Syntax s) => s.Kind == SyntaxKind.Name && s.Text is var name && (imports.ContainsKey(name) || (known.Contains(name) && name != module.Name && (!declared.TryGetValue(name, out var what) || what.What == "an import")));
+    bool ModuleNamed(Syntax s) => s.Kind == SyntaxKind.Name && s.Text is var name && (IsImport(name) && doors.To(name) is not null || (doors.Has(name) && name != module.Name && (!declared.TryGetValue(name, out var what) || what.What == "an import")));
+
+    /// <summary><c>.shelf</c>: a name of the enum that is wanted here.</summary>
+    Expr Dotted(Syntax s, Ty? want) {
+        var name = s.Token(TokenKind.Name)!.Value;
+        if (want is Ty.Enum e) {
+            return ValueOf(e, s.TextOf(name), name.Span, s.Span);
+        }
+        if (want is { IsUnknown: true }) {
+            return UnknownValue;
+        }
+        // The enums of this module, and those that its imports export, that have the name.
+        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
+            .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
+        return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? $"nothing here says whose name {s.Text} is; write its enum before the dot" : $"{s.Text} is a name of an enum, and this is {want}",
+            want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1));
+    }
+
+    /// <summary>Whether an expression is a name with its enum before it, as <c>At.shelf</c>: where the other side says the type, it goes without.</summary>
+    bool Lengthy(Syntax s) => s.Kind == SyntaxKind.Select && s.Nodes.Count == 1 && TypeNamed(s.Nodes[0]) is Ty.Enum;
 
     /// <summary>The value of an enum or a set that a name stands for.</summary>
     Expr ValueOf(Ty type, string name, Span span, Span all) {
@@ -591,13 +615,13 @@ public sealed partial class Checker {
     }
 
     /// <summary>A constant another module exports: its value, as if it stood here.</summary>
-    Expr Exported(ModuleInterface face, string name, Span span, Span all) {
+    Expr Exported(Doors.Door face, string name, Span span, Span all) {
         if (face.Constant(name) is { } c) {
             Noted(span, face.Module, name, null, Uses.Reads);
             return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", StandAt(all.End, "[0]"))
                 : Rebuilt(c.Type, new(c.Values));
         }
-        if (face.Exports.FirstOrDefault(e => e.Name == name && name != "tick") is { } f) {
+        if (name != "tick" && face.Function(name) is { } f) {
             return Bad("N008", all, $"'{face.Module}.{name}' is a function, not a value", f.Parameters.Count == 0 ? Insert(all.End, "()") : Stand(all, "0"));
         }
         return face.Type(name) is { } type ? Bad("N008", all, $"'{type}' is a type, not a value", Stand(all, Zero(type))) : NotExported(face, name, span, "constant", Stand(all, "0"));
@@ -630,7 +654,7 @@ public sealed partial class Checker {
             return from;
         }
         if (from.Type is Ty.Owner o) {
-            if (imports.GetValueOrDefault(o.Module) is not { } face) {
+            if (doors.To(o.Module) is not { } face) {
                 return UnknownValue;
             }
             return face.Type("State") is Ty.Record shown ? Member(Through(shown, from, true), name, span, all)
@@ -900,6 +924,12 @@ public sealed partial class Checker {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
+        if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
+            var (said, name) = Lengthy(r) ? (l, r) : (r, l);
+            var of = Bind(said, want);
+            var other = of.Type.IsUnknown ? UnknownValue : Bind(name, of.Type);
+            return Lengthy(r) ? (of, other) : (other, of);
+        }
         Expr Factor(Syntax s, Ty hint) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
@@ -1026,13 +1056,16 @@ public sealed partial class Checker {
             return null;
         }
         var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-        return BigInteger.TryParse(hex ? "0" + text[2..] : text, hex ? NumberStyles.HexNumber : NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) && Range.Exactly(n).Within(Range.Of(e.Whole)) ? e.Spelled(n) : null;
+        return BigInteger.TryParse(hex ? "0" + text[2..] : text, hex ? NumberStyles.HexNumber : NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) && e.Values.Any(v => v.Number == n) ? e.Spelled(n) : null;
     }
 
     /// <summary>A conversion as the source writes it; where none exists, a value of the wanted type.</summary>
     static string ConvertText(Ty from, Ty to, string text) {
         if (to is Ty.Enum e) {
-            return Named(e, text) ?? (from == e.Number ? $"{e}({text})" : from.Scalar is { IsInt: true } ? $"{e}({e.Whole}({text}))" : Zero(to));
+            return Named(e, text) ?? (!e.Set ? Zero(to) : from == e.Number ? $"{e}({text})" : from.Scalar is { IsInt: true } ? $"{e}({e.Whole}({text}))" : Zero(to));
+        }
+        if (from is Ty.Enum { Numbered: false, Set: false }) {
+            return Zero(to);
         }
         if (from is Ty.Enum && to.Scalar is { IsInt: true }) {
             return $"{to}({text})";

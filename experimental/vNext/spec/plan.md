@@ -21,22 +21,24 @@ options     = ""   (v1)
   without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
   each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
 - **What it is made from** stands in this order:
-  1. `asks <Module>` with the interface hash for each module whose instance an input asks. Then `Module.name` for each name of another module that
-     its text uses outside examples, in the order of their first use, with the hash of how it is declared: the interface of that module with this
-     one name in it. A function's float form goes with it. So a new export builds nobody again, and an example changes no key.
-  2. `implements <Interface>`, or `implements platform <Interface>` for an OS implementation, with the declared interface's hash.
-  3. `old` with the predecessor's layout hash when compiling against old state.
+  1. `implements <Interface>`, or `implements platform <Interface>` for an OS implementation, with the declared interface's hash.
+  2. `old` with the predecessor's layout hash when compiling against old state.
+  3. Each question that its check asked of another module, with the hash of the answer. `Module.name` asks how one name is declared: the answer is
+     the interface of that module with this one name in it, a function with its float form. `Module.` asks for the module alone, `Module.*`
+     for all of its interface, and `Module.?` whether the sources have it. What its examples asked is not here, so an example changes no key.
   4. For each function of another module that it calls, `binds <Module>` with the interface hash to which its image binds, and
      `body <Module.name>` with that function's hash, which is zero for one of a declared interface.
 
-  A session looks for a checked module by the first three alone. The bodies tell it then whether the products stand too.
+  The checker knows other modules only by [asking](../bootstrap/Compiler/Front/Doors.cs), and what it asked is written down. A session finds a module by
+  its text and asks the same again. While every answer is the same, the check stands, and the bodies say whether the products do. So a new
+  export that nobody asked for builds nobody again.
 - **A function's hash** is over its module's name and its PIR ([text form](pir.md)), followed by each function and table that it uses, by name and hash, in the
   order of their first use. No function calls itself and no imports go round, so each callee has its hash first. A shader is made again when its
   stage's hash changes, code when an export's does, and an example or `every` is tried again when its own does.
   [Bodies](../bootstrap/Compiler/Products/Bodies.cs) has it. What is made may depend on nothing else: functions and tables lie in the order in which they are reached.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
-- **Interfaces** (`PUCKIFC` version 10) hash the module name followed by a byte for raw status. Zero means ordinary,
+- **Interfaces** (`PUCKIFC` version 11) hash the module name followed by a byte for raw status. Zero means ordinary,
   one means raw (including a platform contract), and two means a raw implementation of an ordinary contract.
   For binding only, two becomes zero so every implementation binds by its declaration. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
   constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
@@ -158,6 +160,9 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 6 `seed` | `u32 to, str instance_key, str field_path` | seeds a newly added stream (`spec/arithmetic.md` §4) |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
 | 8 `begin` | `u32 new_block, u32 ordinal` | the block's instance begins in this tick, by the function at `ordinal` of its image |
+| 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |
+| 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
+| 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops` | runs the next `ops` ops `count` times, each a stride further in both arenas. None of them is a `repeat`, and no `unless` skips past its end |
 
 Derive steps per block (`layout.md` §7). Emit any required `call` after that block's derived writes and handle
 clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).

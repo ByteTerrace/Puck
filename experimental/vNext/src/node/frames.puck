@@ -71,35 +71,35 @@ export fn room() -> u64 { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
 /// the window is gone again, the ring says so, as it does later.
 export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
   if not Os.open(host = host, os = a.os, width = 1280, height = 720, title = "puck") {
-    exchange(Window, address(a.opened), Window.failed)
-    return Refusals.Why.no_window
+    exchange(Window, address(a.opened), .failed)
+    return .no_window
   }
   // A synchronous size change during GPU open must reach the worker on the first pump.
   a.size_seen = Os.size(os = a.os)
   let opened = Gpu.open(host = host, g = &a.gpu, os = a.os)
-  if opened != Device.Opened.ready {
+  if opened != .ready {
     let moved = Os.pump(host = host, os = a.os, ring = ring)
     Os.close(host = host, os = a.os)
-    exchange(Window, address(a.opened), Window.failed)
+    exchange(Window, address(a.opened), .failed)
     return why_not(opened = opened)
   }
   a.drawing = none
   exchange(u32, address(a.spare_free), 1)
-  exchange(Window, address(a.opened), Window.open)
-  return Refusals.Why.none
+  exchange(Window, address(a.opened), .open)
+  return .none
 }
 
 fn why_not(opened: Device.Opened) -> Refusals.Why {
   match opened {
-    ready { return Refusals.Why.none }
-    no_loader { return Refusals.Why.no_vulkan }
-    no_instance { return Refusals.Why.no_instance }
-    no_surface { return Refusals.Why.no_surface }
-    no_device { return Refusals.Why.no_gpu }
+    ready { return .none }
+    no_loader { return .no_vulkan }
+    no_instance { return .no_instance }
+    no_surface { return .no_surface }
+    no_device { return .no_gpu }
     no_objects { }
-    no_swapchain { return Refusals.Why.no_swapchain }
+    no_swapchain { return .no_swapchain }
   }
-  return Refusals.Why.gpu_refused
+  return .gpu_refused
 }
 
 /// One step of the swapchain thread: the swapchains' worker step (it waits up to 2 ms to be asked), then the frame
@@ -109,7 +109,7 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
   Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains)
-  if a.gpu.device.health == Device.Health.well { prepare(host = host, a = &a) }
+  if a.gpu.device.health == .well { prepare(host = host, a = &a) }
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
   return true
@@ -142,7 +142,7 @@ fn prepare(host: Host, a: &Area) {
     length = load(u64, length),
     present = a.present,
     schema = address(a.schema),
-  ) == Drawing.Outcome.ready
+  ) == .ready
       and (not a.gpu.drawing.programs[into].depth or Swapchains.give_depth(d = &a.gpu.device, s = &a.gpu.swapchains)) {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
@@ -242,7 +242,7 @@ export fn frame(
 export fn refused(a: &Area) -> u64 { return a.refused }
 
 /// Only the session can end now. A new one opens a new device.
-export fn device_lost(a: &Area) -> bool { return a.gpu.device.health == Device.Health.lost }
+export fn device_lost(a: &Area) -> bool { return a.gpu.device.health == .lost }
 
 // Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
 fn hold(a: &Area) {
@@ -431,7 +431,7 @@ export fn ended(a: &Area) {
 /// running past its bound (NOD19): the area, the os block and the gpu block are still in use, so the caller must not
 /// release them; it asks again.
 export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
-  if a.opened == Window.closed { return true }
+  if a.opened == .closed { return true }
   let frame_bound = Gpu.frame_bound_ns()
   var since = host.now_ns()
   var asked_quit = false
@@ -468,6 +468,6 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     if bytes != null { host.release(object = bytes) }
   }
   Os.close(host = host, os = a.os)
-  exchange(Window, address(a.opened), Window.closed)
+  exchange(Window, address(a.opened), .closed)
   return true
 }

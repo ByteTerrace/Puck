@@ -129,7 +129,7 @@ export fn open(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Http.Code {
 /// Maps a plan's code (`Map.map`); images that are missing or damaged are got from the channel first.
 export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Refusal {
   let refused = Map.map(root = root, file = file, plan = &plan, out = out)
-  if refused != Map.Refusal.unverified { return refused }
+  if refused != .unverified { return refused }
   let codes = stack(Texts.Cursor)
   codes.rest = plan.code
   let code = stack(Plan.Code)
@@ -137,7 +137,7 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   for i in 0..plan.codes bound 4096 {
     if not Plan.next_code(r = &codes, code = &code) { return refused }
     let name = code.image[0..32] else { return refused }
-    if open(root = root, name = name, to = &bytes) != Http.Code.got { return refused }
+    if open(root = root, name = name, to = &bytes) != .got { return refused }
     Cas.drop(view = address(bytes.rest))
   }
   return Map.map(root = root, file = file, plan = &plan, out = out)
@@ -174,7 +174,7 @@ fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, nam
 fn object(digest: ptr, length: ptr) -> ptr {
   let opened = stack(Texts.Cursor)
   let name = claim([u8], digest, 32)
-  if Cas.open_object(root = store_root(), folder = Cas.Folder.objects, name = name, to = &opened) != Cas.Result.good {
+  if Cas.open_object(root = store_root(), folder = .objects, name = name, to = &opened) != .good {
     return null
   }
   store(u64, length, length(opened.rest))
@@ -187,20 +187,20 @@ fn object(digest: ptr, length: ptr) -> ptr {
 fn fetch(digest: ptr) -> u32 {
   let bytes = stack(Texts.Cursor)
   let code = open(root = store_root(), name = claim([u8], digest, 32), to = &bytes)
-  if code == Http.Code.got {
+  if code == .got {
     Cas.drop(view = address(bytes.rest))
     return 0
   }
-  if code == Http.Code.absent { return 1 }
-  if code == Http.Code.wrong { return 2 }
-  return if code == Http.Code.store then 4 else 3
+  if code == .absent { return 1 }
+  if code == .wrong { return 2 }
+  return if code == .store then 4 else 3
 }
 
 // store: the bytes under their SHA-256 among the saves, written durably; 0 ok, 1 failed.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   let all = claim([u8], bytes, count) else { return 1 }
   let kept = Cas.put_own(root = store_root(), bytes = all, name = claim(&[u8], digest, 32))
-  return if kept == Cas.Own.refused then 1 else 0
+  return if kept == .refused then 1 else 0
 }
 
 // release: ends what object or saved gave.
@@ -210,15 +210,15 @@ fn release(view: ptr) { Cas.drop(view = view) }
 // code pool has no room.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
-  if open(root = store_root(), name = claim([u8], plan, 32), to = &opened) != Http.Code.got {
+  if open(root = store_root(), name = claim([u8], plan, 32), to = &opened) != .got {
     return u32(Map.Refusal.unverified)
   }
   let read = stack(Plan.Plan)
   var refused = Map.Refusal.slot
-  if Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &read) == Plan.Read.good {
+  if Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &read) == .good {
     refused = map_code(root = store_root(), file = opened.rest, plan = &read, out = handle)
   }
-  if refused != Map.Refusal.none { Cas.drop(view = address(opened.rest)) }
+  if refused != .none { Cas.drop(view = address(opened.rest)) }
   return u32(refused)
 }
 
@@ -340,9 +340,9 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   w.argument = argument
   see(record = record)
   exchange(u64, address(w.thread), 0)
-  enter_phase(record = record, phase = Phase.starting)
+  enter_phase(record = record, phase = .starting)
   if not Os.thread(start = address(worker_loop), given = record, stack = max(bytes, 65536)) {
-    enter_phase(record = record, phase = Phase.ended)
+    enter_phase(record = record, phase = .ended)
     return 0
   }
   return n + 1
@@ -360,13 +360,13 @@ fn worker_loop(record: ptr) -> u32 {
     let swaps = add(u32, address(r.swaps), 0)
     let target = Map.export_address(mapping = r.mapping, code = r.code, ordinal = w.ordinal)
     if target == null {
-      enter_phase(record = record, phase = Phase.ended)
+      enter_phase(record = record, phase = .ended)
       return 0
     }
-    enter_phase(record = record, phase = Phase.running)
+    enter_phase(record = record, phase = .running)
     let parked = worker(at = target, host = r.table, arena = r.block, argument = w.argument) == 1
     see(record = record)
-    enter_phase(record = record, phase = if parked then Phase.parked else Phase.ended)
+    enter_phase(record = record, phase = if parked then .parked else .ended)
     reclaim()
     if not parked { return 0 }
     while add(u32, address(r.swaps), 0) == swaps unbounded {
@@ -409,10 +409,10 @@ export fn swap_end(mapping: ptr, code: u32, block: ptr) {
 fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   let record = me()
   see(record = record)
-  enter_phase(record = record, phase = Phase.waiting)
+  enter_phase(record = record, phase = .waiting)
   reclaim()
   let result = Os.wait_u32(at = at, expected = expected, timeout = timeout)
-  enter_phase(record = record, phase = Phase.running)
+  enter_phase(record = record, phase = .running)
   return u32(result)
 }
 
@@ -484,5 +484,4 @@ fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
     wrong { return 2 }
     refused, cut { return 4 }
   }
-  return 4
 }

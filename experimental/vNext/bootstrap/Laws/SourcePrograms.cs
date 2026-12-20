@@ -13,8 +13,8 @@ namespace Puck.Laws;
 // A second module exports an enum, a set, a struct, constants and two functions, which the first names and calls (spec/lang.md §10).
 // What each match does is asked again with ==, and an answer that differs is left in the state as odd.
 public static class SourcePrograms {
-    // An enum or a set a program declares: the whole type it counts in, and its names' numbers.
-    sealed record Names(string Whole, (string Name, BigInteger Number)[] Values);
+    // An enum or a set a program declares: the whole type it counts in, its names' numbers, and whether the source says them.
+    sealed record Names(string Whole, (string Name, BigInteger Number)[] Values, bool Said = true);
 
     sealed class Generator(Random rng, bool walks) {
         static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
@@ -41,13 +41,14 @@ public static class SourcePrograms {
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
         // A type or a constant as the code being written names it.
-        string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" ? "Kit." + name : name;
+        string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" or "hue_of" ? "Kit." + name : name;
 
         static BigInteger Low(string whole) => Int.MinOf(Kinds.Named(whole)!.Value);
         static BigInteger High(string whole) => Int.MaxOf(Kinds.Named(whole)!.Value);
 
         // Names with distinct numbers: some in a row, some the ends of the type, and some anywhere.
         Names Numbered(int count) {
+            if (rng.Next(3) == 0) return new Names("u8", [.. Enumerable.Range(0, count).Select(i => ($"k{i}", (BigInteger)i))], Said: false);
             var whole = Pick("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64");
             var numbers = new List<BigInteger>();
             var at = rng.Next(3) == 0 ? Low(whole) : 0;
@@ -68,7 +69,13 @@ public static class SourcePrograms {
             return new Names(whole, [("none", 0), ("k0", Bit(0)), ("k1", Bit(width - 1)), ("k2", Bit(width / 2)), ("k3", Bit(1) + Bit(2))]);
         }
 
-        string Any(string named) => Named[named] is var of && rng.Next(4) != 0 ? $"{Said(named)}.{of.Values[rng.Next(of.Values.Length)].Name}"
+        // The function that makes an enum of any number, for an unnamed one gives none.
+        string Made(string named) => named == "Hue" ? Said("hue_of") : "phase_of";
+        string Maker(string named) => Named[named] is { Said: true } of ? $"fn {named.ToLowerInvariant()}_of(n: {of.Whole}) -> {named} {{ return {named}(n) else .k0 }}\n" : "";
+        // Those whose names have numbers to ask for.
+        string[] Counted => [.. (kit ? new[] { "Hue", "Mask" } : ["Hue", "Phase", "Mask"]).Where(n => Named[n].Said)];
+
+        string Any(string named) => Named[named] is var of && (named != "Mask" || rng.Next(4) != 0) ? $"{Said(named)}.{of.Values[rng.Next(of.Values.Length)].Name}"
             : $"{Said(named)}({Pick("0", "1", "5", $"{High(of.Whole)}", $"{Low(of.Whole)}")})";
 
         // An index of an array: a loop's counter as it is or moved, or any number held inside. The fixes hold what a proof does not.
@@ -131,7 +138,7 @@ public static class SourcePrograms {
                     (10, _, _) => $"({V(type)} {Pick("&", "^")} {V(Pick(type, "u64"))})", _ => $"({V(type)} {Pick("<<", ">>")} {rng.Next(64)})",
                 },
                 "Hue" or "Phase" => rng.Next(kit ? 5 : 7) switch {
-                    0 or 1 => $"(if {V("bool")} then {V(type)} else {V(type)})", 2 => $"{Said(type)}({V(Named[type].Whole)})", 3 => $"{(type == "Hue" ? Said("hues") : "phases")}[{V("u32")}]",
+                    0 or 1 => $"(if {V("bool")} then {V(type)} else {V(type)})", 2 when Named[type].Said => $"{Made(type)}({V(Named[type].Whole)})", 3 => $"{(type == "Hue" ? Said("hues") : "phases")}[{V("u32")}]",
                     4 when type == "Hue" => $"({V("Duo")}).hue", 5 when type == "Hue" => $"{Said("pick")}({V("Hue")}, {V("Mask")}, {V("i32")})", _ => Value(type, 0),
                 },
                 "Mask" => rng.Next(8) switch {
@@ -156,9 +163,9 @@ public static class SourcePrograms {
                     _ => $"fixed32({V("fixed64")})",
                 },
                 _ => rng.Next(18) switch {
-                    16 => Pick(kit ? ["Hue", "Mask"] : ["Hue", "Phase", "Mask"]) is var of ? Pick($"{type}({V(of)})", $"wrap({type}({V(of)}))", $"sat({type}({V(of)}))") : "",
+                    16 => Pick(Counted) is var of ? Pick($"{type}({V(of)})", $"wrap({type}({V(of)}))", $"sat({type}({V(of)}))") : "",
                     // An enum's number is an index only where it is proved to be one, and the proof is of the number and not of the names.
-                    17 when type == "u32" && scope.Where(v => v.Type is "Hue" or "Phase").Select(v => (v.Name, Named[v.Type].Whole)).ToList() is { Count: > 0 } all && all[rng.Next(all.Count)] is var (n, whole) =>
+                    17 when type == "u32" && scope.Where(v => v.Type is "Hue" or "Phase" && Named[v.Type].Said).Select(v => (v.Name, Named[v.Type].Whole)).ToList() is { Count: > 0 } all && all[rng.Next(all.Count)] is var (n, whole) =>
                         $"(if {whole}({n}) {Pick("<", "<=")} {rng.Next(1, 6)}{(whole[0] == 'i' ? $" and {whole}({n}) >= {rng.Next(-1, 2)}" : "")} then primes[{whole}({n})] else {V(type)})",
                     0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
@@ -195,17 +202,10 @@ public static class SourcePrograms {
                 Block(i < 4 ? rng.Next(0, 3) : 0);
                 Line("}");
             }
-            var other = rng.Next(2) == 0;
-            if (other) {
-                Line($"else {{ {arm} = 99");
-                Block(rng.Next(0, 3));
-                Line("}");
-            }
             Line("}");
             if (asks) {
                 string Is(IEnumerable<string> names) => string.Join(" or ", names.Select(n => $"{was} == {Said(type)}.{n}"));
                 for (var i = 0; i < arms.Count; i++) Line($"if ({Is(arms[i])}) != ({arm} == {i + 1}) {{ {own}odd = true }}");
-                if (other) Line($"if ({Is(Named[type].Values.Select(v => v.Name))}) == ({arm} == 99) {{ {own}odd = true }}");
             }
         }
 
@@ -222,7 +222,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(8) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).duos[{Value("u32", 2)}].{Pick($"hue = {Value("Hue", 2)}", $"mask = {Value("Mask", 2)}", $"n = {Value("i32", 2)}")}", 1 => $"Room(p).duos[{Value("u32", 1)}] = {Value("Duo", 2)}", 2 => $"Room(p).phases[{Value("u32", 2)}] = {Value("Phase", 2)}",
-                    3 when Named["Phase"].Whole is "u32" or "u64" => $"{Pick("", "let x" + next++ + " = ")}exchange(Phase, address(Room(p).phases[{Value("u32", 1)}]), {Value("Phase", 2)})",
+                    3 when Named["Phase"].Whole is "u32" or "u64" && Named["Phase"].Said => $"{Pick("", "let x" + next++ + " = ")}exchange(Phase, address(Room(p).phases[{Value("u32", 1)}]), {Value("Phase", 2)})",
                     4 => $"store({Said("Hue")}, address(Room(p).duos[{Value("u32", 1)}].hue), {Value("Hue", 2)})", _ => $"if {Said("turn")}(&Room(p).duos[{Value("u32", 1)}], {Value("i32", 1)}) {{ {own}odd = true }}",
                 });
                 return;
@@ -307,10 +307,8 @@ public static class SourcePrograms {
 
         string Declared(string kind, string name) {
             var of = Named[name];
-            var values = of.Values.Select((v, i) => $"{v.Name} = {v.Number}{(kind == "enum" && i == 0 && rng.Next(3) == 0 ? " from first" : "")}");
-            // A number that went is none of the names', and comes as any other without one.
-            var gone = kind == "enum" && rng.Next(3) == 0 && Enumerable.Range(0, 100).First(n => of.Values.All(v => v.Number != n)) is var n ? $" retired gone = {n}" : "";
-            return $"{kind} {name}: {of.Whole} {{ {string.Join(' ', values)}{gone} }}\n";
+            var values = of.Values.Select((v, i) => $"{v.Name}{(of.Said ? $" = {v.Number}" : "")}{(kind == "enum" && i == 0 && rng.Next(3) == 0 ? " from first" : "")}");
+            return $"{kind} {name}{(of.Said ? $": {of.Whole}" : "")} {{ {string.Join(' ', values)} }}\n";
         }
 
         // The module beside it, whose types, constants and functions it names.
@@ -319,6 +317,7 @@ public static class SourcePrograms {
             sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("set", "Mask"));
             sb.Append("export struct Duo { hue: Hue n: i32 mask: Mask }\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
             sb.Append($"export const hues: [Hue; 3] = [{Any("Hue")}, {Any("Hue")}, {Any("Hue")}]\nconst primes: [u32; 5] = [2, 3, 5, 7, 11]\nfn none(v: i32) {{ let same = v }}\n");
+            if (Named["Hue"].Said) sb.Append("export ").Append(Maker("Hue"));
             void Code(string name, params (string Name, string Type)[] holds) {
                 own = name;
                 scope.Clear();
@@ -353,8 +352,8 @@ public static class SourcePrograms {
             // Past 16 names a match looks for its arm by halving.
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
-            sb.Append("raw module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
-            if (!node && !walks) sb.Append("struct Mark { pos: fixed64x2 active: bool phase: Phase }\nfn first(row: [Mark; 8]) -> fixed64 { return row[0].pos.x }\n");
+            sb.Append("raw module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append(Maker("Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
+            if (!node && !walks) sb.Append("struct Mark { pos: fixed64x2 active: bool phase: Phase = .k0 }\nfn first(row: [Mark; 8]) -> fixed64 { return row[0].pos.x }\n");
             sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
                 : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "u64x4" => "(0, 0, 0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}  {(walks ? Arrays : TickArrays)}\n}}\n");
             sb.Append($"const primes: [u32; 5] = [2, 3, 5, 7, 11]\nconst phases: [Phase; 3] = [{Any("Phase")}, {Any("Phase")}, {Any("Phase")}]\nfn none(v: i32) {{ let same = v }}\n");
@@ -398,20 +397,20 @@ public static class SourcePrograms {
     static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
         ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
-    // Every scalar of a program's state, or of the struct its node code is given, and where it lies.
-    static IEnumerable<(int At, PType Type)> Leaves(ModuleProduct product, ModuleProduct kit, Dictionary<string, Names> named, bool ticks) {
+    // Every scalar of a program's state, or of the struct its node code is given, where it lies, and the enum whose name it is.
+    static IEnumerable<(int At, PType Type, Names? Names)> Leaves(ModuleProduct product, ModuleProduct kit, Dictionary<string, Names> named, bool ticks) {
         var (pair, duo) = (product.Symbol!.Placement("Pair"), kit.Symbol!.Placement("Duo"));
-        IEnumerable<(int, PType)> Of(int at, string type) => named.TryGetValue(type, out var of) ? Of(at, of.Whole) : type switch {
+        IEnumerable<(int, PType, Names?)> Of(int at, string type) => named.TryGetValue(type, out var of) ? Of(at, of.Whole).Select(l => (l.Item1, l.Item2, type == "Mask" ? null : of)) : type switch {
             "Duo" => Of(at + duo.Offsets["hue"], "Hue").Concat(Of(at + duo.Offsets["n"], "i32")).Concat(Of(at + duo.Offsets["mask"], "Mask")),
-            "bool" => [(at, PType.Bool)],
-            "fixed64x2" => [(at, PType.Fixed64), (at + 8, PType.Fixed64)],
-            "u64x4" => Enumerable.Range(0, 4).Select(k => (at + (8 * k), PType.Of(Kind.U64))),
-            "Pair" => [(at + pair.Offsets["n"], PType.I32), (at + pair.Offsets["f"], PType.Fixed64), (at + pair.Offsets["w"], PType.Of(Kind.U64))],
-            _ => [(at, PType.Of(Kinds.Named(type)!.Value))],
+            "bool" => [(at, PType.Bool, null)],
+            "fixed64x2" => [(at, PType.Fixed64, null), (at + 8, PType.Fixed64, null)],
+            "u64x4" => Enumerable.Range(0, 4).Select(k => (at + (8 * k), PType.Of(Kind.U64), (Names?)null)),
+            "Pair" => [(at + pair.Offsets["n"], PType.I32, null), (at + pair.Offsets["f"], PType.Fixed64, null), (at + pair.Offsets["w"], PType.Of(Kind.U64), null)],
+            _ => [(at, PType.Of(Kinds.Named(type)!.Value), null)],
         };
         var leaves = Fields.SelectMany(f => Of(ticks ? product.State.Locate(f.Name).Offset : product.Symbol.Placement("Room").Offsets[f.Name], f.Type));
         if (ticks) return leaves;
-        IEnumerable<(int, PType)> Array(string name, string type, int size, int count) => Enumerable.Range(0, count).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets[name] + (size * i), type));
+        IEnumerable<(int, PType, Names?)> Array(string name, string type, int size, int count) => Enumerable.Range(0, count).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets[name] + (size * i), type));
         return leaves.Concat(Array("seats", "i64", 8, 5)).Concat(Array("pairs", "Pair", pair.Size, 3)).Concat(Array("duos", "Duo", duo.Size, 2)).Concat(Array("phases", "Phase", Of(0, "Phase").Single().Item2.Width / 8, 3));
     }
 
@@ -481,8 +480,9 @@ public static class SourcePrograms {
                 if (walks) {
                     rng.NextBytes(memory);  // the arrays hold whole numbers, so any bytes
                 }
-                foreach (var (at, t) in leaves) {
-                    var bits = run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
+                foreach (var (at, t, names) in leaves) {
+                    var bits = names is not null ? Literals.Bits(t, names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number)
+                        : run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
                     for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(bits >> (8 * i));
                 }
                 // A tick takes its state and its surroundings, and node code one address; each leaves what it gives beside the memory.

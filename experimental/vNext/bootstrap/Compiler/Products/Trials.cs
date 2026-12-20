@@ -14,7 +14,9 @@ static class Edges {
     /// <summary>One number of an input, or the elements of a view, from where to where it goes, and what is known of it: its edges and the numbers of the code.</summary>
     public sealed record Part(PType Type, Range Domain, bool Many, IReadOnlyList<BigInteger> Known) {
         /// <summary>Whether what is known of it is all that it can be.</summary>
-        public bool Whole => Known.Count == Domain.High - Domain.Low + 1;
+        public bool Whole => Closed || Known.Count == Domain.High - Domain.Low + 1;
+        /// <summary>Whether nothing but what is known may be tried: an enum's names.</summary>
+        public bool Closed { get; init; }
     }
 
     public static bool Makes(Ty t) => t switch {
@@ -45,6 +47,7 @@ static class Edges {
             switch (t) {
                 case Ty.Record r: foreach (var m in r.Members) Add(m.Type, []); break;
                 case Ty.Maybe m: Add(m.Of, []); Add(Ty.Bool, []); break;
+                case Ty.Enum { Set: false } e: parts.Add(new(e.Whole, e.Numbers, false, e.Values.Select(v => v.Number).ToArray()) { Closed = true }); break;
                 case Ty.Enum e: Add(e.Number, e.Values.Select(v => v.Number)); break;
                 case Ty.View v: parts.Add(new(v.Element.Pir!, v.Element.Domain, true, Within(v.Element.Domain, numbers.SelectMany(n => new[] { n - 1, n, n + 1 })))); break;
                 default:
@@ -73,6 +76,9 @@ static class Edges {
         return [.. parts.Select(p => p.Many ? Elements(p) : [Number(p)])];
 
         BigInteger Number(Part p) {
+            if (p.Closed) {
+                return p.Known[Next(p.Known.Count)];
+            }
             var one = One(p.Type);
             var n = Next(6) switch {
                 0 => p.Known[Next(p.Known.Count)],
@@ -118,7 +124,7 @@ static class Edges {
                     continue;
                 }
                 var (n, one, range) = (now[k][0], One(parts[k].Type), parts[k].Domain);
-                again |= new[] { 0, one, -one, n / one * one, n / 2 }.Concat(parts[k].Known.OrderBy(BigInteger.Abs)).Any(m => BigInteger.Abs(m) < BigInteger.Abs(n) && m >= range.Low && m <= range.High && Less(k, [m]));
+                again |= new[] { 0, one, -one, n / one * one, n / 2 }.Concat(parts[k].Known.OrderBy(BigInteger.Abs)).Any(m => BigInteger.Abs(m) < BigInteger.Abs(n) && m >= range.Low && m <= range.High && (!parts[k].Closed || parts[k].Known.Contains(m)) && Less(k, [m]));
             }
         }
         return now;

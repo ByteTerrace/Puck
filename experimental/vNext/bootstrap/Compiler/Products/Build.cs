@@ -45,10 +45,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public IReadOnlyDictionary<string, Digest> Bodies { get; init; } = new Dictionary<string, Digest>();
     /// <summary>The key of all that it was made from (spec/plan.md §1).</summary>
     public Digest BuildKey { get; init; }
-    /// <summary>The key of its check: the same without the bodies of others and the interfaces that its image binds to.</summary>
-    internal Digest CheckKey { get; init; }
-    /// <summary>What its examples ask of other modules.</summary>
-    internal Digest AsideKey { get; init; }
+    /// <summary>The key of its text: a session looks a module up by it, and then asks its questions again (<see cref="Doors"/>).</summary>
+    internal Digest TextKey { get; init; }
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>Its functions. Their marks, and the machine code's lines, are places in the text that they were lowered from. In a session that lives on a comment may have
@@ -93,8 +91,8 @@ public static class Builder {
     public static Digest Source(Syntax module, string name) => BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module)));
 
     /// <summary>
-    /// A module's key over its text and what it is made from besides. For its check that is how each name that it uses of another module is declared
-    /// there (<see cref="Bodies.Asked"/>), and for a build <see cref="Below"/> too.
+    /// A module's key over its text and what it is made from besides: what it asked of others when it was checked (<see cref="Doors.Asked"/>), and
+    /// <see cref="Below"/>.
     /// </summary>
     public static Digest Key(Digest compiler, Digest source, IEnumerable<(string Name, Digest Of)> from) => BuildKey.Of(source, compiler, BuildKey.Target, "", from);
 

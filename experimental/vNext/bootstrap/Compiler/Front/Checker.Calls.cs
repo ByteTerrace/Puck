@@ -62,6 +62,10 @@ public sealed partial class Checker {
 
     /// <summary>A type's name with arguments: a struct at an address or from its members, or an enum's value from a number.</summary>
     Expr TypeCall(Syntax s, Ty type) {
+        if (type is Ty.Enum { Set: false, Numbered: false } closed) {
+            return ArgumentsOf(s) is [var one] && Quietly(one.Value, type).Type == type ? Unwrapped(() => Bind(one.Value, type))
+                : Bad("T038", s.Span, $"{closed} is made of names and has no numbers to come from; where something outside gives them, declare 'enum {closed.Name}: u32' with each name's number", Stand(s.Span, Zero(type)));
+        }
         if (type is Ty.Enum e) {
             if (!Counted(s, $"{e}", 1) || !ByName(s, $"{e}", null)) {
                 return UnknownValue;
@@ -72,7 +76,14 @@ public sealed partial class Checker {
                 return number;  // a type's name may also just say the type
             }
             number = number.Type is Ty.Enum other ? Bad("T001", given.Span, $"this is {other}, and {e} takes a {e.Whole}", Replace(given.Span, $"{e.Whole}({given.Text})")) : Coerce(number, e.Number, given.Span);
-            return number.Type.IsUnknown ? number : number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
+            if (number.Type.IsUnknown) {
+                return number;
+            }
+            if (e.Set) {
+                return number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
+            }
+            // A number is a name only where one has it.
+            return Once(number, n => new Build(new Ty.Maybe(e), new[] { new Retyped(e, n), HasName(e, n) }));
         }
         if (type is not Ty.Record r) {
             return UnknownValue;
@@ -88,6 +99,23 @@ public sealed partial class Checker {
                 : r.HoldsView ? Bad("T031", s.Span, $"{r} contains a view; use claim([{r}], p, n) only if the views at p are valid", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span);
         }
         return RecordValue(s, r);
+    }
+
+    /// <summary>Whether a number is one that a name of the enum has, by the runs that its numbers make.</summary>
+    static Expr HasName(Ty.Enum e, Expr n) {
+        Expr? any = null;
+        for (var i = 0; i < e.Values.Count;) {
+            var last = i;
+            while (last + 1 < e.Values.Count && e.Values[last + 1].Number == e.Values[last].Number + 1) {
+                last++;
+            }
+            var (low, high) = (e.Values[i].Number, e.Values[last].Number);
+            Expr At(Cmp op, BigInteger to) => new Comparison(op, n, Constant(e.Number, to));
+            var within = low == high ? At(Cmp.Eq, low) : low == Range.Of(e.Whole).Low ? At(Cmp.Le, high) : high == Range.Of(e.Whole).High ? At(Cmp.Ge, low) : new Logic(true, At(Cmp.Ge, low), At(Cmp.Le, high));
+            any = any is null ? within : new Logic(false, any, within);
+            i = last + 1;
+        }
+        return any!;
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
@@ -340,7 +368,7 @@ public sealed partial class Checker {
         }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
-            return imports.GetValueOrDefault(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host) : UnknownValue;
+            return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host) : UnknownValue;
         }
         if (host.Type != Ty.Host) {
             return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
@@ -367,9 +395,9 @@ public sealed partial class Checker {
     }
 
     /// <summary>A call of a function that another module exports; one that is asked takes the state of the instance <paramref name="own"/> first.</summary>
-    Expr Elsewhere(Syntax s, Syntax callee, Token member, ModuleInterface import, string from, Expr? own) {
+    Expr Elsewhere(Syntax s, Syntax callee, Token member, Doors.Door import, string from, Expr? own) {
         var name = callee.TextOf(member);
-        var export = import.Exports.FirstOrDefault(x => x.Name == name + FunctionSymbol.Float) is { } twin && Floated(s) ? twin : import.Exports.FirstOrDefault(x => x.Name == name);
+        var export = import.FloatForm(name) is { } twin && Floated(s) ? twin : import.Function(name);
         if (export is null || name is "tick") {
             return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
         }
@@ -951,7 +979,10 @@ public sealed partial class Checker {
             return a;
         }
         if (a.Type is Ty.Enum e && scalar != PType.Ptr) {
-            a = a is Literal known ? new Literal(e.Number, known.Lanes) { Range = known.Range } : new Retyped(e.Number, a) { Range = a.Range };
+            if (!e.Set && !e.Numbered) {
+                return Bad("T038", inner.Span, $"the names of {e} have no numbers; compare them, or tell them apart with match", Stand(s.Span, Zero(new Ty.Plain(scalar))));
+            }
+            a = a is Literal known ? new Literal(e.Number, known.Lanes) { Range = known.Range } : new Retyped(e.Number, a) { Range = e.Set ? a.Range : e.Numbers };
         }
         var t = a.Type.Pir;
         var to = new Ty.Plain(scalar with { Lanes = t?.Lanes ?? 1 });
