@@ -262,7 +262,9 @@ public sealed partial class Lowering {
                 var count = Op(Arith.Shr, Op(Arith.Sub, Integer(U64, 65), Unary(UnaryOp.Lzcnt, high)), 1);
                 var widened = As(count, U128);
                 var k = Emit(v => new Prove(v, widened, 1, 32, false), "shift", U128);
-                var top = As(Op(Arith.Shr, square, Op(Arith.Add, k, k, Mode.Proved)), U64);
+                var twice = Op(Arith.Add, k, k);
+                var cut = Emit(v => new Prove(v, twice, 2, 64, false), "cut", U128);
+                var top = As(Op(Arith.Shr, square, cut), U64);
                 var estimate = Op(Arith.Shl, As(Op(Arith.Add, Unary(UnaryOp.Isqrt, top), 1), U128), k);
                 var upper = Emit(v => new Prove(v, estimate, 1, BigInteger.One << 64, false), "upper", U128);
                 var mean = Op(Arith.Shr, Op(Arith.Add, upper, Op(Arith.Div, square, upper)), 1);
