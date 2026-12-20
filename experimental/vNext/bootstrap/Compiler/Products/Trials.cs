@@ -168,8 +168,12 @@ public sealed class Trials {
     public IReadOnlyList<Diagnostic> Try(Compiled c) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
         // What the standard modules promise is tried where they are what is checked, and not again for each world that imports them.
-        var ours = c.Modules.Values.All(m => m.Symbol!.Source.Standard);
-        var all = c.Modules.Values.Where(m => m.Examples is not null && (ours || !m.Symbol!.Source.Standard)).ToList();
+        var ours = c.Modules.Values.All(m => m.Source!.Standard);
+        var all = c.Modules.Values.Where(m => m.Examples is not null && (ours || !m.Source!.Standard)).ToList();
+        if (all.Count == 0) {
+            Tried = 0;
+            return [];
+        }
         var linked = all.AsParallel().Select(m => {
             Digest? Body(External e) => c.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
             var stands = modules.TryGetValue(m.Name, out var had) && ReferenceEquals(had.Examples, m.Examples);
@@ -188,6 +192,8 @@ public sealed class Trials {
         foreach (var (key, how) in found) known.Add(key, how);
         Tried = found.Count;
         foreach (var l in linked.Where(l => l.Roots.Length > 0)) modules[l.Module.Name] = (l.Module.Examples!, l.Pir, l.Below, [.. l.Roots.Select(r => (r.Function.Name, r.Key))]);
+        // What holds now need not be tried by anyone who meets the same.
+        foreach (var l in linked.Where(l => l.Roots.Length > 0 && l.Roots.All(r => known[r.Key] is null))) l.Module.Held?.Invoke();
         var wrong = new Diagnostics();
         foreach (var m in all) {
             foreach (var (name, code) in modules[m.Name].Roots) {

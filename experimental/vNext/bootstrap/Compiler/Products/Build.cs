@@ -36,9 +36,16 @@ public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend 
 public sealed record ModuleProduct(string Name, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
     uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports) {
     /// <summary>The machine code before it is an image: by it the composer reckons a tick's time and the stack.</summary>
-    internal X64.MachineCode? Machine { get; init; }
+    internal X64.MachineCode? Machine { get => field ??= LateMachine?.Invoke(); init; }
+    // A product from the shelf reads or makes these when somebody asks.
+    internal Func<X64.MachineCode>? LateMachine { get; init; }
+    internal Func<Module>? LatePir { get; init; }
+    internal Func<Pkm>? LateCode { get; init; }
+    internal Func<ModuleSymbol>? LateSymbol { get; init; }
     /// <summary>The hashes of the functions that it was made from.</summary>
     internal Digest MachineKey { get; init; }
+    /// <summary>The functions that its image is entered by, in their order there.</summary>
+    internal IReadOnlyList<string> Roots { get; init; } = [];
     /// <summary>The shaders, each by the hash of its stage.</summary>
     internal IReadOnlyDictionary<Digest, byte[]> Shaders { get; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>The hash of each function with all that it comes to (<see cref="Compiler.Bodies"/>).</summary>
@@ -51,14 +58,29 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>Its functions. Their marks, and the machine code's lines, are places in the text that they were lowered from. In a session that lives on a comment may have
     /// moved them since: only <c>ask</c> reads them, which compiles once.</summary>
-    public Module? Pir { get; init; }
+    public Module? Pir { get => field ??= LatePir?.Invoke(); init; }
     /// <summary>The image, or null for a module that imports from the OS: only a program does that (spec/image.md §1), so
     /// such a module has an interface and PIR to link, and no image.</summary>
-    public Pkm? Code { get; init; }
-    /// <summary>The checked module, when it was compiled here: where a composer's refusal points.</summary>
-    public ModuleSymbol? Symbol { get; init; }
+    public Pkm? Code { get => field ??= LateCode?.Invoke(); init; }
+    /// <summary>The checked module: where a composer's refusal points.</summary>
+    public ModuleSymbol? Symbol { get => symbol ??= LateSymbol?.Invoke(); init => symbol = value; }
+    ModuleSymbol? symbol;
+    /// <summary>Whether it was made from this checked module.</summary>
+    internal bool Was(ModuleSymbol of) => symbol == of;
+    /// <summary>Where its text stands.</summary>
+    internal Source? Source { get; init; }
+    /// <summary>What its check asked other modules, with the answers: the check stands while they do (<see cref="Doors"/>).</summary>
+    internal IReadOnlyList<(string Question, Digest Answer)> Asked { get; init; } = [];
+    /// <summary>The same for the functions of others that its code calls: the product stands while these do.</summary>
+    internal IReadOnlyList<(string Question, Digest Answer)> Calls { get; init; } = [];
+    /// <summary>What its constants were worked out to.</summary>
+    internal IReadOnlyDictionary<(Digest Body, string Given), System.Numerics.BigInteger[][]>? Answers { get; init; }
     /// <summary>The module with its examples as functions, when it has any: what a test runs, and no product is made of.</summary>
     public ModuleSymbol? Examples { get; init; }
+    /// <summary>What was asked of others for its examples, with the answers: what was found of them stands while these do.</summary>
+    internal IReadOnlyList<(string Question, Digest Answer)> ExamplesAsked { get; init; } = [];
+    /// <summary>What to call when its examples have been tried and hold.</summary>
+    internal Action? Held { get; init; }
     /// <summary>What is wrong with the examples.</summary>
     public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
     /// <summary>The ordinal of its begin in the image.</summary>
@@ -92,13 +114,12 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
 /// <summary>Compiles one checked module to its products.</summary>
 public static class Builder {
     /// <summary>
-    /// The hash of a module's text (spec/plan.md §1). It has what can change a product: the tokens but for examples, and where lines begin.
+    /// The hash of a module's text (spec/plan.md §1). It has what can change a product: the tokens, and where lines begin. Its examples are in it only where they are asked for.
     /// </summary>
-    public static Digest Source(Syntax module, string name) => BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module)));
+    public static Digest Source(Syntax module, string name, bool examples = false) => BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module, examples)));
 
     /// <summary>
-    /// A module's key over its text and what it is made from besides: what it asked of others when it was checked (<see cref="Doors.Asked"/>), and
-    /// <see cref="Below"/>.
+    /// A module's key over its text and what it is made from besides: what its check asked of others (<see cref="Doors.Asked"/>), and what its code calls there.
     /// </summary>
     public static Digest Key(Digest compiler, Digest source, IEnumerable<(string Name, Digest Of)> from) => BuildKey.Of(source, compiler, BuildKey.Target, "", from);
 
@@ -107,9 +128,9 @@ public static class Builder {
         Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }),
     };
 
-    static string Told(Syntax module) {
+    static string Told(Syntax module, bool all) {
         var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));
-        var examples = new Queue<Syntax>(module.All(SyntaxKind.Example));
+        var examples = new Queue<Syntax>(all ? [] : module.All(SyntaxKind.Example));
         var newline = false;
         for (var i = module.First; i < module.End; i++) {
             var t = tree.TokenAt(i);
@@ -127,8 +148,8 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before) {
-        var pir = before?.Symbol == symbol ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol));
+    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null) {
+        var pir = before?.Was(symbol) == true ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol));
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
         if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true }) is { } copied) {
@@ -141,24 +162,28 @@ public static class Builder {
         // The composer's alone, behind the exports: no importer sees a begin, or a migrate, which stands between two versions of one module.
         string[] hidden = [.. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         string[] roots = [.. exported, .. hidden];
-        // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
-        var hollow = pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
+        var hollow = Hollowed(pir);
         // What a module that does not travel does changes no code here: it stays a call through a slot.
         var alone = stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null));
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
-        var code = before is not null && before.MachineKey == machineKey ? before.Machine! : Machine();
-        MachineCode Machine() {
-            var cpu = stages.Run("inline", () => Inliner.Run(WorkedOut.In(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null)), roots));
-            Inliner.Refuse(cpu);
-            return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
+        MachineCode Compiled() {
+            var made = Coded(hollow, roots, below, stages);
+            shelf?.Keep("machine", machineKey, () => Records.Of(made));
+            return made;
         }
+        var code = before is not null && before.MachineKey == machineKey ? before.Machine! : shelf?.Take("machine", machineKey) is { } kept ? Records.Machine(kept) : Compiled();
         // The declaration fixes the binding hash. The module still reports its own raw status.
         var face = implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented);
         // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined, an import's too: no plan binds a shader.
         var shaders = new Dictionary<Digest, byte[]>();
         byte[] Shader(string stage) {
             if (!shaders.TryGetValue(bodies[stage], out var made)) {
-                shaders.Add(bodies[stage], made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? stages.Run("spir-v", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage)));
+                made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? shelf?.Take("shader", bodies[stage]);
+                if (made is null) {
+                    made = stages.Run("spir-v", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
+                    shelf?.Keep("shader", bodies[stage], () => made);
+                }
+                shaders.Add(bodies[stage], made);
             }
             return made;
         }
@@ -183,22 +208,30 @@ public static class Builder {
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
                 Begin = symbol.Begin is null ? Block.None : (uint)exported.Count,
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol,
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Roots = roots, Shaders = shaders, Bodies = bodies, Symbol = symbol,
                 Travels = travels, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
     }
 
+    // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
+    static Module Hollowed(Module pir) => pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
+
+    static MachineCode Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages) {
+        var cpu = stages.Run("inline", () => Inliner.Run(WorkedOut.In(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null)), roots));
+        Inliner.Refuse(cpu);
+        return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
+    }
+
+    /// <summary>A product from the shelf with its machine code, which lies there too or is made again.</summary>
+    internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf) =>
+        p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages) };
+
     static bool Travels(External e, IReadOnlyDictionary<string, ModuleProduct> below) => e.Convention == Convention.Puck && below.GetValueOrDefault(e.Library) is { Travels: true };
     /// <summary>The hash of a function of another module, or null for one of a declared interface.</summary>
     internal static Digest? BodyOf(External e, IReadOnlyDictionary<string, ModuleProduct> below) =>
         below.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
-
-    /// <summary>What a product was made from that its text does not say: each function of others that it calls, and the interface that its image binds to for one whose body does not travel.</summary>
-    public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>
-        pir.Externals.Where(e => e.Convention == Convention.Puck).SelectMany(e => Travels(e, below) ? new[] { ($"body {e.Name}", BodyOf(e, below)!.Value) }
-            : [($"binds {e.Library}", imports[e.Library].BindingHash), ($"body {e.Name}", BodyOf(e, below) ?? Digest.Zero)]);
 
     /// <summary>A checked module's interface, which no code is needed for.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) {
