@@ -300,6 +300,9 @@ public sealed partial class Checker {
                 statementStart = s.Span.Start;
                 var kept = mine.Count;
                 var made = Statement(s, result, mine);
+                if (s.Kind is not (SyntaxKind.If or SyntaxKind.For or SyntaxKind.While)) {
+                    Doubt(s);
+                }
                 statementStart = priorStart;
                 if (before is { } checks) {
                     list.AddRange(checks);
@@ -832,6 +835,7 @@ public sealed partial class Checker {
         }
         alone = s.Nodes[0].Span;
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        Doubt(s.Nodes[0]);
         var before = flow;
         flow = before.Clone();
         Narrow(condition, true);
@@ -911,6 +915,7 @@ public sealed partial class Checker {
             Turned(inner, Uses.Addresses);
         }
         var subject = lies ?? Bind(asked, null);
+        Doubt(asked);
         // In a pass it stands where it is shown, and what a name holds is read there.
         var place = (subject as Sampled)?.Place;
         var of = (place?.Type ?? subject.Type) as Ty.Enum;
@@ -1068,7 +1073,7 @@ public sealed partial class Checker {
         loops++;
         var statements = Statements(body, result);
         loops--;
-        before.Unsure |= flow.Unsure;
+        before.InDoubt.UnionWith(flow.InDoubt);
         flow = before;
         return statements;
     }
@@ -1117,8 +1122,22 @@ public sealed partial class Checker {
         } else {
             (first, end) = (Coerce(Bind(parts[0], type), type, parts[0].Span), Coerce(Bind(parts[1], type), type, parts[1].Span));
         }
-        if (first.Type.IsUnknown || end.Type.IsUnknown) {
+        // With ends that were refused its body is checked all the same, and of its counter nothing is said.
+        Statement? Refused(Ty of) {
+            Havoc(body);
+            var made = new Variable(s.TextOf(n), of, VariableKind.Local, n.Span);
+            Introduce(made);
+            var before = flow;
+            flow = before.Clone();
+            flow.Assign(made);
+            flow.InDoubt.Add(made);
+            Loop(body, result);
+            flow = before;
+            Retire(made);
             return null;
+        }
+        if (first.Type.IsUnknown || end.Type.IsUnknown) {
+            return Refused(type ?? (first.Type.IsUnknown ? end.Type : first.Type));
         }
         if (first.Type != end.Type || first.Type.Scalar is not { IsInt: true }) {
             if (first.Type != end.Type) {
@@ -1126,7 +1145,7 @@ public sealed partial class Checker {
             } else {
                 Error("T001", parts[1].Span, $"a loop counts whole numbers, and this is {end.Type}", Stand(parts[0].Span, "0"), Stand(parts[1].Span, "1"));
             }
-            return null;
+            return Refused(Ty.Unknown);
         }
         var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
         var trips = first.Range.IsEmpty || end.Range.IsEmpty ? 0 : end.Range.High - first.Range.Low + extra;
@@ -1135,11 +1154,11 @@ public sealed partial class Checker {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
             if (s.Nodes[^2].Kind != SyntaxKind.Block && first is Literal && end is Literal && trips > bound) {
                 Error("R009", parts[2].Span, $"this loop runs {trips} times, which is past its bound", Replace(parts[2].Span, $"{trips}"));
-                return null;
+                return Refused(first.Type);
             }
         } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // a view's length is known where it is made
             Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", StandAt(parts[1].Span.End, " bound 1024"));
-            return null;
+            return Refused(first.Type);
         } else {
             bound = (long)BigInteger.Max(1, trips);
         }
@@ -1189,6 +1208,7 @@ public sealed partial class Checker {
         var nth = ++current.Loops;
         Havoc(body);
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        Doubt(s.Nodes[0]);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
             const string why = "it can wait indefinitely in an unbounded loop";

@@ -10,11 +10,12 @@ sealed partial class Flow {
     readonly Dictionary<(Variable Root, int Leaf), Range> ranges = [];
     readonly HashSet<Variable> assigned = [];
     public bool Dead { get; set; }
-    /// <summary>Whether something on the way here could not be told, so that a range may be wider than it would be.</summary>
-    public bool Unsure { get; set; }
+    /// <summary>The variables of which less may be known than there would be, since something on the way here could not be told.</summary>
+    public HashSet<Variable> InDoubt { get; } = [];
 
     public Flow Clone() {
-        var f = new Flow { Dead = Dead, Unsure = Unsure };
+        var f = new Flow { Dead = Dead };
+        f.InDoubt.UnionWith(InDoubt);
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
         }
@@ -58,7 +59,9 @@ sealed partial class Flow {
         if (a.Dead || b.Dead) {
             return (a.Dead ? b : a).Clone();
         }
-        var f = new Flow { Unsure = a.Unsure || b.Unsure };
+        var f = new Flow();
+        f.InDoubt.UnionWith(a.InDoubt);
+        f.InDoubt.UnionWith(b.InDoubt);
         foreach (var (k, v) in a.ranges) {
             if (b.ranges.TryGetValue(k, out var w)) {
                 f.ranges.Add(k, v.Join(w));
@@ -88,7 +91,6 @@ public sealed partial class Checker {
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
-        flow.Unsure |= e.Type.IsUnknown;
         e = Settled(e, s.Span);
         return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
     }
@@ -185,6 +187,7 @@ public sealed partial class Checker {
         var value = Expression(s, want);
         if (writing != saved) Turned(s, Uses.Writes);
         writing = saved;
+        Untold(value.Type, s.Span);
         if (value.Type == Ty.Ptr) {
             NeedsRaw(s.Span);
         }

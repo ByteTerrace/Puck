@@ -120,11 +120,49 @@ public sealed partial class Checker {
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
-    /// <summary>What does not check. Where a module this one imports did not, nothing is said of a range past the first thing that could not be told.</summary>
+    /// <summary>The places that something refused, here or in a module this one imports, left without a meaning.</summary>
+    readonly List<Span> untold = [];
+    bool Untold(Span of) => untold.Count > 0 && untold.Any(u => of.Start <= u.Start && u.End <= of.End);
+    Ty Untold(Ty type, Span at) {
+        if (type.IsBroken) untold.Add(at);
+        return type;
+    }
+
+    /// <summary>
+    /// What does not check: one mistake says one thing. Of a place that has something <see cref="untold"/> in it only that is said which is so whatever
+    /// that is, and of a range nothing where a variable in it is in doubt.
+    /// </summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012" or "R014" or "T037")) {
-            diagnostics.Add(code, source, span, problem, fix);
+        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && Doubtful(span)) {
+            return;
         }
+        untold.Add(span);
+        diagnostics.Add(code, source, span, problem, fix);
+    }
+
+    bool Doubtful(Span of) => flow.InDoubt.Any(v => {
+        for (var at = of.Start; (at = source.Text.IndexOf(v.Name, at, of.End - at, StringComparison.Ordinal)) >= 0; at++) {
+            if (!Part(at - 1) && !Part(at + v.Name.Length)) {
+                return true;
+            }
+        }
+        return false;
+        bool Part(int at) => at >= 0 && at < source.Text.Length && (char.IsAsciiLetterOrDigit(source.Text[at]) || source.Text[at] == '_');
+    });
+
+    /// <summary>Where a statement or a condition has something untold in it, what is known of its variables may be less than it would be.</summary>
+    void Doubt(Syntax s) {
+        if (untold.Count == 0) {
+            return;
+        }
+        var of = new HashSet<Variable>();
+        void Walk(Syntax x) {
+            if (x.Kind == SyntaxKind.Name && Find(x.Text) is { } v) of.Add(v);
+            foreach (var n in x.Nodes) if (n.Kind != SyntaxKind.Block) Walk(n);
+        }
+        Walk(s);
+        if (s.Declared is { } made && Find(s.TextOf(made)) is { } own) of.Add(own);
+        if (Untold(s.Span) || of.Any(flow.InDoubt.Contains)) flow.InDoubt.UnionWith(of);
     }
     static Edit Replace(Span span, string text) => new(span, text);
     /// <summary>A fix that only makes the program check: it drops what the author wrote, or settles what the author has to, as the value where a range ends.</summary>
@@ -628,6 +666,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             return door;
         }
         if (broken.Contains(name) && ImportsOf(module.Syntax).Any(i => i.Name == name)) {
+            untold.Add(span);
             return null;
         }
         if (doors.Has(name) && name != module.Name && !declared.ContainsKey(name)) {
@@ -925,7 +964,9 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         return ownState = new Ty.Record("State", members, "");
     }
 
-    Ty Type(Syntax s) {
+    Ty Type(Syntax s) => Untold(Typed(s), s.Span);
+
+    Ty Typed(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             var type = Type(baseType);
             if (type.IsUnknown) return type;
