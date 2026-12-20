@@ -18,7 +18,8 @@ never guesses, and what is left it reports. Give it the sources that go together
 (`spec/lang.md`, "Form"); with `--check` it only names those that are not in it, and ends in 1.
 
 `ask` says what the checker knows of a name: `puckc ask Bytes.copy`, `copy`, a type, a field, an enum's member, a module. It gives its line and
-words, what it does and calls, and every use by file, function and line. Without paths it reads the programs listed here and each world.
+words, what it does and calls, and every use by file, function and line. Of a function or a tick (`puckc ask Pond.tick`) it also gives the time
+that its longest path takes on the Steam Deck and its five dearest lines, with what they call (`spec/budget.md` §2). Without paths it reads the programs listed here and each world.
 
 `rename` gives a name another wherever the checker resolved it, over the same programs: `puckc rename Views.copy put`, a module, a type, a field
 (`Plans.Plan.arena`), an enum's member, a constant, a parameter (`Views.copy.from`, which every call names), an interface's function with all that implement
@@ -35,7 +36,13 @@ examples and the private things only it uses, and mends every use and import: `p
 Both change what is compiled, so they compare no machine code.
 
 `reference` writes a page for each module of the programs given, each program after an `--and`: what it exports and what is said of it, its effect, what
-each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. `puckc` takes directories or file paths (not shell globs).
+each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. `puckc` takes directories or file paths (not shell globs). `ask`, `rename`,
+`change` and `move` without paths read the lists of this line, where a `*` stands for the files of a directory:
+
+```
+puckc reference src/node src/std src/os src/gpu --and src/stub/*.puck src/stub/win src/stub/test-root src/std --and src/stub/*.puck src/stub/linux src/stub/test-root src/std \
+  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win --out out/reference
+```
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
@@ -89,7 +96,7 @@ instruction in its VEX form, for the old form keeps what the upper half holds, a
 each call and at its end. A call with one among its operands or results goes in whatever its size, up to the 2,048 operations below.
 
 **Inlining.** A call is replaced by its callee's body in the CPU code of an image or a program, after checking, so every range
-the checker proved stands. Sizes are in operations as the budget counts them (`spec/budget.md` §2), each once, however often it runs:
+the checker proved stands. Sizes are in operations, one for each lane of a result or a store and each once, however often it runs:
 
 | The body | Goes in |
 |---|---|
@@ -101,7 +108,7 @@ the checker proved stands. Sizes are in operations as the budget counts them (`s
 A caller past 2,048 operations takes only the first kind, which bounds the allocator's work. So does one of 8 or fewer that is no entry: it goes into
 its own callers, and what it chooses between stays apart, each with registers of its own. A call of an import stays in an image, since
 the plan binds it and may bind it anew; in a program every binding is final, so there it inlines like any other. The functions an image
-is entered by keep their names, signatures, frames and unwind rows. The plan's tick operations and stack count the code that runs.
+is entered by keep their names, signatures, frames and unwind rows. The plan's tick time and stack count the code that runs.
 The limits are from a sweep on std's SHA-256 and P-384 and the stub: higher ones made the stub up to twice as large and nothing faster.
 
 **Range proofs** (`spec/lang.md` §4). A counted loop whose length is not proved asks once, before it, whether its end lies past its first

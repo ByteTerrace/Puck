@@ -515,7 +515,7 @@ interface Os platform {
   fn vulkan(host: Host) -> ptr
   fn open(host: Host, own: &[u8; 4096], title: [u8]) -> u64?
   fn scale(x: u64) -> u64 pure
-  cost { operations 65536, stack 256 KiB }
+  cost { picoseconds 65536, stack 256 KiB }
 }
 
 raw module Linux implements Os
@@ -534,7 +534,7 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 - Its functions take and give what any export may (§11), but no struct or enum: neither it nor what implements it has a type or a constant
   that others see.
 - Unless it says `pure`, a function is node code. A pure implementation may use scratch. Floats require a float in its signature.
-- `cost` bounds every function's proved operations and stack.
+- `cost` bounds every function's time (`budget.md` §2) and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds. It binds by the declared hash and retains its own raw mark (`plan.md` §1).
 - Only a program (a module with `entry`), an os module (one that implements a `platform` interface) or a module that

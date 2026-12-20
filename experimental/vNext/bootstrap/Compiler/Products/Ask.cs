@@ -48,11 +48,24 @@ public sealed partial class ReferencePages {
         }
     }
 
-    /// <summary>Says what is known of a name: where it stands and its line, its words, what it does and calls, and what uses it. Any end of its path will do.</summary>
+    readonly Dictionary<(Page, string), Cost> priced = [];
+
+    /// <summary>What a function costs where it runs, with the functions it imports: of an interface's, the dearest that implements it.</summary>
+    Cost Priced(Page page, string function) {
+        if (!priced.TryGetValue((page, function), out var cost)) {
+            priced.Add((page, function), cost = new(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), function,
+                e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Max(p => Priced(p, e.Symbol).Time)));
+        }
+        return cost;
+    }
+
+    static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "any time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
+
+    /// <summary>Says what is known of a name: where it stands and its line, its words, what it does and calls, what it takes, and what uses it. Any end of its path will do.</summary>
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
-        var (all, path) = (made.Names().ToList(), asked.Split('.'));
+        var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.All(SyntaxKind.Tick).Select(t => new Named(p, [p.Name, "tick"], t)))).ToList(), asked.Split('.'));
         var found = all.Where(n => n.Ends(path)).ToList();
         if (found.Count == 0) {
             say($"nothing is named '{asked}'" + (Nearest.To(asked, all.Select(n => string.Join('.', n.Path[^Math.Min(path.Length, n.Path.Length)..])).Distinct()) is { } near ? $"; did you mean '{near}'?" : ""));
@@ -68,10 +81,18 @@ public sealed partial class ReferencePages {
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
-            if (n.Path.Length == 2 && n.Page.Symbol?.Functions.FirstOrDefault(f => f.Name == name) is { } function) {
+            if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).FirstOrDefault(f => f?.Name == name) is { } function) {
                 say($"  It {Does(function.Effect)}.");
                 var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
                 if (calls.Count > 0) say($"  It calls {string.Join(", ", calls)}.");
+                if (!function.Effect.HasFlag(Pir.Effect.Gpu)) {
+                    var cost = made.Priced(n.Page, name!);
+                    var of = n.Page.Syntax.Tree.Source;
+                    say($"  At its longest it takes {Told(cost.Time)} on the Steam Deck, by the steps it is made of (spec/budget.md §2). Its dearest lines:");
+                    foreach (var line in cost.Lines().GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => (double)a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
+                        say($"    {line.Time / cost.Time,4:P0}  {Where(n.Page, line.At)}  {of.Text[line.At..].Split('\n')[0].TrimEnd()}");
+                    }
+                }
             }
             var uses = n.Page.In.Where(u => (name is not null || u.From != n.Page) && Is(n, u.Name)).ToList();
             say(uses.Count == 0 ? "  Nothing in these programs uses it." : $"  {uses.Count} uses, by line:");
