@@ -140,7 +140,9 @@ public sealed partial class ReferencePages {
             foreach (var example in p.Syntax.Nodes.SkipWhile(n => n.First < item.End).TakeWhile(n => n.Kind == SyntaxKind.Example)) {
                 Say($"```puck\n{example.Text}\n```");
             }
-            Say(alike || !effects.TryGetValue(name, out var does) ? "" : $"It {does}.");
+            // The second of one name is its float form, which a shader calls.
+            var form = items.First(i => NameOf(i) == name).First == item.First ? name : name + FunctionSymbol.Float;
+            Say(alike || !effects.TryGetValue(form, out var does) ? "" : $"It {does}.");
             Say(string.Join("\n\n", Links(p, item, name).Where(l => l.Length > 0)));
         }
         return text.ToString();
