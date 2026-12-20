@@ -55,7 +55,7 @@ public sealed class Session {
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
     /// <summary>What each module was last: of it the next one takes what did not change.</summary>
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
-    readonly Dictionary<(string Path, string Text), (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
+    readonly Dictionary<Source, (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
 
     /// <summary>The plans the next compile's worlds may be switched from: what the last accepted one gave.</summary>
@@ -105,7 +105,7 @@ public sealed class Session {
         var trees = new List<Tree>();
         var unparsed = new HashSet<Source>();
         var flawed = new HashSet<string>(StringComparer.Ordinal);
-        var live = sources.Select(s => (s.Path, s.Text)).ToHashSet();
+        var live = sources.ToHashSet();
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
         }
@@ -205,10 +205,10 @@ public sealed class Session {
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
-        if (!parsed.TryGetValue((s.Path, s.Text), out var known)) {
+        if (!parsed.TryGetValue(s, out var known)) {
             var d = new Diagnostics { Rewritten = rewritten };
             known = (Parser.Parse(s, d), d.All);
-            parsed.Add((s.Path, s.Text), known);
+            parsed.Add(s, known);
         }
         return known;
     }
@@ -261,18 +261,13 @@ public sealed class Session {
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         var text = Builder.Source(syntax, name);
+        var aside = Builder.Key(compiler, text, Bodies.Asked(syntax, imports, names, true));
         var key = Builder.Key(compiler, text, ordered);
         var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
         if (two) {
             var node = syntax.Child(SyntaxKind.Migrate)!.Value;
             d.Add("F005", source, node.Span, $"the running worlds hold '{name}' in two layouts, and one migrate reads one; bring them to one version first", new Edit(node.Span, ""));
             return null;
-        }
-        // Only a completed switch permits the exact same source to stand with its spent migrate.
-        // For any other predecessor the old offsets are part of the build key, even on a retry.
-        if (!unbuilt && previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
-            ordered.Add(("old", built[kept].Symbol!.Previous!.Hash));
-            return Standing(built[kept]);
         }
         // One that migrates is made for the layout that it comes from.
         if (previous is not null) {
@@ -308,9 +303,6 @@ public sealed class Session {
         if (Made(symbol, full, latest.GetValueOrDefault(name)) is not { } product) {
             return null;
         }
-        if (migrates) {
-            migrated[key] = full;
-        }
         return Used(Shown(product));
 
         Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, Elsewhere)));
@@ -334,13 +326,14 @@ public sealed class Session {
         ModuleProduct? Standing(ModuleProduct p) {
             p = Placed(p);
             return p.BuildKey == Full(p) ? p
-                : Made(p.Symbol!, p.CheckKey, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside }) : null;
+                : Made(p.Symbol!, p.CheckKey, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside, AsideKey = p.AsideKey }) : null;
         }
 
-        // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
-        // One of its examples may say what name is near, which any module may change.
-        ModuleProduct Placed(ModuleProduct p) => Used(ReferenceEquals(p.Symbol!.Source, source) && p.Aside.Count == 0 ? p
-            : Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) }));
+        // The products stand, but the file around the module may have moved it: a refusal must point at today's lines. One of its examples may say what
+        // name is near, which any module may change.
+        ModuleProduct Placed(ModuleProduct p) => Used(p.Symbol!.Source != source
+            ? Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) })
+            : p.Aside.Count > 0 || p.AsideKey != aside ? Shown(p) : p);
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
         ModuleProduct Used(ModuleProduct p) {
@@ -348,27 +341,21 @@ public sealed class Session {
             built.Add(p.CheckKey, p);
             latest[name] = p;
             while (built.Count > most) {
-                var unused = built.GetAt(0).Key;
                 built.RemoveAt(0);
-                foreach (var gone in migrated.Where(m => m.Value == unused).Select(m => m.Key).ToList()) {
-                    migrated.Remove(gone);
-                }
             }
             return p;
         }
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
-        ModuleSymbol? Examples(Diagnostics aside, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true));
+        ModuleSymbol? Examples(Diagnostics wrong, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
+            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, layout, platforms, failed, names, true));
 
         ModuleProduct Shown(ModuleProduct p) {
-            var aside = new Diagnostics();
-            return p with { Examples = Examples(aside, p.Symbol!.Previous), Aside = aside.All };
+            var wrong = new Diagnostics();
+            var examples = Examples(wrong, p.Symbol!.Previous);
+            return p with { Examples = examples, AsideKey = aside, Aside = p.Symbol.Spent is { } spent ? [spent, .. wrong.All] : wrong.All };
         }
     }
-
-    /// <summary>The last key for a source with a migrate, used only after reaching its destination layout.</summary>
-    readonly Dictionary<Digest, Digest> migrated = [];
 
     /// <summary>The state layout a module's instances have in the running plans, found by each instance's key and its earlier ones.</summary>
     (LayoutDescriptor? Layout, bool Two) Previous(string module, Dictionary<string, Syntax> worlds) {

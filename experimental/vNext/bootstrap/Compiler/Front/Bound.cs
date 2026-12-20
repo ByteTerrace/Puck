@@ -40,6 +40,8 @@ public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
 public sealed record Read(Place Place) : Expr(Place.Type);
 /// <summary>The start of a field held in place, in the tick's block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
+/// <summary><c>&amp;state</c>: a tick's own state, given to a function of its module. The fields that the tick keeps as values are in memory for the call, and read again after it.</summary>
+public sealed record OwnState(Ty Type) : Expr(Type) { public override bool Eager => false; }
 public sealed record Draw(Expr At) : Expr(Ty.U32) { public override bool Eager => false; }
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
@@ -251,8 +253,11 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    public FunctionSymbol? Begin { get; set; }
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
+    /// <summary>What is said of a migrate whose work is done: the module is built without it.</summary>
+    public Diagnostic? Spent { get; set; }
     public FunctionSymbol? Entry { get; set; }
     /// <summary>Each name in its code that an item, an import or the host declares.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];
@@ -270,7 +275,9 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     /// A type as an export passes it. A reference to a struct that is not exported is an address to callers: what lies there
     /// is this module's own business, and an edit of it rebuilds none of them.
     /// </summary>
-    public Ty Outward(Ty type) => type is Ty.Ref { Target: { Home: "" } own } && !Types.ContainsKey(own.Name) ? Ty.Ptr : type.Homed(Name);
+    public Ty Outward(Ty type) => type is not Ty.Ref { Target: { Home: "" } own } ? type.Homed(Name) : !Raw && IsState(type) ? new Ty.Owner(Name) : Types.ContainsKey(own.Name) ? type.Homed(Name) : Ty.Ptr;
+    /// <summary>Whether a parameter is <c>&amp;State</c>, this module's own.</summary>
+    public bool IsState(Ty type) => type is Ty.Ref { Target: { Home: "", Name: "State" } } && !Declarations.ContainsKey("State");
 
     /// <summary>
     /// A declared struct as memory lays it out (spec/layout.md §2, the state rule, an address as its u64), the placement

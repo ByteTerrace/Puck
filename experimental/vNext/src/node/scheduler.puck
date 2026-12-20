@@ -18,6 +18,7 @@ import Migrations
 import Plans
 import Programs
 import Presents
+import Reader
 import Refusals
 import Sha256
 import States
@@ -598,7 +599,10 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   return Refusals.Why.none
 }
 
-// Its code, mapped by the stub from the code pool, and each instance's tick and migrate.
+// The arena before a world's first: the program from it lists what begins.
+const nothing: [u8; 32] = [for k in 0..32 { 0 }]
+
+// Its code, mapped by the stub from the code pool, and each instance's begin, tick and migrate.
 fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
   let handle = stack(8)
   let refused = host.map(plan = address(g.plan), handle = handle)
@@ -629,6 +633,18 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
       block.carry = host.export(handle = g.mapped, block = at, ordinal = block.migrate)
       if block.carry == null { return Refusals.Why.exports }
     }
+  }
+  let program = Plans.program(p = &p, origin = nothing[..]) else { return Refusals.Why.none }
+  let r = stack(Reader.Cursor)
+  let op = stack(Programs.Op)
+  Reader.open(r = &r, from = program)
+  for k in 0..Reader.entries(r = &r) bound 4294967295 {
+    Programs.next(r = &r, op = &op)
+    if op.act != Programs.Act.begin { continue }
+    let i = Plans.step_of(p = &p, block = op.block) else { return Refusals.Why.exports }
+    let start = host.export(handle = g.mapped, block = op.block, ordinal = op.count)
+    if start == null { return Refusals.Why.exports }
+    steps[i].start = start else { return Refusals.Why.exports }
   }
   return Refusals.Why.none
 }

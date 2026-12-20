@@ -21,8 +21,9 @@ options     = ""   (v1)
   without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
   each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
 - **What it is made from** stands in this order:
-  1. `Module.name` for each name of another module that its text uses, examples too, in the order of their first use, with the hash of how it is
-     declared: the interface of that module with this one name in it. A function's float form goes with it. So a new export builds nobody again.
+  1. `asks <Module>` with the interface hash for each module whose instance an input asks. Then `Module.name` for each name of another module that
+     its text uses outside examples, in the order of their first use, with the hash of how it is declared: the interface of that module with this
+     one name in it. A function's float form goes with it. So a new export builds nobody again, and an example changes no key.
   2. `implements <Interface>`, or `implements platform <Interface>` for an OS implementation, with the declared interface's hash.
   3. `old` with the predecessor's layout hash when compiling against old state.
   4. For each function of another module that it calls, `binds <Module>` with the interface hash to which its image binds, and
@@ -35,7 +36,7 @@ options     = ""   (v1)
   [Bodies](../bootstrap/Compiler/Products/Bodies.cs) has it. What is made may depend on nothing else: functions and tables lie in the order in which they are reached.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
-- **Interfaces** (`PUCKIFC` version 9) hash the module name followed by a byte for raw status. Zero means ordinary,
+- **Interfaces** (`PUCKIFC` version 10) hash the module name followed by a byte for raw status. Zero means ordinary,
   one means raw (including a platform contract), and two means a raw implementation of an ordinary contract.
   For binding only, two becomes zero so every implementation binds by its declaration. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
   constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
@@ -131,7 +132,8 @@ At tick `t` the node follows this order.
    (`spec/input.md` §6).
 2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
-4. In schedule order call `tick(self, env)` where present. `puckc` schedules instances as the world's block lists them.
+4. At tick 1 call `begin(self, env)` in schedule order for every instance that has one, and at a switch for those that
+   the program's `begin` ops name. Then in schedule order call `tick(self, env)` where present. `puckc` schedules instances as the world's block lists them.
    A recording keeps the order of the plan that each of its ticks ran. A read comes after its writer (`PLN07`).
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
@@ -155,10 +157,14 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 5 `nullh` | `u32 first, u32 count, u32 stride, u32 limit` | zeroes handles at `first + k × stride` (`0 ≤ k < count`, `stride ≥ 8`) whose index is `≥ limit` |
 | 6 `seed` | `u32 to, str instance_key, str field_path` | seeds a newly added stream (`spec/arithmetic.md` §4) |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
+| 8 `begin` | `u32 new_block, u32 ordinal` | the block's instance begins in this tick, by the function at `ordinal` of its image |
 
 Derive steps per block (`layout.md` §7). Emit any required `call` after that block's derived writes and handle
 clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
 For node arena reuse see [ABI §6](abi.md).
+
+The entry from the zero digest lists a `begin` for each instance that has one, in block order. The node takes the functions
+from it and runs it at tick 1. Every other entry has those of its added instances, behind their seeds.
 
 ## 7. What compose refuses
 Compose against the running predecessor. Without a migration from that arena the switch fails (`PLN10`).

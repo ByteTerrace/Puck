@@ -117,13 +117,22 @@ public sealed partial class ReferencePages {
                 foreach (var t in p.Syntax.All(SyntaxKind.Import).Concat(p.Syntax.All(SyntaxKind.Takes)).SelectMany(i => Enumerable.Range(i.First, i.End - i.First)).Select(p.Syntax.Tree.TokenAt).Append(p.Syntax.Has("implements") ? p.Syntax.Token(TokenKind.Name, 3) ?? default : default)) {
                     if (t.Length == old.Length && p.Syntax.TextOf(t) == old) Edit(p.Syntax.Tree.Source, t.Span, now);
                 }
+                // An input or a parameter that asks an instance of it.
+                foreach (var asks in p.Syntax.All(SyntaxKind.Input).Concat(p.Syntax.All(SyntaxKind.Function).SelectMany(f => f.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? [])).Where(x => x.Nodes.Count > 0 && x.Nodes[^1].Text == old)) {
+                    Edit(p.Syntax.Tree.Source, asks.Nodes[^1].Span, now);
+                }
             }
             foreach (var top in tops.Where(t => t.Kind is SyntaxKind.World or SyntaxKind.Node)) {
                 foreach (var i in top.All(SyntaxKind.Instance).Concat(top.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance)))) {
                     if (i.Token(TokenKind.Name, i.Token(TokenKind.Colon) is null ? 0 : 1) is not { } t || i.TextOf(t) != old) continue;
                     Edit(top.Tree.Source, t.Span, now);
                     // An instance without a key has its module's name for one, by which saves know it.
-                    if (top.Kind == SyntaxKind.World && i.Token(TokenKind.Colon) is null) Edit(top.Tree.Source, Span.At(i.Span.End), Lineage(i, old));
+                    if (top.Kind == SyntaxKind.World && i.Token(TokenKind.Colon) is null) {
+                        Edit(top.Tree.Source, Span.At(i.Span.End), Lineage(i, old));
+                        foreach (var given in top.All(SyntaxKind.Instance).SelectMany(x => x.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []).Where(x => x.Nodes[^1].Text == old)) {
+                            Edit(top.Tree.Source, given.Nodes[^1].Span, now);
+                        }
+                    }
                 }
             }
         } else if (n.Path.Length == 3 && Saved(n)) {
