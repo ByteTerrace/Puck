@@ -1547,7 +1547,8 @@ public sealed partial class Emitter {
 
     /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
     void Select(Operation o) {
-        var (then, otherwise, c) = (o.Uses[2], o.Uses[3], Compared(o));
+        var at = Selector.Wide(o.Compares) ? 4 : 2;  // after what is compared; the address of a load comes last
+        var (then, otherwise, c) = (o.Uses[at], o.Uses[at + 1], Compared(o));
         if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(otherwise)), (Spot.Of(R10), SpotOf(then))]);
             a.Select(c, Rax, R10);
