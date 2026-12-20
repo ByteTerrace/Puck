@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// Adjusts whitespace and trailing commas, reflows doc comments and reindents multiline strings.
-/// Breaks outer groups first (Wadler, "A prettier printer", 1998), keeping open blocks and shared member lines where possible.
+/// Breaks outer groups first (Wadler, "A prettier printer", 1998), retaining block, member and blank line breaks where possible for idempotence.
 /// </remarks>
 public sealed class Formatter {
     const int Width = 120;

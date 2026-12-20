@@ -30,7 +30,7 @@ static class Edges {
 
     static BigInteger One(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
-    /// <summary>Returns all values for up to 400 steps inclusive, else candidates near both ends, zero, ±1 step, ±1 unit, 2, 3, a half and a quarter.</summary>
+    /// <summary>Returns all values for domains of at most 400 values, otherwise candidates near both ends, zero, ±1 step, ±1 unit, 2, 3, a half and a quarter.</summary>
     static IEnumerable<BigInteger> Of(PType t, Range domain) {
         var (low, high, one) = (domain.Low, domain.High, One(t));
         return high - low < Cases ? Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n)
@@ -234,7 +234,7 @@ public sealed class Trials {
         var chose = f.Chosen is { } chosen ? $" (with `{chosen.Name} = {chosen.Kind.Name}`)" : "";
         wrong.Add("X004", source, at, input == ""
             ? new("Example failed") { Note = why.Length > 0 ? why : null }
-            : new($"`every` test failed{chose}") { Note = $"Failing input: `{input}`. {why}", Help = "Add this case to an `example` after `every`. Convert any `\\xNN` display escapes to byte values." });
+            : new($"`every` test failed{chose}") { Note = $"Failing input: `{input}`. {why}", Help = "Add an `example` after `every` with these inputs, spelling any `\\xNN` escapes as byte values." });
     }
 
     /// <summary>Per-thread interpreter runner for a single example or property function.</summary>

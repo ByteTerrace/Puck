@@ -428,7 +428,7 @@ public sealed class Parser {
             if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["every"]) is not null) && !BeginsLine(at + 1)) {
                 // Disambiguate misspelled `export` vs `import` from the following keyword.
                 var exports = source.Slice(tokens[at + 1].Span) is "const" or "struct" or "enum" or "set" or "state" or "fn" or "positional";
-                Slip("a module item", [.. Items.Where(i => i != (exports ? "import" : "export")), .. Tops]);
+                Slip("a module item or top-level declaration", [.. Items.Where(i => i != (exports ? "import" : "export")), .. Tops]);
                 if (StartsTop) {
                     break;
                 }
@@ -489,7 +489,7 @@ public sealed class Parser {
                 default:
                     // Tokens remaining on the line of an item without braces likely belonged to it.
                     var goes = !Lost && at > 0 && !BeginsLine(at) && tokens[at - 1].Kind != TokenKind.CloseBrace;
-                    Skip("a module item", [.. Items, .. Tops], () => Items.Contains(Word) || StartsTop);
+                    Skip("a module item or top-level declaration", [.. Items, .. Tops], () => Items.Contains(Word) || StartsTop);
                     if (goes) {
                         lostFrom = Math.Min(lostFrom, tokens[item].Start);
                     }
@@ -835,7 +835,7 @@ public sealed class Parser {
             Resume(2);
             Once();
             if (!items.Contains(Word) && !StartsInstance && KindAt(1) is TokenKind.Name or TokenKind.Number or TokenKind.OpenBrace && !BeginsLine(at + 1)) {
-                Slip($"{string.Join(", ", items)} or an instance", items);
+                Slip("a declaration or instance", items);
             }
             var p = Mark();
             switch (Word) {
@@ -890,7 +890,7 @@ public sealed class Parser {
                     if (StartsInstance) {
                         Instance();
                     } else {
-                        Skip($"{string.Join(", ", items)} or an instance", items, () => items.Contains(Word) || StartsTop || StartsInstance);
+                        Skip($"`{string.Join("`, `", items)}` or an instance", items, () => items.Contains(Word) || StartsTop || StartsInstance);
                     }
                     break;
             }
