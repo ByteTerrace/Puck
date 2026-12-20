@@ -1,5 +1,5 @@
-/// The Windows side of Os: a window of Win32, gamepads through XInput, and the display's refreshes from the kernel.
-// Raw: it calls Windows, whose structs it fills, and Windows calls it.
+/// Windows implementation of Os: Win32 windowing, XInput gamepads, and kernel/NVAPI display refresh timing.
+// Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 raw module Win implements Os
 import Devices
 
@@ -65,7 +65,7 @@ foreign c {
   fn create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
 }
 
-// What Windows calls windows with (winuser.h), as far as it is heard.
+// Win32 window message IDs and structs (winuser.h).
 enum Message: u32 {
   size = 0x5 focus_got = 0x7 focus_lost = 0x8 close = 0x10 display_changed = 0x7E creating = 0x81
   key_down = 0x100 key_up = 0x101 character = 0x102 system_key_down = 0x104 system_key_up = 0x105
@@ -87,13 +87,13 @@ const own_class: i32 = -32                     // GCW_ATOM
 const per_monitor: u64 = 0xFFFFFFFFFFFFFFFC    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 const utf8: u32 = 65001
 
-// Xinput.h.
+// XInput structs (Xinput.h) and per-slot connection state.
 struct Pad { buttons: u16 triggers: [u8; 2] axes: [i16; 4] }
 struct PadState { packet: u32 pad: Pad }
 struct Abilities { type: u8 subtype: u8 flags: u16 pad: Pad motors: [u16; 2] }
-struct Slot { connected: bool told: bool last: Pad }      // and whether the node knows that it is there
+struct Slot { connected: bool told: bool last: Pad }      // `told`: node has been notified of connection state
 
-// What says which display a window is on and how it refreshes (winuser.h, wingdi.h, d3dkmthk.h).
+// Display topology, scanline, and NVAPI VRR structs (winuser.h, wingdi.h, d3dkmthk.h).
 struct MonitorInfo { size: u32 whole: [i32; 4] work: [i32; 4] flags: u32 device: [u16; 32] }
 struct Path {
   adapter: [u32; 2] source: u32 place: [u32; 5] desktop_mode: u16 target_mode: u16 kind: u32 turned: u32 scaled: u32
@@ -107,35 +107,35 @@ struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_I
 
 struct SurfaceInfo { type: u32 next: ptr flags: u32 instance: ptr window: ptr }
 
-// What the class needs, the process's: Windows calls before a window knows its block. It owns gate 0 (spec/abi.md §6).
+// Process-wide window-class state needed before WM_NCCREATE binds a window's block. Owns gate 0 (spec/abi.md §6).
 cell callbacks
 struct Callbacks {
   otherwise: ptr         // DefWindowProcW
   get_data: ptr
   set_data: ptr
-  windows: u32           // how many there are of the class
+  windows: u32           // active window count for this class
   atom: u16
 }
 const name: [u16; 5] = [80, 117, 99, 107, 0]
 
-// What the node's 4,096 bytes hold.
+// Per-window state stored in the caller's 4,096-byte buffer.
 struct Block {
   window: ptr            // null when closed
   width: u32
   height: u32
-  ring: ptr              // the node's, while it pumps, else null
-  size_untold: bool      // whether the ring had no room for the last size
-  close_untold: bool     // and for the wish to close
-  started: u32           // the milliseconds at open
-  high: u16              // the first half of a surrogate pair whose second is not here yet, or 0
-  buttons: u32           // the pointer buttons held, bit n for button n
-  taken: u32             // of them those held as another window took the mouse
-  keys: [u64; 4]         // the keys held, by virtual key
-  focused: bool          // whether the keyboard is the window's
-  read_keys: bool        // whether it came or went since the keys were read
-  next_scan: u32         // when to look for new pads again
+  ring: ptr              // active Devices.Ring pointer during `pump`, else null
+  size_untold: bool      // pending size event when ring was full or null
+  close_untold: bool     // pending close event when ring was full or null
+  started: u32           // `timeGetTime` ms at open
+  high: u16              // pending UTF-16 high surrogate awaiting its low half, or 0
+  buttons: u32           // held pointer buttons, bit `n` for button `n`
+  taken: u32             // buttons held when another window captured the mouse
+  keys: [u64; 4]         // held virtual keys as a 256-bit mask
+  focused: bool          // true while this window has keyboard focus
+  read_keys: bool        // true if focus changed since keys were resynced
+  next_scan: u32         // next ms timestamp to probe disconnected pads
   slots: [Slot; 4]
-  fn_peek: ptr           // what the platform thread calls, resolved once at open
+  fn_peek: ptr           // entry points resolved once during `open`
   fn_translate: ptr
   fn_dispatch: ptr
   fn_capture: ptr
@@ -150,16 +150,16 @@ struct Block {
   fn_abilities: ptr
   fn_pad: ptr
   fn_scan: ptr
-  monitor: ptr           // whose refresh is below; null to read it again
-  adapter: u32           // the kernel's handle to what drives it, or 0,
-  source: u32            // and its number there
-  lines: u32             // of a whole refresh,
-  blank: u32             // and of them those before the first that is shown
-  cycle: u64             // ns between refreshes, 0 when Windows does not say; written last, since the frame thread reads what stands above
-  varies: u64            // whether it refreshes when a frame comes, 1 or 0, asked once a second:
-  fn_varying: ptr        // NvAPI_Disp_GetVRRInfo, null where nobody can say,
-  nvidia: u32            // the number NVIDIA's driver has for the display,
-  next_ask: u32          // and when to ask again
+  monitor: ptr           // monitor whose timing is below; null forces refresh
+  adapter: u32           // kernel adapter handle, or 0,
+  source: u32            // and its VidPn source id
+  lines: u32             // total scanlines per refresh,
+  blank: u32             // and non-visible (blanking) lines before the first active line
+  cycle: u64             // ns per refresh, 0 if unknown; published last for the frame thread
+  varies: u64            // VRR active flag (0 or 1), polled once per second
+  fn_varying: ptr        // NvAPI_Disp_GetVRRInfo, null if unavailable
+  nvidia: u32            // NVIDIA display id
+  next_ask: u32          // next ms timestamp to poll VRR state
 }
 
 fn user(host: Host, symbol: ptr) -> ptr { return host.sym(library = "user32.dll", symbol = symbol) }
@@ -172,8 +172,6 @@ export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
 
 export fn windows() -> bool { return true }
 
-// ---- the window
-
 fn program(host: Host) -> ptr {
   return module_handle(at = kernel(host = host, symbol = "GetModuleHandleW"), name = null)
 }
@@ -181,8 +179,8 @@ fn program(host: Host) -> ptr {
 fn acquire_class(host: Host) -> bool {
   let c = &Callbacks(address(callbacks))
   if c.windows == 0 {
-    // Before any window: Vulkan asks for the window's size on the frame and swapchain threads too. It is set once in a process, so
-    // the next first window finds it set.
+    // Set per-monitor DPI awareness V2 before creating any window; Vulkan queries window size on frame/swapchain threads
+    // too. Process-wide setting: succeeding calls confirm it is already set.
     let set = process_dpi(at = user(host = host, symbol = "SetProcessDpiAwarenessContext"), context = ptr(per_monitor))
     if set == 0 {
       let current = thread_dpi(at = user(host = host, symbol = "GetThreadDpiAwarenessContext"))
@@ -241,7 +239,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   s.fn_class_word = user(host = host, symbol = "GetClassWord")
   s.fn_monitor = user(host = host, symbol = "MonitorFromWindow")
   s.fn_scan = graphics(host = host, symbol = "D3DKMTGetScanLine")
-  s.fn_milliseconds = host.sym(library = "winmm.dll", symbol = "timeGetTime")      // to the millisecond, as the stub's waits are (spec/abi.md §5)
+  s.fn_milliseconds = host.sym(library = "winmm.dll", symbol = "timeGetTime")      // ms clock matching stub waits (spec/abi.md §5)
   s.fn_to_bytes = kernel(host = host, symbol = "WideCharToMultiByte")
   s.fn_abilities = host.sym(library = "xinput1_4.dll", symbol = "XInputGetCapabilities")
   s.fn_pad = host.sym(library = "xinput1_4.dll", symbol = "XInputGetState")
@@ -275,7 +273,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   return false
 }
 
-// Gives the window an inside of that many pixels.
+// Resizes the window so its client area has the requested pixel dimensions.
 fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
   let rect = stack([i32; 4])
   rect[2] = i32(min(width, 65535))
@@ -327,8 +325,7 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
     if not next(s = &s, msg = &msg, window = s.window, remove = 1) { break }
     dispatch_one(s = &s, msg = &msg)
   }
-  // Then the thread's other messages: to no window, or to the windows Windows gives a thread for input methods. They queue with
-  // ours and nothing else dispatches them. One for another window of this class waits for that window's own pump and ring.
+  // Drain thread messages for no window or IME windows; leave other Puck windows for their own pump and ring.
   for i in 0..4096 {
     if not next(s = &s, msg = &msg, window = null, remove = 0) { break }
     let to = msg.window
@@ -359,8 +356,6 @@ export fn close(host: Host, os: &[u8; 4096]) {
   release_class(host = host)
 }
 
-// ---- events
-
 fn next(s: &Block, msg: &Posted, window: ptr, remove: u32) -> bool {
   return peek(at = s.fn_peek, msg = address(msg), window = window, first = 0, last = 0, remove = remove) != 0
 }
@@ -372,7 +367,7 @@ fn dispatch_one(s: &Block, msg: &Posted) {
 
 fn since_open(s: &Block) -> u32 { return wrap(milliseconds(at = s.fn_milliseconds) - s.started) }
 
-// One event into the ring; false where there is none now, or no room in it.
+// Appends an event to the ring; returns false when no ring is active or the ring is full.
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   if s.ring == null { return false }
   let time = since_open(s = &s)
@@ -386,12 +381,12 @@ fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> boo
   )
 }
 
-// One of the window, the keyboard or the mouse.
+// Window, keyboard, or pointer event helper (device 0).
 fn tell(s: &Block, kind: Devices.Kind, code: u16, value: i32) {
   let room = put(s = &s, kind = kind, code = code, device = 0, value = value)
 }
 
-// Windows may say a size outside of pump, so one is kept until the ring has it.
+// Retains size changes arriving outside `pump` until the ring accepts them.
 fn tell_size(s: &Block) {
   let value = wrap(i32((s.width << 16) | s.height))
   s.size_untold = not put(s = &s, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
@@ -401,7 +396,7 @@ fn tell_close(s: &Block) {
   s.close_untold = not put(s = &s, kind = .window, code = u16(Devices.Told.close), device = 0, value = 0)
 }
 
-// A character as UTF-8, its bytes in memory order in the value. Windows makes U+FFFD of half a surrogate pair.
+// Encodes UTF-16 units as UTF-8 bytes packed in memory order; Windows maps lone surrogate halves to U+FFFD.
 fn tell_character(s: &Block, units: [u16]) {
   let bytes = stack([u8; 4])
   let k = to_bytes(
@@ -418,7 +413,7 @@ fn tell_character(s: &Block, units: [u16]) {
   if k > 0 { tell(s = &s, kind = .text, code = u16(min(k, 4)), value = load(i32, bytes)) }
 }
 
-// The halves of a pair come one by one, in two pumps perhaps.
+// Buffers surrogate halves that may arrive across separate messages or pumps.
 fn character(s: &Block, unit: u16) {
   let units = stack([u16; 2])
   units[0] = s.high
@@ -430,7 +425,7 @@ fn character(s: &Block, unit: u16) {
   if not pair and s.high == 0 { tell_character(s = &s, units = units[1..]) }
 }
 
-// A key goes down once however long it repeats, and comes up once.
+// Deduplicates key repeats so each key emits one down and one up event.
 fn key(s: &Block, code: u32, down: bool) {
   let word = (code >> 6) & 3
   let bit = u64(1) << u64(code & 63)
@@ -439,8 +434,8 @@ fn key(s: &Block, code: u32, down: bool) {
   tell(s = &s, kind = .key, code = u16(code & 0xFF), value = if down then 1 else 0)
 }
 
-// When the keyboard went to another window, which is told of what happens there, all keys are let go. When it came back, those that are
-// still held go down again, for Windows repeats only the last one pressed. A change there and back between two pumps changes nothing.
+// On focus loss, releases all held keys. On focus gain, re-presses keys still physically held (Windows repeats only the
+// most recent key). A loss and regain between two pumps produces no change.
 fn read_keys(s: &Block) {
   s.read_keys = false
   for code in 8..256 {
@@ -449,7 +444,7 @@ fn read_keys(s: &Block) {
   }
 }
 
-// The window keeps the mouse while a button is held, so a button let go over another window or the frame comes up here.
+// Captures the mouse while any button is held so releases outside the window are still received.
 fn button(s: &Block, window: ptr, n: u32, down: bool) {
   let bit = u32(1) << (n & 7)
   let held = s.buttons
@@ -472,7 +467,7 @@ fn window_proc(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
   return default_proc(at = c.otherwise, window = window, message = message, w = wide, l = long)
 }
 
-// What a message tells the node, and the answer to it; none where Windows is to do as it does by itself.
+// Handles a Win32 message, returning `none` when DefWindowProcW should run.
 fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? {
   match message {
     size {
@@ -486,7 +481,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       return 0
     }
     close {
-      tell_close(s = &s)           // and the window stays: the node closes it, once nothing draws to it
+      tell_close(s = &s)           // keep the window open until the node stops rendering to it
       return 0
     }
     key_down, system_key_down { key(s = &s, code = u32(wide & 0xFF), down = true) }
@@ -496,10 +491,9 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       s.read_keys = true
     }
     display_changed { s.monitor = null }
-    // Alt or F10 alone would open the window's menu, whose loop keeps this thread until the next key or click.
+    // Suppress Alt/F10 system menu (SC_KEYMENU) so its modal loop does not stall this thread.
     command { if wide & 0xFFF0 == 0xF100 { return 0 } }
-    // Dragging the frame and the menu run loops of their own inside Windows, until the button is let go. They dispatch a timer's
-    // messages, so the pads are still read.
+    // Window dragging and menus run modal loops inside Windows; a 10 ms timer keeps polling gamepads during them.
     drag_begins, menu_begins { set_timer(at = s.fn_set_timer, window = window, id = 1, ms = 10, callback = null) }
     drag_ends, menu_ends { kill_timer(at = s.fn_kill_timer, window = window, id = 1) }
     timer {
@@ -541,12 +535,10 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
   return none
 }
 
-// ---- the pads
-
-// Windows' buttons as Linux names them (input-event-codes.h), so that a pad's events are the same on both.
+// Maps XInput button bits to Linux input-event-codes.h numbers so both platforms emit matching codes.
 const pad_buttons: [u16; 16] = [544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0, 0, 304, 305, 307, 308]
 
-// Tells what changed on a pad. Windows counts up as more, and Linux, as the node, down.
+// Emits changed gamepad axes, triggers, and buttons. Inverts Y axes (XInput is positive-up; Linux/node is positive-down).
 fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
   for a in 0..4 {
     if now.axes[a] == slot.last.axes[a] { continue }
@@ -566,7 +558,7 @@ fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
   }
 }
 
-// Reads the pads there are, and once a second looks for new ones: to ask for one that is not there takes long.
+// Polls connected pads and probes disconnected slots once per second (querying absent XInput slots is slow).
 fn poll_pads(s: &Block) {
   if s.fn_abilities == null or s.fn_pad == null { return }
   let time = since_open(s = &s)
@@ -589,16 +581,14 @@ fn poll_pads(s: &Block) {
   }
 }
 
-// Whether it has what Linux asks of one: the lowest of the four buttons, and the left stick.
+// Requires the same minimum capabilities as Linux: the south face button and left stick.
 fn is_pad(s: &Block, index: u32) -> bool {
   let can = stack(Abilities)
   if abilities(at = s.fn_abilities, index = index, flags = 0, out = address(can)) != 0 { return false }
   return can.type == 1 and can.pad.buttons & 0x1000 != 0 and can.pad.axes[0] != 0 and can.pad.axes[1] != 0
 }
 
-// ---- the display
-
-// What last_refresh needs of the display that the window is mostly on, read again when that is another or its mode changes.
+// Refreshes display timing metadata when the window moves to another monitor or the mode changes.
 fn follow_display(host: Host, s: &Block) {
   let on = monitor_of(at = s.fn_monitor, window = s.window, otherwise = 2)         // MONITOR_DEFAULTTONEAREST
   if on == s.monitor { return }
@@ -619,9 +609,8 @@ fn follow_display(host: Host, s: &Block) {
   s.cycle = cycle
 }
 
-// How long a refresh of a display takes, and of how many lines it is, by the active paths whose source is that device. Under Windows 11's
-// dynamic refresh rate the rate is the virtual one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A display that
-// mirrors another has a path too, and the slower of them counts. More than 64 paths are none this reads.
+// Returns refresh cycle (ns) and scanline counts across active paths for `device`. Uses virtual mode rates for Windows
+// 11 dynamic refresh rate, picks the slowest mirrored path, and reads at most 64 paths.
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   let paths = stack([Path; 64])
   let modes = stack([Mode; 128])
@@ -662,7 +651,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   return longest
 }
 
-// Whether two names that end with a zero are the same; nobody says what stands behind it.
+// Compares two NUL-terminated UTF-16 display names, ignoring trailing bytes past NUL.
 fn same(a: [u16; 32], b: [u16; 32]) -> bool {
   for i in 0..32 {
     if a[i] != b[i] { return false }
@@ -671,10 +660,9 @@ fn same(a: [u16; 32], b: [u16; 32]) -> bool {
   return true
 }
 
-// Whether a display refreshes when a frame comes, only its driver says. With the fifo present mode the driver does that by itself, where the
-// player's settings allow it and nothing lies over the window. NVIDIA's says whether it does so now; Intel's (IGCL) and AMD's (ADL) only
-// whether the monitor could, and frames paced for a display that could and does not would miss a refresh every second or so. So theirs count
-// as fixed. Open: VK_EXT_present_timing has the same word for every driver (refreshInterval), once they offer it.
+// Resolves live VRR reporting via NVAPI when available. With FIFO presentation, drivers handle VRR automatically when
+// enabled. Intel IGCL and AMD ADL report only monitor capability, not live state, so pacing treats them as fixed until
+// VK_EXT_present_timing (refreshInterval) is available.
 fn find_driver(host: Host, s: &Block, device: [u16; 32]) {
   let query = host.sym(library = "nvapi64.dll", symbol = "nvapi_QueryInterface")
   if query == null { return }
@@ -690,7 +678,7 @@ fn find_driver(host: Host, s: &Block, device: [u16; 32]) {
   s.fn_varying = nvidia_query(at = query, id = 0xDF8FDA57)
 }
 
-// Once a second, for nothing says when it changes.
+// Polls NVAPI VRR state once per second (no change notification is delivered).
 fn ask_varies(s: &Block) {
   let time = milliseconds(at = s.fn_milliseconds)
   if s.fn_varying == null or wrap(time - s.next_ask) >= 0x80000000 { return }
@@ -712,9 +700,8 @@ fn forget_display(host: Host, s: &Block) {
   s.adapter = 0
 }
 
-// From the line the display is at: a refresh begins with its blank, where images change, and its lines take equal times. Within the
-// blank no line says how far it is, which is half a millisecond at most. DWM's timing would not do: on a 60 Hz display its count ran at
-// 63.75 a second and its times lay 9 ms off (2026-12-19).
+// Estimates the last refresh start from D3DKMTGetScanLine, treating vblank as elapsed time 0 (<=0.5 ms error). DWM
+// timing is unused: on a 60 Hz display its count ran at 63.75 Hz with times 9 ms off (2026-12-19).
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
   let cycle = s.cycle

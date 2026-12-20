@@ -1,8 +1,7 @@
-/// Frame programs (spec/frame.md §2 to §4): their pipelines made ready by the worker, and their passes recorded by the
-/// frame thread for the image that a `View` names.
-// A program slot owns its pipelines, one a pass, by their shaders; those that the other slot has too are one. It also owns a buffer in the
-// machine's memory, with room for a present slot's bytes for each frame in flight: the frame thread copies them as they are, and the shaders take
-// them apart. A program is prepared into the slot the frame does not draw and taken at a frame boundary, so nothing is rewritten under execute.
+/// Prepares and records frame programs (`spec/frame.md`). Each program slot owns its pass pipelines (reusing identical
+/// pipelines shared across slots) and a host-visible buffer sized for one presentation slot per frame in flight.
+/// Preparation targets the inactive slot and activates on a frame boundary so pipelines and buffers never mutate during
+/// recording.
 raw module Drawing
 import Bytes
 import Device
@@ -11,10 +10,10 @@ import Vk
 import Wholes
 
 const most_passes: u32 = 16
-const frames: u64 = 2                // in flight
-const nothing: u32 = 0xFFFFFFFF      // what a pass shows that shows nothing
+const frames: u64 = 2                // Frames in flight.
+const nothing: u32 = 0xFFFFFFFF      // Sentinel offset for passes that read no present fields.
 
-// ---- a frame program's bytes (spec/frame.md §4)
+// Frame program binary format (`spec/frame.md`).
 
 const magic_puck: u32 = 0x4B435550      // PUCK
 const magic_frame: u32 = 0x044D5246     // FRM 04
@@ -26,72 +25,71 @@ struct Pass {
   vertices: u32
   instances: u32
   shown: u32
-  depth: u32                         // whether it is tested against the frame's depth, 0 or 1
+  depth: u32                         // Non-zero when the pass tests against the frame depth image.
   blend: Blend
 }
 
-// How a pass's colour meets what is there.
+// Pass color blending mode.
 enum Blend: u32 { none = 0 over = 1 add = 2 }
 
-/// What an image is used for, before or after a transition.
+/// Image layout and synchronization role before or after a pipeline barrier.
 export enum Access {
-  acquired                       // about to be drawn over, once colour output has waited for its acquire
+  acquired                       // Newly acquired swapchain image ready for color write.
   color_write
   present
-  depth_before                   // the frame before wrote its depth, and none of it is kept
+  depth_before                   // Prior frame depth contents are discarded.
   depth_test
 }
 
-// ---- what is kept
+// Runtime state structs.
 
-/// Where a view is drawn: the command buffer that is being recorded, and the image it draws to.
+/// Target command buffer and image views for one frame.
 export struct View {
   commands: ptr
-  frame: u32                         // of those in flight, 0 or 1
+  frame: u32                         // Frame-in-flight slot index (0 or 1).
   image: u64
   view: u64
-  depth: u64                         // the depth image, 0 where there is none
+  depth: u64                         // Depth image handle, or 0 when absent.
   depth_view: u64
   width: u32
   height: u32
-  shown: u64                         // the world's time this view showed, in 1/65536ths of a tick, 0 with no slot
+  shown: u64                         // Sampled world time in 1/65,536-tick units, or 0 without a slot.
 }
 
-/// A pipeline, the shaders it is of and the rest it was made for: a pass's depth and blend, and whether its frame has
-/// depth.
+/// Cached graphics pipeline keyed by shader digests, blend/depth flags, and depth-attachment presence.
 export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] how: u64 handle: u64 }
-/// Those of a program, one a pass.
+/// Pipeline array for one frame program (one entry per pass).
 export struct Pipelines { of: [Pipeline; most_passes] }
 
-/// A frame program made ready, and what it draws through.
+/// Prepared frame program slot holding its pipelines and mapped presentation buffer.
 export struct Prepared {
-  program: ptr                       // its bytes, null when the slot is empty
+  program: ptr                       // Program bytes pointer, or null when the slot is empty.
   passes: u32
-  depth: bool                        // whether a pass of it wants depth
-  fields: u32                        // the bytes of the plan's present fields
-  schema: [u8; 32]                   // and their schema
-  uses: Pipelines                    // each pass's, none where its handle is 0
-  buffer: u64                        // what it shows, 0 where that is nothing
+  depth: bool                        // True if any pass enables depth testing.
+  fields: u32                        // Presentation-field byte size for this plan.
+  schema: [u8; 32]                   // Present-field schema digest.
+  uses: Pipelines                    // Pipelines bound per pass (handle 0 means unused).
+  buffer: u64                        // Storage buffer handle, or 0 if no present fields.
   memory: u64
-  bytes: ptr                         // where the buffer lies for the processor
+  bytes: ptr                         // Host-mapped buffer pointer.
 }
 
-/// The two program slots and what they share.
-// The worker writes the layout, the sets, made and a program slot while it prepares, and the slot's number reaches the frame thread last
-// (src/node/frames.puck). The frame thread reads those and writes its view and mismatched.
+/// Shared descriptor state and double-buffered frame program slots. The swapchain worker writes layouts, descriptor
+/// sets, `made`, and the inactive slot; frames.puck publishes the slot index last. The frame thread reads active state
+/// and updates `mismatched`.
 export struct Block {
-  shows: u64                         // the set layout: one storage buffer
-  layout: u64                        // every pipeline's: that and what is pushed; 0 until the first program
+  shows: u64                         // Descriptor set layout with one storage buffer binding.
+  layout: u64                        // Pipeline layout combining shows and push constants; 0 until first prepare.
   pool: u64
-  sets: [u64; 2]                     // a program slot's buffer each
-  made: Pipelines                    // of the program being prepared
+  sets: [u64; 2]                     // One descriptor set per program slot.
+  made: Pipelines                    // Scratch array populated while preparing a program.
   programs: [Prepared; 2]
-  mismatched: u32                    // how many views met a slot of another schema (FRM09)
+  mismatched: u32                    // Count of frames encountering a mismatched present schema (FRM09).
 }
 
-// ---- digests and text
+// Text formatting helpers.
 
-// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
+// Appends NUL-terminated text to 512-byte buffer line at offset n; returns new length (capped at 511).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
   let at = min(n, 511)
   let count = min(Bytes.length(text = text, limit = 256), 511 - at)
@@ -99,17 +97,16 @@ fn put(line: ptr, n: u64, text: ptr) -> u64 {
   return at + count
 }
 
-// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
+// Appends decimal v to 512-byte buffer line at offset n; returns new length (capped at 511).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
   let _ = Bytes.decimal(to = digits, value = v)
   return put(line = line, n = n, text = digits)
 }
 
-// ---- transitions
+// Image layout transitions.
 
-// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
-// for it.
+// synchronization2 stage, access mask, and image layout triple for an Access state.
 struct Scope { stage: Vk.PipelineStageFlags2 access: Vk.AccessFlags2 layout: Vk.ImageLayout }
 
 fn scope_of(a: Access) -> Scope {
@@ -137,7 +134,7 @@ fn scope_of(a: Access) -> Scope {
 
 struct ImageBarrier { dependency: Vk.DependencyInfo barrier: Vk.ImageMemoryBarrier2 }
 
-/// Records that an image passes from one access to the next.
+/// Records a synchronization2 image barrier transitioning `image` from `before` to `after`.
 export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
   barrier(
     d = &d,
@@ -178,24 +175,24 @@ fn barrier(
   Vk.cmdPipelineBarrier2(d = &d.vk, commandBuffer = commands, pDependencyInfo = &a.dependency)
 }
 
-// ---- prepare: pipelines
+// Program preparation and pipeline cache.
 
-/// How preparing a frame program ended.
+/// Result of preparing a frame program.
 export enum Outcome {
   ready
-  absent                         // the store gave nothing
-  spills                         // FRM02
-  truncated                      // FRM04
-  not_a_program                  // FRM05
-  unsupported                    // more passes than there is room for
-  refused                        // a shader is missing, or the driver made no pipeline or buffer
+  absent                         // Store returned null.
+  spills                         // FRM02: driver reported shader register spilling.
+  truncated                      // FRM04: program bytes shorter than header or pass table.
+  not_a_program                  // FRM05: invalid magic, version, target, or pass field.
+  unsupported                    // More than 16 passes.
+  refused                        // Missing shader object, pipeline creation error, or allocation failure.
 }
 
-// What is pushed to each pass (spec/frame.md §3): the words of the buffer where what it shows begins, and how far the
-// frame lies between the two; and how many pixels wide and high the picture is.
+// Push constants per pass (`spec/frame.md`): buffer word offsets for current and prior halves, interpolation factor,
+// and framebuffer dimensions in pixels.
 struct Pushed { now: u32 before: u32 between: float32 width: float32 height: float32 }
 
-// The set layout, the pipeline layout and the two sets, made once.
+// Creates descriptor set layout, descriptor pool, two descriptor sets, and pipeline layout once.
 fn make_layout(d: &Device.Block, w: &Block) -> bool {
   if w.layout != 0 { return true }
   let binding = stack(size(Vk.DescriptorSetLayoutBinding))
@@ -273,12 +270,12 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
   )
 }
 
-// The bytes of a present slot's two halves, and the room that one frame has for them.
+// Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
 fn shown_bytes(fields: u32) -> u64 { return wrap(Presents.half(count = fields) + u64(fields)) }
 fn shown_room(fields: u32) -> u64 { return Wholes.align_up(x = shown_bytes(fields = fields), to = 64) }
 
-// The slot's buffer, for each frame in flight the bytes that a present slot holds, in memory that the processor writes
-// and the card reads where it lies: what a card of its own loses by that is less than the copy saves.
+// Allocates a host-visible, host-coherent storage buffer sized for both frames in flight.
+// Prefers system RAM (avoiding device_local) because direct reads avoid extra staging copies for small present blocks.
 fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   let info = stack(size(Vk.BufferCreateInfo))
   Vk.startBufferCreateInfo(s = &Vk.BufferCreateInfo(info))
@@ -292,7 +289,7 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   }
   let needs = stack(size(Vk.MemoryRequirements))
   Vk.getBufferMemoryRequirements(d = &d.vk, buffer = s.buffer, pMemoryRequirements = &Vk.MemoryRequirements(needs))
-  // The machine's memory where there is such, else the first that the processor writes and that needs no flush: Vulkan promises one.
+  // Prefer non-device-local host-coherent memory; Vulkan guarantees at least one host-visible coherent type.
   if not Device.allocate(
     d = &d,
     needs = &Vk.MemoryRequirements(needs),
@@ -351,7 +348,7 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   return made == .success
 }
 
-// What one vkCreateGraphicsPipelines is given.
+// Scratch structures passed to vkCreateGraphicsPipelines.
 struct PipelineCall {
   info: Vk.GraphicsPipelineCreateInfo
   rendering: Vk.PipelineRenderingCreateInfo
@@ -370,8 +367,8 @@ struct PipelineCall {
   modules: [u64; 2]
 }
 
-// The pipeline for a pass's shaders into out: one that either slot or this program has already, else a new one. One
-// that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked for.
+// Reuses a matching pipeline from either slot or this program, or builds a new one.
+// Destroys and rejects any pipeline whose driver statistics report spilling (FRM02).
 fn pipeline_for(
   host: Host,
   d: &Device.Block,
@@ -433,7 +430,7 @@ fn holds(among: &Pipelines, handle: u64) -> bool {
   return false
 }
 
-// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
+// Installs newly prepared pipelines into slot which and destroys displaced pipelines unused by either slot.
 fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   for i in 0..most_passes {
     let handle = w.programs[which & 1].uses.of[i].handle
@@ -473,7 +470,7 @@ fn make_pipeline(
   Vk.startPipelineRenderingCreateInfo(s = &a.rendering)
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachmentFormats = address(a.format)
-  // Every pipeline of one rendering names the depth it has, those too that do not look at it.
+  // Dynamic rendering requires every pipeline to declare depthAttachmentFormat even when depth testing is disabled.
   if deep { a.rendering.depthAttachmentFormat = Device.depth_format }
   Vk.startGraphicsPipelineCreateInfo(s = &a.info)
   a.info.pNext = address(a.rendering)
@@ -509,8 +506,7 @@ fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, 
   s.pName = "main"
 }
 
-// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
-// one sample.
+// Shared fixed-function state: vertex-bufferless triangle list, dynamic viewport/scissor, no culling, 1 sample.
 fn fixed_state(a: &PipelineCall) {
   Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
   Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
@@ -533,8 +529,8 @@ fn fixed_state(a: &PipelineCall) {
   a.dynamic.pDynamicStates = address(a.states)
 }
 
-// How the pass's fragments meet what is there. Nearer is greater, and as near is drawn over, so that a later pass can draw on what a former
-// one drew, and at 0, endlessly far. One that blends leaves the depth as it is: what is behind it may still come.
+// Reverse-Z depth test (0 is infinitely far; greater_or_equal lets later passes overwrite coplanar geometry).
+// Blended passes disable depth writes so geometry drawn later remains visible.
 fn meeting(a: &PipelineCall, pass: &Pass) {
   Vk.startPipelineDepthStencilStateCreateInfo(s = &a.depth)
   if pass.depth != 0 {
@@ -551,7 +547,7 @@ fn meeting(a: &PipelineCall, pass: &Pass) {
   a.attachment.dstAlphaBlendFactor = behind
 }
 
-// ---- prepare: spills (FRM02)
+// Pipeline spill checks (FRM02).
 
 const most_statistics: u32 = 48
 
@@ -562,7 +558,7 @@ struct StatisticsCall {
   of: [Vk.PipelineExecutableStatisticKHR; most_statistics]
 }
 
-// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
+// Returns true if any driver statistic for pipeline reports register spilling or scratch usage (FRM02).
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &StatisticsCall) -> bool {
   Vk.startPipelineInfoKHR(s = &a.pipeline)
   a.pipeline.pipeline = pipeline
@@ -602,8 +598,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
   return bad
 }
 
-// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is
-// not zero is refused and logged with its name and value. The count refused.
+// Logs and counts non-zero spill/scratch statistics across n entries for pass on device named.
 fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused: u32 = 0
   for i in 0..min(n, most_statistics) bound 48 {
@@ -616,7 +611,7 @@ fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr
 }
 
 fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u32, named: ptr) -> bool {
-  // The value by its format: a BOOL32 is its low 32 bits; a FLOAT64 is not zero when any bit but the sign's is set, and is logged as its bits.
+  // BOOL32 uses the low 32 bits; FLOAT64 is non-zero when any non-sign bit is set (logged as raw bits).
   var value = s.value.u64
   let floats = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.float64)
   if s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32) { value = value & 0xFFFFFFFF }
@@ -635,8 +630,7 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   return true
 }
 
-// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
-// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
+// Matches spill statistics refused by spec/frame.md (RADV SGPR/VGPR/Scratch, NVIDIA Stack Size; ignores Local Memory Size).
 fn spill_statistic(name: ptr) -> bool {
   return Device.same(a = name, b = "Spilled SGPRs")
       or Device.same(a = name, b = "Spilled VGPRs")
@@ -646,9 +640,8 @@ fn spill_statistic(name: ptr) -> bool {
 
 // ---- prepare: a program
 
-/// Makes a frame program ready in the program slot `which`, 0 or 1, that no frame draws from; `present` and `schema`
-/// are the size and the schema of what its plan shows. Where it is refused the slot is empty, and the log says why
-/// (FRM10).
+/// Prepares frame program bytes at `program` (`length` bytes) into inactive slot `which` (`0` or `1`) using `present`
+/// bytes and `schema` digest. Leaves the slot empty and logs FRM10 on failure.
 export fn prepare(
   host: Host,
   d: &Device.Block,
@@ -675,7 +668,7 @@ export fn prepare(
   w.programs[which & 1].program = if made == .ready then program else null
   take_pipelines(d = &d, w = &w, which = which)
   if made != .ready {
-    take_pipelines(d = &d, w = &w, which = which)    // what this one had begun goes too: the slot is empty
+    take_pipelines(d = &d, w = &w, which = which)    // Run twice to destroy partially created pipelines too.
     free_buffer(d = &d, s = &w.programs[which & 1])
     say_refused(host = host, why = made)
   }
@@ -751,19 +744,17 @@ fn prepare_into(
 
 fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
 
-// ---- execute: the present slot
+// Presentation slot reading (`spec/layout.md`).
 
-// What was read of the present slots (spec/layout.md §10): its bytes are in the frame's room of the buffer.
 struct Slot { read: Read previous: bool tick: u64 }
 enum Read {
   nothing
   whole
-  mismatched                     // its schema is not the plan's
+  mismatched                     // Slot schema digest differs from the program's plan.
 }
 
-// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
-// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
-// now.
+// Copies the presentation slot covering world time at (1/65,536-tick units) into into.
+// Falls back to the prior slot if a newer tick was published after at.
 fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
   copy.read = .nothing
   copy.tick = 0
@@ -774,7 +765,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
     if n == 0 { return }
     copy.read = read_slot(s = &s, region = region, i = latest & 3, n = n, into = into, copy = &copy)
     if copy.read == .whole and at >> 16 < copy.tick {
-      // Of the other two slots one holds the publication before, unless the next tick is being written over it.
+      // Try the other two slots for publication n - 1 unless overwritten by a newer tick.
       for k in 1..3 {
         if read_slot(
           s = &s,
@@ -792,7 +783,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
   }
 }
 
-// Copies slot i, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
+// Pins slot i if it holds publication n and copies both halves into into when schemas match.
 fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) -> Read {
   let slot = Presents.hold(region = region, i = i, n = n, count = s.fields)
   if slot == null { return .nothing }
@@ -807,17 +798,17 @@ fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) 
   return if same then .whole else .mismatched
 }
 
-// ---- execute: recording
+// Command buffer recording.
 
-/// What recording a frame program came to.
+/// Result of recording a frame program into a command buffer.
 export enum Drawn {
   whole
-  no_commands                    // no view is being recorded
-  mismatched                     // FRM09: drawn without the present fields
+  no_commands                    // View has no active command buffer.
+  mismatched                     // FRM09: drawn without passes that read present fields.
   no_program
 }
 
-// What a program's calls are given.
+// Scratch structs used during vkCmdBeginRendering.
 struct FrameCall {
   rendering: Vk.RenderingInfo
   color: Vk.RenderingAttachmentInfo
@@ -828,8 +819,8 @@ struct FrameCall {
   push: Pushed
 }
 
-/// Records the program of slot `which` into a view: the image cleared, then each pass over those before it, from the
-/// world at the time `at`. A pass that shows something draws nothing until a tick is published.
+/// Records frame program slot `which` into `v`, clearing the color image and sampling `region` at world time `at`
+/// (1/65,536-tick units). Passes that read present fields are skipped until a matching tick slot is published.
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
   if v.commands == null { return .no_commands }
   if w.programs[which & 1].program == null { return .no_program }
@@ -859,7 +850,7 @@ fn record(
 ) -> Drawn {
   let room = wrap(shown_room(fields = s.fields) * u64(v.frame & 1))
   snapshot(s = &s, region = region, at = at, into = if s.bytes == null then null else s.bytes + room, copy = &a.copy)
-  // Of the slot this frame read, whatever has been published since.
+  // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
   let from = wrap(a.copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
   v.shown = if a.copy.read == .whole then wrap(from + u64(alpha)) else 0
@@ -870,7 +861,7 @@ fn record(
     }
     w.mismatched = wrap(w.mismatched + 1)
   }
-  // Its swapchain had one before this program could be drawn.
+  // Require the swapchain to have a depth image before running a depth-testing program.
   if s.depth and v.depth == 0 { return .no_program }
   if s.depth {
     transition(d = &d, commands = v.commands, image = v.depth, before = .depth_before, after = .depth_test)
@@ -907,7 +898,7 @@ fn record(
   return if a.copy.read == .mismatched then .mismatched else .whole
 }
 
-// Begins rendering to all of a view's image, cleared as the program says.
+// Begins dynamic rendering covering the entire view image, cleared to the program's clear color.
 fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &FrameCall) {
   Vk.startRenderingAttachmentInfo(s = &a.color)
   a.color.imageView = v.view
@@ -921,7 +912,7 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &Fra
   a.rendering.layerCount = 1
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachments = address(a.color)
-  // Cleared to 0, endlessly far, and not kept.
+  // Reverse-Z depth clears to 0 (infinitely far) and is not stored after the frame.
   if deep {
     Vk.startRenderingAttachmentInfo(s = &a.depth)
     a.depth.imageView = v.depth_view
@@ -972,7 +963,7 @@ fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipel
   )
 }
 
-/// Begins recording a command buffer that is submitted once.
+/// Resets `commands` and begins recording for one-time submission.
 export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   let info = stack(size(Vk.CommandBufferBeginInfo))
   if Vk.resetCommandBuffer(d = &d.vk, commandBuffer = commands, flags = 0) != .success { return false }
@@ -985,9 +976,7 @@ export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   ) == .success
 }
 
-// ---- the end
-
-/// Destroys what both program slots have, and what they share.
+/// Destroys both program slots, all cached pipelines, buffers, and shared descriptor/pipeline layouts.
 export fn close(d: &Device.Block, w: &Block) {
   for k in 0..2 {
     take_pipelines(d = &d, w = &w, which = k)

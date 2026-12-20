@@ -1,5 +1,5 @@
-/// A platform with no display, for a server or a node that a law runs: no window opens, so the node runs its worlds and
-/// draws no frame.
+/// Displayless Os implementation for servers and law runs. Every display, input, and file operation is a no-op
+/// returning false, null, none, 0, or an empty string.
 raw module Headless implements Os
 
 export fn vulkan(host: Host) -> ptr { return null }

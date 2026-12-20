@@ -1,28 +1,32 @@
-/// What the node and the GPU need of an operating system, which a module for each gives (src/os/linux, src/os/win).
+/// Operating-system contract used by the node and GPU, implemented per platform under src/os/linux, src/os/win, and
+/// src/os/headless.
 ///
-/// Each call takes the same 4,096 bytes of the node's, zeroed before the window opens, that the platform keeps its own
-/// things in. One thread makes all the calls, but for `surface` and `last_refresh`.
+/// Every call taking an os buffer shares the same caller-owned 4,096-byte buffer, zero-initialized before `open`. Only
+/// one thread calls these functions, except `surface` and `last_refresh`.
 interface Os platform {
-  /// The address of vkGetInstanceProcAddr, or null where there is no Vulkan.
+  /// Returns the address of vkGetInstanceProcAddr, or null when Vulkan is unavailable.
   fn vulkan(host: Host) -> ptr
-  /// The name of Vulkan's extension for a surface on this system.
+  /// Returns the Vulkan surface extension name for this platform as a NUL-terminated ASCII string.
   fn surface_extension() -> ptr
-  /// Whether the platform has windows at all. A node on one without runs its worlds and draws nothing.
+  /// Returns true when the platform supports windows; otherwise the node runs worlds without rendering.
   fn windows() -> bool
-  /// Opens a window with an inside of that many pixels and a title of at most 255 bytes, and the gamepads.
+  /// Opens a window with a client area of `width` by `height` pixels and a `title` of at most 255 bytes, and
+  /// initializes gamepad input.
   fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool
-  /// Makes the window's Vulkan surface, with the instance's vkGetInstanceProcAddr.
+  /// Creates a Vulkan surface for the window using `instance` and `gipa` (vkGetInstanceProcAddr). Returns `none` if
+  /// surface creation fails.
   fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64?
-  /// Moves what the window and the devices have said into the node's ring, a Devices.Ring, and says whether that was
-  /// anything.
+  /// Appends pending window and device events to the node's Devices.Ring at `ring`, returning true if any event was
+  /// written.
   fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool
-  /// The window's size in pixels, its width in the high half.
+  /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
   fn size(os: [u8; 4096]) -> u64
-  /// Closes the window and the devices, once nothing draws to it any more.
+  /// Closes the window and input devices. Call only after nothing renders to the window anymore.
   fn close(host: Host, os: &[u8; 4096])
-  /// Says when the window's display last refreshed, its cycle and whether that varies, as Pacer.Refresh has them; false
-  /// where the system does not say. It waits for nothing: the frame thread asks before every frame.
+  /// Writes the display's last refresh timestamp (ns), refresh cycle (ns), and variable-refresh flag (0 or 1) into
+  /// `out` without blocking, for the frame thread to query before each frame. Returns false when unavailable.
   fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool
-  /// Reads one local file into the worker's buffer. The path is zero-terminated ASCII.
+  /// Reads exactly `length(to)` bytes from the local NUL-terminated ASCII file `path` into `to`. Returns false if
+  /// opening fails or fewer bytes are read.
   fn read_file(host: Host, path: ptr, to: &[u8]) -> bool
 }
