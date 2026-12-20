@@ -115,7 +115,7 @@ fn field(r: &Reader.Cursor) -> Field {
 }
 
 fn pass_names(r: &Reader.Cursor) {
-  for i in 0..Reader.half(r = &r) bound 65535 { Reader.string(r = &r) }
+  for i in 0..Reader.half(r = &r) { Reader.string(r = &r) }
 }
 
 // Reads type i, and gives it its size and alignment by the state rule (spec/layout.md §2). Where the descriptor ends inside it, what
@@ -222,13 +222,13 @@ struct Level { fields: Reader.Cursor key: [u8] type: u32 at: u32 left: u32 }
 struct Walk {
   types: [Type] text: [u8]
   levels: [Level; 17]
-  depth: u32
+  depth: u32 in 0..=16
   type: u32 at: u32    // the part it has come to
 }
 
 fn enter(w: &Walk, type: u32, at: u32) {
   let one = w.types[type] else { return }
-  let level = &w.levels[w.depth] else { return }
+  let level = &w.levels[w.depth]
   level.type = type
   level.at = at
   level.left = one.count
@@ -242,10 +242,11 @@ fn enter(w: &Walk, type: u32, at: u32) {
 fn advance(w: &Walk) -> bool {
   let types = w.types
   while true bound 4294967295 else { return false } {
-    let level = &w.levels[w.depth] else { return false }
+    let depth = w.depth
+    let level = &w.levels[depth]
     if level.left == 0 {
-      if w.depth == 0 { return false }
-      w.depth = wrap(w.depth - 1)
+      if depth == 0 { return false }
+      w.depth = depth - 1
       continue
     }
     level.left = wrap(level.left - 1)
@@ -265,7 +266,7 @@ fn advance(w: &Walk) -> bool {
       w.at = at
       return true
     }
-    w.depth = wrap(w.depth + 1)
+    w.depth = depth + 1 else { return false }
     enter(w = &w, type = type, at = at)
   }
   return false
@@ -300,7 +301,7 @@ export fn defaults(v: &Layout, block: &[u8], world: [u8], instance: [u8]) -> boo
     let text = stack([u8; 1104])
     let path = stack(Texts.Writer)
     path.to = text
-    for i in 0..min(w.depth, 16) + 1 {
+    for i in 0..=w.depth {
       if i > 0 { Texts.put(w = &path, text = "/") }
       Texts.put(w = &path, text = w.levels[i].key)
     }

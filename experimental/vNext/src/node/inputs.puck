@@ -35,7 +35,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
   if flags == 1 and alone { return Refusals.Why.not_recorded }
   if Reader.half(r = &r) != 0 { return Refusals.Why.absent }
   var next: u32 = 0
-  for i in 0..Reader.half(r = &r) bound 65535 {
+  for i in 0..Reader.half(r = &r) {
     let seat = Reader.half(r = &r)
     let command = Reader.skip(r = &r, count = u64(Reader.half(r = &r)))
     if r.cut { return Refusals.Why.input_cut }
@@ -78,7 +78,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   Reader.long(r = &r)
   if Reader.byte(r = &r) == 1 { Reader.skip(r = &r, count = 32) }
   Reader.half(r = &r)
-  for i in 0..Reader.half(r = &r) bound 65535 {
+  for i in 0..Reader.half(r = &r) {
     let seat = &p.seats[Reader.half(r = &r)] else { return }
     let place = arena[seat.offset..] else { return }
     Views.copy(to = place, from = Reader.skip(r = &r, count = u64(Reader.half(r = &r))))
@@ -108,7 +108,7 @@ export fn commands(tape: [u8]) -> [u8] {
   let list = tape[11..] else { return "" }
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = list)
-  for i in 0..Reader.half(r = &r) bound 65535 {
+  for i in 0..Reader.half(r = &r) {
     Reader.half(r = &r)
     Reader.skip(r = &r, count = u64(Reader.half(r = &r)))
   }
