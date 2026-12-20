@@ -17,7 +17,9 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
 
 /// <summary>Exported generic function and its concrete specializations (<c>spec/lang.md §4</c>).</summary>
 /// <remarks>Callers compile the specializations. They have no ABI entry or ordinal in the defining image.</remarks>
-public sealed record InterfaceGeneric(string Name, string Type, Seq<(Kind Kind, InterfaceExport As)> Versions);
+/// <param name="Type">Name of the type parameter, or an empty text.</param>
+/// <param name="Span">Name of the lane parameter, or an empty text.</param>
+public sealed record InterfaceGeneric(string Name, string Type, string Span, Seq<(Choice Choice, InterfaceExport As)> Versions);
 
 /// <summary>Exported constant or table flattened into <c>UInt128</c> lanes in element order.</summary>
 public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values);
@@ -41,8 +43,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     ModuleInterface? contract;
     internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own, Seq<InterfaceConstant> numbers) => raw == usesRaw && own.Count == 0 && numbers.Count == 0 ? this
         : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics, Numbers = numbers };
-    /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, and numeric parameters.</summary>
-    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8;
+    /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, numeric parameters, and lane parameters.</summary>
+    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16;
+    bool Laned => Generics.Any(g => g.Span.Length > 0);
     /// <summary>Seat or owner inputs declared by this module.</summary>
     public Seq<(string Name, Ty Type)> Inputs => inputs;
     /// <summary>Number inputs per instance. An empty value list means the instance must supply the value.</summary>
@@ -158,9 +161,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         }
         rest.U32(Generics.Count);
         foreach (var g in Generics) {
-            rest.Str(g.Name).Str(g.Type).U32(g.Versions.Count);
-            foreach (var (kind, version) in g.Versions) {
-                rest.U8((int)kind);
+            rest.Str(g.Name).Str(g.Type);
+            if (Laned) rest.Str(g.Span);
+            rest.U32(g.Versions.Count);
+            foreach (var (choice, version) in g.Versions) {
+                rest.U8((int)choice.Kind);
+                if (Laned) rest.U8(choice.Lanes);
                 Export(version);
             }
         }
@@ -177,7 +183,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 }
             }
         }
-        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0) | (Laned ? HasLanes : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
     static void WriteNames(ByteWriter w, Seq<string> names) {
@@ -199,7 +205,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var flags = r.U8("raw");
-        Require.That((flags & ~HasNumbers) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "Invalid interface flags byte; recompile the module");
+        Require.That((flags & ~(HasNumbers | HasLanes)) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "Invalid interface flags byte; recompile the module");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -225,12 +231,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         }
         var generics = new List<InterfaceGeneric>();
         for (var n = r.U32("generic function count"); n > 0; n--) {
-            var (name, type) = (r.Str("export name", "PLN99"), r.Str("type parameter name", "PLN99"));
-            var versions = new List<(Kind, InterfaceExport)>();
+            var (name, type, span) = (r.Str("export name", "PLN99"), r.Str("type parameter name", "PLN99"), (flags & HasLanes) == 0 ? "" : r.Str("lane parameter name", "PLN99"));
+            var versions = new List<(Choice, InterfaceExport)>();
             for (var k = r.U32("type count"); k > 0; k--) {
-                versions.Add(((Kind)r.U8("type"), Export(ref r)));
+                versions.Add((new Choice((Kind)r.U8("type"), (flags & HasLanes) == 0 ? 0 : r.U8("lanes")), Export(ref r)));
             }
-            generics.Add(new(name, type, versions.ToArray()));
+            generics.Add(new(name, type, span, versions.ToArray()));
         }
         var types = new List<Ty>();
         for (var n = r.U32("exported type count"); n > 0; n--) {
