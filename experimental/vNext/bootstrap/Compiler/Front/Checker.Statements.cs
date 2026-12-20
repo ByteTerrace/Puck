@@ -217,7 +217,7 @@ public sealed partial class Checker {
             failing = Otherwise(block, result);
             ahead = [];
         } else {
-            fallback = Stand(Span.At(s.Span.End), $" else {{ {Exit(result)} }}");
+            fallback = (s.Span.End, result);
         }
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
         before ??= ahead;
@@ -225,21 +225,21 @@ public sealed partial class Checker {
         return made;
     }
 
-    Edit? fallback;
+    (int End, Ty Result)? fallback;
 
     string Exit(Ty result) => loops > 0 ? "break" : showing || result == Ty.None ? "return" : $"return {Zero(result)}";
 
     /// <summary>What an else does, which leaves.</summary>
     Seq<Statement> Otherwise(Syntax block, Ty result) {
-        var (saved, savedAhead, savedFailing) = (flow, ahead, failing);
-        (ahead, failing, flow) = (null, null, flow.Clone());
+        var saved = flow;
+        flow = flow.Clone();
         otherwises++;
         var otherwise = Statements(block, result);
         otherwises--;
         if (!flow.Dead) {
             Error("A011", block.Span, "this else must leave before the missing value is used; return, break or continue", Stand(Span.At(block.Span.End - 1), $" {Exit(result)} "));
         }
-        (flow, ahead, failing) = (saved, savedAhead, savedFailing);
+        flow = saved;
         return otherwise;
     }
 
@@ -885,12 +885,10 @@ public sealed partial class Checker {
             if (result is Ty.Maybe maybe) {
                 flow.Dead = true;
                 if (node is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null) {
-                    flow.Dead = true;
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
                 var given = Coerce(Bind(node, maybe.Of), maybe.Of, node.Span);
-                flow.Dead = true;
                 if (given.Type.IsUnknown) {
                     return null;
                 }
