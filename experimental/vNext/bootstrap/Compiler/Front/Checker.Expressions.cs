@@ -451,6 +451,9 @@ public sealed partial class Checker {
         _ => Bare.Typed,
     };
 
+    /// <summary>Whether a decimal stands among bare numbers: a vector of whole ones has none.</summary>
+    static bool Divided(Syntax s) => s.Kind == SyntaxKind.Number ? Numbers(s) == Bare.Fraction : Numbers(s) == Bare.Fraction && s.Nodes.Any(Divided);
+
     static bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
 
     /// <summary>The parts of an expression that have one number type with it, or null where it has none but its own.</summary>
@@ -1192,7 +1195,7 @@ public sealed partial class Checker {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
             // Beside a whole number 0.5 is none, but a fixed one.
-            if (hint is Ty.Plain { IsWhole: true } && Numbers(s) == Bare.Fraction && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
+            if (hint.Pir is { IsInt: true } && Divided(s) && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
                 hint = wanted is null ? Ty.Fixed64 : ElementOf(wanted);
             if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
                 && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
