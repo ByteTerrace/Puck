@@ -83,6 +83,7 @@ current module count if larger). The managed heap stops at 512 MiB.
 
 | Pass | Assumes | What makes it true |
 |---|---|---|
+| `WorkedOut` | a call that is given only constants gives the same at each tick | it is simulation, which has no clock and no chance, and the interpreter that runs it is what PIR means. Node code is never run: it may ask the processor |
 | `Unroll` | a loop without a `while` runs exactly to its bound | `spec/pir.md` §3.1, and the interpreter does |
 | | half the turns of two are all of them, and an index two on does not wrap | only an even bound is halved, and a bound is at most 2^32 − 1 (`PIR07`), so the last sum is the bound |
 | `Exits` | which arm is which | an arm is named by its place, then or else. PIR's records compare by what they hold, so `==` on a region asks whether it reads the same, never whether it is the same |

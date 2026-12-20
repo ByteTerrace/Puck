@@ -11,7 +11,7 @@ namespace Puck.Compiler;
 /// factors done.
 /// </summary>
 public sealed class WorkedOut {
-    /// <summary>How many instructions are run for one call. What takes longer stays a call.</summary>
+    /// <summary>How many instructions are run for one call. What takes longer stays a call, as does what faults or comes to memory.</summary>
     const long Patience = 1 << 16;
 
     readonly Dictionary<string, Function> functions;
@@ -79,7 +79,7 @@ public sealed class WorkedOut {
                 foreach (var (v, value) in i.Defines.Zip(values)) {
                     known[v.Name] = value;
                 }
-            } else if (i is Call call && owner.functions.TryGetValue(call.Callee, out var f) && call.Args.Count > 0) {
+            } else if (i is Call call && owner.functions.TryGetValue(call.Callee, out var f) && call.Args.Count > 0 && Effect.Sim.HasFlag(f.Effect)) {
                 BigInteger[]?[] given = [.. call.Args.Select(a => known.GetValueOrDefault(a.Name))];
                 if (given.All(g => g is not null)) {
                     if (f.Results.All(Counts) && owner.Answer(f, given!) is { } answer) {
