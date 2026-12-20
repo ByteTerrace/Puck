@@ -105,34 +105,20 @@ public enum PlaceKind : byte { Gpr, Xmm, Stack }
 /// <summary>ABI argument or return location: a register or an 8-byte stack slot index.</summary>
 public readonly record struct Place(PlaceKind Kind, int Number);
 
-/// <summary>Computes ABI register and stack locations from <see cref="Abi.Locate"/> (the shared table verified by spec vectors).</summary>
+/// <summary>Reads ABI registers and stack slots from <see cref="Abi.Locate"/>, which <c>spec/vectors/abi</c> checks.</summary>
 public static class Places {
     static readonly string[] Names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
 
-    static readonly Gpr[] Given = [Gpr.Rax, Gpr.Rdx, Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9];
-
-    public static Place[] Arguments(Convention c, IReadOnlyList<Kind> args) => [.. Abi.Locate(c, args, null).Args.Select(Parse)];
+    public static Place[] Arguments(Convention c, IReadOnlyList<Kind> args) => [.. Abi.Locate(c, args, []).Args.Select(Parse)];
+    /// <summary>Returns the result locations of a Puck call with <paramref name="args"/>, which decide where results on the stack begin.</summary>
+    public static Place[] Results(IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) => [.. Abi.Locate(Convention.Puck, args, results).Results.Select(Parse)];
+    public static Gpr Register(string name) => (Gpr)Array.IndexOf(Names, name);
 
     static Place Parse(string s) => s[0] switch {
         'x' => new(PlaceKind.Xmm, int.Parse(s[3..])),
         '[' => new(PlaceKind.Stack, int.Parse(s[5..^1]) / 8 - 1),
-        _ => new(PlaceKind.Gpr, Array.IndexOf(Names, s)),
+        _ => new(PlaceKind.Gpr, (int)Register(s)),
     };
-
-    /// <summary>
-    /// Returns return-value locations: the first seven integers and the first eight floats in the registers that a call may change
-    /// (spec/abi.md §1), and any additional results in caller-allocated stack slots above outgoing stack arguments.
-    /// </summary>
-    public static Place[] Results(IReadOnlyList<Kind> results, int stackArguments) {
-        var places = new Place[results.Count];
-        var (ints, floats, stack) = (0, 0, stackArguments);
-        for (var i = 0; i < places.Length; i++) {
-            places[i] = results[i] == Kind.Float32
-                ? floats < 8 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
-                : ints < Given.Length ? new(PlaceKind.Gpr, (int)Given[ints++]) : new(PlaceKind.Stack, stack++);
-        }
-        return places;
-    }
 
     public static int Stacked(IEnumerable<Place> places) => places.Where(p => p.Kind == PlaceKind.Stack).Select(p => p.Number + 1).DefaultIfEmpty(0).Max();
 }
@@ -481,9 +467,8 @@ public sealed partial class Selector {
             if (!i.IsTerminator) {
                 Instruction(i);
             } else if (i is Return ret) {
-                var shape = Flat(function.Results);
-                var stack = Places.Stacked(Places.Arguments(Convention.Puck, Flat(function.Params.Select(p => p.Type))));
-                Add(new Operation(Code.Return, [], [.. ret.Values.SelectMany(Scalars)]) { Call = new CallShape(null, false, null, [], Places.Results(shape, stack)) });
+                var to = Places.Results(Flat(function.Params.Select(p => p.Type)), Flat(function.Results));
+                Add(new Operation(Code.Return, [], [.. ret.Values.SelectMany(Scalars)]) { Call = new CallShape(null, false, null, [], to) });
             }
         }
         Forget(known);
@@ -861,10 +846,9 @@ public sealed partial class Selector {
 
     void CallThrough(Seq<Value> results, Seq<Value> args, Kind[] types, Symbol? target, bool throughSlot, Symbol? thunk, Operand? address) {
         var at = Places.Arguments(Convention.Puck, types);
-        var stack = Places.Stacked(at);
-        var to = Places.Results(Flat(results.Select(r => r.Type)), stack);
+        var to = Places.Results(types, Flat(results.Select(r => r.Type)));
         made.MakesCalls = true;
-        made.OutgoingSlots = Math.Max(made.OutgoingSlots, Math.Max(stack, Places.Stacked(to)));
+        made.OutgoingSlots = Math.Max(made.OutgoingSlots, Math.Max(Places.Stacked(at), Places.Stacked(to)));
         var uses = args.SelectMany(Scalars).ToList();
         if (address is { } a) {
             uses.Add(a);

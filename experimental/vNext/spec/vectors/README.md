@@ -4,6 +4,7 @@ Select these [laws](../../README.md#build-and-laws) by the answers you need.
 
 | Answers | Laws |
 |---|---|
+| [Argument and result places](abi/locate.txt), [signature hashes](abi/signatures.txt) and refused links | `abi/calls` |
 | [Fixed-point conversions, literals and refusals](fixed/) | `fixed/` |
 | [Fixed formulas](../arithmetic.md#fixed-formulas) evaluated with big integers | `front/formulas` |
 | [XXH3-128](xxh3-128/values.txt) from [xxHash](xxh3-128/provenance.txt) | `xxh3/reference`, `std/xxh3` |
