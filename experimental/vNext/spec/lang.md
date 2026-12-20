@@ -195,7 +195,7 @@ Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` a
   for a float past it. `shade_sin(turns)`, `shade_cos(turns)` and `shade_angle(v)`, in turns, are what a library's float forms stand on. Each device rounds
   these its own way, so a function that uses one is a shader's: shaders call it, and such functions, and nothing else does (`E003`).
 - **One name, two bodies.** A function over fixed numbers may be followed by its float form: the same name and the same names of arguments, with `float32`
-  where the first has fixed numbers. A call in a shader gets the float form, as does any with a float among its arguments. Only shaders call one, so it takes and gives
+  where the first has fixed numbers. A call in a shader gets the float form, as does any with a float among its arguments, and in a function over floats any without a fixed number. Only shaders call one, so it takes and gives
   vectors across modules.
 - **Whole products, and longer numbers.** `mul_wide(a, b)` is all of a product: a `u128` of two `u64`, an `i128` of two `i64`.
   `add_carry(a =, b =, carry =)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a =, b =, borrow =)` gives
