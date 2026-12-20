@@ -36,6 +36,9 @@ coordinates, depth and blending.
 `shown(field)` reads local state snapshots, including members and proved
 indices. Fixed lanes become `float32`, booleans stay boolean, and integers
 and sets through 32 bits become `i32` or `u32` by signedness.
+`let w = shown(walls[n])` names a struct, whose members are read where
+they are used. A constant or an element of a table is shown the same way,
+and needs no `shown` where a shader has its type; a table has at most 256.
 For matching `fixed64` scalars or vectors, `shown(pos - eye)` subtracts
 before conversion. Compare `shown_before` and `shown_now` on occupant IDs
 to avoid interpolating across slot reuse.
@@ -468,8 +471,11 @@ names of whole numbers, including lengths of named views. A conversion that
 keeps the value keeps the name: `if u64(i) < length(v)` proves `v[i]`. Bind memory
 reads, products, calls and lanes before comparing them.
 
-- Comparisons establish both branches. `let x = y + k` gives only
-  `x <= y + k`. A bound by `min(y, z)` bounds by both operands.
+- Comparisons establish both branches. After `let x = y + k`, `x` is
+  `y + k`. A bound by `min(y, z)` bounds by both operands.
+- `a + b` is at least `a` where `b` is not below zero, so `v[a..a + b]`
+  does not end before it begins. In general it is at least `a` and the
+  lowest `b`.
 - With `a` and `b` not below zero, `a / b`, `a % b`, `a >> n`, `a & b` and `a - b` are
   at most `a`. `a % b` is less than `b`, and `a & b` at most `b`. `max(a, b)` is at most
   what both are. Where `a` is below 2ⁿ, `(a * b) >> n` is at most `b`, and less where `b` is

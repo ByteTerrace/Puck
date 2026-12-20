@@ -1,0 +1,184 @@
+# How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before, 256 inputs.
+# Ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), then both on the Steam Deck. "-" was not timed.
+# The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than a tenth and half a cycle.
+# Those of Bytes and Texts hold 4 to 10 of loop, and P384, Primes and Sorts are whole calls.
+# function                      ours     best  ours  best  the best known
+Angles.cos                      48.5        -     -     -  as Angles.sin
+Angles.of                         94      103     -     -  by hand, best.s: 65 slopes, one division and a series
+Angles.sin                      47.5       50     -     -  by hand, best.s: a table of 65 sines and a series
+Angles.sincos                   49.9       51     -     -  as Angles.sin
+Angles.sincos_half              50.6        -     -     -  as Angles.sin
+Bits.above                       3.4      4.3     -     -  LLVM 22 for znver2
+Bits.between                      11        9     -     -  LLVM 22 for znver2, pclmulqdq; behind: LLVM loads straight into the vector register
+Bits.bit_length                    2        2     -     -  LLVM 22 for znver2, lzcnt
+Bits.ceil_power                    -        -     -     -  lzcnt and a shift, read and not timed
+Bits.fermat                        7        7     -     -  LLVM 22 for znver2, a table of six
+Bits.gather2                      15       15     -     -  LLVM 22 for znver2, five steps
+Bits.gather3                      15       14     -     -  LLVM 22 for znver2, five steps
+Bits.low_mask                    1.9        2     -     -  LLVM 22 for znver2, shlx
+Bits.lowest_bit                    2        1     -     -  LLVM 22 for znver2; behind: blsi is 1 on this machine and 2 on Zen 2; ours is neg and and
+Bits.reverse                    10.1       10     -     -  LLVM 22 for znver2, three steps and bswap
+Bits.spread2                      11        9     -     -  LLVM 22 for znver2, pclmulqdq; behind: as Bits.between
+Bits.spread3                      14       13     -     -  LLVM 22 for znver2, five steps
+Bits.triad                         7        7     -     -  LLVM 22 for znver2, a table of six
+Boots.entries                      -        -     -     -  the engine's own step
+Boots.follow                       -        -     -     -  the engine's own step
+Boots.good                         -        -     -     -  the engine's own step
+Boots.record                       -        -     -     -  the engine's own step
+Boots.switches                     -        -     -     -  the engine's own step
+Boots.switches_of                  -        -     -     -  the engine's own step
+Boxes.around                     6.9     13.3     -     -  LLVM 22 for znver2
+Boxes.around3                      -        -     -     -  as the flat one
+Boxes.crossed                   63.1     61.1     -     -  LLVM 22 for znver2, two divisions
+Boxes.crossed3                     -        -     -     -  as the flat one
+Boxes.cut                        1.6      1.5     -     -  LLVM 22 for znver2
+Boxes.cut3                         -        -     -     -  as the flat one
+Boxes.grown                      6.1     13.8     -     -  LLVM 22 for znver2
+Boxes.grown3                       -        -     -     -  as the flat one
+Boxes.holds                      7.4       17     -     -  LLVM 22 for znver2
+Boxes.holds3                       -        -     -     -  as the flat one
+Boxes.holds_box                  8.6       17     -     -  LLVM 22 for znver2
+Boxes.holds_box3                   -        -     -     -  as the flat one
+Boxes.is_empty                   5.1       11     -     -  LLVM 22 for znver2
+Boxes.is_empty3                    -        -     -     -  as the flat one
+Boxes.joined                     8.7        8     -     -  LLVM 22 for znver2
+Boxes.joined3                      -        -     -     -  as the flat one
+Boxes.overlap                   10.5       16     -     -  LLVM 22 for znver2
+Boxes.overlap3                     -        -     -     -  as the flat one
+Bytes.append                      50       15     -     -  glibc strlen and memcpy, 32 bytes; behind: its length is asked byte by byte; paths
+Bytes.blank                       22        8     -     -  AVX2, 64 bytes; behind: 8 bytes at a time; nothing calls it
+Bytes.copy                        32       35     -     -  glibc memcpy, 64 bytes
+Bytes.decimal                     58       25     -     -  two digits for a division, from a table; behind: a digit for a division; numbers in messages
+Bytes.equal                       27       32     -     -  glibc memcmp, 64 bytes
+Bytes.fill                        22       18     -     -  glibc memset, 64 bytes; behind: 8 bytes at a time
+Bytes.given                       45        9     -     -  glibc strlen, 32 bytes; behind: byte by byte; as Bytes.length
+Bytes.length                      45        9     -     -  glibc strlen, 32 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
+Bytes.order                     1051       46     -     -  glibc memcmp, 1024 bytes; level at 32; behind: byte by byte; a release's names
+Bytes.unhex                      199       12     -     -  Mula, pmaddubsw, 64 digits; behind: digit by digit; a few names at a start
+Chance.below                       5        5     -     -  Lemire 2019
+Chance.between                   7.6      6.4     -     -  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
+Chance.chance                      4        3     -     -  LLVM 22 for znver2; behind: LLVM loads the upper half of the draw alone
+Chance.hash2                      24     21.5     -     -  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
+Chance.hash2_four               32.3     41.1     -     -  PCG3D, LLVM 22 for znver2, four single ones
+Chance.hash3                      26       27     -     -  PCG3D, LLVM 22 for znver2
+Chance.hash3_four                  -        -     -     -  as Chance.hash2_four
+Cpu.features                       -        -     -     -  the engine's own step
+Cpu.lacks                          -        -     -     -  the engine's own step
+Headings.about                  49.9        -     -     -  as Angles.sincos
+Headings.between                 130        -     -     -  two of Vectors.unit and a join
+Headings.inverse                   3        3     -     -  LLVM 22 for znver2
+Headings.join                   14.8       21     -     -  LLVM 22 for znver2
+Headings.turn                     19     23.1     -     -  LLVM 22 for znver2
+Identities.before                  -        -     -     -  the engine's own step
+Identities.begin_checkpoint        -        -     -     -  the engine's own step
+Identities.begin_recording         -        -     -     -  the engine's own step
+Identities.family                  -        -     -     -  the engine's own step
+Identities.is_checkpoint           -        -     -     -  the engine's own step
+Identities.is_recording            -        -     -     -  the engine's own step
+Identities.is_recording_of         -        -     -     -  the engine's own step
+Identities.is_world                -        -     -     -  the engine's own step
+Identities.world                   -        -     -     -  the engine's own step
+Noise.slope                       66     58.5     -     -  by hand, best.s: four hashes at once; behind: not looked into
+Noise.slope3                       -        -     -     -  as the flat one
+Noise.value                       67       56     -     -  by hand, best.s: four hashes at once; behind: not looked into
+Noise.value3                       -        -     -     -  as the flat one
+P384.check_signature               -        -     -     -  the engine's own step
+P384.on_curve                      -        -     -     -  the engine's own step
+P384.verify                  2374000  1360000     -     -  OpenSSL 3.6, by its time; behind: one signature at a start
+Places.inverse                  70.9        -     -     -  none beside it
+Places.join                      143        -     -     -  none beside it
+Places.point_in                 67.7        -     -     -  as Rotations.turn
+Places.point_out                  67        -     -     -  as Rotations.turn
+Places.way_in                     59        -     -     -  as Places.way_out
+Places.way_out                  57.7     46.1     -     -  by hand, best.s: the same formula; behind: not looked into
+Presents.after                     -        -     -     -  the engine's own step
+Presents.before                    -        -     -     -  the engine's own step
+Presents.half                      -        -     -     -  the engine's own step
+Presents.halves                    -        -     -     -  the engine's own step
+Presents.hold                      -        -     -     -  the engine's own step
+Presents.open                      -        -     -     -  the engine's own step
+Presents.pin                       -        -     -     -  the engine's own step
+Presents.publish                   -        -     -     -  the engine's own step
+Presents.room                      -        -     -     -  the engine's own step
+Presents.unpin                     -        -     -     -  the engine's own step
+Primes.factor                1750330  1598586     -     -  Pollard's rho as Brent, two primes of 32 bits
+Primes.is_prime                 8647     8119     -     -  Sinclair's seven bases, a prime of 64 bits
+Primes.next_prime              15030    14179     -     -  the same
+Primes.nth                         -        -     -     -  worked out by the build
+Rates.step                        17     13.1     -     -  LLVM 22 for znver2, hz 60; behind: adds in 128 bits; a rate whose range is written takes 13
+Rates.step2                       20       16     -     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
+Rates.step3                     23.8     19.2     -     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
+Rates.turn                        17     13.1     -     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
+Rotations.about                  227        -     -     -  Vectors.unit3, Angles.sincos and Vectors.unit4
+Rotations.between                420        -     -     -  two of Vectors.unit3 and one of unit4
+Rotations.inverse                  5        4     -     -  LLVM 22 for znver2; behind: not looked into
+Rotations.join                  82.3        -     -     -  none beside it
+Rotations.turn                    67        -     -     -  none beside it
+Sha256.begin                       -        -     -     -  as Sha256.hash
+Sha256.by_instruction              -        -     -     -  as Sha256.hash
+Sha256.by_word                 13143     6871     -     -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; only for a processor without SHA instructions
+Sha256.compress                    -        -     -     -  as Sha256.hash
+Sha256.finish                      -        -     -     -  as Sha256.hash
+Sha256.hash                     2293     2292     -     -  OpenSSL 3.6, SHA instructions, 1024 bytes
+Sha256.update                      -        -     -     -  as Sha256.hash
+Sha384.begin                       -        -     -     -  as Sha384.hash
+Sha384.finish                      -        -     -     -  as Sha384.hash
+Sha384.hash                     9510     4873     -     -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; one manifest at a start
+Sha384.update                      -        -     -     -  as Sha384.hash
+Sorts.by_key                   42100    29500     -     -  all digits counted in one walk, 1000 keys of 40 bits; behind: counts each digit by itself; level up to 100 things
+Springs.follow                   246        -     -     -  none beside it; e^-x, cosine and sine in closed form
+Springs.follow2                    -        -     -     -  as the flat one
+Springs.follow3                    -        -     -     -  as the flat one
+Texts.follows                     28       34     -     -  glibc memcmp, 32 bytes
+Texts.number                      46       23     -     -  Lemire, eight digits by three products; behind: digit by digit; versions and lengths
+Texts.put                          -        -     -     -  as Views.copy
+Texts.put_hex                     93       40     -     -  Mula, pshufb, 32 bytes; behind: digit by digit; names in reports
+Texts.put_low                     19        8     -     -  one store; behind: asks for the room and copies
+Texts.put_number                  58       25     -     -  two digits for a division, from a table; behind: a digit for a division; numbers in reports
+Texts.take                        10        8     -     -  two comparisons; behind: a cursor's two words are written
+Texts.until                     1053       38     -     -  glibc memchr, 1024 bytes; behind: byte by byte; a release's lines
+Texts.word                         -        -     -     -  as Texts.take
+Texts.written                      -        -     -     -  as Texts.take
+Vectors.cross                    8.8       16     -     -  LLVM 22 for znver2
+Vectors.cross3                  16.8     19.8     -     -  by hand, best.s: the same formula, without its ends
+Vectors.distance                  45        -     -     -  as Vectors.magnitude
+Vectors.distance3                 45        -     -     -  as Vectors.magnitude3
+Vectors.dot                      8.8       16     -     -  LLVM 22 for znver2
+Vectors.dot3                    10.7     12.1     -     -  by hand, best.s: the same formula, without its ends
+Vectors.dot4                    12.9     18.1     -     -  LLVM 22 for znver2
+Vectors.magnitude               43.2        -     -     -  as Vectors.magnitude3
+Vectors.magnitude3                45       45     -     -  by hand, best.s: sqrtsd and one correction
+Vectors.mix                       21     21.5     -     -  LLVM 22 for znver2
+Vectors.mix3                    27.6       29     -     -  LLVM 22 for znver2
+Vectors.unit                    95.3     94.5     -     -  by hand, best.s: sqrtsd, divsd and one correction
+Vectors.unit3                    102      101     -     -  by hand, best.s: the same
+Vectors.unit4                    106      110     -     -  by hand, best.s: the same
+Vectors.within                   2.1        3     -     -  LLVM 22 for znver2
+Vectors.within3                  3.5      3.8     -     -  LLVM 22 for znver2
+Views.before                      23        7     -     -  glibc memcmp, 64 bytes; behind: finds the first difference by words; not looked into
+Views.blank                        9        7     -     -  AVX2, 64 bytes; behind: by its loop; level from 256 on
+Views.clear                        5        6     -     -  glibc memset, 64 bytes
+Views.copy                         5        7     -     -  glibc memcpy, 64 bytes
+Views.equal                        5        7     -     -  glibc memcmp, 64 bytes
+Wholes.align_down               17.6     19.1     -     -  LLVM 22 for znver2
+Wholes.align_up                 16.7     14.4     -     -  LLVM 22 for znver2; behind: not looked into
+Wholes.ceil_divide              16.6     22.7     -     -  LLVM 22 for znver2, div
+Wholes.floor_divide               17     17.9     -     -  LLVM 22 for znver2, idiv
+Wholes.floor_modulo             16.7     18.9     -     -  LLVM 22 for znver2, idiv
+Wholes.gcd                       179      189     -     -  Stein, as Lemire 2013
+Wholes.inverse                    19       19     -     -  Hurchalla 2022
+Wholes.lcm                      71.8     72.1     -     -  Stein, as Lemire 2013
+Xxh3.begin                         -        -     -     -  as Xxh3.hash
+Xxh3.finish                        -        -     -     -  as Xxh3.hash
+Xxh3.hash                        139      234     -     -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
+Xxh3.update                        -        -     -     -  as Xxh3.hash
+Zorder.before2                   5.3        7     -     -  Chan 2002, LLVM 22 for znver2
+Zorder.before3                   6.6       11     -     -  Chan 2002, LLVM 22 for znver2
+Zorder.cell2                    19.5     28.5     -     -  LLVM 22 for znver2
+Zorder.cell3                    24.9     33.3     -     -  LLVM 22 for znver2
+Zorder.key2                     15.9       14     -     -  LLVM 22 for znver2, pclmulqdq; behind: as Bits.between
+Zorder.key3                     32.5     27.2     -     -  LLVM 22 for znver2; behind: not looked into
+Zorder.level2                    4.1      5.1     -     -  LLVM 22 for znver2, lzcnt
+Zorder.level3                      9     10.4     -     -  LLVM 22 for znver2, lzcnt
+Zorder.next2                    29.2       26     -     -  lzcnt for each axis, LLVM 22 for znver2; behind: not looked into
+Zorder.next3                    39.4       32     -     -  lzcnt for each axis, LLVM 22 for znver2; behind: not looked into
