@@ -190,6 +190,8 @@ public sealed partial class Checker {
         var (kept, at) = Keep(new Retyped(Ty.Ptr, own));
         first.Add(kept);
         var env = Env([.. module.Inputs.Select(i => (i.Name, i.Type))], given, first);
+        // The state is passed as a bare address, so no argument's type tells the call that it is written.
+        flow.Wrote();
         return new Sequence(first.ToArray(), Told(new Invoke(new Callee.Local(f), new Expr[] { at, env }) { Writes = state }, s));
 
         // What an input is given: a seat's struct by its value, and places for several and an owner by where they are.
