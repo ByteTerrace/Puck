@@ -938,7 +938,7 @@ public sealed partial class Emitter {
         } else {
             // A multiplier of 65 bits: the highest counts x itself, and the mean of x and the product cannot overflow.
             var log = System.Numerics.BitOperations.Log2(d);
-            a.Move(Rax, (ulong)((UInt128.One << (65 + log)) / d + 1));
+            a.Move(Rax, (ulong)(2 * ((UInt128.One << (64 + log)) / d) + 1));
             a.MultiplyWide(x, false);
             a.Move(Rax, x);
             a.Arith(Alu.Sub, Rax, Rdx);
