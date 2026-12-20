@@ -191,7 +191,7 @@ public sealed partial class Lowering {
             [.. Enumerable.Range(0, Math.Max(x.Length, y.Length)).Select(i => both(x[i % x.Length], y[i % y.Length]))];
 
         Value ExactComparison(Comparison c) {
-            var (x, y) = (Formula.Of(c.A), Formula.Of(c.B));
+            var (x, y) = (FormulaOf(c.A), FormulaOf(c.B));
             var unit = x.With(y);
             // A difference of signed words can miss a signed word by one bit.
             // Subtract the smaller from the larger modulo 2^64 to keep every bit of its magnitude.
@@ -319,13 +319,12 @@ public sealed partial class Lowering {
 
         // n / D for a constant D and a pair n, or null where the range leaves no room. An even number of D and the half are added first, so
         // nothing has a sign, the quotient stays as odd as it is, and a tie is what leaves no rest.
-        Number? ByPair(Number n, Range of, BigInteger d, bool floor, bool asked) {
+        Number? ByPair(Number n, Range of, BigInteger d, bool floor) {
             var twice = of.Low < 0 ? (-of.Low + 2 * d - 1) / (2 * d) : 0;
             var add = 2 * twice * d + (floor ? 0 : d / 2);
             if (d > ulong.MaxValue || of.High + add > UInt128.MaxValue) return null;
             var sum = Op(Arith.Add, As(n.Low, U128), add);
-            // A choice without arithmetic is worked out before its condition is asked, and then its range is not proved: what comes is thrown away.
-            var u = asked ? Emit(v => new Prove(v, sum, 0, of.High + add, false), "above", U128) : sum;
+            var u = Emit(v => new Prove(v, sum, 0, of.High + add, false), "above", U128);
             var q = Op(Arith.Div, u, d);
             if (!floor && d.IsEven) {
                 var tie = Test(Cmp.Eq, As(u, U64), Op(Arith.Mul, As(q, U64), d));  // the rest fits a word, so the lower ones tell
@@ -484,8 +483,7 @@ public sealed partial class Lowering {
             Value LaneEnd(int i) {
                 var n = terms[i % terms.Length];
                 Value FixedWord(Value word) {
-                    // A choice without arithmetic may be worked out before its condition is asked, and then nothing is known of it.
-                    if (!root && divisor is null && f.Counts && f.Rounded(scale, floor) is { IsEmpty: false } range && range.Within(Range.Of(t)) && word.Type == I64) {
+                    if (!root && divisor is null && f.Rounded(scale, floor) is { IsEmpty: false } range && range.Within(Range.Of(t)) && word.Type == I64) {
                         var free = word;
                         word = Emit(v => new Prove(v, free, range.Low, range.High, false), "rounded", I64);
                     }
@@ -512,7 +510,7 @@ public sealed partial class Lowering {
                 var constant = !root && divisors is null && !step.D.IsPowerOfTwo;
                 var quick = constant ? ByFraction(n, f.Bounds, step, floor) : null;
                 if (quick is null) n = Scale(n, step.N, unsignedPair ? 128 : bits);
-                if (constant && bits == 128) quick ??= ByPair(n, Formula.Times(f.Bounds, step.N), step.D, floor, f.Counts);
+                if (constant && bits == 128) quick ??= ByPair(n, Formula.Times(f.Bounds, step.N), step.D, floor);
                 Number result;
                 if (quick is { } whole) result = whole;
                 else if (root) result = Root(n, step.D, f.Bounds.High * step.N / step.D);
