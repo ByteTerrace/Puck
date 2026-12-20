@@ -293,10 +293,6 @@ public sealed class Session(Shelf? shelf = null) {
         if (Made(symbol, latest.GetValueOrDefault(name)) is not { } product) {
             return null;
         }
-        // What has no right migrate any more is refused beside its examples, so it is asked each time.
-        if (symbol.Spent is null) {
-            shelf?.Keep("module", key, () => Records.Of(product));
-        }
         return Used(Shown(product));
 
         // What was checked is right while all that it asked has the answer that it had.
@@ -314,7 +310,9 @@ public sealed class Session(Shelf? shelf = null) {
                 var made = Builder.Build(of, imports, stages, implemented, below, before, shelf);
                 var calls = Doors.Calls(of, imports, below);
                 Changed(made, before);
-                return made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls)) };
+                made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls)) };
+                shelf?.Keep("module", key, () => Records.Of(made));
+                return made;
             } catch (Refusal r) {
                 d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
                 return null;
@@ -325,18 +323,22 @@ public sealed class Session(Shelf? shelf = null) {
         ModuleProduct? Standing(ModuleProduct p) {
             p = Placed(p);
             return Holds(p.Calls) ? p
-                : Made(p.Symbol!, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside }) : null;
+                : Made(p.Symbol!, p) is { } again ? Used(Shown(again)) : null;
         }
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines. One of its examples may say what
         // name is near, which any module may change.
-        ModuleProduct Placed(ModuleProduct p) => Used(p.Source != source ? Shown(Moved(p)) : p.Aside.Count > 0 || p.Examples is { } examples && !Holds(examples.Asked) ? Shown(p) : p);
+        ModuleProduct Placed(ModuleProduct p) => Used(p.Source != source ? Shown(Moved(p)) : p.Aside.Count > 0 || !Holds(p.ExamplesAsked) ? Shown(p) : p);
 
         // The same text in another place: who wants the checked module has it checked again.
-        ModuleProduct Moved(ModuleProduct p) => p with {
-            Source = source, Symbol = null,
-            LateSymbol = () => stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, previous, platforms, failed, names, below: below, answers: p.Answers)),
-        };
+        ModuleProduct Moved(ModuleProduct p) {
+            // Not the product itself: each would hold the one before it.
+            var answers = p.Answers;
+            return p with {
+                Source = source, Symbol = null,
+                LateSymbol = () => stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, previous, platforms, failed, names, below: below, answers: answers)),
+            };
+        }
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
         ModuleProduct Used(ModuleProduct p) {
@@ -357,23 +359,28 @@ public sealed class Session(Shelf? shelf = null) {
         ModuleProduct Shown(ModuleProduct p) {
             var wrong = new Diagnostics();
             var right = Builder.Key(p.BuildKey, Builder.Source(syntax, name, true), []);
-            if (syntax.Child(SyntaxKind.Example) is null || shelf?.Take("right", right) is { } kept && Right(kept)) {
-                return p with { Examples = null, Held = null, Aside = Spent() };
+            if (syntax.Child(SyntaxKind.Example) is null) {
+                return p with { Aside = Spent() };
+            }
+            if (shelf?.Take("right", right) is { } kept && Right(kept) is { } asked) {
+                return p with { Examples = null, Held = null, ExamplesAsked = asked, Aside = Spent() };
             }
             var examples = Examples(wrong, p.Answers);
+            p = p with { Examples = examples, Held = null, ExamplesAsked = examples!.Asked, Aside = [.. Spent(), .. wrong.All] };
             if (wrong.Any || shelf is null) {
-                return p with { Examples = examples, Held = null, Aside = [.. Spent(), .. wrong.All] };
+                return p;
             }
-            void Keep(bool held) => shelf.Keep("right", right, () => new ByteWriter().U8(held ? 1 : 0).Questions(examples!.Asked).Questions(Doors.Calls(examples, imports, below)).ToArray());
+            var rests = p.ExamplesAsked.Concat(Doors.Calls(examples, imports, below)).ToList();
+            void Keep(bool held) => shelf.Keep("right", right, () => new ByteWriter().U8(held ? 1 : 0).Questions(rests).ToArray());
             Keep(false);
-            return p with { Examples = examples, Held = () => Keep(true), Aside = Spent() };
+            return p with { Held = () => Keep(true) };
 
             Diagnostic[] Spent() => migrates && p.Symbol!.Spent is { } spent ? [spent] : [];
         }
 
-        bool Right(byte[] kept) {
+        (string, Digest)[]? Right(byte[] kept) {
             var r = Records.Reader(kept);
-            return (r.U8("whether they held") != 0 || source.Standard && !ours) && Holds(r.Questions()) && Holds(r.Questions());
+            return (r.U8("whether they held") != 0 || source.Standard && !ours) && r.Questions() is var asked && Holds(asked) ? asked : null;
         }
     }
 

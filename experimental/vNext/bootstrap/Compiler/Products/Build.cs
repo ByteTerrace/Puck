@@ -77,6 +77,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     internal IReadOnlyDictionary<(Digest Body, string Given), System.Numerics.BigInteger[][]>? Answers { get; init; }
     /// <summary>The module with its examples as functions, when it has any: what a test runs, and no product is made of.</summary>
     public ModuleSymbol? Examples { get; init; }
+    /// <summary>What was asked of others for its examples, with the answers: what was found of them stands while these do.</summary>
+    internal IReadOnlyList<(string Question, Digest Answer)> ExamplesAsked { get; init; } = [];
     /// <summary>What to call when its examples have been tried and hold.</summary>
     internal Action? Held { get; init; }
     /// <summary>What is wrong with the examples.</summary>

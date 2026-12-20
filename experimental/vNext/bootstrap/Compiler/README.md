@@ -34,6 +34,21 @@ under the [executable rules](../../spec/executables.md).
 A refused edit leaves them intact across restarts. Never publish an empty
 snapshot during a save.
 
+## What the next process finds
+
+`check`, `build`, `compose`, `serve` and `run` leave on a [shelf](Products/Shelf.cs) in the checkout's
+`out/kept` what they made, and begin with what lies there: each module's products with the
+[questions](../../spec/plan.md#1-products-and-their-keys) that it rests on, machine code and shaders by the hashes of their
+functions, which examples were right and held, sources that had nothing wrong, the node and the launcher. Nothing
+else is kept, since the rest costs less to make than to read.
+
+The name of a file is the hash of the compiler's files, of what it is and of its key, so another build of puckc finds
+nothing. A file has the hash of its name and bytes in front. One that is damaged, cannot be read or cannot be written is
+made from the source again without a word. Over 256 MiB, what was used longest ago goes until half is left.
+Delete the folder at any time.
+
+`ask`, the refactorings and the laws make everything anew.
+
 ## Native code
 
 Keep startup and thunks safe before the CPU check. Guard XGETBV with OSXSAVE.
