@@ -1,4 +1,9 @@
-/// Deterministic sampling helpers for caller-supplied random draws and seeded 2D/3D lattice hashes.
+/// Random numbers for a game: chances, dice and numbers in a range from a draw, and seeded 2D and 3D lattice hashes.
+///
+/// Each draw is a uniform `u32` from a `stream` in `state`. Take one with `next` in `tick`:
+///
+///     state { luck: stream  die: u32 = 1 }
+///     tick { die = Chance.below(draw = next(luck), n = 6) + 1 }
 module Chance
 
 // PCG3D (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020). Each lane takes one Numerical Recipes
