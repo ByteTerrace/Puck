@@ -131,11 +131,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 32
+52         u32  n = 29
 56 + 8i    ptr  entry i
 ```
 
-Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 29 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 0 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -159,23 +159,20 @@ Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 16 | `wake(word, count)` | `fn(ptr,u32)->()` | `u32*`, waiter count to wake |
 | 17 | `quiescent()` | `fn()->()` | marks the calling thread free of references into retired code or arenas |
 | 18 | `gate(index, class, target, closed)` | `fn(u32,u32,ptr,u64)->ptr` | gate index `0..63` (`ABI05`), class (`ABI04`), Puck target, closed value → foreign callback address or 0 |
-| 19 | `handle_put(kind, native)` | `fn(u32,u64)->u32` | kind, native handle → stable ID 1 to 255 in the stub's handle table, or 0 when full |
-| 20 | `handle_get(id)` | `fn(u32)->u64` | id → native handle, or 0 |
-| 21 | `handle_drop(id)` | `fn(u32)->()` | removes an id from the handle table |
-| 22 | `next(plan)` | `fn(ptr)->()` | Records the node plan digest for return 1 from `run`. |
-| 23 | `stage_stub(stub)` | `fn(ptr)->u32` | Takes a trial stub digest and returns 1 (failure). |
-| 24 | `spawn(product, arguments, length)` | `fn(ptr,ptr,u64)->u32` | Takes a product digest, NUL-separated UTF-8 arguments and byte count. Returns handle ID 0 (failure). |
-| 25 | `install(manifest, sequence)` | `fn(ptr,u64)->u32` | Takes a manifest digest and sequence. Returns 1 (failure). The stub updates the record before `run`. |
-| 26 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
-| 27 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
-| 28 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
-| 29 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → updates the world's three names in the install record (`spec/release.md` §4): 0 ok, 1 write failed, 2 no such world, 3 non-continuing (`REL34`). Both checkpoint and snapshot must be in the store by `store` |
-| 30 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
-| 31 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
+| 19 | `next(plan)` | `fn(ptr)->()` | Records the node plan digest for return 1 from `run`. |
+| 20 | `stage_stub(stub)` | `fn(ptr)->u32` | Takes a trial stub digest and returns 1 (failure). |
+| 21 | `spawn(product, arguments, length)` | `fn(ptr,ptr,u64)->u32` | Takes a product digest, NUL-separated UTF-8 arguments and byte count. Returns handle ID 0 (failure). |
+| 22 | `install(manifest, sequence)` | `fn(ptr,u64)->u32` | Takes a manifest digest and sequence. Returns 1 (failure). The stub updates the record before `run`. |
+| 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
+| 24 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
+| 25 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown, the end of the session or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
+| 26 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → updates the world's three names in the install record (`spec/release.md` §4): 0 ok, 1 write failed, 2 no such world, 3 non-continuing (`REL34`). Both checkpoint and snapshot must be in the store by `store` |
+| 27 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
+| 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 
-Store the snapshot and checkpoint before calling entry 29. For quit, read the bell before the quit word each turn
+Store the snapshot and checkpoint before calling `checkpoint`. For quit, read the bell before the quit word each turn
 so that a simultaneous wake cannot be missed. Try each world's checkpoint before returning 0.
-Open: implement HostTable entries 23–25 for a running node.
+Open: implement `stage_stub`, `spawn` and `install` for a running node.
 
 ## 6. Gates and retirement epochs
 
@@ -214,8 +211,8 @@ mapped binding is unmapped.
 
 For `run`, the signature `fn(ptr,ptr,ptr)->u32` puts the pointers in `rdi`, `rsi` and `rdx`, and the result
 in `rax`. The signature hash is `4f78d4b7905f9961a98662c39514c88c6418f1e09fe60e8236607e812ef7126f`.
-The HostTable ends with `saved` at offset `56 + 8 × 31 = 304`. Its size is 312 bytes and its interface hash is
-`0570950848af1aed334a0931b8119d1c8aab885ce25b8b696caa8eb9411d3095`.
+The HostTable ends with `saved` at offset `56 + 8 × 28 = 280`. Its size is 288 bytes and its interface hash is
+`d9d676c79900d861bdda8b153a571ff25a3d3bf64fd68445b8443b27c8c3a718`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
 `03 00 00 00 60 00 00 00 01 00 00 00 00 00 00 00` (version 3, 96 bytes, reason 1, ordinal 0).

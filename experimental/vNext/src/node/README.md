@@ -121,13 +121,13 @@ hold and wakes the worker even when no more frames will be drawn.
 
 ## Quit and resume
 
-The stub's quit word (HostTable entry 28) is read at each turn of the tick thread, after its bell, and the stub rings the
+The stub's quit word (`quit` in the HostTable) is read at each turn of the tick thread, after its bell, and the stub rings the
 bell when it sets the word, so a quit wakes a node that has nothing due. The scheduler checks quit and stop before each
 due tick, even within a batch on a late wake (`node/quit-during-catch-up`). A quit, a window's close and `stop` end `run` the
 same way: once the worker and the platform have returned, each world that ticked in this run is kept as a checkpoint
 (`spec/input.md` §4) after the tick in hand: its arena's raw bytes, then the checkpoint naming them, both through
 `host.store`, and a log line `world <family> <id>: checkpoint <hash> after tick <t>`. A world of devices also gets the
-install record's names through `host.checkpoint` (entry 29); a replay's only the log line, which `--from` takes.
+install record's names through `host.checkpoint`; a replay's only the log line, which `--from` takes.
 
 A boot world with a checkpoint is prepared under the checkpoint's plan, its snapshot restored as the arena and checked (its
 layouts, `LAY10`, and its state hash), its chain, epoch and tick taken, and a replay's recording played on from the next

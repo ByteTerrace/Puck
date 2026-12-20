@@ -144,7 +144,7 @@ struct SavePool { at: ptr bytes: u64 }
 cell pools
 cell save_pool
 
-// watch has no Host argument. Keep the wake callback (HostTable v1 entry 16, spec/abi.md §5) in the binding.
+// watch has no Host argument. Keep the wake callback (spec/abi.md §5) in the binding.
 foreign puck { fn wake(address_word: ptr, count: u32) }
 fn bind_wake(table: ptr) { Pools(address(pools)).wake = load(ptr, table + 56 + 16 * 8) }
 
@@ -1628,7 +1628,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 0 }  // ABI01: not even its log can be called
   Pools(address(pools)).boot = boot
   if not begin(host = host, node = &node, boot = boot) { return 0 }
-  // The stub's quit (spec/abi.md §5, entry 28): its word is read here, after the bell, and the stub rings the bell after it
+  // The stub's quit (spec/abi.md §5): its word is read here, after the bell, and the stub rings the bell after it
   // sets the word, so a wait never sleeps through a quit.
   let quit = host.quit()
   store(ptr, quit + 8, address(node.bell))

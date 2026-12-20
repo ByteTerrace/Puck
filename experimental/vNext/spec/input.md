@@ -174,8 +174,8 @@ Write the event before releasing `written`. Acquire that count before reading an
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
 | 7 window | `1` size; `2` close | `width × 2^16 + height`; `0` |
 
-Windows releases keys on focus loss and pad controls on disconnect, polls during drags and retries pending close
-and size events. Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
+Windows releases keys on focus loss and presses those still held when the focus returns. It releases pad controls on
+disconnect, polls during drags and retries pending close and size events. Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
 Steam Input `28de:11ff`. The node numbers up to four pads in first-seen order. Seat `n` takes pad `n`'s left axes
 and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events have no seat mapping.
 

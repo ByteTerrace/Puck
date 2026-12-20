@@ -159,7 +159,6 @@ foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) 
 /// Says why the program does not start: on the standard output, or in a message box where there is none.
 export fn report(text: [u8]) {
   if out(text = text) { return }
-  // Only here is user32 loaded, for a node that shows nothing needs none of it.
   let show = symbol(library = "user32.dll", name = "MessageBoxW")
   if show == null { return }
   let shown = stack(8192)
@@ -766,11 +765,12 @@ export fn unix_seconds() -> u64 {
 /// The system's number for the thread that calls.
 export fn thread_id() -> u64 { return u64(GetCurrentThreadId()) }
 
-// The node reads the first two. listens: a listener is there already. ended: the node has returned.
-struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 }
+// The node reads the first two. listens: a listener is there already. ended: the node has returned. otherwise: what Windows does with a
+// message by itself.
+struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 otherwise: ptr }
 cell quitting
 
-/// Where the node reads that it is asked to end (`spec/abi.md` §5, entry 28).
+/// Where the node reads that it is asked to end (`spec/abi.md` §5).
 export fn quit_cell() -> ptr { return address(quitting) }
 
 // Sets the word and rings the node's bell, once, from whichever of the ways in comes first.
@@ -802,15 +802,89 @@ foreign win64 {
   // system ends the process when a close, logoff or shutdown handler returns, so this one returns once the node has
   // (quit_ended), or after ten seconds.
   fn console_quit(kind: u32) -> i32 {
-    raise_quit()
-    let compare = stack(8)
-    let ended = address(Quit(address(quitting)).ended)
-    store(u32, compare, 0)
-    if load(u32, ended) == 0 {
-      WaitOnAddress(at = ended, compare = compare, size = 4, milliseconds = 10000)
-    }
+    quit_and_wait()
     return 1
   }
+  // The same for a program with no console, which the system tells by its windows: it ends the process when they have answered
+  // WM_ENDSESSION. WM_CLOSE is what taskkill asks with.
+  fn session_proc(window: ptr, message: u32, first: u64, second: u64) -> u64 {
+    if message == 0x16 {
+      if first != 0 { quit_and_wait() }
+      return 0
+    }
+    if message == 0x10 {
+      raise_quit()
+      return 0
+    }
+    let otherwise = Quit(address(quitting)).otherwise
+    return default_proc(at = otherwise, window = window, message = message, first = first, second = second)
+  }
+
+  fn register_class(class: ptr) -> u16
+  fn create_window(
+    extended: u32,
+    class: ptr,
+    title: ptr,
+    style: u32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    parent: ptr,
+    menu: ptr,
+    instance: ptr,
+    data: ptr,
+  ) -> ptr
+  fn default_proc(window: ptr, message: u32, first: u64, second: u64) -> u64
+  fn get_message(message: ptr, window: ptr, first: u32, last: u32) -> i32
+  fn dispatch(message: ptr) -> u64
+}
+
+// Asks for the quit and returns once the node has, or after ten seconds.
+fn quit_and_wait() {
+  raise_quit()
+  let compare = stack(8)
+  let ended = address(Quit(address(quitting)).ended)
+  store(u32, compare, 0)
+  if load(u32, ended) == 0 { WaitOnAddress(at = ended, compare = compare, size = 4, milliseconds = 10000) }
+}
+
+const session_class: [u16; 10] = [80, 117, 99, 107, 32, 113, 117, 105, 116, 0]         // "Puck quit"
+struct WindowClass {
+  style: u32 procedure: ptr extra: [i32; 2] instance: ptr icon: ptr cursor: ptr background: ptr menu: ptr name: ptr
+}
+
+// The thread of a window that is never shown, and hears that the player signs out or the system shuts down. The node's own window
+// cannot wait there: its thread has to end it. A window for messages only would not be told.
+fn watch_session(given: ptr) -> u32 {
+  let get = symbol(library = "user32.dll", name = "GetMessageW")
+  let pass = symbol(library = "user32.dll", name = "DispatchMessageW")
+  Quit(address(quitting)).otherwise = symbol(library = "user32.dll", name = "DefWindowProcW")
+  let class = stack(WindowClass)
+  class.procedure = address(session_proc)
+  class.name = address(session_class)
+  register_class(at = symbol(library = "user32.dll", name = "RegisterClassW"), class = address(class))
+  let window = create_window(
+    at = symbol(library = "user32.dll", name = "CreateWindowExW"),
+    extended = 0,
+    class = address(session_class),
+    title = address(session_class),
+    style = 0,
+    x = 0,
+    y = 0,
+    width = 0,
+    height = 0,
+    parent = null,
+    menu = null,
+    instance = null,
+    data = null,
+  )
+  if window == null { return 0 }
+  let message = stack(48)
+  while get_message(at = get, message = message, window = null, first = 0, last = 0) > 0 unbounded {
+    dispatch(at = pass, message = message)
+  }
+  return 0
 }
 
 fn say_fault(text: ptr) {
@@ -841,6 +915,7 @@ export fn listen_quit() {
     name = wide(text = name, to = stack(128), room = 64),
   )
   if event != null { thread(start = address(watch_quit), given = event, stack = 65536) }
+  thread(start = address(watch_session), given = null, stack = 262144)
 }
 
 /// Says that the node has returned, so the process may end.
