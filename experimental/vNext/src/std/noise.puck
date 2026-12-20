@@ -3,19 +3,10 @@
 module Noise
 import Chance
 
-// Perlin's fade in terms of p = t(1-t): t + (p + 3p^2)(2t-1). The same small factor gives the slope, 30p^2. Every product here fits a word:
-// p has 32 bits behind the point and p + 3p^2 has 64, of which 46 go on. Both give the nearest step of a fixed64 for each t.
-fn fade(t: fixed64 in 0..=1) -> fixed64 in -2..=2 {
-  let r = raw(t)
-  let p = u64(r * (65536 - r))
-  let bend = i64(wrap((p << 32) + 3 * p * p) >> 18)
-  return from_raw(wrap((r << 46) + bend * (2 * r - 65536) + (1 << 45)) >> 46)
-}
+// Perlin's fade, and its slope.
+fn fade(t: fixed64 in 0..=1) -> fixed64 in -5..=10 { return t * t * t * (t * (t * 6 - 15) + 10) }
 fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
-fn rise(t: fixed64 in 0..=1) -> fixed64 in 0..=2 {
-  let p = u64(raw(t) * (65536 - raw(t)))
-  return from_raw(i64(wrap(15 * p * p + (1 << 46)) >> 47))
-}
+fn rise(t: fixed64 in 0..=1) -> fixed64 in 0..=30 { return 30 * t * t * (1 - t) * (1 - t) }
 fn rise(t: float32) -> float32 {
   let p = t * (1 - t)
   return p * p * 30
@@ -26,7 +17,7 @@ fn fixed_of(word: u32) -> fixed64 in -1..=1 { return from_raw(2 * i64(word >> 16
 fn float_of(word: u32) -> float32 { return float32(word >> 16) / 32768 - 1 }
 
 // A quarter's noise and its slopes from the numbers at (0, 0), (1, 0), (0, 1) and (1, 1).
-fn blend(of: fixed64x4 in -1..=1, t: fixed64x2 in 0..=1) -> fixed64x3 in -32..=32 {
+fn blend(of: fixed64x4 in -1..=1, t: fixed64x2 in 0..=1) -> fixed64x3 {
   let u = fade(t = t.x)
   let v = fade(t = t.y)
   let x = of.y - of.x
