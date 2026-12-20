@@ -81,7 +81,7 @@ const stick: [u8; 32] = [
 /// Whether a device can reach every seat of a plan.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   let seats = p.seats
-  for i in 0..length(seats) bound 4294967295 {
+  for i in 0..length(seats) {
     if not Views.equal(a = Plans.name(p = &p, at = seats[i].layout), b = stick) { return Refusals.Why.seat }
   }
   return Refusals.Why.none

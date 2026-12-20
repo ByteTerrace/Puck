@@ -56,8 +56,15 @@ public sealed class Assembler {
     }
 
     readonly Dictionary<int, int> branchesBefore = [];
+    readonly List<(int Label, ulong Turns)> loops = [];
+    /// <summary>Where each loop starts in the finished bytes, and its turns.</summary>
+    public IReadOnlyList<(int At, ulong Turns)> Loops { get; private set; } = [];
 
-    public void Bind(Label l) {
+    /// <summary>Puts a label here, the start of a loop of at most so many turns where that is given.</summary>
+    public void Bind(Label l, ulong turns = 0) {
+        if (turns > 0) {
+            loops.Add((l.Id, turns));
+        }
         labels[l.Id] = code.Count;
         branchesBefore[l.Id] = branches.Count;
     }
@@ -559,10 +566,9 @@ public sealed class Assembler {
                 }
             }
         }
-        int Target(int i) {
-            var label = branches[i].Target;
-            return labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
-        }
+        int Target(int i) => Where(branches[i].Target);
+        int Where(int label) => labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
+        Loops = [.. loops.Select(l => (Where(l.Label), l.Turns))];
         var output = new List<byte>(code.Count + starts[^1]);
         var at = 0;
         for (var i = 0; i < branches.Count; i++) {

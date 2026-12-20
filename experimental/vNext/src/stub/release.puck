@@ -37,12 +37,12 @@ export const worlds_most: u32 = 48
 
 // Whether every byte may be there and every line has something on it and no space at its end. What follows can go by lines then.
 fn written(text: [u8]) -> Refusal {
-  for i in 0..length(text) bound 4294967295 {
+  for i in 0..length(text) {
     if text[i] > 126 or (text[i] < 32 and text[i] != 10) { return Refusal.byte }
   }
   if length(text) == 0 or text[length(text) - 1] != 10 { return Refusal.ended }
   var previous: u8 = 10
-  for i in 0..length(text) bound 4294967295 {
+  for i in 0..length(text) {
     if text[i] == 10 and (previous == 10 or previous == 32) { return Refusal.byte }
     previous = text[i]
   }
@@ -65,7 +65,7 @@ fn at(r: &Texts.Cursor, key: [u8]) -> bool {
 // The line's last field; none where more follow.
 fn last(fields: &Texts.Cursor) -> [u8]? {
   let text = fields.rest
-  for i in 0..length(text) bound 4294967295 {
+  for i in 0..length(text) {
     if text[i] == 32 { return none }
   }
   return text

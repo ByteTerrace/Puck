@@ -135,7 +135,7 @@ public static partial class FrontLaws {
         ("E012", Desk, "fn raise", "fn take(s: &Seat) -> ptr { return address(s.score) } fn raise"),
         ("E012", Desk, "fn raise", "cell context fn raise"),
         ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(s: &Seat) { use(p = &s) } fn raise"),
-        ("E012", Desk, "module Desk", "interface System platform { fn start() node cost { picoseconds 64, stack 1 KiB } } module Platform implements System export fn start() { } module Desk"),
+        ("E012", Desk, "module Desk", "interface System platform { fn start() node cost { picoseconds 2048, stack 1 KiB } } module Platform implements System export fn start() { } module Desk"),
         ("E012", Desk, "fn raise", "fn ring(p: ptr) -> u32 { return exchange(u32, p, 1) } fn raise"),
         ("E012", Desk, "fn raise", "fn view(p: ptr) -> [u8] { return claim([u8], p, 4) } fn raise"),
         ("E012", Desk, "fn raise", "foreign puck { fn run() -> u32 } fn raise"),

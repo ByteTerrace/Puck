@@ -6,7 +6,10 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>A function in the text: where it lies, its unwind data, and the most stack a call of it takes.</summary>
-public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack, IReadOnlyList<int> Epilogues);
+public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack, IReadOnlyList<int> Epilogues) {
+    public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
+    public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
+}
 
 /// <summary>
 /// A set of functions as machine code: 16-aligned in one text, with the read-only tables beside it. References to other
@@ -130,7 +133,7 @@ public static class Linker {
             var code = made[name];
             offsets.Add(name, text.Count);
             fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name), code.Epilogues));
+            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name), code.Epilogues) { Loops = code.Loops, Lines = code.Lines });
             text.AddRange(code.Code);
         }
         // Calls inside the text are final: both ends move together.

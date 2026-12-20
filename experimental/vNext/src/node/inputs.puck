@@ -63,7 +63,7 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
 /// Puts every seat at rest, in the arena of the plan (spec/input.md §5).
 export fn neutral(p: &Plans.Plan, arena: &[u8]) {
   let seats = p.seats
-  for i in 0..length(seats) bound 4294967295 {
+  for i in 0..length(seats) {
     let rest = arena[seats[i].offset..] else { return }
     let place = rest[0..seats[i].bytes] else { return }
     Views.clear(of = place)

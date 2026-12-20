@@ -462,7 +462,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   if code != Refusals.Why.none { return code }
   var at = kit(g = &g) + plain
   let seats = p.seats
-  for i in 0..length(seats) bound 4294967295 {
+  for i in 0..length(seats) {
     let name = Plans.name(p = &p, at = seats[i].layout)
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     code = opened_layout(at = at, text = text)
@@ -489,7 +489,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   g.memory_bytes = memory
   if not commit(host = host, at = world_memory(offset = offset), count = memory) { return Refusals.Why.room }
   let blocks = p.blocks
-  for i in 0..length(blocks) bound 4294967295 {
+  for i in 0..length(blocks) {
     let place = part_of(all = arena(g = &g), block = &blocks[i])
     let key = Plans.text(p = &p, at = blocks[i].key)
     let name = Plans.name(p = &p, at = blocks[i].layout)
@@ -603,7 +603,7 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
   if refused == 20 {
     // Every image was whole as the plan was gathered: which is not now, or was held as the stub read it.
     let codes = p.codes
-    for i in 0..length(codes) bound 4294967295 {
+    for i in 0..length(codes) {
       let code = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
       if code != Refusals.Why.none { return code }
     }
@@ -616,7 +616,7 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
   }
   g.mapped = load(u64, handle)
   let steps = p.steps
-  for i in 0..length(steps) bound 4294967295 {
+  for i in 0..length(steps) {
     let at = steps[i].block
     let block = &p.blocks[at] else { return Refusals.Why.exports }
     if block.tick != Plans.none {
@@ -1286,7 +1286,7 @@ fn started(
   // The scheduled switches still ahead of it.
   let switches = Boots.switches_of(boot = &boot, entry = &entry)
   var ahead = entry.switches
-  for n in 0..length(switches) bound 4294967295 {
+  for n in 0..length(switches) {
     if switches[n].at <= t { ahead = wrap(ahead - 1) }
   }
   queue_boot(w = &w, i = i, remaining = ahead)
