@@ -43,8 +43,7 @@ sealed partial class Flow {
 
     /// <summary>
     /// Whether the facts prove <c>a + k &lt;= b</c>: some chain from a to b adds up to k (Bellman and Ford's search, which ends after as many rounds as there are
-    /// names). Where a round more would still better a sum, the facts contradict each other: no run comes here, and it
-    /// matters to none that nothing is proved.
+    /// names). Where a round more would still better a sum, the facts contradict each other: no run comes here, and all holds.
     /// </summary>
     public bool Proves(Term a, BigInteger k, Term b) {
         var best = new Dictionary<Term, BigInteger> { [a] = 0 };
@@ -68,6 +67,6 @@ sealed partial class Flow {
                 return best.TryGetValue(b, out var most) && most >= k;
             }
         }
-        return false;
+        return true;
     }
 }

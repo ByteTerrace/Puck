@@ -200,7 +200,7 @@ public sealed partial class Checker {
     /// <summary>Whether <c>a + k &lt;= b</c> is proved, by the two ranges alone or by what is known of their names. What has no name is at most the end of its range.</summary>
     bool Proves(Expr a, BigInteger k, Expr b) {
         var (y, q) = Linear(b) ?? (default, b.Range.Low);
-        return a.Range.High + k <= b.Range.Low || Over(a).Any(o => (Linear(o) ?? (default, o.Range.High)) is var (x, p) && flow.Proves(x, k + p - q, y));
+        return a.Range.IsEmpty || b.Range.IsEmpty || a.Range.High + k <= b.Range.Low || Over(a).Any(o => (Linear(o) ?? (default, o.Range.High)) is var (x, p) && flow.Proves(x, k + p - q, y));
     }
 
     /// <summary>Learns <c>a + k &lt;= b</c> from code that was gone past where it holds.</summary>
@@ -242,8 +242,7 @@ public sealed partial class Checker {
         if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Stand(s.Span, $"max({s.Text}, 0)"))) {
             return null;
         }
-        var (low, high) = (BigInteger.Max(0, e.Range.Low), BigInteger.Max(0, e.Range.High));
-        return e.Type == Ty.U64 ? e : e is Literal ? Number(low) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = new Range(low, high) };
+        return e.Type == Ty.U64 ? e : e is Literal ? Number(BigInteger.Max(0, e.Range.Low)) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = e.Range.Through(n => BigInteger.Max(0, n)) };
     }
 
     /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
@@ -362,7 +361,7 @@ public sealed partial class Checker {
             }
             if (inclusive) {
                 b = b is Literal ? Number(b.Range.Low + 1) : new Operate(Ty.U64, Arith.Add, Mode.Proved, b, Number(1)) {
-                    Range = new(b.Range.Low + 1, BigInteger.Min(b.Range.High + 1, v.Length.Range.High))
+                    Range = b.Range.Through(n => n + 1).Meet(new(0, v.Length.Range.High))
                 };
             }
         }
@@ -416,7 +415,7 @@ public sealed partial class Checker {
     static readonly Ty Byte = new Ty.Plain(PType.Of(Kind.U8));
 
     static Expr Scaled(Expr count, int stride) => stride == 1 ? count : count is Literal l ? Number(l.Range.Low * stride)
-        : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = new(count.Range.Low * stride, count.Range.High * stride) };
+        : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = count.Range.Through(n => n * stride) };
 
     /// <summary><c>claim([T], p, n)</c>: the author's word for what lies at an address, which no one checks but its size.</summary>
     Expr Claimed(Syntax s) {
