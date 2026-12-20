@@ -80,6 +80,13 @@ sealed class WideSelector(MachineFunction made) {
                 made.Operations.Add(new Operation(Code.MultiplyWide, [low.Register, high.Register], [x[0], y[0]]) { Kind = Kind.U64 });
                 return [low, high];
             }
+            case Arith.Max when signed && y[0] == Zero && y[1] == Zero:
+                // The sign alone decides.
+                return [.. x.Select(word => {
+                    var d = New();
+                    made.Operations.Add(new Operation(Code.Select, [d.Register], [x[1], Zero, Zero, word]) { Cmp = Cmp.Lt, From = Kind.I64, Kind = Kind.U64 });
+                    return d;
+                })];
             case Arith.Mul when mode == Mode.Sat:
                 return Call(signed ? "mul_sat_i128" : "mul_sat_u128", [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
             case Arith.Shl or Arith.Shr when y[0].IsConstant:
@@ -307,6 +314,16 @@ public sealed partial class Emitter {
         } else {
             a.MoveWord(Xmm.X15, Read(o.Uses[1], R11));
             a.MultiplyCarryless(Xmm.X14, Xmm.X15);
+        }
+        if (o.Defines.Length == 1) {
+            var d = Target(o.Defines[0], Rax);
+            if (o.Number == 1) {
+                a.HighWord(d, Xmm.X14);
+            } else {
+                a.MoveWord(d, Xmm.X14);
+            }
+            Write(o.Defines[0], d);
+            return;
         }
         var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
         a.MoveWord(low, Xmm.X14);

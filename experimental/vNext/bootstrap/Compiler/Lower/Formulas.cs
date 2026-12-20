@@ -124,10 +124,12 @@ public sealed partial class Lowering {
                 }
                 case Form.Product: {
                     var (left, right) = (Numerators(f.A, modulo: truncate ? modulo : 0), Numerators(f.B, modulo: truncate ? modulo : 0));
+                    // A word that is never below zero goes into a pair with a zero above it, and a quarter of the product is none.
+                    Number Widened(Number n, Formula of) => bits == 128 && n.Bits == 64 && left[0].Bits + right[0].Bits > 128 && of.Bounds.Low >= 0 ? new(As(As(n.Low, U64), I128)) : n;
                     return Pairs(left, right, (a, b) =>
                         f.A.Zero || f.B.Zero ? Num(0, bits) : f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
                         : f.B.Op == Form.Number ? Resize(f.B.Bounds.Low < 0 ? Negative(Resize(a, bits)) : a, bits)
-                        : Product(a, b, bits));
+                        : Product(Widened(a, f.A), Widened(b, f.B), bits));
                 }
                 case Form.Neg or Form.Abs:
                     return [.. Numerators(f.A).Select(n => {
@@ -207,6 +209,15 @@ public sealed partial class Lowering {
             if (bits == 192 && Unsigned(x.At(unit)) && Unsigned(y.At(unit))) {
                 Value Pair(Formula f) => As(Scale(Numerators(f, unsignedPair: true)[0], f.Count(unit), 128).Low, U128);
                 return Test(c.Op, Pair(x), Pair(y));
+            }
+            // A word against another times a power of two: the first one shifted down says the same, and stays a word.
+            var (one, many, op) = x.Count(unit).IsOne ? (x, y, c.Op) : (y, x, c.Op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, var same => same });
+            if (bits > 64 && op is not (Cmp.Eq or Cmp.Ne) && one.Count(unit).IsOne && many.Count(unit) is { IsPowerOfTwo: true } count && count.GetBitLength() is > 1 and < 64
+                && one.Bits <= 64 && many.Bits <= 64 && one.Bounds.Within(Range.Of(I64)) && many.Bounds.Within(Range.Of(I64)) && (op is Cmp.Lt or Cmp.Ge || one.Bounds.Low > long.MinValue)) {
+                var (first, second) = (Resize(Numerators(x)[0], 64).Low, Resize(Numerators(y)[0], 64).Low);  // in the order they are written
+                var (a, b) = ReferenceEquals(one, x) ? (first, second) : (second, first);
+                // a > b 2^s is a - 1 >= b 2^s, and so with the two turned.
+                return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, _ => op }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
             }
             Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
             return CompareNumbers(c.Op, Of(x), Of(y));
@@ -297,6 +308,8 @@ public sealed partial class Lowering {
             var (one, least) = (BigInteger.One << 64, of.Low < 0 ? of.Low : 0);
             var span = of.High - least;
             if (step.N >= step.D || span >= one) return null;
+            // The answer is one word: what may round past its ends goes the long way, which holds it there.
+            if (of.High * step.N / step.D >= long.MaxValue || of.Low * step.N / step.D <= long.MinValue) return null;
             static BigInteger Up(BigInteger a, BigInteger b) => (a + (a.Sign > 0 ? b - 1 : 0)) / b;
             var gap = one / (2 * step.D);
             var single = span + 2 < gap;

@@ -67,17 +67,44 @@ fn long_copy(to: &[u8], from: [u8], n: u64) {
 
 /// Writes zeros.
 export fn clear(of: &[u8]) {
-  var rest = of
-  while length(rest) >= 64 bound most {
-    store(u64x4, rest, (0, 0, 0, 0))
-    store(u64x4, rest[32..], (0, 0, 0, 0))
-    rest = rest[64..]
+  let n = length(of)
+  // The first bytes and the last, as copy has them.
+  if n > 32 {
+    for k in 0..(n - 1) / 64 bound most {
+      let block = &of[k * 64..k * 64 + 64]
+      store(u64x4, block, (0, 0, 0, 0))
+      store(u64x4, block[32..], (0, 0, 0, 0))
+    }
+    if n >= 64 { store(u64x4, of[n - 64..n], (0, 0, 0, 0)) } else { store(u64x4, of, (0, 0, 0, 0)) }
+    store(u64x4, of[n - 32..n], (0, 0, 0, 0))
+  } else if n >= 16 {
+    store(u32x4, of, (0, 0, 0, 0))
+    store(u32x4, of[n - 16..n], (0, 0, 0, 0))
+  } else if n >= 8 {
+    store(u64, of, 0)
+    store(u64, of[n - 8..n], 0)
+  } else if n >= 4 {
+    store(u32, of, 0)
+    store(u32, of[n - 4..n], 0)
+  } else if n >= 2 {
+    store(u16, of, 0)
+    store(u16, of[n - 2..n], 0)
+  } else if n == 1 {
+    of[0] = 0
   }
-  while length(rest) >= 8 bound 8 {
-    store(u64, rest, 0)
-    rest = rest[8..]
-  }
-  for i in 0..length(rest) bound 8 { rest[i] = 0 }
+}
+
+example {
+  let some = stack([u8; 100])
+  some[0] = 1
+  some[1] = 1
+  some[50] = 1
+  some[98] = 1
+  some[99] = 1
+  clear(of = some[1..99])
+  some[0] == 1
+  some[99] == 1
+  blank(of = some[1..99])
 }
 
 /// Whether two views hold the same bytes, and as many.
@@ -193,18 +220,19 @@ fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 
 /// Whether every byte is zero: a name that names nothing.
 export fn blank(of: [u8]) -> bool {
-  var rest = of
-  while length(rest) >= 64 bound most {
-    let all = load(u64x4, rest) | load(u64x4, rest[32..])
-    if all.x | all.y | all.z | all.w != 0 { return false }
-    rest = rest[64..]
+  let n = length(of)
+  if n > 32 {
+    for k in 0..(n - 1) / 64 bound most {
+      let block = of[k * 64..k * 64 + 64]
+      let all = load(u64x4, block) | load(u64x4, block[32..])
+      if all.x | all.y | all.z | all.w != 0 { return false }
+    }
+    let all = (if n >= 64 then load(u64x4, of[n - 64..n]) else load(u64x4, of)) | load(u64x4, of[n - 32..n])
+    return all.x | all.y | all.z | all.w == 0
   }
-  while length(rest) >= 8 bound 8 {
-    if load(u64, rest) != 0 { return false }
-    rest = rest[8..]
-  }
-  for i in 0..length(rest) bound 8 {
-    if rest[i] != 0 { return false }
-  }
-  return true
+  if n > 16 { return load(u64, of) | load(u64, of[8..16]) | load(u64, of[n - 16..n]) | load(u64, of[n - 8..n]) == 0 }
+  if n >= 8 { return load(u64, of) | load(u64, of[n - 8..n]) == 0 }
+  if n >= 4 { return load(u32, of) | load(u32, of[n - 4..n]) == 0 }
+  if n >= 2 { return load(u16, of) | load(u16, of[n - 2..n]) == 0 }
+  return n == 0 or of[0] == 0
 }
