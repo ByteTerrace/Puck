@@ -39,25 +39,20 @@ example {
 /// The rotation that undoes `q`, in a shader.
 export fn inverse(q: float32x4) -> float32x4 { return (-q.x, -q.y, -q.z, q.w) }
 
-// Sums of products of unit quaternions fit with three bits to spare.
+// The third factor in coordinate needs the unrounded raw products of two unit quaternions.
 fn products(a: unit64x4, b: unit64x4) -> i128 {
   let xy = wrap(mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y)))
   let zw = wrap(mul_wide(raw(a.z), raw(b.z)) + mul_wide(raw(a.w), raw(b.w)))
   return wrap(xy + zw)
 }
 
-fn dot(a: unit64x4, b: unit64x4) -> unit64 {
-  let sum = products(a = a, b = b)
-  return unit_raw(wrap(i64((sum + 2305843009213693951 + ((sum >> 62) & 1)) >> 62)))
-}
-
 // Hamilton product b*a. Each component rounds once.
 fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
   return (
-    dot(a = b, b = (a.w, a.z, -a.y, a.x)),
-    dot(a = b, b = (-a.z, a.w, a.x, a.y)),
-    dot(a = b, b = (a.y, -a.x, a.w, a.z)),
-    dot(a = b, b = (-a.x, -a.y, -a.z, a.w))
+    b.x * a.w + b.y * a.z - b.z * a.y + b.w * a.x,
+    b.y * a.w + b.z * a.x - b.x * a.z + b.w * a.y,
+    b.z * a.w + b.x * a.y - b.y * a.x + b.w * a.z,
+    b.w * a.w - b.x * a.x - b.y * a.y - b.z * a.z
   )
 }
 
@@ -158,7 +153,8 @@ export fn between(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let mid = Vectors.unit4(v = (u + v, 0)) else { return opposite(u = u) }
   let cross = hamilton(a = mid, b = (u, 0))
   let axis = Vectors.unit4(v = (cross.x, cross.y, cross.z, 0)) else { return opposite(u = u) }
-  let c = dot(a = mid, b = (u + v, 0)) * 0.5
+  let sum = u + v
+  let c = (mid.x * sum.x + mid.y * sum.y + mid.z * sum.z) * 0.5
   let s = sqrt(max(1 - c * c, 0))
   return normalized(q = (axis.x * s, axis.y * s, axis.z * s, c))
 }

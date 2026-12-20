@@ -1,6 +1,29 @@
 /// Angles in turns, measured counterclockwise from positive x.
 module Angles
 
+const sine_21: unit64 = 0.00000000000000025714228
+const sine_19: unit64 = 0.00000000000004377065467
+const sine_17: unit64 = 0.00000000000606693573110
+const sine_15: unit64 = 0.00000000066880351098114
+const sine_13: unit64 = 0.00000005692172921967926
+const sine_11: unit64 = 0.00000359884323521208534
+const sine_9: unit64 = 0.00016044118478735982187
+const sine_7: unit64 = 0.00468175413531868810068
+const sine_5: unit64 = 0.07969262624616704512050
+const sine_3: unit64 = 0.64596409750624625365575
+const sine_1: unit64 = 1.57079632679489661923132
+const atan_21: unit64 = 0.00757880681389977789375
+const atan_19: unit64 = 0.00837657595220501767204
+const atan_17: unit64 = 0.00936205547599384328052
+const atan_15: unit64 = 0.01061032953945968905125
+const atan_13: unit64 = 0.01224268793014579505914
+const atan_11: unit64 = 0.01446863119017230325171
+const atan_9: unit64 = 0.01768388256576614841876
+const atan_7: unit64 = 0.02273642044169933368126
+const atan_5: unit64 = 0.03183098861837906715377
+const atan_3: unit64 = 0.05305164769729844525629
+const atan_1: unit64 = 0.15915494309189533576888
+
 // One phase step is half a unit64 step, so even half angles keep every input bit.
 // Fold to a quarter and evaluate sin(pi*t/2) through degree 23.
 fn wave(phase: i64) -> unit64 {
@@ -8,24 +31,25 @@ fn wave(phase: i64) -> unit64 {
   let t = unit_raw(k << 1)
   let square = t * t
   var p: unit64 = -0.00000000000000000125389
-  p = p * square + 0.00000000000000025714228
-  p = p * square - 0.00000000000004377065467
-  p = p * square + 0.00000000000606693573110
-  p = p * square - 0.00000000066880351098114
-  p = p * square + 0.00000005692172921967926
-  p = p * square - 0.00000359884323521208534
-  p = p * square + 0.00016044118478735982187
-  p = p * square - 0.00468175413531868810068
-  p = p * square + 0.07969262624616704512050
-  p = p * square - 0.64596409750624625365575
-  p = p * square + 1.57079632679489661923132
+  p = p * square + sine_21
+  p = p * square - sine_19
+  p = p * square + sine_17
+  p = p * square - sine_15
+  p = p * square + sine_13
+  p = p * square - sine_11
+  p = p * square + sine_9
+  p = p * square - sine_7
+  p = p * square + sine_5
+  p = p * square - sine_3
+  p = p * square + sine_1
   let value = if t == 1 then unit64(1) else p * t
   return if phase & 4611686018427387904 == 0 then value else -value
 }
 
 example {
   isqrt(26) == 5
-  sqrt(2) == 1.41421
+  let diagonal = 1.41421
+  sqrt(2) == diagonal
   sqrt(fixed32(4)) == 2
 }
 
@@ -34,7 +58,8 @@ export fn sin(turns: unit64) -> unit64 { return wave(phase = raw(turns) << 1) }
 
 example {
   sin(turns = -0.25) == -1
-  sin(turns = 1.125) == 0.7071067811865475244
+  let diagonal: unit64 = 0.7071067811865475244
+  sin(turns = 1.125) == diagonal
 }
 
 /// The sine in a shader.
@@ -82,23 +107,24 @@ export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract
 fn octant(y: i128, x: i128) -> unit64 {
   let low = wrap(4 * y) <= x
   let high = wrap(4 * y) >= wrap(3 * x)
-  let base: unit64 = if low then 0 else if high then 0.125 else 0.07379180882521663708770
+  let middle: unit64 = 0.07379180882521663708770
+  let base: unit64 = if low then 0 else if high then 0.125 else middle
   let top = if low then y else if high then wrap(y - x) else wrap(2 * y - x)
   let bottom = if low then x else if high then wrap(x + y) else wrap(2 * x + y)
   let t = unit_raw(wrap(i64((top << 62) / max(bottom, 1))))
   let square = t * t
   var p: unit64 = -0.00691978013443023198995
-  p = p * square + 0.00757880681389977789375
-  p = p * square - 0.00837657595220501767204
-  p = p * square + 0.00936205547599384328052
-  p = p * square - 0.01061032953945968905125
-  p = p * square + 0.01224268793014579505914
-  p = p * square - 0.01446863119017230325171
-  p = p * square + 0.01768388256576614841876
-  p = p * square - 0.02273642044169933368126
-  p = p * square + 0.03183098861837906715377
-  p = p * square - 0.05305164769729844525629
-  p = p * square + 0.15915494309189533576888
+  p = p * square + atan_21
+  p = p * square - atan_19
+  p = p * square + atan_17
+  p = p * square - atan_15
+  p = p * square + atan_13
+  p = p * square - atan_11
+  p = p * square + atan_9
+  p = p * square - atan_7
+  p = p * square + atan_5
+  p = p * square - atan_3
+  p = p * square + atan_1
   return base + p * t
 }
 

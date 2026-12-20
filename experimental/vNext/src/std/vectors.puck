@@ -1,29 +1,8 @@
 /// Vector operations in the plane, in space with a trailing 3 and in four dimensions with a trailing 4.
 module Vectors
 
-// Round only after summing the products. Saturation at 128 bits on the last add
-// can change only answers already well beyond fixed64.
-fn rounded(product: i128) -> fixed64 {
-  let high = i64(product >> 64)
-  let low = wrap(i64(product))
-  // A sign extension means the entire sum fits one word. Add the carry after shifting, even at the ends.
-  if high == low >> 63 {
-    let q = low >> 16
-    return from_raw(wrap(q + (((low & 65535) + 32767 + (q & 1)) >> 16)))
-  }
-  // The shifted sum fits i64 exactly when the high word fits i16.
-  if wrap(u64(high) + 32768) > 65535 { return from_raw((high >> 63) ^ 9223372036854775807) }
-  let q = wrap(i64(product >> 16))
-  let carry = ((low & 65535) + 32767 + (q & 1)) >> 16
-  return from_raw(sat(q + carry))
-}
-
-fn pair(a: fixed64x2, b: fixed64x2) -> i128 {
-  return mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y))
-}
-
 /// The planar dot product, rounded once.
-export fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return rounded(product = pair(a = a, b = b)) }
+export fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.x + a.y * b.y }
 
 example {
   dot(a = (1, 2), b = (3, 4)) == 11
@@ -34,10 +13,7 @@ example {
 export fn dot(a: float32x2, b: float32x2) -> float32 { return a.x * b.x + a.y * b.y }
 
 /// The spatial dot product, rounded once.
-export fn dot3(a: fixed64x3, b: fixed64x3) -> fixed64 {
-  let xy = pair(a = (a.x, a.y), b = (b.x, b.y))
-  return rounded(product = sat(xy + mul_wide(raw(a.z), raw(b.z))))
-}
+export fn dot3(a: fixed64x3, b: fixed64x3) -> fixed64 { return a.x * b.x + a.y * b.y + a.z * b.z }
 
 example {
   dot3(a = (1, 2, 3), b = (4, 5, 6)) == 32
@@ -47,15 +23,12 @@ example {
 /// The spatial dot product in a shader.
 export fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
 
-fn sum4(a: fixed64x4, b: fixed64x4) -> i128 {
-  let xy = pair(a = (a.x, a.y), b = (b.x, b.y))
-  let zw = pair(a = (a.z, a.w), b = (b.z, b.w))
-  return sat(xy + zw)
-}
-
 /// The four-dimensional dot product in raw squared units, saturated to a signed 64-bit integer.
 export fn raw_dot4(a: fixed64x4, b: fixed64x4) -> i64 {
-  return sat(i64(sum4(a = a, b = b)))
+  // The raw result is in squared steps and holds at i64's ends, including its least value.
+  let xy = mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y))
+  let zw = mul_wide(raw(a.z), raw(b.z)) + mul_wide(raw(a.w), raw(b.w))
+  return sat(i64(sat(xy + zw)))
 }
 
 example {
@@ -63,9 +36,7 @@ example {
 }
 
 /// The four-dimensional dot product, rounded once.
-export fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 {
-  return rounded(product = sum4(a = a, b = b))
-}
+export fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
 
 example {
   dot4(a = (1, 2, 3, 4), b = (1, 1, 1, 1)) == 10
@@ -75,7 +46,7 @@ example {
 export fn dot4(a: float32x4, b: float32x4) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
 
 /// The signed area of the parallelogram spanned by two planar vectors.
-export fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return dot(a = a, b = (b.y, -b.x)) }
+export fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.y - a.y * b.x }
 
 example {
   cross(a = (1, 0), b = (0, 1)) == 1
@@ -87,11 +58,7 @@ export fn cross(a: float32x2, b: float32x2) -> float32 { return a.x * b.y - a.y 
 
 /// The right-handed cross product of two spatial vectors.
 export fn cross3(a: fixed64x3, b: fixed64x3) -> fixed64x3 {
-  return (
-    cross(a = (a.y, a.z), b = (b.y, b.z)),
-    cross(a = (a.z, a.x), b = (b.z, b.x)),
-    cross(a = (a.x, a.y), b = (b.x, b.y))
-  )
+  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
 
 example {
@@ -116,20 +83,8 @@ fn root(n: u128) -> u64 {
   return if mul_wide(r, r) > n then wrap(r - 1) else r
 }
 
-fn squared(v: fixed64x3) -> u128 {
-  let x = u64(raw(abs(v.x)))
-  let y = u64(raw(abs(v.y)))
-  let z = u64(raw(abs(v.z)))
-  return mul_wide(x, x) + mul_wide(y, y) + mul_wide(z, z)
-}
-
 /// The length of a spatial vector, rounded once.
-export fn magnitude3(v: fixed64x3) -> fixed64 {
-  let n = squared(v = v)
-  let r = root(n = n)
-  let up = n > mul_wide(r, wrap(r + 1))
-  return from_raw(sat(i64(if up then wrap(r + 1) else r)))
-}
+export fn magnitude3(v: fixed64x3) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
 
 example {
   magnitude3(v = (2, 3, 6)) == 7
@@ -140,7 +95,7 @@ example {
 export fn magnitude3(v: float32x3) -> float32 { return sqrt(dot3(a = v, b = v)) }
 
 /// The length of a planar vector, rounded once.
-export fn magnitude(v: fixed64x2) -> fixed64 { return magnitude3(v = (v, 0)) }
+export fn magnitude(v: fixed64x2) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
 
 example {
   magnitude(v = (3, 4)) == 5
@@ -151,7 +106,10 @@ example {
 export fn magnitude(v: float32x2) -> float32 { return sqrt(dot(a = v, b = v)) }
 
 /// The distance from point `a` to point `b` in the plane.
-export fn distance(a: fixed64x2, b: fixed64x2) -> fixed64 { return magnitude(v = b - a) }
+export fn distance(a: fixed64x2, b: fixed64x2) -> fixed64 {
+  let d = b - a
+  return sqrt(d.x * d.x + d.y * d.y)
+}
 
 example {
   distance(a = (1, 2), b = (4, 6)) == 5
@@ -161,7 +119,10 @@ example {
 export fn distance(a: float32x2, b: float32x2) -> float32 { return magnitude(v = b - a) }
 
 /// The distance from point `a` to point `b` in space.
-export fn distance3(a: fixed64x3, b: fixed64x3) -> fixed64 { return magnitude3(v = b - a) }
+export fn distance3(a: fixed64x3, b: fixed64x3) -> fixed64 {
+  let d = b - a
+  return sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+}
 
 example {
   distance3(a = (1, 2, 3), b = (3, 5, 9)) == 7
@@ -170,19 +131,12 @@ example {
 /// The distance in space in a shader. Of two places far out show their difference, and take its length.
 export fn distance3(a: float32x3, b: float32x3) -> float32 { return magnitude3(v = b - a) }
 
-fn gap(a: fixed64, b: fixed64) -> u64 {
-  return wrap(u64(abs(i128(raw(a)) - i128(raw(b)))))
-}
-
 /// Whether the spatial distance from `a` to `b` is at most `r`, without taking a root.
 export fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool {
-  if r < 0 { return false }
-  let limit = wrap(u64(raw(r)))
-  let x = gap(a = a.x, b = b.x)
-  let y = gap(a = a.y, b = b.y)
-  let z = gap(a = a.z, b = b.z)
-  if max(max(x, y), z) > limit { return false }
-  return wrap(mul_wide(x, x) + mul_wide(y, y) + mul_wide(z, z)) <= mul_wide(limit, limit)
+  // Test each difference before a name can hold it at the largest radius.
+  if abs(b.x - a.x) > r or abs(b.y - a.y) > r or abs(b.z - a.z) > r { return false }
+  let d = b - a
+  return d.x * d.x + d.y * d.y + d.z * d.z <= r * r
 }
 
 example {
@@ -197,7 +151,10 @@ export fn within3(a: float32x3, b: float32x3, r: float32) -> bool {
 
 /// Whether the planar distance from `a` to `b` is at most `r`, without taking a root.
 export fn within(a: fixed64x2, b: fixed64x2, r: fixed64) -> bool {
-  return within3(a = (a, 0), b = (b, 0), r = r)
+  // Test each difference before a name can hold it at the largest radius.
+  if abs(b.x - a.x) > r or abs(b.y - a.y) > r { return false }
+  let d = b - a
+  return d.x * d.x + d.y * d.y <= r * r
 }
 
 example {
@@ -312,11 +269,7 @@ export fn unit(v: float32x2) -> float32x2? {
 }
 
 /// The point a fraction `t` of the way from `a` to `b`, stopping at either end.
-export fn mix(a: fixed64x2, b: fixed64x2, t: fixed64) -> fixed64x2 {
-  let f = clamp(t, 0, 1)
-  let weights = (1 - f, f)
-  return (dot(a = (a.x, b.x), b = weights), dot(a = (a.y, b.y), b = weights))
-}
+export fn mix(a: fixed64x2, b: fixed64x2, t: fixed64) -> fixed64x2 { return a + (b - a) * clamp(t, 0, 1) }
 
 example {
   let p = mix(a = (-2, 1), b = (2, 5), t = 0.25)
@@ -330,11 +283,7 @@ export fn mix(a: float32x2, b: float32x2, t: float32) -> float32x2 {
 }
 
 /// The point a fraction `t` along a spatial segment, stopping at either end.
-export fn mix3(a: fixed64x3, b: fixed64x3, t: fixed64) -> fixed64x3 {
-  let xy = mix(a = (a.x, a.y), b = (b.x, b.y), t = t)
-  let f = clamp(t, 0, 1)
-  return (xy, dot(a = (a.z, b.z), b = (1 - f, f)))
-}
+export fn mix3(a: fixed64x3, b: fixed64x3, t: fixed64) -> fixed64x3 { return a + (b - a) * clamp(t, 0, 1) }
 
 example {
   let p = mix3(a = (1, 1, 1), b = (3, 5, 7), t = 0.5)
