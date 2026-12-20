@@ -328,15 +328,35 @@ Use `///` on modules, exports, interface functions and exported members.
 Backtick names must resolve locally, in an import or in the language.
 Use backticks for names containing underscores. Capitals are exempt.
 
-Place an `example` immediately after its function. Start statements on separate
-lines. Continue inside brackets or before `and` or `or`.
+After a function put its `every`, if any, then its `example`. Each runs
+alone. Write one statement per line, continuing inside brackets or before
+`and` or `or`. A statement is a condition that must hold, an assignment, a
+call without a result or a `let`. On a missing value, `else { return }` fails
+the example and `else { return x == 0 }` tests the condition instead.
+Calls can reach concrete modules in the same sources. They cannot reach a
+host, foreign code, cells, interface bindings or optional CPU instructions.
 
-A line is a bool that has to be true, a `let`, or a call without a result; a `let` may end in `else { return }`, and then its value has to be there. An
-example runs alone. It may call pure functions from concrete modules in the same sources. It reaches no host, foreign code, cell, interface binding or instruction that not every processor has.
+Use `every` for a property of the inputs. Keep a specific case in the example.
 
-Documentation and examples are excluded from products and build keys.
-A running world can accept edits with errors confined to these and report
-them. Other compiler uses reject them.
+```puck
+every(a: u32, b: u32) {
+  let m = most(a = a, b = b)
+  m >= a and m >= b
+  m == a or m == b
+}
+example { every(a = 4, b = 4) }
+```
+
+Inputs can be numbers, vectors, bools, enums, structs, optional values
+of these types and views of numbers. Restrict inputs with a range.
+The compiler tries 400 repeatable cases and first tests the
+[edges](../bootstrap/Compiler/Products/Trials.cs) of a single number.
+It exhausts single ranges of up to 400 values. A passing sample is no proof.
+
+`check` runs the examples and properties. `serve` and live `run` try affected
+ones after publishing. Errors confined to documentation, examples and
+properties leave products and build keys unchanged and do not prevent
+a live update. `build`, `compose` and `link` check these without running them.
 
 ## Diagnostics
 

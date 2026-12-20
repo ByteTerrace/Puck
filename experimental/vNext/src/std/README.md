@@ -14,5 +14,7 @@ puckc compose worlds/marks src/std/bits.puck src/std/chance.puck --out out/marks
 - [Court](../../worlds/court/court.puck) tests moving bodies against boxes.
 - [Stroll](../../worlds/stroll/stroll.puck) follows a target with a damped spring.
 
+In a shader, the same names in `Angles`, `Vectors`, `Rotations`, `Headings` and `Noise` take and give `float32`, rounded by each device.
+
 Keep these modules independent of the host and OS. Use [P384](p384.puck) only
 for public data. Its operations take variable time.

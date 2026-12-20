@@ -4,11 +4,11 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc run | check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks
-        puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
+        puckc check <path>... [--fix] [--json]    read and check the sources, run their examples and try each every; --fix applies each fix that keeps your code
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
         puckc ask <name> [<path>... [--and <path>...]...]
@@ -202,8 +202,10 @@ public static class Program {
 
     static int Check(List<Source> sources, string root, bool fix, bool json) {
         var result = new Session().Check(sources);
+        // What checks is then run: its examples, and each every at its edges.
+        IReadOnlyList<Diagnostic> Wrong() => result.All.Count > 0 ? result.All : new Trials().Try(result);
         if (!fix) {
-            return Report(result.All, json);
+            return Report(Wrong(), json);
         }
         // One fix can uncover the next, so check again until nothing is left or nothing changes.
         for (var round = 0; round < 20 && result.All.Count > 0; round++) {
@@ -220,7 +222,7 @@ public static class Program {
             sources = next;
             result = new Session().Check(sources);
         }
-        return Report(result.All, json);
+        return Report(Wrong(), json);
     }
 
     /// <summary>Prints diagnostics for a person, or with --json one object per line for a tool; 1 when there are any.</summary>

@@ -30,6 +30,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     const int Statics = 3 << 29;
     /// <summary>The address of the module's first function; each is one past the last.</summary>
     const int Entries = 7 << 28;
+    readonly Dictionary<string, int> held = new(StringComparer.Ordinal);
     byte[] statics = [];
     readonly Dictionary<string, int> symbols = new(StringComparer.Ordinal);
     byte[] frames = [];
@@ -59,13 +60,17 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     BigInteger[][] Enter(Function f, BigInteger[][] args) {
-        var env = new Dictionary<string, BigInteger[]>(StringComparer.Ordinal);
+        // As many values as the function had when it last ran, so that the table does not grow anew each time.
+        var env = new Dictionary<string, BigInteger[]>(held.GetValueOrDefault(f.Name), StringComparer.Ordinal);
         for (var i = 0; i < f.Params.Count; i++) {
             env[f.Params[i].Name] = args[i];
         }
-        return ((Return)Run(f.Body.Body, env, out var values)).Values.Count == 0 ? [] : values;
+        var left = (Return)Run(f.Body.Body, env, out var values);
+        held[f.Name] = env.Count;
+        return left.Values.Count == 0 ? [] : values;
     }
 
+    /// <summary>Runs a region. A value is defined once in its function (PIR02), so all of a function's regions share one table of them.</summary>
     Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) {
         foreach (var i in body) {
             // Count terminators as well, so even a loop containing only next consumes its budget.
@@ -76,11 +81,46 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
                 case Next n: values = [.. n.Values.Select(v => env[v.Name]), .. (n.While is { } w ? [env[w.Name]] : Array.Empty<BigInteger[]>())]; return n;
                 case Return r: values = [.. r.Values.Select(v => env[v.Name])]; return r;
-                default: Step(i, env); break;
+                default:
+                    if (Single(i, env) is { } one) {
+                        env[one.To.Name] = one.Lane;
+                    } else {
+                        Step(i, env);
+                    }
+                    break;
             }
         }
         throw new InvalidOperationException("a region ended without its terminator; verify the module first");
     }
+
+    /// <summary>What the most common instructions give, when they have one lane: the same as <see cref="Step"/>, without what it takes to go over several.</summary>
+    (Value To, BigInteger[] Lane)? Single(Instr instr, Dictionary<string, BigInteger[]> env) {
+        switch (instr) {
+            case Const c:
+                if (!constants.TryGetValue(c, out var known)) {
+                    constants.Add(c, known = [.. c.Lanes.Select(bits => FromBits(c.Result.Type.Element, bits))]);
+                }
+                return (c.Result, known);
+            case Binary { Result.Type: { Lanes: 1 } t } b when !Types.Mixed(b.A.Type, b.B.Type):
+                return (b.Result, [Arith(t, b.Op, b.Mode, env[b.A.Name][0], env[b.B.Name][0])]);
+            case Compare { A.Type.IsFloat: false } c: {
+                var order = env[c.A.Name][0].CompareTo(env[c.B.Name][0]);
+                return (c.Result, [c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, _ => order >= 0 } ? 1 : 0]);
+            }
+            case Conversion { Result.Type.Lanes: 1 } c:
+                return (c.Result, [Convert(c.Op, c.A.Type.Element, c.Result.Type.Element, env[c.A.Name][0])]);
+            case MultiplyWide { Carryless: false } m:
+                return (m.Result, [env[m.A.Name][0] * env[m.B.Name][0]]);
+            case Select s:
+                return (s.Result, env[(env[s.Cond.Name][0].IsZero ? s.B : s.A).Name]);
+            case Extract e:
+                return (e.Result, [env[e.Vector.Name][e.Lane]]);
+            default:
+                return null;
+        }
+    }
+
+    readonly Dictionary<Const, BigInteger[]> constants = new(ReferenceEqualityComparer.Instance);
 
     void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
         BigInteger[] V(Value v) => env[v.Name];
@@ -256,7 +296,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 if (region is null) {
                     break;
                 }
-                Run(region.Body, new Dictionary<string, BigInteger[]>(env, StringComparer.Ordinal), out var ys);
+                Run(region.Body, env, out var ys);
                 for (var k = 0; k < i.Results.Count; k++) {
                     Set(i.Results[k], ys[k]);
                 }
@@ -272,17 +312,16 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Loop l: {
                 var carried = l.Inits.Select(V).ToArray();
                 for (long iteration = 0; l.Bound == 0 || iteration < l.Bound; iteration++) {
-                    var inner = new Dictionary<string, BigInteger[]>(env, StringComparer.Ordinal);
                     var ps = l.Body.Params;
                     var at = 0;
                     if (l.Index) {
-                        inner[ps[0].Name] = [iteration];
+                        env[ps[0].Name] = [iteration];
                         at = 1;
                     }
                     for (var k = 0; k < carried.Length; k++) {
-                        inner[ps[at + k].Name] = carried[k];
+                        env[ps[at + k].Name] = carried[k];
                     }
-                    var next = (Next)Run(l.Body.Body, inner, out var vs);
+                    var next = (Next)Run(l.Body.Body, env, out var vs);
                     carried = vs[..carried.Length];
                     if (next.While is not null && vs[^1][0] == 0) {
                         break;
@@ -338,11 +377,11 @@ public sealed class Interpreter(Module module, byte[] memory) {
             return op switch { Pir.Arith.And => a & b, Pir.Arith.Or => a | b, _ => a ^ b };
         }
         var it = IT(t);
-        var form = mode switch { Mode.Wrap => ".wrap", Mode.Sat => ".sat", _ => "" };
+        BigInteger Formed(string what, BigInteger exact) => mode switch { Mode.Wrap => Int.Wrap(it, exact), Mode.Sat => Int.Sat(it, exact), _ => Int.Proved(it, what, exact) };
         return op switch {
-            Pir.Arith.Add => Int.Arith(it, "add" + form, a, b),
-            Pir.Arith.Sub => Int.Arith(it, "sub" + form, a, b),
-            Pir.Arith.Mul => Int.Arith(it, "mul" + form, a, b),
+            Pir.Arith.Add => Formed("add", a + b),
+            Pir.Arith.Sub => Formed("sub", a - b),
+            Pir.Arith.Mul => Formed("mul", a * b),
             Pir.Arith.Div => Int.Div(it, a, b),
             Pir.Arith.Rem => Int.Rem(it, a, b),
             Pir.Arith.Min => BigInteger.Min(a, b),

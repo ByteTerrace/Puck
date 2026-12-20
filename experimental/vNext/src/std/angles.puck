@@ -55,6 +55,15 @@ export fn cos(turns: float32) -> float32 { return shade_cos(turns) }
 /// The sine and cosine of an angle in turns, in that order.
 export fn sincos(turns: unit64) -> unit64x2 { return (sin(turns = turns), cos(turns = turns)) }
 
+every(turns: unit64) {
+  let (s, c) = sincos(turns = turns)
+  let half = sincos(turns = wrap(turns + 0.5))
+  let twice = sin(turns = wrap(turns + turns))
+  abs(s * s + c * c - 1) < 0.000000000001
+  half.x == -s and half.y == -c
+  abs(twice - wrap(s * c + s * c)) < 0.000000000001
+}
+
 example {
   let (s, c) = sincos(turns = 0.25)
   s == 1
@@ -68,6 +77,12 @@ export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_
 export fn sincos_half(turns: unit64) -> unit64x2 {
   let phase = raw(turns) & 4611686018427387903
   return (wave(phase = phase), wave(phase = phase + 2305843009213693952))
+}
+
+every(turns: unit64) {
+  let (s, c) = sincos_half(turns = turns)
+  s >= 0
+  abs(s * c + s * c - sin(turns = turns)) < 0.000000000001
 }
 
 example {
@@ -113,9 +128,12 @@ export fn of(v: fixed64x2) -> unit64? {
   return unit_raw(raw(if v.y < 0 then -c else c) & 4611686018427387903)
 }
 
-example {
-  let a = of(v = (1, -1)) else { return }
-  a == 0.875
+every(v: fixed64x2) {
+  let a = of(v = v) else { return v.x == 0 and v.y == 0 }
+  let (s, c) = sincos(turns = a)
+  a >= 0 and a < 1
+  v.x * c + v.y * s > 0
+  abs(v.x * s - v.y * c) < 0.001
 }
 
 /// The angle in a shader, or none at the origin.

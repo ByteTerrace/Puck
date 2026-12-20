@@ -111,6 +111,7 @@ public static class Files {
 /// </summary>
 public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Session? active = null, Func<Compiled, bool>? publish = null) {
     readonly Session session = active ?? Files.Resume(output);
+    readonly Trials trials = new();
     // A wake-up always scans all inputs. Only one more scan can be pending.
     readonly BlockingCollection<long> changes = new(1);
     Dictionary<string, Source> sources = new(StringComparer.Ordinal);
@@ -191,12 +192,12 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         if (seen == 0 && publish is null) {
             stages.Run("warm", () => {
                 for (var i = 0; i < 30; i++) new Session().Compile(inputs, true);
-                return 0;
+                return new Trials().Try(new Session().Compile(inputs, true)).Count;
             });
         }
         var result = session.Compile(inputs, true, stages);
         foreach (var d in result.Words.Concat(result.Diagnostics)) log(d.ToString());
-        if (!result.Succeeded || (publish != null && result.Words.Count != 0)) {
+        if (!result.Succeeded) {
             log($"{names}: {result.Diagnostics.Count} error{(result.Diagnostics.Count == 1 ? "" : "s")}, {stages}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
             return;
         }
@@ -217,5 +218,10 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         foreach (var w in result.Worlds) {
             log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $", dropping {string.Join(", ", w.Dropped)}")}");
         }
+        // The worlds have the save already: what is said of it here holds nobody up.
+        var tried = Stopwatch.GetTimestamp();
+        var wrong = result.Words.Count == 0 ? trials.Try(result) : [];
+        foreach (var d in wrong) log(d.ToString());
+        if (result.Words.Count == 0 && trials.Tried > 0) log($"  tried {trials.Tried} example{(trials.Tried == 1 ? "" : "s")} in {Ms(Stopwatch.GetElapsedTime(tried).TotalMilliseconds)} ms");
     }
 }
