@@ -519,14 +519,19 @@ exported struct, enum or state. Elsewhere it is a remark, which `--fix` mends.
 Backtick names must resolve locally, in an import or in the language.
 Use backticks for names containing underscores. Capitals are exempt.
 
-After a function put its `every`, then its `example`, if present.
-Each runs alone. Write one condition, assignment, void call or `let`
+After a function, `begin` or `tick` put its `every`, then its `example`, if present.
+Each runs alone. Write one condition, assignment, void call, `let` or `for`
 per line. Continue inside brackets or before `and` or `or`.
 On failure, `else { return }` fails the example and
 `else { return x == 0 }` tests the condition instead.
 In both, `let own = stack(State)` makes a state of this module as a world begins it:
 its defaults, seeded streams, and what `begin` does with every input at rest.
-A `begin` that reads an owner does not run. Pass it on as `&own`.
+`let keys = stack(Keys.State)` does the same for an owner. Then
+`tick(own = &own, keys = &keys, pad = Pads.Stick(dir = (1, 0), buttons = 0))` runs this
+module’s own tick once. An input that is left out is at rest; an owner that the tick
+reads must be given. A `begin` that reads an owner waits for `begin(own = &own, keys = &keys)`,
+and a remark (`X005`) says where it did not run. An example that calls `begin` runs it only there.
+Other modules’ ticks need a world.
 Calls may reach concrete modules in the same sources, excluding
 host, foreign code, cells, interface bindings and optional CPU instructions.
 

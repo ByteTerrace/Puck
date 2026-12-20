@@ -180,6 +180,18 @@ Put the owner first. Puck runs the `begin` blocks down this list, so
 the key is on the hook when boat 1 asks. Then it runs the `tick` blocks
 in the same order. Check and compose again.
 
+An example can also push the stick. Put this below the ferry’s tick.
+
+```puck
+example {
+  let own = stack(State)
+  let keys = stack(Keys.State)
+  begin(own = &own, keys = &keys)
+  tick(own = &own, helm = Pads.Stick(dir = (1, 0), buttons = 0))
+  own.x == 0.125
+}
+```
+
 ## Change speed during a crossing
 
 Use `puckc run out/ferry --fresh` for a new game. This replaces the
