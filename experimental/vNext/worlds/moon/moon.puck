@@ -5,14 +5,15 @@ import Rates
 state {
   height: fixed64 = 81000
   speed: fixed64 = 0
-  pull: [i64; 1]
-  travel: [i64; 1]
+  pull: Rates.Rate
+  travel: Rates.Rate
 }
 tick {
   if height == 0 { return }
-  let gain = Rates.step(per_second = 1620, hz = 60, rest = pull[..])
-  height = height - Rates.step(per_second = speed + gain / 2, hz = 60, rest = travel[..])
-  speed = speed + gain
+  pull = Rates.step(rate = pull, per_second = 1620, hz = 60)
+  travel = Rates.step(rate = travel, per_second = speed + pull.step / 2, hz = 60)
+  height = height - travel.step
+  speed = speed + pull.step
 }
 
 world moon {
