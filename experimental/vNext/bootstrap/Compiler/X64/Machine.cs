@@ -142,6 +142,8 @@ public sealed class MachineFunction(string name) {
     /// <summary>The 8-byte slots the calls it makes need below the frame.</summary>
     public int OutgoingSlots { get; set; }
     public bool MakesCalls { get; set; }
+    /// <summary>Whether other threads may see in which order it reads memory: node code.</summary>
+    public bool Ordered { get; init; }
     public int Labels { get; set; }
 
     public int New(Kind k) {
@@ -189,7 +191,7 @@ public sealed partial class Selector {
 
     Selector(Module module, Function f, bool executable, Convention platform) {
         (this.module, this.executable, this.platform, function) = (module, executable, platform, f);
-        made = new MachineFunction(f.Name);
+        made = new MachineFunction(f.Name) { Ordered = f.Effect == Effect.Node };
         wide = new WideSelector(made);
         CountUses(f.Body);
         FindConditions(f.Body);
