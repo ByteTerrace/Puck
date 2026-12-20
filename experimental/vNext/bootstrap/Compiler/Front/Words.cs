@@ -227,7 +227,7 @@ public sealed partial class Words {
         var (tree, text) = (item.Tree, new StringBuilder());
         var lines = Comments(tree, item.First).Where(c => !c.Beside).TakeLast(1).Concat(Comments(tree, AfterHead(item)).Where(c => c.Beside)).SelectMany(c => c.Lines);
         foreach (var l in lines.Select(l => tree.Source.Slice(new Span(l.Start + 3, l.End)))) {
-            text.Append(l.Length == 0 ? "\n\n" : l.StartsWith("    ", StringComparison.Ordinal) ? $"\n{l}" : text.Length == 0 || text[^1] == '\n' ? l.Trim() : $" {l.Trim()}");
+            text.Append(l.Length == 0 ? "\n\n" : l.StartsWith("    ", StringComparison.Ordinal) ? text.Length > 0 && text[^1] == '\n' ? l : $"\n{l}" : text.Length == 0 || text[^1] == '\n' ? l.Trim() : $" {l.Trim()}");
         }
         return text.ToString();
     }

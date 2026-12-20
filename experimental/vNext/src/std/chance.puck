@@ -1,4 +1,4 @@
-/// Random numbers for a game: chances, dice, shuffles and points from a draw, and seeded 2D and 3D lattice hashes.
+/// Random numbers for a game: chances, dice and numbers in a range from a draw, and seeded 2D and 3D lattice hashes.
 ///
 /// Each draw is a uniform `u32` from a `stream` in `state`. Take one with `next` in `tick`:
 ///

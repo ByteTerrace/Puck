@@ -1180,7 +1180,7 @@ public sealed partial class Checker {
 
     static readonly Dictionary<string, Ty> Plains = MakePlains();
     /// <summary>Gets all built-in language keywords, types, and intrinsic names allowed in backticks in doc comments.</summary>
-    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "none", PictureSize], StringComparer.Ordinal);
+    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "none", "stream", PictureSize], StringComparer.Ordinal);
     static HashSet<string>? language;
 
     static Dictionary<string, Ty> MakePlains() {

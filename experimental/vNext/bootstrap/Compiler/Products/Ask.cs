@@ -76,14 +76,14 @@ public sealed partial class ReferencePages {
     static string Told(ulong usual, ulong longest) => $"{Told(usual)}, longest {Told(Math.Max(usual, longest))}";
     static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "unbounded time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
 
-    /// <summary>Most sentences of the specification, and most standard names described by a word, that <see cref="Ask"/> tells.</summary>
+    /// <summary>Most standard names described by a word that <see cref="Ask"/> tells.</summary>
     const int MostTold = 6;
 
     /// <summary>Returns sentences of the language specification that show the built-in <paramref name="word"/> in code or as a link, with their lines.</summary>
     static List<string> Described(string word) {
-        var told = new List<string>();
+        var told = new List<(bool Opens, string Text)>();
         if (!Checker.Language.Contains(word) || Programs.Home() is not { } home) {
-            return told;
+            return [];
         }
         var shown = new System.Text.RegularExpressions.Regex($@"`{word}(\([^`]*)?`|\[{word}s?\]");
         foreach (var file in new[] { "lang.md", "arithmetic.md" }) {
@@ -96,7 +96,7 @@ public sealed partial class ReferencePages {
                 }
                 var (text, first) = (string.Join('\n', paragraph), at - paragraph.Count);
                 paragraph.Clear();
-                if (text.StartsWith("```", StringComparison.Ordinal) || text.StartsWith('|') || shown.Match(text) is not { Success: true } match || told.Count == MostTold / 2) {
+                if (text.StartsWith("```", StringComparison.Ordinal) || text[..Math.Min(text.Length, 1)] is "|" or "-" || shown.Match(text) is not { Success: true } match) {
                     continue;
                 }
                 var (from, to) = (text.LastIndexOfAny(['.', ':'], match.Index) is var dot && dot > 0 && char.IsWhiteSpace(text[dot + 1]) ? dot + 2 : 0, match.Index + match.Length);
@@ -104,10 +104,11 @@ public sealed partial class ReferencePages {
                     to++;
                 }
                 var line0 = first + text[..from].Count(c => c == '\n');
-                told.Add($"{Path.GetRelativePath(Environment.CurrentDirectory, path).Replace('\\', '/')}:{line0}  {word}\n  {text[from..to].ReplaceLineEndings(" ")}");
+                told.Add((match.Index <= from + 12, $"{Path.GetRelativePath(Environment.CurrentDirectory, path).Replace('\\', '/')}:{line0}  {word}\n  {text[from..to].ReplaceLineEndings(" ")}"));
             }
         }
-        return told;
+        // A sentence that begins with the word explains it best.
+        return [.. told.OrderBy(t => !t.Opens).Take(2).Select(t => t.Text)];
     }
 
     /// <summary>Lists locations matching the name suffix <paramref name="asked"/>. Above 12 matches, omits docs, uses, call and timing details.</summary>
@@ -116,12 +117,12 @@ public sealed partial class ReferencePages {
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
         var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.Begin or SyntaxKind.Tick).Select(t => new Named(p, [p.Name, t.Kind == SyntaxKind.Tick ? "tick" : "begin"], t)))).ToList(), asked.Split('.'));
         // What worlds can import comes before the node, the stub and other worlds.
-        static bool IsStandard(Named n) => n.Page.Syntax.Tree.Source.Standard;
+        static bool IsStandard(Named n) => n.Page.Syntax.Tree.Source.Standard && (n.Path.Length != 2 || n.Item.Exported);
         var found = all.Where(n => n.Ends(path)).OrderBy(n => !IsStandard(n)).ToList();
         var told = path.Length == 1 ? Described(path[0]) : [];
         if (path.Length == 1 && !found.Any(IsStandard)) {
             var word = new System.Text.RegularExpressions.Regex($@"\b{System.Text.RegularExpressions.Regex.Escape(path[0])}s?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            told.AddRange(all.Where(n => IsStandard(n) && (n.Path.Length == 1 || n.Path.Length == 2 && n.Item.Exported) && word.IsMatch(Words.Said(n.Item)))
+            told.AddRange(all.Where(n => IsStandard(n) && (n.Path.Length == 1 || n.Path.Length == 2 && n.Item.Exported) && word.IsMatch(Words.Said(n.Item).Split(". ")[0]))
                 .OrderBy(n => n.Path.Length).ThenBy(n => n.Text, StringComparer.Ordinal).DistinctBy(n => n.Text).Take(MostTold)
                 .Select(n => $"{Where(n.Page, n.Item.Span.Start)}  {n.Text}\n  {Words.Said(n.Item).TrimEnd().ReplaceLineEndings("\n  ")}"));
         }
