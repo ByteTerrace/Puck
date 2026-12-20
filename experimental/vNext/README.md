@@ -18,7 +18,8 @@ dotnet run --project bootstrap/Laws -c Release --no-build
 dotnet run --project bootstrap/Laws -c Release --no-build -- --all
 ```
 
-The default runs the fast set. Use `-- --list` for names, `-- front/examples stub/`
+The default runs the fast set, in one to two minutes. `--all` also opens a
+window for `played/run`. Use `-- --list` for names, `-- front/examples stub/`
 to select laws or groups, and `--require gpu/` to require a device.
 
 | Change | What to run |

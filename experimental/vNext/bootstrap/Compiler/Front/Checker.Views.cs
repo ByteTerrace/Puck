@@ -465,8 +465,10 @@ public sealed partial class Checker {
     /// </summary>
     static string Guard(string a, string op, string b, params Expr[] of) {
         static bool InMemory(Expr e) => e is MemoryRead { Holds: null } || e is Cast c && InMemory(c.A);
+        // A call written twice runs twice, and may draw or write each time.
+        static bool Calls(Expr e) => e is Invoke or Sequence or Draw || Escapes.Children(e).Any(Calls);
         var bind = of.Any(InMemory) ? "Bind the value to a name with `let`, since memory may change between two reads. Then check"
-            : of.Any(e => Linear(e) is null) ? "Bind the value to a name with `let`, then check" : "Check";
+            : of.Any(e => Linear(e) is null || Calls(e)) ? "Bind the value to a name with `let`, then check" : "Check";
         var test = a.Length + b.Length <= 60 && !$"{a}{b}".Contains('\n') ? $" `{a} {op} {b}`" : " it";
         return $"{bind}{test} before use.{(bind != "Check" ? " Use the same binding in the check and the operation." : b.StartsWith("length(", StringComparison.Ordinal) && b[7..].IndexOfAny(['.', '(', '[']) >= 0 ? " Bind the view with `let` first and use that binding for both reads." : "")}";
     }

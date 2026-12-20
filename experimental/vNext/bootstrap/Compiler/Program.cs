@@ -51,6 +51,10 @@ public static class Program {
         """;
 
     public static int Main(string[] args) {
+        if (args is ["--help" or "-h" or "help"]) {
+            Console.WriteLine(Usage);
+            return 0;
+        }
         var paths = new List<string>();
         var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);

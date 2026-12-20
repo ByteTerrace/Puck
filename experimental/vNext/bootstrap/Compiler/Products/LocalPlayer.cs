@@ -181,7 +181,12 @@ public static partial class LocalPlayer {
         Console.WriteLine($"{family} tick {end.Tick}, verified checkpoint in {root}");
         foreach (var b in world.Plan.Blocks.Skip(1))
             Print(b.Key, world.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));
-        return 0;
+        // Nobody watches a run without a window, so a failed example has to show in its exit code.
+        var trials = new Trials();
+        var failed = initial.Words.Count == 0 ? trials.Try(initial) : [];
+        foreach (var d in failed) Console.Error.WriteLine(d);
+        if (trials.Tried > 0) Console.WriteLine($"ran {trials.Tried} {(trials.Tried == 1 ? "example" : "examples")}, {(failed.Count == 0 ? "none" : failed.Count)} failed");
+        return failed.Count == 0 ? 0 : 1;
     }
 
     static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
