@@ -29,13 +29,13 @@ export fn skip(r: &Cursor, count: u64) -> [u8] {
 }
 
 /// The next byte as a number.
-export fn byte(r: &Cursor) -> u32 {
+export fn byte(r: &Cursor) -> u32 in 0..=255 {
   let n = load(u8, skip(r = &r, count = 1)) else { return 0 }
   return u32(n)
 }
 
 /// The next two bytes as a number.
-export fn half(r: &Cursor) -> u32 {
+export fn half(r: &Cursor) -> u32 in 0..=65535 {
   let n = load(u16, skip(r = &r, count = 2)) else { return 0 }
   return u32(n)
 }

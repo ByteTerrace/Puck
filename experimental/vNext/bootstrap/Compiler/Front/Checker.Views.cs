@@ -20,7 +20,7 @@ public sealed partial class Checker {
     /// <summary>A view as its two numbers. What gives both is kept in <see cref="First"/>, which runs before either.</summary>
     readonly record struct Seen(Ty.View Type, Expr At, Expr Length, Statement? First);
 
-    static bool IsType(SyntaxKind k) => k is SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
+    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
 
     // ---- types
 
@@ -337,8 +337,14 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             b = end;
-            if (!Inside(b, 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
+            var inclusive = s.Token(TokenKind.Inclusive) is not null;
+            if (!Inside(b, inclusive ? 1 : 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
                 return UnknownValue;
+            }
+            if (inclusive) {
+                b = b is Literal ? Number(b.Range.Low + 1) : new Operate(Ty.U64, Arith.Add, Mode.Proved, b, Number(1)) {
+                    Range = new(b.Range.Low + 1, BigInteger.Min(b.Range.High + 1, v.Length.Range.High))
+                };
             }
         }
         if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2 ? $"this part may end before it begins: it begins at {Said(a)} and ends at {Said(b)}"
@@ -434,7 +440,7 @@ public sealed partial class Checker {
         if (element.IsBroken) {
             return UnknownValue;
         }
-        if (element.BeginsApart) {
+        if (!element.CanStart || element.BeginsApart) {
             return Bad("A003", first.Span, $"a buffer is zeros, and {element} begins otherwise; keep it in state, or as a value", Stand(s.Span, "0"));
         }
         // As in state, check every member, even inside nested arrays.
@@ -567,7 +573,7 @@ public sealed partial class Checker {
 
     /// <summary>Whether a view of bytes, or of whole numbers, which are bytes too, holds a number of this type at its start.</summary>
     bool Start(Ty type, Seen bytes, Syntax s, Syntax named, Edit fix) {
-        if (bytes.Type.Element.Scalar is not { IsInt: true }) {
+        if (bytes.Type.Element is not Ty.Plain { Limits: null, Type: { IsInt: true, IsVector: false } }) {
             Error("T001", s.Span, $"a number is read from bytes or whole numbers, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
             return false;
         }
@@ -595,7 +601,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, $"this was reached through a view that only reads, and {ry} writes", Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
-        if (want is not Ty.View to || See(e) is not { } v || !Same(v.Type.Element, to.Element)) {
+        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
             return null;
         }
         if (to.Writes && !v.Type.Writes) {

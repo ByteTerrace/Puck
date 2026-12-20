@@ -1,5 +1,5 @@
 module Pond
-struct Fish { pos: fixed64x2 speed: fixed64x2 }
+struct Fish { pos: fixed64x2 speed: fixed64x2 in -0.03..=0.03 }
 state {
   sea: stream
   fish: [Fish; 8]
@@ -8,9 +8,9 @@ state {
 }
 fn front(school: [Fish; 8]) -> fixed64x2 { return school[0].pos }
 
+fn slots(x: fixed64x2) -> i64x2 in 0..16 { return clamp(floor((x + 1) * 8), 0, 15) }
 fn mark(grid: &[[u8; 16]; 16], pos: fixed64x2) {
-  let x = clamp(floor((pos.x + 1) * 8), 0, 15)
-  let y = clamp(floor((pos.y + 1) * 8), 0, 15)
+  let (x, y) = slots(x = pos)
   grid[y][x] = sat(grid[y][x] + 1)
 }
 

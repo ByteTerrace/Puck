@@ -14,6 +14,8 @@ sealed partial class Flow {
 
     static IEnumerable<Range> LeafRanges(Ty t) => t switch {
         Ty.View { Count: null } v => [Range.Of(Pir.PType.Ptr), v.Lengths],
+        Ty.Plain p => [p.Domain],
+        Ty.Maybe m => [.. LeafRanges(m.Of), new(0, 1)],
         Ty.Record r => r.Members.SelectMany(m => LeafRanges(m.Type)),
         _ => t.Leaves.Select(Range.Of),
     };

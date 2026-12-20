@@ -36,7 +36,7 @@ u16  n, acks[n]              {u16 port, u64 floor}: event outbound ports (INP06,
 ```
 
 Seat and port numbers are zero-based indices into the proposed plan on a switch (even on refusal) and the running
-plan otherwise. A missing index or wrong kind gives `INP06`. Check commands and samples against their layouts before copying (`layout.md` §8, `INP14`).
+plan otherwise. A missing index or wrong kind gives `INP06`. Check commands, samples and event payloads against their record layouts before copying (`layout.md` §8, `INP14`).
 Supply pre-route `EventState(peer, floor or acked, next_seq)` to `TickInput.Check` for delivery. Without it the
 checker cannot test pending events, sender identity, sequence continuity or acknowledgements against live state.
 
@@ -115,7 +115,7 @@ Event inbound (kind 2), size 48 + c × e
 ```
 
 `TickInput.Check` validates records in the order below. The node refuses ports and exports (`NOD01`).
-1. Clear seat commands and inbound event counts and entries. Keep the last sample until replaced.
+1. Clear seat commands and inbound event counts and entries. Keep the last sample until replaced. Seat commands and sampled records must admit all zeros for an absent command or the time before the first sample.
 2. Apply routes. An unchanged peer does nothing. Changing source resets the floor. Changing destination requires
    `acked = next_seq − 1` (`INP15`), then resets `next_seq` to 1 and `acked` to 0.
 3. Copy commands, then samples including sender and tick.

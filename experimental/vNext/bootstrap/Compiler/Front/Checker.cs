@@ -34,7 +34,7 @@ public sealed partial class Checker {
     readonly Dictionary<string, Expr?> constantValues = new(StringComparer.Ordinal);
     readonly Dictionary<string, Table> tables = new(StringComparer.Ordinal);
     /// <summary>What a table's element is, where it is an enum's value and not the number PIR has.</summary>
-    readonly Dictionary<string, Ty.Enum> tableTypes = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Ty> tableTypes = new(StringComparer.Ordinal);
     readonly Dictionary<string, FunctionSymbol> functions = new(StringComparer.Ordinal);
     readonly Dictionary<string, ExternalSymbol> externals = new(StringComparer.Ordinal);
     readonly Dictionary<string, string> strings = new(StringComparer.Ordinal);
@@ -367,7 +367,7 @@ public sealed partial class Checker {
         var (word, whole) = (set ? "set" : "enum", PType.U32);
         if (ResultNode(s) is { } typed) {
             var type = Type(typed);
-            if (type.Scalar is { IsInt: true, Width: <= 64 } w) {
+            if (type is Ty.Plain { Limits: null } && type.Scalar is { IsInt: true, Width: <= 64 } w) {
                 whole = w;
             } else if (!type.IsUnknown) {
                 Error("T027", typed.Span, $"{word} '{name}' is over {type}; its numbers are one of i8 to i64 or u8 to u64", Stand(typed.Span, "u32"));
@@ -432,7 +432,7 @@ public sealed partial class Checker {
         }
         foreach (var (name, s) in constants.Where(c => c.Value.Exported && c.Value.Nodes.Count > 1)) {
             var table = tables.GetValueOrDefault(name);
-            var type = table is null ? constantValues.GetValueOrDefault(name)?.Type ?? Ty.Unknown : Type(s.Nodes[0]);
+            var type = Type(s.Nodes[0]);
             Rests(type, s.Nodes[0].Span, $"constant '{name}' is exported, and it");
             if (table is not null) {
                 module.Constants[name] = new InterfaceConstant(name, type.Homed(module.Name), table.Values);
@@ -720,7 +720,36 @@ public sealed partial class Checker {
         return ownState = new Ty.Record("State", members, "");
     }
 
+    readonly Dictionary<Bounds, int> openEnds = new(ReferenceEqualityComparer.Instance);
+
     Ty Type(Syntax s) {
+        if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, var first, var last]) {
+            var type = Type(baseType);
+            if (type.IsUnknown) return type;
+            if (type is not Ty.Plain p || !(p.Type.IsInt || p.Type.IsFixed)) {
+                Error("T035", s.Span, "only whole and fixed numbers take a range", Replace(s.Span, baseType.Text));
+                return Ty.Unknown;
+            }
+            var lane = p.Lane;
+            if (ConstantExpression(first, lane, "a range end") is not Literal { Type.IsUnknown: false } low) return Ty.Unknown;
+            var open = s.Token(TokenKind.Range);
+            // An exclusive sentinel such as 256 for u8 or 2 for unit64 never has to fit in a lane.
+            var past = lane.Domain.High + 1;
+            var scale = p.Type.IsFixed ? Formats.Fixed.Scale(p.Type.Kind) : 1;
+            var high = lane.Domain.High;
+            if (open is null || last.Kind != SyntaxKind.Number || !BigInteger.TryParse(last.Text, out var sentinel) || sentinel * scale != past) {
+                if (ConstantExpression(last, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
+                high = end.Range.High - (open is null ? 0 : 1);
+            }
+            var limits = new Bounds(low.Range.Low, high) { Written = $" in {first.Text}{(open is null ? "..=" : "..")}{last.Text}" };
+            if (limits.Low > limits.High) {
+                Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
+                return Ty.Unknown;
+            }
+            var ranged = p with { Limits = limits };
+            if (p.Type.IsFixed && open is { } at && high < lane.Domain.High) openEnds[limits] = at.End;
+            return ranged;
+        }
         if (Viewed(s, false) is { } view) {
             return view;
         }
@@ -860,9 +889,7 @@ public sealed partial class Checker {
         }
         tables.Add(name, new Table(name, t.Element.Held!, values.Length == 0 ? [0] : values));
         module.Tables.Add(tables[name]);
-        if (t.Element is Ty.Enum e) {
-            tableTypes.Add(name, e);
-        }
+        tableTypes.Add(name, t.Element);
     }
 
     /// <summary>A table another module exports, by value: this module's code has it as its own, under the name <c>Module.table</c>.</summary>
@@ -874,15 +901,15 @@ public sealed partial class Checker {
         if (!tables.TryGetValue(name, out var table)) {
             tables.Add(name, table = new Table(name, type.Element.Held!, c.Values));
             module.Tables.Add(table);
-            if (type.Element is Ty.Enum e) {
-                tableTypes.Add(name, e);
-            }
+            tableTypes.Add(name, type.Element);
         }
         return table;
     }
 
     /// <summary>The zero of a type as the source writes it: what a fix puts where any value will do.</summary>
     internal static string Zero(Ty type) => type switch {
+        Ty.Plain { Limits: { } b } p when type.Domain.ExcludesZero => p.Type.IsVector
+            ? $"({string.Join(", ", Enumerable.Repeat(Zero(p.Lane), p.Type.Lanes))})" : Bounds.Spell(p.Type.Kind, b.Low),
         Ty.Plain { Type: { IsVector: true } v } => "(" + string.Join(", ", Enumerable.Repeat(v.Kind == Kind.Bool ? "false" : "0", v.Lanes)) + ")",
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
@@ -933,6 +960,9 @@ public sealed partial class Checker {
         }
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
+        if (type.InPlace && !type.CanStart) {
+            Error("A003", typeNode.Span, $"{type} would start outside its range; include zero or give the member a default", Stand(typeNode.Span, "u32"));
+        }
         if (value is not { } v) {
             if (!type.IsUnknown && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));
