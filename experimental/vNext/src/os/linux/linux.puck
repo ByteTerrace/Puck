@@ -681,7 +681,7 @@ fn read_display(host: Host, w: &Block) {
     let count = list_crtcs(w = &w, fd = fd, crtcs = crtcs)
     for i in 0..count bound 32 {
       let found = mode_cycle(w = &w, fd = fd, crtc = crtcs[i]) else { continue }
-      active = wrap(active + 1)
+      active = active + 1
       if crtcs[i] != want and (named or active != 1) { continue }
       named = named or crtcs[i] == want
       cycle = found

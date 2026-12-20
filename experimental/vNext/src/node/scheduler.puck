@@ -607,7 +607,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     if why != .none { return why }
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     more = wrap(more + Layouts.room(length = length(text)))
-    if length(text) >= 16 { input = wrap(input + 4 + u64(load(u32, text[12..]))) }
+    if length(text) >= 16 { input = input + 4 + u64(load(u32, text[12..])) }
     host.release(object = address(text))
   }
   let codes = p.codes
@@ -1147,7 +1147,7 @@ fn refuse_prepare(host: Host, w: &World, plan: [u8; 32], why: Refusals.Why) {
 // Counts all reserved retirement claims against the node's retiring limit before any ready switch commits.
 fn crowded(node: &State) -> bool {
   var retiring: u32 = 0
-  for i in 0..worlds_most { if node.worlds[i].reserved != 0 { retiring = wrap(retiring + 1) } }
+  for i in 0..worlds_most { if node.worlds[i].reserved != 0 { retiring = retiring + 1 } }
   return retiring >= Pools(address(pools)).retiring
 }
 

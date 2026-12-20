@@ -15,7 +15,7 @@ export fn copy(to: ptr, from: ptr, count: u64) {
     var at: u64 = 0
     while at < end bound most {
       store(u32x4, to + at, load(u32x4, from + at))
-      at = wrap(at + 16)
+      at = at + 16
     }
     store(u32x4, to + end, last)
   } else if count >= 8 {

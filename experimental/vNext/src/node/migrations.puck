@@ -115,7 +115,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         for i in 0..op.count bound 4294967295 {
           let rest = from[wrap(u64(i) * length(op.bytes))..] else { return false }
           let element = rest[0..length(op.bytes)] else { return false }
-          if not Views.equal(a = element, b = op.bytes) { count = wrap(count + 1) }
+          if not Views.equal(a = element, b = op.bytes) { count = count + 1 }
         }
         if count > 0 { note(notes = &notes, op = &op, count = count, was = "", now = "") }
       }

@@ -27,7 +27,7 @@ fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
   var at = used
   for i in 0..length(text) bound 256 {
     to[at] = text[i] else { return at }
-    at = sat(at + 1)
+    at = at + 1
   }
   return at
 }

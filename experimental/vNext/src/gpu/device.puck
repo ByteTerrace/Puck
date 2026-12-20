@@ -205,7 +205,7 @@ fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
     Vk.getPhysicalDeviceProperties(i = &d.instance, physicalDevice = a.of[i], pProperties = &a.properties)
     if a.properties.apiVersion < Vk.API_VERSION_1_3 { continue }
     let family = presenting(d = &d, a = &a, physical = a.of[i]) else { continue }
-    fit = wrap(fit + 1)
+    fit = fit + 1
     let of = Vk.PhysicalDeviceType(a.properties.deviceType) else .other
     let kind = rank(of = of)
     if kind <= best { continue }
