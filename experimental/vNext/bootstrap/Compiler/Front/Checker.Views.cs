@@ -164,10 +164,15 @@ public sealed partial class Checker {
     T Behind<T>(Func<T> bind) {
         var saved = (ahead, failing, fallback);
         (ahead, failing, fallback) = (null, null, null);
+        behind++;
         var made = bind();
+        behind--;
         (ahead, failing, fallback) = saved;
         return made;
     }
+
+    /// <summary>How many conditions an expression stands behind: what it does may not happen.</summary>
+    int behind;
 
     // ---- what is known
 

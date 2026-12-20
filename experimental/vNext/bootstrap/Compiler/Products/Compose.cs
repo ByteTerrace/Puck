@@ -150,7 +150,7 @@ public static class Composer {
             }
             return entered[m.Name] = (uint)at;
         }
-        uint Input(string source) => seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
+        uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
             : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
         var end = Math.Max((uint)block.Size, 1);  // an instance never shares the world block's offset, even when that block is empty
         foreach (var i in world.Instances) {
@@ -158,6 +158,10 @@ public static class Composer {
             var offset = Align(end, 64);
             blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray(), Seq<uint>.Empty));
             end = offset + (uint)m.State.Size;
+        }
+        if (world.Node is not null && world.Instances.FirstOrDefault(i => modules[i.Module].Begin != Block.None) is { } begun) {
+            diagnostics.Add("W010", world.Source, begun.Span, $"'{begun.Module}' has a begin, which only a world gives; instance it in a world", new Edit(begun.Span, "", StandIn: true));
+            return null;
         }
         if (unbound) {
             return null;
@@ -181,11 +185,15 @@ public static class Composer {
                 world.Instances.Select(i => modules[i.Module]).SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });
+        var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
+        if (begins.Length > 0) {
+            plan = plan with { Migrations = new[] { new MigrationEntry(Digest.Zero, begins) } };
+        }
         var all = new Dictionary<Digest, LayoutDescriptor>(layouts);
         foreach (var (d, l) in predecessors.SelectMany(p => p.Layouts)) {
             all[d] = l;
         }
-        var migrations = new List<MigrationEntry>();
+        var migrations = plan.Migrations.ToList();
         var dropped = new List<string>();
         foreach (var old in predecessors.Where(p => p.Plan.ArenaDigest != plan.ArenaDigest).DistinctBy(p => p.Plan.ArenaDigest)) {
             try {

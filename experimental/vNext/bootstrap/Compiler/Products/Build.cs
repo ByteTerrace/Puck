@@ -49,6 +49,8 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     public ModuleSymbol? Examples { get; init; }
     /// <summary>What is wrong with the examples.</summary>
     public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
+    /// <summary>The ordinal of its begin in the image.</summary>
+    public uint Begin { get; init; } = Block.None;
     public bool Migrates => Migrate != Block.None;
     /// <summary>The declared interface this module implements, or null: it binds by the declared hash.</summary>
     public string? Implements { get; init; }
@@ -108,13 +110,15 @@ public static class Builder {
         var pir = stages.Run("lower", () => Lowering.Lower(symbol));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
-        string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        // The composer's alone, behind the exports: no importer sees a begin, or a migrate, which stands between two versions of one module.
+        string[] hidden = [.. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        string[] roots = [.. exported, .. hidden];
         // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
         var cpu = stages.Run("inline", () => Inliner.Run(pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() }, roots));
         Inliner.Refuse(cpu);
         var code = stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
         var signatures = cpu.Functions.Select(f => pir.Functions.First(x => x.Name == f.Name) is { Effect: Effect.Gpu } shades ? f with { Effect = shades.Effect } : f).ToDictionary(f => f.Name, StringComparer.Ordinal);
-        var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
+        var face = new ModuleInterface(symbol.Name, InputsOf(symbol),
             exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty, End = symbol.Functions.FirstOrDefault(f => f.Name == e)?.End } : null!).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
         // The declaration fixes the binding hash. The module still reports its own raw status.
@@ -133,10 +137,7 @@ public static class Builder {
             }
             bytes[face.Hash] = face.Encode();
             var exports = exported.Select(e => (e, Linker.SignatureOf(signatures[e]))).ToList();
-            if (symbol.Migrate is not null) {
-                // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
-                exports.Add(("migrate", Linker.SignatureOf(signatures["migrate"])));
-            }
+            exports.AddRange(hidden.Select(h => (h, Linker.SignatureOf(signatures[h]))));
             var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
                 var target = imports[e.Library];
                 return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
@@ -147,7 +148,7 @@ public static class Builder {
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, Symbol = symbol, Implements = implemented?.Name,
+                Begin = symbol.Begin is null ? Block.None : (uint)exported.Count, Bytes = bytes, Pir = pir, Code = image, Machine = code, Symbol = symbol, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
@@ -156,13 +157,16 @@ public static class Builder {
     /// <summary>A checked module's interface before code is built: what importers and worlds check against when no build runs.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>
         implemented?.Face.ForImplementation(symbol.Raw) ?? new ModuleInterface(symbol.Name,
-            symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
+            InputsOf(symbol),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
                 ? new InterfaceExport(e, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)),
                     f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End }
                 : new InterfaceExport(e, Signature.Of([.. Enumerable.Repeat(Kind.Ptr, 1 + symbol.Inputs.Count)], []),
                     Enumerable.Repeat((Ty)Ty.Ptr, 1 + symbol.Inputs.Count).ToArray(), Ty.None, Effect.Sim)).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
+
+    static Seq<(string, Digest, string)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => i.Type is Ty.Owner o ? (i.Name, Digest.Zero, o.Module)
+        : (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash, "")).ToArray();
 
     /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
     static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>
