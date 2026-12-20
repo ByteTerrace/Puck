@@ -220,7 +220,7 @@ reaches keeps to its row at every depth.
 | Stage | Parameters | Results |
 |---|---|---|
 | `vertex` | `i32 @vertex_index`, `i32 @instance_index`, `T @location(n)` | one `float32x4 @position`, `T @location(n)` |
-| `fragment` | `float32x4 @frag_coord`, `T @location(n)` | `T @location(n)` |
+| `fragment` | `float32x4 @frag_coord`, `T @location(n)` | `T @location(n)`, at most one `float32 @frag_depth`, which must be at most `@frag_coord`'s z |
 | `compute local(x, y, z)` | `u32x3 @global_id`, `@local_id`, `@group_id` | none |
 
 Every parameter and result has a binding. Builtins and nonnegative location numbers are unique per direction (`PIR10`).
