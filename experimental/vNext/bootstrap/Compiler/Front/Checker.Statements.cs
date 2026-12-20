@@ -76,7 +76,10 @@ public sealed partial class Checker {
     }
 
     static string Carry(Ty type, Ty to, string read) {
-        if (to is Ty.Plain p && type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
+        if (to is Ty.Plain p) {
+            if (type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
+            if (p.Limits is not null) return p.Clamp(Carry(type, p.Bare, read));
+        }
         if (Same(type, to)) {
             return read;
         }
