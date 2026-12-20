@@ -18,9 +18,10 @@ export fn about(turns: float32) -> float32x2 { return (Angles.cos(turns = turns)
 /// The turn that undoes `h`.
 export fn inverse(h: unit64x2) -> unit64x2 { return (h.x, -h.y) }
 
-example {
-  let h = inverse(h = (0, 1))
-  h.x == 0 and h.y == -1
+every(turns: unit64) {
+  let h = about(turns = turns)
+  let none_left = join(a = h, b = inverse(h = h))
+  none_left.x > 0.999999999999 and abs(none_left.y) < 0.000000000001
 }
 
 /// The turn that undoes `h`, in a shader.
@@ -29,9 +30,10 @@ export fn inverse(h: float32x2) -> float32x2 { return (h.x, -h.y) }
 /// Both turns, one after the other; which comes first makes no difference.
 export fn join(a: unit64x2, b: unit64x2) -> unit64x2 { return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x) }
 
-example {
-  let half = join(a = (0, 1), b = (0, 1))
-  half.x == -1 and half.y == 0
+every(a: unit64, b: unit64) {
+  let h = join(a = about(turns = a), b = about(turns = b))
+  let both = about(turns = wrap(a + b))
+  abs(h.x - both.x) < 0.000000000001 and abs(h.y - both.y) < 0.000000000001
 }
 
 /// Both turns, in a shader.
@@ -39,6 +41,12 @@ export fn join(a: float32x2, b: float32x2) -> float32x2 { return (a.x * b.x - a.
 
 /// A vector turned by `h`.
 export fn turn(h: unit64x2, v: fixed64x2) -> fixed64x2 { return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y) }
+
+every(turns: unit64, v: fixed64x2) {
+  let h = about(turns = turns)
+  let back = turn(h = inverse(h = h), v = turn(h = h, v = v))
+  Vectors.magnitude(v = v) > 100000000000000 or Vectors.distance(a = back, b = v) < 0.001
+}
 
 example {
   let v = turn(h = (0, 1), v = (3, 1))

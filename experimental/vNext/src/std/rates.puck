@@ -30,6 +30,12 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32) -> Rate {
   return Rate(step = from_raw(s.whole), rest = s.rest)
 }
 
+every(per_second: fixed64, hz: u32) {
+  // Nothing is lost: the steps of a second and what is left are the rate.
+  let a = step(rate = Rate(), per_second = per_second, hz = hz)
+  i128(raw(a.step)) * i128(max(hz, 1)) + i128(a.rest) == i128(raw(per_second))
+}
+
 example {
   let a = step(rate = Rate(), per_second = from_raw(1), hz = 2)
   let b = step(rate = a, per_second = from_raw(1), hz = 2)

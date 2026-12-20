@@ -193,8 +193,10 @@ public static class Program {
 
     static int Check(List<Source> sources, string root, bool fix, bool json) {
         var result = new Session().Check(sources);
+        // What checks is then run: its examples, and each every at its edges.
+        IReadOnlyList<Diagnostic> Wrong() => result.All.Count > 0 ? result.All : new Trials().Try(result);
         if (!fix) {
-            return Report(result.All, json);
+            return Report(Wrong(), json);
         }
         // One fix can uncover the next, so check again until nothing is left or nothing changes.
         for (var round = 0; round < 20 && result.All.Count > 0; round++) {
@@ -211,7 +213,7 @@ public static class Program {
             sources = next;
             result = new Session().Check(sources);
         }
-        return Report(result.All, json);
+        return Report(Wrong(), json);
     }
 
     /// <summary>Prints diagnostics for a person, or with --json one object per line for a tool; 1 when there are any.</summary>

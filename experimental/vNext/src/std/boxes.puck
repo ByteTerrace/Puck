@@ -56,6 +56,12 @@ export fn cut(a: Box, b: Box) -> Box? {
   return both
 }
 
+every(a: Box, b: Box) {
+  let both = cut(a = a, b = b) else { return not overlap(a = a, b = b) }
+  overlap(a = a, b = b)
+  holds_box(of = a, inner = both) and holds_box(of = b, inner = both)
+}
+
 example {
   let both = cut(a = around(center = (0, 0), half = (2, 2)), b = around(center = (3, 1), half = (2, 2))) else { return }
   both.least.x == 1 and both.least.y == -1
@@ -98,6 +104,11 @@ export fn holds_box3(of: Box3, inner: Box3) -> bool {
 /// The least box that holds two.
 export fn joined(a: Box, b: Box) -> Box {
   return Box(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
+}
+
+every(a: Box, b: Box) {
+  let all = joined(a = a, b = b)
+  holds_box(of = all, inner = a) and holds_box(of = all, inner = b)
 }
 
 example {
@@ -157,6 +168,22 @@ fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / m
 export fn crossed(of: Box, from: fixed64x2, by: fixed64x2) -> Span? {
   let span = crossed3(of = flat(of = of), from = (from, 0), by = (by, 0)) else { return none }
   return span
+}
+
+every(of: Box, from: fixed64x2, by: fixed64x2) {
+  // As far out as a way still ends where numbers have room.
+  let start = clamp(from, (-1000000000, -1000000000), (1000000000, 1000000000))
+  let way = clamp(by, (-1000000000, -1000000000), (1000000000, 1000000000))
+  let begins = holds(of = of, point = start)
+  let ends = holds(of = of, point = start + way)
+  let halfway = holds(of = grown(of = of, by = -0.001), point = start + way * 0.5)
+  let span = crossed(of = of, from = start, by = way) else { return not begins and not ends and not halfway }
+  let near = grown(of = of, by = 0.001)
+  span.enters <= span.leaves
+  (span.enters == 0) == begins and (span.leaves == 1) == ends
+  not halfway or (span.enters < 0.5 and span.leaves > 0.5)
+  holds(of = near, point = start + way * span.enters)
+  holds(of = near, point = start + way * span.leaves)
 }
 
 example {

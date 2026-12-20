@@ -79,6 +79,19 @@ export fn follow(s: Spring, target: fixed64, speed: fixed64, bounce: unit64, eag
   )
 }
 
+every(at: fixed64, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+  // What is at rest on its target stays, whatever it is told.
+  let s = follow(
+    s = Spring(place = at, target = at),
+    target = at,
+    speed = speed,
+    bounce = bounce,
+    eager = eager,
+    hz = hz,
+  )
+  s.place == at and s.drift == 0 and s.rest == 0
+}
+
 example {
   let s = Spring()
   let a = follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)

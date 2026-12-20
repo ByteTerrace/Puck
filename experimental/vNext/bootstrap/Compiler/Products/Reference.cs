@@ -137,7 +137,7 @@ public sealed partial class ReferencePages {
             text.Append($"\n## {name}\n\n```puck\n{head}\n```\n");
             Say(Words.Said(item));
             Say(Given(p, item));
-            if (p.Syntax.Nodes.SkipWhile(n => n.First < item.End).FirstOrDefault() is { Tree: not null, Kind: SyntaxKind.Example } example) {
+            foreach (var example in p.Syntax.Nodes.SkipWhile(n => n.First < item.End).TakeWhile(n => n.Kind == SyntaxKind.Example)) {
                 Say($"```puck\n{example.Text}\n```");
             }
             Say(alike || !effects.TryGetValue(name, out var does) ? "" : $"It {does}.");

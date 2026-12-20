@@ -229,8 +229,8 @@ public sealed partial class Checker {
             current.OutsideCalls.Add((symbol, s.Span));
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which requires the host" : null;
-            if (export.Effect != Effect.Pure) {
-                current.Beyond ??= (s.Span, $"'{symbol.Name}' is not a pure module function");
+            if (!Effect.Sim.HasFlag(export.Effect)) {
+                current.Beyond ??= (s.Span, $"'{symbol.Name}' does more than compute from what it is given");
             }
             return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
         }
