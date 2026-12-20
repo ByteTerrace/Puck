@@ -20,7 +20,7 @@ public static class StdLaws {
           Texts.put_hex(w = &w, bytes = digest)
           Texts.put(w = &w, text = "\n")
           let line = w.to[0..w.used] else { return }
-          Os.out(text = line)
+          let _ = Os.out(text = line)
         }
         entry(start: ptr) -> u32 {
           let mode = stack([u8; 1024])
@@ -123,7 +123,7 @@ public static class StdLaws {
             let message = all + at + 4
             at = wrap(at + 4 + message_length)
             let ok = key_length == 97 and signature_length == 96 and P384.verify(message = claim([u8], message, min(message_length, 4294967295)), signature = claim([u8], signature, 96), key = claim([u8], key, 97))
-            Os.out(text = if ok then "1\n" else "0\n")
+            let _ = Os.out(text = if ok then "1\n" else "0\n")
           }
           return 0
         }

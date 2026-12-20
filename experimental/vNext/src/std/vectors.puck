@@ -61,19 +61,6 @@ export fn cross3(a: float32x3, b: float32x3) -> float32x3 {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
 
-// Normalization needs a scaled floor root even when the length cannot fit a fixed64.
-// Cut an even number of bits so the top 63 or 64
-// remain. The upper estimate misses by at most 2^k, so one Newton step misses by at most one.
-fn root(n: u128) -> u64 {
-  let high = u64(n >> 64)
-  if high == 0 { return isqrt(wrap(u64(n))) }
-  let k = (65 - lzcnt(high)) >> 1
-  let top = wrap(u64(n >> u128(k * 2)))
-  let upper = u128(isqrt(top) + 1) << u128(k)
-  let r = sat(u64((upper + n / max(upper, 1)) >> 1))
-  return if mul_wide(r, r) > n then wrap(r - 1) else r
-}
-
 /// The length of a spatial vector, rounded once.
 export fn magnitude3(v: fixed64x3) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
 
@@ -164,54 +151,10 @@ export fn within(a: float32x2, b: float32x2, r: float32) -> bool {
   return r >= 0 and dot(a = d, b = d) <= r * r
 }
 
-// floor(n*m / 2^126) for m < 2^126. Keep the carry across the middle two words.
-fn edge(n: u128, m: u128) -> u128 {
-  let a = wrap(u64(n))
-  let b = u64(n >> 64)
-  let c = wrap(u64(m))
-  let d = u64(m >> 64)
-  let first = wrap(mul_wide(a, d) + (mul_wide(a, c) >> 64))
-  let second = wrap(mul_wide(b, c) + u128(u64(first)))
-  let high = wrap(mul_wide(b, d) + (first >> 64) + (second >> 64))
-  return (high << 2) | ((second >> 62) & 3)
-}
-
-// The scaled floor root is at least 2^63. Dividing by it overestimates by less
-// than half a step, so compare the exact squared midpoint between q and q+1.
-fn component(x: i64, n: u128, shift: u128, divisor: u128) -> unit64 {
-  let a = wrap(u64(if x < 0 then -x else x))
-  let q = wrap(u64((u128(a) << (shift & 127)) / max(divisor, 1)))
-  let odd = wrap(2 * q + 1)
-  let up = q < u64(raw(unit64(1))) and mul_wide(a, a) > edge(n = n, m = mul_wide(odd, odd))
-  let value = unit_raw(wrap(i64(if up then q + 1 else q)))
-  return if x < 0 then -value else value
-}
-
-fn normalize(v: i64x4) -> unit64x4? {
-  let xy = wrap(mul_wide(v.x, v.x) + mul_wide(v.y, v.y))
-  let zw = wrap(mul_wide(v.z, v.z) + mul_wide(v.w, v.w))
-  let n = wrap(u128(xy) + u128(zw))
-  // Four copies of -2 are the only input with sum exactly 2^128.
-  if n == 0 {
-    if v.x == 0 { return none }
-    return (-0.5, -0.5, -0.5, -0.5)
-  }
-  let high = u64(n >> 64)
-  let zeros = if high == 0 then 64 + lzcnt(wrap(u64(n))) else lzcnt(high)
-  let k = u128(zeros >> 1)
-  let divisor = u128(root(n = n << ((k << 1) & 127)))
-  let shift = k + 62
-  return (
-    component(x = v.x, n = n, shift = shift, divisor = divisor),
-    component(x = v.y, n = n, shift = shift, divisor = divisor),
-    component(x = v.z, n = n, shift = shift, divisor = divisor),
-    component(x = v.w, n = n, shift = shift, divisor = divisor)
-  )
-}
-
 /// Normalize a four-component direction, or return none at the origin.
 export fn unit4(v: unit64x4) -> unit64x4? {
-  return normalize(v = (raw(v.x), raw(v.y), raw(v.z), raw(v.w)))
+  if v.x == 0 and v.y == 0 and v.z == 0 and v.w == 0 { return none }
+  return unit_vector(v)
 }
 
 example {
@@ -228,8 +171,8 @@ export fn unit4(v: float32x4) -> float32x4? {
 
 /// A unit vector along `v` in space, or none at the origin.
 export fn unit3(v: fixed64x3) -> unit64x3? {
-  let d = normalize(v = (raw(v.x), raw(v.y), raw(v.z), 0)) else { return none }
-  return (d.x, d.y, d.z)
+  if v.x == 0 and v.y == 0 and v.z == 0 { return none }
+  return unit_vector(v)
 }
 
 every(v: fixed64x3) {
@@ -249,8 +192,8 @@ export fn unit3(v: float32x3) -> float32x3? {
 
 /// A unit vector along `v` in the plane, or none at the origin.
 export fn unit(v: fixed64x2) -> unit64x2? {
-  let d = unit3(v = (v, 0)) else { return none }
-  return (d.x, d.y)
+  if v.x == 0 and v.y == 0 { return none }
+  return unit_vector(v)
 }
 
 example {

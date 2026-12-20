@@ -64,6 +64,13 @@ Four signed terms can form two pairs when only the last addition can overflow an
 the held answer. In a Horner step the low bit of the offset decides how a tie rounds, so the full
 offset can be added after the shift when the bounds allow.
 
+For a wrapped sum the retained word and all lower bits suffice. In three words,
+multiply a signed pair by a word with two products, correcting the unsigned low
+product for the multiplier's sign. Carry and borrow run through all three words.
+When rounding discards more than a word, any set bit in the bottom word breaks
+a midpoint tie upwards. On x64 a signed product followed immediately by its
+only use in a wrapping sum or difference can stay in rdx:rax until consumed.
+
 An unproved loop bound can fault after the last `ret`. Decode `0F B9 05`
 plus a RIP-relative displacement to find `Module.function loop n`.
 Line numbers would make comments change products.
