@@ -8,7 +8,8 @@ Open: other executors, code targets and native Wayland surfaces.
 
 - **Core and extensions:** Vulkan 1.3 with `dynamicRendering` and `synchronization2` enabled, using no render passes or
   framebuffers; instance extensions `VK_KHR_surface` with `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`, and device
-  extension `VK_KHR_swapchain`. Use the first presenting graphics device meeting the version requirement.
+  extension `VK_KHR_swapchain`. Of the graphics devices that present and
+  meet the version requirement use the first of the fastest kind: discrete, integrated, virtual, then any other.
   Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when device and surface support both
   (`VK_KHR_get_surface_capabilities2` asks the surface). A retired swapchain may not be waited on.
   Use `VK_KHR_pipeline_executable_properties` for statistics.
