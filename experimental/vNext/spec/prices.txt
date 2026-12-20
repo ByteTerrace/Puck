@@ -49,9 +49,9 @@ Bytes.fill                   3.1 + 0.3 each
 Bytes.given                  37450.3
 Bytes.length                 1.4 + 0.3 each
 Bytes.order                  2.6 + 0.3 each
-Bytes.unhex                  2.9 + 2.0 each
+Bytes.unhex                  2.0 + 2.6 each
 Chance.below                 1.1
-Chance.between               2.0
+Chance.between               2.6
 Chance.chance                0.9
 Chance.hash2                 6.9
 Chance.hash2_four            17.1
@@ -159,7 +159,7 @@ Wholes.align_down for u64    6.9
 Wholes.align_up for u64      7.1
 Wholes.ceil_divide for i64   7.1
 Wholes.floor_divide for i64  7.1
-Wholes.floor_modulo for i64  7.1
+Wholes.floor_modulo for i64  7.4
 Wholes.gcd for u64           85.1
 Wholes.inverse for u64       5.7
 Wholes.lcm for u64           94.3
