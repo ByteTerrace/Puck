@@ -1,0 +1,118 @@
+/// Division, multiples and divisors of whole numbers of any type.
+module Wholes
+
+// ---- division
+
+/// `a / b`, rounded up.
+export fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
+  let q = a / b
+  return if a % b > 0 then wrap(q + 1) else q
+}
+
+/// `a / b`, rounded down, also below zero, where `/` goes toward zero.
+export fn floor_divide(a: T, b: T in 1..) -> T where T in whole {
+  let q = a / b
+  return if a % b < 0 then wrap(q - 1) else q
+}
+
+every(a: T, b: T in 1..) {
+  let (low, high) = (floor_divide(a = a, b = b), ceil_divide(a = a, b = b))
+  high == wrap(low + (if a % b == 0 then 0 else 1))
+  low == a / b or high == a / b
+  a % b == 0 or (low == a / b) == (a > 0)
+}
+
+example {
+  ceil_divide(a = 7u32, b = 2) == 4
+  floor_divide(a = -7i32, b = 2) == -4
+}
+
+/// What `floor_divide` leaves: from 0 to `b - 1`, also below zero, so -1 of 24 hours is 23.
+export fn floor_modulo(a: T, b: T in 1..) -> T where T in whole {
+  let r = a % b
+  return if r < 0 then wrap(r + b) else r
+}
+
+every(a: T, b: T in 1..) {
+  let r = floor_modulo(a = a, b = b)
+  r >= 0 and r < b
+  wrap(floor_divide(a = a, b = b) * b + r) == a
+}
+
+// ---- multiples
+
+/// The last multiple of `to` up to `x`.
+export fn align_down(x: T, to: T in 1..) -> T where T in unsigned { return wrap(x - x % to) }
+
+/// The first multiple of `to` from `x` on: 64 for 60 to 8. Where that is beyond `T`, the last one in it, which is below
+/// `x`.
+export fn align_up(x: T, to: T in 1..) -> T where T in unsigned {
+  let down = align_down(x = x, to = to)
+  return if down == x or down > wrap(~T(0) - to) then down else wrap(down + to)
+}
+
+every(x: T, to: T in 1..) {
+  let (down, up) = (align_down(x = x, to = to), align_up(x = x, to = to))
+  down % to == 0 and up % to == 0
+  down <= x and wrap(x - down) < to
+  if up < x then wrap(~T(0) - up) < to else wrap(up - x) < to
+}
+
+example {
+  align_up(x = 60u64, to = 8) == 64
+  align_up(x = 250u8, to = 100) == 200
+}
+
+// ---- divisors
+
+/// The greatest number that divides both, or the other where one is 0.
+export fn gcd(a: T, b: T) -> T where T in unsigned {
+  if a == 0 { return b }
+  if b == 0 { return a }
+  // The difference of two odd numbers is even and can lose a 2, so each round at least halves the sum of both (Stein, 1967).
+  var x = odd(x = a)
+  var y = odd(x = b)
+  while x != y bound bits(T) {
+    let apart = wrap(max(x, y) - min(x, y))
+    x = min(x, y)
+    y = odd(x = apart)
+  }
+  return x << T(tzcnt(a | b) & (bits(T) - 1))
+}
+
+// A number without its factors of two.
+fn odd(x: T) -> T where T in unsigned { return x >> T(tzcnt(x) & (bits(T) - 1)) }
+
+every(a: T, b: T) {
+  let d = gcd(a = a, b = b)
+  (d == 0) == (a == 0 and b == 0)
+  d == 0 or (a % max(d, 1) == 0 and b % max(d, 1) == 0)
+  d == 0 or gcd(a = a / max(d, 1), b = b / max(d, 1)) == 1
+}
+
+example { gcd(a = 12u32, b = 18) == 6 }
+
+/// The least number that both divide, 0 where one is 0, or none where it is beyond `T`.
+export fn lcm(a: T, b: T) -> T? where T in unsigned {
+  if a == 0 or b == 0 { return 0 }
+  let times = a / max(gcd(a = a, b = b), 1)
+  if times > ~T(0) / b { return none }
+  return wrap(times * b)
+}
+
+every(a: T in 1.., b: T in 1..) {
+  let d = max(gcd(a = a, b = b), 1)
+  let m = lcm(a = a, b = b) else { return a / d > ~T(0) / b }
+  m % a == 0 and m % b == 0
+  m / a == b / d
+}
+
+/// The number that gives 1 with an odd `n`, where a product wraps. What `n` divides is divided by one product with it.
+export fn inverse(n: T) -> T where T in unsigned {
+  // This much is right in 5 bits, and each round has twice as many (Newton; Montgomery for the first).
+  var x: T = wrap(3 * n) ^ 2
+  for i in 0..tzcnt(bits(T)) - 2 { x = wrap(x * (2 - n * x)) }
+  return x
+}
+
+every(n: T) { wrap((n | 1) * inverse(n = n | 1)) == 1 }

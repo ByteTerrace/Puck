@@ -10,6 +10,7 @@ import Reader
 import Refusals
 import Sha256
 import Views
+import Wholes
 
 /// What a plan is for.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
@@ -79,7 +80,7 @@ export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 
 // The next `count` bytes of the index's memory, zeroed.
 fn more(p: &Plan, count: u64) -> ptr? {
-  let some = wrap(count + 7) & ~7
+  let some = Wholes.align_up(x = count, to = 8)
   if some > p.spare_bytes { return none }
   let at = p.spare
   p.spare = at + some
@@ -465,7 +466,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if port.kind < 1 or port.kind > 3 { return .plan_rest }
     let sampled = port.kind == 1
     if port.capacity == 0 or (sampled and port.capacity != 1) { return .port }
-    let entry = (u64(port.most) + (if sampled then 47 else 23)) & ~7
+    let entry = wrap(Wholes.align_up(x = u64(port.most), to = 8) + (if sampled then 40 else 16))
     let begin = u64(port.offset) + (if sampled then 0 else 48)
     if begin > u64(world) { return .outside }
     if u64(port.capacity) > wrap(u64(world) - begin) / max(entry, 1) { return .outside }

@@ -200,7 +200,8 @@ types it occurs for. `fraction` excludes `float32` when a parameter of type `T`
 has a range, since ranges prove nothing of a float.
 
 A call takes the type that its typed arguments and the place of its result allow
-together. Bare numbers are checked against it afterwards. When several types
+together. In `x & low_mask(count = 5) == 0` that place is beside `x`, whose type
+it takes as a bare number does. Bare numbers are checked against it afterwards. When several types
 remain, give one number its type, as in `ceil_divide(a = 10u32, b = 4)`.
 
 In such a function `T`, `Tx2`, `Tx3` and `Tx4` are types and `T(x)` converts.

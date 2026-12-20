@@ -2,6 +2,7 @@
 module Pkm
 import Texts
 import Views
+import Wholes
 
 /// Why bytes are no image that can be mapped, by the number behind PKM.
 export enum Refusal: u32 {
@@ -46,7 +47,7 @@ export struct Import { kind: Kind interface: [u8] signature: [u8] ordinal: u32 w
 /// A function that others can call: where it lies, and what it takes and gives.
 export struct Export { at: u32 signature: [u8] }
 
-fn pages(n: u64) -> u64 { return (min(n, 0xFFFFFFFF) + 4095) / 4096 * 4096 }
+fn pages(n: u64) -> u64 { return Wholes.align_up(x = min(n, 0xFFFFFFFF), to = 4096) }
 
 /// Passes the next of an image's imports; false where there is none.
 export fn next_import(r: &Texts.Cursor, import: &Import) -> bool {

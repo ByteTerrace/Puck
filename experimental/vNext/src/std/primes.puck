@@ -1,5 +1,6 @@
 /// Prime numbers: whether a number is one, the next one, one that divides it, and the first of them by their rank.
 module Primes
+import Wholes
 
 // ---- small divisors
 
@@ -24,7 +25,7 @@ fn odd_prime(before: u32) -> u64 {
   return 0
 }
 const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
-const inverses: [u64; many] = [for i in 0..many { inverse_of(n = odd_prime(before = i)) }]
+const inverses: [u64; many] = [for i in 0..many { Wholes.inverse(n = odd_prime(before = i)) }]
 const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / max(odd_prime(before = i), 1) }]
 // The first prime that is not among them. What none of them divides is a prime below its square.
 const first_left: u64 = 61
@@ -41,12 +42,6 @@ fn small_divisor(n: u64) -> u64? {
 
 // Such a number is kept times 2^64. A product then comes back below n by two more products and without a division
 // (Montgomery, 1985).
-fn inverse_of(n: u64) -> u64 {
-  // An odd n is its own inverse in 3 bits, and each round has twice as many (Newton).
-  var x = n
-  for i in 0..5 { x = wrap(x * (2 - n * x)) }
-  return x
-}
 fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   let whole = mul_wide(a, b)
   let over = wrap(u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64))
@@ -90,7 +85,7 @@ export fn is_prime(n: u64) -> bool {
   if n & 1 == 0 { return n == 2 }
   if let d = small_divisor(n = n) { return n == d }
   if n < first_left * first_left { return n > 1 }
-  let inverse = inverse_of(n = n)
+  let inverse = Wholes.inverse(n = n)
   let few = n < three_suffice
   for i in (if few then 0 else 3)..(if few then 3 else 10) bound 7 {
     if not passes(n = n, base = bases[i], inverse = inverse) { return false }
@@ -190,7 +185,7 @@ fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
 // A divisor of an odd composite n, not 1 and not n: the row comes round modulo a divisor long before it does modulo n (Pollard, 1975), and one
 // number waits while the other runs twice as far (Brent, 1980). Of 128 differences the product is asked at once.
 fn divisor(n: u64) -> u64 {
-  let inverse = inverse_of(n = n)
+  let inverse = Wholes.inverse(n = n)
   let one = wrap(0 - n) % max(n, 1)
   for c in u64(1)..9 {
     var (waits, runs, kept) = (u64(2), u64(2), u64(2))
