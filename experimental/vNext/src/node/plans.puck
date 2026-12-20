@@ -466,7 +466,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if port.kind < 1 or port.kind > 3 { return .plan_rest }
     let sampled = port.kind == 1
     if port.capacity == 0 or (sampled and port.capacity != 1) { return .port }
-    let entry = wrap(Wholes.align_up(x = u64(port.most), to = 8) + (if sampled then 40 else 16))
+    let entry = Wholes.align_down(x = u64(port.most) + (if sampled then 47 else 23), to = 8)
     let begin = u64(port.offset) + (if sampled then 0 else 48)
     if begin > u64(world) { return .outside }
     if u64(port.capacity) > wrap(u64(world) - begin) / max(entry, 1) { return .outside }

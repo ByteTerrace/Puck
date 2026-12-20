@@ -176,7 +176,7 @@ public static class ExampleReport {
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
 
-/// <summary>What a function's u64 ends at: a parameter, or the length of one that is a view. So many more than the result are at most that: 1 below it, 0 up to it.</summary>
+/// <summary>What a function's whole number ends at: a parameter, or the length of one that is a view. So many more than the result are at most that: 1 below it, 0 up to it.</summary>
 public readonly record struct ResultEnd(byte Parameter, bool Length, byte More);
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {

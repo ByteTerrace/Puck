@@ -107,10 +107,11 @@ public static class X64Programs {
         // What code is mostly made of, and random operations seldom make: an address of a base, a scaled count and a constant; the same
         // thing computed again; a word of memory that one operation takes, with a write in between that may be of the same place, and
         // the result put back; constants that are powers of two or all ones; a loop that walks; two arms that read alike and their condition asked
-        // again; and an arm that must never run, with memory that nothing may reach.
+        // again; an arm that must never run, with memory that nothing may reach; and a number of few values, asked about near an end of them.
         void Shape() {
-            switch (rng.Next(15)) {
+            switch (rng.Next(17)) {
                 case 0 or 1: Address(); break;
+                case 15 or 16: Few(); break;
                 case 9: Twins(); break;
                 case 10 when memory && depth < 4: Guarded(); break;
                 case 11 when depth < 3: Walk(); break;
@@ -404,6 +405,26 @@ public static class X64Programs {
             Nested(() => Line($"yield %{otherwise}"));
             Line("}");
             scope.Add((result, "u64"));
+        }
+
+        // What a mask leaves of a number, what it takes away, and its sum with a constant that may pass the type's end; each is compared near an end.
+        void Few() {
+            var t = Pick("u8", "u16", "u32", "u64", "i16", "i32", "i64");
+            var it = Kinds.Named(t)!.Value;
+            var (x, most) = (Value(t), (BigInteger.One << rng.Next(1, Int.Width(it) - 1)) - 1);
+            var (mask, edge) = (Def(t, $"const {t} {most}"), Int.MaxOf(it) - (rng.Next(3) == 0 ? most / 2 : most) + rng.Next(-1, 2));
+            var low = Def(t, $"and %{x}, %{mask}");
+            if (rng.Next(2) == 0) low = Def(t, $"prove %{low}, 0, {most}");
+            string[] all = [low, Def(t, $"{Pick("sub", "sub.wrap")} %{x}, %{low}"), Def(t, $"add.wrap %{low}, %{Def(t, $"const {t} {BigInteger.Min(edge, Int.MaxOf(it))}")}")];
+            for (var n = rng.Next(1, 4); n > 0; n--) {
+                var near = BigInteger.Clamp((rng.Next(3) switch { 0 => 0, 1 => most, _ => edge }) + rng.Next(-1, 2), Int.MinOf(it), Int.MaxOf(it));
+                var (a, b) = (Pick(all), Def(t, $"const {t} {near}"));
+                if (rng.Next(3) == 0) {
+                    Def(t, $"{Pick("min", "max")} %{a}, %{b}");
+                } else {
+                    Def(t, $"select %{Def("bool", $"{Pick("lt", "le", "gt", "ge", "eq", "ne")} %{a}, %{b}")}, %{Pick(all)}, %{Value(t)}");
+                }
+            }
         }
 
         // A loop that reaches memory by its counter: the index, or a value it carries and steps.

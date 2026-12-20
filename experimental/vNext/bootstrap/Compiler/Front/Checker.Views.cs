@@ -121,7 +121,7 @@ public sealed partial class Checker {
             var (there, answer) = Answer(name, maybe);
             Fail(there);
             if (ending.TryGetValue(e, out var end)) {
-                Learn(answer, end.More, end.End);
+                answer = EndsAt(answer, end.More, end.End);
             }
             return answer;
         }
@@ -179,8 +179,8 @@ public sealed partial class Checker {
 
     // ---- what is known
 
-    /// <summary>A u64 as a name and a constant, where what it was made of is proved: what wraps or saturates is no fact (spec/lang.md §11).</summary>
-    static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type != Ty.U64 ? null : e switch {
+    /// <summary>A whole number as a name and a constant, where what it was made of is proved: what wraps or saturates is no fact (spec/lang.md §11).</summary>
+    static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : e switch {
         Literal l => (default, l.Range.Low),
         Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } => (new Term(root, p.Leaf), 0),
         Sequence q => Linear(q.Then),
@@ -190,24 +190,50 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    /// <summary>What a number is at most: itself, and each side of a least of two.</summary>
-    static IEnumerable<Expr> Over(Expr e) => e switch {
-        Sequence q => Over(q.Then),
-        Operate { Op: Arith.Min } m => [e, .. Over(m.A), .. Over(m.B)],
-        _ => [e],
-    };
+    /// <summary>
+    /// What a number is at most, and by how much it is less at least: itself, each side of a least of two, and what a quotient, a remainder, a mask
+    /// or a difference is made of, where no side that matters lies below zero.
+    /// </summary>
+    static IEnumerable<(Expr At, BigInteger Less)> Over(Expr e) {
+        IEnumerable<(Expr, BigInteger)> Less(Expr of, BigInteger by) => Over(of).Select(o => (o.At, o.Less + by));
+        if (e is Sequence q) {
+            return Over(q.Then);
+        }
+        IEnumerable<(Expr, BigInteger)> all = [(e, 0)];
+        if (e is not Operate { Type: Ty.Plain { IsWhole: true } } o) {
+            return all;
+        }
+        var (a, b) = (o.A.Range, o.B.Range);
+        return o.Op switch {
+            Arith.Min => [.. all, .. Over(o.A), .. Over(o.B)],
+            Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Over(o.A)],
+            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A)],
+            Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
+            Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
+            Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
+            Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || o.B is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || o.A is Literal ? Less(o.B, -a.High) : []],
+            _ => all,
+        };
+    }
 
     /// <summary>Whether <c>a + k &lt;= b</c> is proved, by the two ranges alone or by what is known of their names. What has no name is at most the end of its range.</summary>
     bool Proves(Expr a, BigInteger k, Expr b) {
+        if (a.Range.IsEmpty || b.Range.IsEmpty || a.Range.High + k <= b.Range.Low) {
+            return true;
+        }
+        // The greatest of two is at most what both are.
+        if (a is Operate { Op: Arith.Max } m) {
+            return Proves(m.A, k, b) && Proves(m.B, k, b);
+        }
         var (y, q) = Linear(b) ?? (default, b.Range.Low);
-        return a.Range.IsEmpty || b.Range.IsEmpty || a.Range.High + k <= b.Range.Low || Over(a).Any(o => (Linear(o) ?? (default, o.Range.High)) is var (x, p) && flow.Proves(x, k + p - q, y));
+        return Over(a).Any(o => (Linear(o.At) ?? (default, o.At.Range.High)) is var (x, p) && flow.Proves(x, k + p - q - o.Less, y));
     }
 
     /// <summary>Learns <c>a + k &lt;= b</c> from code that was gone past where it holds.</summary>
     void Learn(Expr a, BigInteger k, Expr b) {
         foreach (var o in Over(b)) {
-            if (Linear(a) is var (x, p) && Linear(o) is var (y, q)) {
-                flow.Learn(x, k + p - q, y);
+            if (Linear(a) is var (x, p) && Linear(o.At) is var (y, q)) {
+                flow.Learn(x, k + p - q + o.Less, y);
             }
         }
     }
