@@ -24,6 +24,8 @@ public readonly record struct Place(Variable Root, int Leaf, int Count, int Lane
 // ---- expressions, typed, with what is proved of their value
 
 public abstract record Expr(Ty Type) {
+    internal Formula? Exact { get; init; }
+    internal Span? LongNumber { get; init; }
     public Range Range { get; init; } = Type.Domain;
     /// <summary>
     /// Whether it may be evaluated before its turn comes: it reads no memory, has no effect, and rests on no range that
@@ -50,7 +52,9 @@ public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public
 public sealed record Logic(bool And, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
 public sealed record Choose(Ty Type, Expr Condition, Expr A, Expr B) : Expr(Type) { public override bool Eager => Condition.Eager && A.Eager && B.Eager; }
 public sealed record Limit(Ty Type, Expr X, Expr Low, Expr High) : Expr(Type) { public override bool Eager => X.Eager && Low is Literal && High is Literal; }
-public sealed record Cast(Ty Type, ConvertOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op is not (ConvertOp.Round or ConvertOp.Floor) && !(Type.Pir?.Kind == Kind.Unit64 && A.Type.Pir?.Kind == Kind.Fixed64); }
+public sealed record Cast(Ty Type, ConvertOp Op, Expr A) : Expr(Type) {
+    public Mode ResultMode { get; init; }
+    public override bool Eager => A.Eager && Op is not (ConvertOp.Round or ConvertOp.Floor) && !(Type.Pir?.Kind == Kind.Unit64 && A.Type.Pir?.Kind == Kind.Fixed64); }
 /// <summary>A vector from scalars and vectors in order, or a record from its members.</summary>
 public sealed record Build(Ty Type, Seq<Expr> Parts) : Expr(Type) { public override bool Eager => Parts.All(p => p.Eager); }
 /// <summary>Leaves, or one lane, of a value that is not a variable.</summary>

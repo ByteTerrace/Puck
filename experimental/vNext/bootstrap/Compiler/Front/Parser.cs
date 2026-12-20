@@ -751,9 +751,11 @@ public sealed class Parser {
             Close(m, SyntaxKind.NamedType);
             if (!counter && Is("in")) {
                 Take();
-                Expression();
-                if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
-                Expression();
+                var lower = Kind is not (TokenKind.Range or TokenKind.Inclusive);
+                if (lower) Expression();
+                var inclusive = Accept(TokenKind.Inclusive);
+                if (!inclusive) Expect(TokenKind.Range, "..");
+                if (!lower || inclusive || StartsExpression && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
                 Close(m, SyntaxKind.RangedType);
             }
         }

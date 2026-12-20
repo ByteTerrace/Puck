@@ -3,10 +3,11 @@
 module Noise
 import Chance
 
-// Perlin's fade, whose slope and bend are 0 at both ends. The powers keep the bits of a unit64, since ten times their rounding would show.
+// Perlin's fade in terms of p = t(1-t). The same small factor gives the slope.
 fn fade(t: fixed64) -> fixed64 {
   let u = unit64(clamp(t, 0, 1))
-  return u * u * u * (t * (t * 6 - 15) + 10)
+  let p = u * (1 - u)
+  return t + (p * (1 + 3 * p)) * (2 * t - 1)
 }
 fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
 fn rise(t: fixed64) -> fixed64 {
@@ -64,7 +65,8 @@ export fn slope(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64x3 {
 
 example {
   let s = slope(seed = 0, cell = (0, 0), at = (0, 0))
-  s.x == 0.216278076171875
+  let corner_value = 0.216278076171875
+  s.x == corner_value
   s.y == 0 and s.z == 0
 }
 

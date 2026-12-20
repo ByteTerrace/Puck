@@ -81,6 +81,8 @@ with floats and no fixed numbers in its signature.
 
 **Ranges.** Write `speed: fixed64x3 in -300..=300` to bound each lane. A whole or fixed number can have constant ends on a field,
 member, parameter, result, `let`, `var` or array element. In types, loops and slices, `a..b` stops before `b` and `a..=b` includes it.
+A type can leave either end to the lane. Write `hz: u32 in 1..` for a positive count,
+`health: fixed64 in 0..` for a nonnegative amount or `i32 in ..5` for anything below five.
 
 Each read carries its declared bounds. Prove writes, arguments and returns
 after [rounding](arithmetic.md#1-notation) or handle failure with §11's `else`.

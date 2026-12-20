@@ -29,8 +29,6 @@ export struct Spring3 {
 // moves gives both a share.
 struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
 
-// Any count of ticks a second but none.
-const often: u32 = 0xFFFFFFFF
 // What is over is kept in parts of the least step of a place.
 const finer: fixed64 = 65536  // 2^16
 // 2 pi * 2^46: a raw place has 16 bits behind the point, and an angle 62.
@@ -50,7 +48,7 @@ const shares: [unit64; terms - 1] = [for i in 0..terms - 1 { share(round = i) }]
 // With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
 // tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
 // method 1): nothing grows, whatever the arguments.
-fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..=often) -> Tick {
+fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) -> Tick {
   let calm = 1 - bounce
   let drag = calm + calm
   // 2 pi * speed / hz, and 2 at most.
@@ -59,21 +57,22 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   var y: unit64 = 0
   for i in 0..terms - 1 {
     let part = a * shares[i]
-    let next = part * (x - drag * y)
-    x = 1 - part * y
-    y = next
+    // Keep the series in unit64 steps. The two products can round independently each turn.
+    let resistance = drag * y
+    let motion = part * y
+    let slope = x - resistance
+    y = part * slope
+    x = 1 - motion
   }
-  let slope = x - drag * y
-  let way = 1 - a * y
+  // Finish in the same steps as the loop. A drag of one then costs no multiply.
+  let resistance = drag * y
+  let motion = a * y
+  let slope = x - resistance
+  let way = 1 - motion
   let cross = a * slope
+  let loss = drag * cross
   let start = calm * eager
-  return Tick(
-    way = way,
-    cross = cross,
-    motion = way - drag * cross,
-    way_share = start * y,
-    motion_share = start * slope,
-  )
+  return Tick(way = way, cross = cross, motion = way - loss, way_share = start * y, motion_share = start * slope)
 }
 
 /// `s` one tick later, nearer to `target`, at `hz` ticks a second. The world keeps what this gives.
@@ -88,7 +87,7 @@ export fn follow(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=often,
+  hz: u32 in 1..,
 ) -> Spring {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * finer + s.rest
@@ -103,7 +102,7 @@ export fn follow(
   )
 }
 
-every(at: fixed64, speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..=4294967295) {
+every(at: fixed64, speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) {
   // What is at rest on its target stays, whatever it is told.
   let s = follow(
     s = Spring(place = at, target = at),
@@ -132,7 +131,7 @@ export fn follow2(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=often,
+  hz: u32 in 1..,
 ) -> Spring2 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * finer + s.rest
@@ -162,7 +161,7 @@ export fn follow3(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=often,
+  hz: u32 in 1..,
 ) -> Spring3 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * finer + s.rest

@@ -293,14 +293,4 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         return new(a.Low < 0 ? -m : 0, a.High > 0 ? m : 0);
     }
 
-    /// <summary>The results of a fixed operation on raw ranges: each is monotonic in each operand, so corners bound it.</summary>
-    public static Range Fixed(Arith op, Kind t, Range a, Range b, bool mixed = false) => op switch {
-        Pir.Arith.Mul when mixed => Corners(a, b, (x, y) => Formats.Fixed.Mixed((long)x, (long)y)),
-        Pir.Arith.Add => Corners(a, b, (x, y) => Formats.Fixed.Add(t, (long)x, (long)y)),
-        Pir.Arith.Sub => Corners(a, b, (x, y) => Formats.Fixed.Sub(t, (long)x, (long)y)),
-        Pir.Arith.Mul => Corners(a, b, (x, y) => Formats.Fixed.Mul(t, (long)x, (long)y)),
-        Pir.Arith.Div when b.Low > 0 || b.High < 0 => Corners(a, b, (x, y) => Formats.Fixed.Div(t, (long)x, (long)y)),
-        Pir.Arith.Min or Pir.Arith.Max => Arith(op, a, b),
-        _ => new(Formats.Fixed.Least(t), Formats.Fixed.Max(t)),
-    };
 }
