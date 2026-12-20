@@ -2,17 +2,18 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-// Many small programs on the device in one submission, each case an instance that covers one pixel of three targets: words, integers and floats.
+// Runs multiple shader programs on a Vulkan device in one submission; each instance covers one pixel across
+// three render targets (unsigned integer, signed integer, and float32).
 public static unsafe partial class GpuLaws {
-    // One pair of stages, its push block, and 64 bytes an instance: the program's number, then at 16, 32 and 48 its operands.
+    // One stage pair, its push constants, and 64 bytes per instance (program index at 0, operands at 16, 32, and 48).
     internal sealed record Batch(byte[] Vertex, byte[] Fragment, byte[] Push, byte[] Instances);
 
-    // The bytes an instance's operands take, and the bytes of one pixel of a target.
+    // Instance vertex stride and render-target texel size, in bytes.
     internal const int Stride = 64, Texel = 16;
 
-    // What each batch's pixels hold: the three targets one after another, each in instance order.
+    // Returns per-batch pixel buffers for the three render targets in instance order, plus the device name.
     internal static (byte[][][] Pixels, string Device) Values(IReadOnlyList<Batch> batches, int columns, int rows) {
-        uint[] formats = [107, 108, 109];       // R32G32B32A32_UINT, _SINT, _SFLOAT: each a colour attachment on every Vulkan device (spec, "Required Format Support")
+        uint[] formats = [107, 108, 109];       // R32G32B32A32_UINT, _SINT, _SFLOAT: mandatory color attachments (Vulkan "Required Format Support")
         var (width, height) = (columns, rows * batches.Count);
         using var gpu = Gpu.Open();
         var dev = gpu.Device;
@@ -25,7 +26,7 @@ public static unsafe partial class GpuLaws {
             gpu.Destroy("vkDestroyBuffer", buffer);
             var req = gpu.Alloc<MemoryRequirements>();
             ((delegate* unmanaged<nint, ulong, MemoryRequirements*, void>)gpu.D("vkGetBufferMemoryRequirements"))(dev, buffer, req);
-            memory = Allocate(gpu, req->Size, gpu.MemoryType(req->TypeBits, 2 | 4));  // the host sees it, and needs no flush
+            memory = Allocate(gpu, req->Size, gpu.MemoryType(req->TypeBits, 2 | 4));  // HOST_VISIBLE | HOST_COHERENT
             Gpu.Check(((delegate* unmanaged<nint, ulong, ulong, ulong, int>)gpu.D("vkBindBufferMemory"))(dev, buffer, memory, 0), "vkBindBufferMemory");
             return buffer;
         }
@@ -38,12 +39,12 @@ public static unsafe partial class GpuLaws {
 
         var starts = new int[batches.Count + 1];
         for (var i = 0; i < batches.Count; i++) starts[i + 1] = starts[i] + batches[i].Instances.Length;
-        var instances = Buffer(starts[^1], 0x80, out var instanceMemory);       // VERTEX_BUFFER
+        var instances = Buffer(starts[^1], 0x80, out var instanceMemory);       // VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
         Mapped(instanceMemory, starts[^1], at => {
             for (var i = 0; i < batches.Count; i++) Marshal.Copy(batches[i].Instances, 0, at + starts[i], batches[i].Instances.Length);
         });
         var plane = width * height * Texel;
-        var readback = Buffer(plane * formats.Length, 0x2, out var readbackMemory);  // TRANSFER_DST
+        var readback = Buffer(plane * formats.Length, 0x2, out var readbackMemory);  // VK_BUFFER_USAGE_TRANSFER_DST_BIT
 
         var images = new ulong[formats.Length];
         var views = new ulong[formats.Length];
@@ -125,16 +126,16 @@ public static unsafe partial class GpuLaws {
         for (var i = 0; i < formats.Length; i++) (colors[i], attachments[i].WriteMask) = (formats[i], 0xF);
         var rendering = gpu.Alloc<RenderingPipelineInfo>();
         *rendering = new RenderingPipelineInfo { SType = 1000044002, ColorCount = (uint)formats.Length, ColorFormats = colors };
-        var binding = (uint*)gpu.Alloc(12);                     // VkVertexInputBindingDescription: binding, stride, one step an instance
+        var binding = (uint*)gpu.Alloc(12);                     // VkVertexInputBindingDescription: binding, stride, VK_VERTEX_INPUT_RATE_INSTANCE
         (binding[1], binding[2]) = (Stride, 1);
         var attributes = (uint*)gpu.Alloc(4 * 16);              // VkVertexInputAttributeDescription: location, binding, format, offset
-        foreach (var (location, format) in new uint[] { 98, 107, 107, 108 }.Select((f, i) => (i, f))) {  // R32_UINT, two of words, one of integers
+        foreach (var (location, format) in new uint[] { 98, 107, 107, 108 }.Select((f, i) => (i, f))) {  // R32_UINT, 2x R32G32B32A32_UINT, R32G32B32A32_SINT
             (attributes[4 * location], attributes[(4 * location) + 2], attributes[(4 * location) + 3]) = ((uint)location, format, (uint)(16 * location));
         }
         var input = gpu.Alloc<StateInfo>();
         *input = new StateInfo { SType = 19, BindingCount = 1, Bindings = binding, AttributeCount = 4, Attributes = attributes };
         var assembly = gpu.Alloc<AssemblyInfo>();
-        *assembly = new AssemblyInfo { SType = 20, Topology = 3 };  // TRIANGLE_LIST
+        *assembly = new AssemblyInfo { SType = 20, Topology = 3 };  // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
         var viewport = gpu.Alloc<Viewport>();
         *viewport = place;
         var scissor = gpu.Alloc<Rect>();

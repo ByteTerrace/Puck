@@ -6,7 +6,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// A windowless FIFO driver for frame edits. Track the live objects across all replacements.
+// Windowless FIFO Vulkan test double for GpuEdits; tracks live objects across frame-program replacements.
 internal sealed unsafe partial class GpuStandIn {
     const ulong Refresh = 16_666_667;
     static readonly uint[] Formats = [44, 50];
@@ -39,7 +39,7 @@ internal sealed unsafe partial class GpuStandIn {
 
     static readonly Lazy<Compiled> Stage = new(() => {
         var c = new Session().Compile([Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "os", "os.puck")), new Source("stage.puck", Os)], false);
-        Assert.True(c.Succeeded, $"the stand-in Os compiles:\n{string.Join("\n", c.Diagnostics)}");
+        Assert.True(c.Succeeded, $"stand-in Os module failed to compile:\n{string.Join("\n", c.Diagnostics)}");
         return c;
     });
 
@@ -103,11 +103,11 @@ internal sealed unsafe partial class GpuStandIn {
     }
 
     ulong made;
-    // What was made and is not yet destroyed: each is destroyed once, and before its device.
+    // Live handles that must each be destroyed once before vkDestroyDevice.
     readonly HashSet<ulong> alive = [];
     ulong Handle(int kind) {
         var h = ((ulong)kind << 32) | ++made;
-        if (kind is >= 0x20 and not 0x25) {              // a command buffer goes with its pool
+        if (kind is >= 0x20 and not 0x25) {              // command buffers are freed with their pool
             alive.Add(h);
         }
         return h;
@@ -126,12 +126,12 @@ internal sealed unsafe partial class GpuStandIn {
     }
 
     readonly List<Chain> chains = [];
-    readonly Dictionary<ulong, ulong> fences = [];            // when each is signalled, or never
+    readonly Dictionary<ulong, ulong> fences = [];            // virtual signal time, or ulong.MaxValue if unsignaled
     ulong drawn, lastFlip;
     int presents, answered;
 
     Chain Swapchain(ulong handle) => chains.SingleOrDefault(c => c.Handle == handle && !c.Gone) ?? throw new LawFailure($"swapchain {Hex(handle)} is none that stands");
-    // The next of a scrambled sequence, the same in every run (Knuth's multiplicative hash of a count).
+    // Deterministic sequence modulo most (Knuth's multiplicative hash).
     ulong Some(ulong most) => ((ulong)(uint)(++answered * 2654435761u) >> 8) % most;
 
     int Answer(string name, long[] a) {
@@ -144,7 +144,7 @@ internal sealed unsafe partial class GpuStandIn {
         if (name == "vkCreateSwapchainKHR" && *(ulong*)(P(1) + 96) is > 0 and var previous) {
             var old = Swapchain(previous);
             Assert.True(!old.Retired, "oldSwapchain must be non-retired");
-            old.Retired = true;     // VkSwapchainCreateInfoKHR: even on failure
+            old.Retired = true;     // VkSwapchainCreateInfoKHR retires oldSwapchain even on failure
         }
         switch (name) {
             case "vkEnumerateInstanceExtensionProperties":
@@ -155,11 +155,11 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkEnumeratePhysicalDevices":
                 (*(uint*)P(1), *(ulong*)P(2), *(ulong*)(P(2) + 8)) = (2, 0x1100000001, 0x1100000002);
                 return 0;
-            case "vkGetPhysicalDeviceProperties":       // the first is of Vulkan 1.2, so the second is the engine's
+            case "vkGetPhysicalDeviceProperties":       // device 0 is Vulkan 1.2 so selection must pick device 1 (1.3)
                 *(uint*)P(1) = H(0) == 0x1100000001 ? (1u << 22) | (2 << 12) : (1 << 22) | (3 << 12) | 7;
                 Encoding.ASCII.GetBytes("Stand-in GPU\0").CopyTo(new Span<byte>(P(1) + 20, 256));
                 return 0;
-            case "vkGetPhysicalDeviceMemoryProperties":     // the card's alone, the card's that the processor writes, the machine's
+            case "vkGetPhysicalDeviceMemoryProperties":     // DEVICE_LOCAL, DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT, HOST_VISIBLE|HOST_COHERENT
                 (*(uint*)P(1), *(uint*)(P(1) + 4), *(uint*)(P(1) + 12), *(uint*)(P(1) + 20)) = (3, 1, 7, 6);
                 return 0;
             case "vkCreateBuffer": return Make(0x29, 3);
@@ -167,7 +167,7 @@ internal sealed unsafe partial class GpuStandIn {
                 (*(ulong*)P(2), *(ulong*)(P(2) + 8), *(uint*)(P(2) + 16)) = (1 << 18, 256, 7);
                 return 0;
             case "vkAllocateMemory":
-                Assert.Equal(2u, *(uint*)(P(1) + 24), "what the frame shows lies in the machine's memory");
+                Assert.Equal(2u, *(uint*)(P(1) + 24), "presentation buffer must use host-visible coherent memory type 2");
                 return Make(0x2A, 3);
             case "vkMapMemory":
                 *(nint*)P(5) = Room(1 << 18);
@@ -199,7 +199,7 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkGetDeviceQueue": return Make(0x13, 3);
             case "vkCreateSwapchainKHR": {
                 var surface = *(ulong*)(P(1) + 24);
-                Assert.True(surfaces.Contains(surface), "creating a swapchain on a lost surface");
+                Assert.True(surfaces.Contains(surface), "vkCreateSwapchainKHR called on a destroyed or unknown surface");
                 var chain = new Chain { Surface = surface, Handle = Handle(0x20), Number = chains.Count };
                 chains.Add(chain);
                 *(ulong*)P(3) = chain.Handle;
@@ -263,14 +263,14 @@ internal sealed unsafe partial class GpuStandIn {
                 return 0;
             case "vkAcquireNextImageKHR": {
                 var chain = Swapchain(H(1));
-                Assert.True(!chain.Retired, "acquiring from a retired swapchain");
+                Assert.True(!chain.Retired, "vkAcquireNextImageKHR called on a retired swapchain");
                 Acquire(chain, (uint*)P(5));
-                Assert.True(acquired.TryAdd(H(3), (chain.Handle, *(uint*)P(5))), "reusing a still signalled acquire semaphore");
+                Assert.True(acquired.TryAdd(H(3), (chain.Handle, *(uint*)P(5))), "acquire semaphore reused before its submission waited on it");
                 return 0;
             }
             case "vkQueueSubmit2": {
                 if (*(uint*)(P(2) + 20) == 1) {
-                    Assert.True(acquired.Remove(*(ulong*)(*(nint*)(P(2) + 24) + 16), out submitted), "submit must consume the acquire");
+                    Assert.True(acquired.Remove(*(ulong*)(*(nint*)(P(2) + 24) + 16), out submitted), "vkQueueSubmit2 must wait on the acquired semaphore");
                 }
                 Clock += 120_000;
                 var at = Math.Max(Clock, drawn) + 2_000_000 + Some(700_000);
@@ -297,9 +297,9 @@ internal sealed unsafe partial class GpuStandIn {
             case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal) || name == "vkFreeMemory":
                 if (name == "vkDestroySemaphore") acquired.Remove(H(1));
                 if (name == "vkDestroySurfaceKHR") {
-                    Assert.True(surfaces.Remove(H(1)) && chains.All(c => c.Surface != H(1) || c.Gone), "a surface outlives all its swapchains");
+                    Assert.True(surfaces.Remove(H(1)) && chains.All(c => c.Surface != H(1) || c.Gone), "surface destroyed while swapchains still reference it");
                 }
-                if (name == "vkDestroyInstance") Assert.Equal(0, surfaces.Count, "all the surfaces were destroyed");
+                if (name == "vkDestroyInstance") Assert.Equal(0, surfaces.Count, "all surfaces must be destroyed before vkDestroyInstance");
                 if (name is "vkDestroyDevice") {
                     return alive.Count == 0 ? 0 : throw new LawFailure($"the device is destroyed before {string.Join(", ", alive.Select(Hex))}");
                 }
@@ -314,7 +314,7 @@ internal sealed unsafe partial class GpuStandIn {
         return 0;
     }
 
-    // An image is free once fewer presents wait behind the one on the screen than there are images but one.
+    // An image becomes free once fewer than (imageCount - 1) presents wait behind the one on screen.
     void Acquire(Chain chain, uint* index) {
         var held = chain.Presents.Count - 2;
         if (held >= 0 && chain.Presents[held].Flip > Clock) Clock = chain.Presents[held].Flip;
@@ -325,7 +325,7 @@ internal sealed unsafe partial class GpuStandIn {
         ++presents;
         Clock += 60_000;
         var chain = Swapchain(*(ulong*)*(nint*)(info + 40));
-        Assert.Equal((chain.Handle, *(uint*)*(nint*)(info + 48)), submitted, "the presented image belongs to this submission's acquire");
+        Assert.Equal((chain.Handle, *(uint*)*(nint*)(info + 48)), submitted, "presented image does not match the submitted acquire");
         var p = new Shown { Id = (ulong)presents };
         for (var n = *(nint*)(info + 8); n != 0; n = *(nint*)(n + 8)) {
             if (*(int*)n == 1000479001) p.Id = *(ulong*)*(nint*)(n + 24);

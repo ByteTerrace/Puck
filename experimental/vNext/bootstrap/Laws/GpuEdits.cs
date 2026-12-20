@@ -15,7 +15,7 @@ public static unsafe class GpuEdits {
         for (var k = 0; k < 3; k++) schema.Bytes.CopyTo(new Span<byte>((void*)(region + 64 + (128 * k) + 16), 32));
     }
 
-    // Publishes tick t: the place it moves from, and to.
+    // Publishes presentation slot for tick t with previous and current positions.
     static void Publish(nint region, ulong t) {
         var slot = region + 64 + (128 * (nint)(t % 3));
         (*(ulong*)slot, *(ulong*)(slot + 8), *(uint*)(slot + 52)) = (t, t, t > 1 ? 1u : 0);
@@ -23,8 +23,8 @@ public static unsafe class GpuEdits {
         (*(long*)(slot + 80), *(long*)(slot + 88)) = ((long)t * 655, -(long)t * 327);
         *(ulong*)region = (t << 2) | (t % 3);
     }
-    // A session of edits has no end: each of forty frame programs with a new shader is made ready and drawn, through the
-    // node's Frames, and what the ones before were made of is gone. One that is refused leaves the one before it drawn, and the log says why.
+    // Replaces the frame program 40 times through Frames, verifying old Vulkan objects are freed and invalid
+    // programs (missing shader, truncated bytes, absent object) log FRM10 once while keeping the previous program.
     public static void Edits() {
         using var s = new GpuStandIn();
         var slice = World.Frame!.Encode();
@@ -36,12 +36,12 @@ public static unsafe class GpuEdits {
         var type = GpuStandIn.Compiled.Modules["Frames"].Symbol!.Structs["Area"];
         var layout = new LayoutDescriptor(LayoutRule.State, (StructType)type.InMemory());
         var drawing = layout.Locate("drawing_number");
-        Assert.Equal(8, Measure.Of(drawing.Type, LayoutRule.State).Size, "the drawing number occupies eight bytes");
+        Assert.Equal(8, Measure.Of(drawing.Type, LayoutRule.State).Size, "drawing_number field size in bytes");
         *(ulong*)(area + layout.Locate("os").Offset) = (1280UL << 32) | 720;
         Publish(region, 1);
-        Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 0xFFFF, "the window opens, and Refusals.Why is none");
+        Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 0xFFFF, "Frames.open must succeed with Refusals.Why == 0");
         ulong Drawn(int scene, nint program) {
-            // A plan's schema names its frame program.
+            // Match the presentation schema digest to the frame program digest.
             var named = Digest.Of(new ReadOnlySpan<byte>((void*)program, 32));
             Name(region, named);
             named.Bytes.CopyTo(new Span<byte>((void*)schema, 32));
@@ -59,16 +59,16 @@ public static unsafe class GpuEdits {
         }
         var objects = 0;
         for (var edit = 1; edit <= 40; edit++) {
-            Assert.Equal((ulong)edit, Drawn(edit, Edited(edit)), $"edit {edit} is drawn");
+            Assert.Equal((ulong)edit, Drawn(edit, Edited(edit)), $"drawn scene after edit {edit}");
             objects = edit == 3 ? s.Objects : objects;
         }
-        Assert.Equal(objects, s.Objects, "what is made for an edit goes with it: as many objects after the fortieth as after the third");
-        Assert.Equal(40UL, Drawn(41, Edited(41, served: false)), "with a shader missing the program before is drawn on");
-        Assert.Equal(40UL, Drawn(42, s.Serve(slice[..40])), "and where the program is cut short");
-        Assert.Equal(40UL, Drawn(43, s.Room(Digest.Of("none"u8).Bytes)), "and where the store has none");
+        Assert.Equal(objects, s.Objects, "live Vulkan object count must stay constant between edit 3 and edit 40");
+        Assert.Equal(40UL, Drawn(41, Edited(41, served: false)), "missing shader must keep edit 40 drawn");
+        Assert.Equal(40UL, Drawn(42, s.Serve(slice[..40])), "truncated frame program must keep edit 40 drawn");
+        Assert.Equal(40UL, Drawn(43, s.Room(Digest.Of("none"u8).Bytes)), "missing frame program must keep edit 40 drawn");
         foreach (var why in new[] { "a shader is missing, or the driver makes no pipeline of it", "its bytes are cut short", "the store does not have it" }) {
-            Assert.Equal(1, s.Lines.Count(l => l.StartsWith("log FRM10: ", StringComparison.Ordinal) && l.Contains(why, StringComparison.Ordinal)), $"the log says once: {why}");
+            Assert.Equal(1, s.Lines.Count(l => l.StartsWith("log FRM10: ", StringComparison.Ordinal) && l.Contains(why, StringComparison.Ordinal)), $"expected one FRM10 log containing '{why}'");
         }
-        Assert.Equal(44UL, Drawn(44, Edited(44)), "and the next good one is drawn");
+        Assert.Equal(44UL, Drawn(44, Edited(44)), "valid edit 44 must resume drawing");
     }
 }

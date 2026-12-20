@@ -3,9 +3,9 @@ using System.Text;
 
 namespace Puck.Laws;
 
-// Just enough Vulkan 1.3 for the GPU laws (spec/frame.md §1): an instance, the first device of API 1.3 with a
-// graphics and compute queue, dynamic rendering and synchronization2 enabled. Every entry point comes from vkGetInstanceProcAddr
-// and vkGetDeviceProcAddr. When there is no loader or no such device, a GPU law says "not run", never passes.
+// Minimal Vulkan 1.3 bootstrap for GPU laws (spec/frame.md §1): creates an instance and opens the first Vulkan 1.3
+// device with a graphics+compute queue, dynamic rendering, and synchronization2. Loads all entry points via
+// vkGetInstanceProcAddr/vkGetDeviceProcAddr. Reports "not run" (never passes) if the loader or device is missing.
 public sealed unsafe class Gpu : IDisposable {
     readonly Mutex turn;
     readonly nint instance;
@@ -145,14 +145,14 @@ public sealed unsafe class Gpu : IDisposable {
         if (result != 0) throw new LawFailure($"{what} returned VkResult {result}");
     }
 
-    // Registers vkDestroy*(device, handle, null) (or vkFreeMemory), run in reverse order before the device goes.
+    // Registers vkDestroy*(device, handle, null) or vkFreeMemory to run in reverse order before vkDestroyDevice.
     public void Destroy(string function, ulong handle) {
         var f = D(function);
         var d = device;
         cleanup.Add(() => ((delegate* unmanaged<nint, ulong, nint, void>)f)(d, handle, 0));
     }
 
-    // A memory type index with all of flags among allowed.
+    // Returns a memory type index satisfying all flags among the allowed bitmask.
     public uint MemoryType(uint allowed, uint flags) {
         var count = BitConverter.ToUInt32(memoryProperties, 0);
         for (var i = 0; i < count; i++) {
@@ -190,7 +190,7 @@ public sealed unsafe class Gpu : IDisposable {
         turn.Dispose();
     }
 
-    // Vulkan's C structures (Vulkan 1.3 specification), only the fields these laws set or read.
+    // Subset of Vulkan 1.3 C structs containing only fields read or written by these laws.
     [StructLayout(LayoutKind.Sequential)] public struct AppInfo { public int SType; public void* Next; public byte* Name; public uint Version; public byte* Engine; public uint EngineVersion; public uint ApiVersion; }
     [StructLayout(LayoutKind.Sequential)] public struct InstanceInfo { public int SType; public void* Next; public uint Flags; public AppInfo* App; public uint LayerCount; public byte** Layers; public uint ExtensionCount; public byte** Extensions; }
     [StructLayout(LayoutKind.Sequential)] public struct QueueInfo { public int SType; public void* Next; public uint Flags; public uint Family; public uint Count; public float* Priorities; }

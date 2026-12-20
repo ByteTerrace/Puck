@@ -11,7 +11,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
     ];
     static readonly int[] Arity = [0, 2, 3, 9];
     static string[] Doors => [.. Host.Select(h => h.Name), "release", "quiescent", .. Arity.Select(n => $"call{n}")];
-    // The host's entries as Puck functions over foreign host_*, and the doors, which enter a Puck function from this platform's convention.
+    // PIR thunks forwarding HostTable entries to host_* imports and C#-to-Puck callN trampolines.
     internal static string HostPir { get; } = Written();
 
     static string Written() {
@@ -23,7 +23,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             s.Append($"\nextern @host_{name} {conv} \"test\" \"host_{name}\" ({takes}) -> ({gives}) effect node\n")
                 .Append($"\nfn @{name}({string.Join(", ", types.Select((t, i) => $"%a{i}: {t}"))}) -> ({gives}) effect node {{\n  {(gives == "" ? "" : "%r = ")}call @host_{name}({given}) -> ({gives})\n  return{(gives == "" ? "" : " %r")}\n}}\n");
         }
-        // Both stand-in hosts lend the same bytes on every object call and free them together.
+        // Stand-in hosts lend the same buffer per object call and free all allocations on Dispose.
         s.Append("\nfn @release(%view: ptr) -> () effect node {\n  return\n}\n");
         s.Append("\nfn @quiescent() -> () effect node {\n  return\n}\n");
         foreach (var n in Arity) {
@@ -32,7 +32,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         return s.ToString();
     }
 
-    // Calls reach Asked by their place in the list.
+    // Dispatches each Vulkan entry point to Asked by its index in called.
     static Native Entries(IReadOnlyList<(string Name, int Arguments)> called) {
         var s = new StringBuilder($"module entries\n\nextern @driver {(Native.Platform == Convention.Win64 ? "win64" : "sysv")} \"laws\" \"driver\" (u32, ptr) -> (u64) effect node\n");
         for (var i = 0; i < called.Count; i++) {
@@ -58,7 +58,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
     readonly Dictionary<Digest, (nint At, int Length)> objects = [];
     readonly List<nint> memory = [];
     Exception? fault;
-    // The node's modules, as the node has them.
+    // Compiled node modules from src/node, src/std, src/os, and src/gpu.
     public static Compiled Compiled => MappedModules.Node.Value;
     public nint Table { get; }
     public ulong Clock { get; set; } = 1_000_000_000;
@@ -76,10 +76,10 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         (*(uint*)(Table + 32), *(uint*)(Table + 36), *(uint*)(Table + 40), *(uint*)(Table + 44), *(uint*)(Table + 52)) = (1, 2, 1, 4096, (uint)HostTable.Entries.Count);
         foreach (var name in Host.Select(h => h.Name).Append("release").Append("quiescent")) Gives(name, Door.Value);
     }
-    // The host's entry of that name is this code's function.
+    // Installs the test double's function body into the HostTable slot for name.
     void Gives(string name, Native from) => *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name))) = from.Body(name);
 
-    // The modules that some rest on, and those, each after what it imports, with the implementation of Os given for the interface.
+    // Returns root modules and their transitive dependencies in topological order, substituting os for Os.
     public static string[] Order(Func<string, ModuleProduct> module, string os, params string[] roots) {
         var found = new List<string>();
         void Add(string name) {
@@ -90,7 +90,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         return [.. found];
     }
 
-    // 64-aligned zeroed memory that lives as long as this does.
+    // Allocates 64-byte-aligned zeroed memory freed when this GpuStandIn is disposed.
     public nint Room(int bytes) {
         var at = (nint)NativeMemory.AlignedAlloc((nuint)Math.Max(bytes, 8), 64);
         new Span<byte>((void*)at, Math.Max(bytes, 8)).Clear();
@@ -104,7 +104,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         return at;
     }
 
-    // An object host.object gives, by its name; where its name lies.
+    // Registers bytes in the test object store and returns a pointer to its 32-byte digest.
     public nint Serve(byte[] bytes) {
         var d = Digest.Of(bytes);
         if (!objects.ContainsKey(d)) objects[d] = (Room(bytes), bytes.Length);
@@ -117,7 +117,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         return (code.Export((uint)Array.IndexOf(order, module), (uint)ordinal), exports[ordinal].Signature.Args.Count);
     }
 
-    // Calls a module's export by name, with what it takes; a fault of the stand-in's is thrown here.
+    // Invokes a module export by name; rethrows any fault recorded inside a native callback.
     public long Call(string module, string export, params long[] args) {
         var (at, takes) = Export(module, export);
         Enter.Fits($"{module}.{export}", takes, args.Length);
@@ -143,7 +143,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
 
     static T Try<T>(Func<GpuStandIn, T> body, T failed) {
         try {
-            // The native caller still has to run to its return, including looking up the next destroy command.
+            // Let the native caller unwind so it can look up any subsequent destroy command.
             return body(current!);
         } catch (Exception e) {
             current!.fault ??= e;
@@ -163,8 +163,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         *(long*)length = o.Length;
         return o.At;
     }, (nint)0);
-    // spec/image.md §5: every entry of a plan's code table gets a base, then every slot is checked and sealed. The
-    // images are read back from their bytes, so what runs is what a channel would carry.
+    // Maps decoded PKM images and seals binding slots per spec/image.md §5.
     internal sealed class Mapping : IDisposable {
         readonly List<(nint Base, nuint Size)> entries = [];
         readonly List<Pkm> images = [];
@@ -174,7 +173,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             images.AddRange(plan.Code.Select(c => Pkm.Decode(objects(c.Image))));
             Puck.Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
             foreach (var i in images) {
-                var at = Native.Memory.Allocate((nuint)Math.Max(1, i.Extent));  // a module with functions for several types alone has no code
+                var at = Native.Memory.Allocate((nuint)Math.Max(1, i.Extent));  // generic-only modules have zero code extent
                 i.Text.CopyTo(new Span<byte>((void*)at, i.Text.Length));
                 i.Const.CopyTo(new Span<byte>((void*)(at + (nint)i.ConstRva), i.Const.Length));
                 entries.Add((at, (nuint)i.Extent));
@@ -187,7 +186,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
                         cells.Add((Native.Memory.Allocate(4096), 4096));
                         value = cells[^1].Base;
                     } else if (slot.Target == CodeSlot.Platform) {
-                        // own base + the thunk offset for the stub's platform convention (spec/image.md §5)
+                        // Module base plus platform-ABI thunk offset (spec/image.md §5).
                         value = entries[e].Base + (nint)images[e].Imports[s].ThunkFor(Native.Platform);
                     } else {
                         value = Export(slot.Target, slot.Ordinal);
