@@ -5,20 +5,19 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>A function in the text: where it lies, its unwind data, and the most stack a call of it takes, but for what it imports.</summary>
+/// <summary>Metadata for one function placed in the machine-code section, including unwind data and local worst-case stack usage.</summary>
 public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack, IReadOnlyList<int> Epilogues) {
-    /// <summary>The functions of other modules that it comes to, each with the stack that is taken when the call is made.</summary>
+    /// <summary>Imported Puck functions reachable from this function, mapped to the stack depth accumulated before calling them.</summary>
     public IReadOnlyDictionary<External, ulong> Outside { get; init; } = new Dictionary<External, ulong>();
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
 
 /// <summary>
-/// A set of functions as machine code: each on a line of 16 bytes, or of 64, in one text, with the read-only tables beside it. References to other
-/// sections are left as <see cref="Fixups"/>, since an image and an executable place those differently.
+/// Linked machine-code section (each function aligned to 16 or 64 bytes), read-only constant tables, and unresolved external relocations.
 /// </summary>
-/// <remarks><see cref="Platforms"/> are the <c>c</c> signatures an image calls through platform slots, in slot order,
-/// after the imports' slots and before the cells'; each has both its outbound thunks in the text.</remarks>
+/// <remarks><see cref="Platforms"/> lists the <c>c</c> signatures called through image platform slots in slot order,
+/// after import slots and before cell slots; both outbound thunks are emitted in <see cref="Text"/>.</remarks>
 public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<PlacedFunction> Functions, IReadOnlyList<Fixup> Fixups,
     IReadOnlyDictionary<string, int> TableOffsets, IReadOnlyList<External> Imports, IReadOnlyList<string> Cells, IReadOnlyList<Signature>? Platforms = null) {
     public PlacedFunction Function(string name) => Functions.First(f => f.Name == name);
@@ -26,21 +25,23 @@ public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<Place
 
 public static class Linker {
     /// <summary>
-    /// What code outside our sight may take of the stack: what Linux gives a thread by default (<c>ulimit -s</c>), where the drivers compile
-    /// pipelines on it. Windows gives 1 MiB. It is reserved, and no memory until it is used.
+    /// Stack reserve assumed for opaque foreign calls: Linux default thread stack (<c>ulimit -s</c>, 8 MiB), where GPU drivers compile
+    /// pipelines; Windows defaults to 1 MiB. Reserved address space is uncommitted until touched.
     /// </summary>
     public const ulong ForeignStack = 8 * 1024 * 1024;
 
     /// <summary>
-    /// The modules an executable links, as one: the first module's names stand as they are, another's are
-    /// <c>Module.name</c>, and a call of another module's export is a call like any other. A table an importer took by value has
-    /// that name already, so the program holds one copy of it.
-    /// With <paramref name="stages"/> the first keeps its shaders, and each what those call.
+    /// Merges modules for an executable link: module 0 keeps bare names, other modules are prefixed <c>Module.name</c>,
+    /// and cross-module Puck calls become direct calls.
     /// </summary>
+    /// <remarks>
+    /// Tables imported by value already carry qualified names so one copy is retained. When <paramref name="stages"/> is true,
+    /// module 0 retains its shaders and every module retains functions reachable from them.
+    /// </remarks>
     public static Module Merge(IReadOnlyList<Module> modules, bool stages = false) {
         Module Own(Module m, int index) {
             string Named(string name) => index == 0 ? name : $"{m.Name}.{name}";
-            // A table of another module is called Module.t here already.
+            // Imported tables are already qualified as `Module.table`.
             string Shared(string table) => table.Contains('.', StringComparison.Ordinal) ? table : Named(table);
             var exports = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var e in m.Externals.Where(e => e.Convention == Convention.Puck)) {
@@ -58,7 +59,7 @@ public static class Linker {
                 Functions = m.Functions.Where(f => stages ? index == 0 || f.Stage == Stage.None : f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Over(f.Body) }).ToArray(),
                 Tables = m.Tables.Select(t => t with { Name = Shared(t.Name) }).ToArray(),
                 Cells = m.Cells.Select(Named).ToArray(),
-                // One that is left names a module nothing gave: Compile says so where the program reaches it.
+                // Unresolved externals remain here so Compile reports them if reachable.
                 Externals = m.Externals.Where(e => !exports.ContainsKey(e.Name)).Select(e => e with { Name = Named(e.Name) }).ToArray(),
             };
         }
@@ -69,10 +70,12 @@ public static class Linker {
     }
 
     /// <summary>
-    /// Compiles the functions <paramref name="roots"/> reach. An executable holds all it calls but the platform's functions
-    /// (<see cref="Merge"/>); an image reaches another module through a binding slot.
+    /// Compiles and links the transitive closure of <paramref name="roots"/> into machine code.
     /// </summary>
-    /// <param name="platform">An executable's platform convention, for its <c>c</c> calls (this host's when not given).</param>
+    /// <remarks>
+    /// Executables link all Puck callees directly (<see cref="Merge"/>); PKM images call external modules through binding slots.
+    /// </remarks>
+    /// <param name="platform">Target platform ABI for executable <c>c</c> calls (defaults to the host OS).</param>
     public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null) {
         var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
         var functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -88,11 +91,11 @@ public static class Linker {
             var code = Make(name);
             made.Add(name, code);
             order.Add(name);
-            // A fixup names every function the code reaches, by a call or by its address.
+            // Enqueue every function referenced by a direct call or address fixup.
             foreach (var next in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
                 waiting.Enqueue(next.Target.Name);
             }
-            // A platform slot's signature brings both of its thunks into the text.
+            // Platform slot signatures require both SysV and Win64 outbound thunks.
             foreach (var slot in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Import && x.Target.Name.StartsWith("c ", StringComparison.Ordinal))) {
                 var c = Signature.Parse(slot.Target.Name);
                 if (!platforms.Contains(c)) {
@@ -110,7 +113,7 @@ public static class Linker {
             if (name.StartsWith("in ", StringComparison.Ordinal)) {
                 var g = functions[name[3..]];
                 if (g.Params.Any(p => p.Type.IsVector) || g.Results.Any(r => r.IsVector))
-                    throw new Refusal("ABI03", "foreign callers must pass vectors by address");
+                    throw new Refusal("ABI03", "Foreign callers must pass and return vectors by pointer");
                 return Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result);
             }
             if (Routines.Make(name, target) is { } routine) {
@@ -122,7 +125,7 @@ public static class Linker {
             }
             if (!functions.TryGetValue(name, out var f)) {
                 throw new Refusal("PIR09", module.Externals.FirstOrDefault(e => e.Name == name) is { } missing
-                    ? $"@{missing.Symbol} is in module '{missing.Library}', which is not linked; give its source too" : $"nothing linked defines @{name}; give the module that exports it");
+                    ? $"Function `@{missing.Symbol}` is imported from unlinked module `{missing.Library}`; include its source" : $"No linked module defines `@{name}`; include the module that exports it");
             }
             return Emitter.Emit(Selector.Select(module, f, executable, target));
         }
@@ -142,7 +145,7 @@ public static class Linker {
             placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Lines = code.Lines });
             text.AddRange(code.Code);
         }
-        // Calls inside the text are final: both ends move together.
+        // Intra-section function relocations are final once placed because sender and target move together.
         var bytes = text.ToArray();
         foreach (var x in fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
             BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(x.At), offsets[x.Target.Name] - x.Next);
@@ -185,18 +188,18 @@ public static class Linker {
         }
     }
 
-    /// <summary>A function's signature, for an export or an inbound thunk.</summary>
+    /// <summary>Returns the ABI signature for an exported function or inbound thunk.</summary>
     public static Signature SignatureOf(Function f) => SignatureOf(f.Params.Select(p => p.Type), f.Results);
 
     static Signature SignatureOf(IEnumerable<PType> args, IEnumerable<PType> results) {
         static IEnumerable<Kind> Lanes(PType t) => Checker.AbiOf(t) is { } k ? Enumerable.Repeat(k, t.Lanes)
-            : throw new Refusal("ABI03", $"{t} cannot cross a module boundary; pass a pointer to it instead");
+            : throw new Refusal("ABI03", $"`{t}` cannot cross a module boundary; pass a pointer instead");
         return Signature.Of([.. args.SelectMany(Lanes)], [.. results.SelectMany(Lanes)]);
     }
 
     /// <summary>
-    /// The module's PKM image (spec/image.md §2): text; const holding the tables, then each frame's UNWIND_INFO, then the
-    /// RUNTIME_FUNCTION rows; and a binding slot per import, the functions first and the data cells after them.
+    /// Builds a module PKM image (spec/image.md §2) containing machine code, constant tables, <c>UNWIND_INFO</c>,
+    /// <c>RUNTIME_FUNCTION</c> entries, and binding slots (imports, platform thunks, then data cells).
     /// </summary>
     public static Pkm Image(MachineCode code, Digest interfaceHash, IEnumerable<(string Name, Signature Signature)> exports, Func<External, (Digest Interface, uint Ordinal)> resolve) {
         var constants = new ByteWriter().Bytes(code.Tables).AlignTo(4);
@@ -232,10 +235,9 @@ public static class Linker {
             exports.Select((e, i) => code.Function(e.Name) is var f ? new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash) : null!).ToArray(), rows, (uint)framed.Count);
     }
 
-    /// <summary>The stub's image for the executable writers (bootstrap/Executables): the sections and what they patch.</summary>
+    /// <summary>Builds an <see cref="ExecutableImage"/> and patched relocations for the executable writers (<c>bootstrap/Executables</c>).</summary>
     public static ExecutableImage Executable(MachineCode code, ExecutablePlatform platform) {
-        // Names are module-local. Slots belong to the loader, which sees one library/symbol pair
-        // on Windows (case-insensitive DLL), and a versioned symbol on Linux.
+        // Import names are module-local; loader slots deduplicate by (DLL, symbol) case-insensitively on Windows and by versioned symbol on Linux.
         var imports = new List<ExecutableImport>();
         var offsets = new Dictionary<ExecutableImport, uint>();
         var slots = new Dictionary<string, uint>(StringComparer.Ordinal);
