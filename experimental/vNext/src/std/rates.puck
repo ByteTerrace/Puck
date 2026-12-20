@@ -24,8 +24,8 @@ fn share(units: i64, hz: u32 in 1.., rest: i64 in -4294967295..4294967296) -> Sh
   return Share(whole = i64(clamp(total / divisor)), rest = i64(total % divisor))
 }
 
-/// Advances `rate` by one tick at `hz` ticks per second for speed `per_second`. Store the returned `Rate` and add its
-/// `step` to the tracked value.
+/// Returns this tick's share of `per_second` and carries the remainder into the next tick.
+/// At `hz` ticks per second, keep the returned `Rate` and add its `step` to the tracked value each tick.
 export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return Rate(step = from_raw(s.whole), rest = s.rest)

@@ -1,4 +1,4 @@
-/// Byte-view parsing cursor and bounded writer.
+/// Reads bytes and writes text, decimal numbers and hexadecimal digits into a buffer.
 module Texts
 import Views
 
@@ -7,7 +7,8 @@ const digits: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 10
 /// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
 
-/// Bounded byte writer. Start `used` at zero. Appends with `used > length(to)` do nothing. Overflow sets `full`.
+/// Writes into `to` and sets `full` when an append exceeds the remaining space. Start `used` at zero.
+/// Appends with `used > length(to)` do nothing.
 export struct Writer {
   to: &[u8]
   used: u64
@@ -78,8 +79,8 @@ every(n: u64, text: [u8]) {
   Views.equal(a = same, b = text)
 }
 
-/// Appends `text` using `Views.copy`'s overlap rule. If it won't fit, sets `w.full` without writing bytes. Does nothing
-/// if `w.used > length(w.to)`.
+/// Appends all of `text` or sets `w.full` if there is too little room. The overlap rule of `Views.copy` applies.
+/// Does nothing if `w.used > length(w.to)`.
 export fn put(w: &Writer, text: [u8]) {
   let to = w.to
   let used = w.used
@@ -121,7 +122,7 @@ example {
   Views.equal(a = text, b = "12345")
 }
 
-/// Appends lowercase hex. On overflow, writes the pairs that fit and sets `w.full` without advancing `w.used`. Does
+/// Writes two lowercase hexadecimal digits per byte. On overflow, writes the pairs that fit and sets `w.full` without advancing `w.used`. Does
 /// nothing if `w.used > length(w.to)`.
 export fn put_hex(w: &Writer, bytes: [u8]) {
   let to = w.to
