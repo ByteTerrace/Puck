@@ -1085,7 +1085,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         if (values.Length != t.Count && (parts is not [{ Kind: SyntaxKind.For }] || !diagnostics.Any)) {
             Error("T016", constants[name].Nodes[0].Span, $"table '{name}' is declared with {t.Count} elements and has {values.Length}", Replace(constants[name].Nodes[0].Span, $"[{t.Element}; {Math.Max(1, values.Length)}]"));
         }
-        Lay(name, t.Element, values.Length == 0 ? [[.. t.Element.Leaves.SelectMany(l => new UInt128[l.Lanes])]] : [.. values.Select(v => v.SelectMany(l => l).ToArray())]);
+        UInt128[][] laid = [.. values.Select(v => v.SelectMany(l => l).ToArray())];
+        // Where a formula was refused, what indexes the table is right by the count that it says.
+        var missing = parts is [{ Kind: SyntaxKind.For }] && diagnostics.Any ? t.Count - laid.Length : laid.Length == 0 ? 1 : 0;
+        Lay(name, t.Element, missing <= 0 ? laid : [.. laid, .. Enumerable.Repeat<UInt128[]>([.. t.Element.Leaves.SelectMany(l => new UInt128[l.Lanes])], missing)]);
     }
 
     /// <summary>The elements that a list says, or a formula: each leaf by leaf, as a constant is kept.</summary>
