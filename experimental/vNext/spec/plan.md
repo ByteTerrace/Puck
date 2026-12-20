@@ -116,15 +116,15 @@ Their reads and writes point to the inbound and outbound headers respectively.
 
 ## 4. One tick, in order
 
-At tick `t` the node follows this order.
+Use the running plan’s schedule for each tick, including replay.
 1. If `TickInput_t` proposes a switch to plan `B`, run §6's migration in a fresh arena and adopt `B`. On a
    refusal (`PLN20`), keep the running plan, drop `TickInput_t`'s `B`-indexed records for neutral input, and report
    (`spec/input.md` §6).
 2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
-4. At tick 1 call `begin(self, env)` in schedule order for every instance that has one, and at a switch for those that
-   the program's `begin` ops name. Then in schedule order call `tick(self, env)` where present. `puckc` schedules instances as the world's block lists them.
-   A recording keeps the order of the plan that each of its ticks ran. A read comes after its writer (`PLN07`).
+4. In schedule order call `begin(self, env)` for the instances named by §6
+   at tick 1 or on a successful switch. Then call each available `tick(self, env)`
+   in schedule order. The schedule follows world declaration order.
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
@@ -153,11 +153,12 @@ Derive steps per block (`layout.md` §7). Emit any required `call` after that bl
 clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
 For node arena reuse see [ABI §6](abi.md).
 
-The entry from the zero digest lists a `begin` for each instance that has one, in block order. The node takes the functions
-from it and runs it at tick 1. Every other entry has those of its added instances, behind their seeds.
+The zero-digest entry lists all `begin` functions in block order. It supplies
+the ordinals for mapping and the list for tick 1. A predecessor entry lists
+only newly added instances’ `begin` operations, after their seeds.
 
 ## 7. What compose refuses
-Compose against the running predecessor. Without a migration from that arena the switch fails (`PLN10`).
+
 A truncated plan gives `PLN01` and noncanonical bytes give `PLN99`. An invalid code index or cycle gives `PLN06`.
 
 ## Example of a build key
