@@ -1,7 +1,7 @@
 namespace Puck.Laws;
 
-// Exhaustively checks effect inference across 0-to-2-hop call chains (Here, Import, Pure, Interface)
-// invoked from tick, migrate, and shader callers (spec/pir.md §4, spec/lang.md §5 and §9).
+// Checks distinct diagnostic codes for the listed expressions across all 0..=2-hop chains (Here, Import, Pure, Interface)
+// from tick, migrate and vertex shaders (spec/pir.md §4, spec/lang.md §5 and §9).
 public static class EffectLaws {
     [Flags]
     enum Fact { None = 0, Floats = 1, Node = 2, Wide = 4, Views = 8 }
@@ -32,7 +32,7 @@ public static class EffectLaws {
                     var (program, reached, outside, wider) = Program(chain, of, does);
                     program += $"state {{ n: i32 = 0 }}\n{text.Replace("$", Reached(chain, of, argument), StringComparison.Ordinal)}\n";
                     var (floats, node) = (reached.HasFlag(Fact.Floats), reached.HasFlag(Fact.Node));
-                    // Direct code reports both violations; an indirect call reports only the stricter one.
+                    // For tick and migrate, expect both float and node errors directly, only the node error through a call.
                     var want = caller == "shader" ? outside || node || (reached & (Fact.Wide | Fact.Views)) != 0 ? "E003" : ""
                         : floats && node && chain.Length == 0 ? "E001 E002" : node ? "E002" : floats ? "E001" : "";
                     want = wider ? $"E010 {want}".Trim() : want;

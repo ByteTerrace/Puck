@@ -4,19 +4,19 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks that no compiler change rejects a program that an earlier compiler accepted.
+/// Checks that the compiler still accepts each generated function marked in <c>spec/accepted.txt</c>.
 /// </summary>
 /// <remarks>
-/// Generator: <see cref="Maker"/> builds 2,000 single-expression <c>i32</c> and <c>fixed64</c> functions from seeds 0..1999,
-/// with declared ranges padded around grid-sampled extrema. Judge: <see cref="Session.Check"/> compared with the bitmask in
-/// <c>spec/accepted.txt</c>. Excludes loops, mutable state, views, vectors, structs, enums, and ranges tighter than the padding.
+/// <see cref="Maker"/> builds 2,000 <c>i32</c> and <c>fixed64</c> functions from seeds 0..=1999.
+/// Integer inputs and a grid of fixed-point inputs guide range declarations, division, square roots, indexing and casts.
+/// <see cref="Session.Check"/> tests acceptance only. The samples cannot establish safety between grid points.
 /// Keep generation deterministic so each bit keeps referring to the same program; update text only when syntax changes.
 /// </remarks>
 public static class AcceptedLaws {
     const int Programs = 2000, Together = 100;
     static string Board => Path.Combine(Paths.Root, "spec", "accepted.txt");
 
-    /// <summary>Source text of an expression and its exact reference evaluator over parameter values.</summary>
+    /// <summary>Expression text and a decimal evaluator for sampling, without fixed-point rounding.</summary>
     sealed record Code(string Text, Func<decimal[], decimal> Of);
 
     sealed class Maker(int seed) {
@@ -47,7 +47,7 @@ public static class AcceptedLaws {
             }
         }
 
-        /// <summary>Returns a single-expression function whose declared range pads the grid-sampled extrema.</summary>
+        /// <summary>Builds a one-line function using the sampled extrema of an expression.</summary>
         public string Function(string name) {
             var whole = rng.Next(4) == 0;
             var names = rng.Next(3) == 0 ? 2 : 1;
@@ -71,7 +71,7 @@ public static class AcceptedLaws {
         }
     }
 
-    /// <summary>Generates all <see cref="Programs"/> functions, checks them in batches, and records any refusal message.</summary>
+    /// <summary>Checks the generated functions in batches and keeps the last diagnostic per function.</summary>
     static (string Text, string? Wrong)[] Asked() {
         var made = Enumerable.Range(0, Programs).Select(n => (Text: new Maker(n).Function($"f{n}"), Wrong: (string?)null)).ToArray();
         Parallel.For(0, Programs / Together, part => {
@@ -81,8 +81,8 @@ public static class AcceptedLaws {
             Assert.True(found.Count < Diagnostics.Most, $"batch hit diagnostic limit ({Diagnostics.Most}); some refusals may be dropped");
             foreach (var d in found) {
                 var line = d.Source.Position(d.Span.Start).Line - 2;
-                // Any non-range diagnostic means the generator produced invalid source.
-                Assert.True(line >= 0 && d.Code[0] == 'R', $"unexpected non-range diagnostic:\n{d}\n{(line < 0 ? "" : made[at + line].Text)}");
+                // Expect only range diagnostics on generated function lines, never on the module header.
+                Assert.True(line >= 0 && d.Code[0] == 'R', $"expected a range diagnostic on a generated function, got:\n{d}\n{(line < 0 ? "" : made[at + line].Text)}");
                 made[at + line].Wrong = $"{d.Code} {d.Problem}";
             }
         });

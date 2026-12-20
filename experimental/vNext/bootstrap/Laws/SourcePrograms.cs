@@ -6,12 +6,10 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Differential law for random two-module .puck programs (Kit and Fuzz, spec/lang.md §10).
-// Generator: Generator builds ticks, raw-struct node functions, and array-walking node functions, then applies
-// Diagnostics.Apply iteratively (up to 80 rounds) until they compile. Judge: PIR Interpreter (linked, inlined, and
-// Lowering.Believed) versus native x86-64 code (un-inlined and inlined) over 6 initial states, plus odd == 0 verifying
-// match arms and enum payloads against ==. Excludes shaders/floats, dynamic views/slices, world/node composition,
-// migrations, and programs whose edits fail to converge.
+// Generate Kit and Fuzz (spec/lang.md §10) and require compilation within 80 rounds of edits. For 6 initial
+// states, compare final memory from linked PIR with inlined PIR, PIR with range checks and both native builds.
+// Compare native return values with linked PIR for work and run. In linked PIR, odd flags mismatches between
+// executed matches and equality checks on variants and payloads. No shaders, migrations or world composition.
 public static class SourcePrograms {
     // Enum or flag set definition: underlying integer type, variant/flag values, and whether explicitly numbered.
     sealed record Names(string Whole, (string Name, BigInteger Number)[] Values, bool Said = true);
@@ -78,7 +76,7 @@ public static class SourcePrograms {
         string Any(string named) => Named[named] is var of && (named != "Mask" || rng.Next(4) != 0) ? $"{Said(named)}.{of.Values[rng.Next(of.Values.Length)].Name}"
             : $"{Said(named)}({Pick("0", "1", "5", $"{High(of.Whole)}", $"{Low(of.Whole)}")})";
 
-        // Array index using an enclosing loop counter or a masked/clamped u32.
+        // Use a loop index, literal, masked u32 or capped u8/u32. Compiler edits repair unproved bounds.
         string Index(int count) {
             var near = scope.Where(v => v.Name[0] == 'i').Select(v => v.Name).ToList();
             if (near.Count > 0 && rng.Next(5) != 0) {
@@ -211,7 +209,7 @@ public static class SourcePrograms {
         // Payload variant names and types for Kit.Case.
         static readonly (string Name, string Type)[] Cases = [("small", "i8"), ("half", "i16"), ("whole", "u32"), ("long", "i64"), ("wide", "i128"), ("part", "fixed32"), ("real", "fixed64"), ("spot", "fixed64x2"), ("flag", "bool"), ("tone", "Hue"), ("duo", "Duo")];
 
-        // Round-trips a payload variant through Kit.same/Kit.again and verifies the extracted payload matches.
+        // Check that a payload survives construction and extraction, sometimes via Kit.same or Kit.again.
         void Kept() {
             var (name, type) = Cases[rng.Next(Cases.Length)];
             var n = next++;
@@ -269,10 +267,10 @@ public static class SourcePrograms {
                 }
                 case 7: {
                     var n = $"i{next++}";
-                    // Integer ranges default to u32, or i32 when either endpoint is negative (spec/lang.md §4).
+                    // With two untyped integer endpoints the counter defaults to u32, or i32 if either is negative (spec/lang.md §4).
                     var signed = rng.Next(4) == 0;
                     var (from, to) = signed ? (Pick("-4", "-1", "1 - 3"), Pick("-1", "2", "5")) : (Pick("0", "1", "2", own + "b"), Pick("3", "5", own + "b", own + "c", "(" + own + "b | 15)"));
-                    // Missing bounds default to 1024, which makes nested loops slow in the interpreter.
+                    // The R009 edit inserts bound 1024. Two such nested loops can cost minutes in the interpreter.
                     Line($"for {n} in {from}..{to}{(signed || (char.IsDigit(from[0]) && char.IsDigit(to[0])) ? Pick("", Bound(4), Bound(7)) : Pick(Bound(4), Bound(7)))} {{");
                     loops++;
                     scope.Add((n, signed ? "i32" : "u32", false));
@@ -368,7 +366,7 @@ public static class SourcePrograms {
             }
             Named["Hue"] = Numbered(rng.Next(1, 6));
             Named["Mask"] = Bits();
-            // Use binary search dispatch for Phase enums with more than 16 variants.
+            // More than 16 matched variant numbers exercise binary search in Checker.Arms.
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
             sb.Append("raw module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append(Maker("Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
@@ -389,7 +387,7 @@ public static class SourcePrograms {
             Code("f");
             Line($"return {Gives()}");
             if (node) {
-                // Cache scalar struct members in locals; access arrays in place.
+                // Copy non-array Room members into locals and write them back on fall-through. Access arrays in place.
                 sb.Append($"}}\nexport fn work(p: ptr) -> i64 {{\n{string.Concat(fields.Select(f => $"  var m{f.Name} = Room(p).{f.Name}\n"))}");
                 memory = true;
                 Code("m");
@@ -416,7 +414,7 @@ public static class SourcePrograms {
     static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
         ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
-    // Enumerates scalar field offsets and types in state or Room, with optional enum metadata.
+    // Enumerate scalar leaves of Fields and the Room arrays, with variant values for enums. Skip state arrays.
     static IEnumerable<(int At, PType Type, Names? Names)> Leaves(ModuleProduct product, ModuleProduct kit, Dictionary<string, Names> named, bool ticks) {
         var (pair, duo) = (product.Symbol!.Placement("Pair"), kit.Symbol!.Placement("Duo"));
         IEnumerable<(int, PType, Names?)> Of(int at, string type) => named.TryGetValue(type, out var of) ? Of(at, of.Whole).Select(l => (l.Item1, l.Item2, type == "Mask" ? null : of)) : type switch {
@@ -465,7 +463,7 @@ public static class SourcePrograms {
             }
             var c = Compiled();
             for (var round = 0; round < 80 && !c.Succeeded; round++) {
-                // Edits should stay local; reject runaway expansion beyond 4x original length.
+                // Before each edit round, require the source to be shorter than four times its original length.
                 Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: edits grew source from {first} to {text.Length} chars at {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
                 var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
                 if (next == text) break;
@@ -480,14 +478,14 @@ public static class SourcePrograms {
             using var native = Native.Load(linked, [entry]);
             var inlined = Compiler.Inliner.Run(linked, [entry]);
             using var whole = Native.Load(inlined, [entry]);
-            // Instrument every inferred range with a runtime check (Lowering.Believed).
+            // Add runtime checks for inferred integer and fixed-point ranges (Lowering.Believed).
             var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
             var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);
             static IEnumerable<Prove> Facts(Module m) => m.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Prove>();
             // Linker preserves instruction order, so zipping maps each linked Prove back to its source expression.
             var beliefs = Facts(own.Module).Concat(Facts(others.Module)).Zip(Facts(believed), (was, now) => (now, Of: own.Beliefs.GetValueOrDefault(was) ?? others.Beliefs.GetValueOrDefault(was)))
                 .Where(x => x.Of is not null).ToDictionary(x => x.now, x => x.Of!, (IEqualityComparer<Prove>)ReferenceEqualityComparer.Instance);
-            Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "linked Prove count does not match unlinked Belief count");
+            Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "linked range checks mapped to expressions");
             var leaves = Leaves(product, kit, generator.Named, entry != "work").ToList();
             var bytes = entry != "work" ? (product.State.Size + 15) / 16 * 16 : product.Symbol!.Placement("Room").Size;
             var odd = entry != "work" ? product.State.Locate("odd").Offset : product.Symbol!.Placement("Room").Offsets["odd"];
@@ -503,7 +501,7 @@ public static class SourcePrograms {
                         : run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
                     for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(bits >> (8 * i));
                 }
-                // tick passes (state, input); work/run pass (state).
+                // tick takes (self, env), with env zero here. work takes a Room pointer and run takes a state pointer.
                 BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>
                     new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
                 long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);

@@ -6,16 +6,16 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 // Differential test for individual CPU PIR instruction forms accepted by Verifier.
-// Generator: enumerates every operation, mode, scalar kind, lane count, broadcast, and conversion with all-register
-// and per-operand constant variants (12 edge-weighted cases each). Judge: PIR Interpreter versus native x86-64 code.
-// Excludes ptr, float16, crossed-bound clamp (FIX04), memory/atomics, and multi-instruction control flow.
-// X64Programs covers instruction combinations; this file verifies every individual form.
+// Try arithmetic, comparison, select, clamp, conversion and lane templates on edge-biased inputs.
+// Compare results in memory with the PIR interpreter, treating all NaNs as equal. Test comparisons both as
+// values and branches. By default try 12 cases per variant, skipping FIX04. Excludes ptr and float16 operands,
+// atomics and general control flow. X64Programs tests combinations.
 public static unsafe class X64Forms {
     const int Place = 64, Result = 3 * Place, Bytes = 4 * Place;
 
     // Instruction template %r = ... over operands x, y, z; Fit specifies required preconditions.
     sealed record Form(string Name, string Line, PType Type, PType[] Operands, Fit Fit) {
-        // Operand index emitted as a constant, or -1 for all registers.
+        // Operand index emitted as a constant, or -1 to load all operands from memory.
         public int Fixed { get; init; } = -1;
         public bool Branches { get; init; }
     }
@@ -136,7 +136,7 @@ public static unsafe class X64Forms {
         var first = Lanes(f.Operands[0], _ => f.Fit switch {
             Fit.Twin => BigInteger.Max(Any(rng, f.Operands[0].Element), Limits(f.Operands[0].Element).Low + 1),
             Fit.Divisor when f.Operands[0].IsInt && f.Operands[0].IsSigned => BigInteger.Max(Any(rng, f.Operands[0].Element), Limits(f.Operands[0].Element).Low + 1),
-            // Integer values representable by the target type, plus nearby fractional values.
+            // Sample fixed-point inputs whose floor and nearest integer fit the target type.
             Fit.Whole => Limits(f.Type.Element) is var (low, high) && Limits(f.Operands[0].Element) is var (least, most) ? From(rng, BigInteger.Max(least, low * 65536), BigInteger.Min(most, (high * 65536) + 32767)) : 0,
             _ => Any(rng, f.Operands[0].Element),
         });
@@ -151,7 +151,7 @@ public static unsafe class X64Forms {
         })).ToArray();
         if (f.Fit == Fit.Exact) {
             var op = Enum.Parse<Arith>(f.Line[..3], true);
-            // Match operand lengths when one side broadcasts a scalar; sub is not commutative.
+            // Choose the broadcast scalar first, then fit each opposite lane. For subtraction preserve operand order.
             if (rest[0].Length >= first.Length) {
                 var b = f.Operands[0].Lanes == f.Operands[1].Lanes || op != Arith.Sub ? first : [Any(rng, f.Operands[0].Element)];
                 first = b;
@@ -174,7 +174,7 @@ public static unsafe class X64Forms {
         1 => rng.Next(-1000, 1000) / 8f,
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
-    // Verifier-accepted forms, expanded below into all-register and per-operand constant variants.
+    // Test each standing form with memory inputs, then make one operand at a time a constant.
     static readonly Lazy<List<Form>> Standing = new(() => {
         // Skip vector forms when the matching scalar form is already rejected.
         var none = new HashSet<string>(StringComparer.Ordinal);

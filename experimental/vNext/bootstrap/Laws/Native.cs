@@ -5,8 +5,8 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Maps emitted x86-64 code (text RX, tables R) with binding slots and data cells, entered via each
-// function's generated inbound ABI thunk for this platform.
+// Map emitted x86-64 code (text RX, tables R), binding slots and data cells until Dispose.
+// Call uses a generated platform thunk. Puck enters the function body through a shared trampoline.
 public sealed unsafe partial class Native : IDisposable {
     public static Convention Platform => OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
 
@@ -82,7 +82,7 @@ public sealed unsafe partial class Native : IDisposable {
         Laws.Enter.Fits(function, takes[function], a.Length);
         return Laws.Enter.Puck(Body(function), a);
     }
-    // Invokes a function pointer using the platform ABI; all arguments are passed as 64-bit values.
+    // Call through the platform ABI with up to eleven 64-bit arguments.
     public static long Call(nint f, long[] a) => a.Length switch {
         0 => ((delegate* unmanaged<long>)f)(),
         1 => ((delegate* unmanaged<long, long>)f)(a[0]),

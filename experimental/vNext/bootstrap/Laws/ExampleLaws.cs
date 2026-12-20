@@ -8,7 +8,8 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Runs every example block in src/ in both the bounded PIR interpreter and native x86-64 code.
+// Check examples in the node and host stub source sets against their assertions in bounded PIR and native x86-64.
+// Skip the native run if interpretation throws.
 public static class ExampleLaws {
     const long Most = 10_000_000;
 
@@ -87,7 +88,7 @@ public static class ExampleLaws {
         return wrong;
     }
 
-    // path ends with the example's starting line; report stores the offset relative to it.
+    // The report counts lines from 1 at the example's starting line in path.
     static string Failure(string path, byte[] report) {
         var begins = path.LastIndexOf(':');
         var where = $"{path[..begins]}:{int.Parse(path[(begins + 1)..]) - 1 + BinaryPrimitives.ReadUInt32LittleEndian(report.AsSpan(ExampleReport.Line))}";
@@ -97,7 +98,7 @@ public static class ExampleLaws {
         return $"{where} ({Value(ExampleReport.Left)} == {Value(ExampleReport.Right)})";
     }
 
-    // Run native code in a child process so a raw-memory trap leaves the failing line in the mapped report.
+    // A child process keeps the last reported line available to the parent even after a native trap.
     // Only the example's reachable PIR is passed across, with no world, host, or external imports.
     static string? NativeFailure(Module pir, string name, string path) {
         var directory = Scratch.Fresh("example");

@@ -8,23 +8,22 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Checks execution counts and order against an independent AST interpreter (Walker) for spec/lang.md §4.
-// Generator: Writer builds random control-flow trees (up to 40 nodes: if, for, while, match, break, continue,
-// return, and side-effecting calls). Judge: Walker vs PIR Interpreter and native x86-64 code over 16 inputs per
-// program, shrunk with Smaller. Excludes unbounded loops, view bounds exits, cross-module calls, and structs.
-// Every step folds into a running hash so a missing, repeated, or reordered step changes the final state.
+// A lowering error can fool both PIR and native code. Compare both with Walker on 16 inputs per program
+// (spec/lang.md §4). Writer budgets 40 statement choices each for part and main, plus exits. Smaller shrinks
+// failures. The final variable and memory word hash steps and side effects, so different paths can collide.
+// Covers bounded loops and local calls, excluding view bounds exits and cross-module calls.
 public static class FlowLaws {
     abstract record Node;
-    // Updates n = wrap(n * 31 + k), or uses the innermost loop counter when Counter is true.
+    // Updates n = wrap(n * 31 + k). Counter substitutes the innermost for index when available.
     sealed record Step(int K, bool Counter) : Node;
     sealed record If(Ask When, Node[] Then, Node[] Else) : Node;
-    // Loops from From to To (or to n & 7 evaluated at loop entry), capped at Most iterations.
+    // Visit From up to but excluding To (default n & 7 at entry). If the count exceeds Most, return n before iterating.
     sealed record For(int From, int? To, int Most, Node[] Body) : Node;
     sealed record While(Ask When, int Most, Node[] Body) : Node;
     sealed record Match(int[][] Arms, Node[][] Bodies, Node[]? Other) : Node;
     sealed record Go(string How) : Node;
     sealed record Part : Node;
-    // Updates n with count(p, a) or count(p, b); only the selected branch executes.
+    // Add count(p, a) to n with wrap or XOR n with count(p, b). Only the selected call runs.
     sealed record Either(Ask When, int A, int B) : Node;
 
     abstract record Ask;
@@ -193,7 +192,7 @@ public static class FlowLaws {
         }
     }
 
-    // Returns null if Walker, PIR, and native code agree; "" if shrinking caused A005/A006; otherwise the mismatch.
+    // Returns null on agreement, "" for A005/A006 alone (possible after shrinking), otherwise the failure.
     static unsafe string? Fault(Node[] part, Node[] main, int seed) {
         var sb = new StringBuilder("raw module Flow\nenum Six: u8 { k0 = 0 k1 = 1 k2 = 2 k3 = 3 k4 = 4 k5 = 5 }\n");
         sb.Append("fn count(p: ptr, k: u64) -> u64 {\nlet now = wrap(load(u64, p) * 33 + k)\nstore(u64, p, now)\nreturn now\n}\nfn note(p: ptr, k: u64) -> bool { return count(p = p, k = k) & 1 == 1 }\n");

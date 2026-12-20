@@ -8,13 +8,13 @@ namespace Puck.Laws;
 /// Independent interpreter for target-1 SPIR-V modules, written directly from SPIR-V 1.6 opcode definitions.
 /// </summary>
 /// <remarks>
-/// Used to separate compiler bugs from device-run failures: if this interpreter disagrees with PIR (<see cref="GpuMeaning"/>),
-/// the emitter has a bug; if both agree and a device differs, investigate the device run (driver, hardware, test harness,
-/// or our reading of Vulkan's precision rules). Unlike existing CPU SPIR-V runners (Talvos, last released in 2019;
-/// SwiftShader and Mesa lavapipe), this interpreter returns intervals for every result left open by the specification.
+/// Compare with <see cref="GpuMeaning"/> without a device. Disagreement calls for checking both interpreters
+/// and the emitter. Agreement leaves shared assumptions and the device run to investigate.
+/// A CPU run through Talvos, SwiftShader or Mesa lavapipe gives one outcome. Here <see cref="May"/> models
+/// a range of possible outcomes and leaves some lanes unconstrained.
 /// </remarks>
 public sealed class SpirVMeaning {
-    // Raised when the SPIR-V module violates a rule that produces poison or undefined behavior.
+    // Reports invalid operations or exhaustion of the interpreter's block budget.
     public sealed class Undefined(string message) : Exception(message);
 
     readonly record struct Inst(int Op, uint[] W);
@@ -70,7 +70,7 @@ public sealed class SpirVMeaning {
         var visited = 0;
         void Path(uint label, uint from, Dictionary<uint, May[]> values, Dictionary<uint, (uint Type, int Offset)> places, Dictionary<uint, May[]> outputs) {
             while (true) {
-                if (++visited > 1_000_000) throw new Undefined("a million blocks run, and no end: a loop has lost its bound");
+                if (++visited > 1_000_000) throw new Undefined("SPIR-V interpretation exceeded 1,000,000 block visits across all paths");
                 var arriving = new List<(uint, May[])>();
                 foreach (var i in blocks[label]) {
                     May[] V(uint id) => constants.TryGetValue(id, out var c) ? c : values[id];

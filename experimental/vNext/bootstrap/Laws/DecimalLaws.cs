@@ -4,12 +4,12 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks that a decimal literal infers its type only from expressions it interacts with (spec/lang.md §3).
+/// Checks whether changing an unrelated parameter changes the inferred type of a decimal literal.
 /// </summary>
 /// <remarks>
-/// Perturbs every function in <c>src/std</c> by adding an unused <c>float32</c> or <c>fixed64</c> parameter and by flipping
-/// each existing <c>fixed64</c>/<c>float32</c> parameter to the other type. Unreferenced decimal literals must keep their
-/// inferred type, or the perturbed function must be rejected.
+/// For each function body in <c>src/std</c>, add an unused parameter alongside test literals or switch a
+/// <c>fixed64</c> or <c>float32</c> parameter to the other type. Skip changes with a diagnostic in the function.
+/// Compare paired literals outside statements that <see cref="Apart"/> links to the parameter by name.
 /// </remarks>
 public static class DecimalLaws {
     /// <summary>Injected statements containing decimal literals whose types are fixed by annotation or suffix.</summary>
@@ -55,18 +55,18 @@ public static class DecimalLaws {
                 foreach (var (first, second) in Apart(was, parameter).Zip(Apart(now, parameter))) {
                     var (line, column) = was.Tree.Source.Position(first.Span.Start);
                     var (one, two) = (types.GetValueOrDefault(first.Span), others.GetValueOrDefault(second.Span));
-                    Assert.True(one == two, $"{x.Source.Path}:{line}:{column}: decimal {first.Text} inferred as {one}, but as {two} after adding unrelated {how}:\n{was.Text}");
+                    Assert.True(one == two, $"{x.Source.Path}:{line}:{column}: decimal {first.Text} inferred as {one}, but as {two} with {how}:\n{was.Text}");
                     Interlocked.Increment(ref kept);
                 }
             }
         });
-        Console.WriteLine($"front/decimals: {asked} signatures perturbed, {refused} rejected, {kept} unreferenced decimals kept their type");
+        Console.WriteLine($"front/decimals: {asked} signatures perturbed, {refused} rejected, {kept} unrelated decimals kept their type");
         Assert.True(kept > 0 && refused > 0, "expected both preserved decimals and rejected perturbations");
     }
 
     static List<Syntax> Functions(Source source) => [.. Parser.Parse(source, new Diagnostics()).Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Function)).Where(f => f.Child(SyntaxKind.Block) is not null)];
 
-    /// <summary>Returns the inferred type of each decimal literal in the function's module and sets <paramref name="refused"/> if checking reports an error in the function.</summary>
+    /// <summary>Returns the module's recorded decimal types and flags any diagnostic within the function.</summary>
     static IReadOnlyDictionary<Span, Ty> Types(Syntax f, IReadOnlyDictionary<string, ModuleInterface> faces, out bool refused) {
         var module = f.Tree.Root.All(SyntaxKind.Module).First(m => m.Span.Start <= f.Span.Start && f.Span.End <= m.Span.End);
         var d = new Diagnostics();
@@ -75,7 +75,7 @@ public static class DecimalLaws {
         return symbol.Decimals;
     }
 
-    /// <summary>Returns decimal literals in statements that do not reference <paramref name="parameter"/> or any variable derived from it.</summary>
+    /// <summary>Collects decimals outside statements that use the parameter or names marked by earlier statements.</summary>
     static List<Syntax> Apart(Syntax f, string parameter) {
         var (touched, apart) = (new HashSet<string>(StringComparer.Ordinal) { parameter }, new List<Syntax>());
         static IEnumerable<Syntax> All(Syntax s) => s.Nodes.SelectMany(All).Prepend(s);

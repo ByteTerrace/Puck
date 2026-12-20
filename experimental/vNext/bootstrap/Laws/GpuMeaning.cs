@@ -17,7 +17,7 @@ public sealed class GpuMeaning(Module module) {
         return Region(f.Body.Body, env);
     }
 
-    // Executes a region and returns terminator values; a loop terminator appends its continue condition last.
+    // Return terminator values, appending a next instruction's continue condition only when present.
     May[][] Region(Seq<Instr> body, Dictionary<string, May[]> env) {
         foreach (var i in body) {
             switch (i) {

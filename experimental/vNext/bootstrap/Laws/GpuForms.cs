@@ -5,8 +5,8 @@ using Puck.SpirV;
 
 namespace Puck.Laws;
 
-// Enumerates every GPU-subset PIR instruction form (operation, mode, scalar kind, lane count, and broadcast shape)
-// accepted by both Verifier and SpirV.Backend, wrapping each in the GpuPrograms harness so GpuValueLaws judges it.
+// Enumerate arithmetic, conversion, comparison, select, clamp and vector templates for 1..=4 lanes.
+// GpuValueLaws checks those accepted by Verifier and SpirV.Backend. Control flow and calls use GpuPrograms.
 public static class GpuForms {
     // One instruction form and its PIR template (%r = ...) over named operands.
     sealed record Form(string Name, PType Result, string Line, (string Name, PType Type, string How)[] Operands);
@@ -25,7 +25,7 @@ public static class GpuForms {
                     foreach (var mode in Enum.GetValues<Mode>()) {
                         foreach (var (a, b) in Shapes(k, lanes)) {
                             var word = Word(op) + (mode == Mode.Proved ? "" : "." + Word(mode));
-                            // Keep proved 32-bit add/sub/mul operands small enough to avoid overflow.
+                            // Limit proved operands to 15 bits, except the u32 minuend, which must be at least 32768.
                             var small = mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul && k is Kind.I32 or Kind.U32;
                             string[] ways = op is Arith.Shl or Arith.Shr ? ["0", "1", "31"] : op is Arith.Div or Arith.Rem && t.IsInt ? t.IsSigned ? ["3", "-2", "2147483647", "-2147483648"] : ["1", "3", "65536", "4294967295"] : [""];
                             foreach (var way in ways) {

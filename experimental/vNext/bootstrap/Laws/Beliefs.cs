@@ -6,10 +6,10 @@ using Range = Puck.Compiler.Range;
 
 namespace Puck.Laws;
 
-// Tracks which checker range-narrowing rules were checked at runtime (Lowering.Believed) and whether values
-// reached each endpoint of the inferred range; an unreached endpoint would miss an unsound tightening.
+// Counts endpoint hits by rule across non-singleton ranges checked at runtime (Lowering.Believed).
+// Hits at both ends may come from different expressions.
 public sealed class Beliefs {
-    // One entry per rule that narrows an inferred range below the full type (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).
+    // Rule categories tracked by the range laws (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).
     public static readonly string[] Rules = [
         "name", "field or counter narrowed", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "rotl", "rotr", "not", "min", "max", "add.wrap", "sub.wrap", "mul.wrap", "add.sat", "sub.sat", "mul.sat",
         "fixed64 add", "fixed64 sub", "fixed64 mul", "fixed64 div", "fixed64 min", "fixed64 max", "fixed64 neg", "fixed64 abs", "fixed64 clamp", "abs", "popcount", "lzcnt", "tzcnt", "bswap", "clamp", "if",
@@ -56,7 +56,7 @@ public sealed class Beliefs {
     }
 
     public IEnumerable<string> Unseen => Rules.Where(r => !rules.ContainsKey(r));
-    // Rules where at least one endpoint of the inferred range was never reached.
+    // Observed rules missing a low or high hit across all their ranges.
     public IEnumerable<string> Short => Rules.Where(r => rules.TryGetValue(r, out var t) && (t.Low == 0 || t.High == 0));
 
     public override string ToString() {

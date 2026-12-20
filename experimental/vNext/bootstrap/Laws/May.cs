@@ -5,29 +5,30 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Represents the allowed values for one lane of a GPU value: an exact integer or <c>bool</c>, or a Vulkan-permitted
-/// <c>float32</c> interval <c>[Low, High]</c> (with <c>+0</c> and <c>-0</c> treated as equal).
-/// When <c>Known</c> is false, any result is allowed (after infinity, NaN, or an unbounded operation).
+/// Models one lane as an exact integer or boolean, a conservative <c>float32</c> interval
+/// <c>[Low, High]</c> (both zeros equal), or unknown. Unknown lanes accept any bits, for example after
+/// non-finite results or a merge of distinct integers.
 /// </summary>
 /// <remarks>
-/// Uses acceptance intervals from the WebGPU CTS (<c>gpuweb/cts</c>, <c>docs/fp_primer.md</c>) against the Vulkan
-/// appendix ("Vulkan Environment for SPIR-V", "Precision and Operation of SPIR-V Instructions"):
+/// Follows the WebGPU CTS interval method (<c>gpuweb/cts</c>, <c>docs/fp_primer.md</c>). The model uses
+/// Vulkan's "Precision and Operation of SPIR-V Instructions" with these allowances
 /// <list type="bullet">
 /// <item><c>+</c>, <c>-</c>, <c>*</c>, and integer-to-float conversion are correctly rounded in a device-chosen mode
 /// (exact if representable, otherwise either adjacent <c>float32</c>);</item>
-/// <item><c>/</c> is within 2.5 ULP of the exact quotient for divisors with magnitude in <c>[2^-126, 2^126]</c>;</item>
-/// <item>negation, absolute value, min, max, and comparisons are exact;</item>
+/// <item><c>/</c> uses 2.5 ULP for divisor magnitudes in <c>[2^-126, 2^126]</c>, widening and rounding outwards. Outside that range the result is unknown.</item>
+/// <item>Square root expands each endpoint by two float steps, with a lower bound of zero. A negative input bound gives unknown.</item>
+/// <item>Negation, absolute value, min, max and comparisons use exact endpoint comparisons.</item>
 /// <item>subnormals may flush to zero as inputs or outputs;</item>
 /// <item>without <c>SignedZeroInfNanPreserve</c> (not required by target 1), infinities, NaNs, and zero signs are unconstrained.</item>
 /// </list>
-/// Bounds apply per operation. Without <c>NoContraction</c>, a device may reassociate operations under exact-arithmetic
-/// rules, removing per-operation bounds; see <see cref="SpirVMeaning.Precise"/>.
+/// Bounds apply per operation. Without <c>NoContraction</c>, reassociation can invalidate a bound
+/// for the expression as written. See <see cref="SpirVMeaning.Precise"/>.
 /// </remarks>
 public readonly record struct May(bool Known, bool Real, BigInteger Whole, float Low, float High) {
     public static readonly May Nothing = default;
     public static May Of(BigInteger whole) => new(true, false, whole, 0, 0);
 
-    // Returns a float32 interval, extending to zero if either endpoint is subnormal.
+    // Include zero for subnormal endpoints. Non-finite endpoints give Nothing.
     public static May Between(float low, float high) {
         if (!float.IsFinite(low) || !float.IsFinite(high)) return Nothing;
         const float Least = 1.17549435e-38f;  // 2^-126, smallest normal float32 magnitude
@@ -47,13 +48,13 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
         var f = BitConverter.UInt32BitsToSingle(bits);
         return f >= Low && f <= High;  // NaN compares false; -0 == 0
     }
-    // Returns the hull of this interval and o.
+    // Merge floating-point intervals by their hull. Unequal integers or an unknown operand give Nothing.
     public May Or(May o) => !Known || !o.Known ? Nothing
         : Real ? Between(Math.Min(Low, o.Low), Math.Max(High, o.High))
         : Whole == o.Whole ? this : Nothing;
     // Returns whether every value allowed by this interval is also allowed by o.
     public bool Within(May o) => !o.Known || (Known && Real == o.Real && (Real ? Low >= o.Low && High <= o.High : Whole == o.Whole));
-    // Count of representable float32 values in this interval (1 for exact values).
+    // Count representable values in a known float32 interval, counting both zeros once. Otherwise return 1.
     public long Width => Real ? Place(High) - Place(Low) + 1 : 1;
     static long Place(float f) => BitConverter.SingleToInt32Bits(f) is var b && b < 0 ? -(long)(b & int.MaxValue) : b;
 
@@ -68,7 +69,7 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
         return (side > 0 ? MathF.BitDecrement(f) : f, side < 0 ? MathF.BitIncrement(f) : f);
     }
 
-    // Exact sum of two float32 values as a double plus error term (Knuth's TwoSum).
+    // Bracket the exact sum using a double and its residual (Knuth's TwoSum).
     static (float Down, float Up) Sum(float a, float b) {
         double x = a, y = b, s = x + y;
         var t = s - x;
@@ -88,7 +89,7 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
     public static May operator *(May a, May b) => Hull(a, b, Product);
     public static May operator -(May a) => a.Known ? Between(-a.High, -a.Low) : Nothing;
 
-    // 2.5 ULP around the exact quotient, computed with double precision.
+    // Enclose 2.5 ULP around each corner quotient, widening for double error and rounding outwards.
     public static May operator /(May a, May b) {
         const float Least = 1.17549435e-38f, Most = 8.50705917e37f;  // 2^-126 and 2^126
         if (!a.Known || !b.Known || (b.Low <= 0 && b.High >= 0) || Math.Min(Math.Abs(b.Low), Math.Abs(b.High)) < Least || Math.Max(Math.Abs(b.Low), Math.Abs(b.High)) > Most) {
@@ -105,7 +106,7 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
 
     static float Down(float f, double v) => f > v ? MathF.BitDecrement(f) : f;
     static float Up(float f, double v) => f < v ? MathF.BitIncrement(f) : f;
-    // Min/max return one operand unchanged.
+    // Bound min/max by applying the operation to corresponding endpoints.
     public static May Least(May a, May b) => a.Known && b.Known ? Between(Math.Min(a.Low, b.Low), Math.Min(a.High, b.High)) : Nothing;
     public static May Greatest(May a, May b) => -Least(-a, -b);
     public static May Root(May a) => !a.Known || a.Low < 0 ? Nothing :

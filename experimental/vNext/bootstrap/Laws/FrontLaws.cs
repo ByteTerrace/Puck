@@ -271,7 +271,7 @@ public static partial class FrontLaws {
         ("R008", View, "BODY", "struct Huge { a: [u32; 1073741824] }\nexport fn f(h: &Huge) -> u64 { return size(h.a) }"),
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
         ("R012", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
-        // Optional values and diverging else branches.
+        // Optional values, payload variants and an else branch that fails to leave.
         ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "export fn f(a: fixed64, b: fixed64) -> fixed64 { let d = b - a else { return 0 } return d }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"), ("E014", View, "BODY", "struct Unit { n: u32 }\nfn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }"),
         ("T039", View, "BODY", "enum At { shelf deck(u8) }\nfn f(at: At) -> bool { return at == .deck }"),
         ("A011", View, "BODY", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
@@ -299,7 +299,7 @@ public static partial class FrontLaws {
         ("E011", View, "BODY", "struct Named { name: [u8; 64] }\nfn f(box: &Box) { let mine = stack(Named) box.view = mine.name }"),
     ];
 
-    // Apply all edits including placeholders that puckc check --fix skips.
+    // Try non-overlapping edits including suggestions and placeholders that puckc check --fix skips.
     internal static (string Text, Compiled Last, int Rounds) Fixed(string text) {
         var c = Compile(text);
         var rounds = 0;
@@ -341,7 +341,7 @@ public static partial class FrontLaws {
                 Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix should apply meaning-preserving edit for: {to}");
             }
             if (code is "R001" or "R006" or "R007" or "R009" or "R015" or "R018" or "S005" or "S008" or "T021" or "W001" or "W002" or "W006" || to == "count = height height = clamp") {
-                Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must not auto-apply edit that changes semantics: {to}");
+                Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must not apply a proposed edit here: {to}");
                 if (code == "R015") {
                     var message = c.All.Single().Message;
                     if (to.Contains("-0.1")) Assert.True(message.Problem.Contains("0..=1") && message.Note!.Contains("-0.1..=1.2"), $"R015 diagnostic must show declared and inferred ranges: {message}");
@@ -354,7 +354,7 @@ public static partial class FrontLaws {
             var (after, last, rounds) = Fixed(text);
             Assert.True(last.All.Count == 0, $"edits did not yield a valid program after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
         }
-        // Calls taking or returning u64x4 must inline transitively, or fail with R013 naming the reason.
+        // Expect no diagnostics for the nested u64x4 calls, or R013 for a stack allocation or the inlining limit.
         const string Through = "raw module Four\nfn mixed(v: u64x4) -> u64x4 { WORK return v ^ (v >> 7) }\nfn twice(v: u64x4) -> u64x4 { return mixed(v = mixed(v = v)) }\nexport fn f(p: [u8; 32]) -> u64 { return twice(v = load(u64x4, p)).x }\n";
         foreach (var (work, says) in new[] { ("", null), ("let room = stack(16) store(u64, room, v.x)", "'f' calls 'mixed', which takes or gives a u64x4 and so has its body put there; it has a stack"), (string.Concat(Enumerable.Range(0, 1200).Select(i => $"store(u64, address(far), {i}) ")), "that would pass 2048 operations") }) {
             var late = new Session().Compile([new Source("four.puck", Through.Replace("WORK", work) + "cell far\n")], true).Diagnostics.ToList();

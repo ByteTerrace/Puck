@@ -5,11 +5,11 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Differential test for random PIR modules (McKeeman 1998).
-// Generator: builds 200 modules (half sim/pure, half node with float32, stack buffers, atomics, bswap, and callptr);
-// a quarter of instructions target optimizer patterns (Generator.Shape). Judge: PIR Interpreter versus un-inlined,
-// inlined, and callee-saved register-checked (Native.Watched) x86-64 code over 4 states, plus Untouched page guards;
-// failures shrink via Reduce (Zeller & Hildebrandt 2002). Excludes multi-module linking, external OS calls, unit64, and float16.
+// Compare random PIR with x86-64 (McKeeman 1998). By default generate 200 modules, each equally likely
+// to use sim/pure or node code. Instruction chooses Shape with probability 1/4. Node cases can include
+// float32, stack buffers, atomic operations and indirect calls. No OS calls, unit64 or float16.
+// For four inputs compare returns and 512 bytes of memory with ordinary and inlined code. The watched run
+// checks returns and register preservation only. Reduce drops lines while any mismatch persists.
 public static class X64Programs {
     sealed class Generator(Random rng) {
         static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed64", "fixed32", "bool", "fixed64x2", "i32x3", "i128x2", "u32x4", "u32x4", "u64x4", "u64x4"];
@@ -88,7 +88,7 @@ public static class X64Programs {
         static bool IsFloat(string t) => Element(t) == "float32";
         static bool IsScalar(string t) => t == Element(t) && Buffer(t) == 0;
 
-        // Replace NaN with 1.0 before storing to memory because hardware NaN bit patterns vary.
+        // Replace scalar float32 NaNs with 1 before storing because hardware NaN bit patterns vary.
         string Kept(string t) {
             var v = Value(t);
             if (t != "float32") return v;
@@ -102,8 +102,8 @@ public static class X64Programs {
             return Def("u32", $"prove %{low}, 0, {most}");
         }
 
-        // Patterns targeting backend optimizations: scaled addressing, CSE, read-modify-write, power-of-two constants,
-        // counted loops, identical branches, dead-arm memory guards (Untouched), and bitfield/range comparisons.
+        // Exercise scaled addresses, repeated expressions, reads separated from use by a possibly aliasing store,
+        // powers of two, counted loops, identical branches, dead-arm loads and comparisons near range endpoints.
         void Shape() {
             switch (rng.Next(17)) {
                 case 0 or 1: Address(); break;
@@ -127,7 +127,7 @@ public static class X64Programs {
             }
         }
 
-        // Computes an in-bounds address using a base buffer, scaled index, and offset; null if no buffer exists.
+        // Build an in-bounds address from a buffer of at least 16 bytes, or return null if none is in scope.
         string? Address() {
             var have = scope.Where(v => Buffer(v.Type) >= 16).ToList();
             if (have.Count == 0) return null;
@@ -167,7 +167,7 @@ public static class X64Programs {
                     break;
                 }
                 case 2 when Int.Signed(Kinds.Named(type)!.Value): {
-                    // Negative offset from the end of the buffer.
+                    // Shift the base to the last possible index, then use a nonpositive offset from there.
                     p = Def($"stack{room - most * stride}", $"offset %{p} + {most * stride}");
                     count = Def(type, $"sub %{count}, %{Def(type, $"const {type} {most}")}");
                     room -= most * stride;
@@ -218,8 +218,8 @@ public static class X64Programs {
         // Count of Ways patterns emitted.
         public int Crossings { get; private set; }
 
-        // Pointer merged from two branches (stack buffer or register) with offsets near/past 2^30 (outside
-        // Compiler.Values merging) and int32 limits, often driving loop exit selection.
+        // Merge two pointers. Include small offsets, both i32 limits and steps just beyond ±2^30, where
+        // Compiler.Values stops combining offsets. In loops the same branch also decides whether to continue.
         void Ways() {
             if (!node) return;
             Crossings++;
@@ -227,7 +227,7 @@ public static class X64Programs {
             var have = scope.Where(v => Buffer(v.Type) >= 64 && v.Name != buffer).Select(v => v.Name).ToList();
             var other = have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : Def("stack64", "stack 64");
             if (rng.Next(3) != 0) {
-                // Force into a register with an opaque zero index.
+                // Add a masked-zero index to exercise register-based addressing.
                 other = Def("stack64", $"index %{other}, %{Def("u64", $"and %{Value("u64")}, %{Def("u64", "const u64 0")}")}, 8");
             }
             var (one, two) = rng.Next(2) == 0 ? (buffer, other) : (other, buffer);
@@ -251,7 +251,7 @@ public static class X64Programs {
                 Line($"%{y} = convert u64, %{near}");
                 Line($"%{apart} = sub.wrap %{x}, %{y}");
                 scope.Add((apart, "u64"));
-                // Store to observable memory so a miscompile is detected.
+                // Store the difference so a wrong displacement can affect observable memory.
                 if (memory) {
                     Line($"store %{apart}, %self + {8 * rng.Next(64)}");
                 } else if (Place("u64") is { } to) {
@@ -274,7 +274,7 @@ public static class X64Programs {
                 }
                 return;
             }
-            // Both branch pointers leave the loop so the selector handles each merged path.
+            // Keep the continuation short so the selector can duplicate it. Compare the chosen pointer and its offset after the loop.
             var (last, begun, index) = (Fresh(), Fresh(), Fresh());
             Line($"%{last}, %{begun} = loop %{index} bound {rng.Next(1, 5)} carry(%{Fresh()}: ptr = %{one}, %{Fresh()}: ptr = %{one}) -> (ptr, ptr) {{");
             Nested(() => {
@@ -366,7 +366,7 @@ public static class X64Programs {
         // Allow larger bounds on outer loops to exercise two-iteration unrolling.
         int Turns(int least, int past) => depth == 0 && rng.Next(5) == 0 ? rng.Next(15, 33) : rng.Next(least, past);
 
-        // Conditional with identical arms followed by a second branch on the same condition.
+        // Emit identical arms, then sometimes retest the condition after a possible memory operation.
         void Twins() {
             var (c, give) = (Value("bool"), Value("u32"));
             var arm = rng.Next(3) != 0 && Place("u32") is { } at ? $"store %{Value("u32")}, %{at.Name} + {at.At}" : null;
@@ -385,7 +385,7 @@ public static class X64Programs {
             if (depth < 4 && rng.Next(4) != 0) If(c);
         }
 
-        // Unreachable branch (%far != 0) touching the Untouched guard page; any speculative read faults the check.
+        // Guard the load with %far == 0. Native runs pass the nonzero distance to the page checked for residency.
         void Guarded() {
             var never = Def("bool", $"eq %far, %{Def("i64", "const i64 0")}");
             if (rng.Next(3) == 0) never = Def("bool", rng.Next(2) == 0 ? $"and %{never}, %{Value("bool")}" : $"and %{Value("bool")}, %{never}");
@@ -423,12 +423,12 @@ public static class X64Programs {
             }
         }
 
-        // Loop accessing memory via its counter or a carried stepping variable.
+        // Make a loop index or a stepping variable available for address generation.
         void Walk() {
             var (bound, name, result) = (Turns(1, 9), Fresh(), Fresh());
             var type = Pick("u32", "u64", "i64", "u32", "u64", "i64", "u8", "i16");
             var (carries, step, start) = (rng.Next(2) == 0, rng.Next(1, 3), rng.Next(0, 3));
-            // Negative starting offset causes unsigned wraparound.
+            // A carried unsigned counter can start just below wraparound.
             var back = carries && rng.Next(3) == 0 ? rng.Next(1, 5) : 0;
             var ends = carries && back == 0 && rng.Next(2) == 0;
             if (carries) {
@@ -529,7 +529,7 @@ public static class X64Programs {
                     break;
                 }
                 case 18: {
-                    // Construct a 4-lane vector from one or two sources to exercise shuffle selection.
+                    // Exercise shuffles of two vectors, sometimes replacing a lane with an independent scalar.
                     var (of, v) = Pick("u32", "u64") is var e ? (e, e + "x4") : default;
                     var (x, y) = (Value(v), Value(v));
                     var lanes = Enumerable.Range(0, 4).Select(_ => Def(of, $"extract %{(rng.Next(3) == 0 ? y : x)}, {rng.Next(4)}")).ToArray();
@@ -554,7 +554,7 @@ public static class X64Programs {
                     break;
                 }
                 case 26: {
-                    // u64x4 products of 32-bit halves via constants, shifts, or masks.
+                    // Include u64x4 products with operands just inside or outside 32 bits. Masks and shifts may be reused.
                     const string v = "u64x4";
                     string Half(string type) => rng.Next(5) switch {
                         0 => Def(type, $"const {type} {(type == v ? $"({rng.NextInt64(1L << 32)}, 4294967295, {rng.Next(9)}, {rng.NextInt64(1L << 32)})" : rng.NextInt64(1L << 32))}"),
@@ -583,7 +583,7 @@ public static class X64Programs {
                             Def(word, rng.Next(2) == 0 ? $"atomic.swap_if {word}, %self + {8 * rng.Next(32)}, %{Value(word)}, %{Value(word)}" : $"atomic.{Pick("add", "exchange")} {word}, %self + {8 * rng.Next(32)}, %{Value(word)}");
                             break;
                         case 1:
-                            Def(word, $"bswap %{Def(word, $"load {word}, %self + {8 * rng.Next(32)}")}");  // lowers to movbe when single-use
+                            Def(word, $"bswap %{Def(word, $"load {word}, %self + {8 * rng.Next(32)}")}");  // candidate for movbe if the load has one use
                             break;
                         case 2: Line($"store %{Def(word, $"bswap %{Value(word)}")}, %self + {8 * rng.Next(32)}"); break;
                         default: {
@@ -657,7 +657,7 @@ public static class X64Programs {
                 case 20 or 21 or 22: {
                     var have = scope.Where(v => Buffer(v.Type) >= Bytes(t)).ToList();
                     if (have.Count == 0 || rng.Next(4) == 0) {
-                        var size = rng.Next(24) == 0 ? rng.Next(4000, 40_000) : rng.Next(1, 257);  // occasionally spans one or more pages
+                        var size = rng.Next(24) == 0 ? rng.Next(4000, 40_000) : rng.Next(1, 257);  // occasionally exceeds eight 4 KiB pages
                         Def($"stack{size}", $"stack {size}");
                         break;
                     }
@@ -807,7 +807,7 @@ public static class X64Programs {
             scope.AddRange(names.Zip(ps));
             Block(40);
             if (self) {
-                // Test both signs at the limits of the biased product and rounded result.
+                // Choose the sign from input and sample near the biased product or rounded result limit.
                 var by = new long[] { 1, 2, 32768, 65535, 65536, 65537 }[rng.Next(6)];
                 var limit = by <= 2 ? (BigInteger)long.MaxValue - 32768 : (BigInteger)long.MaxValue * Fixed.One + 32767;
                 var edge = (long)BigInteger.Min(long.MaxValue, limit / by + rng.Next(-1, 2));
@@ -833,9 +833,9 @@ public static class X64Programs {
         }
     }
 
-    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(200, 7)} two-way pointer merges with offsets past 2^30");
+    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(200, 7)} two-way pointer merges generated");
 
-    // Runs programs generated from seed and returns the count of two-way pointer merges.
+    // Count generated Ways patterns, including the two-way pointer merge that exposed a displacement bug.
     public static int Differ(int programs, int seed) {
         var crossings = 0;
         for (var p = 0; p < programs; p++) {
@@ -850,7 +850,8 @@ public static class X64Programs {
         return crossings;
     }
 
-    // Guard page passed by offset (%far) so unreachable arms cannot touch it without detection.
+    // Native %far points from self to this page. Check residency after the ordinary and inlined calls.
+    // Refused reductions do not count as mismatches. The original program must verify and run.
     static readonly Lazy<Untouched> Far = new(() => new Untouched());
 
     static unsafe string? Differs(string text, int seed, bool whole) {
@@ -895,7 +896,7 @@ public static class X64Programs {
                 }
                 if (Far.Value.IsReached) {
                     Far.Value.Renew();
-                    return $"main({string.Join(", ", args)}), as {how}, reaches memory in an arm that does not run";
+                    return $"main({string.Join(", ", args)}), after {how}: expected the dead branch's page to stay nonresident, found it resident";
                 }
                 if (want != got) return $"main({string.Join(", ", args)}) is {want}, and {how} gives {got}";
                 var at = memory.AsSpan().CommonPrefixLength(machine);

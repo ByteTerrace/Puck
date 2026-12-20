@@ -2,14 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-// Allocates a guard page and reports whether the OS has faulted any page in since allocation,
-// letting tests detect speculative reads into unreachable branches without faulting.
+// An ordinary readable, writable page used to detect unexpected loads or stores in dead branches.
+// Residency is evidence of access. An access followed by eviction can go unnoticed.
 public sealed unsafe partial class Untouched : IDisposable {
     const int Page = 4096;
 
     public nint At { get; private set; } = Native.Memory.Allocate(Page);
 
-    // Returns whether the page has been accessed since allocation.
+    // Check current residency via the Windows working set or Linux mincore.
     public bool IsReached {
         get {
             if (OperatingSystem.IsWindows()) {

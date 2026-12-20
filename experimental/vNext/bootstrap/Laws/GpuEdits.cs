@@ -23,8 +23,8 @@ public static unsafe class GpuEdits {
         (*(long*)(slot + 80), *(long*)(slot + 88)) = ((long)t * 655, -(long)t * 327);
         *(ulong*)region = (t << 2) | (t % 3);
     }
-    // Replaces the frame program 40 times through Frames, verifying old Vulkan objects are freed and invalid
-    // programs (missing shader, truncated bytes, absent object) log FRM10 once while keeping the previous program.
+    // Check drawing_number after 40 replacements on the stand-in and compare live handle counts at edits 3 and 40.
+    // Three bad edits must retain scene 40, log FRM10 once per reason and allow edit 44. No pixels are read.
     public static void Edits() {
         using var s = new GpuStandIn();
         var slice = World.Frame!.Encode();
@@ -41,7 +41,7 @@ public static unsafe class GpuEdits {
         Publish(region, 1);
         Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 0xFFFF, "Frames.open must succeed with Refusals.Why == 0");
         ulong Drawn(int scene, nint program) {
-            // Match the presentation schema digest to the frame program digest.
+            // Use the hash of the program digest as a synthetic schema in both the frame request and the slots.
             var named = Digest.Of(new ReadOnlySpan<byte>((void*)program, 32));
             Name(region, named);
             named.Bytes.CopyTo(new Span<byte>((void*)schema, 32));
@@ -62,7 +62,7 @@ public static unsafe class GpuEdits {
             Assert.Equal((ulong)edit, Drawn(edit, Edited(edit)), $"drawn scene after edit {edit}");
             objects = edit == 3 ? s.Objects : objects;
         }
-        Assert.Equal(objects, s.Objects, "live Vulkan object count must stay constant between edit 3 and edit 40");
+        Assert.Equal(objects, s.Objects, "live Vulkan handle count at edit 40 compared with edit 3");
         Assert.Equal(40UL, Drawn(41, Edited(41, served: false)), "missing shader must keep edit 40 drawn");
         Assert.Equal(40UL, Drawn(42, s.Serve(slice[..40])), "truncated frame program must keep edit 40 drawn");
         Assert.Equal(40UL, Drawn(43, s.Room(Digest.Of("none"u8).Bytes)), "missing frame program must keep edit 40 drawn");

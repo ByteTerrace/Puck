@@ -7,10 +7,10 @@ namespace Puck.Laws;
 
 // Differential laws for the SPIR-V back end (spec/pir.md §6).
 // Generator: GpuPrograms (random shader functions) and GpuForms (enumerated single instructions).
-// Judges: GpuMeaning (PIR), SpirVMeaning (emitted SPIR-V), spirv-val, and Vulkan 1.3 device runs with NoContraction.
-// Disagreement between GpuMeaning and SpirVMeaning isolates a compiler bug; agreement there narrows a device failure
-// to the driver, hardware, test harness, inputs, or our reading of Vulkan's precision rules.
-// Excludes non-GPU types, memory/textures, discard, undecorated float reassociation, and paths past 16 open branches.
+// Compare emitted SPIR-V intervals and device pixels (with NoContraction) separately against GpuMeaning.
+// An interpreter mismatch can come from emission or either model. Agreement still leaves the device run,
+// inputs, harness and shared precision assumptions to check. The validator is optional and checks structure.
+// Skip interpreted comparisons above 16 paths per stage. No textures or discard.
 public static class GpuValueLaws {
     const int Columns = 64, Rows = 16, Programs = 32, Cases = Columns * Rows / Programs;
 
@@ -96,7 +96,7 @@ public static class GpuValueLaws {
 
         SpirVMeaning? vertex, fragment;
 
-        // Runs emitted vertex and fragment SPIR-V in SpirVMeaning and checks triangle corner NDC positions.
+        // Check x and y for one corner per instance (interval overlaps expected ±1e-4), then interpret the fragment.
         public May[][]? Emitted(int instance) {
             (vertex, fragment) = (vertex ?? new(Vertex), fragment ?? new(Fragment));
             var w = Operands(instance);
@@ -106,7 +106,7 @@ public static class GpuValueLaws {
             var position = placed[uint.MaxValue];
             (double X, double Y) corner = (instance % 3) switch { 0 => (0.1, 0.1), 1 => (0.9, 0.3), _ => (0.3, 0.9) };
             foreach (var (got, want) in new[] { (position[0], ((instance % Columns) + corner.X) / (Columns / 2) - 1), (position[1], ((instance / Columns) + corner.Y) / (Rows / 2) - 1) }) {
-                Assert.True(got.Known && got.Low <= want + 1e-4 && got.High >= want - 1e-4, $"instance {instance}, corner {instance % 3}: expected NDC {want}, got {got}");
+                Assert.True(got.Known && got.Low <= want + 1e-4 && got.High >= want - 1e-4, $"instance {instance}, corner {instance % 3}: expected NDC interval overlapping {want} ±1e-4, got {got}");
             }
             var shown = fragment.Run(new(placed, [], Push));
             return shown is null ? null : [shown[0], shown[1], shown[2]];
@@ -152,7 +152,7 @@ public static class GpuValueLaws {
         return null;
     }
 
-    // Returns the first instance where emitted SPIR-V disagrees with GpuMeaning, or null.
+    // Find undefined execution or a result outside PIR bounds. Skip instances exceeding the SPIR-V path cap.
     static (int Instance, string How)? FirstWrong(Trial t, Reach? reach = null) {
         for (var i = 0; i < Columns * Rows; i++) {
             try {
@@ -187,7 +187,7 @@ public static class GpuValueLaws {
         return null;
     }
 
-    // Isolates and delta-reduces the failing program with all its operand sets.
+    // Try to reproduce the failure alone, then reduce while any operand set still fails.
     static string Least(Trial t, (int Instance, string How) wrong, Func<Trial, (int Instance, string How)?> first) {
         var number = t.Number(wrong.Instance);
         (Trial Trial, (int Instance, string How) Wrong)? Try(string text) {
@@ -195,12 +195,12 @@ public static class GpuValueLaws {
                 var alone = t.Alone(number, text);
                 return first(alone) is { } w ? (alone, w) : null;
             } catch (Formats.Refusal) {
-                return null;  // reduced past valid PIR
+                return null;  // the candidate was refused
             }
         }
         var whole = t.Source(number);
         if (Try(whole) is null) {
-            return $"{wrong.How}, and the program alone gives what it should: what differs is how the programs lie together\n{t.Case(wrong.Instance)}\n{whole}";
+            return $"{wrong.How}, but the failure did not reproduce in isolation\n{t.Case(wrong.Instance)}\n{whole}";
         }
         var least = X64Programs.Reduce(whole, text => Try(text) is not null);
         var (alone, how) = Try(least)!.Value;
@@ -237,7 +237,7 @@ public static class GpuValueLaws {
 
     public static void DeviceValues() => OnDevice(5, 8);
 
-    // Runs batches on a Vulkan device and compares against GpuMeaning; checks SpirVMeaning on failure to classify cause.
+    // On a device mismatch, report whether the same batch also fails the interpreted comparison.
     public static void OnDevice(int seed, int batches) {
         var clock = Stopwatch.StartNew();
         var trials = Enumerable.Range(0, batches).Select(b => Make(seed, b)).ToList();
@@ -246,7 +246,7 @@ public static class GpuValueLaws {
         for (var b = 0; b < batches; b++) {
             if (wrong[b] is { } w) {
                 var t = trials[b];
-                var whose = FirstWrong(t) is { } ours ? $"the emitted SPIR-V differs from the PIR too, so the defect is ours: {ours.How}" : $"the emitted SPIR-V means what the PIR does, so the defect is the device's, or our reading of its specification";
+                var whose = FirstWrong(t) is { } ours ? $"SPIR-V interpretation also failed in this batch: {ours.How}" : $"no mismatch found in the interpreted cases of this batch";
                 throw new LawFailure($"program {t.Number(w.Instance)} of seed {seed} on {device}; {whose}: {Least(t, w, x => FirstWrongOnDevice([x]).Wrong[0])}");
             }
         }
@@ -255,7 +255,7 @@ public static class GpuValueLaws {
 
     static List<Trial> Forms() => [.. GpuForms.Standing.Programs.Chunk(Programs).Select((p, b) => new Trial(p, 101 + b, false))];
 
-    // Checks every GPU instruction form accepted by both Verifier and SpirV.Backend in SpirVMeaning.
+    // Compare the accepted GpuForms templates in SpirVMeaning against GpuMeaning on sampled operands.
     public static void EmittedForms() {
         foreach (var t in Forms()) {
             if (FirstWrong(t) is { } wrong) {

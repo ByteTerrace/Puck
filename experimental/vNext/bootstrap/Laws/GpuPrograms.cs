@@ -4,9 +4,9 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Generates random functions covering PIR's GPU subset (spec/pir.md §4) for differential testing (McKeeman 1998):
-// 1-to-4-lane types, broadcasts, nested ifs with merges, bounded/early-exit loops, and helper calls. Each function takes
-// integers, floats, and push-constant members and packs 8 integers and 4 floats into pixel outputs.
+// Generate random PIR functions for differential testing (McKeeman 1998, spec/pir.md §4), including broadcasts,
+// nested branches, bounded loops and helper calls. Each test entry returns 8 integers and 4 floats.
+// Vertex trials forward only the integers to the pixel.
 public static class GpuPrograms {
     // Common signature: two u32x4 vectors, one i32x4, four exact float32 lanes, and push-constant members.
     public const string Parameters = "%a: u32x4, %b: u32x4, %c: i32x4, %d: float32x4, %f: float32, %g: float32x2, %u: u32x3, %i: i32";
@@ -20,7 +20,7 @@ public static class GpuPrograms {
         int next, depth, budget;
         // Expected result types for the current region; generation biases toward them.
         string[] wanted = [];
-        // Values already consumed; prefer unused values so bugs remain observable.
+        // Values already picked as candidates. Favor unpicked values to expose more results.
         readonly HashSet<string> used = [];
         // Most recently picked value, avoided immediately so binary ops rarely reuse one operand twice.
         string last = "";
@@ -239,7 +239,7 @@ public static class GpuPrograms {
                 Block(rng.Next(1, 7));
                 var go = rng.Next(3) switch {
                     0 => "",
-                    // Half the time compare against the loop index so loops exit early after varied iterations.
+                    // One choice in three tests the loop index when present, allowing a range of exit iterations.
                     1 when index is not null => $" while %{Def("bool", $"{Pick("lt", "ne")} %{index}, %{Constant("u32", rng.Next(0, 7).ToString())}")}",
                     _ => $" while %{Value("bool")}",
                 };
@@ -257,7 +257,7 @@ public static class GpuPrograms {
             all.Append($"\nfn @{name}({parameters}) -> ({string.Join(", ", results)}) effect {(rng.Next(2) == 0 ? "gpu" : "floats")} {{\n").Append(sb).Append("}\n");
         }
 
-        // Fold all remaining integer values into the 8 output lanes with rotl+xor so values do not cancel.
+        // Mix selected integer and boolean lanes into 8 outputs. Rotate before XOR to reduce cancellation.
         void Finish() {
             var made = scope.Skip(8).Where(v => !used.Contains(v.Name)).ToList();
             made.AddRange(scope.Where(v => !made.Contains(v)).OrderBy(_ => rng.Next()).Take(Math.Max(0, 14 - made.Count)).ToList());

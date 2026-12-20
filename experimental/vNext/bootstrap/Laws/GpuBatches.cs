@@ -26,7 +26,7 @@ public static unsafe partial class GpuLaws {
             gpu.Destroy("vkDestroyBuffer", buffer);
             var req = gpu.Alloc<MemoryRequirements>();
             ((delegate* unmanaged<nint, ulong, MemoryRequirements*, void>)gpu.D("vkGetBufferMemoryRequirements"))(dev, buffer, req);
-            memory = Allocate(gpu, req->Size, gpu.MemoryType(req->TypeBits, 2 | 4));  // HOST_VISIBLE | HOST_COHERENT
+            memory = Allocate(gpu, req->Size, gpu.MemoryType(req->TypeBits, 2 | 4));  // HOST_VISIBLE | HOST_COHERENT needs no explicit flush or invalidate
             Gpu.Check(((delegate* unmanaged<nint, ulong, ulong, ulong, int>)gpu.D("vkBindBufferMemory"))(dev, buffer, memory, 0), "vkBindBufferMemory");
             return buffer;
         }

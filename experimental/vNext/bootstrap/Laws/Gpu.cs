@@ -3,9 +3,9 @@ using System.Text;
 
 namespace Puck.Laws;
 
-// Minimal Vulkan 1.3 bootstrap for GPU laws (spec/frame.md §1): creates an instance and opens the first Vulkan 1.3
-// device with a graphics+compute queue, dynamic rendering, and synchronization2. Loads all entry points via
-// vkGetInstanceProcAddr/vkGetDeviceProcAddr. Reports "not run" (never passes) if the loader or device is missing.
+// Choose the first Vulkan 1.3+ device with a graphics+compute queue, then request dynamic rendering and
+// synchronization2 (spec/frame.md §1). Resolve commands through the loader's vkGetInstanceProcAddr and
+// vkGetDeviceProcAddr. Missing loader or candidate means "not run". Device creation errors fail the law.
 public sealed unsafe class Gpu : IDisposable {
     readonly Mutex turn;
     readonly nint instance;
@@ -190,7 +190,7 @@ public sealed unsafe class Gpu : IDisposable {
         turn.Dispose();
     }
 
-    // Subset of Vulkan 1.3 C structs containing only fields read or written by these laws.
+    // Vulkan 1.3 C layouts. Keep unused fields for their offsets and leave them zero.
     [StructLayout(LayoutKind.Sequential)] public struct AppInfo { public int SType; public void* Next; public byte* Name; public uint Version; public byte* Engine; public uint EngineVersion; public uint ApiVersion; }
     [StructLayout(LayoutKind.Sequential)] public struct InstanceInfo { public int SType; public void* Next; public uint Flags; public AppInfo* App; public uint LayerCount; public byte** Layers; public uint ExtensionCount; public byte** Extensions; }
     [StructLayout(LayoutKind.Sequential)] public struct QueueInfo { public int SType; public void* Next; public uint Flags; public uint Family; public uint Count; public float* Priorities; }

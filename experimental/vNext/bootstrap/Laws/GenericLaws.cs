@@ -12,10 +12,9 @@ namespace Puck.Laws;
 /// </summary>
 /// <remarks>
 /// Generator: <see cref="Maker"/> builds random generic functions over <c>whole</c>, <c>unsigned</c>, <c>fraction</c>,
-/// or type subsets; <see cref="Bits"/> generates edge-weighted unsigned inputs. Judge: <see cref="By"/> expands each
-/// function per type and checks identical refused-type sets, PIR output, and cross-module image digests for types under
-/// 128 bits; <see cref="Counts"/> uses <see cref="BigInteger"/>. Excludes 128-bit cross-module calls, structs, enums,
-/// views as type parameters, and <c>float32</c> under range constraints.
+/// or type subsets. Compare refused types and normalized PIR with per-type expansions by <see cref="By"/>.
+/// Compare caller image digests across modules only below 128 bits. Exclude <c>float32</c> for ranged T.
+/// <see cref="Bits"/> separately checks unsigned operations against <see cref="BigInteger"/> on sampled inputs.
 /// </remarks>
 static partial class GenericLaws {
     static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
@@ -109,7 +108,7 @@ static partial class GenericLaws {
 
     static string Code(Compiled c) => string.Concat(c.Modules.Values.Single().Pir!.Functions.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
 
-    /// <summary>Returns the type names reported as failing in <paramref name="c"/>.</summary>
+    /// <summary>Collects types named by diagnostics, counting all candidates for an unqualified diagnostic.</summary>
     static HashSet<string> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => d.Message.For is { All: false } of ? of.Types : body.Kinds.Select(k => k.Name))];
 
     public static void Check(Random rng, int seed, int functions) {
@@ -197,7 +196,7 @@ static partial class GenericLaws {
             }
             var of = known.First(x => x.Name == name && x.Kind == k).N;
             foreach (var way in new[] { "folded", "bare" }) {
-                Assert.True((ulong)native.Call($"{entry}_{way}") == right(of, width), $"seed {seed}: {way} {name}({k.Name} {of}) expected {right(of, width)}, got {(ulong)native.Call($"{entry}_{way}")}");
+                Assert.True((ulong)native.Call($"{entry}_{way}") == right(of, width), $"seed {seed}: {way} {name}({k.Name} {of}) expected {right(of, width)}, repeat call returned {(ulong)native.Call($"{entry}_{way}")}");
             }
         }
 

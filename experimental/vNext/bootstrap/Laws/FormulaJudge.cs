@@ -4,7 +4,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-/// <summary>Exact rational number <c>N / D</c> in lowest terms with <c>D &gt; 0</c>.</summary>
+/// <summary>Constructed rationals reduce <c>N / D</c> to lowest terms with positive D. The default value is an invalid sentinel.</summary>
 public readonly record struct Exact {
     public BigInteger N { get; }
     public BigInteger D { get; }
@@ -32,7 +32,7 @@ public readonly record struct Exact {
         return side > 0 || (side == 0 && !below.IsEven) ? below + 1 : below;
     }
 
-    /// <summary>Returns the integer nearest to <c>sqrt(x)</c>, ties to even, by comparing squares directly.</summary>
+    /// <summary>For nonnegative <paramref name="x"/>, rounds the square root to the nearest integer, ties to even, by comparing squares.</summary>
     public static BigInteger NearestRoot(Exact x) {
         var whole = Floor(x);
         BigInteger low = 0, high = BigInteger.One << (int)((whole.GetBitLength() / 2) + 1);
@@ -51,7 +51,7 @@ public readonly record struct Exact {
 
 public enum Shape {
     Name, Number, Add, Sub, Neg, Mul, Div, Abs, Min, Max, Clamp, If, Lanes,   // exact except division by a non-constant
-    Root, Convert, FromRaw, Wrap, Field,                                       // rounded result
+    Root, Convert, FromRaw, Wrap, Field,                                       // stored precision (FromRaw uses raw steps)
     Floor, Round, Raw,                                                         // integer result
     Less, AtMost, Same, Other, And, Or, Not,
 }
@@ -106,7 +106,7 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
     public static BigInteger Least(Kind k) => k == Kind.Unit64 ? -Most(k) - 1 : -Most(k);
     public static BigInteger Held(Kind k, BigInteger steps) => BigInteger.Min(BigInteger.Max(steps, Least(k)), Most(k));
 
-    /// <summary>Signed distance in representable steps from each rounding, comparison, or saturation boundary encountered.</summary>
+    /// <summary>Signed offsets used to seek boundaries. Square roots use a scaled difference of squares.</summary>
     public List<Exact> Turns { get; } = [];
 
     /// <summary>Rounds <paramref name="x"/> to the nearest step of <paramref name="k"/> and saturates at the type bounds.</summary>
@@ -118,7 +118,7 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
 
     Exact Rounded(Kind k, Exact x) => End(k, x) / Steps(k);
 
-    /// <summary>Returns the maximum magnitude, common denominator, and intermediate bit width required by <paramref name="f"/>.</summary>
+    /// <summary>Estimates magnitude, denominator and peak bit width from operand bounds, ignoring correlations.</summary>
     public static (Exact High, BigInteger Per, int Bits) Need(Formula f, Func<string, Exact> high) {
         var parts = f.Of.Select(g => Need(g, high)).ToArray();
         Exact Widest() => parts.Skip(f.Shape == Shape.If ? 1 : 0).Aggregate((Exact)0, (m, p) => m.Compare(p.High) > 0 ? m : p.High);

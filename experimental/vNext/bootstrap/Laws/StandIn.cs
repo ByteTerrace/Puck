@@ -23,7 +23,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             s.Append($"\nextern @host_{name} {conv} \"test\" \"host_{name}\" ({takes}) -> ({gives}) effect node\n")
                 .Append($"\nfn @{name}({string.Join(", ", types.Select((t, i) => $"%a{i}: {t}"))}) -> ({gives}) effect node {{\n  {(gives == "" ? "" : "%r = ")}call @host_{name}({given}) -> ({gives})\n  return{(gives == "" ? "" : " %r")}\n}}\n");
         }
-        // Stand-in hosts lend the same buffer per object call and free all allocations on Dispose.
+        // Repeated lookups of one digest borrow the same buffer until Dispose, so release is a no-op.
         s.Append("\nfn @release(%view: ptr) -> () effect node {\n  return\n}\n");
         s.Append("\nfn @quiescent() -> () effect node {\n  return\n}\n");
         foreach (var n in Arity) {
@@ -117,7 +117,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         return (code.Export((uint)Array.IndexOf(order, module), (uint)ordinal), exports[ordinal].Signature.Args.Count);
     }
 
-    // Invokes a module export by name; rethrows any fault recorded inside a native callback.
+    // Invoke an export by name and report the first recorded callback exception as a LawFailure on return.
     public long Call(string module, string export, params long[] args) {
         var (at, takes) = Export(module, export);
         Enter.Fits($"{module}.{export}", takes, args.Length);
@@ -163,7 +163,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         *(long*)length = o.Length;
         return o.At;
     }, (nint)0);
-    // Maps decoded PKM images and seals binding slots per spec/image.md §5.
+    // Check bindings and map all PKM images before resolving cross-image slots and sealing each image (spec/image.md §5).
     internal sealed class Mapping : IDisposable {
         readonly List<(nint Base, nuint Size)> entries = [];
         readonly List<Pkm> images = [];
@@ -173,7 +173,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             images.AddRange(plan.Code.Select(c => Pkm.Decode(objects(c.Image))));
             Puck.Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
             foreach (var i in images) {
-                var at = Native.Memory.Allocate((nuint)Math.Max(1, i.Extent));  // generic-only modules have zero code extent
+                var at = Native.Memory.Allocate((nuint)Math.Max(1, i.Extent));  // a module with only generic functions can have zero extent
                 i.Text.CopyTo(new Span<byte>((void*)at, i.Text.Length));
                 i.Const.CopyTo(new Span<byte>((void*)(at + (nint)i.ConstRva), i.Const.Length));
                 entries.Add((at, (nuint)i.Extent));

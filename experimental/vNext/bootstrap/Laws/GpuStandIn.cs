@@ -107,7 +107,7 @@ internal sealed unsafe partial class GpuStandIn {
     readonly HashSet<ulong> alive = [];
     ulong Handle(int kind) {
         var h = ((ulong)kind << 32) | ++made;
-        if (kind is >= 0x20 and not 0x25) {              // command buffers are freed with their pool
+        if (kind is >= 0x20 and not 0x25) {              // command buffers and descriptor sets follow their pools
             alive.Add(h);
         }
         return h;
@@ -126,7 +126,7 @@ internal sealed unsafe partial class GpuStandIn {
     }
 
     readonly List<Chain> chains = [];
-    readonly Dictionary<ulong, ulong> fences = [];            // virtual signal time, or ulong.MaxValue if unsignaled
+    readonly Dictionary<ulong, ulong> fences = [];            // virtual signal time, or ulong.MaxValue if no signal is scheduled
     ulong drawn, lastFlip;
     int presents, answered;
 
@@ -297,7 +297,7 @@ internal sealed unsafe partial class GpuStandIn {
             case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal) || name == "vkFreeMemory":
                 if (name == "vkDestroySemaphore") acquired.Remove(H(1));
                 if (name == "vkDestroySurfaceKHR") {
-                    Assert.True(surfaces.Remove(H(1)) && chains.All(c => c.Surface != H(1) || c.Gone), "surface destroyed while swapchains still reference it");
+                    Assert.True(surfaces.Remove(H(1)) && chains.All(c => c.Surface != H(1) || c.Gone), "vkDestroySurfaceKHR needs a live surface with no remaining swapchains");
                 }
                 if (name == "vkDestroyInstance") Assert.Equal(0, surfaces.Count, "all surfaces must be destroyed before vkDestroyInstance");
                 if (name is "vkDestroyDevice") {
@@ -325,7 +325,7 @@ internal sealed unsafe partial class GpuStandIn {
         ++presents;
         Clock += 60_000;
         var chain = Swapchain(*(ulong*)*(nint*)(info + 40));
-        Assert.Equal((chain.Handle, *(uint*)*(nint*)(info + 48)), submitted, "presented image does not match the submitted acquire");
+        Assert.Equal((chain.Handle, *(uint*)*(nint*)(info + 48)), submitted, "submitted acquire (expected the image named by present)");
         var p = new Shown { Id = (ulong)presents };
         for (var n = *(nint*)(info + 8); n != 0; n = *(nint*)(n + 8)) {
             if (*(int*)n == 1000479001) p.Id = *(ulong*)*(nint*)(n + 24);

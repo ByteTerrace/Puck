@@ -4,18 +4,18 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Wraps every call in a stub that records callee-saved registers (spec/abi.md §1), preserves the caller's stack
-// alignment, and checks them on return so any clobber names the offending callee immediately.
+// Check the platform entry and direct PIR calls, excluding callptr. Restore clobbered registers on return
+// and report the last mismatch after the entry returns (spec/abi.md §1).
 public sealed unsafe partial class Native {
     static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15, Gpr.Rsp];
-    // Per-call frame record: saved return address followed by the seven callee-saved registers.
+    // Each 64-byte record saves the return address, six callee-saved registers and rsp.
     const int Note = 64;
     const int StubBytes = 512, Pages = 4096 * 4;
 
     string[] watched = [];
     nint stubs, notes;
 
-    // Compiles and maps module with every internal call and the entry point routed through checking stubs.
+    // Redirect direct calls to checking stubs and wrap the entry thunk for CallWatched.
     public static Native Watched(Module module, string entry) {
         var names = module.Functions.Select(f => f.Name).ToArray();
         static string Through(string name) => $"watched {name}";
@@ -44,8 +44,8 @@ public sealed unsafe partial class Native {
         return native;
     }
 
-    // rax, r10, and r11 are scratch registers here (only rax returns a value). Returns via push+ret to match the
-    // saved return address for hardware shadow stacks.
+    // Pop the caller's return address so the target sees the original stack layout. rax, r10 and r11 carry
+    // no arguments. Leave result registers intact and push the saved address before ret for shadow stacks.
     static byte[] Stub(nint notes, nint target, int number) {
         var a = new Assembler();
         a.Move(Gpr.R11, (ulong)notes);
@@ -75,7 +75,7 @@ public sealed unsafe partial class Native {
         return a.Finish().Code;
     }
 
-    // Calls the checked entry point; throws LawFailure naming the callee if any callee-saved register changed.
+    // Report the last callee and register found to differ, including a change to rsp.
     public long CallWatched(params long[] a) {
         var state = (long*)notes;
         (state[0], state[1]) = (notes + Note, 0);
