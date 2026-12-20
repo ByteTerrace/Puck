@@ -94,22 +94,64 @@ public static class CallRecords {
     }
 
     /// <summary>
-    /// Names and values of the arguments a call is recorded by, read from the callee's own parameters: a pointer is left out, and a view is kept as its
-    /// length (the pointer before a <c>'1</c> length), so that a record says what a block can draw.
+    /// One value that a record keeps of a call: a parameter that is not a pointer, or what the function reads through a reference parameter, at
+    /// <paramref name="Through"/> bytes past it. An item whose type is a pointer is not kept; it says where a view's buffer goes when a call is run again.
     /// </summary>
-    public static (string[] Names, Func<BigInteger[][], string> Values) Reducer(Function f) {
+    public sealed record Item(string Name, int Param, int? Through, PType Type) {
+        public bool Kept => Type.Kind != Kind.Ptr;
+    }
+
+    /// <summary>
+    /// What a record keeps of a call of <paramref name="f"/>, in order: each parameter that is not a pointer (a view by its length), then for each
+    /// parameter that refers to memory, each value the function reads through it, in the order of the offsets: loads from it, from pointers offset from
+    /// it, and from the same parameter of each function in <paramref name="m"/> that it is passed to. A pointer read there and followed by a length
+    /// eight bytes on is a view, named by its length; a pointer is not kept.
+    /// </summary>
+    public static IReadOnlyList<Item> Shape(Module m, Function f) {
         var ps = f.Params;
-        var kept = new List<int>();
-        var names = new List<string>();
+        var items = new List<Item>();
+        var functions = m.Functions.ToDictionary(g => g.Name, StringComparer.Ordinal);
         for (var i = 0; i < ps.Count; i++) {
-            if (ps[i].Type.Kind == Kind.Ptr) continue;
-            var name = ps[i].Name;
-            var stem = name.EndsWith("'1", StringComparison.Ordinal) ? name[..^2] : null;
-            kept.Add(i);
-            names.Add(stem is not null && i > 0 && ps[i - 1].Type.Kind == Kind.Ptr && ps[i - 1].Name == stem + "'0" ? stem + ".length" : name.Replace('\'', '.'));
+            var p = ps[i];
+            var stem = p.Name.EndsWith("'1", StringComparison.Ordinal) ? p.Name[..^2] : null;
+            if (p.Type.Kind != Kind.Ptr) {
+                items.Add(new(stem is not null && i > 0 && ps[i - 1].Type.Kind == Kind.Ptr && ps[i - 1].Name == stem + "'0" ? stem + ".length" : p.Name.Replace('\'', '.'), i, null, p.Type));
+                continue;
+            }
+            if (p.Name.EndsWith("'0", StringComparison.Ordinal) && i + 1 < ps.Count && ps[i + 1].Name == p.Name[..^1] + "1") continue;
+            var reads = new SortedDictionary<int, PType>();
+            Walk(f, p, 0, 0);
+            foreach (var (at, t) in reads) {
+                var view = t == PType.Of(Kind.U64) && reads.TryGetValue(at - 8, out var before) && before.Kind == Kind.Ptr;
+                items.Add(new(view ? $"{p.Name}[{at - 8}].length" : $"{p.Name}[{at}]", i, at, t));
+            }
+
+            void Walk(Function g, Value v, int past, int depth) {
+                foreach (var instr in Rewrite.All(g.Body)) {
+                    switch (instr) {
+                        case Load l when l.Address == v:
+                            reads.TryAdd(past + l.Offset, l.Result.Type);
+                            break;
+                        case Offset o when o.Address == v:
+                            Walk(g, o.Result, past + o.Bytes, depth);
+                            break;
+                        case Puck.Pir.Call c when depth < 4 && functions.TryGetValue(c.Callee, out var h):
+                            for (var k = 0; k < c.Args.Count && k < h.Params.Count; k++) {
+                                if (c.Args[k] == v) Walk(h, h.Params[k], past, depth + 1);
+                            }
+                            break;
+                    }
+                }
+            }
         }
+        return items;
+    }
+
+    /// <summary>Names and values of what a record keeps of a call (<see cref="Shape"/>); reading through a reference needs the memory the call sees.</summary>
+    public static (string[] Names, Func<BigInteger[][], Func<PType, ulong, BigInteger[]>, string> Values) Reducer(Module m, Function f) {
+        var kept = Shape(m, f).Where(i => i.Kept).ToList();
         static string Lanes(BigInteger[] v) => v.Length == 1 ? v[0].ToString(CultureInfo.InvariantCulture) : $"({string.Join(" ", v.Select(x => x.ToString(CultureInfo.InvariantCulture)))})";
-        return ([.. names], args => string.Join(", ", kept.Select(i => Lanes(args[i]))));
+        return ([.. kept.Select(i => i.Name)], (args, peek) => string.Join(", ", kept.Select(i => Lanes(i.Through is { } at ? peek(i.Type, (ulong)(args[i.Param][0] + at)) : args[i.Param]))));
     }
 
     /// <summary>The recording build being made, if one is: set only by a recording run around its compile of the node.</summary>
@@ -117,60 +159,70 @@ public static class CallRecords {
 
     /// <summary>
     /// A build of the node that notes each call of some functions in a ring at a fixed address, reserved by the host before the build. At the top of
-    /// each recorded function it calls a helper that takes the next slot of the ring and counts the call, then stores the arguments that are not
-    /// pointers into the slot. The helper is spliced into each module that needs it, so no module gains an import or a cell and travels as before.
+    /// each recorded function it calls a helper that takes the next slot of the ring and counts the call, then stores what a record keeps of the call
+    /// (<see cref="Shape"/>) into the slot, loading what it reads through a reference. The helper is spliced into each module that needs it, so no
+    /// module gains an import or a cell and travels as before.
     /// </summary>
     public sealed class Recording {
-        /// <summary>Bytes of the ring: a page of counts (the total, then one word for each recorded function), then 2^17 slots of 64 bytes.</summary>
-        public const int Bytes = 4096 + (1 << 17) * 64;
+        /// <summary>Bytes of the counts: the total, then one word for each noted function.</summary>
+        const int Counts = 16384;
+        /// <summary>Most functions that one build notes.</summary>
+        public const int Most = Counts / 8 - 1;
         /// <summary>Slots in the ring. A run that makes more calls keeps the last ones, and the counts keep them all.</summary>
         public const int Slots = 1 << 17;
+        /// <summary>Bytes of the ring: the counts, then the slots of 64 bytes.</summary>
+        public const int Bytes = Counts + Slots * 64;
         const string Slot = "record'slot";
         const string Helper = """
             raw module Ring
 
-            export fn slot(at: u64 in 0..=0x7FFFFFFFFFFF, id: u32 in 0..504) -> ptr {
+            export fn slot(at: u64 in 0..=0x7FFFFFFFFFFF, id: u32 in 0..2047) -> ptr {
               add(u64, ptr(at + 8 + u64(id) * 8), 1)
               let n = add(u64, ptr(at), 1)
-              let s = ptr(at + 4096 + (n & 131071) * 64)
+              let s = ptr(at + 16384 + (n & 131071) * 64)
               store(u32, s, id)
               return s
             }
             """;
         readonly Function slot;
+        readonly List<Noting> noted = [];
 
-        readonly List<(string Name, Function Function)> noted = [];
+        /// <summary>A noted function: its name as recorded, and where each kept item of a call lies in its slot.</summary>
+        public sealed record Noting(string Name, IReadOnlyList<(Item Item, int Offset)> Slots) {
+            public string[] Names => [.. Slots.Select(s => s.Item.Name)];
+        }
 
         public ulong At { get; }
-        /// <summary>The functions to record, as <c>Module.name</c>: each version of a generic is recorded as its own function.</summary>
-        public IReadOnlyList<string> Functions { get; }
-        /// <summary>The functions noted, as <c>Module.name</c> with a generic's version, each as lowered: a function's number is its place here.</summary>
-        public IReadOnlyList<(string Name, Function Function)> Noted { get { lock (noted) return [.. noted]; } }
+        /// <summary>Whether a function, as <c>Module.name</c> without a generic's version, is recorded: each version of a generic is noted alone.</summary>
+        public Func<string, bool> Recorded { get; }
+        /// <summary>The functions noted: a function's number is its place here.</summary>
+        public IReadOnlyList<Noting> Noted { get { lock (noted) return [.. noted]; } }
 
-        public Recording(ulong at, IReadOnlyList<string> functions) {
-            (At, Functions) = (at, functions);
+        public Recording(ulong at, Func<string, bool> recorded) {
+            (At, Recorded) = (at, recorded);
             var made = new Session().Compile([new Source("ring.puck", Helper)], false);
             slot = made.Modules["Ring"].Pir!.Functions.First(f => f.Name == "slot") with { Name = Slot };
         }
 
-        /// <summary>The arguments of a recorded function that a slot keeps, in order: those that are not pointers, each at its natural alignment from byte 8.</summary>
-        public static IEnumerable<(Value Param, int Offset)> Kept(Function f) {
-            var offset = 8;
-            foreach (var p in f.Params.Where(p => p.Type.Kind != Kind.Ptr)) {
-                var size = p.Type.Kind.Size * p.Type.Lanes;
+        /// <summary>Where each kept item of a call of <paramref name="f"/> lies in a slot: at its natural alignment from byte 8, as many as 56 bytes hold.</summary>
+        public static List<(Item Item, int Offset)> Laid(Module m, Function f) {
+            var (laid, offset) = (new List<(Item, int)>(), 8);
+            foreach (var item in Shape(m, f).Where(i => i.Kept)) {
+                var size = item.Type.Kind.Size * item.Type.Lanes;
                 var align = Math.Min(size, 8);
                 offset = (offset + align - 1) / align * align;
-                if (offset + size > 64) yield break;
-                yield return (p, offset);
+                if (offset + size > 64) break;
+                laid.Add((item, offset));
                 offset += size;
             }
+            return laid;
         }
 
         /// <summary>A function's name as recorded: <c>Module.name</c>, a generic's version included. Functions linked in from another module carry its name.</summary>
         static string Named(string module, string function) => function.Contains('.') ? function : module + "." + function;
 
         /// <summary>True if <paramref name="function"/>, seen from <paramref name="module"/>, is one that this build records.</summary>
-        public bool Records(string module, string function) => Functions.Contains(Named(module, function).Split('\'')[0]);
+        public bool Records(string module, string function) => !function.StartsWith("record'", StringComparison.Ordinal) && Recorded(Named(module, function).Split('\'')[0]);
 
         /// <summary>
         /// Gives each recorded function of a module its note: the module as the inliner left it, so that no check or pass sees the note, and the calls
@@ -180,20 +232,30 @@ public static class CallRecords {
             var any = false;
             var functions = pir.Functions.Select(f => {
                 if (!Records(pir.Name, f.Name)) return f;
+                var laid = Laid(pir, f);
                 var name = Named(pir.Name, f.Name);
                 int id;
                 lock (noted) {
-                    id = noted.FindIndex(n => n.Name == name);
+                    // One function seen from two images has one shape; a second shape, if ever, is noted as another function of the same name.
+                    id = noted.FindIndex(n => n.Name == name && n.Names.SequenceEqual(laid.Select(l => l.Item.Name)));
                     if (id < 0) {
                         id = noted.Count;
-                        noted.Add((name, f));
+                        noted.Add(new(name, laid));
                     }
                 }
-                Require.That(id < 504, "REC02", "A recording build notes at most 504 functions");
+                Require.That(id < Most, "REC02", $"A recording build notes at most {Most} functions");
                 any = true;
                 var (at, number, into) = (new Value("record'at", new PType(Kind.U64)), new Value("record'id", new PType(Kind.U32)), new Value("record'into", new PType(Kind.Ptr)));
                 List<Instr> note = [new Const(at, new UInt128[] { At }), new Const(number, new UInt128[] { (UInt128)id }), new Puck.Pir.Call(new[] { into }, Slot, new[] { at, number })];
-                note.AddRange(Kept(f).Select(k => (Instr)new Puck.Pir.Store(k.Param, into, k.Offset)));
+                foreach (var ((item, offset), k) in laid.Select((l, k) => (l, k))) {
+                    var given = f.Params[item.Param];
+                    if (item.Through is { } past) {
+                        var read = new Value($"record'read'{k}", item.Type);
+                        note.Add(new Load(read, given, past));
+                        given = read;
+                    }
+                    note.Add(new Puck.Pir.Store(given, into, offset));
+                }
                 return f with { Body = f.Body with { Body = note.Concat(f.Body.Body).ToArray() } };
             }).ToArray();
             return any ? pir with { Functions = functions.Append(slot).ToArray() } : pir;
@@ -238,11 +300,12 @@ public static class CallRecords {
             var m = modules.Values.First(m => m.Image == digest);
             var roots = m.Pir!.Functions.Where(f => f.Name is "tick" or "begin").Select(f => f.Name).ToList();
             var linked = Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir);
-            var callees = linked.Functions.ToDictionary(f => f.Name, f => Reducer(f), StringComparer.Ordinal);
-            var run = new Interpreter(linked, memory) {
+            var callees = linked.Functions.ToDictionary(f => f.Name, f => Reducer(linked, f), StringComparer.Ordinal);
+            Interpreter? run = null;
+            run = new Interpreter(linked, memory) {
                 MemoryBase = Base,
                 Calling = (to, args) => {
-                    if (to.IndexOf('.') is > 0 and var dot && standard.Contains(to[..dot]) && callees.TryGetValue(to, out var r)) tally.Add(to, r.Names, r.Values(args));
+                    if (to.IndexOf('.') is > 0 and var dot && standard.Contains(to[..dot]) && callees.TryGetValue(to, out var r)) tally.Add(to, r.Names, r.Values(args, run!.Peek));
                 },
             };
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 16), (uint)b.Reads.Count);

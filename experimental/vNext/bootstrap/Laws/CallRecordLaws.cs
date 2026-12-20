@@ -101,7 +101,8 @@ public static class CallRecordLaws {
         Directory.CreateDirectory(Folder);
         var worlds = Worlds().ToList();
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var node = NodeLaws.NodeCalls(Blocked(), worlds, CallRecords.Ticks).ToDictionary(n => n.World, n => n.Part);
+        var blocked = Blocked();
+        var node = NodeLaws.NodeCalls(f => blocked.Contains(f), worlds, CallRecords.Ticks).ToDictionary(n => n.World, n => n.Part);
         Console.WriteLine($"ran the node for every world in {clock.Elapsed.TotalSeconds:0.0} s");
         foreach (var (name, made) in worlds) {
             var world = made.Worlds.Single();
@@ -116,7 +117,7 @@ public static class CallRecordLaws {
 public static unsafe partial class NodeLaws {
     // The node's calls of `functions` while each world runs: a recording build of the native node, run by NodeHost from a fresh start until the world's
     // tick reaches `ticks`, with the ring that the build writes into reserved here before the build and read back after the node ends.
-    internal static List<(string World, CallRecords.Part Part)> NodeCalls(IReadOnlyList<string> functions, IEnumerable<(string Name, Compiled Made)> worlds, ulong ticks) {
+    internal static List<(string World, CallRecords.Part Part)> NodeCalls(Func<string, bool> functions, IEnumerable<(string Name, Compiled Made)> worlds, ulong ticks) {
         var ring = (byte*)System.Runtime.InteropServices.NativeMemory.AlignedAlloc(CallRecords.Recording.Bytes, 4096);
         var parts = new List<(string World, CallRecords.Part Part)>();
         try {
@@ -158,26 +159,26 @@ public static unsafe partial class NodeLaws {
     }
 
     // Reads a ring back: the last slots' arguments, by function, and each function's count of every call, the ring's slots or not.
-    static CallRecords.Part Read(byte* ring, IReadOnlyList<(string Name, Puck.Pir.Function Function)> noted, ulong ticks) {
+    static CallRecords.Part Read(byte* ring, IReadOnlyList<CallRecords.Recording.Noting> noted, ulong ticks) {
         var total = *(ulong*)ring;
         var tally = new CallRecords.Tally();
         var seen = new ulong[noted.Count];
         for (var k = total - Math.Min(total, (ulong)CallRecords.Recording.Slots); k < total; k++) {
-            var slot = ring + 4096 + (long)(k & (CallRecords.Recording.Slots - 1)) * 64;
+            var slot = ring + (CallRecords.Recording.Bytes - CallRecords.Recording.Slots * 64) + (long)(k & (CallRecords.Recording.Slots - 1)) * 64;
             var id = *(uint*)slot;
-            var (fn, f) = noted[(int)id];
-            var kept = CallRecords.Recording.Kept(f).ToList();
-            var names = CallRecords.Reducer(f).Names[..kept.Count];
-            tally.Add(fn, names, string.Join(", ", kept.Select(p => Lanes(p.Param.Type, slot + p.Offset))));
+            var one = noted[(int)id];
+            tally.Add(one.Name, one.Names, string.Join(", ", one.Slots.Select(p => Lanes(p.Item.Type, slot + p.Offset))));
             seen[id]++;
         }
         var part = tally.Part(CallRecords.ByNode, ticks);
         // Calls that the ring no longer holds are counted with the rest.
         return part with {
             Functions = [.. part.Functions.Select(c => {
-                var id = noted.ToList().FindIndex(n => n.Name == c.Function);
-                var counted = *(ulong*)(ring + 8 + 8 * id);
-                return c with { Count = counted, Other = c.Other + (counted - seen[id]) };
+                // A function noted in more than one shape is counted once for each.
+                var ids = Enumerable.Range(0, noted.Count).Where(i => noted[i].Name == c.Function).ToList();
+                var counted = ids.Aggregate(0UL, (t, i) => t + *(ulong*)(ring + 8 + 8 * i));
+                var held = ids.Aggregate(0UL, (t, i) => t + seen[i]);
+                return c with { Count = counted, Other = c.Other + (counted - held) };
             })],
         };
     }

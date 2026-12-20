@@ -96,39 +96,57 @@ public static class Usuals {
         var shared = own.Shared(copy, scale);
         var cost = Costed(shared, call, modules);
 
-        // Recorded calls, fed to the copy's parameters by the record's names for them: a view as a zeroed buffer of its length. Arguments that the
-        // block writes into its call are compiled into the copy and are not fed; the names of those are given back.
+        // Recorded calls, fed to the copy by the record's names for what it keeps (CallRecords.Shape): a view as a zeroed buffer of its length, and a
+        // reference as a buffer holding the values read through it, its views again zeroed buffers. Arguments that the block writes into its call
+        // are compiled into the copy and are not fed; the names of those are given back.
         Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) {
-            var ps = copy.Functions.First(f => f.Name == call).Params;
+            var fn = copy.Functions.First(f => f.Name == call);
+            var ps = fn.Params;
+            var shape = CallRecords.Shape(copy, fn);
             var place = names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
-            string Named(int i) => i > 0 && ps[i].Name.EndsWith("'1", StringComparison.Ordinal) && ps[i - 1].Type.Kind == Kind.Ptr && ps[i - 1].Name == ps[i].Name[..^1] + "0"
-                ? ps[i].Name[..^2] + ".length" : ps[i].Name.Replace('\'', '.');
-            var taken = Enumerable.Range(0, ps.Count).Where(i => ps[i].Type.Kind != Kind.Ptr).Select(Named).ToHashSet(StringComparer.Ordinal);
-            var written = names.Where(n => !taken.Contains(n)).ToList();
+            var taken = shape.Where(i => i.Kept && i.Through is null).Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
+            var written = names.Where(n => !n.Contains('[') && !taken.Contains(n)).ToList();
             var all = tuples.ToList();
             var calls = all.Aggregate(0UL, (t, x) => t + x.Count);
-            for (var i = 0; i < ps.Count; i++) {
-                var why = ps[i].Type.Kind == Kind.Ptr && !(i + 1 < ps.Count && ps[i].Name.EndsWith("'0", StringComparison.Ordinal) && Named(i + 1) == ps[i].Name[..^2] + ".length") ? $"`{ps[i].Name}` is a reference, and a record keeps no reference"
-                    : ps[i].Type.Kind != Kind.Ptr && !place.ContainsKey(Named(i)) ? $"the record has no `{Named(i)}`" : null;
-                if (why is not null) return new([], [], cost.Time(call, false), calls, 0, written, why);
+            if (shape.FirstOrDefault(i => i.Kept && !place.ContainsKey(i.Name)) is { } missing) {
+                return new([], [], cost.Time(call, false), calls, 0, written, $"the record has no `{missing.Name}`");
             }
             var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
             var replayed = 0UL;
             foreach (var (values, count) in all) {
                 var given = values.Split(", ").Select(v => v.TrimStart('(').TrimEnd(')').Split(' ').Select(x => BigInteger.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
-                var args = new BigInteger[ps.Count][];
+                BigInteger[] Given(string name) => given[place[name]];
+                var bytes = new byte[memory.Length];
                 var at = 0L;
-                for (var i = 0; i < ps.Count; i++) {
-                    if (ps[i].Type.Kind != Kind.Ptr) {
-                        args[i] = given[place[Named(i)]];
-                        continue;
-                    }
-                    args[i] = [4096 + at];
-                    at += ((long)given[place[Named(i + 1)]][0] + 15) / 16 * 16;
+                long Take(long size) {
+                    var start = at;
+                    at += (Math.Max(size, 1) + 15) / 16 * 16;
+                    return start;
                 }
-                if (at > memory.Length) continue;
+                var args = new BigInteger[ps.Count][];
+                for (var i = 0; i < ps.Count && at <= bytes.Length; i++) {
+                    var p = ps[i];
+                    if (p.Type.Kind != Kind.Ptr) {
+                        args[i] = shape.First(x => x.Param == i && x.Through is null).Name is var n ? Given(n) : [0];
+                    } else if (p.Name.EndsWith("'0", StringComparison.Ordinal) && i + 1 < ps.Count && ps[i + 1].Name == p.Name[..^1] + "1") {
+                        args[i] = [4096 + Take((long)Given(p.Name[..^2] + ".length")[0])];
+                    } else {
+                        var through = shape.Where(x => x.Param == i && x.Through is not null).ToList();
+                        var start = Take(through.Select(x => (long)x.Through!.Value + x.Type.Kind.Size * x.Type.Lanes).DefaultIfEmpty(16).Max());
+                        args[i] = [4096 + start];
+                        foreach (var x in through) {
+                            if (start + x.Through!.Value + 8 > bytes.Length) break;
+                            if (x.Kept) Poke(bytes, start + x.Through.Value, x.Type, Given(x.Name));
+                            else if (place.TryGetValue($"{p.Name}[{x.Through}].length", out var k)) {
+                                var buffer = Take((long)given[k][0]);
+                                if (at <= bytes.Length) BitConverter.TryWriteBytes(bytes.AsSpan((int)(start + x.Through.Value), 8), (ulong)(4096 + buffer));
+                            }
+                        }
+                    }
+                }
+                if (at > bytes.Length) continue;
                 fed.Add((args, r => {
-                    Array.Clear(memory);
+                    bytes.CopyTo(memory, 0);
                     r.Stacked = (Array.Empty<byte>(), 0);
                 }, count));
                 replayed += count;
@@ -187,6 +205,16 @@ public static class Usuals {
             if (maybe && results[^1][0].IsZero) m.Nones += w;
         }
         return m;
+    }
+
+    /// <summary>Writes a value of <paramref name="t"/> lane by lane, little-endian, as the interpreter reads it.</summary>
+    static void Poke(byte[] bytes, long at, PType t, BigInteger[] lanes) {
+        var size = t.Kind.Size;
+        for (var k = 0; k < lanes.Length && at + (k + 1) * size <= bytes.Length; k++) {
+            var raw = (lanes[k] % (BigInteger.One << (8 * size)) + (BigInteger.One << (8 * size))) % (BigInteger.One << (8 * size));
+            var b = raw.ToByteArray(isUnsigned: true);
+            b.AsSpan(0, Math.Min(b.Length, size)).CopyTo(bytes.AsSpan((int)(at + k * size), size));
+        }
     }
 
     static List<double> Jumps(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<If>().Where(x => x.Answers != Answers.Mostly && x.Holds is not null).Select(x => x.Holds!.Value)];

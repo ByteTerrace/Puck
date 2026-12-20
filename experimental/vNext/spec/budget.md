@@ -56,8 +56,9 @@ in parts that each say how they were made. The interpreter runs the world's own
 lays them. The laws' NodeHost runs the native node on a build that notes each
 call of a function with a `usual` block: the inliner keeps those calls, and each
 body writes its arguments into a ring that the host reserved. A part keeps, over
-600 ticks, each function's calls a tick and its 64 most common argument tuples, a
-view by its length; a reference is not kept. The law `usual/records` names a
+600 ticks, each function's calls a tick and its 64 most common argument tuples: a
+view by its length, and a reference by what the function reads through it, its
+numbers and the lengths of its views. The law `usual/records` names a
 record whose world's plan has changed, and holds each block to the calls: run
 through the block's copy, they and the block's cases must ask each question in
 shares within 0.2 and cost within a quarter. It prints each world's price as a
