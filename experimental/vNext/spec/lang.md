@@ -52,7 +52,8 @@ Rename a field with `level: fixed64 = 0 from height` and drop one with `retired 
 A name taken again is the same field again ([lineage](layout.md#5-field-identity-and-lineage)).
 A `migrate` block applies to one transition.
 
-Read previous state through `old`. Assign each field without arrays once.
+Read previous state through `old`. Assign each field without arrays once. What a
+`return` leaves unassigned keeps its derived value, or its default where none is derived.
 Write array elements in place. Stores override [derived values](layout.md#7-zeroing-and-what-migrations-derive)
 in order. Match old enums by their old names.
 
@@ -80,7 +81,8 @@ A type suffix (`0.1fixed64`) leaves the literal exact. A conversion
 or destination (including a parameter or result) supplies the type.
 It propagates through `+ - *`, `min`, `max`, `clamp`, `if` arms and vector
 lanes within the expression. In a product expected to give `fixed64`,
-a literal paired with `unit64` takes `fixed64`. Without context,
+a literal paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
+`fixed64` is one, as in `q > 0.5 * u`. Without context,
 whole numbers default to `i32`. Decimals and vectors need a type.
 
 ### Ranges
