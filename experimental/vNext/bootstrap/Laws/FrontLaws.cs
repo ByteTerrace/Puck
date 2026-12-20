@@ -118,10 +118,19 @@ public static partial class FrontLaws {
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
-        ("R002", View, "BODY", "fn f(x: fixed64) -> fixed64 { if x != from_raw(1) * 0.5 { return 1 / x } return 0 }"),
+        ("R002", View, "BODY", "fn f(x: fixed64) -> fixed64 { if x < from_raw(1) * 0.5 { return 1 / x } return 0 }"),
+        ("R002", View, "BODY", "fn f(x: fixed64, y: fixed64) -> fixed64 { if x == y * 0.5 + 0.5 * y { return 1 / x } return 0 }"),
         ("R002", View, "BODY", "fn f() -> fixed64 { return 1 / (from_raw(1) * 0.5) }"),
+        ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * x }"),
+        ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * (x * x * x) }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * 100000000000000 * 100000000000000 }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * 0.1234567891 }"),
+        ("R017", View, "BODY", "fn f(e: fixed64) -> bool { let x = e * 0.5 return x == e * 0.5 }"),
+        ("R017", View, "BODY", "fn f(e: fixed64) -> bool { let half: fixed64 = 0.5 return e / (half * 6) == e * 0.5 }"),
+        ("R017", View, "BODY", "fn f(v: unit64x2) -> bool { return v.x * v.y != v.x }"),
+        ("R017", View, "BODY", "fn f(x: fixed64) -> bool { return x != from_raw(1) * 0.5 }"),
+        ("R017", View, "BODY", "fn f(x: fixed64) -> bool { return x == 0.1 }"),
+        ("R017", View, "BODY", "fn f(x: fixed64, y: fixed64) -> bool { return x == y * 0.25 + 0.25 * y }"),
         ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
         ("R015", View, "BODY", "fn f() { let end: u32 in 0..8 = 8 }"),
         ("R015", View, "BODY", "fn f(x: fixed64) { var v: fixed64x2 in -1..=1 = (0, 0) v.y = x }"),

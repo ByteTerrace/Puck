@@ -56,10 +56,13 @@ a plan. Keep entry frames and unwind data. Charge the code that actually runs.
 Keep stack buffers in the frame whose return ends their lifetime.
 
 For [fixed formulas](../../spec/arithmetic.md#fixed-formulas), `Front/Formula.cs` records the rational step
-of each integer numerator, its bounds and the number of variable factors. Comparisons align steps.
-Writes check the rounded interval. `Lower/Formulas.cs` selects 64, 128 or 192 bits including the rounding
-bias before inlining. A third word is a low u64 below a signed i128. A final overflowing addition can
-supply just the sign when either overflow already puts the rounded answer beyond the destination.
+of each integer numerator and its bounds. Products multiply steps. Comparisons align them, and equality
+against a stored number checks that the other side stays on whole steps. Writes check the rounded interval.
+`Lower/Formulas.cs` selects 64, 128 or 192 bits including the rounding bias before inlining. A third word
+is a low u64 below a signed i128. Nonnegative sums of squares can use all 128 bits before a root.
+Four signed terms can form two pairs when only the last addition can overflow and its sign determines
+the held answer. In a Horner step the low bit of the offset decides how a tie rounds, so the full
+offset can be added after the shift when the bounds allow.
 
 An unproved loop bound can fault after the last `ret`. Decode `0F B9 05`
 plus a RIP-relative displacement to find `Module.function loop n`.

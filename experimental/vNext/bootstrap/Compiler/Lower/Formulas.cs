@@ -105,15 +105,6 @@ public sealed partial class Lowering {
                         return f.Op == Form.Neg ? Negative(a) : Magnitude(a, BelowZero(a));
                     })];
                 case Form.Vector: return [.. f.Parts.SelectMany(Aligned)];
-                case Form.Factor: {
-                    var values = Numerators(f.A);
-                    var rounded = End(f.A, f.Leaf!.Type.Pir!, supplied: values);
-                    return [.. Enumerable.Range(0, f.Lanes).Select(i => {
-                        if (!f.Rounds(i)) return Scale(values[i % values.Length], f.A.Count(f.Unit), bits);
-                        var lane = rounded.Type.IsVector ? Lane(rounded, i) : rounded;
-                        return Scale(new Number(As(lane, I64, ConvertOp.Raw)), f.B.Count(f.Unit), bits);
-                    })];
-                }
                 case Form.If: {
                     var condition = One(f.Leaf!);
                     var lanes = f.Lanes;
@@ -327,9 +318,9 @@ public sealed partial class Lowering {
             return new(As(Op(Arith.Add, q, Bit(up, U64)), I64, ConvertOp.Narrow));
         }
 
-        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved, Number[]? supplied = null) {
+        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved) {
             var t = type.Element;
-            if (supplied is null && divisor is null && f.Op == Form.Vector && f.Parts.All(p => p.Lanes == 1)) {
+            if (divisor is null && f.Op == Form.Vector && f.Parts.All(p => p.Lanes == 1)) {
                 var elements = f.Parts.Select(p => End(p, t, conversion, root: root, mode: mode)).ToArray();
                 return Emit(v => new Construct(v, elements), "vector", type);
             }
@@ -339,7 +330,7 @@ public sealed partial class Lowering {
             // In a multiply-add with an integral offset, only the low bit of the
             // offset affects the rounding of the product. Postpone the addition
             // until the answer is one word if even the two tie choices fit.
-            if (supplied is null && !root && divisor is null && type == Ty.Unit64.Pir &&
+            if (!root && divisor is null && type == Ty.Unit64.Pir &&
                 f is { Op: Form.Add or Form.Sub, A.Op: Form.Product, B.Op: Form.Read }
                 && f.A.To(scale) == new Step(1, scale) && f.B.To(scale) == new Step(1, 1)
                 && f.A.Bounds.Within(Formula.Times(Range.Of(I64), scale))) {
@@ -351,7 +342,7 @@ public sealed partial class Lowering {
             }
             // Translating by whole steps commutes with rounding except at a tie.
             // A fractional constant then needs no run-time division.
-            if (supplied is null && t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
+            if (t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
                 && f.A is { Op: Form.Read, Leaf.Type.Pir: var from } && from == type && f.B.Op == Form.Number) {
                 var offset = f.B.To(scale);
                 var rounded = offset.Round(f.B.Bounds.Low);
@@ -364,7 +355,7 @@ public sealed partial class Lowering {
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
             var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
             var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(Formula.Times(f.Bounds, step.N));
-            var terms = supplied ?? Numerators(f, fast, unsignedPair);
+            var terms = Numerators(f, fast, unsignedPair);
             var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
             var bits = Size(f.EndBits(step));
             if (divisor is not null) bits = Math.Max(bits, Size(Formula.Width(Formula.Times(divisor.Range, step.D))));
