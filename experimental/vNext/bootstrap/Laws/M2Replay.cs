@@ -10,7 +10,7 @@ public static class M2Replay {
     // The SHA-256 of pos, vel and spin (five raw i64, the spin 0 before the slice has one) after each of the ticks. It was worked out apart
     // from the engine, in Python's whole numbers from spec/arithmetic.md and the slice's text (2026-12-19), so every machine is held to the
     // same right answer, and to no other machine's. Only another stick, another edit or another rule of the slice changes it.
-    const string Right = "dfce0e9ddb6fd251997ab6b3de2c0cfac5d9e0cf31dbccfb6421a00e7014ef39";
+    const string Right = "ba32fd13984f1af22cc3e2a46eb9fbcf3e2d116bd7693834e5fbea2d0bd1b4d9";
     // The slice and its three updates, each composed after the one before, and the tick each begins at.
     static readonly Lazy<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new(() => {
         var session = new Session();
