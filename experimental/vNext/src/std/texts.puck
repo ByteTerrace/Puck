@@ -132,6 +132,21 @@ export fn put_hex(w: &Writer, bytes: [u8]) {
   w.used = used + length(bytes) * 2
 }
 
+every(b: u8) {
+  let bytes = stack([u8; 2])
+  bytes[0] = b
+  bytes[1] = ~b
+  let w = stack(Writer)
+  w.to = stack([u8; 4])
+  put_hex(w = &w, bytes = bytes)
+  let text = written(w = &w) else { return false }
+  length(text) == 4
+  for i in 0..4 {
+    let digit = (bytes[i / 2] >> (if i % 2 == 0 then 4 else 0)) & 15
+    text[i] == (if digit < 10 then 48 + digit else 87 + digit)
+  }
+}
+
 /// Returns `w.to[0..w.used]`, or `none` if `w.full` is set or the slice is out of bounds.
 export fn written(w: &Writer) -> [u8]? {
   if w.full { return none }

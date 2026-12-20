@@ -59,6 +59,11 @@ every(a: Box, b: Box) {
   let both = cut(a = a, b = b) else { return not overlap(a = a, b = b) }
   overlap(a = a, b = b)
   holds_box(of = a, inner = both) and holds_box(of = b, inner = both)
+  // Within both, with each side from one of them: no box in common is larger.
+  both.least.x == a.least.x or both.least.x == b.least.x
+  both.least.y == a.least.y or both.least.y == b.least.y
+  both.greatest.x == a.greatest.x or both.greatest.x == b.greatest.x
+  both.greatest.y == a.greatest.y or both.greatest.y == b.greatest.y
 }
 
 example {
@@ -103,6 +108,10 @@ export fn joined(a: Box, b: Box) -> Box {
 every(a: Box, b: Box) {
   let all = joined(a = a, b = b)
   holds_box(of = all, inner = a) and holds_box(of = all, inner = b)
+  all.least.x == a.least.x or all.least.x == b.least.x
+  all.least.y == a.least.y or all.least.y == b.least.y
+  all.greatest.x == a.greatest.x or all.greatest.x == b.greatest.x
+  all.greatest.y == a.greatest.y or all.greatest.y == b.greatest.y
 }
 
 example {
