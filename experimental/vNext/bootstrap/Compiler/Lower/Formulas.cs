@@ -555,11 +555,7 @@ public sealed partial class Lowering {
             var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
             // A carry out of the pair already puts the answer past the positive end.
             var biased = Op(Arith.Add, pair, As(bias, I128), saturate ? Mode.Sat : Mode.Wrap);
-            var high = As(Op(Arith.Shr, biased, 64), I64);
-            var low = Op(Arith.Or, As(Op(Arith.Shr, As(biased, U64), shift), I64), Op(Arith.Shl, high, 64 - shift));
-            if (!held) return low;
-            var fits = Test(Cmp.Eq, Op(Arith.Shr, high, shift - 1), Op(Arith.Shr, high, 63));
-            return Take(fits, low, Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue));
+            return As(Op(Arith.Shr, biased, shift), I64, held ? ConvertOp.Narrow : ConvertOp.Wrap);
         }
     }
 }
