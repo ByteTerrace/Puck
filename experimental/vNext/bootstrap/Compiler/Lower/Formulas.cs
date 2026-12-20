@@ -315,50 +315,30 @@ public sealed partial class Lowering {
 
         static bool Unsigned(Range bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
 
-        // Floor root of a pair, capped at the largest representable result.
-        // Dropping 2k bits leaves 63 or 64. The upper estimate misses by at most 2^k, so
-        // one Newton step leaves at most one to subtract.
-        Value FloorRoot(Value square) {
-            Value Unary(UnaryOp op, Value a) => Emit(v => new Pir.Unary(v, op, a), "root", U64);
-            var high = As(Op(Arith.Shr, square, 64), U64);
-            Value Large() {
-                var count = Op(Arith.Shr, Op(Arith.Sub, Integer(U64, 65), Unary(UnaryOp.Lzcnt, high)), 1);
-                var widened = As(count, U128);
-                var k = Emit(v => new Prove(v, widened, 1, 32, false), "shift", U128);
-                var twice = Op(Arith.Add, k, k);
-                var cut = Emit(v => new Prove(v, twice, 2, 64, false), "cut", U128);
-                var top = As(Op(Arith.Shr, square, cut), U64);
-                var estimate = Op(Arith.Shl, As(Op(Arith.Add, Unary(UnaryOp.Isqrt, top), 1), U128), k);
-                var upper = Emit(v => new Prove(v, estimate, 1, BigInteger.One << 64, false), "upper", U128);
-                var mean = Op(Arith.Shr, Op(Arith.Add, upper, Op(Arith.Div, square, upper)), 1);
-                var q = As(As(mean, I64, ConvertOp.Narrow), U64);
-                return Take(Test(Cmp.Gt, Wide(q, q), square), Op(Arith.Sub, q, 1), q);
-            }
-            return Chosen(Test(Cmp.Eq, high, Integer(U64, 0)), Ty.U64,
-                () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()])[0];
-        }
-
-        // For sqrt(N/D), first find floor(N/D) and retain the fraction. The integer part
-        // must be q(q+1) for the fraction to matter, and then the boundary is exactly 1/4.
-        Number Root(Number n, BigInteger divisor) {
-            var (whole, rest) = divisor.IsOne ? (n, Num(0, n.Bits)) : Divide(n, Num(divisor, n.Bits), divisor, divisor);
+        // Rounding sqrt(floor(N/D)) already gives the answer unless the fraction
+        // crosses (q + 1/2)², which requires exactly q(q+1) in the whole part.
+        Number Root(Number n, BigInteger divisor, BigInteger most) {
+            var (whole, rest) = divisor.IsOne ? (n, default) : Divide(n, Num(divisor, n.Bits), divisor, divisor);
             var square = As(Resize(whole, 128).Low, U128);
-            if (whole.High is not null) {
+            if (most <= long.MaxValue) {
+                var pair = square;
+                square = Emit(v => new Prove(v, pair, 0, most, false), "square", U128);
+            } else if (whole.High is not null && most > UInt128.MaxValue) {
                 square = Take(Test(Cmp.Gt, whole.High, Integer(I128, ulong.MaxValue)), Integer(U128, UInt128.MaxValue), square);
             }
-            var q = FloorRoot(square);
-            var edge = Wide(q, Op(Arith.Add, q, 1));
-            var up = Test(Cmp.Gt, square, edge);
-            if (!divisor.IsOne) {
-                var fourth = Num(divisor / 4, rest.Bits);
-                var more = CompareNumbers(Cmp.Gt, rest, fourth);
-                if (divisor % 4 == 0) {
-                    var odd = Test(Cmp.Ne, Op(Arith.And, q, 1), Integer(U64, 0));
-                    more = Op(Arith.Or, more, Op(Arith.And, CompareNumbers(Cmp.Eq, rest, fourth), odd));
-                }
-                up = Op(Arith.Or, up, Op(Arith.And, Test(Cmp.Eq, square, edge), more));
+            var q = Emit(v => new Pir.Unary(v, UnaryOp.Sqrt, square), "root", I64);
+            if (divisor.IsOne) return new(q);
+
+            var fourth = Num(divisor / 4, rest.Bits);
+            var more = CompareNumbers(Cmp.Gt, rest, fourth);
+            if (divisor % 4 == 0) {
+                var odd = Test(Cmp.Ne, Op(Arith.And, q, 1), Integer(I64, 0));
+                more = Op(Arith.Or, more, Op(Arith.And, CompareNumbers(Cmp.Eq, rest, fourth), odd));
             }
-            return new(As(Op(Arith.Add, q, Bit(up, U64)), I64, ConvertOp.Narrow));
+            var word = As(q, U64);
+            var edge = Wide(word, Op(Arith.Add, word, 1));
+            var up = Op(Arith.And, Test(Cmp.Eq, square, edge), more);
+            return new(Op(Arith.Add, q, Bit(up, I64), Mode.Sat));
         }
 
         Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved) {
@@ -441,7 +421,7 @@ public sealed partial class Lowering {
                 }
                 n = Scale(n, step.N, unsignedPair ? 128 : bits);
                 Number result;
-                if (root) result = Root(n, step.D);
+                if (root) result = Root(n, step.D, f.Bounds.High * step.N / step.D);
                 else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, most, false);
                 else if (step.D.IsPowerOfTwo) result = Shift(n, (int)step.D.GetBitLength() - 1, floor);
                 else result = Quotient(n, Num(step.D, bits), step.D, step.D, floor);
