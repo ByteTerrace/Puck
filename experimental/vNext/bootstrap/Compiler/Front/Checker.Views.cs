@@ -207,6 +207,9 @@ public sealed partial class Checker {
             return Over(q.Then);
         }
         IEnumerable<(Expr, BigInteger)> all = [(e, 0)];
+        if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
+            return Over(c.A);
+        }
         if (e is not Operate { Type: Ty.Plain { IsWhole: true } } o) {
             return all;
         }
@@ -214,13 +217,23 @@ public sealed partial class Checker {
         return o.Op switch {
             Arith.Min => [.. all, .. Over(o.A), .. Over(o.B)],
             Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Over(o.A)],
-            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A)],
+            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || o.B is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || o.A is Literal ? Less(o.B, -a.High) : []],
             _ => all,
         };
+    }
+
+    /// <summary>The high part of a product: where x is below 2^n, (x * y) >> n is less than y, or both are zero.</summary>
+    static IEnumerable<(Expr, BigInteger)> Scaled(Operate shift) {
+        if (shift is not { A: Operate { Op: Arith.Mul, Mode: Mode.Proved } of, B: Literal by } || of.A.Range.Low < 0 || of.B.Range.Low < 0) {
+            return [];
+        }
+        var whole = BigInteger.One << (int)by.Range.Low;
+        IEnumerable<(Expr, BigInteger)> Part(Expr x, Expr y) => x.Range.High < whole ? Over(y).Select(o => (o.At, o.Less + (y.Range.Low >= 1 ? 1 : 0))) : [];
+        return [.. Part(of.A, of.B), .. Part(of.B, of.A)];
     }
 
     /// <summary>What a number is at least, and by how much it is more at least: itself, and each side of a sum, by the least that the other side adds.</summary>

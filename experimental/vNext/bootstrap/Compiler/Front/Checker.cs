@@ -328,9 +328,6 @@ public sealed partial class Checker {
         foreach (var f in module.Functions.ToList()) {
             Function(f);
         }
-        if (examples) {
-            Examples(items);
-        }
         Once(items, SyntaxKind.Entry, "entry", Entry);
         foreach (var field in module.Fields) {
             declared.Add(field.Variable.Name, ("a state field visible", field.Variable.Span));
@@ -345,6 +342,13 @@ public sealed partial class Checker {
             module.Begin = Simulated(s, "begin");
         });
         Once(items, SyntaxKind.Tick, "tick", s => module.Tick = Simulated(s, "tick"));
+        if (examples) {
+            // An example sees neither state nor inputs, and what it makes of them begins as the begin has it.
+            var seen = declared.Where(d => module.Fields.Any(f => f.Variable.Name == d.Key) || module.Inputs.Any(i => i.Name == d.Key)).ToList();
+            seen.ForEach(d => declared.Remove(d.Key));
+            Examples(items);
+            seen.ForEach(d => declared[d.Key] = d.Value);
+        }
         Once(items, SyntaxKind.Migrate, "migrate", Migrate);
         foreach (var pass in items.Where(i => i.Kind == SyntaxKind.Pass)) {
             Pass(pass);
@@ -374,7 +378,7 @@ public sealed partial class Checker {
             case SyntaxKind.Import when Name(1) is { } n:
                 if (Declare(s.TextOf(n), "an import", n.Span) && doors.To(s.TextOf(n)) is null && !broken.Contains(s.TextOf(n))) {
                     var near = doors.Near(s.TextOf(n), k => k != module.Name && !declared.ContainsKey(k));
-                    Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'", near is null ? Stand(s.Span, "") : Replace(n.Span, near));
+                    Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'" + (near is null ? Further : ""), near is null ? Stand(s.Span, "") : Replace(n.Span, near));
                 }
                 module.Imports.Add(s.TextOf(n));
                 break;
@@ -1021,12 +1025,15 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         return new Ty.Array(element, (int)count.Value);
     }
 
+    /// <summary>Where a module may be that none of the sources given has.</summary>
+    internal const string Further = " in what was given; a further folder can be, as in 'puckc check mine src/std'";
+
     /// <summary>A module's name as the type of an input or a parameter: an instance of it that is asked.</summary>
     Ty Asked(Syntax s) {
         if (doors.To(s.Text) is not { } face) {
             var near = doors.Near(s.Text, k => k != module.Name);
             if (!broken.Contains(s.Text)) {
-                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a struct that a seat gives or a module to ask" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "u32") : Replace(s.Span, near));
+                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? $"{Further}; an input is a struct that a seat gives or a module to ask" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "u32") : Replace(s.Span, near));
             }
             return Ty.Unknown;
         }
