@@ -35,10 +35,11 @@ public sealed partial class Checker {
 
     static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
     static readonly Kind[] Fractions = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
-    static readonly Dictionary<string, Kind[]> Groups = new(StringComparer.Ordinal) {
-        ["whole"] = Wholes, ["unsigned"] = [.. Wholes.Where(k => !PType.Of(k).IsSigned)], ["fraction"] = Fractions,
-    };
     static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
+    static readonly Dictionary<string, Kind[]> Groups = new(StringComparer.Ordinal) {
+        ["whole"] = Wholes, ["unsigned"] = [.. Wholes.Where(k => !PType.Of(k).IsSigned)], ["signed"] = [.. Wholes.Where(k => PType.Of(k).IsSigned)],
+        ["fraction"] = Fractions, ["number"] = Choosable,
+    };
     /// <summary>Names of derived type operators: <c>unsigned</c>, <c>signed</c>, <c>wide</c>, and <c>unit</c>.</summary>
     internal static readonly string[] Beside = ["unsigned", "signed", "wide", "unit"];
 
@@ -88,7 +89,7 @@ public sealed partial class Checker {
                     Error("T040", n.Span, at >= 0 ? new($"Duplicate type `{n.Text}` in `where` clause")
                         : Groups.ContainsKey(n.Text) ? new($"Type group `{n.Text}` cannot be combined with other types in `where`") { Help = "Use a single group name or list individual numeric types." }
                         : new($"Unknown type or group `{n.Text}` in `where` clause") {
-                            Help = near is null ? "Use `whole`, `unsigned`, `fraction`, or a list of supported numeric types." : $"Did you mean `{near}`?",
+                            Help = near is null ? "Use `whole`, `unsigned`, `signed`, `fraction`, `number`, or a list of supported numeric types." : $"Did you mean `{near}`?",
                             Note = near is null ? $"Supported numeric types are {string.Join(", ", Choosable.Select(k => $"`{k.Name}`"))}." : null,
                         },
                         at >= 0 || near is null || Groups.ContainsKey(n.Text) ? Stand(group.Nodes.Count == 1 ? n.Span : group.Nodes[0] == n ? new Span(n.Span.Start, group.Nodes[1].Span.Start) : new Span(group.Nodes[group.Nodes.IndexOf(n) - 1].Span.End, n.Span.End), group.Nodes.Count == 1 ? "whole" : "")

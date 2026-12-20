@@ -137,7 +137,7 @@ public static partial class FrontLaws {
         ("T005", View, "BODY", "fn f(a: T, b: fixed32) -> T where T in fraction { return a * b }"),
         ("T039", View, "BODY", "fn f(a: T) -> T where T in fraction { let k = sqrt(max(1, 0)) return a * k }"),
         ("T039", View, "BODY", "fn f(a: fixed64) -> fixed64 { let k = sqrt(max(1, 0)) return a * k }"),
-        ("T040", View, "BODY", "fn f(a: T) -> T where T in number { return a }"),
+        ("T040", View, "BODY", "fn f(a: T) -> T where T in numeral { return a }"),
         ("T040", View, "BODY", "fn f(a: T) -> T where T in u8, whole { return a }"),
         ("T040", View, "BODY", "fn f(a: T) -> wide(T) where T in unsigned { return wide(T)(a) }"),
         ("T040", View, "BODY", "fn f(a: unsigned(T)) -> u32 where T in i32, u32 { return 1 }"),
