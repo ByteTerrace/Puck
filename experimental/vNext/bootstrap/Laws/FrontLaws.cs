@@ -132,7 +132,7 @@ public static partial class FrontLaws {
         ("R017", View, "BODY", "fn f(x: fixed64) -> bool { return x != from_raw(1) * 0.5 }"),
         ("R017", View, "BODY", "fn f(x: fixed64) -> bool { return x == 0.1 }"),
         ("R017", View, "BODY", "fn f(x: fixed64, y: fixed64) -> bool { return x == y * 0.25 + 0.25 * y }"),
-        ("T002", View, "BODY", "fn f(a: T) -> T where T in whole { return if a > 300 then a else 0 }"),
+        ("T002", View, "BODY", "fn f(a: T) -> T where T in whole { return if a > 30 then max(a, 300) else 0 }"),
         ("R001", View, "BODY", "fn f(a: T) -> T where T in unsigned { return a + 1 }"),
         ("T005", View, "BODY", "fn f(a: T, b: fixed32) -> T where T in fraction { return a * b }"),
         ("T039", View, "BODY", "fn f(a: T) -> T where T in fraction { let k = sqrt(max(1, 0)) return a * k }"),
@@ -332,7 +332,7 @@ public static partial class FrontLaws {
             Assert.True(at >= 0, $"the base program holds '{from}'");
             var text = program[..at] + to + program[(at + from.Length)..];
             var c = Compile(text);
-            var codes = c.All.Select(d => d.Code).Distinct();
+            var codes = c.Said.Select(d => d.Code).Distinct();
             Assert.True(program == View ? codes.SequenceEqual([code]) : codes.Contains(code),
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");

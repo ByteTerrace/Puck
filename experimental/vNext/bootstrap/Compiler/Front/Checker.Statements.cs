@@ -254,9 +254,8 @@ public sealed partial class Checker {
 
     void Introduce(Variable v) {
         Local(v, v.Span);
-        if (Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
-            locals.Add(v.Name, v);
-        }
+        Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span);
+        locals[v.Name] = v;  // where the name was taken too: that is told once, and what follows means this one
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
             leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": float32x{leaf.Lanes}" : ": float32");
     }
@@ -264,6 +263,8 @@ public sealed partial class Checker {
     void Retire(Variable v) {
         if (locals.GetValueOrDefault(v.Name) == v) {
             locals.Remove(v.Name);
+        }
+        if (declared.TryGetValue(v.Name, out var d) && d.Span == v.Span) {
             declared.Remove(v.Name);
         }
     }
@@ -432,6 +433,70 @@ public sealed partial class Checker {
         return f;
     }
 
+    /// <summary>
+    /// <c>stack(State)</c> in an example: the module's own state in a buffer, as it begins in a world. Its defaults are there, its streams are seeded, and
+    /// its begin has run with inputs at rest, where that asks no other instance.
+    /// </summary>
+    Expr Beginning(Syntax s, Syntax first) {
+        if (OwnState() is not { } own) {
+            return Bad("T026", first.Span, "this module has no state", Stand(s.Span, "0"));
+        }
+        if (!showing) {
+            return Bad("T026", first.Span, "only an example makes a state of its own; a function takes one, as own: &State", Stand(s.Span, "0"));
+        }
+        if (module.State is not { } layout) {
+            return UnknownValue;
+        }
+        if (layout.Size > 1 << 20) {
+            return Bad("R008", first.Span, $"this state has {layout.Size} bytes, and a buffer holds at most 1048576", Stand(s.Span, "0"));
+        }
+        begun ??= Begun(layout);
+        current.Calls.Add((begun, s.Span));
+        var (store, at) = Keep(new Buffer(Math.Max(8, layout.Size)));
+        return new Sequence(new[] { store, new Do(new Invoke(new Callee.Local(begun), new Expr[] { at })) }, new Retyped(new Ty.Ref(own), at));
+    }
+
+    FunctionSymbol? begun;
+
+    /// <summary>The function that makes of a buffer of zeros what state begins as.</summary>
+    FunctionSymbol Begun(LayoutDescriptor layout) {
+        var f = new FunctionSymbol($"state{FunctionSymbol.Made}begun", module.Syntax.Child(SyntaxKind.State)!.Value) { Effect = Effect.Sim };
+        var at = new Variable("at", Ty.Ptr, VariableKind.Parameter, default);
+        f.Parameters.Add(at);
+        var body = new List<Statement>();
+        var image = new byte[(layout.Size + 7) / 8 * 8];
+        layout.Defaults.CopyTo(image, 0);
+        foreach (var (path, to) in Arena.Streams(layout)) {
+            var stream = Pcg32.SeedField(Digest.Of("example"u8), module.Name, path);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to), stream.State);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to + 8), stream.Inc);
+        }
+        var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(image).ToArray();
+        if (Array.FindLastIndex(words, w => w != 0) + 1 is > 0 and var count) {
+            var table = new Table($"state{FunctionSymbol.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
+            module.Tables.Add(table);
+            var i = new Variable("i", Ty.U32, VariableKind.Local, default);
+            var nth = new Read(Whole(i)) { Range = new(0, count - 1) };
+            body.Add(new Count(i, Constant(Ty.U32, 0), Constant(Ty.U32, count), count, new Statement[] {
+                new MemoryWrite(Ty.U64, new Advance(new Read(Whole(at)), nth, 8), new TableRead(Ty.U64, table.Name, nth)),
+            }));
+        }
+        static bool Reads(Syntax of, string name) => of.Kind == SyntaxKind.Name && of.Text == name || of.Nodes.Any(n => Reads(n, name));
+        if (module.Begin is { } begin && !module.Inputs.Any(i => i.Type is Ty.Owner && Reads(begin.Syntax, i.Name))) {
+            Expr env = Constant(Ty.Ptr, 0);
+            if (module.Inputs.Count > 0) {
+                var (rest, zeros) = Keep(new Buffer(module.Inputs.Max(i => i.Type is Ty.Owner ? 8 : Math.Max(8, Measure.Of(i.Type.InMemory(), LayoutRule.State).Size))));
+                (var made, env) = Keep(new Buffer(24 + 8 * module.Inputs.Count));
+                body.AddRange([rest, made, .. module.Inputs.Select(i => new MemoryWrite(Ty.Ptr, new Advance(env, Constant(Ty.U64, 24 + 8 * i.Index)), zeros))]);
+            }
+            f.Calls.Add((begin, begin.Syntax.Span));
+            body.Add(new Do(new Invoke(new Callee.Local(begin), new[] { new Read(Whole(at)), env })));
+        }
+        f.Body = body.ToArray();
+        module.Functions.Add(f);
+        return f;
+    }
+
     /// <summary>The first function an example reaches that goes beyond its module, and where the example calls on the way to it.</summary>
     static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
         f.Beyond is { } reason ? (f, reason.At)
@@ -587,7 +652,10 @@ public sealed partial class Checker {
         Expr? value = null;
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
             alone = v.Span;
+            var around = nameless;
+            nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
             value = Bind(v, type);
+            nameless = around;
             if (type is not null) {
                 value = Coerce(value, type, v.Span);
             }
@@ -1137,7 +1205,8 @@ public sealed partial class Checker {
             return null;
         }
         Expr first, end;
-        if (type is null && Flexible(parts[0]) && Flexible(parts[1])) {
+        var bare = type is null && Flexible(parts[0]) && Flexible(parts[1]);
+        if (bare) {
             type = EitherNegative(parts[0], parts[1]) ? Ty.I32 : Ty.U32;
         }
         if (type is null) {
@@ -1209,6 +1278,9 @@ public sealed partial class Checker {
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
+        if (bare) {
+            counters[counter] = n.End;
+        }
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
