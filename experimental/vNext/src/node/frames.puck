@@ -119,6 +119,14 @@ export fn swapchain(host: Host, a: &Area) -> bool {
 fn prepare(host: Host, a: &Area) {
   let want = a.asked
   if want == 0 or want == a.ready or want == a.refused or a.spare_free != 1 { return }
+  // A world without a pass has zeros for its frame program: nothing is missing, so nothing is refused aloud.
+  let no_program = stack([u8; 32])
+  if a.digest == no_program {
+    let line = "this world draws nothing: it has no pass"
+    host.log(text = address(line), length = length(line))
+    exchange(u64, address(a.refused), want)
+    return
+  }
   let into: u32 = if a.drawing == 0 then 1 else 0
   exchange(u32, address(a.spare_free), 0)
   let previous = a.gpu.drawing.programs[into].program

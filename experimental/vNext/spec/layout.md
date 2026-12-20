@@ -45,7 +45,7 @@ Generations start at zero. A handle `(i, g)` is live only in its named pool when
 `g ≠ 0`. The null handle is `(0, 0)`. The pool path must resolve within the block (`LAY13`).
 Growing a pool zero-extends it. Shrinking to `M` refuses at the switch if any slot from `M` on is live. Clear handles
 into the discarded range so stale handles cannot revive on regrowth.
-Open: the node refuses pools and handles (`NOD02`). Keep handles out of ports and exports (`LAY09`).
+Keep handles out of ports and exports (`LAY09`). The node refuses pools and handles (`NOD02`).
 
 ## 4. The layout descriptor
 
@@ -120,7 +120,7 @@ The state word of a live stream may be zero. Only an unseeded default has two ze
 
 After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `block_hash[i]` the XXH3-128 of arena bytes
 `[4096 i, 4096(i + 1))` (seed 0, default secret, canonical 16-byte big-endian high-then-low form;
-`bootstrap/Formats/Xxh3.cs`, `../src/std/README.md`):
+[XXH3 reference answers](vectors/README.md))
 
 ```
 state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
@@ -156,18 +156,6 @@ The exchange and pin are sequentially consistent so either the writer sees the p
 Copy both halves only on a matching schema (`FRM09`) and release the pin on every path. Try up to three times.
 For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6).
 
-## Refusals
-
-| Code | Text |
-|---|---|
-| `LAY02` | `magic is not PUCKLAY version 1; this is not a layout descriptor, or it is from a newer compiler` |
-| `LAY06` | `key '{key}' is used twice in a struct or an enum (as a field or value, a was entry or a retired key); keys are never reused, so pick a new key` |
-| `LAY11` | `key '{key}' is not 1 to 64 characters of A-Z, a-z, 0-9 and _; rename it` |
-| `LAY12` | `default run at {offset} is not canonical (runs are maximal stretches of non-zero bytes, sorted, inside the block); rewrite it with the descriptor writer` |
-| `LAY13` | `a handle names '{pool}', which is not a pool in this block; name the field path of the pool it indexes` |
-| `LAY14` | `a stream inside {where} would share one seed with its neighbours; give each stream its own field` |
-| `LAY15` | `number {number} of '{key}' is another value's (or a retired one's), or is outside {type}; give each value a number of its own` |
-
 ## Example of a state descriptor
 
 The slice's `shape` has `pos` and `vel`, both `fixed64x2`, at offsets 0 and 16. The state occupies
@@ -184,4 +172,3 @@ The slice's `shape` has `pos` and `vel`, both `fixed64x2`, at offsets 0 and 16. 
 ```
 
 Their SHA-256 is `450630a02313ec9f68578a683173725b787c1b28b2ce1f0167c3ed36ee231669`.
-For state hashing see the [XXH3-128 reference answers](vectors/README.md).

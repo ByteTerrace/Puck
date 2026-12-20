@@ -156,7 +156,6 @@ In `node` code, plain `load` and `store` of 1, 2, 4 or 8 bytes at natural alignm
 ordering: loads are not reordered with loads, stores with stores, or stores before earlier loads, so aligned plain
 stores release and aligned plain loads acquire. Only a load may pass an earlier store to a different address,
 never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick.
-Open: preserve this ordering on ISA 2.
 
 ### 3.5 Integers of 128 bits, and longer ones
 
@@ -197,23 +196,12 @@ holds**. An export's effect is in its module's interface, so what stands behind 
 A foreign external's effect is `node`. A `gpu` function's calls are inlined, so it calls nothing outside its module, and what it
 reaches keeps to its row at every depth.
 
-`Verifier.Verify` checks, and refuses with:
-
-| Code | Check |
-|---|---|
-| `PIR01` | the parser reports invalid text with line and column |
-| `PIR02` | each value is defined once in its function |
-| `PIR03` | each use is dominated by an earlier definition in its region or an enclosing region |
-| `PIR04` | operand, result and use types match each instruction and definition |
-| `PIR05` | each region ends with one terminator of the right kind and no trailing instructions |
-| `PIR06` | `yield`, `next`, `return` and calls supply the expected value count and types |
-| `PIR07` | every loop carries a static bound as §3.1 says, or is `unbounded` in `node` code, and honors `ends` when present |
-| `PIR08` | the function's effect allows every type and instruction |
-| `PIR09` | calls target defined non-entry, non-inbound functions whose effect the caller's holds, without recursion |
-| `PIR10` | stage entries have effect `gpu`, valid §5 bindings, and std430 push-block offsets and size |
-| `PIR11` | GPU functions and all they reach stay within the GPU subset (no signed `rem`) |
-| `PIR12` | push names are unique, functions and externals share one namespace, and tables, cells and CPU functions share another |
-| `PIR13` | every fixed radicand, divisor, shift count and table index is constant or proved in range (§3.3) |
+Require one definition per value and dominance of every use by an earlier definition
+in the same or an enclosing region. Check operand and result types and counts,
+including terminators. Each region ends at its only terminator.
+Forbid recursion and calls to entries or inbound functions.
+Keep push names unique. Functions and externals share one namespace.
+Tables, cells and CPU functions share another. See [negative fixtures](../bootstrap/Pir/fixtures/refuse).
 
 ## 5. GPU entries, bindings and push blocks
 
@@ -252,10 +240,3 @@ rounded (device rounding mode), `/` is within 2.5 ulp for divisor magnitudes in 
 comparisons are exact, subnormals may flush to zero, infinities and NaNs are unspecified, and target 1 omits
 `NoContraction` and float controls, allowing devices to fuse or reassociate expressions. Law `gpu/values` adds
 `NoContraction` to test rounding one operation at a time.
-
-## 7. Fixtures
-
-`bootstrap/Pir/fixtures/` holds `shape.pir` (the slice's `@tick`, `@draw_vertex`, `@draw_fragment`), `node.pir` (§3.2),
-`control.pir`, `stripes.pir` and `refuse/*.pir` (`PIR01`–`PIR13`).
-In `shape.pir` the stick at `TickEnv.read[0]` supplies `dir`. For each lane compute
-`vel' = vel × 0.9 + dir × 0.004 − clamp(vel, −2^-16, 2^-16)`, then `pos' = clamp(pos + vel', −1, 1)`.

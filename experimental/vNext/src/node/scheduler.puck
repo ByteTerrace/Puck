@@ -15,6 +15,7 @@ import Inputs
 import Layouts
 import Os
 import Migrations
+import Mode
 import Plans
 import Programs
 import Presents
@@ -951,11 +952,16 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   for i in 0..8 {
     if w.state != WorldState.active or waits(node = &node, w = &w) { return never }
     let next = due(w = &w, g = &w.generations[w.current])
-    if next > now { return next }
+    if Mode.ticks == 0 and next > now { return next }
     // A stop or quit during the previous tick ends this batch, even if more ticks or worlds are due.
     if node.control != Control.run or load(u32, quit) != 0 { return never }
     advance(host = host, node = &node, w = &w)
+    if Mode.ticks != 0 and wrap(w.tick - w.resumed) >= Mode.ticks {
+      stop(host = host, node = &node)
+      return 0
+    }
   }
+  if Mode.ticks != 0 { return 0 }
   if w.state != WorldState.active { return never }
   let next = due(w = &w, g = &w.generations[w.current])
   if next < now and wrap(now - next) > 250000000 {
@@ -967,6 +973,7 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
 // Whether the next tick has a scheduled switch that the worker has not answered yet, and the world waits for it. One with its first tick is part
 // of the start. A recording waits at any tick: it has no clock to keep, and under the old plan it would give other states than it has.
 fn waits(node: &State, w: &World) -> bool {
+  if (Mode.follow or Mode.ticks != 0) and w.tick == w.resumed and w.offer.asked != w.offer.taken { return true }
   return w.scheduled != 0
       and w.offer.at == wrap(w.tick + 1)
       and (w.tick == w.resumed or length(tape(w = &w, node = &node)) != 0)
@@ -1037,7 +1044,10 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
     ring_ticks(host = host, node = &node)      // its world may wait for this (waits)
     if w.scheduled != 0 and w.candidate.state == CandidateState.none { ring_worker(host = host, node = &node) }
   } else if w.offer.asked != w.offer.taken {
-    if consider(host = host, node = &node, w = &w) { w.offer.taken = w.offer.asked }
+    if consider(host = host, node = &node, w = &w) {
+      w.offer.taken = w.offer.asked
+      if Mode.follow or Mode.ticks != 0 { ring_ticks(host = host, node = &node) }
+    }
   }
 }
 
@@ -1672,6 +1682,11 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     for i in 0..worlds_most {
       next = min(next, turn(host = host, node = &node, w = &node.worlds[i], now = now, quit = quit))
     }
+    if (Mode.follow or Mode.ticks != 0)
+        and (node.worlds[0].state == WorldState.none or node.worlds[0].state == WorldState.dormant) {
+      stop(host = host, node = &node)
+      break
+    }
     if starting != 0 {
       proven = min(proven, judged(node = &node, count = starting, now = now))
       if proven <= now {
@@ -1860,15 +1875,33 @@ fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
 
 // The exports from `run` on are threads, and the stub starts each by its place after `run`: their order is that.
 
+// The composer renames w/<family> into place only after publishing every object.
+fn follow(host: Host, node: &State) {
+  let w = &node.worlds[0]
+  if w.state != WorldState.active or w.offer.taken != w.offer.asked or w.candidate.state != CandidateState.none {
+    return
+  }
+  let path = stack([u8; 67])
+  Views.copy(to = path, from = "w/")
+  Views.copy(to = &path[2..66], from = w.identity.family)
+  let text = stack([u8; 65])
+  if not Os.read_file(host = host, path = address(path), to = text) or text[64] != 10 { return }
+  let plan = stack([u8; 32])
+  if Bytes.unhex(to = address(plan), from = address(text), count = 32) and plan != w.offer.plan {
+    let sent = offer(host = host, node = &node, i = 0, plan = plan, from_release = plan, at = 0)
+  }
+}
+
 /// The worker's thread, until `stop`.
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == Control.run unbounded {
     let rung = node.work
     // A frame leaving the last world can unblock an offer for the first.
     for i in 0..worlds_most { collect(host = host, node = &node, w = &node.worlds[i]) }
+    if Mode.follow { follow(host = host, node = &node) }
     for i in 0..worlds_most { admit(host = host, node = &node, w = &node.worlds[i], i = i) }
     if node.control != Control.run { break }
-    var pause = never
+    var pause = if Mode.follow then u64(20000000) else never
     for i in 0..worlds_most {
       if node.worlds[i].state == WorldState.preparing and node.worlds[i].until != 0 { pause = start_pause }
     }
