@@ -38,18 +38,30 @@ export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(
 /// How many bits `pi` has behind the point.
 export const pi_bits: i128 = 80
 
-const terms: u32 = 12
-
-// sin(x) = x - x^3/3! + x^5/5! - ..., of x = pi/2 * t: what stands before t, t^3, t^5 and so on.
-fn sine_term(k: u32 in 0..terms) -> unit64 {
-  var term = pi / 2
-  for i in 1..=k {
-    let n = 2 * i128(i)
-    term = wrap(-times(a = times(a = term, b = pi / 2), b = pi / 2)) / (n * (n + 1))
+// The sine of k parts of 64 of a quarter turn, in parts of 2^63: x - x^3/3! + x^5/5! - .... Fourteen terms leave less than 2^-80. An i64 ends
+// one step below 1, which the last rounding makes up for.
+fn arc_sine(k: i128 in 0..=64) -> i64 {
+  let x = pi * k / 128
+  var term = x
+  var sum: i128 = 0
+  for i in 0..14 {
+    let n = 2 * i128(i) + 2
+    sum = wrap(sum + term)
+    term = wrap(-times(a = times(a = term, b = x), b = x)) / (n * (n + 1))
   }
-  return rounded(x = term)
+  return wrap(i64(min(wrap(sum + (1 << (pi_bits - 64))) >> (pi_bits - 63), (1 << 63) - 1)))
 }
-const sine: [unit64; terms] = [for k in 0..terms { sine_term(k = k) }]
+const arc: [i64; 65] = [for k in 0..65 { arc_sine(k = i128(k)) }]
+
+// What stands before the powers of x in both: 1/3! and so on, each in as many bits as the place it is taken at leaves.
+const full: i64 = wrap(i64(pi >> (pi_bits - 61)))
+const third: u64 = wrap(u64((i128(1) << 66) / 6))
+const fourth: u64 = wrap(u64((i128(1) << 68) / 24))
+const fifth: u64 = wrap(u64((i128(1) << 70) / 120))
+const sixth: u64 = (1 << 60) / 720
+const seventh: u64 = (1 << 62) / 5040
+
+const terms: u32 = 12
 
 // arctan(t) = t - t^3/3 + t^5/5 - ..., in turns, so over 2 pi.
 fn turns_term(k: u32 in 0..terms) -> unit64 {
@@ -63,27 +75,38 @@ const slope_one: unit64 = 0.125
 
 // ---- sine and cosine
 
-// A whole turn as a unit64 holds it. A phase counts half of its steps, so that half an angle loses nothing: there this is half a turn.
+// A whole turn as a unit64 holds it.
 const turn: i64 = raw(unit64(1))
-const quarter_phase: i64 = turn / 2
 
-// The sine at a phase: of t, the part of a quarter turn to the nearer zero, and turned over in the second half.
-fn wave(phase: i64) -> unit64 {
-  let t = unit_raw((quarter_phase - abs((phase & (turn - 1)) - quarter_phase)) << 1)
-  if t == 1 { return if phase & turn == 0 then 1 else -1 }
-  let square = t * t
-  var p: unit64 = 0
-  for k in 0..terms { p = p * square + sine[terms - 1 - k] }
-  return if phase & turn == 0 then p * t else -(p * t)
-}
+fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
+fn upper_signed(a: i64, b: i64) -> i64 { return i64(mul_wide(a, b) >> 64) }
 
-example {
-  wave(phase = quarter_phase) == 1
-  wave(phase = -quarter_phase) == -1
+// The sine and cosine of an angle in parts of 2^64 of a turn. The table has the nearest 64th of a quarter turn, and the rest x is below
+// pi/256, where three terms of each series are enough: sin(a + x) = sin a cos x + cos a sin x, and cos(a + x) = cos a cos x - sin a sin x.
+fn circle(angle: u64) -> unit64x2 {
+  let quarter = angle >> 62
+  let forth = angle & ((1 << 62) - 1)
+  let part = if quarter & 1 == 0 then forth else (1 << 62) - forth
+  let near = (part + (1 << 55)) >> 56
+  // In radians, x has 68 bits behind the point and its square has 72.
+  let x = upper_signed(a = wrap(i64((part - (near << 56)) << 8)), b = full)
+  let square = wrap(u64(upper_signed(a = x, b = x)))
+  let bend = upper(a = square, b = wrap(fifth - upper(a = square, b = seventh))) >> 12
+  let sine = wrap(x - (upper_signed(a = x, b = wrap(i64(upper(a = square, b = wrap(third - bend))))) >> 10))
+  let lift = upper(a = square, b = wrap(fourth - upper(a = square, b = sixth))) >> 12
+  // One less the cosine.
+  let short = wrap(i64(upper(a = square, b = wrap((1 << 63) - lift))))
+  let s = arc[near]
+  let c = arc[64 - near]
+  let up = wrap(u64(s - (upper_signed(a = s, b = short) >> 8) + (upper_signed(a = c, b = sine) >> 4) + 1) >> 1)
+  let across = wrap(u64(c - (upper_signed(a = c, b = short) >> 8) - (upper_signed(a = s, b = sine) >> 4) + 1) >> 1)
+  let y = unit_raw(wrap(i64(up)))
+  let z = unit_raw(wrap(i64(across)))
+  return (if quarter & 2 == 0 then y else wrap(-y), if wrap(quarter + 1) & 2 == 0 then z else wrap(-z))
 }
 
 /// The sine of an angle in turns.
-export fn sin(turns: unit64) -> unit64 { return wave(phase = raw(turns) << 1) }
+export fn sin(turns: unit64) -> unit64 { return sincos(turns = turns).x }
 
 example {
   sin(turns = -0.25) == -1
@@ -95,7 +118,7 @@ example {
 export fn sin(turns: float32) -> float32 { return shade_sin(turns) }
 
 /// The cosine of an angle in turns.
-export fn cos(turns: unit64) -> unit64 { return wave(phase = wrap((raw(turns) << 1) + quarter_phase)) }
+export fn cos(turns: unit64) -> unit64 { return sincos(turns = turns).y }
 
 example {
   let phase: unit64 = 1.5
@@ -107,7 +130,7 @@ example {
 export fn cos(turns: float32) -> float32 { return shade_cos(turns) }
 
 /// The sine and cosine of an angle in turns, in that order.
-export fn sincos(turns: unit64) -> unit64x2 { return (sin(turns = turns), cos(turns = turns)) }
+export fn sincos(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns))) << 2) }
 
 every(turns: unit64) {
   let (s, c) = sincos(turns = turns)
@@ -128,10 +151,7 @@ example {
 export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_cos(turns)) }
 
 /// The sine and cosine of half the fractional part of `turns`, retaining the half step.
-export fn sincos_half(turns: unit64) -> unit64x2 {
-  let phase = raw(turns) & (turn - 1)
-  return (wave(phase = phase), wave(phase = phase + quarter_phase))
-}
+export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns) & (turn - 1))) << 1) }
 
 every(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)

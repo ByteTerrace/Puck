@@ -107,11 +107,13 @@ or restored (`LAY10`).
 
 ### Turns
 
-A turn is one revolution. `Angles` uses `unit64`. Keep the fractional part of the input,
-halve it exactly for `sincos_half`, then add a quarter turn for cosine. Reflect sine into
-the first quadrant, retaining its sign separately. Let t be four times the reflected
-angle. At t = 1 use exactly 1. Else evaluate sin(πt/2) through degree 23 with coefficients
-`(−1)^j (π/2)^(2j+1) / (2j+1)!` for j = 11 down to 0.
+A turn is one revolution. `Angles` uses `unit64`. Sine and cosine come from one angle in parts of 2^64 of a turn, so
+`sincos_half` keeps the fractional part of its input and loses nothing by halving it. The upper two bits are the quarter.
+Reflect the rest from the quarter's end in the second and fourth, and set both signs last. The nearest 64th a of a quarter
+turn is looked up, with sine and cosine to 2^-63. The rest x, at most π/256 either way, takes
+`x − x³/3! + x⁵/5! − x⁷/7!` and `1 − x²/2! + x⁴/4! − x⁶/6!`. Then `sin a cos x ± cos a sin x` gives the sine and
+`cos a cos x ∓ sin a sin x` the cosine. `std/angles.puck` says which bits each product keeps. Quarter turns are exact,
+and the error stays below two steps of `unit64`.
 
 `of(x,y)` returns none at zero. Put the larger absolute raw coordinate in X and the
 smaller in Y. Reduce the first octant using the first matching row.
@@ -126,8 +128,8 @@ Truncate this t toward zero to `unit64`. Add to the base the polynomial with coe
 `(−1)^j / (2π(2j+1))` for j = 11 down to 0. Reflect from 1/4 if |y| > |x|, then from
 1/2 if x < 0, then negate if y < 0. Keep the fractional part.
 
-Both polynomials use nearest `unit64` constants. Each Horner step in t² rounds
-the product and coefficient together. The final multiplication by t and any
+The polynomial uses nearest `unit64` constants. Each Horner step in t² rounds
+the product and coefficient together. The final multiplication by t and the
 addition of the base round together. Absolute error stays below 2^-46.
 
 ### Vectors
