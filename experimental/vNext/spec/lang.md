@@ -110,14 +110,55 @@ For `u64 in 0..length(items)?`, a present result indexes the caller's view.
 Writable views and references require identical bounds. Atomics, `load` and
 `store` use unrestricted words. Raw and foreign code must maintain bounds.
 
-Proofs use declarations, loop bounds, comparisons, `clamp`, `min`, `max`,
-`&` and `%`. Bind a memory read to narrow it further. For fixed scalars
-and vectors the checker bounds `a + (b - a) * t` by the endpoints for
-`t` in `0..=1`. Prove nonnegative inputs to fixed `sqrt`, nonzero divisors,
+Bind a memory read to narrow it further. Prove nonnegative inputs to fixed `sqrt`, nonzero divisors,
 valid shift counts and in-range integer results. `wrap` covers the expression
 inside it. `sat` covers one integer operation. `sat(-x)` and `sat(abs(x))`
 give the signed maximum at the minimum. Only `unit64` also accepts wrapping
 fixed sums and differences.
+
+#### What is always proved
+
+Every compiler proves at least what follows, so a range can be worked out by hand.
+It is a lowest and a highest number, and may leave out zero.
+
+| Code | Its range |
+|---|---|
+| number | itself |
+| name | that of the value it was last given, or its declared one |
+| field, element, result of a call | the declared one, else the type's |
+| `a + b`, `a - b`, `a * b`, `a << n`, `a >> n`, `a / b` | from the least to the greatest of what the four pairs of ends give |
+| `a / b`, with zero left out between `b`'s ends | for whole numbers no farther from zero than `a`, and from zero where neither is negative; for fixed ones the type's |
+| `a % b` | on `a`'s side of zero, no farther than `a` and nearer than `b`'s farther end |
+| `a & b` | from zero to the highest end of the side that is never negative, the lower one of two |
+| `a \| b`, `a ^ b`, neither negative | from zero to the least 2ⁿ − 1 that is no less than either |
+| `min`, `max`, `clamp(x, a, b)` | end by end, `clamp` as `min(max(x, a), b)` |
+| `abs(a)` | how far `a` may lie from zero |
+| `if c then a else b` | from the lower lowest to the higher highest end, each read where `c` says so |
+| conversion, `floor`, `round`, `raw` | what the two ends become |
+| `wrap`, `sat` | as without it where that fits, else the type's, or the ends held at the type's |
+| `x * x` | also never below zero, for a name `x`, or in a fixed formula for any `x` of names, numbers, `+ - *`, `abs`, `min`, `max` and `clamp` |
+| `a + (b - a) * t`, fixed, with `a` a name and `t` in `0..=1` | from the lower lowest to the higher highest end of `a` and `b` |
+
+Anything else has its type's range. A fixed formula is exact until a name takes it,
+which rounds its ends ([arithmetic §2](arithmetic.md)). A vector has one range for all lanes.
+
+- Where `a < b` holds, a name `a` lies below the highest end of `b`, and a name `b`
+  above the lowest of `a`. The other comparisons teach likewise, and `==` gives each
+  the range of the other. `!=` takes one number off an end, or leaves out zero.
+  `and` teaches both sides where it holds, `or` where it does not, and `not` the reverse.
+- A condition holds in its branch, in the body of its `while`, and after an `if`
+  whose other way leaves. In `for i in a..b`, `i` lies from the lowest end of `a` to
+  below the highest of `b`.
+- Assigning a name ends what was known of it. So does a loop that assigns it, from its
+  start on. Where two ways meet, what both know remains.
+- Where no number is left, no run comes, and all is proved.
+
+A compiler may prove more. It then accepts more or makes faster code, and never refuses
+what a weaker one accepts: a refusal says that something is not proved, or follows from the
+rules above, and never from what else a compiler found. What one has accepted
+every later one accepts; `front/accepted` keeps [a record](accepted.txt). For `t` in `0..=1` the curve
+`t * t * t * (t * (t * 6 - 15) + 10)` stays there too, but these rules give `-5..=10`.
+Its author writes [`clamp(...)`](#built-ins). A limit that a compiler proves idle costs nothing.
 
 ### Bindings and calls
 
@@ -159,7 +200,8 @@ types it occurs for. `fraction` excludes `float32` when a parameter of type `T`
 has a range, since ranges prove nothing of a float.
 
 A call takes the type that its typed arguments and the place of its result allow
-together. Bare numbers are checked against it afterwards. When several types
+together. In `x & low_mask(count = 5) == 0` that place is beside `x`, whose type
+it takes as a bare number does. Bare numbers are checked against it afterwards. When several types
 remain, give one number its type, as in `ceil_divide(a = 10u32, b = 4)`.
 
 In such a function `T`, `Tx2`, `Tx3` and `Tx4` are types and `T(x)` converts.
@@ -168,8 +210,13 @@ and `signed(T)` have the same width, `wide(T)` twice the width. `unit(T)` is
 `unit64` for `fixed64` and `unit64`, and `float32` for itself. These also convert,
 as in `wide(T)(a) * wide(T)(b)`, and form vectors, as in `unit(T)x2`.
 
-Only the versions that are called are compiled. Such a function is called in its
-own module only, so it cannot be exported. Its `every` is tried for each type but `float32`.
+Only the versions that are called become machine code. Its `every` is tried for each type but `float32`.
+
+An exported one is called as any other, `Numbers.ceil_divide(a = x, b = 4)`. Its
+code goes into the caller's, so its parameters and result may also have types
+that cross no module boundary, such as `u128`. A module whose own code stays
+behind its interface cannot export one (`T040`): a raw module, one that implements
+an interface, and one that calls a module of these kinds.
 
 ### Operators and loops
 

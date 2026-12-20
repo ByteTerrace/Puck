@@ -43,7 +43,8 @@ bindings and use the caller's view length or the loop bound. Charge
 foreign and indirect calls for the call alone. Saturate at `u64.MAX`.
 Time estimates never block admission.
 
-Compare with [the last landing](prices.txt) using `puckc prices`.
+Compare with [the last landing](prices.txt) using `puckc prices`. A function
+for several types is priced for its widest of up to 64 bits.
 View costs split into a call and a per-element charge. Update the baseline
 with `puckc prices --keep` only when landing.
 

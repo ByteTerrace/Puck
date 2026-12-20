@@ -232,7 +232,7 @@ public sealed partial class Checker {
                 && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
                 ? Insert(lastCall.Span.Start, "return ")
                 : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(f.Result)} ");
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' must return {f.Result} on every path", fix);
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"{FunctionSymbol.Said(f.Name)} must return {f.Result} on every path", fix);
         }
         foreach (var p in f.Parameters) {
             Retire(p);
@@ -451,7 +451,7 @@ public sealed partial class Checker {
         if (everies.TryGetValue(name, out var several)) {
             static (Ty[], Ty) Head(FunctionSymbol f) => ([.. f.Parameters.SkipLast(1).Select(p => p.Type)], f.Result);
             if (several.Count == 0 || !Counted(call, "every", several.First().Value.Parameters.Count - 1)
-                || Found(call, "every", generics[name].Group, several.ToDictionary(e => e.Key, e => Head(e.Value)), several.First().Value.Syntax, null) is not { } kind) {
+                || Found(call, "every", generics[name].Type, several.ToDictionary(e => e.Key, e => Head(e.Value)), null) is not { } kind) {
                 return null;
             }
             f = several[kind];
@@ -1108,12 +1108,12 @@ public sealed partial class Checker {
             return null;
         }
         var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
-        var trips = end.Range.High - first.Range.Low + extra;
+        var trips = first.Range.IsEmpty || end.Range.IsEmpty ? 0 : end.Range.High - first.Range.Low + extra;
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
-            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High + extra is var least && least > bound) {
-                Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && first is Literal && end is Literal && trips > bound) {
+                Error("R009", parts[2].Span, $"this loop runs {trips} times, which is past its bound", Replace(parts[2].Span, $"{trips}"));
                 return null;
             }
         } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // a view's length is known where it is made
@@ -1149,8 +1149,7 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1);
-        flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
+        flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         if (block > 0) {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));

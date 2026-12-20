@@ -56,8 +56,8 @@ public sealed partial class Checker {
             Error("N002", typed.Span, $"'{type}' already names {(declared.TryGetValue(type, out var other) ? other.What : "something of the language")}; name the type that a call chooses T", Stand(typed.Span, "T"));
             return;
         }
-        if (s.Exported) {
-            Error("T040", s.Operator!.Value.Span, $"'{name}' is for several types, and such a function is called in its own module only", Stand(new Span(s.Span.Start, s.Token(TokenKind.Name, 1)!.Value.Start), ""));
+        if (s.Exported && module.Raw) {
+            Error("T040", s.Operator!.Value.Span, $"'{name}' is for several types, so its code goes into its callers', and a raw module's stays in it; export it from a module that is not raw", Stand(new Span(s.Span.Start, s.Token(TokenKind.Name, 1)!.Value.Start), ""));
         }
         var parameters = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => p.Nodes[^1]).ToList() ?? [];
         if (!parameters.Append(ResultNode(s) ?? default).Any(n => n.Tree is not null && Names(n, type))) {
@@ -186,6 +186,9 @@ public sealed partial class Checker {
             foreach (var (at, note) in one.By.notes) {
                 notes.TryAdd(at, note);
             }
+            foreach (var (at, type) in one.By.module.Decimals) {
+                module.Decimals.TryAdd(at, type);
+            }
             // What lies elsewhere is told there.
             found.AddRange(one.By.diagnostics.All.Where(d => d.Source == source && item.Span.Start <= d.Span.Start && d.Span.End <= item.Span.End).Select(d => (one.Kind, d)));
         }
@@ -257,21 +260,51 @@ public sealed partial class Checker {
         if (!Counted(s, g.Name, first.Length, first, names: names) || !ByName(s, g.Name, names)) {
             return UnknownValue;
         }
-        return Found(s, g.Name, g.Group, g.Heads, g.Syntax, want) is { } k && g.Fit.Contains(k) ? FunctionCall(s, Version(g, k), want) : UnknownValue;
+        return Found(s, g.Name, g.Type, g.Heads, want) is { } k && g.Fit.Contains(k) ? FunctionCall(s, Version(g, k), want) : UnknownValue;
+    }
+
+    /// <summary>
+    /// Whether an expression waits for its type as a bare number does: a call gives T and its arguments do not say which, as <c>low_mask(count = 5)</c>,
+    /// alone or among bare numbers.
+    /// </summary>
+    bool Open(Syntax s) {
+        bool Within(IEnumerable<Syntax> parts) => parts.ToList() is var all && all.Any(Open) && all.All(p => Flexible(p) || Open(p));
+        bool Asks(IReadOnlyList<(Ty[] Parameters, Ty Result)> heads, int skip) {
+            bool Differs(Func<(Ty[] Parameters, Ty Result), Ty> of) => heads.Any(h => !Takes(of(h), of(heads[0])));
+            var args = ArgumentsOf(s);
+            return heads.Count > 1 && args.Count == heads[0].Parameters.Length - skip && Differs(h => h.Result)
+                && args.Select((a, i) => (a.Value, At: i + skip)).All(a => Flexible(a.Value) || !Differs(h => h.Parameters[a.At]) || Open(a.Value));
+        }
+        switch (s.Kind) {
+            case SyntaxKind.Group when s.Nodes.Count == 1: return Open(s.Nodes[0]);
+            case SyntaxKind.Unary when !s.Has("not"): return Within(s.Nodes);
+            case SyntaxKind.Binary when s.Operator is { } op && ArithOf(op.Kind) is not null && !Doubled(s): return Within(s.Nodes);
+            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is var callee:
+                if (callee is { Kind: SyntaxKind.Name, Text: "min" or "max" or "wrap" or "sat" or "abs" }) {
+                    return Within(ArgumentsOf(s).Select(a => a.Value));
+                }
+                if (callee.Kind == SyntaxKind.Name && generics.TryGetValue(callee.Text, out var own)) {
+                    Checked(own);
+                    return Asks([.. own.Heads!.Values], 0);
+                }
+                return callee.Kind == SyntaxKind.Select && callee.Nodes is [{ Kind: SyntaxKind.Name } from] && callee.Token(TokenKind.Name) is { } member && IsImport(from.Text)
+                    && doors.To(from.Text)?.Generic(callee.TextOf(member)) is { } several && Asks([.. several.Versions.Select(v => (v.As.Parameters.ToArray(), v.As.Result))], 0);
+            default: return false;
+        }
     }
 
     /// <summary>
     /// The type that a call is for: one that fits the arguments that have a type and the place its result goes to. Bare numbers say nothing, and
     /// are checked against what the others said. Null where none or several are left, with the reason told.
     /// </summary>
-    Kind? Found(Syntax s, string name, Syntax group, IReadOnlyDictionary<Kind, (Ty[] Parameters, Ty Result)> heads, Syntax item, Ty? want) {
-        var (type, args) = (group.TextOf(group.Declared!.Value), ArgumentsOf(s));
-        var takes = item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => p.Nodes[^1]).ToList();
+    Kind? Found(Syntax s, string name, string type, IReadOnlyDictionary<Kind, (Ty[] Parameters, Ty Result)> heads, Ty? want) {
+        var args = ArgumentsOf(s);
         var left = heads.Keys.ToList();
+        bool Tells(int i) => heads.Values.Any(h => !Takes(h.Parameters[i], heads[left[0]].Parameters[i]));
         (Syntax At, Ty Type)? wrong = null;
         var unsaid = new List<Syntax>();
         for (var i = 0; i < args.Count; i++) {
-            if (!Names(takes[i], type) || Flexible(args[i].Value)) {
+            if (Flexible(args[i].Value) || !Tells(i)) {
                 continue;
             }
             if (Unwrapped(() => Own(args[i].Value)) is not { IsUnknown: false } given) {
@@ -282,8 +315,11 @@ public sealed partial class Checker {
                 wrong ??= (args[i].Value, given);
             }
         }
-        if (left.Count > 1 && want is { IsUnknown: false } && left.Where(k => Takes(want, heads[k].Result)).ToList() is { Count: > 0 } wanted) {
-            left = wanted;
+        // What meets a vector has the type of its lanes.
+        foreach (var to in want is { IsUnknown: false } ? new[] { want, ElementOf(want) } : []) {
+            if (left.Count > 1 && left.Where(k => Takes(to, heads[k].Result)).ToList() is { Count: > 0 } wanted) {
+                left = wanted;
+            }
         }
         if (left.Count == 1) {
             return left[0];  // an argument that does not fit is told of as in any call
@@ -304,9 +340,9 @@ public sealed partial class Checker {
         var usual = new[] { Kind.U32, Kind.I32, Kind.U64, Kind.I64, Kind.Fixed64 }.Concat(left).First(k => left.Contains(k)
             && args.Select((a, i) => (a.Value, Type: heads[k].Parameters[i])).All(x => !Flexible(x.Value) || Quiet() is var q && q.Coerce(q.Bind(x.Value, x.Type), x.Type, default) is { Type.IsUnknown: false } && !q.diagnostics.Any || k == left[^1]));
         // A number that is given as T, alone or among others, which then have its type too.
-        var bare = args.Zip(takes, (a, t) => (a.Value, Type: t.Kind == SyntaxKind.RangedType ? t.Nodes[0] : t)).Where(x => x.Type.Kind == SyntaxKind.NamedType && LanesOf(x.Type.Text, type) > 0)
-            .Where(x => Flexible(x.Value)).SelectMany(x => BareNumbers(x.Value)).ToList();
-        Error("T041", s.Span, $"nothing here says which type '{name}' is for; it can be {Listed(left)}",
+        var bare = args.Where((a, i) => Flexible(a.Value) && heads.All(h => h.Value.Parameters[i] is Ty.Plain p && p.Type.Kind == h.Key)).SelectMany(a => BareNumbers(a.Value)).ToList();
+        var missed = want is { IsUnknown: false } && left.All(k => !Takes(want, heads[k].Result));
+        Error("T041", s.Span, missed ? $"{want} is needed here, and '{name}' gives it for no {type} in {Listed(left)}" : $"nothing here says which type '{name}' is for; it can be {Listed(left)}",
             bare.Count > 0 ? new Edit(Span.At(bare[0].Span.End), usual.Name, true) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
         return null;
     }

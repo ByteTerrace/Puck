@@ -18,18 +18,25 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
     public string? OutsideGpu { get; init; }
 }
 
+/// <summary>
+/// An exported function for several types (spec/lang.md §4): what it calls its type, and what it is for each type of its group. The copy that a
+/// call takes goes into the caller's code like any body, so it has no signature of the ABI's and no place in its own module's image.
+/// </summary>
+public sealed record InterfaceGeneric(string Name, string Type, Seq<(Kind Kind, InterfaceExport As)> Versions);
+
 /// <summary>An exported constant: its type and its bits, one entry per lane, or per element of a table.</summary>
 public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values);
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 0C</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
-/// the module that declares it; its inputs in order with their types; its exports in ordinal order; then the types and
+/// own: <c>PUCKIFC 0D</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
+/// the module that declares it; its inputs in order with their types; its exports in ordinal order; its functions for several types, each
+/// with what it is for every one; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
 /// </summary>
 public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0C];
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0D];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
@@ -41,12 +48,14 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     public Digest BindingHash => contract?.Hash ?? Hash;
     ModuleInterface? contract;
     internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own) => raw == usesRaw && own.Count == 0 ? this
-        : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this };
+        : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics };
     /// <summary>What the byte behind the name says: whether it is raw, whether it implements a contract, and whether that one is raw.</summary>
     const int IsRaw = 1, Implements = 2, OfRaw = 4;
     /// <summary>What a seat gives, or the module whose instance is asked.</summary>
     public Seq<(string Name, Ty Type)> Inputs => inputs;
     public Seq<InterfaceExport> Exports => exports;
+    /// <summary>The functions for several types that it exports, in the order of its source.</summary>
+    public Seq<InterfaceGeneric> Generics { get; init; } = Seq<InterfaceGeneric>.Empty;
     /// <summary>The structs, enums and sets it exports, sorted by name.</summary>
     public Seq<Ty> Types => types;
     /// <summary>The constants and constant tables it exports, sorted by name.</summary>
@@ -55,7 +64,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     public Ty? Type(string name) => (typesByName ??= types.ToDictionary(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name, StringComparer.Ordinal)).GetValueOrDefault(name);
     public InterfaceConstant? Constant(string name) => (constantsByName ??= constants.ToDictionary(c => c.Name, StringComparer.Ordinal)).GetValueOrDefault(name);
     /// <summary>Every name it exports: what a slip is near.</summary>
-    public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
+    public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(Generics.Select(g => g.Name)).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
     public Digest Hash => hash ??= Digest.Of(Encode());
 
     /// <summary>The hash of some types, with their ranges.</summary>
@@ -64,7 +73,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     readonly Dictionary<string, Digest> declared = new(StringComparer.Ordinal);
     /// <summary>The hash of how one of its names is declared, a function with its float form, and with all the types that this rests on.</summary>
     public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Ty)>.Empty,
-        exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw).Hash;
+        exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;
 
     public byte[] Encode() {
         var (table, index) = (new ByteWriter(), new Dictionary<Ty, int>());
@@ -128,8 +137,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         foreach (var (name, type) in inputs) {
             rest.Str(name).U32(Of(type));
         }
-        rest.U32(exports.Count);
-        foreach (var e in exports) {
+        void Export(InterfaceExport e) {
             rest.Str(e.Name).Str(e.Signature.Text).U32(e.Parameters.Count);
             foreach (var p in e.Parameters) {
                 rest.U32(Of(p));
@@ -139,6 +147,18 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             rest.Str(e.OutsideGpu ?? "").U8(e.End is null ? 0 : 1);
             if (e.End is { } end) {
                 rest.U8(end.Parameter).U8(end.Length ? 1 : 0).U8(end.More);
+            }
+        }
+        rest.U32(exports.Count);
+        foreach (var e in exports) {
+            Export(e);
+        }
+        rest.U32(Generics.Count);
+        foreach (var g in Generics) {
+            rest.Str(g.Name).Str(g.Type).U32(g.Versions.Count);
+            foreach (var (kind, version) in g.Versions) {
+                rest.U8((int)kind);
+                Export(version);
             }
         }
         rest.U32(types.Count);
@@ -170,7 +190,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 12; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 13; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var flags = r.U8("raw");
@@ -183,8 +203,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         for (var n = r.U32("input count"); n > 0; n--) {
             inputs.Add((r.Str("input name", "PLN99"), At(ref r, table)));
         }
-        var exports = new List<InterfaceExport>();
-        for (var n = r.U32("export count"); n > 0; n--) {
+        InterfaceExport Export(ref ByteReader r) {
             var (name, signature) = (r.Str("export name", "PLN99"), Signature.Parse(r.Str("export signature", "PLN99")));
             var parameters = new List<Ty>();
             for (var k = r.U32("parameter count"); k > 0; k--) {
@@ -193,7 +212,20 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
             var positional = r.U8("whether it takes its arguments by their places") == 1;
             export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("what no shader has", "PLN99") is { Length: > 0 } outside ? outside : null };
-            exports.Add(r.U8("whether its result ends at a parameter") == 1 ? export with { End = new(r.U8("parameter"), r.U8("whether at its length") == 1, r.U8("how far before it")) } : export);
+            return r.U8("whether its result ends at a parameter") == 1 ? export with { End = new(r.U8("parameter"), r.U8("whether at its length") == 1, r.U8("how far before it")) } : export;
+        }
+        var exports = new List<InterfaceExport>();
+        for (var n = r.U32("export count"); n > 0; n--) {
+            exports.Add(Export(ref r));
+        }
+        var generics = new List<InterfaceGeneric>();
+        for (var n = r.U32("count of functions for several types"); n > 0; n--) {
+            var (name, type) = (r.Str("export name", "PLN99"), r.Str("its type's name", "PLN99"));
+            var versions = new List<(Kind, InterfaceExport)>();
+            for (var k = r.U32("type count"); k > 0; k--) {
+                versions.Add(((Kind)r.U8("type"), Export(ref r)));
+            }
+            generics.Add(new(name, type, versions.ToArray()));
         }
         var types = new List<Ty>();
         for (var n = r.U32("exported type count"); n > 0; n--) {
@@ -210,7 +242,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             constants.Add(new InterfaceConstant(name, type, values.ToArray()));
         }
         r.End("PLN99");
-        ModuleInterface Face(Seq<(string, Ty)> of, int raw) => new(module, of, exports.ToArray(), types.ToArray(), constants.ToArray(), (flags & raw) != 0);
+        ModuleInterface Face(Seq<(string, Ty)> of, int raw) => new(module, of, exports.ToArray(), types.ToArray(), constants.ToArray(), (flags & raw) != 0) { Generics = generics.ToArray() };
         return (flags & Implements) == 0 ? Face(inputs.ToArray(), IsRaw) : Face(Seq<(string, Ty)>.Empty, OfRaw).ForImplementation((flags & IsRaw) != 0, inputs.ToArray());
     }
 

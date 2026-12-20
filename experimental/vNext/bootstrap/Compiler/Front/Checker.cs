@@ -192,6 +192,10 @@ public sealed partial class Checker {
         foreach (var g in generics.Values) {
             Checked(g);
             diagnostics.AddRange(g.Problems);
+            // Others may call it for any of its types.
+            foreach (var k in g.Syntax.Exported && g.Problems.Count == 0 ? g.Kinds.Where(g.Fit.Contains) : []) {
+                Version(g, k);
+            }
         }
         // Keep fields and inputs in Find for out-of-reach diagnostics, but reserve their names only where they are in scope.
         foreach (var field in module.Fields.Select(f => f.Variable).Concat(module.Inputs)) {
@@ -558,13 +562,16 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 module.Constants[name] = new InterfaceConstant(name, type.Homed(module.Name), values);
             }
         }
-        foreach (var f in module.Functions.Where(f => f.Exported)) {
+        foreach (var f in module.Functions.Where(Crosses)) {
             foreach (var p in f.Parameters.Where(p => p.Type is not Ty.Ref)) {
-                Rests(p.Type, p.Span, $"'{f.Name}' is exported, and its parameter");
+                Rests(p.Type, p.Span, $"'{f.Of?.Name ?? f.Name}' is exported, and its parameter");
             }
-            Rests(f.Result, ResultNode(f.Syntax)?.Span ?? default, $"'{f.Name}' is exported, and its result");
+            Rests(f.Result, ResultNode(f.Syntax)?.Span ?? default, $"'{f.Of?.Name ?? f.Name}' is exported, and its result");
         }
     }
+
+    /// <summary>Whether others see a function. One for several types is asked for the first of them, since all take and give the same but for that.</summary>
+    static bool Crosses(FunctionSymbol f) => f.Exported || f.Of is { Syntax.Exported: true } g && f.Chosen!.Value.Kind == g.Kinds.First(g.Fit.Contains);
 
     /// <summary>Refuses an export that rests on a type of this module's that is not exported.</summary>
     void Rests(Ty type, Span span, string what) {
@@ -625,7 +632,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 var pname = p.TextOf(n);
                 if (f.Parameters.Any(x => x.Name == pname)) {
                     var fresh = Enumerable.Range(2, 1000).Select(k => pname + k).First(k => !declared.ContainsKey(k) && f.Parameters.All(x => x.Name != k));
-                    Error("N002", n.Span, $"'{pname}' already names a parameter of '{f.Name}'; names are distinct", Replace(n.Span, fresh));
+                    Error("N002", n.Span, $"'{pname}' already names a parameter of {FunctionSymbol.Said(f.Name)}; names are distinct", Replace(n.Span, fresh));
                     pname = fresh;
                 }
                 f.Parameters.Add(new Variable(pname, type, VariableKind.Parameter, n.Span, f.Parameters.Count));
@@ -1370,9 +1377,9 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
                 .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code, which reaches raw memory, the host or foreign code", c.Span)))) {
                 if (effect == Effect.Node) {
-                    Error("E002", span, $"'{name}' cannot run in {f.Name} because {node}; move that work outside simulation", Stand(span, result == Ty.None ? "" : Zero(result)));
+                    Error("E002", span, $"{FunctionSymbol.Said(name)} cannot run in {f.Name} because {node}; move that work outside simulation", Stand(span, result == Ty.None ? "" : Zero(result)));
                 } else if (effect.HasFlag(Effect.Floats)) {
-                    Error("E001", span, $"'{name}' uses floats; use fixed numbers in {f.Name} or move the calculation into a pass", Stand(span, result == Ty.None ? "" : Zero(result)));
+                    Error("E001", span, $"{FunctionSymbol.Said(name)} uses floats; use fixed numbers in {f.Name} or move the calculation into a pass", Stand(span, result == Ty.None ? "" : Zero(result)));
                 }
             }
         }
@@ -1398,7 +1405,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             }
         }
         Recursion();
-        foreach (var f in module.Functions.Where(f => f.Exported)) {
+        foreach (var f in module.Functions.Where(Crosses)) {
             Exportable(f);
         }
     }
@@ -1412,7 +1419,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             state[f] = 1;
             foreach (var (callee, span) in f.Calls) {
                 if (state.GetValueOrDefault(callee) == 1) {
-                    Error("E004", span, $"'{callee.Name}' calls itself{(callee == f ? "" : $" through '{f.Name}'")}; recursion has no bound on its stack, so write a loop", Stand(span, Zero(callee.Result)));
+                    Error("E004", span, $"{FunctionSymbol.Said(callee.Name)} calls itself{(callee == f ? "" : $" through {FunctionSymbol.Said(f.Name)}")}; recursion has no bound on its stack, so write a loop", Stand(span, Zero(callee.Result)));
                 } else if (state.GetValueOrDefault(callee) == 0) {
                     Visit(callee);
                 }
@@ -1425,16 +1432,17 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
     }
 
     void Exportable(FunctionSymbol f) {
+        var name = f.Of?.Name ?? f.Name;
         foreach (var (p, i) in f.Parameters.Select((p, i) => (p, i)).Where(x => !module.Raw && module.IsState(x.p.Type))) {
             if (i > 0) {
-                Error("T036", p.Span, $"others ask '{f.Name}' through an input, which stands for its &State; that parameter comes first", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+                Error("T036", p.Span, $"others ask '{name}' through an input, which stands for its &State; that parameter comes first", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
             }
             if (f.Result.HoldsView || f.Result is Ty.Maybe { Of.HoldsView: true }) {
-                Error("T036", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' answers others with {f.Result}, a view that its state may change under; answer with a number or a value", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+                Error("T036", ResultNode(f.Syntax)!.Value.Span, $"'{name}' answers others with {f.Result}, a view that its state may change under; answer with a number or a value", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
             }
         }
-        // What only shaders call crosses no boundary: its code goes into theirs.
-        if (f.Effect == Effect.Gpu && f.OutsideGpu is null) {
+        // What only shaders call, and what is for several types, crosses no boundary: its code goes into its callers'.
+        if (f.Effect == Effect.Gpu && f.OutsideGpu is null || f.Of is not null) {
             return;
         }
         foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && Crossing(p.Type) is null)) {

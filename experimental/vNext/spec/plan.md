@@ -43,11 +43,12 @@ options     = ""   (v1)
   gives what the call gave.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
-- **Interfaces** (`PUCKIFC` version 12) hash the module name followed by a byte: 1 where the module is raw, 2 where it
+- **Interfaces** (`PUCKIFC` version 13) hash the module name followed by a byte: 1 where the module is raw, 2 where it
   implements a contract, 4 where that one is raw, a platform's. An implementation has the functions of its contract and its own inputs, and
   is bound by the hash of the contract alone. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
   constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
-  its ordinal. A declared interface hashes its declaration alone, including its name. Implementers
+  its ordinal. A function for several types has none: the interface has its group and what it takes, gives and does for each type,
+  its body was checked for all of them where it stands, and a caller copies the version that it calls as any body that travels. A declared interface hashes its declaration alone, including its name. Implementers
   bind by that hash and must match function order and signatures and permitted effects. Composition
   binds to the unique instanced implementation (`W012`), and mapping checks the interface hash (`PKM22`).
 

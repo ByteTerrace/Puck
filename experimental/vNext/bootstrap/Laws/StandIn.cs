@@ -174,7 +174,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             images.AddRange(plan.Code.Select(c => Pkm.Decode(objects(c.Image))));
             Puck.Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
             foreach (var i in images) {
-                var at = Native.Memory.Allocate((nuint)i.Extent);
+                var at = Native.Memory.Allocate((nuint)Math.Max(1, i.Extent));  // a module with functions for several types alone has no code
                 i.Text.CopyTo(new Span<byte>((void*)at, i.Text.Length));
                 i.Const.CopyTo(new Span<byte>((void*)(at + (nint)i.ConstRva), i.Const.Length));
                 entries.Add((at, (nuint)i.Extent));
@@ -194,7 +194,9 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
                     }
                     *(nint*)(entries[e].Base + (nint)images[e].BindingRva + (8 * s)) = value;
                 }
-                Native.Memory.Protect(entries[e].Base, images[e].ConstRva, true);
+                if (images[e].ConstRva > 0) {
+                    Native.Memory.Protect(entries[e].Base, images[e].ConstRva, true);
+                }
                 if (entries[e].Size > images[e].ConstRva) {
                     Native.Memory.Protect(entries[e].Base + (nint)images[e].ConstRva, entries[e].Size - images[e].ConstRva, false);
                 }

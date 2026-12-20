@@ -2,6 +2,7 @@
 /// nobody reads, and the frame thread pins the newest and reads it, so neither waits for the other. A world's memory
 /// has it at an address, and both threads change its words at once.
 raw module Presents
+import Wholes
 
 /// The region's head; its slots follow.
 export struct Region {
@@ -18,9 +19,11 @@ export struct Slot {
 }
 
 /// How many bytes a present block takes up to the next of the slot's halves.
-export fn half(count: u32) -> u64 { return (u64(count) + 7) & ~7 }
+export fn half(count: u32) -> u64 { return Wholes.align_up(x = u64(count), to = 8) }
 
-fn stride(count: u32) -> u64 { return wrap(size(Slot) + half(count = count) + u64(count) + 63) & ~63 }
+fn stride(count: u32) -> u64 {
+  return Wholes.align_up(x = wrap(size(Slot) + half(count = count) + u64(count)), to = 64)
+}
 
 /// How many bytes a region takes for a present block of that many.
 export fn room(count: u32) -> u64 { return wrap(size(Region) + stride(count = count) * 3) }

@@ -3,9 +3,9 @@
 module Sorts
 
 // Up to this many, putting each thing in its place among those before it is faster than any walk over all.
-const few: u64 = 24
+const few: u64 = 16
 // And up to this many more than the bits that decide: a walk for eight bits takes as long as eight things more do.
-const few_beside_bits: u64 = 16
+const few_beside_bits: u64 = 10
 const most_inserted: u64 = few_beside_bits + 64
 
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
@@ -84,17 +84,18 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 }
 
 /// Sorts `keys` from the least to the greatest and takes `ids` along, the numbers of the things that the keys are of.
-/// Above 24 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
+/// Above 16 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
 /// too short. It walks twice for every eight bits that decide, so small whole numbers sort fastest. Many cost the same
 /// however disordered they are, and few cost least where they are nearly in order.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
-  if n <= few { return insert(keys = keys, ids = ids) }
+  if n > few and min(length(room), length(room_ids)) < n { return false }
+  var left = if n <= few then 0 else deciding(keys = keys)
+  // Asked in one place, so that the few cost no call.
+  if n <= max(few, few_beside_bits + popcount(left)) { return insert(keys = keys, ids = ids) }
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
-  var left = deciding(keys = keys)
-  if n <= few_beside_bits + popcount(left) { return insert(keys = keys, ids = ids) }
   var away = false
   while left != 0 bound 8 {
     let first = tzcnt(left) & 63
