@@ -182,9 +182,12 @@ which rounds its ends ([arithmetic §2](arithmetic.md)). A vector has one range 
 A compiler may prove more. It then accepts more or makes faster code, and never refuses
 what a weaker one accepts: a refusal says that something is not proved, or follows from the
 rules above, and never from what else a compiler found. What one has accepted
-every later one accepts; `front/accepted` keeps [a record](accepted.txt). For `t` in `0..=1` the curve
-`t * t * t * (t * (t * 6 - 15) + 10)` stays there too, but these rules give `-5..=10`.
-Its author writes [`clamp(...)`](#built-ins). A limit that a compiler proves idle costs nothing.
+every later one accepts; `front/accepted` keeps [a record](accepted.txt).
+
+This one also bounds a fixed formula as a polynomial in its names, so it proves
+`t * t * (3 - t * 2)`, `a * (1 - t) + b * t` and other curves and mixes for `t` in `0..=1`,
+where the rules above give a wider range. Where nothing proves a range, write
+[`clamp(...)`](#built-ins). A limit that a compiler proves idle costs nothing.
 
 ### Bindings and calls
 

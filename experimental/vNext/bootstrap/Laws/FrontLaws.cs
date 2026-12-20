@@ -156,7 +156,7 @@ public static partial class FrontLaws {
         ("T035", View, "BODY", "fn f(x: u32, n: u64) -> u32 in 0..n { return 0 }"),
         ("R015", View, "BODY", "fn f(x: fixed64) { var v: fixed64x2 in -1..=1 = (0, 0) v.y = x }"),
         ("R015", View, "BODY", "fn angle(x: unit64) -> unit64 in 0..1 { return x }"),
-        ("R015", View, "BODY", "fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return t * t * t * (t * (t * 6 - 15) + 10) }"),
+        ("R015", View, "BODY", "fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return t * t * t * (t * (t * 6 - 15) + 11) }"),
         ("R015", View, "BODY", "fn f(x: fixed64 in -0.1..=1.2) { let y: fixed64 in 0..=1 = x }"),
         ("R015", View, "BODY", "fn f(x: fixed64 in 0..=1) -> fixed64 in 0..1 { return x }"),
         ("R015", View, "BODY", "fn take(v: i32x2 in -4..4) { } fn f(x: i64x2) { take(v = i32(clamp(x))) }"),
