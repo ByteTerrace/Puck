@@ -74,7 +74,7 @@ export fn ready() {
   if s.trial == 0 or s.ready != 0 { return }
   s.ready = 1
   exchange(u32, address(s.promotion), u32(Promotion.promoter))
-  Os.thread(start = address(promoter), given = address(state), stack = 262144)      // promote holds three whole records, 88 KiB
+  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // promote holds three whole records, 88 KiB
 }
 
 // Each try waits for the record as every writer does. Between tries it rests 0.5 s, then twice as long each time up to 8 s, for a promotion lost
@@ -225,7 +225,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   }
   name = new.name
   if swap_if(u32, at = wanted, expected = 1, value = 2) != 1 {
-    discard(new = &new)
+    let _ = discard(new = &new)
     return Kept.unwanted
   }
   lock_record()
@@ -259,7 +259,7 @@ fn discard(new: &Save) -> bool {
   let root = State(address(state)).root
   let place = place_of(new = &new)
   if place == Place.none and new.own and Cas.remove_save(root = root, name = new.name) and new.snapshot_own {
-    Cas.remove_save(root = root, name = new.snapshot)
+    let _ = Cas.remove_save(root = root, name = new.snapshot)
   }
   return place == Place.newest
 }

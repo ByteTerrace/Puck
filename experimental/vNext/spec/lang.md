@@ -106,6 +106,7 @@ A tick, migration or pass reserves them.
 - `let` binds once. `var` allows reassignment. Supply a type or initial value.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
+  Use every result. Where none is wanted write `let _ = f()`.
 - Name struct members and call arguments in declaration order. `positional fn`
   and variadic foreign functions take unnamed arguments. Built-ins are
   positional except `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.

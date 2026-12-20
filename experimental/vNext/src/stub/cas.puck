@@ -152,7 +152,7 @@ export fn enter(root: ptr, create: bool) -> Entered {
   let fresh = create and Os.create_dir(path = root)
   let unsynced = not Os.sync_dir(path = root) and Os.no_directory_sync()
   if not unsynced and join(root = root) { return Entered.good }
-  if fresh { Os.remove_dir(path = root) }
+  if fresh { let _ = Os.remove_dir(path = root) }
   return if unsynced then Entered.unsynced else Entered.unlocked
 }
 
@@ -173,7 +173,7 @@ fn join(root: ptr) -> bool {
       else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path))
   if unsupported {
     if alone != 0 { Os.close(file = alone) }
-    if made[0] { Os.remove(path = path) }
+    if made[0] { let _ = Os.remove(path = path) }
     return false
   }
   if alone != 0 {
@@ -186,7 +186,7 @@ fn join(root: ptr) -> bool {
   while held == 0 and again(until = until) unbounded { held = Os.share_file(path = path) }
   if held == 0 {
     if Os.no_locks() { return false }
-    note(what = "share", path = path)
+    let _ = note(what = "share", path = path)
     store(u32, address(read_only), 1)
   }
   return true
@@ -235,7 +235,7 @@ fn lock_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
   while held == 0 and again(until = until) unbounded { held = Os.lock_file(path = path) }
   if held != 0 { return Taken.taken }
   let busy = Os.in_use()
-  note(what = "lock", path = path)
+  let _ = note(what = "lock", path = path)
   return if busy then Taken.busy else Taken.unasked
 }
 
@@ -292,7 +292,7 @@ export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let file = open_file(path = path)
   if file == 0 {
     if Os.absent() { return Result.absent }
-    note(what = "open", path = path)
+    let _ = note(what = "open", path = path)
     return Result.refused
   }
   let result = read_open(file = file, path = path, most = most, to = &to)
@@ -302,13 +302,13 @@ export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
 
 fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let size = Os.file_size(file = file) else {
-    note(what = "size", path = path)
+    let _ = note(what = "size", path = path)
     return Result.refused
   }
   if size > min(most, 0xFFFFFFFF) { return Result.wrong }
   let pages = Os.reserve(bytes = max(size, 1))
   if pages == null {
-    note(what = "reserve for", path = path)
+    let _ = note(what = "reserve for", path = path)
     return Result.refused
   }
   let until = waits_until()
@@ -327,7 +327,7 @@ fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
     at = wrap(at + got)
   }
   if result != Result.good {
-    note(what = "read", path = path)
+    let _ = note(what = "read", path = path)
     Os.release(at = pages)
     return result
   }
@@ -378,7 +378,7 @@ export fn finish(w: &Writer, root: ptr, name: [u8; 32]) -> Result {
   let same = digest == name
   let durable = flushed(w = &w)
   if same and durable { return install(w = &w, root = root, folder = Folder.objects, name = name) }
-  Os.remove(path = address(w.path))
+  let _ = Os.remove(path = address(w.path))
   return if same then Result.refused else Result.wrong
 }
 
@@ -405,11 +405,11 @@ fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
   let existing = open_object(root = root, folder = folder, name = name, to = &there)
   if existing == Result.good {
     drop(view = address(there.rest))
-    Os.remove(path = temporary)
+    let _ = Os.remove(path = temporary)
   } else {
     // The name can already be ours even when the flush after the rename failed. Reading it back cannot prove durability.
     if existing == Result.refused or not publish(temporary = temporary, path = path) {
-      Os.remove(path = temporary)
+      let _ = Os.remove(path = temporary)
       return Result.refused
     }
     w.made = existing == Result.absent
@@ -439,7 +439,7 @@ fn sync_move(root: ptr, path: ptr) -> bool {
 /// Ends a file that is not to be kept.
 export fn abandon(w: &Writer) {
   Os.close(file = w.file)
-  Os.remove(path = address(w.path))
+  let _ = Os.remove(path = address(w.path))
 }
 
 fn wrote(root: ptr, w: &Writer, bytes: [u8]) -> bool {
@@ -461,7 +461,7 @@ export fn put_own(root: ptr, bytes: [u8], name: &[u8; 32]) -> Own {
   if not wrote(root = root, w = &w, bytes = bytes) { return Own.refused }
   Sha256.finish(h = &w.hash, out = name)
   if not flushed(w = &w) {
-    Os.remove(path = address(w.path))
+    let _ = Os.remove(path = address(w.path))
     return Own.refused
   }
   if install(w = &w, root = root, folder = Folder.saves, name = name) != Result.good { return Own.refused }
@@ -481,7 +481,7 @@ export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
   // Before the rename, so that a kill cannot strand a rightly named program that may not run.
   let runs = Os.make_executable(path = address(w.path)) or note(what = "chmod", path = address(w.path))
   if not flushed(w = &w) or not runs or not publish(temporary = address(w.path), path = path) {
-    Os.remove(path = address(w.path))
+    let _ = Os.remove(path = address(w.path))
     return false
   }
   return sync_move(root = root, path = path)

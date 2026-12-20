@@ -150,8 +150,7 @@ fn next(key: u64, low: u64, high: u64, mask: u64, axes: u64 in 2..=3) -> u64? {
 /// The first key after `key` of a cell in a rectangle, which is given by the keys of its least and greatest cell. So a
 /// search through sorted keys leaps over all that lies outside.
 export fn next2(key: u64, low: u64, high: u64) -> u64? {
-  let found = next(key = key, low = low, high = high, mask = Bits.fermat(k = 0), axes = 2) else { return none }
-  return found
+  return next(key = key, low = low, high = high, mask = Bits.fermat(k = 0), axes = 2)
 }
 
 // Nothing in the rectangle lies between: no cell of it, whichever is asked, has a key after `from` and before the one found.
@@ -175,8 +174,7 @@ example {
 
 /// The same for a box in space.
 export fn next3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 0..=last) -> u64? {
-  let found = next(key = key, low = low, high = high, mask = Bits.triad(k = 0) & last, axes = 3) else { return none }
-  return found
+  return next(key = key, low = low, high = high, mask = Bits.triad(k = 0) & last, axes = 3)
 }
 
 example {
