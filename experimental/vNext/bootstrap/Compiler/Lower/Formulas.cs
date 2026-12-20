@@ -79,6 +79,9 @@ public sealed partial class Lowering {
         Number[] Numerators(Formula f, bool finalAdd = false, bool unsignedPair = false) {
             // A nonnegative final sum may use all 128 bits when its consumer reads them unsigned.
             var bits = unsignedPair && f.Op is Form.Add or Form.Sub ? 128 : Size(f.Bits);
+            if (finalAdd && bits == 192 && f is { Op: Form.Add or Form.Sub, Lanes: 1,
+                    A: { Op: Form.Add or Form.Sub, A.Op: Form.Add or Form.Sub } }
+                && Balanced(f) is { } sum) return [sum];
             switch (f.Op) {
                 case Form.Number: return [Num(f.Bounds.Low, bits)];
                 case Form.Read: {
@@ -133,6 +136,32 @@ public sealed partial class Lowering {
                 : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
 
             Number[] Aligned(Formula part) => [.. Numerators(part).Select(n => Scale(n, part.Count(f.Unit), bits))];
+        }
+
+        // Split a four-term sum into two signed pairs. Even two full-width unit
+        // products may exceed i128 by one (MIN * MIN twice). Transfer a constant
+        // between the halves if necessary. Only the final operation may saturate.
+        Number? Balanced(Formula f) {
+            var (left, c, d) = (f.A.A, f.A.B, f.B);
+            var subtract = f.A.Op == Form.Sub;
+            var difference = f.Op != f.A.Op;
+            var x = left.At(f.Unit);
+            var y = Range.Arith(difference ? Arith.Sub : Arith.Add, c.At(f.Unit), d.At(f.Unit));
+            var limits = Range.Of(I128);
+            var from = limits.Low - x.Low;
+            var to = limits.High - x.High;
+            from = BigInteger.Max(from, subtract ? limits.Low - y.Low : y.High - limits.High);
+            to = BigInteger.Min(to, subtract ? limits.High - y.High : y.Low - limits.Low);
+            if (from > to) return null;
+            var move = BigInteger.Clamp(0, from, to);
+            Number Part(Formula p) => Scale(Numerators(p)[0], p.Count(f.Unit), 128);
+            var a = Sum(Part(left.A), Part(left.B), left.Op == Form.Sub);
+            var b = Sum(Part(c), Part(d), difference);
+            if (!move.IsZero) {
+                a = Sum(a, Num(move, 128));
+                b = Sum(b, Num(subtract ? move : -move, 128));
+            }
+            return Sum(a, b, subtract, Mode.Sat);
         }
 
         static Number[] Pairs(Number[] x, Number[] y, Func<Number, Number, Number> both) =>
@@ -300,6 +329,10 @@ public sealed partial class Lowering {
 
         Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved, Number[]? supplied = null) {
             var t = type.Element;
+            if (supplied is null && divisor is null && f.Op == Form.Vector && f.Parts.All(p => p.Lanes == 1)) {
+                var elements = f.Parts.Select(p => End(p, t, conversion, root: root, mode: mode)).ToArray();
+                return Emit(v => new Construct(v, elements), "vector", type);
+            }
             BigInteger scale = t.IsFixed ? Fixed.Scale(t.Kind) : 1;
             var step = f.To(root || divisor is not null ? scale * scale : scale);
             var wrap = conversion == ConvertOp.Wrap;

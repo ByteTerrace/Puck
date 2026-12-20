@@ -12,7 +12,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed class Unroll {
     /// <summary>The turns that are written out, and the operations they may come to together.</summary>
-    const int Turns = 12, Written = 288;
+    const int Turns = 12, Written = 96, WithLookup = 384;
     /// <summary>The operations of a turn that is taken twice, and the turns from which that is worth a second copy.</summary>
     const int Short = 16, Many = 16;
 
@@ -28,7 +28,8 @@ public sealed class Unroll {
             var next = Rewrite.Map(i, Use, v => v, inner => Of(inner, now));
             if (next is not Loop l || l.Bound < 2 || ((Next)l.Body.Body[^1]).While is not null || Size(l.Body) is not { } size) {
                 made.Add(next);
-            } else if (l.Bound <= Turns && size * l.Bound <= Written) {
+            } else if (l.Bound <= Turns && (size * l.Bound <= Written ||
+                    size * l.Bound <= WithLookup && Rewrite.All(l.Body).Any(i => i is Lookup))) {
                 var given = l.Inits.ToArray();
                 for (var turn = 0; turn < l.Bound; turn++) {
                     var index = new Value($"turn^{++copies}", PType.U32);
