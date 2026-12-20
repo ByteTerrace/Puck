@@ -48,7 +48,8 @@ Bound members follow the same type conversions.
 
 `check` accepts a draft without a predecessor. Compose into the previous
 output directory to check `old` against its plan and layout.
-Keep [lineage](layout.md#5-field-identity-and-lineage) across edits.
+Rename a field with `level: fixed64 = 0 from height` and drop one with `retired total`.
+A name taken again is the same field again ([lineage](layout.md#5-field-identity-and-lineage)).
 A `migrate` block applies to one transition.
 
 Read previous state through `old`. Assign each field without arrays once.

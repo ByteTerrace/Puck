@@ -109,7 +109,9 @@ sizes, alignments and offsets (`LAY05`).
 Keys are `1..64` ASCII characters of `[A-Za-z0-9_]` (`LAY11`). A rename (`level: fixed64 = 0 from height`) retains prior
 keys in `was`, and removing a field records its key and lineage in `retired`. Within a struct or enum, live keys, `was`
 entries and retired keys are pairwise distinct (`LAY06`), and live and retired enum numbers are pairwise distinct and in
-range (`LAY15`). Keep all earlier aliases across edits, including those of retired values. A field path joins keys
+range (`LAY15`). Keep all earlier aliases across edits, including those of retired values. The name is the field: who takes
+a key again, after a rename or a retirement, has the same one again. An older save brings its value, and a world that had
+let it go begins at the default. So what is new never takes a key that another one had. A field path joins keys
 from the root with `/` (`body/vel`). Array elements share a path, so they cannot seed distinct streams.
 For source fields the display name equals the key. Instances have their own key and `was` in the plan.
 
@@ -128,7 +130,8 @@ Padding, gaps, free slots and unused occupancy bits are zero at tick boundaries.
 by matching each new instance and field to its old key, directly or through `was`.
 - Copy unchanged values even when moved. Seed added streams. A field missing from a save takes
   its default from the first plan that adds it to that save. Record dropped blocks and field paths
-  once in `Derive.Result.Dropped`. Retire removed fields’ keys except in `_world` (`LAY07`).
+  once in `Derive.Result.Dropped`. Retire removed fields’ keys that no field has
+  again, except in `_world` (`LAY07`).
 - Carry a range into any containing range. Narrowing requires an authored migration (`LAY08`).
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
   to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
