@@ -232,7 +232,7 @@ public sealed partial class Checker {
                 && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
                 ? Insert(lastCall.Span.Start, "return ")
                 : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(f.Result)} ");
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' must return {f.Result} on every path", fix);
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"{FunctionSymbol.Said(f.Name)} must return {f.Result} on every path", fix);
         }
         foreach (var p in f.Parameters) {
             Retire(p);

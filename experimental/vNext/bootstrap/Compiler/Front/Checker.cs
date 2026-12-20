@@ -632,7 +632,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 var pname = p.TextOf(n);
                 if (f.Parameters.Any(x => x.Name == pname)) {
                     var fresh = Enumerable.Range(2, 1000).Select(k => pname + k).First(k => !declared.ContainsKey(k) && f.Parameters.All(x => x.Name != k));
-                    Error("N002", n.Span, $"'{pname}' already names a parameter of '{f.Name}'; names are distinct", Replace(n.Span, fresh));
+                    Error("N002", n.Span, $"'{pname}' already names a parameter of {FunctionSymbol.Said(f.Name)}; names are distinct", Replace(n.Span, fresh));
                     pname = fresh;
                 }
                 f.Parameters.Add(new Variable(pname, type, VariableKind.Parameter, n.Span, f.Parameters.Count));
@@ -1377,9 +1377,9 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
                 .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code, which reaches raw memory, the host or foreign code", c.Span)))) {
                 if (effect == Effect.Node) {
-                    Error("E002", span, $"'{name}' cannot run in {f.Name} because {node}; move that work outside simulation", Stand(span, result == Ty.None ? "" : Zero(result)));
+                    Error("E002", span, $"{FunctionSymbol.Said(name)} cannot run in {f.Name} because {node}; move that work outside simulation", Stand(span, result == Ty.None ? "" : Zero(result)));
                 } else if (effect.HasFlag(Effect.Floats)) {
-                    Error("E001", span, $"'{name}' uses floats; use fixed numbers in {f.Name} or move the calculation into a pass", Stand(span, result == Ty.None ? "" : Zero(result)));
+                    Error("E001", span, $"{FunctionSymbol.Said(name)} uses floats; use fixed numbers in {f.Name} or move the calculation into a pass", Stand(span, result == Ty.None ? "" : Zero(result)));
                 }
             }
         }
@@ -1419,7 +1419,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             state[f] = 1;
             foreach (var (callee, span) in f.Calls) {
                 if (state.GetValueOrDefault(callee) == 1) {
-                    Error("E004", span, $"'{callee.Name}' calls itself{(callee == f ? "" : $" through '{f.Name}'")}; recursion has no bound on its stack, so write a loop", Stand(span, Zero(callee.Result)));
+                    Error("E004", span, $"{FunctionSymbol.Said(callee.Name)} calls itself{(callee == f ? "" : $" through {FunctionSymbol.Said(f.Name)}")}; recursion has no bound on its stack, so write a loop", Stand(span, Zero(callee.Result)));
                 } else if (state.GetValueOrDefault(callee) == 0) {
                     Visit(callee);
                 }

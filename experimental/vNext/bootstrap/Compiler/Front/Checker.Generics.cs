@@ -305,7 +305,8 @@ public sealed partial class Checker {
             && args.Select((a, i) => (a.Value, Type: heads[k].Parameters[i])).All(x => !Flexible(x.Value) || Quiet() is var q && q.Coerce(q.Bind(x.Value, x.Type), x.Type, default) is { Type.IsUnknown: false } && !q.diagnostics.Any || k == left[^1]));
         // A number that is given as T, alone or among others, which then have its type too.
         var bare = args.Where((a, i) => Flexible(a.Value) && heads.All(h => h.Value.Parameters[i] is Ty.Plain p && p.Type.Kind == h.Key)).SelectMany(a => BareNumbers(a.Value)).ToList();
-        Error("T041", s.Span, $"nothing here says which type '{name}' is for; it can be {Listed(left)}",
+        var missed = want is { IsUnknown: false } && left.All(k => !Takes(want, heads[k].Result));
+        Error("T041", s.Span, missed ? $"{want} is needed here, and '{name}' gives it for no {type} in {Listed(left)}" : $"nothing here says which type '{name}' is for; it can be {Listed(left)}",
             bare.Count > 0 ? new Edit(Span.At(bare[0].Span.End), usual.Name, true) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
         return null;
     }
