@@ -78,6 +78,15 @@ the ferry one step. Write `let half = stride / 2` first and the name
 Keep the [formula](arithmetic.md#fixed-formulas) together until you
 want that rounding.
 
+Every tick rounds again. With `x = x + speed / 60` nobody sees that at
+walking speed, but a tide that rises 0.0004 a second never moves: each
+tick adds less than half a step. What is slow and must add up, such as
+a clock, growth or an orbit, goes by
+[`Rates.step`](../src/std/rates.puck), which keeps the rest for later
+ticks. Import `Rates`, put `rise: Rates.Rate` in state, then write
+`rise = Rates.step(rate = rise, per_second = 0.0004, hz = 60)` and
+`tide = tide + rise.step`.
+
 ## Draw the ferry
 
 Insert this before `world ferry` and check and compose again.

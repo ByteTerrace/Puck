@@ -494,6 +494,7 @@ conditions and operands behind `and`, `or` or `then` require proof.
 Before an `else` a sum, a difference or a product of whole numbers is worked out
 as it is, as [in a comparison](#what-is-always-proved). The block is entered where the
 type of its numbers does not hold the whole: `gold = gold + found - spent else { return }`.
+In a fixed formula, as `half * (a + b)`, it is entered where a `fixed64` does not hold the sum.
 Then nothing is assigned. Each number of a vector still requires proof.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,
