@@ -1453,16 +1453,16 @@ public sealed partial class Emitter {
                 d = d == up ? Rax : d;
                 Into(d, x);
                 a.Shifted(Shift.Right, d, (int)cut);
+                a.Move(R11, up);
+                a.Shifted(Shift.ArithmeticRight, R11, 63 - stay);
+                a.Arith(Alu.Add, R11, 1);
+                a.Arith(Alu.Cmp, R11, 1);
+                a.Jump(Cc.Above, over);
                 if (stay <= 3) {
-                    a.Move(R11, up);
-                    a.Shifted(Shift.ArithmeticRight, R11, 63 - stay);
-                    a.Arith(Alu.Add, R11, 1);
-                    a.Arith(Alu.Cmp, R11, 1);
-                    a.Jump(Cc.Above, over);
                     a.Address(d, new Mem(d, 0, up, (byte)(1 << stay)));
                 } else {
-                    a.Multiply(R11, up, 1 << stay);
-                    a.Jump(Cc.Overflow, over);
+                    a.Move(R11, up);
+                    a.Shifted(Shift.Left, R11, stay);
                     a.Arith(Alu.Or, d, R11);
                 }
             } else {

@@ -176,7 +176,7 @@ public sealed partial class Selector {
     readonly Dictionary<string, Instr> deferred = new(StringComparer.Ordinal);
     readonly HashSet<string> conditions = new(StringComparer.Ordinal);
     readonly Dictionary<string, Value> squares = new(StringComparer.Ordinal);
-    /// <summary>Pairs shifted right by 34 to 63, each used once, by the conversion that holds the rest in a word: it does both.</summary>
+    /// <summary>Pairs shifted right by 2 to 63, each used once, by the conversion that holds the rest in a word: it does both.</summary>
     readonly Dictionary<string, Binary> cuts = new(StringComparer.Ordinal);
     readonly Dictionary<string, Range> ranges = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
@@ -399,7 +399,7 @@ public sealed partial class Selector {
                     when squares.TryGetValue(c.A.Name, out var n) && useCounts.GetValueOrDefault(c.Result.Name) == 1:
                     squares[c.Result.Name] = n;
                     break;
-                case Binary { Op: Arith.Shr, Result.Type: { Kind: Kind.I128, IsVector: false } } b when useCounts.GetValueOrDefault(b.Result.Name) == 1 && Constant(b.B) is { } by && by >= 34 && by < 64:
+                case Binary { Op: Arith.Shr, Result.Type: { Kind: Kind.I128, IsVector: false } } b when useCounts.GetValueOrDefault(b.Result.Name) == 1 && Constant(b.B) is { } by && by > 1 && by < 64:
                     shifts[b.Result.Name] = b;
                     break;
                 case Conversion { Op: ConvertOp.Narrow, Result.Type.Kind: Kind.I64 } c when shifts.TryGetValue(c.A.Name, out var shift):
