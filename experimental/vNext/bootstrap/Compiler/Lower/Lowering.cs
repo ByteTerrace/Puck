@@ -11,7 +11,7 @@ namespace Puck.Compiler;
 /// structured case of Braun et al. (2013) and Brandis and Mössenböck (1994). PIR has no early exit, so leaving a block
 /// sets a flag that guards what is left of the block.
 /// </summary>
-public sealed class Lowering {
+public sealed partial class Lowering {
     readonly ModuleSymbol module;
 
     Lowering(ModuleSymbol module) => this.module = module;
@@ -160,7 +160,7 @@ public sealed class Lowering {
     }
 
     /// <summary>One function being made.</summary>
-    sealed class Body {
+    sealed partial class Body {
         const int Continues = 1, Breaks = 2, Returns = 3;
 
         readonly Lowering owner;
@@ -582,7 +582,20 @@ public sealed class Lowering {
         }
 
         Value[] Made(Expr e) {
+            // A single operation on stored values already has exactly these semantics in PIR.
+            if (e.Exact is { } formula && e is not (Literal or Operate { A.Exact: null, B.Exact: null }
+                or Apply { A.Exact: null } or Choose { A.Exact: null, B.Exact: null })) {
+                return [End(formula, e.Type.Held!)];
+            }
             switch (e) {
+                case Comparison c when c.A.Exact is not null || c.B.Exact is not null:
+                    return [ExactComparison(c)];
+                case Cast { A.Exact: { } f } c when c.Op is not ConvertOp.Raw && c.Type.Held is { IsFloat: false } t0:
+                    return [End(f, t0, c.Op)];
+                case Apply { Op: UnaryOp.Sqrt, A.Exact: { } f } a:
+                    return [End(f, a.Type.Held!, root: true)];
+                case Operate { Op: Arith.Div, A.Exact: { } f, Exact: null } o:
+                    return [End(f, o.Type.Held!, divisor: o.B)];
                 case Literal { Type.IsUnknown: true }:
                     throw new InvalidOperationException("the checker passed a value that it gave no type");
                 case Literal l when l.Type == Ty.Ptr:

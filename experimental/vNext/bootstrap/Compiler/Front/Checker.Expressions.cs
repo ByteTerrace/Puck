@@ -232,10 +232,10 @@ public sealed partial class Checker {
                 if (whole) return literal;
                 var digits = text.Length - text.IndexOf('.') - 1;
                 if (digits > 9) return literal with { LongNumber = s.Span };
-                var n = BigInteger.Parse(text.Replace(".", ""), CultureInfo.InvariantCulture);
+                var numerator = BigInteger.Parse(text.Replace(".", ""), CultureInfo.InvariantCulture);
                 var d = BigInteger.Pow(10, digits);
-                return n * Formats.Fixed.Scale(ft) == literal.Range.Low * d ? literal
-                    : literal with { Exact = Formula.Number(n, d) };
+                return numerator * Formats.Fixed.Scale(ft) == literal.Range.Low * d ? literal
+                    : literal with { Exact = Formula.Number(numerator, d) };
             } catch (Refusal) {
                 if (ft == Kind.Unit64) return Bad("T002", s.Span, $"{text} is outside unit64's range, -2 to just below 2", Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
                 var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture);

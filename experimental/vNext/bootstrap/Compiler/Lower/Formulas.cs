@@ -1,0 +1,287 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+public sealed partial class Lowering {
+    sealed partial class Body {
+        // A signed integer, in the smallest PIR type that holds it. For three words
+        // the low word is unsigned and the other two are one signed i128.
+        readonly record struct Number(Value Low, Value? High = null) {
+            public int Bits => High is null ? Low.Type.Width : 192;
+            public Value[] Words => High is null ? [Low] : [Low, High];
+        }
+        static readonly PType I64 = PType.Of(Kind.I64), U64 = PType.Of(Kind.U64),
+            I128 = PType.Of(Kind.I128), U128 = PType.Of(Kind.U128);
+
+        Value Integer(PType t, BigInteger n) => Constant(t, Literals.Bits(t, n));
+        Value As(Value a, PType t, ConvertOp op = ConvertOp.Wrap) => a.Type == t ? a :
+            Emit(v => new Conversion(v, op, a), "convert", t);
+        Value Op(Arith op, Value a, Value b, Mode mode = Mode.Wrap) =>
+            Emit(v => new Binary(v, op, op is Arith.Add or Arith.Sub or Arith.Mul ? mode : Mode.Proved, a, b), "term", a.Type);
+        Value Op(Arith op, Value a, BigInteger b) => Op(op, a, Integer(a.Type, b));
+        Value Test(Cmp op, Value a, Value b) => Emit(v => new Compare(v, op, a, b), "test", PType.Bool);
+        Value Take(Value condition, Value a, Value b) => Emit(v => new Pir.Select(v, condition, a, b), "choice", a.Type);
+        Value Bit(Value b, PType type) => Take(b, Integer(type, 1), Integer(type, 0));
+        Value Wide(Value a, Value b) => Emit(v => new MultiplyWide(v, a, b, false), "product", a.Type == U64 ? U128 : I128);
+
+        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : 192;
+        Number Num(BigInteger n, int bits) => bits > 128 ? new(Integer(U64, n), Integer(I128, n >> 64))
+            : new(Integer(bits > 64 ? I128 : I64, n));
+        Number Resize(Number x, int bits) {
+            if (Size(bits) == x.Bits) return x;
+            if (bits <= 64) return new(As(x.Low, I64));
+            if (bits <= 128) return new(x.High is null ? As(x.Low, I128)
+                : Op(Arith.Or, As(x.Low, I128), Op(Arith.Shl, x.High, 64)));
+            return new(As(x.Low, U64), x.Bits == 64 ? As(Op(Arith.Shr, x.Low, 63), I128) : Op(Arith.Shr, x.Low, 64));
+        }
+
+        Number Sum(Number a, Number b, bool sub = false, Mode mode = Mode.Wrap) {
+            var op = sub ? Arith.Sub : Arith.Add;
+            var lo = Op(op, a.Low, b.Low, mode);
+            if (a.High is null) return new(lo);
+            var carry = sub ? Test(Cmp.Lt, a.Low, b.Low) : Test(Cmp.Lt, lo, a.Low);
+            return new(lo, Op(op, Op(op, a.High, b.High!), Bit(carry, I128)));
+        }
+
+        Number Product(Number a, Number b, int bits) {
+            if (bits <= 128) {
+                if (bits > 64 && a.Bits == 64 && b.Bits == 64) return new(Wide(a.Low, b.Low));
+                return new(Op(Arith.Mul, Resize(a, bits).Low, Resize(b, bits).Low));
+            }
+            var (x, y) = (Resize(a, 192), Resize(b, 192));
+            var both = Wide(x.Low, y.Low);
+            var cross = Op(Arith.Add, Op(Arith.Mul, x.High!, As(y.Low, I128)), Op(Arith.Mul, y.High!, As(x.Low, I128)));
+            var top = Op(Arith.Shl, Op(Arith.Mul, x.High!, y.High!), 64);
+            return new(As(both, U64), Op(Arith.Add, As(Op(Arith.Shr, both, 64), I128), Op(Arith.Add, cross, top)));
+        }
+
+        Number Scale(Number a, BigInteger n, int bits) {
+            if (n.IsOne) return Resize(a, bits);
+            if (n.IsPowerOfTwo && bits <= 128) return new(Op(Arith.Shl, Resize(a, bits).Low, (int)n.GetBitLength() - 1));
+            return Product(a, Num(n, (int)n.GetBitLength() + 1), bits);
+        }
+
+        Value CompareNumbers(Cmp op, Number a, Number b) {
+            if (a.High is null) return Test(op, a.Low, b.Low);
+            var equal = Test(Cmp.Eq, a.High, b.High!);
+            var low = Test(op, a.Low, b.Low);
+            return Take(equal, low, Test(op, a.High, b.High!));
+        }
+        Number SelectNumber(Value p, Number a, Number b) => new(Take(p, a.Low, b.Low),
+            a.High is null ? null : Take(p, a.High, b.High!));
+        Number Negative(Number a) => Sum(Num(0, a.Bits), a, true);
+        Number Magnitude(Number a, Value negative) => SelectNumber(negative, Negative(a), a);
+        Value BelowZero(Number a) => Test(Cmp.Lt, a.High ?? a.Low, Integer((a.High ?? a.Low).Type, 0));
+
+        // Evaluate a whole vector at a time: a broadcast, a call or a guarded arm must run only once.
+        Number[] Numerators(Formula f, bool finalAdd = false) {
+            var bits = Size(f.Bits);
+            switch (f.Op) {
+                case Form.Number: return [Num(f.Bounds.Low, bits)];
+                case Form.Read: {
+                    var x = One(f.Leaf!);
+                    Number Raw(Value v) {
+                        if (v.Type.Kind == Kind.Fixed32) v = As(v, PType.Fixed64, ConvertOp.Convert);
+                        return new(As(v, I64, ConvertOp.Raw));
+                    }
+                    return x.Type.IsVector ? [.. Enumerable.Range(0, x.Type.Lanes).Select(i => Raw(Lane(x, i)))] : [Raw(x)];
+                }
+                case Form.Product: {
+                    var (left, right) = (Numerators(f.A), Numerators(f.B));
+                    return Pairs(left, right, (a, b) =>
+                        f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
+                        : f.B.Op == Form.Number ? Resize(f.B.Bounds.Low < 0 ? Negative(Resize(a, bits)) : a, bits)
+                        : Product(a, b, bits));
+                }
+                case Form.Neg or Form.Abs:
+                    return [.. Numerators(f.A).Select(n => {
+                        var a = Resize(n, bits);
+                        return f.Op == Form.Neg ? Negative(a) : Magnitude(a, BelowZero(a));
+                    })];
+                case Form.Vector: return [.. f.Parts.SelectMany(Aligned)];
+                case Form.If: {
+                    var condition = One(f.Leaf!);
+                    var lanes = Lanes(f);
+                    var result = new Variable("choice", Ty.I64, VariableKind.Local, default);
+                    now[result] = [.. Enumerable.Range(0, lanes).SelectMany(_ => Num(0, bits).Words)];
+                    void Arm(Formula part) => now[result] = [.. Aligned(part).SelectMany(n => n.Words)];
+                    Either(condition, [result], () => Arm(f.A), () => Arm(f.B));
+                    var words = now[result];
+                    now.Remove(result);
+                    return [.. Enumerable.Range(0, lanes).Select(i => bits == 192 ? new Number(words[2*i], words[2*i+1]) : new Number(words[i]))];
+                }
+            }
+            // Only the *last* addition may signal overflow in place of a third word.
+            // Its sign then determines the held answer, even after the final shift.
+            var overflow = finalAdd && bits == 192 && f.Op is Form.Add or Form.Sub
+                && Formula.Width(f.A.At(f.Unit)) <= 128 && Formula.Width(f.B.At(f.Unit)) <= 128;
+            if (overflow) bits = 128;
+            return Pairs(Aligned(f.A), Aligned(f.B), (a, b) => f.Op is Form.Add or Form.Sub
+                ? Sum(a, b, f.Op == Form.Sub, overflow ? Mode.Sat : Mode.Wrap)
+                : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
+
+            Number[] Aligned(Formula part) => [.. Numerators(part).Select(n => Scale(n, part.Count(f.Unit), bits))];
+            static int Lanes(Formula p) => p.Op switch {
+                Form.Read => p.Leaf!.Type.Pir!.Lanes, Form.Number => 1, Form.Vector => p.Parts.Sum(Lanes), _ => p.Parts.Max(Lanes),
+            };
+        }
+
+        static Number[] Pairs(Number[] x, Number[] y, Func<Number, Number, Number> both) =>
+            [.. Enumerable.Range(0, Math.Max(x.Length, y.Length)).Select(i => both(x[i % x.Length], y[i % y.Length]))];
+
+        Value ExactComparison(Comparison c) {
+            var (x, y) = (Formula.Of(c.A), Formula.Of(c.B));
+            var unit = x.With(y);
+            var bits = Size(Math.Max(Formula.Width(x.At(unit)), Formula.Width(y.At(unit))));
+            Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
+            return CompareNumbers(c.Op, Of(x), Of(y));
+        }
+
+        // A shift and a bias, when even the biased sum fits. For an unbounded sum,
+        // test whether the high word is just the sign and add the carry *after* shifting.
+        Value ShiftToWord(Value n, int shift, bool held) {
+            if (n.Type == I64) {
+                var odd = Op(Arith.And, Op(Arith.Shr, n, shift), 1);
+                return Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, n, (1L << (shift - 1)) - 1), odd), shift);
+            }
+            var high = As(Op(Arith.Shr, n, 64), I64);
+            var low = As(n, I64);
+            var half = 1L << (shift - 1);
+            Value Rounded(Value q, Mode mode) {
+                var carry = Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, Op(Arith.And, low, 2 * half - 1), half - 1), Op(Arith.And, q, 1)), shift);
+                return Op(Arith.Add, q, carry, mode);
+            }
+            Value Common() => Rounded(Op(Arith.Shr, low, shift), Mode.Wrap);
+            Value WideAnswer() => Rounded(As(Op(Arith.Shr, n, shift), I64), Mode.Sat);
+            if (!held) return WideAnswer();
+            return Chosen(Test(Cmp.Eq, high, Op(Arith.Shr, low, 63)), Ty.I64, () => [Common()], () =>
+                Chosen(Test(Cmp.Gt, Op(Arith.Add, As(high, U64), half), Integer(U64, 2 * half - 1)), Ty.I64,
+                    () => [Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)], () => [WideAnswer()]))[0];
+        }
+
+        // Quotient and remainder of magnitudes. Only the three-word case needs a
+        // software loop here. The smaller divisions use the selector's constant reciprocals.
+        (Number Q, Number R) Divide(Number n, Number d, BigInteger? divisor) {
+            if (n.High is null) {
+                var type = n.Bits == 64 ? U64 : U128;
+                var a = As(n.Low, type);
+                var unsigned = As(d.Low, type);
+                var b = divisor is { } k ? Integer(type, k) :
+                    Emit(v => new Prove(v, unsigned, 1, (BigInteger.One << type.Width) - 1, false), "den", type);
+                var q = Op(Arith.Div, a, b);
+                return (new(As(q, n.Low.Type)), new(As(Op(Arith.Sub, a, Op(Arith.Mul, q, b)), n.Low.Type)));
+            }
+            var work = new Variable("division", Ty.I64, VariableKind.Local, default);
+            now[work] = [.. n.Words, .. Num(0, 192).Words];
+            (Number, Number) Read() {
+                var w = now[work];
+                return (new(w[0], w[1]), new(w[2], w[3]));
+            }
+            Loop([work], 192, _ => { }, () => {
+                var (q, r) = Read();
+                var moved = Sum(Sum(r, r), new(Bit(BelowZero(q), U64), Integer(I128, 0)));
+                var enough = Op(Arith.Or, BelowZero(moved), CompareNumbers(Cmp.Ge, moved, d));
+                var next = Sum(Sum(q, q), new(Bit(enough, U64), Integer(I128, 0)));
+                now[work] = [.. next.Words, .. SelectNumber(enough, Sum(moved, d, true), moved).Words];
+            }, false, null);
+            var answer = Read();
+            now.Remove(work);
+            return answer;
+        }
+
+        Number Quotient(Number n, Number d, BigInteger? divisor, bool floor) {
+            var neg = BelowZero(n);
+            if (divisor is null) {
+                var other = BelowZero(d);
+                d = Magnitude(d, other);
+                var (quot, rem) = Divide(Magnitude(n, neg), d, null);
+                return Rounded(quot, rem, Test(Cmp.Ne, neg, other));
+            }
+            if (divisor == 1) return n;
+            var (q, r) = Divide(Magnitude(n, neg), d, divisor);
+            return Rounded(q, r, neg);
+
+            Number Rounded(Number whole, Number rest, Value sign) {
+                var more = Sum(d, rest, true);
+                var odd = Test(Cmp.Ne, Op(Arith.And, whole.Low, 1), Integer(whole.Low.Type, 0));
+                var up = floor ? Op(Arith.And, sign, CompareNumbers(Cmp.Ne, rest, Num(0, rest.Bits)))
+                    : Op(Arith.Or, CompareNumbers(Cmp.Gt, rest, more), Op(Arith.And, odd, CompareNumbers(Cmp.Eq, rest, more)));
+                var rounded = SelectNumber(up, Sum(whole, Num(1, whole.Bits)), whole);
+                return SelectNumber(sign, Negative(rounded), rounded);
+            }
+        }
+
+        // For sqrt(N/D), first find floor(N/D) and retain the fraction. The integer part
+        // must be q(q+1) for the fraction to matter, and then the boundary is exactly 1/4.
+        Number Root(Number n, BigInteger divisor) {
+            var (whole, rest) = divisor.IsOne ? (n, Num(0, n.Bits)) : Divide(n, Num(divisor, n.Bits), divisor);
+            var square = As(Resize(whole, 128).Low, U128);
+            if (whole.High is not null) {
+                square = Take(Test(Cmp.Gt, whole.High, Integer(I128, ulong.MaxValue)), Integer(U128, UInt128.MaxValue), square);
+            }
+            var guess = new Variable("root", Ty.I64, VariableKind.Local, default);
+            now[guess] = [Integer(U64, 0), Integer(U64, 1L << 62)];
+            Loop([guess], 63, _ => { }, () => {
+                var values = now[guess];
+                var trial = Op(Arith.Or, values[0], values[1]);
+                now[guess] = [Take(Test(Cmp.Le, Wide(trial, trial), square), trial, values[0]), Op(Arith.Shr, values[1], 1)];
+            }, false, null);
+            var q = now[guess][0];
+            now.Remove(guess);
+            var edge = Wide(q, Op(Arith.Add, q, 1));
+            var up = Test(Cmp.Gt, square, edge);
+            if (!divisor.IsOne) {
+                var fourth = Num(divisor / 4, rest.Bits);
+                var more = CompareNumbers(Cmp.Gt, rest, fourth);
+                if (divisor % 4 == 0) {
+                    var odd = Test(Cmp.Ne, Op(Arith.And, q, 1), Integer(U64, 0));
+                    more = Op(Arith.Or, more, Op(Arith.And, CompareNumbers(Cmp.Eq, rest, fourth), odd));
+                }
+                up = Op(Arith.Or, up, Op(Arith.And, Test(Cmp.Eq, square, edge), more));
+            }
+            return new(As(Op(Arith.Add, q, Bit(up, U64)), I64, ConvertOp.Narrow));
+        }
+
+        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false) {
+            var t = type.Element;
+            BigInteger scale = t.IsFixed ? Fixed.Scale(t.Kind) : 1;
+            var step = f.To(root || divisor is not null ? scale * scale : scale);
+            var wrap = conversion == ConvertOp.Wrap;
+            var floor = conversion == ConvertOp.Floor;
+            var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
+            var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
+            var terms = Numerators(f, fast);
+            var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
+            var bits = Size(f.EndBits(step));
+            if (divisor is not null) bits = Math.Max(bits, Size(Formula.Width(Formula.Times(divisor.Range, step.D))));
+            Value LaneEnd(int i) {
+                var n = terms[i % terms.Length];
+                Value FixedWord(Value word) => t.Kind == Kind.Fixed32
+                    ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
+                if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
+                    var held = !f.Rounded(scale).Within(Range.Of(t));
+                    return FixedWord(ShiftToWord(Resize(n, Math.Min(bits, 128)).Low, shift, held));
+                }
+                n = Scale(n, step.N, bits);
+                Number result;
+                if (root) result = Root(n, step.D);
+                else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, false);
+                else if (floor && shift is > 0 && bits <= 128) result = new(Op(Arith.Shr, n.Low, shift));
+                else result = Quotient(n, Num(step.D, bits), step.D, floor);
+                if (t.IsInt) return As(Resize(result, t.Width).Low, t);
+                if (wrap) return FixedWord(Resize(result, 64).Low);
+                if (result.High is not null) {
+                    var small = Resize(result, 64).Low;
+                    var held = Take(BelowZero(result), Integer(I64, Fixed.Least(t.Kind)), Integer(I64, Fixed.Max(t.Kind)));
+                    return FixedWord(Take(Test(Cmp.Eq, result.High, As(Op(Arith.Shr, small, 63), I128)), small, held));
+                }
+                return FixedWord(As(result.Low, I64, ConvertOp.Narrow));
+            }
+            if (!type.IsVector) return LaneEnd(0);
+            var lanes = Enumerable.Range(0, type.Lanes).Select(LaneEnd).ToArray();
+            return Emit(v => new Construct(v, lanes), "vector", type);
+        }
+    }
+}
