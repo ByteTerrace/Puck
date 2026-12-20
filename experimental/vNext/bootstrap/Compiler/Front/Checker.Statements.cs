@@ -173,8 +173,12 @@ public sealed partial class Checker {
 
     /// <summary>What a migrate says for a field that nothing derives, as plainly as it can.</summary>
     static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
-        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
-            if (Same(from, to)) yield break;
+        // Of what nothing derives. An array that is shorter now has nothing derived, whatever it holds.
+        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth, bool all = false) {
+            if (Same(from, to) && (!all || !to.InPlace)) {
+                if (all) yield return $"{target} = {read}";
+                yield break;
+            }
             if ((from, to) is (Ty.Enum { Optional: true } there, Ty.Enum { Optional: true } here)) {
                 var held = Told(there.Some.Of!, here.Some.Of!) ? $"if let held = {read} {{ {InPlace(here.Some.Of!, there.Some.Of!, target, "held", depth).Single()} }}"
                     : $"if let was = {read} {{ {target} = {Carry(there.Some.Of!, here.Some.Of!, "was")} }}";
@@ -194,12 +198,12 @@ public sealed partial class Checker {
             }
             if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
-                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1))
+                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1, all || a.Count < b.Count))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
             } else if (to is Ty.Record r && from is Ty.Record old && (r.InPlace || depth > 0 && old.Members.Any(o => r.Members.Any(m => (m.Name == o.Name || m.Was.Contains(o.Name)) && Told(o.Type, m.Type))))) {
                 foreach (var m in r.Members) {
                     if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o)
-                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth)) yield return line;
+                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth, all)) yield return line;
                 }
             } else if (!to.InPlace) {
                 yield return $"{target} = {Carry(from, to, read)}";
@@ -331,10 +335,18 @@ public sealed partial class Checker {
         if (s.Child(SyntaxKind.Block) is { } block) {
             failing = Otherwise(block, result, Right(s) is { } call && GivesState(call));
             ahead = [];
+            asked = false;
         } else {
             fallback = (s.Span.End, result);
         }
+        var said = diagnostics.All.Count;
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
+        if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(x => x is Store kept && Gives(kept.Value))) {
+            var fixedSum = value is Operate { Type.Pir.IsFixed: true } && ahead!.Count == 0 ? value.Type : null;
+            Error("T032", idle.Span, fixedSum is null ? "this always has a value, so its else is never taken; take the else away"
+                : $"a {fixedSum} stops at the end of its type and always has a value, so this else is never taken; ask with an if before it, as in 'if abs(b - a) > far', or take the else away",
+                Stand(new Span(Right(s)!.Value.Span.End, idle.Span.End), ""));
+        }
         before ??= ahead;
         (ahead, failing, fallback) = (null, null, null);
         return made;
@@ -379,18 +391,23 @@ public sealed partial class Checker {
             var every = Asks(s);
             // An example may put a question to the every before it.
             var of = !every && i > 1 && Asks(items[i - 1]) ? i - 2 : i - 1;
-            if (of < 0 || items[of].Kind != SyntaxKind.Function || items[of].Declared is not { } n || s.Child(SyntaxKind.Block) is not { } block) {
+            var block = s.Child(SyntaxKind.Block);
+            if (of >= 0 && items[of].Kind is SyntaxKind.Tick or SyntaxKind.Begin && block is { } played) {
+                Sentences(s, items[of].Kind == SyntaxKind.Tick ? "tick" : "begin", every, played);
+                continue;
+            }
+            if (of < 0 || items[of].Kind != SyntaxKind.Function || items[of].Declared is not { } n || block is null) {
                 if (of >= 0 && Lost(new Span(items[of].Span.Start, s.Span.Start))) {
                     continue;  // what stands before it was not read
                 }
-                Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
+                Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function or the tick it is of, before an example" : "an example stands directly after the function or the tick it is of", Stand(s.Span, ""));
                 continue;
             }
             if (every && generics.TryGetValue(s.TextOf(n), out var several)) {
-                Everies(s, several, block);
+                Everies(s, several, block.Value);
             } else if (!every || items[of].Child(SyntaxKind.Where) is null) {
                 // Of two functions with one name each has its own, and so has what stands behind it.
-                Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == items[of])?.Name ?? s.TextOf(n), every, block);
+                Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == items[of])?.Name ?? s.TextOf(n), every, block.Value);
             }
         }
     }
@@ -433,70 +450,6 @@ public sealed partial class Checker {
         return f;
     }
 
-    /// <summary>
-    /// <c>stack(State)</c> in an example: the module's own state in a buffer, as it begins in a world. Its defaults are there, its streams are seeded, and
-    /// its begin has run with inputs at rest, where that asks no other instance.
-    /// </summary>
-    Expr Beginning(Syntax s, Syntax first) {
-        if (OwnState() is not { } own) {
-            return Bad("T026", first.Span, "this module has no state", Stand(s.Span, "0"));
-        }
-        if (!showing) {
-            return Bad("T026", first.Span, "only an example makes a state of its own; a function takes one, as own: &State", Stand(s.Span, "0"));
-        }
-        if (module.State is not { } layout) {
-            return UnknownValue;
-        }
-        if (layout.Size > 1 << 20) {
-            return Bad("R008", first.Span, $"this state has {layout.Size} bytes, and a buffer holds at most 1048576", Stand(s.Span, "0"));
-        }
-        begun ??= Begun(layout);
-        current.Calls.Add((begun, s.Span));
-        var (store, at) = Keep(new Buffer(Math.Max(8, layout.Size)));
-        return new Sequence(new[] { store, new Do(new Invoke(new Callee.Local(begun), new Expr[] { at })) }, new Retyped(new Ty.Ref(own), at));
-    }
-
-    FunctionSymbol? begun;
-
-    /// <summary>The function that makes of a buffer of zeros what state begins as.</summary>
-    FunctionSymbol Begun(LayoutDescriptor layout) {
-        var f = new FunctionSymbol($"state{FunctionSymbol.Made}begun", module.Syntax.Child(SyntaxKind.State)!.Value) { Effect = Effect.Sim };
-        var at = new Variable("at", Ty.Ptr, VariableKind.Parameter, default);
-        f.Parameters.Add(at);
-        var body = new List<Statement>();
-        var image = new byte[(layout.Size + 7) / 8 * 8];
-        layout.Defaults.CopyTo(image, 0);
-        foreach (var (path, to) in Arena.Streams(layout)) {
-            var stream = Pcg32.SeedField(Digest.Of("example"u8), module.Name, path);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to), stream.State);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to + 8), stream.Inc);
-        }
-        var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(image).ToArray();
-        if (Array.FindLastIndex(words, w => w != 0) + 1 is > 0 and var count) {
-            var table = new Table($"state{FunctionSymbol.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
-            module.Tables.Add(table);
-            var i = new Variable("i", Ty.U32, VariableKind.Local, default);
-            var nth = new Read(Whole(i)) { Range = new(0, count - 1) };
-            body.Add(new Count(i, Constant(Ty.U32, 0), Constant(Ty.U32, count), count, new Statement[] {
-                new MemoryWrite(Ty.U64, new Advance(new Read(Whole(at)), nth, 8), new TableRead(Ty.U64, table.Name, nth)),
-            }));
-        }
-        static bool Reads(Syntax of, string name) => of.Kind == SyntaxKind.Name && of.Text == name || of.Nodes.Any(n => Reads(n, name));
-        if (module.Begin is { } begin && !module.Inputs.Any(i => i.Type is Ty.Owner && Reads(begin.Syntax, i.Name))) {
-            Expr env = Constant(Ty.Ptr, 0);
-            if (module.Inputs.Count > 0) {
-                var (rest, zeros) = Keep(new Buffer(module.Inputs.Max(i => i.Type is Ty.Owner ? 8 : Math.Max(8, Measure.Of(i.Type.InMemory(), LayoutRule.State).Size))));
-                (var made, env) = Keep(new Buffer(24 + 8 * module.Inputs.Count));
-                body.AddRange([rest, made, .. module.Inputs.Select(i => new MemoryWrite(Ty.Ptr, new Advance(env, Constant(Ty.U64, 24 + 8 * i.Index)), zeros))]);
-            }
-            f.Calls.Add((begin, begin.Syntax.Span));
-            body.Add(new Do(new Invoke(new Callee.Local(begin), new[] { new Read(Whole(at)), env })));
-        }
-        f.Body = body.ToArray();
-        module.Functions.Add(f);
-        return f;
-    }
-
     /// <summary>The first function an example reaches that goes beyond its module, and where the example calls on the way to it.</summary>
     static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
         f.Beyond is { } reason ? (f, reason.At)
@@ -508,7 +461,7 @@ public sealed partial class Checker {
         if (said.Kind == SyntaxKind.Invoke && said.Nodes[0].Text == "every" && current.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)) {
             return Asked(s, said);
         }
-        if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text == "store" || Quietly(said, null).Type == Ty.None)) {
+        if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Quietly(said, null).Type == Ty.None)) {
             return CallStatement(s);
         }
         var holds = Coerce(Bind(said, Ty.Bool), Ty.Bool, said.Span);
@@ -566,7 +519,10 @@ public sealed partial class Checker {
             if (s.Kind is SyntaxKind.Call or SyntaxKind.Value) {
                 return Claim(s);
             }
-            Error("X001", s.Span, "a line of an example is a bool that has to be true, a let, an assignment, or a call without a result", Stand(s.Span, ""));
+            if (s.Kind == SyntaxKind.For) {
+                return For(s, result);
+            }
+            Error("X001", s.Span, "a line of an example is a bool that has to be true, a let, an assignment, a call without a result, or a for of such lines", Stand(s.Span, ""));
             return null;
         }
         switch (s.Kind) {
@@ -718,6 +674,7 @@ public sealed partial class Checker {
         var steps = new List<Statement>();
         place = Steady(place, ahead ?? steps);
         if (place.Type is Ty.Enum { Optional: true } perhaps) {
+            asked = true;
             if (failing is null) {
                 Error("T032", value.Span, "this may be none; ask with 'if let', or put an else that leaves behind the let", StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
                 return null;
@@ -882,6 +839,7 @@ public sealed partial class Checker {
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input when v.Type is Ty.Owner o => $"only '{o.Module}' writes its state; ask one of its functions",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
+                VariableKind.Number => $"'{name}' is what the world gives this instance, and stays what it is; keep in state what changes",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
             return null;
@@ -1290,6 +1248,10 @@ public sealed partial class Checker {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
         }
         var statements = Loop(body, result);
+        if (showing && current.Lets.Count < ExampleReport.MostLets) {
+            statements = new Seq<Statement>(statements.Prepend(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(counter)))));
+            current.Lets.Add(counter);
+        }
         flow = before;
         Retire(counter);
         this.before = asked;
@@ -1478,7 +1440,7 @@ public sealed partial class Checker {
             }
             Error("T022", call.Span, $"'{call.Nodes[0].Text}' gives {answer}, and nothing takes it; use it, or write let _ = to pass over it", new Edit(Span.At(call.Span.Start), "let _ = ", StandIn: false));
         }
-        if (bound is Invoke or AtomicUpdate) {
+        if (bound is Invoke or AtomicUpdate or Sequence { Then: Invoke }) {
             return new Do(bound);
         }
         if (!bound.Type.IsUnknown) {

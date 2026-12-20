@@ -7,7 +7,9 @@ namespace Puck.Compiler;
 /// <summary>The command line: <c>puckc run | check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks
+        puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks. --fresh begins anew, and with
+                  [--dice d] [--frames]           the dice that run said it begins the same world again. It speaks of the frames where they come badly, and with
+                                                  --frames of every 300
         puckc check <path>... [--fix] [--json]    check the sources, run examples and try each every. --fix applies only edits that preserve meaning
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
@@ -44,10 +46,18 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
-        var fresh = false;
+        var (fresh, frames, dice) = (false, false, (string?)null);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
+                case "--frames" when args[0] == "run": frames = true; break;
+                case "--dice" when args[0] == "run":
+                    if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
+                        Console.Error.WriteLine("puckc: --dice needs 1 to 32 digits of 0-9 and a-f, as run says them");
+                        return 2;
+                    }
+                    dice = args[i].ToLowerInvariant();
+                    break;
                 case "--ticks" when args[0] == "run":
                     if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
                         Console.Error.WriteLine("puckc: --ticks needs a positive whole number");
@@ -98,7 +108,7 @@ public static class Program {
         if (args[0] != "format") Ahead.Start();
         var shelf = Shelf.Of(output);
         try {
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, ticks, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, frames, shelf);
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
             }
@@ -173,6 +183,9 @@ public static class Program {
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes}, pools {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
                 : $"world {w.World} plan {w.Plan.Hash} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared}, tick {w.Plan.Budget.TickTime / 1000} ns, stack {w.Plan.Budget.StackBytes}");
+            foreach (var (key, module, time) in w.Ticks) {
+                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: tick {time / 1000.0:0.0} ns");
+            }
             foreach (var d in w.Dropped) {
                 Console.WriteLine($"  a switch drops {d}");
             }

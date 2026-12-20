@@ -14,6 +14,24 @@ public sealed partial class Checker {
     /// <summary>What its <c>else</c> does, which leaves. Null where it has none, or stands behind a condition: there an access is proved.</summary>
     Seq<Statement>? failing;
 
+    /// <summary>
+    /// Whether something before the <c>else</c> being bound is of a kind that may have no value: a T?, a place in a view, what a written range holds. Where it was
+    /// proved it counts too, since another compiler may prove less.
+    /// </summary>
+    bool asked;
+
+    /// <summary>Whether a value is made of nothing but what always gives one, whatever the numbers are. What is not known to is not.</summary>
+    static bool Gives(Expr e) => e switch {
+        Literal or Read => true,
+        Operate o => Gives(o.A) && Gives(o.B) && (o.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max
+            || o.Op is Arith.Add or Arith.Sub or Arith.Mul && (o.Mode != Mode.Proved || o.Type.Pir is { IsFixed: true } or { IsFloat: true })),
+        Apply a => a.Op is UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Not && (a.Op == UnaryOp.Not || a.Type.Pir is { IsInt: false }) && Gives(a.A),
+        Comparison c => Gives(c.A) && Gives(c.B), Logic l => Gives(l.A) && Gives(l.B), Choose c => Gives(c.Condition) && Gives(c.A) && Gives(c.B),
+        Limit l => Gives(l.X) && Gives(l.Low) && Gives(l.High), Build b => b.Parts.All(Gives), Pick p => Gives(p.From), Invoke i => i.Args.All(Gives),
+        Cast c => Gives(c.A) && (c.ResultMode != Mode.Proved || c.Op == ConvertOp.Convert && c.Type.Pir?.Kind is Kind.Fixed64 or Kind.Float32),
+        _ => false,
+    };
+
     /// <summary>What was proved of the access being made, for the address it makes to carry.</summary>
     readonly List<(Expr A, BigInteger Plus, Expr B)> proved = [];
 
@@ -112,6 +130,7 @@ public sealed partial class Checker {
             return e;  // a match or a let goes on from its place
         }
         if (e.Type is Ty.Maybe maybe) {
+            asked = true;
             if (failing is null && current.Result.IsBroken) {
                 return UnknownValue;  // a return may give it, where the function gives what may be none
             }
@@ -340,6 +359,7 @@ public sealed partial class Checker {
 
     /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
     bool Inside(Expr a, int k, Expr b, string code, Span span, Func<string> problem, Edit fix) {
+        asked = true;
         if (Proves(a, k, b)) {
             proved.Add((a, k, b));
             return true;

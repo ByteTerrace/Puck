@@ -30,6 +30,10 @@ options     = ""   (v1)
      not travel it is the hash of `<binding hash> <function's hash>`, and for a declared interface the binding hash alone.
   4. `Module.name()` in the same way for each function of another module that its code calls.
 
+  An instance that is given other [numbers](lang.md#8-worlds) than its module names has an image and shaders of its own, with the
+  numbers in them like constants. Their key is over the module's key, and the numbers under `given`. The check and the interface are
+  the module's. Instances with the same numbers have the same image.
+
   The checker knows other modules only by [asking](../bootstrap/Compiler/Front/Doors.cs), and what it asked is written down. A session finds a module by
   its text and asks the same again. While the answers of 3 are the same the check stands, and while those of 4 are the products do. So a new
   export that nobody asked for builds nobody again.
@@ -44,7 +48,7 @@ options     = ""   (v1)
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
 - **Interfaces** (`PUCKIFC` version 13) hash the module name followed by a byte: 1 where the module is raw, 2 where it
-  implements a contract, 4 where that one is raw, a platform's. An implementation has the functions of its contract and its own inputs, and
+  implements a contract, 4 where that one is raw, a platform's, and 8 where it has number inputs, which stand last with what they begin as. An implementation has the functions of its contract and its own inputs, and
   is bound by the hash of the contract alone. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
   constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
   its ordinal. A function for several types has none: the interface has its group and what it takes, gives and does for each type,
@@ -171,6 +175,12 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |
 | 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops` | runs the next `ops` ops `count` times, each a stride further in both arenas. None of them is a `repeat`, and no `unless` skips past its end |
+| 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 whole), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | brings `count` numbers of the new arena into `low` to `high`, each to the nearest end |
+| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | changes nothing. Counts the old elements that are not these bytes, with which they began |
+
+`hold` and `gone` are only in a plan of `puckc run`, and `puck-channel release` refuses them. After a switch
+the world's log has a line for each path whose numbers were held or whose elements were something:
+`Keys/left: 1450 held at 600`, `Bodies/hp: 3 held in 0..=100`, `Bodies/body: 2 behind the first 6 are gone`.
 
 Derive steps per block (`layout.md` §7). Where a block's layout changes and its module has a `migrate` that is not
 done, emit its `call` after that block's derived writes and handle clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).

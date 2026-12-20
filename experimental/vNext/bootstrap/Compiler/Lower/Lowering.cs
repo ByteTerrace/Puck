@@ -13,8 +13,10 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed partial class Lowering {
     readonly ModuleSymbol module;
+    /// <summary>What the world gives for each number of the module, or else what each begins as.</summary>
+    readonly Seq<Seq<UInt128>> numbers;
 
-    Lowering(ModuleSymbol module) => this.module = module;
+    Lowering(ModuleSymbol module, Seq<Seq<UInt128>>? given = null) => (this.module, numbers) = (module, given ?? module.Numbers.Select(n => n.Start ?? Checker.Least(n.Variable.Type)).ToArray());
 
     /// <summary>The expression each fact says the checker's belief of; null in an ordinary lowering.</summary>
     Dictionary<Prove, Expr>? beliefs;
@@ -35,8 +37,9 @@ public sealed partial class Lowering {
     public static bool Watched { get; set; }
 
     /// <summary>The module's PIR, verified: the CPU code, and the pass's two entries.</summary>
-    public static Module Lower(ModuleSymbol module) {
-        var made = Optimizer.Run(new Lowering(module).Module());
+    /// <param name="given">What the world gives for the module's numbers.</param>
+    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null) {
+        var made = Optimizer.Run(new Lowering(module, given).Module());
         Verifier.Verify(made);
         return made;
     }
@@ -644,7 +647,7 @@ public sealed partial class Lowering {
                     return [End(FormulaOf(c.A), t0, c.Op, mode: c.ResultMode)];
                 case Apply { Op: UnaryOp.Sqrt, A.Exact: not null } a:
                     return [End(FormulaOf(a.A), a.Type.Held!, root: true)];
-                case Operate { Op: Arith.Div, A.Exact: not null, Exact: null } o:
+                case Operate { Op: Arith.Div, Exact: null } o when o.A.Exact is not null || o.B.Exact?.WholeLeaf is not null:
                     return [End(FormulaOf(o.A), o.Type.Held!, divisor: o.B)];
                 case Literal { Type.IsUnknown: true }:
                     throw new InvalidOperationException("the checker passed a value that it gave no type");
@@ -653,7 +656,7 @@ public sealed partial class Lowering {
                 case Literal l:
                     return [Constant(l.Type.Held!, [.. l.Lanes])];
                 case Read r: {
-                    var values = r.Place.Root.Kind == VariableKind.Old ? Previous(r.Place.Root) : now[r.Place.Root];
+                    var values = r.Place.Root.Kind switch { VariableKind.Old => Previous(r.Place.Root), VariableKind.Number => [Given(r.Place.Root)], _ => now[r.Place.Root] };
                     return r.Place.Lane >= 0 ? [Lane(values[r.Place.Leaf], r.Place.Lane)] : values[r.Place.Leaf..(r.Place.Leaf + r.Place.Count)];
                 }
                 case Operate o: {
@@ -1128,6 +1131,12 @@ public sealed partial class Lowering {
         }
 
         readonly Dictionary<int, Value[]> previous = [];
+
+        // A number that the world gives is known by now; a shader has it as it is shown.
+        Value Given(Variable v) {
+            var lanes = owner.numbers[v.Index];
+            return Constant(v.Type.Held!, [.. v.Of is { } number ? lanes.Select(b => Checker.AsShown(number.Type.Held!, v.Type.Held!, b)) : lanes]);
+        }
 
         Value[] Previous(Variable v) {
             // The old block does not change, so each field is read once where no arm hides it.
