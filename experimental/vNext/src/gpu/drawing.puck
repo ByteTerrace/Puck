@@ -102,7 +102,7 @@ fn put(line: ptr, n: u64, text: ptr) -> u64 {
 // Appends v in decimal to the 512-byte line at n; the new length (511 at most).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
-  Bytes.decimal(to = digits, value = v)
+  let _ = Bytes.decimal(to = digits, value = v)
   return put(line = line, n = n, text = digits)
 }
 
@@ -567,7 +567,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
   Vk.startPipelineInfoKHR(s = &a.pipeline)
   a.pipeline.pipeline = pipeline
   a.count = 0
-  Vk.getPipelineExecutablePropertiesKHR(
+  let _ = Vk.getPipelineExecutablePropertiesKHR(
     d = &d.vk,
     pPipelineInfo = &a.pipeline,
     pExecutableCount = address(a.count),
@@ -580,7 +580,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
     a.executable.pipeline = pipeline
     a.executable.executableIndex = x
     a.count = 0
-    Vk.getPipelineExecutableStatisticsKHR(
+    let _ = Vk.getPipelineExecutableStatisticsKHR(
       d = &d.vk,
       pExecutableInfo = &a.executable,
       pStatisticCount = address(a.count),
@@ -589,7 +589,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
     let n = min(a.count, most_statistics)
     a.count = n
     for i in 0..n bound 48 { Vk.startPipelineExecutableStatisticKHR(s = &a.of[i]) }
-    Vk.getPipelineExecutableStatisticsKHR(
+    let _ = Vk.getPipelineExecutableStatisticsKHR(
       d = &d.vk,
       pExecutableInfo = &a.executable,
       pStatisticCount = address(a.count),

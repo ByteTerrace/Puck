@@ -50,7 +50,8 @@ Bound members follow the same type conversions.
 output directory to check `old` against its plan and layout.
 Rename a field with `level: fixed64 = 0 from height` and drop one with `retired total`.
 A name taken again is the same field again ([lineage](layout.md#5-field-identity-and-lineage)).
-A `migrate` block applies to one transition.
+A `migrate` block applies to one transition. Once that is done `F004` says so, and
+the module is built and runs without it.
 
 Read previous state through `old`. Assign each field without arrays once. What a
 `return` leaves unassigned keeps its derived value, or its default where none is derived.
@@ -104,7 +105,7 @@ Writable views and references require identical bounds. Atomics, `load` and
 Bind a memory read to narrow it further. Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
 `wrap` covers its expression, `sat` one integer operation. At the signed
-minimum, `sat(-x)` and `sat(abs(x))` give the maximum. Only `unit64`
+minimum, `sat(-x)` and `sat(abs(x))` give the maximum and `wrap` the minimum. Only `unit64`
 also accepts wrapping fixed sums and differences.
 
 #### What is always proved

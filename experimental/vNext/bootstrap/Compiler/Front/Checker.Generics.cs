@@ -53,7 +53,8 @@ public sealed partial class Checker {
         }
         var type = s.TextOf(typed);
         if (Language.Contains(type) || declared.ContainsKey(type)) {
-            Error("N002", typed.Span, $"'{type}' already names {(declared.TryGetValue(type, out var other) ? other.What : "something of the language")}; name the type that a call chooses T", Stand(typed.Span, "T"));
+            var free = new[] { "T", "N", "U", "V" }.FirstOrDefault(n => !declared.ContainsKey(n)) ?? Fresh("T");
+            Error("N002", typed.Span, $"'{type}' already names {(declared.TryGetValue(type, out var other) ? other.What : "something of the language")}; name the type that a call chooses {free}", Stand(typed.Span, free));
             return;
         }
         if (s.Exported && module.Raw) {

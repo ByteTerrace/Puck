@@ -73,7 +73,10 @@ public sealed partial class Checker {
         if (BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
         }
-        if (declared.TryGetValue(name, out var other) || locals.ContainsKey(name)) {
+        if (declared.TryGetValue(name, out var other) && other.What == "a function") {
+            return UnknownValue;  // its head was refused, and that is told there
+        }
+        if (other.What is not null || locals.ContainsKey(name)) {
             return Bad("N008", callee.Span, $"'{name}' is {(other.What is null ? "a value" : other.What)}, not a function", Replace(s.Span, name));
         }
         var near = Nearest.To(name, functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
@@ -692,7 +695,12 @@ public sealed partial class Checker {
                     Range = a.Range.Through(Root, a.Range.ExcludesZero),
                 };
             }
-            case "abs": return Absolute(Unwrapped(() => Bind(first, want)), s, first);
+            case "abs":
+                var (inside, wraps) = (Unwrapped(() => Bind(first, want)), wrapping);
+                // Around it, wrap lets the least number stay what it is: it has no other side.
+                return wraps && inside.Type.Pir is { IsInt: true, IsSigned: true } sign && inside.Range.Low == Range.Of(sign.Element).Low
+                    ? Once(inside, x => Least(s, Arith.Max, x, IntegerArithmetic(Arith.Sub, (Ty.Plain)x.Type, Constant(new Ty.Plain(sign.Element), 0), x, first.Span, first.Span, s.Span, Mode.Wrap), first, first))
+                    : Absolute(inside, s, first);
             case "mul_wide": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
                 if (a.Type.IsUnknown || b.Type.IsUnknown) {

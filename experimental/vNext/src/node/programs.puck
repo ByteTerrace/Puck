@@ -82,7 +82,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
     }
     put {
       op.to = Reader.word(r = &r)
-      op.bytes = Reader.skip(r = &r, count = u64(Reader.word(r = &r)))
+      op.bytes = Reader.take(r = &r, count = u64(Reader.word(r = &r)))
     }
     repeat {
       // One in another is none: what stands in this one would be told by two strides.

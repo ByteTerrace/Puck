@@ -102,7 +102,7 @@ fn passed(p: &Plan, r: &Reader.Cursor, count: u64) -> u32 {
 
 fn passed_text(p: &Plan, r: &Reader.Cursor) -> u32 {
   let at = place(p = &p, r = &r)
-  Reader.string(r = &r)
+  Reader.skip_string(r = &r)
   return at
 }
 
@@ -161,11 +161,11 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   if why != .none { return why }
   if length(r.rest) != length(after) { return .plan_rest }
   p.present = Reader.word(r = &r)
-  p.shown = Reader.skip(r = &r, count = u64(Reader.entries(r = &r)) * 12)
+  p.shown = Reader.take(r = &r, count = u64(Reader.entries(r = &r)) * 12)
   // One frame program for each GPU code target, sorted; v1 has SPIR-V (1) alone.
   let frames = Reader.entries(r = &r)
   if frames > 1 or (frames == 1 and Reader.word(r = &r) != 1) { return .unsorted }
-  p.frame = Reader.skip(r = &r, count = u64(frames) * 32)
+  p.frame = Reader.take(r = &r, count = u64(frames) * 32)
   if r.cut { return .plan_cut }
   if length(r.rest) != u64(budgeted) { return .plan_rest }
   why = budget(p = &p, r = &r)
@@ -203,7 +203,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     let block = &blocks[i]
     block.key = passed_text(p = &p, r = &r)
     block.aliases = Reader.half(r = &r)
-    for k in 0..block.aliases bound 65535 { Reader.string(r = &r) }
+    for k in 0..block.aliases bound 65535 { Reader.skip_string(r = &r) }
     block.layout = passed(p = &p, r = &r, count = 32)
     block.offset = Reader.word(r = &r)
     block.bytes = Reader.word(r = &r)
@@ -221,7 +221,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   let steps = claim(&[Step], step_room, step_count) else { return .room }
   p.steps = steps
   for i in 0..length(steps) { steps[i].block = Reader.word(r = &r) }
-  p.previous = Reader.skip(r = &r, count = u64(Reader.entries(r = &r)) * 12)
+  p.previous = Reader.take(r = &r, count = u64(Reader.entries(r = &r)) * 12)
 
   let seat_count = u64(Reader.entries(r = &r))
   let seat_room = more(p = &p, count = seat_count * size(Seat)) else { return .room }
@@ -257,7 +257,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   p.programs = r.rest
   let op = stack(Programs.Op)
   for i in 0..p.program_count bound 4294967295 {
-    let origin = Reader.skip(r = &r, count = 32)
+    let origin = Reader.take(r = &r, count = 32)
     for k in 0..Reader.entries(r = &r) bound 4294967295 {
       Programs.next(r = &r, op = &op)
       if not Programs.writes(op = &op, arena = p.arena) { return .migration }
@@ -284,7 +284,7 @@ fn next_port(r: &Reader.Cursor, port: &Port) {
   port.offset = Reader.word(r = &r)
   port.capacity = Reader.word(r = &r)
   port.most = Reader.word(r = &r)
-  Reader.string(r = &r)
+  Reader.skip_string(r = &r)
 }
 
 fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
@@ -304,7 +304,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   p.pools = r.rest
   for i in 0..p.pool_count bound 4294967295 {
     let key = Reader.string(r = &r)
-    Reader.long(r = &r)
+    Reader.skip(r = &r, count = 8)
     if i > 0 and not Views.before(a = last, b = key) { return .unsorted }
     last = key
   }
@@ -376,7 +376,7 @@ fn repeated(p: &Plan, i: u64) -> bool {
 // A block's key, and then those it had before, whose number stands between.
 fn next_key(r: &Reader.Cursor, first: bool) -> [u8] {
   let key = Reader.string(r = &r)
-  if first { Reader.half(r = &r) }
+  if first { Reader.skip(r = &r, count = 2) }
   return key
 }
 
@@ -534,7 +534,7 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   let op = stack(Programs.Op)
   Reader.open(r = &r, from = p.programs)
   for i in 0..p.program_count bound 4294967295 {
-    let same = Views.equal(a = Reader.skip(r = &r, count = 32), b = origin)
+    let same = Views.equal(a = Reader.take(r = &r, count = 32), b = origin)
     let begin = r.rest
     for k in 0..Reader.entries(r = &r) bound 4294967295 { Programs.next(r = &r, op = &op) }
     if same {
