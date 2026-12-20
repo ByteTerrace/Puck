@@ -94,6 +94,19 @@ public sealed partial class Checker {
         return c.module;
     }
 
+    /// <summary>The functions an interface declares, their heads read as those of a module's exports are.</summary>
+    public static IReadOnlyList<FunctionSymbol> Heads(Syntax syntax, Diagnostics diagnostics) {
+        var c = new Checker(syntax, diagnostics, new Dictionary<string, ModuleInterface>(), null, null, null, null);
+        foreach (var s in syntax.All(SyntaxKind.InterfaceFunction)) {
+            if (s.Declared is { } n && c.Declare(s.TextOf(n), "a function", n.Span)) {
+                var f = new FunctionSymbol(s.TextOf(n), s) { Exported = true };
+                c.Header(f);
+                c.Exportable(f);
+            }
+        }
+        return c.module.Functions;
+    }
+
     /// <summary>The modules a module's syntax imports, in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
         syntax.All(SyntaxKind.Import).Select(i => i.Token(TokenKind.Name, 1)).OfType<Token>().Select(t => (syntax.TextOf(t), t.Span));
@@ -615,6 +628,10 @@ public sealed partial class Checker {
         Ty.Plain { Type: { IsVector: true } v } when AbiOf(v) is { } lane => [.. Enumerable.Repeat(lane, v.Lanes)],
         _ => AbiOf(type) is { } single ? [single] : null,
     };
+
+    /// <summary>How an export with these types is called. A type that does not cross, or is not known, is told of elsewhere, and is an i32 here.</summary>
+    public static Signature SignatureOf(IEnumerable<Ty> parameters, Ty result) =>
+        Signature.Of([.. parameters.SelectMany(p => Crossing(p) ?? [Kind.I32])], result == Ty.None ? [] : Crossing(result) ?? [Kind.I32]);
 
     public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null, var same => same };
 
