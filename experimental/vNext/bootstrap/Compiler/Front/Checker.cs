@@ -734,7 +734,7 @@ public sealed partial class Checker {
             var past = lane.Domain.High + 1;
             var scale = p.Type.IsFixed ? Formats.Fixed.Scale(p.Type.Kind) : 1;
             var high = lane.Domain.High;
-            if (open is null || last.Kind != SyntaxKind.Number || !BigInteger.TryParse(last.Text, out var n) || n * scale != past) {
+            if (open is null || last.Kind != SyntaxKind.Number || !BigInteger.TryParse(last.Text, out var sentinel) || sentinel * scale != past) {
                 if (ConstantExpression(last, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
                 high = end.Range.High - (open is null ? 0 : 1);
             }
