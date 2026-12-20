@@ -1113,7 +1113,9 @@ public sealed partial class Checker {
         if (type is Ty.Enum { Holds: true } e) {
             return Worded(e, [.. e.WordTypes.Select(_ => numbers.Dequeue())]);
         }
-        var held = type.Held!;
+        if (type.Held is not { } held) {
+            return UnknownValue;  // refused where it is named, and without a number
+        }
         var lanes = Enumerable.Range(0, held.Lanes).Select(_ => numbers.Dequeue()).ToArray();
         var literal = new Literal(type, lanes);
         return held.IsFloat || held.Kind == Kind.Bool ? literal : literal with { Range = lanes.Select(v => Range.Exactly(Literals.Value(held.Element, v))).Aggregate((a, b) => a.Join(b)) };
@@ -1326,7 +1328,8 @@ public sealed partial class Checker {
             changed = false;
             foreach (var f in module.Functions) {
                 foreach (var (callee, span) in f.Calls) {
-                    if (!f.Effect.HasFlag(callee.Effect)) {
+                    // Node code stays node code, whatever it calls.
+                    if (f.Node is null && !f.Effect.HasFlag(callee.Effect)) {
                         f.Effect |= callee.Effect;
                         f.Node ??= callee.Node;
                         changed = true;
@@ -1369,10 +1372,10 @@ public sealed partial class Checker {
             var calls = f.Calls.Where(c => c.Callee.Effect.HasFlag(Effect.Gpu) && c.Callee.Node is null).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))
                 .Concat(f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Gpu).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))).ToList();
             foreach (var (name, result, span) in calls) {
-                Error("E003", span, $"call '{name}' from a shader; '{f.Name}' cannot run there because {f.Node ?? "it reads memory"}", Stand(span, Zero(result)));
+                Error("E003", span, $"call {FunctionSymbol.Said(name)} from a shader; {FunctionSymbol.Said(f.Name)} cannot run there because {f.Node ?? "it reads memory"}", Stand(span, result == Ty.None ? "" : Zero(result)));
             }
             if (calls.Count == 0 && f.Shades is { } own) {
-                Error("E003", own.Span, $"move '{own.Name}' on floats to a shader; '{f.Name}' cannot run there because {f.Node ?? "it reads memory"}", Stand(own.Span, "0"));
+                Error("E003", own.Span, $"move '{own.Name}' on floats to a shader; {FunctionSymbol.Said(f.Name)} cannot run there because {f.Node ?? "it reads memory"}", Stand(own.Span, "0"));
             }
         }
         Recursion();

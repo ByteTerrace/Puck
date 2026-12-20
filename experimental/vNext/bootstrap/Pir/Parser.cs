@@ -433,7 +433,8 @@ public sealed class Parser {
             }
             case "neg" or "abs" or "sqrt" or "isqrt" or "direction" or "not" or "bswap" or "popcount" or "lzcnt" or "tzcnt": {
                 var a = Use();
-                return new Unary(One(a.Type), Enum.Parse<UnaryOp>(op.Text, true), a);
+                var kind = Enum.Parse<UnaryOp>(op.Text, true);
+                return new Unary(One(kind == UnaryOp.Sqrt && a.Type.Kind == Kind.U128 ? PType.Of(Kind.I64) : a.Type), kind, a);
             }
             case "sha256": {
                 Expect(".");

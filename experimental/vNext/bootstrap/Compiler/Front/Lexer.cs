@@ -199,6 +199,10 @@ public static class Lexer {
 
     /// <summary>Where a number's digits end and its type begins, or its length where it has none.</summary>
     public static int DigitsOf(ReadOnlySpan<char> number) {
+        // The type is looked for first: its f is a hexadecimal digit too.
+        foreach (var type in Suffixes) {
+            if (number.EndsWith(type, StringComparison.Ordinal)) return number.Length - type.Length;
+        }
         var hex = number.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
         var at = hex ? 2 : 0;
         while (at < number.Length && (hex ? char.IsAsciiHexDigit(number[at]) : char.IsAsciiDigit(number[at]) || number[at] == '.')) { at++; }
@@ -217,9 +221,10 @@ public static class Lexer {
                 while (i < s.Length && char.IsAsciiDigit(s[i])) { i++; }
             }
         }
-        var body = i;
         while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_')) { i++; }
+        var body = start + DigitsOf(s.AsSpan(start, i - start));
         if (i > body && !Suffixes.Contains(s[body..i])) {
+            if (s[body - 1] == 'f' && Nearest.To(s[(body - 1)..i], Suffixes) is not null) body--;
             var near = s[body..i] is "f" ? "float32" : Nearest.To(s[body..i], Suffixes);
             diagnostics.Add("L002", source, new Span(start, i), $"'{s[body..i]}' behind a number is no type" + (near is null ? "; write its whole name there, as 0.5fixed64, or nothing where the place says it" : $"; did you mean '{near}'?"), new Edit(new Span(body, i), near ?? ""));
         }
