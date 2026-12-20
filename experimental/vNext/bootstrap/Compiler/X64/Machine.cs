@@ -711,7 +711,8 @@ public sealed partial class Selector {
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
         var same = c.Op == ConvertOp.Raw && (to != Kind.Fixed64 || Bound(c.A).Low > long.MinValue) || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr))
-            || c.Op == ConvertOp.Wrap && c is { A.Type.IsInt: true, Result.Type: { IsInt: true, IsVector: false } } && RangeOf(c.A).Within(Range.Of(c.Result.Type));
+            || c.Op == ConvertOp.Wrap && c is { A.Type.IsInt: true, Result.Type: { IsInt: true, IsVector: false } }
+                && (to.Size == 8 || RangeOf(c.A).Within(Range.Of(c.Result.Type)));
         if (same) {
             values[c.Result.Name] = x;
             return;
