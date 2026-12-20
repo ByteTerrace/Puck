@@ -436,11 +436,16 @@ public sealed class Assembler {
     }
 
     // Break cvtsi2sd's dependence on the previous scalar's upper lanes.
-    public void EstimateRoot(Gpr d, Gpr input, Xmm? scale = null, bool nearest = false) {
+    public void EstimateRoot(Gpr d, Gpr input, Xmm? scale = null, bool nearest = false, Gpr? low = null) {
         const int x = (int)Xmm.X15;
         Zero(Xmm.X15);
         Op(0xF2, true, 1, 0x2A, x, input);
         if (scale is { } s) Op(0xF2, false, 1, 0x59, x, (Gpr)s);
+        if (low is { } l) {
+            Zero(Xmm.X14);
+            Op(0xF2, true, 1, 0x2A, (int)Xmm.X14, l);
+            Op(0xF2, false, 1, 0x58, x, (Gpr)Xmm.X14);
+        }
         Op(0xF2, false, 1, 0x51, x, (Gpr)x);
         Op(0xF2, true, 1, nearest ? 0x2D : 0x2C, (int)d, (Gpr)x);
     }

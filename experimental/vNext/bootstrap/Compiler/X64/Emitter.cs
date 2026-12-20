@@ -1008,9 +1008,11 @@ public sealed partial class Emitter {
             a.Arith(Alu.Sub, Rax, R10);
             a.Shifted(Shift.ArithmeticRight, Rax, 63);
             a.Arith(Alu.Add, R11, Rax);
-        } else if (o.From == Kind.U128) {
+        } else if (o.From == Kind.U128 || o.Kind == Kind.Fixed32) {
             var done = a.NewLabel();
-            if (o.Uses.Length == 2) {
+            if (o.Kind == Kind.Fixed32) {
+                a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
+            } else if (o.Uses.Length == 2) {
                 var large = a.NewLabel();
                 Into(Rdx, o.Uses[1]);
                 a.Test(Rdx, Rdx);
@@ -1024,7 +1026,7 @@ public sealed partial class Emitter {
                 });
             }
             a.EstimateRoot(R11, Rax);
-            // Below 2^40 the binary64 error is less than half a step, so truncation
+            // For roots below 2^40 the binary64 error is less than half a step, so truncation
             // gives the nearest integer or one less and n > q(q+1) decides which.
             a.Address(R10, new Mem(R11, 1));
             a.Multiply(R10, R11);
@@ -1051,49 +1053,39 @@ public sealed partial class Emitter {
         Write(o.Defines[0], R11);
     }
 
-    // Round (g + n/g)/2 to nearest with ties up. Its excess over sqrt(n) is
-    // (g - sqrt(n))²/(2g), below 1/2, so at most one decrement is needed.
+    // For 2^31 <= sqrt(n) < MAX the estimate misses by < 2 + sqrt(n)·2^-49,
+    // so the Newton excess (g - sqrt(n))²/(2g) is below 1/2 and rounding
+    // the mean half up can only give the nearest integer or one above it.
     void Newton() {
         a.Divide(R11, false);
-        a.Arith(Alu.Add, R11, Rax);
+        a.Address(R11, new Mem(Rax, 1, R11));
         a.Shifted(Shift.Right, R11, 1);
-        a.Arith(Alu.Adc, R11, 0);
     }
 
-    // 2^63 <= n = rdx:rax. From 2^126 on even the floor is past the end.
+    // 2^63 <= n = rdx:rax. MAX² = (2^62 - 1)·2^64 + 1, so even
+    // the first value with that high word already rounds to MAX.
     void WideRoot(Operation o) {
         var (held, done) = (a.NewLabel(), a.NewLabel());
-        a.Move(R10, 1UL << 62);
+        a.Move(R10, (1UL << 62) - 1);
         a.Arith(Alu.Cmp, Rdx, R10);
         a.Jump(Cc.AboveEqual, held);
 
-        // Keep at least 32 significant bits, and estimate half the root so
-        // even a root rounded up to 2^63 converts to a signed word.
-        var (upper, estimate) = (a.NewLabel(), a.NewLabel());
-        a.Move(R11, Rdx);
-        a.Shifted(Shift.Right, R11, 31);
-        a.Jump(Cc.NotEqual, upper);
+        // Estimate sqrt(n/4) so both words and the result convert as signed.
         a.Move(R11, Rax);
-        a.ShiftRightDouble(R11, Rdx, 32);
-        a.Move(R10, BitConverter.DoubleToUInt64Bits(1UL << 30));
-        a.Jump(estimate);
-        a.Bind(upper);
-        a.Move(R11, Rdx);
+        a.Shifted(Shift.Right, R11, 2);
         a.Move(R10, BitConverter.DoubleToUInt64Bits(1UL << 62));
-        a.Bind(estimate);
         a.MoveWord(Xmm.X14, R10);
-        a.EstimateRoot(R11, R11, Xmm.X14);
+        a.EstimateRoot(R11, Rdx, Xmm.X14, low: R11);
         a.Arith(Alu.Add, R11, R11);
         Newton();
 
-        // Decrement iff q(q-1) >= n. A rounded 2^63 still saturates.
+        // Decrement iff q(q-1) >= n.
         a.Address(Rax, new Mem(R11, -1));
         a.MultiplyWide(R11, false);
         With(Alu.Sub, Rax, o.Uses[0], R10);
         With(Alu.Sbb, Rdx, o.Uses[1], R10);
         a.Arith(Alu.Adc, R11, -1);
-        a.Test(R11, R11);
-        a.Jump(Cc.NoSign, done);
+        a.Jump(done);
         a.Bind(held);
         a.Move(R11, long.MaxValue);
         a.Bind(done);
