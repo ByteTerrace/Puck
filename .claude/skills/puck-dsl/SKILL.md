@@ -22,7 +22,10 @@ Use `wrap(turns + step)` to accumulate a phase. Multiply a `unit64` direction by
 
 Use `leader: u32 in 0..8` for an index into eight elements and `speed: fixed64x3 in -300..=300` for a bound on each lane.
 A result may promise a range too. Prove each write, use `clamp`, or give the assignment an `else` that leaves.
-Loops and slices include the last element with `..=`. Give Rates and Springs a positive `hz` and keep `bounce` in `0..=0.9`.
+Loops and slices include the last element with `..=`. A type may omit an end, as in `hz: u32 in 1..` for Rates and Springs. Keep `bounce` in `0..=0.9`.
+[Fixed formulas](../../../experimental/vNext/spec/arithmetic.md#fixed-formulas) round at names, arguments and results.
+Write `sqrt(x * x + y * y)` or compare the sum directly. Name a divisor before guarding it, and name long decimal constants.
+A factor that contains a product rounds first. Use `front/refused` and `front/examples` when changing these rules.
 
 In a tick, index
 `[T; N]` state directly or pass `field[..]` to `[T]` for reads or `&[T]` for writes.

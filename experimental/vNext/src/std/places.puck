@@ -30,12 +30,10 @@ fn cross(a: unit64x3, b: unit64x3) -> unit64x3 {
 }
 
 /// A direction of the thing, as what holds it has it.
-// Half of what the turn adds is no longer than 1, so it goes on in two steps and no sum passes the ends of a unit64.
 export fn way_out(p: Place, d: unit64x3) -> unit64x3 {
   let q = (p.turn.x, p.turn.y, p.turn.z)
   let side = cross(a = q, b = d)
-  let half = side * p.turn.w + cross(a = q, b = side)
-  return d + half + half
+  return d + 2 * (side * p.turn.w + cross(a = q, b = side))
 }
 
 /// A direction of what holds the thing, as the thing has it.

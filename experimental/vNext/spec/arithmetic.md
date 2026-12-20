@@ -24,6 +24,38 @@ Check each stored lane after rounding and saturation. With `a: fixed64 in 0..10`
 | `fixed32` | `i32` | `[-(2^31 - 1), 2^31 - 1]` | about ±32768 | 2^-16 |
 | `unit64` | `i64` | `[-2^63, 2^63 - 1]` | `[−2, 2)` | 2^-62 |
 
+### Fixed formulas
+
+A name rounds. If `e = from_raw(1)`, then `e * 0.5 + e * 0.5` gives `e`. With
+`let half = e * 0.5`, both `half` and `half + half` are zero. This applies to
+constants too. In a formula `0.1` is exactly a tenth and `10 * 0.1 == 1`.
+At `const k: fixed64 = 0.1` the stored value is 6554 steps.
+
+Keep the exact value through addition, subtraction, negation, multiplication,
+division by a constant, `abs`, `min`, `max`, `clamp` and either arm of `if`.
+Each vector lane follows the same rules. A field, name, argument or return
+takes the nearest value, ties to even, then holds it at the type's ends.
+In `wrap` of a `unit64` formula keep the low 64 bits after rounding.
+
+- A factor containing a product rounds first. In `(x - drag * y) * part` the
+  difference rounds before multiplication. In `a * b * c` the first product
+  rounds. Numeric coefficients do not count, so `a * 0.5 * b` rounds once.
+  The difference in `eye + (target - eye) * t` stays exact.
+- A variable divisor must be nonzero after rounding. Both `a * b / c` and
+  `(a + b) / c` take the exact numerator and round the quotient once.
+- Comparisons use exact values. `x != e * 0.5` holds for every stored `x`,
+  including zero. To guard a division, name the divisor and test that name.
+- `floor`, `round`, fixed conversions and `sqrt` take the exact value.
+  To round a root between raw steps q and q+1, compare the input in squared
+  steps with (q + ½)². An exact tie goes to the even step.
+
+Name a decimal with more than nine fractional digits before using it in
+a formula. If the exact sum needs more than 192 bits (`R016`), name a part
+of it to choose where to round. Declared ranges can reduce the width without
+changing the value. Whole numbers and shader floats retain their own rules.
+
+### Operations on stored values
+
 The two metre types exclude MIN (`FIX01`, `LAY10`). In the table below use `k = 63` or `31` respectively.
 For `unit64`, `S_k` instead clamps to the full signed 64-bit range, including −2. Round once before saturation.
 
@@ -83,8 +115,9 @@ Truncate this t toward zero to `unit64`. Add to the base the polynomial with coe
 `(−1)^j / (2π(2j+1))` for j = 11 down to 0. Reflect from 1/4 if |y| > |x|, then from
 1/2 if x < 0, then negate if y < 0. Keep the fractional part.
 
-Both polynomials use nearest `unit64` constants and Horner evaluation in t² followed by
-multiplication by t, rounding each product. Absolute error stays below 2^-46.
+Both polynomials use nearest `unit64` constants. Each Horner step in t² rounds
+the product and coefficient together. The final multiplication by t and any
+addition of the base round together. Absolute error stays below 2^-46.
 
 ### Vectors
 
@@ -125,7 +158,7 @@ the rounded results they produce.
 ### Headings
 
 In `Headings` a rotation of the plane is a unit vector (x, y), the direction that positive x is turned to. `join` and `turn` are the complex product as it stands,
-rounding each product. `join` leaves the length unnormalized.
+rounding each component once. `join` leaves the length unnormalized.
 
 ### Places
 

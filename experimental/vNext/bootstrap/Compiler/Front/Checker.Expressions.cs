@@ -229,7 +229,14 @@ public sealed partial class Checker {
         if (type.IsFixed) {
             var ft = type.Kind;
             try {
-                return Constant(ty, Formats.Fixed.Literal(ft, text));
+                var literal = Constant(ty, Formats.Fixed.Literal(ft, text));
+                if (whole) return literal;
+                var digits = text.Length - text.IndexOf('.') - 1;
+                if (digits > 9) return literal with { LongNumber = s.Span };
+                var numerator = BigInteger.Parse(text.Replace(".", ""), CultureInfo.InvariantCulture);
+                var d = BigInteger.Pow(10, digits);
+                return numerator * Formats.Fixed.Scale(ft) == literal.Range.Low * d ? literal
+                    : literal with { Exact = Formula.Number(numerator, d) };
             } catch (Refusal) {
                 if (ft == Kind.Unit64) return Bad("T002", s.Span, $"{text} is outside unit64's range, -2 to just below 2", Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
                 var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture);
@@ -372,7 +379,12 @@ public sealed partial class Checker {
             return Bad("T004", s.Span, $"{(target is null ? "a vector" : want!.ToString())} has {(target is null ? "2 to 4" : need)} values, and this has {lanes}",
                 lanes < goal ? Insert(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Stand(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
         }
-        return Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
+        var vector = Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
+        if (!element.Type.IsFixed) return vector;
+        if (parts.FirstOrDefault(p => p.LongNumber is not null) is { } longPart) return vector with { LongNumber = longPart.LongNumber };
+        if (!parts.Any(p => p.Exact is not null)) return vector;
+        var pack = Formula.Join(null, [.. parts.Select(Formula.Of)]);
+        return vector with { Exact = pack };
     }
 
     /// <summary>An expression's type, learned without reporting or recording anything.</summary>
@@ -860,10 +872,8 @@ public sealed partial class Checker {
             if (saturate && !t.IsSigned) return Least(s, Arith.Min, a, zero, inner, inner);
             return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved);
         }
-        if (a is Literal c && t.IsFixed) {
-            return Fixeds(a.Type, c.Lanes.Select(x => Formats.Fixed.Neg(t.Kind, (long)Literals.Value(t.Element, x))));
-        }
-        return new Apply(a.Type, UnaryOp.Neg, a) { Range = t.IsFixed ? new Range(-a.Range.High, -a.Range.Low, a.Range.NotZero).Saturate(Range.Of(t.Element)) : default };
+        var neg = new Apply(a.Type, UnaryOp.Neg, a);
+        return t.IsFixed ? LongNumber(a) ?? Exact(neg, Formula.Of(a).Unary(false), inner.Span, a.Type) : neg;
     }
 
     static Kind Unsigned(Kind k) => k switch { Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64, _ => k };
@@ -891,22 +901,31 @@ public sealed partial class Checker {
     };
 
     /// <summary>Binds two operands, each number taking its type from the other side.</summary>
-    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, bool product = false) {
+    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null) {
+        var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
+        Expr Factor(Syntax s, Ty hint) {
+            // A whole coefficient need not fit the unit interval. It is never stored by itself.
+            while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+            if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
+                && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
+                return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
+            return Bind(s, hint);
+        }
         if (left != Bare.Typed && right != Bare.Typed) {
             var type = want ?? Default(left == Bare.Whole && right == Bare.Whole);
-            return (Bind(l, type), Bind(r, type));
+            return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
             var b = Bind(r, want);
-            return (b.Type.IsUnknown ? UnknownValue : Bind(l, Hint(b.Type)), b);
+            return (b.Type.IsUnknown ? UnknownValue : Factor(l, Hint(b.Type)), b);
         }
         // A mixed product already has two factors. Its result cannot tell either factor what its literals mean.
         if (product && right == Bare.Typed) want = null;
         var a = Bind(l, want);
-        if (right != Bare.Typed) return (a, a.Type.IsUnknown ? UnknownValue : Bind(r, Hint(a.Type)));
-        return (a, Bind(r, want ?? Entire(a)));
+        if (right != Bare.Typed) return (a, a.Type.IsUnknown ? UnknownValue : Factor(r, Hint(a.Type)));
+        return (a, Bind(r, product ? want : want ?? Entire(a)));
     }
 
     Expr Binary(Syntax s, Ty? want, Mode mode) {
@@ -915,7 +934,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
-            var (a, b) = Pair(l, r, want, arith == Arith.Mul);
+            var (a, b) = Pair(l, r, want, arith);
             return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode);
         }
         if (CompareOf(op.Kind) is { } cmp) {
@@ -960,11 +979,23 @@ public sealed partial class Checker {
         if (t.Kind == Kind.Ptr) {
             (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
         }
+        if (t.IsFixed) {
+            if (LongNumber(a, b) is { } error) return error;
+            var (x1, y1) = (Formula.Of(a), Formula.Of(b));
+            var step = x1.With(y1);
+            if (Formula.Width(x1.At(step)) > 192 || Formula.Width(y1.At(step)) > 192)
+                return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison needs more than 192 bits");
+            if (where == Where.Constant && a is Literal && b is Literal)
+                return CompareNumbers(x1.At(step).Low, y1.At(step).Low);
+            if (a.Exact is not null || b.Exact is not null) return new Comparison(cmp, a, b);
+        }
         if (!showing && a is Literal x && b is Literal y && !t.IsFloat) {
-            var (p, q) = (Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
-            return Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
+            return CompareNumbers(Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
         }
         return new Comparison(cmp, a, b);
+
+        Expr CompareNumbers(BigInteger p, BigInteger q) =>
+            Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
     }
 
     static string Wrap(Syntax s) => s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Conditional ? $"({s.Text})" : s.Text;
@@ -1081,45 +1112,11 @@ public sealed partial class Checker {
             return Bad("R002", right, "this divisor is not proved non-zero; guard the division, or give zero a meaning", // A condition proves a name non-zero, but nothing about evaluating an expression a second time.
                 tb.IsVector ? Stand(right, Nonzero(tb)) : b is Read ? Stand(right, $"(if {Text(right)} == 0 then 1 else {Text(right)})") : Stand(right, $"max({Text(right)}, 1)"));
         }
-        if (t.Kind == Kind.Unit64 && wrapping && op is Arith.Add or Arith.Sub) {
-            if (a is Literal x && b is Literal y) {
-                long At(Literal c, int i) => (long)c.Lanes[c.Lanes.Count == 1 ? 0 : i];
-                return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => unchecked(At(x, i) + (op == Arith.Add ? At(y, i) : -At(y, i)))));
-            }
-            return new Operate(type, op, Mode.Wrap, a, b);
-        }
-        return t.IsFixed ? FixedArithmetic(op, type, a, b) : IntegerArithmetic(op, type, a, b, left, right, all, mode);
+        return t.IsFixed ? LongNumber(a, b) ?? FixedArithmetic(op, type, a, b, left, right)
+            : IntegerArithmetic(op, type, a, b, left, right, all, mode);
     }
 
     static string Nonzero(PType t) => "(" + string.Join(", ", Enumerable.Repeat("1", t.Lanes)) + ")";
-
-    static Expr FixedArithmetic(Arith op, Ty.Plain type, Expr a, Expr b) {
-        var ft = type.Type.Kind;
-        var mixed = Types.Mixed(a.Type.Pir!, b.Type.Pir!);
-        if (a is Literal x && b is Literal y) {
-            var t = type.Type.Element;
-            return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => {
-                var (p, q) = ((long)Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), (long)Literals.Value(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
-                return op switch { Arith.Add => Formats.Fixed.Add(ft, p, q), Arith.Sub => Formats.Fixed.Sub(ft, p, q), Arith.Mul => mixed ? Formats.Fixed.Mixed(p, q) : Formats.Fixed.Mul(ft, p, q), _ => Formats.Fixed.Div(ft, p, q) };
-            }));
-        }
-        var range = Range.Fixed(op, ft, a.Range, b.Range, mixed);
-        if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull) range = range.Meet(hull);
-        return new Operate(type, op, Mode.Proved, a, b) { Range = range };
-    }
-
-    // a + (b - a) * t. Saturation can only shorten the step, and rounding cannot take it past b.
-    // Only repeatable reads can stand for a twice. The interval between nonzero ends may include zero.
-    static Range? Between(Expr a, Expr product) {
-        if (!a.Eager || product is not Operate { Op: Arith.Mul } m) return null;
-        return Step(m.A, m.B) ?? Step(m.B, m.A);
-
-        Range? Step(Expr delta, Expr t) {
-            if (delta is not Operate { Op: Arith.Sub, Mode: Mode.Proved } d || d.B != a
-                || !t.Range.Within(new Range(0, Formats.Fixed.Scale(t.Type.Pir!.Kind)))) return null;
-            return a.Range.Join(d.A.Range) with { NotZero = false };
-        }
-    }
 
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode) {
         var t = type.Type.Element;
@@ -1203,7 +1200,10 @@ public sealed partial class Checker {
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
+        if (where == Where.Constant && a.Type.Pir is { IsFixed: true } && condition is Literal test) return test.Range.Low == 0 ? b : a;
         var chosen = new Choose(a.Type, condition, a, b);
+        if (a.Type.Pir is { IsFixed: true }) return LongNumber(a, b)
+            ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), l.Span, a.Type);
         return a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) };
     }
 
@@ -1248,6 +1248,10 @@ public sealed partial class Checker {
                 break;
             case Comparison c when c.A.Type.Scalar is { IsFloat: false }: {
                 var op = truth ? c.Op : c.Op switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+                if (c.A.Type.Scalar.IsFixed) {
+                    NarrowExact(op, c.A, c.B);
+                    break;
+                }
                 Compare(op, c.A, c.B);
                 var (a, b) = (c.A.Range, c.B.Range);
                 var (low, high) = (Range.Any.Low, Range.Any.High);
@@ -1300,6 +1304,13 @@ public sealed partial class Checker {
                 var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(b, out var at)
                     ? Insert(at, "=") : Replace(span, p.Limit(Text(span), e.Range));
                 return Bad("R015", span, $"this value is not proved to fit {p}", fix);
+            }
+            // An assignment's else tests what will actually be stored. Keep it once,
+            // even if the formula reads memory or has more than one lane.
+            if (e.Exact is not null) {
+                var (store, read) = Keep(e);
+                ahead!.Add(store);
+                e = read;
             }
             var lane = p.Lane.Bare;
             for (var i = 0; i < p.Type.Lanes; i++) {
