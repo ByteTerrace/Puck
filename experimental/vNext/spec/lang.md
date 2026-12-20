@@ -215,8 +215,10 @@ fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
 }
 ```
 
-A constant can call a function of its own module. Evaluation allows no
-floats or cross-module calls and at most 4,194,304 steps. Use an array
+A constant can call a function, also one of another module that is not raw.
+Elsewhere a simulation call that is given only constants is worked out too when
+the module compiles, if it takes fewer than 65,536 steps.
+Evaluation allows no floats and at most 4,194,304 steps. Use an array
 comprehension for a computed table as in [Angles](../src/std/angles.puck).
 Constants and table elements can also be vectors or structs, as in
 `const zones: [Zone; 2] = [Zone(at = (0, 4)), Zone(at = (9, 4))]`.

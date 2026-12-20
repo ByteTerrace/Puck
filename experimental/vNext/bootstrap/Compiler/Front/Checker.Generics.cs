@@ -21,7 +21,7 @@ public sealed class GenericSymbol(string name, string type, Syntax syntax, Synta
     /// <summary>The types that its body is right for. One that comes back to itself while it is checked takes all of them to be.</summary>
     internal HashSet<Kind> Fit { get; set; } = [];
     internal IReadOnlyList<Diagnostic> Problems { get; set; } = [];
-    public string NameOf(Kind k) => $"{Name}.{k.Name}";
+    public string NameOf(Kind k) => $"{Name}{FunctionSymbol.Made}{k.Name}";
 }
 
 // One function for several kinds of number (spec/lang.md §4). Its body is checked for every type of its group where it is written, by

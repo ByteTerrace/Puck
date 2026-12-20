@@ -233,69 +233,104 @@ public sealed partial class Checker {
     const long Patience = 1 << 22;
 
     /// <summary>The functions that constants have called, each with all that it comes to, ready to run again: a table calls one for every element.</summary>
-    readonly Dictionary<FunctionSymbol, Interpreter> ran = [];
+    readonly Dictionary<string, (Interpreter Run, Digest Body)> ran = new(StringComparer.Ordinal);
+    IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answered;
 
-    /// <summary>What a function of this module gives a constant: the compiler runs it, by the interpreter that the language is defined by.</summary>
-    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) {
-        Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(f.Result)));
-        if (f.Result.InPlace || f.Result is Ty.Maybe || !f.Result.Leaves.Any() || f.Result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
-            return No($"a constant is a number, bool, vector or struct of these without floats, and '{f.Name}' gives {f.Result}");
+    /// <summary>What a function of another module gives a constant.</summary>
+    Expr Known(Syntax s, string home, InterfaceExport export, Seq<Expr> args) => Known(s, $"{home}.{export.Name}", export.Result, args,
+        () => Bars(home, export.Name, export.Effect) is { } why ? (null, why) : (doors.Runs(home, export.Name), null));
+
+    /// <summary>Why the compiler cannot run a function of another module, or null.</summary>
+    string? Bars(string home, string function, Effect effect) => !Effect.Sim.HasFlag(effect) ? $"'{home}.{function}' {(effect == Effect.Node ? "is node code" : "uses floats")}"
+        : interfaces?.ContainsKey(home) == true ? $"'{home}' is an interface, and the plan chooses the module behind it"
+        : doors.Keeps(home) ? $"'{home}' is raw or calls what is, and it runs only what is not" : null;
+
+    /// <summary>What a function of this module gives a constant.</summary>
+    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) => Known(s, f.Name, f.Result, args, () => {
+        // All that it may come to: the constants first, since none may wait for another while a body is read.
+        var (all, named) = (new List<FunctionSymbol>(), new HashSet<string>(StringComparer.Ordinal));
+        void Reach(FunctionSymbol g) {
+            all.Add(g);
+            Named(g.Syntax);
+        }
+        void Named(Syntax of) {
+            foreach (var name in Names(of).Where(named.Add).ToList()) {
+                if (constants.ContainsKey(name)) {
+                    Constant(name, s.Span);
+                } else if (functions.TryGetValue(name, out var next) && !all.Contains(next)) {
+                    Reach(next);
+                } else if (generics.TryGetValue(name, out var several)) {
+                    Named(several.Syntax);  // its versions are known when what calls them is read
+                }
+            }
+        }
+        static IEnumerable<string> Names(Syntax n) => n.Kind == SyntaxKind.Name ? [n.Text] : n.Nodes.SelectMany(Names);
+        var outside = (wrapping, counting);
+        (wrapping, counting) = (false, null);
+        Reach(f);
+        for (var i = 0; i < all.Count; i++) {
+            Function(all[i]);
+            all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
+        }
+        (wrapping, counting) = outside;
+        if (diagnostics.Any) {
+            return (null, null);
+        }
+        if (all.FirstOrDefault(g => g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) is { } bad) {
+            return (null, $"'{bad.Name}' {(bad.Node is { } why ? $"is node code: {why}" : "uses floats")}");
+        }
+        var calls = all.SelectMany(g => g.OutsideCalls).Select(c => c.Callee).Distinct().ToList();
+        if (calls.Select(c => Bars(c.Library!, c.Symbol, c.Effect)).FirstOrDefault(w => w is not null) is { } bar) {
+            return (null, bar);
+        }
+        return (doors.Runs(Lowering.Only(module, all), f.Name, [.. calls.Select(c => (c.Library!, c.Symbol))]), null);
+    });
+
+    /// <summary>
+    /// What a function gives a constant: the compiler runs it, by the interpreter that the language is defined by. <paramref name="find"/> gives its code
+    /// with all that it comes to, or why there is none, or neither where that was said already.
+    /// </summary>
+    Expr Known(Syntax s, string called, Ty result, Seq<Expr> args, Func<(Module? Code, string? Why)> find) {
+        Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(result)));
+        if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
+            return No($"a constant is a number, bool, vector or struct of these without floats, and '{called}' gives {result}");
         }
         if (args.Any(a => !IsConstant(a))) {
-            return No($"a constant is worked out when the module compiles, so what '{f.Name}' is given has to be known then");
+            return No($"a constant is worked out when the module compiles, so what '{called}' is given has to be known then");
         }
-        if (!ran.TryGetValue(f, out var run)) {
-            // All that it may come to: the constants first, since none may wait for another while a body is read.
-            var (all, named) = (new List<FunctionSymbol>(), new HashSet<string>(StringComparer.Ordinal));
-            void Reach(FunctionSymbol g) {
-                all.Add(g);
-                Named(g.Syntax);
+        var function = called[(called.IndexOf('.') + 1)..];
+        if (!ran.TryGetValue(called, out var code)) {
+            var (found, why) = find();
+            if (found is null) {
+                return why is null ? UnknownValue : No($"the compiler cannot work this constant out: {why}");
             }
-            void Named(Syntax s) {
-                foreach (var name in Names(s).Where(named.Add).ToList()) {
-                    if (constants.ContainsKey(name)) {
-                        Constant(name, s.Span);
-                    } else if (functions.TryGetValue(name, out var next) && !all.Contains(next)) {
-                        Reach(next);
-                    } else if (generics.TryGetValue(name, out var several)) {
-                        Named(several.Syntax);  // its versions are known when what calls them is read
-                    }
-                }
-            }
-            static IEnumerable<string> Names(Syntax n) => n.Kind == SyntaxKind.Name ? [n.Text] : n.Nodes.SelectMany(Names);
-            Reach(f);
-            for (var i = 0; i < all.Count; i++) {
-                Function(all[i]);
-                all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
-            }
-            if (diagnostics.Any) {
-                return UnknownValue;
-            }
-            foreach (var g in all) {
-                if (g.OutsideCalls.Count > 0 || g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) {
-                    return No($"a constant is worked out from this module alone, and '{g.Name}' {(g.OutsideCalls is [var (far, _), ..] ? $"calls '{far.Name}'" : g.Node is { } why ? $"is node code: {why}" : "uses floats")}");
-                }
-            }
-            ran.Add(f, run = new Interpreter(Lowering.Only(module, all), new byte[16]));
+            ran.Add(called, code = (new Interpreter(found, new byte[16]), Bodies.Of(found, _ => null)[function]));
         }
-        static IEnumerable<BigInteger[]> Given(Expr e) => e switch {
+        static IEnumerable<BigInteger[]> Lanes(Expr e) => e switch {
             Literal l => [[.. l.Lanes.Select(x => Literals.Value(e.Type.Held!.Element, x))]],
-            Build { Type: Ty.Record } b => b.Parts.SelectMany(Given),
-            Build b => [[.. b.Parts.SelectMany(Given).SelectMany(x => x)]],
+            Build { Type: Ty.Record } b => b.Parts.SelectMany(Lanes),
+            Build b => [[.. b.Parts.SelectMany(Lanes).SelectMany(x => x)]],
             _ => throw new InvalidOperationException($"{e.GetType().Name} is no constant"),
         };
+        BigInteger[][] given = [.. args.SelectMany(Lanes)];
+        var key = (code.Body, string.Join(',', given.Select(lanes => string.Join(' ', lanes))));
         try {
-            return Ran(run, f, [.. args.SelectMany(Given)]);
+            if (!module.Answers.TryGetValue(key, out var answer)) {
+                module.Answers.Add(key, answer = answered?.GetValueOrDefault(key) ?? Ran(code.Run, function, given));
+            }
+            return Spoken(result, answer);
         } catch (Exception e) when (e is Refusal or InvalidOperationException) {
-            return No($"the compiler cannot work this constant out by '{f.Name}': {e.Message}");
+            return No($"the compiler cannot work this constant out by '{called}': {e.Message}");
         }
     }
 
-    /// <summary>What a run of a function gives, as a constant.</summary>
-    static Expr Ran(Interpreter run, FunctionSymbol f, BigInteger[][] args) {
+    static BigInteger[][] Ran(Interpreter run, string function, BigInteger[][] args) {
         run.Steps = Patience;
-        return Rebuilt(f.Result, new(run.Call(f.Name, args).Zip(f.Result.Leaves).SelectMany(x => x.First.Select(v => Literals.Bits(x.Second.Element, v)))));
+        return run.Call(function, args);
     }
+
+    /// <summary>What a run of a function gave, as a constant.</summary>
+    static Expr Spoken(Ty result, BigInteger[][] answer) => Rebuilt(result, new(answer.Zip(result.Leaves).SelectMany(x => x.First.Select(v => Literals.Bits(x.Second.Element, v)))));
 
     /// <summary>An expression over constants alone, as the constant it comes to; null where something in it is none.</summary>
     Expr? Folded(Expr e) {
@@ -305,7 +340,7 @@ public sealed partial class Checker {
         }
         var f = new FunctionSymbol("constant", module.Syntax) { Result = e.Type, Body = new Statement[] { new Leave(e) } };
         try {
-            return Ran(new Interpreter(Lowering.Only(module, [f]), new byte[16]), f, []);
+            return Spoken(f.Result, Ran(new Interpreter(Lowering.Only(module, [f]), new byte[16]), f.Name, []));
         } catch (Exception x) when (x is Refusal or InvalidOperationException) {
             return null;
         }
@@ -473,6 +508,10 @@ public sealed partial class Checker {
         var args = Arguments(s, types);
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
+        }
+        if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !diagnostics.Any) {
+            Noted(member.Span, from, name, null, Uses.Calls);
+            return Known(s, from, export, args);
         }
         var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
         Use(symbol);
