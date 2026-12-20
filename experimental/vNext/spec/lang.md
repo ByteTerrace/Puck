@@ -233,15 +233,14 @@ two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
 
 `clamp(x)` uses the destination’s inclusive lane bounds, including a
-parameter, result or conversion target. Whole numbers default to their
-type limits. A result bounded by a parameter or view length requires
-proof that the range is nonempty.
+parameter, result or conversion target. Without a narrower range, an
+integer type supplies its limits. A result bounded by a parameter or
+view length requires proof that the range is nonempty.
 
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
-4,194,304 steps.
-Tables and constants may hold vectors or structs. See [Angles](../src/std/angles.puck)
-for a table comprehension.
+4,194,304 steps. Tables and constants may hold vectors or structs.
+See [Angles](../src/std/angles.puck) for a table comprehension.
 
 In a tick, `next(sea)` advances a [stream](arithmetic.md#4-streams) once
 and returns a `u32`. Declare each as a state or struct field without a
@@ -381,7 +380,7 @@ remain distinct. Export dependent types too. Function boundaries admit numbers,
 vectors, booleans, addresses, enums, structs of those without arrays,
 struct references and §11 views.
 
-An enum has 1 to 256 names. In `enum At { shelf deck(u8 in 0..4) }`,
+An unnumbered enum has 1 to 256 names. In `enum At { shelf deck(u8 in 0..4) }`,
 `.shelf` holds nothing and `.deck(3)` holds one number. Qualify with
 `At.shelf` where the type is unknown. A name may hold a number, vector,
 boolean, enum or struct of these without arrays. Equality compares both
@@ -394,9 +393,9 @@ as in `deck(d)`. See [references into enums](#proofs-and-lifetimes).
 An enum in state needs an initial name, including in struct members.
 One initializer fills nested arrays (`rows: [[At; 4]; 2] = .shelf`).
 `slot(u8 in 0..4) from deck` retains the value. `shelf from deck()`
-discards it.
-Keep the parentheses in later edits. Supply a default for a newly
-held value in old saves, as in `shelf(u8 = 5)`. See [migration by name](layout.md#7-zeroing-and-what-migrations-derive).
+discards it. Keep the parentheses in later edits. Supply a default for
+old saves when adding a value, as in `shelf(u8 = 5)`. See
+[migration by name](layout.md#7-zeroing-and-what-migrations-derive).
 
 Only explicitly numbered enums (`enum Exit: u32 { good = 0 refused = 1 }`)
 convert to and from integers of their declared type (signed or unsigned,
@@ -502,9 +501,9 @@ Calls may reach concrete modules in the same sources, excluding
 host, foreign code, cells, interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and views of numbers. The checker exhausts single numeric ranges of
-up to 400 values. Otherwise it tries 400 repeatable cases plus the
-[single-number edges](../bootstrap/Compiler/Products/Trials.cs).
+values of these types and views of numbers. For a single number it tries the
+[edges](../bootstrap/Compiler/Products/Trials.cs) first, exhausting ranges
+of up to 400 values. Sampling uses 400 repeatable cases.
 
 `check` runs both. `build`, `compose` and `link` check without running.
 `serve` and live `run` try affected cases after publication.
