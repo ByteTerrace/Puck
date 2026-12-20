@@ -104,7 +104,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     // A local known to hold one value costs no more bits as a coefficient than
     // that value written out. Never elide an access through memory or a call.
-    public Formula Coefficient() => Leaf is Read && Op == Form.Read && Lanes == 1 && Bounds.Low == Bounds.High
+    Formula Coefficient() => Leaf is Read && Op == Form.Read && Lanes == 1 && Bounds.Low == Bounds.High
         ? Number(Bounds.Low, Unit.D) : this;
 
     public Range Rounded(BigInteger scale, bool floor = false, bool root = false) {
@@ -137,6 +137,9 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             })]);
         }
         if (op == Arith.Mul) {
+            // Reduce after testing for a constant expression. A product of locals
+            // is still a variable divisor even if both ranges are singletons.
+            (a, b) = (a.Coefficient(), b.Coefficient());
             // A product in one lane and a large coefficient in another never multiply each other.
             var product = a.Lanes > 1 && b.Lanes > 1
                 ? Across(a.Lanes, i => Range.Arith(op, a.Lane(i), b.Lane(i)))
@@ -235,7 +238,6 @@ public sealed partial class Checker {
             }
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
-            if (op == Arith.Mul) (x, y) = (x.Coefficient(), y.Coefficient());
             plan = Formula.Binary(op, x, y);
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
