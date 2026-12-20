@@ -644,6 +644,13 @@ public sealed partial class Checker {
         if (from.Type.IsUnknown) {
             return from;
         }
+        if (from.Type is Ty.Owner o) {
+            if (imports.GetValueOrDefault(o.Module) is not { } face) {
+                return UnknownValue;
+            }
+            return face.Type("State") is Ty.Record shown ? Member(Through(shown, from, true), name, span, all)
+                : Bad("N010", span, $"'{o.Module}' does not show its state; ask one of its functions, or write 'export state' there", Stand(all, "0"));
+        }
         if (from.Type is Ty.Record r) {
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
@@ -847,6 +854,9 @@ public sealed partial class Checker {
             }
             if (held is { Type: Ty.Record { InPlace: false } }) {
                 return Bad("T026", s.Span, $"'{inner.Text}' is passed by its value, and a function gives the new one back: {held.Name} = ...; only what lies in an array, or has one in it, is changed where it stands", Stand(s.Span, inner.Text));
+            }
+            if (IsOwnState(s)) {
+                return Bad("T036", s.Span, "&state is this module's own state, given to a function that takes &State", Stand(s.Span, "0"));
             }
             return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }

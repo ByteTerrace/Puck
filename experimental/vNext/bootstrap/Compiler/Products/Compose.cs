@@ -150,7 +150,7 @@ public static class Composer {
             }
             return entered[m.Name] = (uint)at;
         }
-        uint Input(string source) => seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
+        uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
             : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
         var end = Math.Max((uint)block.Size, 1);  // an instance never shares the world block's offset, even when that block is empty
         foreach (var i in world.Instances) {

@@ -329,6 +329,9 @@ public sealed class Parser {
             case "enum" or "set":
                 Enum(m);
                 break;
+            case "state":
+                Fields(m, state: true);
+                break;
             default:
                 Fn("the function", "f");
                 Parameters();

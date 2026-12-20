@@ -652,6 +652,7 @@ public sealed partial class Checker {
             Error("N011", root.Span, v.Kind switch {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
+                VariableKind.Input when v.Type is Ty.Owner o => $"only '{o.Module}' writes its state; ask one of its functions",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
@@ -855,6 +856,9 @@ public sealed partial class Checker {
                 if (Find(root.Text) is { } v) {
                     flow.Forget(v);
                 }
+            }
+            if (IsOwnState(n)) {
+                module.Fields.ForEach(f => flow.Forget(f.Variable));
             }
             Havoc(n);
         }
