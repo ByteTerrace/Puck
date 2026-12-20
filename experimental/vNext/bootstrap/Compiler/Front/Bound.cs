@@ -16,6 +16,8 @@ public sealed class Variable(string name, Ty type, VariableKind kind, Span span,
     public int Index { get; } = index;
     /// <summary>Whether code after its declaration may assign it.</summary>
     public bool Mutable { get; init; }
+    /// <summary>For a field of another module's state, the input that this module asks it by.</summary>
+    public Variable? Of { get; init; }
     public override string ToString() => Name;
 }
 
@@ -266,12 +268,15 @@ public sealed class PassSymbol(string name) {
     public int Draw { get; set; } = 3;
     public int Instances { get; set; } = 1;
 
-    /// <summary>The state fields it shows and where each lies in the bytes that are copied for it, in state layout; what they take together.</summary>
-    public (Seq<(int Field, int Offset, int Size)> Fields, int Size) Shown(LayoutDescriptor? state) {
-        var (fields, end) = (new List<(int Field, int Offset, int Size)>(), 0);
-        foreach (var field in Samples.Select(s => s.Field.Index).Distinct().Order()) {
-            var (size, align) = Measure.Of(state!.Root.Fields[field].Type, LayoutRule.State);
-            fields.Add((field, Measure.Round(end, align), size));
+    /// <summary>
+    /// The state fields it shows, its own, whose input is -1, and those of the instances that its inputs ask, and where each lies in the bytes that are copied
+    /// for it, in state layout; what they take together.
+    /// </summary>
+    public (Seq<(int Input, int Field, int Offset, int Size)> Fields, int Size) Shown(LayoutDescriptor? state) {
+        var (fields, end) = (new List<(int Input, int Field, int Offset, int Size)>(), 0);
+        foreach (var field in Samples.Select(s => s.Field).DistinctBy(f => (f.Of?.Index, f.Index)).OrderBy(f => f.Of?.Index ?? -1).ThenBy(f => f.Index)) {
+            var (size, align) = Measure.Of(field.Of is null ? state!.Root.Fields[field.Index].Type : field.Type.ToLayout(), LayoutRule.State);
+            fields.Add((field.Of?.Index ?? -1, field.Index, Measure.Round(end, align), size));
             end = fields[^1].Offset + size;
         }
         return (fields.ToArray(), end);
