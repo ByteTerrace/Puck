@@ -17,7 +17,9 @@ boot records, recordings and checkpoints store the identity alone.
 
 ## 2. `TickInput`
 
-Consume one canonical record per tick starting at 1. Truncation gives `INP01`, trailing bytes `INP10` and unsorted or duplicate entries `INP03`.
+Ticks start at 1 with one record each. The node expects zero counts for
+[port lists](#5-ports). Truncation gives `INP01`, trailing bytes `INP10`
+and duplicate or unsorted entries `INP03`.
 
 ```
 u64  tick
@@ -33,11 +35,10 @@ u16  n, events[n]            {u16 port, D sender world, u64 seq, u32 length, byt
 u16  n, acks[n]              {u16 port, u64 floor}: event outbound ports (INP06, INP09), sorted by port, unique
 ```
 
-Index seats and ports from zero in the proposed plan on a switch (even
-on refusal) or the running plan otherwise. Check indices and kinds
-(`INP06`) and [validate payloads](layout.md#8-restore) before copying
-(`INP14`). Check events and acknowledgements against pre-route
-`EventState(peer, floor or acked, next_seq)` (§5).
+Seat and port indices start at zero in the proposed plan on a switch
+(even on refusal) or the running plan otherwise. The reader checks
+indices and kinds (`INP06`) and [payloads](layout.md#8-restore) (`INP14`)
+before copying.
 
 A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21`):
 
@@ -45,13 +46,13 @@ A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21
 recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
-`puck run --record` records only commands for a device world starting at
-genesis, through the last complete tick fitting in 16 MiB. On successful
-allocation the node stores the recording at exit and logs its length and
-content digest. [Playback](release.md#installed-worlds-and-replays)
-uses record `t` for tick `t` and stops after the last record. For one
-authority at epoch 0 without ports, replay with the same genesis plan
-and separately sealed switches reproduces every chain and state hash.
+`puck run --record` captures device commands from genesis through
+the last complete tick fitting in 16 MiB. On successful allocation the
+node stores the recording at exit and logs its length and content digest.
+[Playback](release.md#installed-worlds-and-replays) uses record `t` for
+tick `t` and stops after the last. With one authority at epoch 0, no ports,
+the same genesis plan and separately sealed switches, every chain and
+state hash repeats.
 
 ## 3. The chain
 
@@ -65,15 +66,18 @@ Use the [plan that ran](plan.md#4-one-tick-in-order), including on refusal.
 
 ## 4. Lease and checkpoint
 
+The channel tool signs leases. Local resume uses only the checkpoint.
+
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
 lease       = lease body ‖ signer[32] ‖ str scheme ‖ u32 n ‖ sig[n]        (ecdsa-p384-sha384, n = 96)
 checkpoint  = "puck.checkpoint.v3" zero-padded to 20 ‖ u32 epoch ‖ u64 tick ‖ identity[144] ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]        (288 bytes)
 ```
 
-Sign the body alone and hash the entire signed record. Follow [release §0](release.md#0-signatures-and-names).
-Reject a wrong scheme or length (`INP17`), wrong signer or failed verification
-(`INP18`), high S (`INP19`) or out-of-range scalar (`INP20`).
+Only the lease body is signed. The digest covers the whole signed
+record. [Verification](release.md#0-signatures-and-names) rejects a
+wrong scheme or length (`INP17`), wrong signer or bad signature (`INP18`),
+high S (`INP19`) or out-of-range scalar (`INP20`).
 The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease.
 Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previous lease and next tick.
 
@@ -97,8 +101,13 @@ Never fall back to genesis.
 
 ## 5. Ports
 
-Port states occupy `_world` (`layout.md` §6). Let `align` be the sampled record alignment, `c` the event capacity,
-`m` the maximum payload and `e = round(16 + m, 8)` the entry stride. Padding and unused payload bytes are zero.
+The node refuses plans with ports or world exports (`NOD01`). The compiler
+composes sampled ports. The [format library](../bootstrap/Formats/Input.cs)
+also checks events.
+
+In [`_world`](layout.md#6-the-world-arena), let `align` be the sampled
+record alignment, `c` the event capacity, `m` the maximum payload and
+`e = round(16 + m, 8)` the entry stride. Padding and unused payload bytes are zero.
 
 ```
 Sampled inbound (kind 1), size round(round(40, align) + record size, max(8, align))
@@ -119,19 +128,29 @@ Event inbound (kind 2), size 48 + c × e
 48  entries[c]        {u64 seq, u32 length, u32 0, bytes[m]}
 ```
 
-`TickInput.Check` validates records in the order below. The node refuses ports and exports (`NOD01`).
-1. Clear seat commands and inbound event counts and entries. Keep the last sample until replaced. Seat commands and sampled records must admit all zeros for an absent command or the time before the first sample.
-2. Apply routes. An unchanged peer does nothing. Changing source resets the floor. Changing destination requires
-   `acked = next_seq − 1` (`INP15`), then resets `next_seq` to 1 and `acked` to 0.
-3. Copy commands, then samples including sender and tick.
-4. Fill inbound entries from index zero in sequence, advancing count and floor. Require the bound nonzero
-   source (`INP16`) and consecutive numbers from `floor + 1` (`INP08`).
-5. Require `acked < floor < next_seq` for each ack (`INP09`). Zero entries `acked + 1 … floor` and set `acked = floor`.
+`TickInput.Check` needs the pre-route `EventState(peer, floor or acked, next_seq)`
+for checks against prior state. Of these steps the node runs only the seat operations.
 
-Event order is schedule order then call order. Refuse full queues, retry pending events
-and acknowledge only committed ticks. Distinguish route generations before reusing sequence numbers.
+1. Clear seats and inbound event counts and entries. Keep the last sample.
+   Both [seats](layout.md#8-restore) and initial samples must admit all zeros.
+2. Apply routes. An unchanged peer preserves state. A new source resets the
+   floor. A new destination requires `acked = next_seq − 1` (`INP15`), then
+   resets `next_seq` to 1 and `acked` to 0.
+3. Copy commands, then samples with sender and tick. Each sample takes
+   the latest completed export at least one tick old.
+4. Fill inbound entries from index zero, advancing count and floor.
+   Events must come from the bound nonzero source (`INP16`) in sequence
+   from `floor + 1` (`INP08`).
+5. Each ack needs `acked < floor < next_seq` (`INP09`). Zero entries
+   `acked + 1 … floor` and set `acked = floor`.
+
+Event order follows schedule order then call order. Full queues refuse
+emission. Retry pending events. Only committed ticks may be acknowledged.
+Reused sequence numbers require distinct route generations.
 
 ## 6. Prepare, switch and report
+
+The local node stores unsigned prepare and report bodies with node ID zero.
 
 ```
 prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] ‖ predecessor[32] ‖ candidate[32] ‖
@@ -142,12 +161,13 @@ prepare      = prepare body ‖ str scheme ‖ u32 n ‖ sig[n]
 After [admission](budget.md#5-node-pools-and-admission) the worker stores a ready
 acknowledgement independently of [pipeline preparation](frame.md#5-the-frame-thread).
 A live offer names the earliest switch tick. A scheduled switch requires that exact tick
-(`NOD15`). Prepare failure leaves A running without a switch. See [plan §4](plan.md#4-one-tick-in-order)
+(`NOD15`). Prepare failure leaves the current plan running. See [plan §4](plan.md#4-one-tick-in-order)
 for migration refusal. A release naming the current plan gets its original activation tick.
 Rollback requires a later release.
 
-Sign the first seven ASCII lines including each LF. Use lowercase hex and decimal without leading zeros.
-A refusal needs a nonempty printable ASCII reason (`0x20..0x7e`). Check bytes before decoding (`INP12`).
+The report signature covers the first seven ASCII lines including each LF.
+Hex is lowercase and decimal has no leading zeros. A refusal needs a nonempty
+printable ASCII reason (`0x20..0x7e`). Check bytes before decoding (`INP12`).
 
 ```
 puck-report 1
@@ -160,15 +180,13 @@ outcome accepted <tick>          or: outcome refused <tick, or 'prepare'> <reaso
 signature ecdsa-p384-sha384 <192 hex>
 ```
 
-The local node uses unsigned prepare and report bodies with node ID zero.
-
 ## 7. Device events
 
 The platform produces events and the tick thread consumes them at tick boundaries. The 64-aligned ring holds
 `u32 capacity` (1024, a power of two), four zero bytes, `u64 written`, `u64 read` and 40 zero bytes.
-At `64 + 16 × (n mod capacity)` store event `n` as `{u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}`.
+Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}`.
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
-(`pir.md` §3.4). Write nothing at zero capacity. A full ring drops ordinary events. Time since open wraps at
+([memory order](pir.md#34-words-that-threads-share)). Write nothing at zero capacity. A full ring drops ordinary events. Time since open wraps at
 2^32 ms and serves only for latency. Device IDs stay constant while connected. Report each pad before its first action
 and once on departure. An axis or button from an unknown pad also signals arrival.
 

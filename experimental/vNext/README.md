@@ -7,6 +7,8 @@ The stub loads the [node](src/node/README.md), which runs worlds and sends frame
 to the [GPU executor](src/gpu/README.md). The [compiler](bootstrap/Compiler/README.md)
 builds all of them from Puck source and [standard modules](src/std/README.md).
 
+Landing messages give the reasons for changes under RIGHT (correctness), SIMPLE (ease of use), FAST (runtime speed) and NIMBLE (time to try an edit).
+
 ## Build and laws
 
 Run from `experimental/vNext` so the replay laws can open `src/std/pads.puck`.
@@ -18,8 +20,8 @@ dotnet run --project bootstrap/Laws -c Release --no-build
 dotnet run --project bootstrap/Laws -c Release --no-build -- --all
 ```
 
-The default runs the fast set, in one to two minutes. `--all` also opens a
-window for `played/run`. Use `-- --list` for names, `-- front/examples stub/`
+The default runs the fast set. `--all` also opens a window for `played/run`.
+Use `-- --list` for names, `-- front/examples stub/`
 to select laws or groups, and `--require gpu/` to require a device.
 
 | Change | What to run |
@@ -28,8 +30,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
 | Window, stick, refresh, quit and resume | `played/run` (opens a window) |
-| Hashes, signatures and fixed-point literals | [Reference laws](spec/vectors/README.md) |
-| [Fixed formulas](spec/arithmetic.md#fixed-formulas) | `front/formulas` |
+| Calling conventions, hashes, signatures and fixed-point arithmetic | [Reference laws](spec/vectors/README.md) |
 | Repeat a random case | Use the seed printed by a `-new` law, e.g. `--again x86/programs 7` |
 
 An SDK patch can change [compiler identity](spec/plan.md#1-products-and-their-keys).

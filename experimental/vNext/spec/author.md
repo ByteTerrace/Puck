@@ -42,49 +42,9 @@ world ferry {
 
 Run `puckc check out/ferry`. Silence means it passed.
 
-Read from `world ferry`. The world takes 60 steps a second. Each step is a
-**tick**. A **seat** is a place for a player. The **module** `Ferry` describes
-how a boat works. `Ferry(helm = pad)` puts one copy, a **module instance**,
-in the world. Its **input** `helm` receives commands from the player in
-seat `pad`. The budget limits memory.
-
-Run `puckc compose out/ferry --out out/crossing`. This checks that the
-pieces fit and writes a **plan**, the instructions for running the world.
-
-## Follow one tick
-
-**State** is what the ferry remembers. Its first **state field**, `x`,
-holds the position. The ferry starts midway across at zero. The
-**declared range** `-0.75..=0.75` includes both banks. Without the
-`=` in `..=`, the right bank would be out of reach.
-
-`import Pads` lets us use [`Pads.Stick`](../src/std/pads.puck).
-Its **member** `dir` gives the stick’s direction. Push halfway right
-and `helm.dir.x` is about 0.5. Multiply by the
-constant `stride` to move about 0.0625. From 0.7 that would overshoot.
-`clamp` stops the ferry at 0.75 using the range on `x`.
-
-Read the right side of `=` first. The next line sees the new position.
-Anything you leave alone keeps its value.
-
-## Where does the ferry round?
-
-`fixed64` is a **fixed-point number**. Its steps are 1/65,536 apart.
-Saving `x` rounds to the nearest step. Halfway between steps, Puck
-picks the even one.
-
-Imagine a stride of one step. Two halves added in one
-[formula](arithmetic.md#fixed-formulas) move the ferry one step.
-Write `let half = stride / 2` first and `half` holds zero.
-Now `half + half` won’t move the ferry.
-
-At 60 ticks a second, a speed of 0.0004 gives less than half a step
-per tick. For slow motion, [`Rates.step`](../src/std/rates.puck)
-keeps the remainder for later ticks.
-
 ## Draw the ferry
 
-Insert this before `world ferry` and check and compose again.
+Insert this before `world ferry`.
 
 ```puck
 pass paint: graphics(screen, clear = (0.02, 0.12, 0.25, 1)) {
@@ -96,6 +56,11 @@ pass paint: graphics(screen, clear = (0.02, 0.12, 0.25, 1)) {
 }
 ```
 
+Run `puckc run out/ferry --fresh`. **This replaces the previous ferry save.**
+Push right to move the gold triangle across the water. Release to stop.
+Close the window before adding the key. For [headless play](#without-a-screen-or-controller),
+skip this run and keep building.
+
 A **pass** draws part of a picture. `clear` paints blue water.
 The numbers give red, green, blue and opacity, from zero to one.
 `draw 3` asks for three points. For each point the **vertex** block
@@ -104,8 +69,38 @@ Shrink it, then add the ferry’s position. The last two numbers keep
 depth and scale fixed. The **fragment** block colours the inside gold.
 
 The centre is (0, 0). Right and down are positive. The edges are at
-−1 and 1. To draw a **frame**, one picture between ticks, `shown(x)`
-blends the last two positions without moving the ferry.
+−1 and 1. For each picture, or **frame**, `shown(x)` blends the last
+two positions without moving the ferry.
+
+## Follow one tick
+
+Read from `world ferry`. At `rate 60` the world takes 60 steps, or
+**ticks**, a second. `Ferry(helm = pad)` puts one copy of the **module**
+`Ferry` in the world. This **module instance** gets its **input** `helm`
+from the player in **seat** `pad`. The budget limits memory.
+
+The **state field** `x` holds the position, initially zero at midstream.
+Its **declared range** `-0.75..=0.75` includes both banks. Without the
+`=` in `..=`, the right bank would be out of reach.
+
+`import Pads` lets us use [`Pads.Stick`](../src/std/pads.puck).
+Its **member** `dir` gives the stick’s direction. Push halfway right
+and `helm.dir.x` is about 0.5. Multiply by the
+constant `stride` to move about 0.0625. From 0.7 that would overshoot.
+`clamp` stops the ferry at 0.75 using the range on `x`.
+
+The next line sees the new position. Untouched fields keep their values.
+
+## Where does the ferry round?
+
+`fixed64` is a **fixed-point number** with steps of 1/65,536. Storing
+`x` rounds to the nearest step, ties to even.
+Imagine a stride of one step. Two halves in one [formula](arithmetic.md#fixed-formulas)
+move the ferry one step. Write `let half = stride / 2` first and `half`
+rounds to zero. Now `half + half` won’t move the ferry.
+
+For speeds below half a step per tick, [`Rates.step`](../src/std/rates.puck)
+keeps the remainder for later ticks.
 
 ## Give the ferry a key
 
@@ -197,12 +192,13 @@ example {
 }
 ```
 
-Run `puckc check out/ferry` to try both tests. Compose again.
+Run `puckc check out/ferry` to try both tests. `puckc compose out/ferry --out out/crossing`
+checks that the pieces fit and writes a **plan** for running the world.
 
 ## Change speed during a crossing
 
-Run `puckc run out/ferry --fresh` for a new game. **This replaces the
-previous ferry save.** Nudge the stick right and release it.
+Run `puckc run out/ferry --fresh` so the new boat asks for the key.
+Nudge the stick right and release it.
 
 Leave the window open. Change `stride` from `0.125` to `0.25` and save.
 Once the new plan is ready the same push moves the ferry twice as far.
@@ -274,18 +270,16 @@ world meadow {
 }
 ```
 
-`grass` is an **array**, `count` heights in a row. Each starts at zero.
-`grass[0]` is the first bed and `grass[95]` the last. `0..count` leaves
-out `count` itself, so `for` visits every bed and never looks past the end.
+`grass` is an **array** of 96 heights, all initially zero. `0..count`
+excludes `count`, so `for` visits `grass[0]` through `grass[95]`.
 
 `clock` counts ticks. `%` gives the remainder, so after 29 comes 0 and
 the grass grows twice a second.
 
-`instances = count` draws the triangle once for each bed. `n` says
-which one. Shaders compute in `float32`, and `float32(...)` converts a whole
-number. The function `spot` turns a bed’s number into a row and a column.
-The vertex block gives two values in one pair of parentheses, the position
-and a colour called `ink`. The fragment block receives `ink` by name.
+`instances = count` draws one triangle per bed. `spot` turns its number
+`n` into a row and column. `float32(...)` converts integers for drawing.
+The vertex block returns a pair, the position and a colour called `ink`.
+The fragment block receives `ink` by name.
 
 ### Chance
 
@@ -296,22 +290,21 @@ Replace the line inside the loop with
     if Chance.chance(draw = next(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
 ```
 
-A **stream** is a source of random numbers. `next(luck)` draws one in
-the tick. [`Chance`](../src/std/chance.puck) turns a draw into a yes
-or no, or a whole number. The grass now grows unevenly.
+`next(luck)` draws a random number from the **stream**.
+[`Chance`](../src/std/chance.puck) gives each bed a 50% chance to grow.
 
-The stream is part of the state. Start twice with `--fresh --dice 1`
-and the same grass grows.
+If the grass is already full, start again with `puckc run out/meadow --fresh --dice 1`.
+The stream is part of the state. Start twice this way and the same grass grows.
 
 ### Rabbits
 
-Above `state`, describe one rabbit. Inside it, add `rabbits: [Rabbit; 3]`.
+Put this **struct** above `state`. It keeps one rabbit’s bed and meal count together.
 
 ```puck
 struct Rabbit { bed: u32 in 0..count  meals: u32 }
 ```
 
-A **struct** keeps values together. Put this above the tick.
+Add `rabbits: [Rabbit; 3]` inside `state` and this function above `tick`.
 
 ```puck
 fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
@@ -323,10 +316,9 @@ fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
 }
 ```
 
-A function sees only what it is given. `&` lets it change the caller’s
-rabbit and grass. It can’t draw from a stream, so it is given a draw.
-No `u32` can count for ever. `sat` stops `meals` at the largest one, where
-`wrap` would begin again at zero.
+`&` lets `graze` change the caller’s rabbit and grass. Only the tick can
+draw from the stream, so it passes a draw for the next bed. `sat` stops
+`meals` at the largest `u32`, where `wrap` would start again at zero.
 
 End the tick with a second loop.
 
@@ -346,5 +338,5 @@ pass fur: graphics(screen) {
 }
 ```
 
-The meadow keeps its grass through every save, and new fields start at zero.
-`puckc ask chance` or another word tells what else you can call.
+The meadow keeps its grass through each save. All three rabbits start in bed zero.
+Try `puckc ask chance` to see what else a draw can do.

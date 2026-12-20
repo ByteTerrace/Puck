@@ -151,8 +151,7 @@ that need present fields (`FRM09` on schema mismatch).
 
 On recording or submission allocation failure keep the acquired image and signalled semaphore for retry. Only a successful
 submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
-again. Never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
-(§6, 100 ms) and hand over on resize. Background work,
+again. After present, [bound the queue](#6-present-timing-and-pacing) and hand over on resize. Background work,
 swapchain and pipeline creation stay off this thread.
 
 On [device loss](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
@@ -162,38 +161,45 @@ Drain before destruction even then. Device loss from the idle wait itself counts
 
 ## 6. Present timing and pacing
 
-Before each frame ask Os for the last refresh, cycle and variability on the window's
-display in `now_ns` time. See [Windows](../src/os/win/README.md#the-display).
-On Linux use the monitor's CRTC vblank, mode and `VRR_ENABLED`. With no connector
-name use the sole active CRTC. If the card is inaccessible or the monitor cannot
-be identified among several displays, use the unknown-clock rule below.
+**Required.** Refresh times use the host’s `now_ns` clock. Present IDs
+start at 1 and increase across swapchains of the same surface. Wait only
+for accepted presents on the current chain. Service resizes even on
+acquire timeout. At zero extent the first swapchain may wait for restore.
 
-Count present ids from 1 across every swapchain of a surface.
-Use `vkWaitForPresent2KHR` to detect a missed refresh.
+**Measured.** Before each frame, Os reports the last refresh, cycle
+and variability for the window’s display. See [Windows](../src/os/win/README.md#the-display).
+Linux reads CRTC vblank, mode and `VRR_ENABLED`. Without a connector name
+it uses the sole active CRTC. An inaccessible card or ambiguous display
+leaves the clock unknown.
+
+On a fixed cycle the [pacer](../src/gpu/pacer.puck) measures lag from
+target refresh to `vkWaitForPresent2KHR` completion. An early return can
+mean handoff alone.
+
+**Chosen.** The pacer sets starts and queue limits by display clock.
 
 - **Fixed cycle.** Start one lead time before the earliest reachable
-  refresh unclaimed by a previous present. Draw for that start, skip
-  missed starts and wait at most two cycles. Lead starts at half a cycle,
-  grows by 1 ms per late frame up to one cycle and loses half the extra
-  lead every 4,096 × ln 2 frames.
-- Assume a present holds its target until presentation or return timing
-  shows a miss. Normal return lag is the minimum over the last 64 to 128
-  on-time presents. Excess lag of two thirds of a cycle counts as one miss,
-  each further cycle as another. After three consecutive late returns
-  adjust the estimate for that present and its successors. Early return
-  may mean handoff alone. Never wait for `n − 1` to start `n + 1`.
-- **Variable refresh.** Start frames the shortest cycle plus 0.3 ms apart.
-- **Unknown clock.** Start immediately. Pace by waiting for `n − 1` or by
-  acquire without `present_wait2`.
-- **Queue limit.** With a display clock and present waits, after present `n`, wait up to 100 ms for `n − 2`,
-  one earlier per full cycle of return lag (up to four earlier). Wait individually for each
-  chain’s first four presents to measure lag on an empty queue.
-  Recalibrate after resize.
-- **No image.** At zero extent the first swapchain can wait for restore.
-  Service resizes even on acquire timeout. Retry at the next frame start
-  or every 16 ms without a display clock.
+  unclaimed refresh. Skip missed starts and wait at most two cycles.
+  Lead starts at half a cycle, grows by 1 ms on a miss up to one cycle
+  and sheds 1/4096 of the excess per present.
+- **Misses.** A late submission moves the target immediately. For returns,
+  subtract polling uncertainty and the minimum lag on unadjusted targets
+  in the current and previous groups of 64 presents. Two thirds of a
+  cycle of excess counts as one miss, each further cycle as another.
+  After three consecutive late returns apply the smallest miss count
+  to that target and adjust its successors as needed.
+- **Variable refresh.** Space starts by the shortest cycle plus 0.3 ms.
+- **Queue.** With present waits (100 ms limit), wait individually for
+  each chain’s first four presents to recalibrate lag on an empty queue.
+  Then after present `n` wait for `n − 2`, one earlier per whole cycle
+  of lag up to four earlier. Waiting for `n − 1` here could delay the
+  start of `n + 1`. Without present waits, acquisition limits the queue.
+- **Unknown clock.** Start immediately. After calibration wait for `n − 1`
+  if present waits are available.
+- **No image.** Retry at the next start. Without a clock retry once
+  immediately, then every 16 ms.
 
-**What a frame shows.** Tick `t` is due at `origin + t / rate`. Draw for
-the frame start minus one tick and 3 ms of publication time. In ticks
-scaled by 2¹⁶, `execute` selects the [newest slot or its predecessor](layout.md#10-present-blocks-and-snapshot-tags)
-and computes alpha from the selected tick.
+**What a frame shows.** Tick `t` is due at `origin + t / rate`. The chosen
+display time is frame start minus one tick and 3 ms for publication.
+`execute` counts time in 2⁻¹⁶ of a tick. It selects the [newest slot or its predecessor](layout.md#10-present-blocks-and-snapshot-tags)
+and computes alpha, how far that time lies past the selected tick.
