@@ -243,8 +243,14 @@ public sealed class Parser {
     void Missing(string expected, string insert) {
         var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
         var place = AfterPrevious;
+        // Nothing tells which operand a missing `)` should follow.
+        var open = insert == ")" ? at - 1 : -1;
+        for (var level = 0; open >= 0 && (level > 0 || tokens[open].Kind is not (TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace)); open--) {
+            level += tokens[open].Kind is TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace ? 1 : tokens[open].Kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace ? -1 : 0;
+        }
+        var unsure = open >= 0 && Enumerable.Range(open, at - open).Any(i => Precedence(tokens[i].Kind, source.Slice(tokens[i].Span)) > 0);
         Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"Expected {(expected.StartsWith('\'') && expected.EndsWith('\'') ? $"`{expected[1..^1]}`" : expected)}, found {(Kind == TokenKind.End ? "end of file" : $"`{source.Slice(tokens[at].Span)}`")}",
-            new Edit(Span.At(place), tight ? insert : " " + insert, Trust: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";") ? Trust.Suggestion : Trust.Fix));
+            new Edit(Span.At(place), tight ? insert : " " + insert, Trust: unsure || !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";") ? Trust.Suggestion : Trust.Fix));
     }
 
     bool Expect(TokenKind kind, string text) {
@@ -315,6 +321,27 @@ public sealed class Parser {
             Report("S003", tokens[at].Span, $"Keyword `{Word}` cannot name {what}", new Edit(tokens[at].Span, Word + "_"));
         }
         Take();
+    }
+
+    /// <summary>Parses <c>: type</c>. When a value follows instead, reports the missing type once and suggests one from the literal.</summary>
+    void Typed(string what) {
+        var colon = Kind == TokenKind.Colon ? 1 : 0;
+        if (KindAt(colon) != TokenKind.Assign || at == 0) {
+            Expect(TokenKind.Colon, ":");
+            Type();
+            return;
+        }
+        var name = source.Slice(tokens[at - 1].Span);
+        if (colon > 0) {
+            Take();
+        }
+        var minus = KindAt(1) == TokenKind.Minus;
+        var value = at + (minus ? 2 : 1) is var i && i < tokens.Length ? source.Slice(tokens[i].Span) : "";
+        var type = KindAt(minus ? 2 : 1) == TokenKind.Number ? (value.Contains('.') ? "fixed64" : minus ? "i32" : "u32") : value is "true" or "false" ? "bool" : null;
+        Tell("S001", tokens[at].Span, new($"Expected a type for {what} `{name}`, found `=`") {
+            Help = $"Write the type between the name and the value, as in `{name}: {type ?? "type"} = ...`.",
+        }, new Edit(Span.At(AfterPrevious), (colon > 0 ? " " : ": ") + (type ?? "fixed64"), type is null ? Trust.Placeholder : Trust.Suggestion));
+        Close(Mark(), SyntaxKind.Missing);
     }
 
     // ---- files, modules and worlds
@@ -630,8 +657,7 @@ public sealed class Parser {
             }
             var f = Mark();
             DeclaredName($"the {what}", what);
-            Expect(TokenKind.Colon, ":");
-            Type();
+            Typed(what);
             if (Accept(TokenKind.Assign)) Expression();
             Lineage($"the {what}'s earlier name");
             Close(f, state ? SyntaxKind.Field : SyntaxKind.Member);
@@ -1190,7 +1216,9 @@ public sealed class Parser {
             case "return":
                 Take();
                 if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
+                    var given = Mark();
                     Given();
+                    Grouped(given, began + 1);
                 }
                 Close(m, SyntaxKind.Return);
                 if (Kind is not (TokenKind.CloseBrace or TokenKind.End) && !BeginsLine(at)) {
@@ -1214,6 +1242,7 @@ public sealed class Parser {
                 }
                 var twice = Again(at) && tokens[at].Kind == TokenKind.Name;
                 Expression();
+                Grouped(m, began);
                 EndStatement(m);
                 // Group errors on a line with a repeated name or extra tokens after a non-call expression.
                 if (twice || Valued(pending[^1]) && !(BeginsLine(at) || Kind is TokenKind.CloseBrace or TokenKind.End)) {
@@ -1225,6 +1254,30 @@ public sealed class Parser {
             Muddle(began);
         }
         depth--;
+    }
+
+    /// <summary>Accepts <c>a, b</c> up to the end of the line as a tuple and asks for its parentheses.</summary>
+    void Grouped(int m, int began) {
+        if (Kind != TokenKind.Comma || BeginsLine(at)) {
+            return;
+        }
+        var (end, level) = (at, 0);
+        for (; tokens[end].Kind != TokenKind.End && !BeginsLine(end) && (level > 0 || tokens[end].Kind != TokenKind.CloseBrace); end++) {
+            level += tokens[end].Kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace ? 1 : tokens[end].Kind is TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace ? -1 : 0;
+            if (level < 0 || level == 0 && (tokens[end].Kind == TokenKind.Assign || tokens[end].Kind == TokenKind.Comma && (tokens[end + 1].Kind is TokenKind.Comma or TokenKind.End || BeginsLine(end + 1)))) {
+                return;
+            }
+        }
+        if (level != 0) {
+            return;
+        }
+        Tell("S002", Span.Between(tokens[began].Span, tokens[end - 1].Span), new("Values separated by commas need parentheses") {
+            Help = "Enclose all of them in one pair of parentheses.",
+        }, new Edit(Span.At(tokens[began].Start), "(", Trust.Suggestion), new Edit(Span.At(tokens[end - 1].End), ")", Trust.Suggestion));
+        while (Accept(TokenKind.Comma)) {
+            Expression();
+        }
+        Close(m, SyntaxKind.Group);
     }
 
     /// <summary>Returns whether <paramref name="node"/> is an expression statement that is not a call.</summary>
@@ -1702,6 +1755,12 @@ public sealed class Parser {
                 Expect(TokenKind.CloseBracket, "]");
                 Close(m, SyntaxKind.List);
                 break;
+            case TokenKind.Name when Is("match") && !OnNewLine:
+                Tell("S002", tokens[at].Span, new("`match` is a statement and has no value") { Help = "Declare a `var` before the `match` and assign it in each match arm." },
+                    new Edit(tokens[at].Span, "0", Trust.Placeholder));
+                Match(m);
+                Close(m, SyntaxKind.Missing);
+                return;
             default:
                 Missing("a value", "0");
                 Close(m, SyntaxKind.Missing);

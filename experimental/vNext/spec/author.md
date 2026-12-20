@@ -224,3 +224,127 @@ to sail right on every tick.
    Two more steps take you to the bank at `Ferry.x = 0.75`.
 
 Restore `helm.dir.x * stride` and start fresh to steer again.
+
+## Many of them
+
+A meadow has ninety-six beds of grass, and three rabbits that eat it.
+Each step below is one save. Leave the window open and watch.
+
+### An array and a loop
+
+Save this as `out/meadow/meadow.puck` and run `puckc run out/meadow --fresh`.
+
+```puck
+module Meadow
+
+const wide = 12
+const count = 96
+
+state {
+  grass: [u8 in 0..=10; count]
+  clock: u32 in 0..30 = 0
+}
+
+tick {
+  clock = (clock + 1) % 30
+  if clock != 0 { return }
+  for i in 0..count {
+    grass[i] = clamp(grass[i] + 1)
+  }
+}
+
+fn spot(bed: u32) -> float32x2 {
+  return (float32(bed % wide) * 0.15 - 0.82, float32(bed / wide) * 0.2 - 0.7)
+}
+
+pass ground: graphics(screen, clear = (0.1, 0.07, 0.05, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let bed = u32(n)
+    let green = float32(shown(grass[bed])) / 10
+    ((corner(i) * 0.06 + spot(bed = bed), 0, 1), (0.2, 0.2 + green * 0.5, 0.1))
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = count
+}
+
+world meadow {
+  rate 60
+  Meadow()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+```
+
+`grass` is an **array**, `count` heights in a row. Each starts at zero.
+`grass[0]` is the first bed and `grass[95]` the last. `0..count` leaves
+out `count` itself, so `for` visits every bed and never looks past the end.
+
+`clock` counts ticks. `%` gives the remainder, so after 29 comes 0 and
+the grass grows twice a second.
+
+`instances = count` draws the triangle once for each bed. `n` says
+which one. Shaders compute in `float32`, and `float32(...)` converts a whole
+number. The function `spot` turns a bed’s number into a row and a column.
+The vertex block gives two values in one pair of parentheses, the position
+and a colour called `ink`. The fragment block receives `ink` by name.
+
+### Chance
+
+Add `import Chance` below `module Meadow` and `luck: stream` to `state`.
+Replace the line inside the loop with
+
+```puck
+    if Chance.chance(draw = next(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
+```
+
+A **stream** is a source of random numbers. `next(luck)` draws one in
+the tick. [`Chance`](../src/std/chance.puck) turns a draw into a yes
+or no, or a whole number. The grass now grows unevenly.
+
+The stream is part of the state. Start twice with `--fresh --dice 1`
+and the same grass grows.
+
+### Rabbits
+
+Above `state`, describe one rabbit. Inside it, add `rabbits: [Rabbit; 3]`.
+
+```puck
+struct Rabbit { bed: u32 in 0..count  meals: u32 }
+```
+
+A **struct** keeps values together. Put this above the tick.
+
+```puck
+fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
+  if grass[rabbit.bed] >= 4 {
+    grass[rabbit.bed] = 0
+    rabbit.meals = sat(rabbit.meals + 1)
+  }
+  rabbit.bed = Chance.below(draw = draw, n = count)
+}
+```
+
+A function sees only what it is given. `&` lets it change the caller’s
+rabbit and grass. It can’t draw from a stream, so it is given a draw.
+No `u32` can count for ever. `sat` stops `meals` at the largest one, where
+`wrap` would begin again at zero.
+
+End the tick with a second loop.
+
+```puck
+  for r in 0..3 { graze(rabbit = &rabbits[r], grass = &grass, draw = next(luck)) }
+```
+
+Below the pass `ground`, draw the rabbits on top of it.
+
+```puck
+pass fur: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> position {
+    (corner(i) * 0.03 + spot(bed = shown(rabbits[n].bed)), 0, 1)
+  }
+  fragment -> color0 { (0.9, 0.85, 0.8, 1) }
+  draw 3, instances = 3
+}
+```
+
+The meadow keeps its grass through every save, and new fields start at zero.
+`puckc ask chance` or another word tells what else you can call.

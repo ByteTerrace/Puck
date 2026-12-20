@@ -89,6 +89,12 @@ public static class AcceptedLaws {
         return made;
     }
 
+    /// <summary>Formulas at the limits of the polynomial rule in <c>spec/lang.md §4</c>. The rules without it refuse both.</summary>
+    static readonly (string Limit, string Text)[] Limits = [
+        ("degree 15", $"fn steep(x: fixed64 in 0..=1, i: u32 in 0..=1) -> fixed64 in 0..=1 {{ return x * {string.Join(" * ", Enumerable.Repeat("i", 14))} - x * {string.Join(" * ", Enumerable.Repeat("i", 15))} }}"),
+        ("1,024 coefficients of ten names", $"fn broad({string.Join(", ", "abcdefghkt".Select(n => $"{n}: fixed64 in 0..=1"))}) -> fixed64 in 0..=8 {{ return a * (1 - t) + c + d + e + f + g + h + k + b * t }}"),
+    ];
+
     static bool[] Read() => !File.Exists(Board) ? new bool[Programs]
         : [.. File.ReadLines(Board).Where(l => !l.StartsWith('#')).SelectMany(l => l).SelectMany(c => Enumerable.Range(0, 4).Select(k => (Convert.ToInt32($"{c}", 16) >> k & 1) != 0))];
 
@@ -97,6 +103,11 @@ public static class AcceptedLaws {
     public static void Keep() => Compare(true);
 
     static void Compare(bool keep) {
+        foreach (var (limit, text) in Limits) {
+            var source = new Source("limit.puck", $"module Limit\n{text}\n");
+            Assert.True(new Session().Check([source]).Diagnostics is [], $"{limit} must be bounded as a polynomial:\n{text}");
+            Assert.True(new Session { Pieces = 1 }.Check([source]).Diagnostics is [{ Code: "R015" }], $"{limit} should need the polynomial rule:\n{text}");
+        }
         var (was, now) = (Read(), Asked());
         Assert.Equal(Programs, was.Length, "spec/accepted.txt bit count does not match Programs");
         var lost = now.Index().Where(p => was[p.Index] && p.Item.Wrong is not null).ToArray();
