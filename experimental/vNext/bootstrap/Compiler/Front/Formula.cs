@@ -332,10 +332,7 @@ public sealed partial class Checker {
             if (!e.Range.IsEmpty && !e.Range.Within(new(1 - most, most - 1))) {
                 return e;
             }
-            if (Divides(e)) {
-                var parts = Text(at);
-                return Bad("T001", at, $"this is a quotient of whole numbers, which drops what is left over, beside a {beside.Element}; write fixed64({parts}) if that is meant, or fixed64(...) around its first number", Stand(at, $"fixed64({parts})"));
-            }
+            if (Remainderless(e, beside.Element, at) is { } lost) return lost;
             var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
             var type = new Ty.Plain(t with { Lanes = e.Type.Pir!.Lanes });
             var plan = Formula.Whole(e);
@@ -343,9 +340,30 @@ public sealed partial class Checker {
                 Exact = plan, Range = plan.Rounded(Fixed.Scale(t.Kind)).Saturate(Range.Of(t)),
             };
         }
+    }
+
+    /// <summary>
+    /// A whole number where a fixed one is wanted, as that one: nothing is rounded, so nothing has to be said. It stays what it is where its range
+    /// is not proved to lie within the type, and in a shader, whose numbers round.
+    /// </summary>
+    Expr AsNumber(Expr e, PType to, Span at) {
+        if (where == Where.Shader || !to.IsFixed || e.Type.Pir is not { IsInt: true } t) return e;
+        var (type, scale) = (new Ty.Plain(to.Element with { Lanes = t.Lanes }), Fixed.Scale(to.Kind));
+        var range = e.Range.Through(n => n * scale, e.Range.ExcludesZero);
+        if (!range.Within(Range.Of(to.Element))) return e;
+        return Remainderless(e, to.Element, at) ?? (e is Literal && !t.IsVector ? Constant(type, range.Low) : new Cast(type, ConvertOp.Convert, e) { Range = range });
+    }
+
+    /// <summary>The refusal of a quotient of whole numbers where a fixed one is meant, or null.</summary>
+    Expr? Remainderless(Expr e, PType beside, Span at) {
+        if (!Divides(e)) return null;
+        var parts = Text(at);
+        return Bad("T001", at, $"expected {beside}, found the quotient of whole numbers '{parts}': whole-number division drops the remainder; convert the dividend with fixed64(...) to keep the fraction, or the quotient to drop it", Stand(at, $"fixed64({parts})"));
+
         // Nobody may miss that 1 / 2 is nothing. Behind a name it was said to be a whole number.
         static bool Divides(Expr e) => e switch {
-            Operate o => o.Op == Arith.Div || Divides(o.A) || Divides(o.B), Cast c => Divides(c.A), Apply a => Divides(a.A), Sequence q => Divides(q.Then), _ => false,
+            Operate o => o.Op == Arith.Div || Divides(o.A) || Divides(o.B), Cast c => Divides(c.A), Apply a => Divides(a.A), Sequence q => Divides(q.Then),
+            Choose c => Divides(c.A) || Divides(c.B), _ => false,
         };
     }
 

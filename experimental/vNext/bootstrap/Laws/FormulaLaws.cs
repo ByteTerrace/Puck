@@ -91,7 +91,7 @@ public static class FormulaLaws {
 
         /// <summary>Whether each whole number stands beside a fixed one that has its type from itself.</summary>
         public static bool Beside(Formula f) => f.Shape == Shape.Raw && f.Of[0].Type == Kind.Unit64 && All(f.Of[0]).Any(g => g.Shape == Shape.Mul && g.Type == Kind.Unit64 && g.Of.Any(IsWhole)) ? false  // raw wants a fixed64
-            : f.Shape is not (Shape.Add or Shape.Sub or Shape.Mul or Shape.Div or Shape.Min or Shape.Max or Shape.Less or Shape.AtMost) ? f.Shape == Shape.Convert || !f.Of.Any(IsWhole)
+            : f.Shape is not (Shape.Add or Shape.Sub or Shape.Mul or Shape.Div or Shape.Min or Shape.Max or Shape.Less or Shape.AtMost or Shape.If or Shape.Lanes) ? f.Shape == Shape.Convert || !f.Of.Any(IsWhole)
             : !f.Of.Any(IsWhole) || f.Of.Any(g => g.Type.IsFixed && Typed(g));
         static bool IsWhole(Formula f) => f.Shape == Shape.Name && f.Type.IsInt;
 
@@ -107,6 +107,14 @@ public static class FormulaLaws {
                 }
                 if (f.Shape is Shape.Add or Shape.Sub or Shape.Mul or Shape.Min or Shape.Max or Shape.Div && b.Type == k && b.Lanes == lanes && Typed(b)) {
                     return f with { Of = [rng.Next(2) == 0 ? m : n, b] };
+                }
+            }
+            // An arm and a lane hold it as a fixed one, and a fixed64 holds each of these.
+            if (f.Shape is Shape.If or Shape.Lanes && k == Kind.Fixed64 && rng.Next(3) == 0) {
+                var places = Enumerable.Range(0, f.Of.Length).Where(i => f.Of[i] is { Lanes: 1, Type: Kind.Fixed64 } && f.Of.Where((g, j) => j != i).Any(g => g.Type == k && Typed(g))).ToArray();
+                if (places.Length > 0) {
+                    var at = One(places);
+                    return f with { Of = [.. f.Of.Select((g, i) => i != at ? g : new(Shape.Name, rng.Next(2) == 0 ? Kind.I32 : Kind.U32, 1, [], "n")).Select(g => IsWhole(g) && g.Type == Kind.U32 ? g with { Text = "m" } : g)] };
                 }
             }
             return f;
