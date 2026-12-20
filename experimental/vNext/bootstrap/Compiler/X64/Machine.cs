@@ -297,7 +297,7 @@ public sealed partial class Selector {
     }
 
     internal static Cmp Mirrored(Cmp c) => c switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => c };
-    static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+    internal static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
 
     /// <summary>A compare's operands, what holds of them and their kind, a constant on the right where there is one. The sign of 128 bits is their upper word's.</summary>
     (Operand[] Uses, Cmp Cmp, Kind Kind) Compared(Compare c) {

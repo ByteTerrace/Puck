@@ -3,7 +3,7 @@
 module Sorts
 
 // Up to this many a walk for each thing is faster than one for each byte.
-const few: u64 = 16
+const few: u64 = 64
 
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
   for i in 1..length(keys) bound few {
@@ -72,9 +72,9 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 }
 
 /// Sorts `keys` from the least to the greatest and takes `ids` along, the numbers of the things that the keys are of.
-/// Above 16 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
-/// too short. It walks twice for every eight bits that decide, so small whole numbers sort fastest, and it costs the
-/// same however disordered they are.
+/// Above 64 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
+/// too short. Above 64 it walks twice for every eight bits that decide, so small whole numbers sort fastest, and it
+/// costs the same however disordered they are.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
@@ -100,21 +100,21 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   return true
 }
 
-// Twenty things with the numbers 0 and 1 by turns: the even ones come first, each half in the order it had.
+// A hundred things with the numbers 0 and 1 by turns: the even ones come first, each half in the order it had.
 fn evens_first() -> bool {
-  let keys = stack([u64; 20])
-  let ids = stack([u32; 20])
-  let room = stack([u64; 20])
-  let room_ids = stack([u32; 20])
-  for i in 0..20 {
+  let keys = stack([u64; 100])
+  let ids = stack([u32; 100])
+  let room = stack([u64; 100])
+  let room_ids = stack([u32; 100])
+  for i in 0..100 {
     keys[i] = u64(i & 1)
     ids[i] = i
   }
   return by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
       and ids[0] == 0
-      and ids[9] == 18
-      and ids[10] == 1
-      and ids[19] == 19
+      and ids[49] == 98
+      and ids[50] == 1
+      and ids[99] == 99
 }
 
 example {

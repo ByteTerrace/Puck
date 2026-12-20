@@ -17,7 +17,7 @@ namespace Puck.Compiler;
 /// carries and moves (Cocke and Kennedy, <i>An Algorithm for Reduction of Operator Strength</i>, CACM 1977).</item>
 /// </list>
 /// </summary>
-public sealed class Values {
+public sealed partial class Values {
     /// <summary>The addresses one loop may carry for its counters: each holds a register while the loop runs. A further one is scaled each time.</summary>
     const int Carried = 3;
     /// <summary>How far past a register an address may lie: a displacement is 32 bits, and what is added to it later stays inside them.</summary>
@@ -101,7 +101,21 @@ public sealed class Values {
     void Add(Instr i) {
         switch (i) {
             case If x:
-                Put(x with { Cond = Of(x.Cond), Then = Make(x.Then, Here.Level), Else = x.Else is null ? null : Make(x.Else, Here.Level) });
+                var condition = Of(x.Cond);
+                if (Truth(condition) is { } truth && (truth ? x.Then : x.Else) is var taken && taken?.Body[^1] is null or Yield) {
+                    foreach (var inner in taken?.Body.Take(taken.Body.Count - 1) ?? []) {
+                        Add(inner);
+                    }
+                    foreach (var (result, given) in x.Results.Zip(taken?.Body[^1].Uses ?? [])) {
+                        now[result.Name] = Of(given);
+                    }
+                    return;
+                }
+                var (then, other) = (Within(condition, true, x.Then), x.Else is null ? null : Within(condition, false, x.Else));
+                if (other is not null) {
+                    Join(x.Results, then, other);
+                }
+                Put(x with { Cond = condition, Then = then, Else = other });
                 return;
             case Loop l:
                 Put(Walked(l));
@@ -171,6 +185,10 @@ public sealed class Values {
             }
             next = instead!;
         }
+        if (next is Compare compared && Decided(compared) is { } holds) {
+            next = new Const(compared.Result, new UInt128[] { holds ? 1u : 0u });
+        }
+        Describe(next);
         if (next is Select { Result.Type.IsVector: false } choice) {
             choices[choice.Result.Name] = choice;
         }
@@ -461,7 +479,11 @@ public sealed class Values {
             }
         }
         walks.Add(walk);
+        var known = facts.Count;
+        Turning(l, inits);
         var body = Make(l.Body, level);
+        facts.RemoveRange(known, facts.Count - known);
+        Join(l.Results, body);
         walks.RemoveAt(walks.Count - 1);
         if (walk.Moving.Count == 0) {
             return l with { Inits = inits, Body = body };
