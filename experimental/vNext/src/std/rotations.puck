@@ -1,6 +1,6 @@
-/// Right-handed unit quaternions (x, y, z, w), w real. Use about, between, inverse and join to keep unit length. For
-/// (r, 0, 0) turned about (2, 3, 5) at 131,072 equally spaced angles, the largest measured position error was under
-/// 13.2 µm at each of 600 m, 10 km and 6,400 km.
+/// Right-handed unit quaternions (x, y, z, w) with real part w. Use `about`, `between`, `inverse`, and `join` to keep
+/// unit length. For (r, 0, 0) rotated about (2, 3, 5) at 131,072 equally spaced angles, the largest measured position
+/// error was under 13.2 µm at each of 600 m, 10 km, and 6,400 km.
 module Rotations
 import Angles
 import Vectors
@@ -10,7 +10,7 @@ fn normalized(q: unit64x4) -> unit64x4 {
   return result
 }
 
-/// The right-handed rotation around `axis` by `turns`, or none for a zero axis.
+/// Returns the right-handed rotation around `axis` by `turns` full turns, or `none` if `axis` is zero.
 export fn about(axis: fixed64x3, turns: unit64) -> unit64x4? {
   let d = Vectors.unit3(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
@@ -22,14 +22,14 @@ example {
   q.z == 1 and q.w == 0
 }
 
-/// The rotation around `axis` in a shader, or none for a zero axis.
+/// Returns a right-handed shader rotation of `turns` turns about `axis`, or `none` for zero squared axis length.
 export fn about(axis: float32x3, turns: float32) -> float32x4? {
   let d = Vectors.unit3(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
   return (d * sc.x, sc.y)
 }
 
-/// The rotation that undoes `q`.
+/// Returns the inverse of unit quaternion `q`.
 export fn inverse(q: unit64x4) -> unit64x4 { return (-q.x, -q.y, -q.z, q.w) }
 
 example {
@@ -37,7 +37,7 @@ example {
   back.y == -1
 }
 
-/// The rotation that undoes `q`, in a shader.
+/// Returns the inverse of unit quaternion `q`, for shaders.
 export fn inverse(q: float32x4) -> float32x4 { return (-q.x, -q.y, -q.z, q.w) }
 
 // Hamilton product b*a. Each component rounds once.
@@ -50,7 +50,8 @@ fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
   ))
 }
 
-/// The rotation that applies `a` first and then `b`.
+/// Composes unit rotations `a` then `b`. Returns identity if any component of the wrapped Hamilton product falls
+/// outside `-1.125..=1.125`. Does not check input lengths.
 export fn join(a: unit64x4, b: unit64x4) -> unit64x4 {
   // Leave room for the rounding of both inputs and the product. One Newton step restores unit length.
   let q: unit64x4 in -1.125..=1.125 = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }
@@ -62,7 +63,7 @@ example {
   q.z == -1
 }
 
-/// The rotation that applies `a` first and then `b`, in a shader.
+/// Composes shader rotations `a` then `b`, returning identity if the product's squared length is zero.
 export fn join(a: float32x4, b: float32x4) -> float32x4 {
   let q = (
     Vectors.dot4(a = b, b = (a.w, a.z, -a.y, a.x)),
@@ -74,7 +75,8 @@ export fn join(a: float32x4, b: float32x4) -> float32x4 {
   return result
 }
 
-/// Rotate `v` by the unit quaternion `q`, rounding once per output coordinate.
+/// Rotates `v` by unit quaternion `q`, rounding once per output coordinate. Returns `v` unchanged if any component of
+/// `q` is outside `-1..=1`.
 export fn turn(q: unit64x4, v: fixed64x3) -> fixed64x3 {
   let r: unit64x4 in -1..=1 = q else { return v }
   // v + 2 u × (u × v + w v), u = (x, y, z). Naming the inner vector would round it.
@@ -98,7 +100,7 @@ example {
   v.x == 0 and v.y == 2
 }
 
-/// Rotate `v` by the unit quaternion `q`, in a shader.
+/// Rotates `v` by unit quaternion `q`, for shaders.
 export fn turn(q: float32x4, v: float32x3) -> float32x3 {
   let axis = (q.x, q.y, q.z)
   return v + 2 * Vectors.cross3(a = axis, b = Vectors.cross3(a = axis, b = v) + v * q.w)
@@ -119,7 +121,7 @@ fn opposite(u: float32x3) -> float32x4 {
   return (axis, 0)
 }
 
-/// The shortest rotation from `a` toward `b`, or none if either vector is zero.
+/// Returns the shortest rotation from direction `a` to direction `b`, or `none` if either vector is zero.
 export fn between(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let u = Vectors.unit3(v = a) else { return none }
   let v = Vectors.unit3(v = b) else { return none }
@@ -142,14 +144,14 @@ example {
   v.x == -1
 }
 
-/// The shortest rotation from `a` toward `b` in a shader, or none if either vector is zero.
+/// Returns the shortest shader rotation from `a` toward `b`, or `none` if either squared length is zero.
 export fn between(a: float32x3, b: float32x3) -> float32x4? {
   let u = Vectors.unit3(v = a) else { return none }
   let v = Vectors.unit3(v = b) else { return none }
   let sum = u + v
   let mid = Vectors.unit3(v = sum) else { return opposite(u = u) }
   let across = Vectors.cross3(a = u, b = mid)
-  // Half of the way is the rotation's own half angle. Near opposition the sum is mostly rounding, so there it gives only the axis.
+  // Near opposition, normalize the cross product for the axis and use half the length of u + v for the cosine.
   if Vectors.dot3(a = u, b = v) >= 0 { return (across, Vectors.dot3(a = u, b = mid)) }
   let axis = Vectors.unit3(v = across) else { return opposite(u = u) }
   let c = Vectors.magnitude3(v = sum) * 0.5

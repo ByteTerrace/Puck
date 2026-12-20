@@ -134,7 +134,7 @@ public sealed partial class Checker {
     readonly List<Span> untold = [];
     bool Untold(Span of) => untold.Any(u => of.Start <= u.Start && u.End <= of.End)
         || (locals.Values.Where(v => v.Type.IsBroken).Select(v => v.Name)).Concat(constantValues.Where(c => c.Value is { Type.IsUnknown: true } && !(tableTypes.TryGetValue(c.Key, out var of) && !of.IsBroken)).Select(c => c.Key))
-            .Concat(module.Fields.Where(f => f.Variable.Type.IsBroken).Select(f => f.Variable.Name)).Concat(module.Imports.Where(broken.Contains)).Any(n => Names(of, n));
+            .Concat(module.Fields.Where(f => f.Variable.Type.IsBroken).Select(f => f.Variable.Name)).Concat(module.Imports.Where(i => broken.Contains(i) || doors.To(i) is null)).Concat(miscounted).Any(n => Names(of, n));
 
     /// <summary>Returns whether identifier <paramref name="name"/> occurs as a whole word within <paramref name="of"/>.</summary>
     bool Names(Span of, string name) {
@@ -154,12 +154,51 @@ public sealed partial class Checker {
 
     /// <summary>Suppresses dependent errors in spans containing a failure, range checks involving uncertain variables and errors caused by recovery.</summary>
     void Error(string code, Span span, Message message, params Edit[] fix) {
-        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, message)) {
+        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, message) || Follows(code, span)) {
             unsaid ??= () => diagnostics.Add(code, source, span, message, fix);
             return;
         }
         untold.Add(span);
+        if (code is "T001" or "T006" && message.Name is null && Find(source.Slice(span)) is { } wrong) {
+            message = message with { Name = $"{wrong.Name} of {wrong.Span.Start}" };  // a local with the wrong type has it wherever it is used
+        }
         diagnostics.Add(code, source, span, message, fix);
+    }
+
+    /// <summary>Declarations whose name is taken or differs from that of their other overload, so that the intended name is missing.</summary>
+    readonly List<Span> misnamed = [];
+    /// <summary>Functions whose fixed-point and floating-point overloads name their parameters differently, with all of these names.</summary>
+    readonly Dictionary<string, HashSet<string>> unlike = new(StringComparer.Ordinal);
+    /// <summary>Tables whose number of elements differs from the declared one.</summary>
+    readonly HashSet<string> miscounted = new(StringComparer.Ordinal);
+    /// <summary>Start positions of names that were meant as argument names.</summary>
+    readonly HashSet<int> naming = [];
+    /// <summary>Spans in <see cref="Tree.Muddled"/> for which an error has been reported.</summary>
+    readonly HashSet<Span> muddled = [];
+
+    /// <summary>Returns whether an error follows from another one: a second error in a muddled span, or an unknown name that resembles no known one where a declaration failed.</summary>
+    bool Follows(string code, Span span) {
+        if (tree.Muddled.Count > 0 && tree.Muddled.Any(m => m.Start <= span.End && span.Start <= m.End && !muddled.Add(m))) {
+            return true;
+        }
+        if (code != "N001") {
+            return false;
+        }
+        var name = source.Slice(span);
+        if (module.Imports.Any(i => !broken.Contains(i) && doors.To(i) is null && Nearest.To(name, [i]) is not null) || unlike.Count > 0 && unlike.GetValueOrDefault(current.Name.Split(FunctionSymbol.Float)[0])?.Contains(name) == true) {
+            return true;
+        }
+        if (generics.Values.Any(g => g.Type == name && Untold(g.Syntax.Span))) {
+            return true;  // The type parameter of a generic function whose signature was rejected.
+        }
+        if (misnamed.Count == 0 && lost.Count == 0 || current.Syntax.Kind is not (SyntaxKind.Function or SyntaxKind.ForeignFunction)) {
+            return false;
+        }
+        var body = current.Syntax.Span;
+        if (Lost(new Span(body.Start, current.Syntax.Child(SyntaxKind.Block)?.Span.Start ?? body.End))) {
+            return true;  // The name may be a parameter in the part of the signature that was lost.
+        }
+        return misnamed.Concat(lost).Any(m => body.Start <= m.Start && m.End <= span.Start) && (Nearest.To(name, Visible()) is not { } near || near.Length == 1 && name.Length == 1);
     }
 
     /// <summary>Returns whether a recovery span touches <paramref name="span"/>.</summary>
@@ -170,7 +209,7 @@ public sealed partial class Checker {
             return false;
         }
         var name = source.Slice(span).Split('.')[^1];
-        return Lost(span) || Headless.Any(n => Names(span, n)) || code[0] is 'N' or 'D' && lost.Any(l => Names(l, name) && Declares(l, name, span, message))
+        return Lost(span) || Headless.Any(n => Names(span, n) || code is "N001" or "N010" or "N008" && name.Length > 0 && n.StartsWith(name, StringComparison.Ordinal)) || code[0] is 'N' or 'D' && lost.Any(l => Names(l, name) && Declares(l, name, span, message))
             || code == "A007" && lost.Any(l => current.Syntax.Span.Start <= l.Start && l.Start < current.Syntax.Span.End);
     }
 
@@ -233,7 +272,7 @@ public sealed partial class Checker {
     /// <summary>Checks independent subexpressions (unresolved names and malformed calls) skipped beside an earlier error.</summary>
     void Missed(Syntax s) {
         foreach (var n in s.Nodes.Where(n => n.Kind is not (SyntaxKind.Block or SyntaxKind.For or SyntaxKind.Conditional))) {
-            if (n.Kind is SyntaxKind.Name ? Find(n.Text) is null && !declared.ContainsKey(n.Text) && !(s.Kind == SyntaxKind.Invoke && n.First == s.First) && !Language.Contains(n.Text)
+            if (n.Kind is SyntaxKind.Name ? !naming.Contains(n.Span.Start) && Find(n.Text) is null && !declared.ContainsKey(n.Text) && !(s.Kind == SyntaxKind.Invoke && n.First == s.First) && !Language.Contains(n.Text)
                 : n.Kind == SyntaxKind.Invoke && (n.Nodes[0] is { Kind: SyntaxKind.Name } callee ? functions.GetValueOrDefault(callee.Text)?.Result
                     : n.Nodes[0] is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } from] } far && module.Imports.Contains(from.Text) ? doors.To(from.Text)?.Function(NameOf(far, 0) ?? "")?.Result : null) is not (null or Ty.Maybe)) {
                 Unwrapped(() => Bind(n, null));
@@ -495,7 +534,10 @@ public sealed partial class Checker {
                     var form = new FunctionSymbol(first.Name + FunctionSymbol.Float, s) { Exported = s.Exported, Effect = Effect.Gpu };
                     Header(form);
                     if (!form.Parameters.Select(p => p.Name).SequenceEqual(first.Parameters.Select(p => p.Name))) {
+                        var absent = first.Parameters.Select(p => p.Name).Except(form.Parameters.Select(p => p.Name)).FirstOrDefault();
+                        unlike[first.Name] = [.. form.Parameters.Concat(first.Parameters).Select(p => p.Name)];
                         Error("T033", again.Span, new($"Floating-point overload `{first.Name}` must share parameter names with the first declaration") {
+                            Name = absent,
                             Note = $"Expected parameters {string.Join(", ", first.Parameters.Select(p => $"`{p.Name}`"))}.",
                             Places = first.Syntax.Span.Length > 0 ? [(first.Syntax.Span, "first declaration here")] : [],
                         }, Stand(s.Span, ""));
@@ -937,6 +979,7 @@ public sealed partial class Checker {
                     Error("N002", n.Span, new($"Duplicate parameter `{pname}` in {FunctionSymbol.Said(f.Name)}") {
                         Places = f.Parameters.First(x => x.Name == pname).Span.Length > 0 ? [(f.Parameters.First(x => x.Name == pname).Span, "first declared here")] : [],
                     }, Replace(n.Span, fresh));
+                    misnamed.Add(n.Span);
                     pname = fresh;
                 }
                 f.Parameters.Add(new Variable(pname, type, VariableKind.Parameter, n.Span, f.Parameters.Count));
@@ -1465,11 +1508,12 @@ public sealed partial class Checker {
         var values = Listed(parts, t.Element, t.Count, $"table `{name}`");
         var spoiled = Lost(s.Span) || parts is [{ Kind: SyntaxKind.For }] && Untold(s.Span);
         if (values.Length != t.Count && !spoiled) {
+            miscounted.Add(name);
             Error("T016", constants[name].Nodes[0].Span, new($"Table `{name}` expects {Many(Range.Exactly(t.Count), "element")}, but got {values.Length}"), Stand(constants[name].Nodes[0].Span, $"[{t.Element}; {Math.Max(1, values.Length)}]"));
         }
         UInt128[][] laid = [.. values.Select(v => v.SelectMany(l => l).ToArray())];
-        // Keep the declared length for recovery so a bad formula does not cause spurious index errors.
-        var missing = spoiled ? t.Count - laid.Length : laid.Length == 0 ? 1 : 0;
+        // Keep the declared length for recovery, so that rejected or missing elements cause no spurious index errors.
+        var missing = Math.Max(t.Count - laid.Length, laid.Length == 0 ? 1 : 0);
         Lay(name, t.Element, missing <= 0 ? laid : [.. laid, .. Enumerable.Repeat<UInt128[]>([.. t.Element.Leaves.SelectMany(l => new UInt128[l.Lanes])], missing)]);
     }
 

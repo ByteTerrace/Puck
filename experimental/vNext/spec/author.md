@@ -1,14 +1,13 @@
 # Move a ferry
 
-Push right to cross the river, left to return and let go to stop.
-You’ll draw the ferry, give it an ignition key and change its speed
-mid-crossing. You can also [play without a controller](#without-a-screen-or-controller).
+Steer right to cross the river, left to return. Let go to stop.
+You can build the same ferry and [run it without a screen or controller](#without-a-screen-or-controller).
 
 ## Set up
 
-Run the [Release build](../README.md#build-and-laws) once. Open a terminal
-in `experimental/vNext`. Give the program that checks and runs your world
-a short name for this session. In PowerShell use
+Open a terminal in `experimental/vNext` and run the [Release build](../README.md#build-and-laws)
+once. For this session, call the program that checks and runs your world
+`puckc`. In PowerShell use
 
 ```powershell
 function puckc { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll @args }
@@ -41,51 +40,47 @@ world ferry {
 }
 ```
 
-Run `puckc check out/ferry`. Silence means it passed. Try spelling `helm`
-as `Helm` in the formula. Check again, find the mistake by its line and
-column, then put it back.
+Run `puckc check out/ferry`. Silence means it passed.
 
-Start at `world ferry`. This world takes 60 steps a second. Each step is
-a **tick**. A **seat** is a place for a player. `Ferry(helm = pad)` puts
-one copy of the **module** named `Ferry` in the world and feeds that
-player’s commands to its input `helm`. The budget limits memory.
+Read from `world ferry`. The world takes 60 steps a second. Each step is a
+**tick**. A **seat** is a place for a player. The **module** `Ferry` describes
+how a boat works. `Ferry(helm = pad)` puts one copy, a **module instance**,
+in the world. Its **input** `helm` receives commands from the player in
+seat `pad`. The budget limits memory.
 
-Run `puckc compose out/ferry --out out/crossing` to check that the pieces
-fit and write a **plan**, the instructions for running the world.
+Run `puckc compose out/ferry --out out/crossing`. This checks that the
+pieces fit and writes a **plan**, the instructions for running the world.
 
 ## Follow one tick
 
-**State** is what the world remembers. The ferry starts halfway across,
-at `x = 0`. Its range includes both banks. Without the `=` in `..=`, the
-right bank would be out of reach.
+**State** is what the ferry remembers. Its first **state field**, `x`,
+holds the position. The ferry starts midway across at zero. The
+**declared range** `-0.75..=0.75` includes both banks. Without the
+`=` in `..=`, the right bank would be out of reach.
 
 `import Pads` lets us use [`Pads.Stick`](../src/std/pads.puck).
-Push the stick halfway right and `helm.dir.x` is about 0.5. Multiply by
-`stride` to move about 0.0625. At 0.7 that would take you past the bank.
-`clamp` uses the limits on `x` to stop you at 0.75.
+Its **member** `dir` gives the stick’s direction. Push halfway right
+and `helm.dir.x` is about 0.5. Multiply by the
+constant `stride` to move about 0.0625. From 0.7 that would overshoot.
+`clamp` stops the ferry at 0.75 using the range on `x`.
 
 Read the right side of `=` first. The next line sees the new position.
 Anything you leave alone keeps its value.
 
 ## Where does the ferry round?
 
-`fixed64` measures distance in steps of 1/65,536. Saving `x` rounds it
-to the nearest step. Halfway between steps, Puck picks the even one.
+`fixed64` is a **fixed-point number**. Its steps are 1/65,536 apart.
+Saving `x` rounds to the nearest step. Halfway between steps, Puck
+picks the even one.
 
-Imagine a stride of one step. Two halves added in one formula move
-the ferry one step. Write `let half = stride / 2` first and the name
-`half` holds zero. Now `half + half` won’t move the ferry at all.
-Keep the [formula](arithmetic.md#fixed-formulas) together until you
-want that rounding.
+Imagine a stride of one step. Two halves added in one
+[formula](arithmetic.md#fixed-formulas) move the ferry one step.
+Write `let half = stride / 2` first and `half` holds zero.
+Now `half + half` won’t move the ferry.
 
-Every tick rounds again. With `x = x + speed / 60` nobody sees that at
-walking speed, but a tide that rises 0.0004 a second never moves: each
-tick adds less than half a step. What is slow and must add up, such as
-a clock, growth or an orbit, goes by
-[`Rates.step`](../src/std/rates.puck), which keeps the rest for later
-ticks. Import `Rates`, put `rise: Rates.Rate` in state, then write
-`rise = Rates.step(rate = rise, per_second = 0.0004, hz = 60)` and
-`tide = tide + rise.step`.
+At 60 ticks a second, a speed of 0.0004 gives less than half a step
+per tick. For slow motion, [`Rates.step`](../src/std/rates.puck)
+keeps the remainder for later ticks.
 
 ## Draw the ferry
 
@@ -101,20 +96,19 @@ pass paint: graphics(screen, clear = (0.02, 0.12, 0.25, 1)) {
 }
 ```
 
-A **pass** is one drawing job. Start with blue water. The four numbers
-give red, green, blue and opacity, from zero to one. `draw 3` asks for
-three points. For each point the **vertex** block gets its number, 0, 1
-or 2. `corner(i)` gives one corner of a triangle. Shrink it, then add
-the ferry’s position to every corner. The last two numbers keep the
+A **pass** draws part of a picture. `clear` paints blue water.
+The numbers give red, green, blue and opacity, from zero to one.
+`draw 3` asks for three points. For each point the **vertex** block
+gets its number, 0, 1 or 2. `corner(i)` gives one corner of a triangle.
+Shrink it, then add the ferry’s position. The last two numbers keep
 depth and scale fixed. The **fragment** block colours the inside gold.
 
 The centre is (0, 0). Right and down are positive. The edges are at
-−1 and 1. For a picture between ticks, `shown(x)` blends the last two
-positions. Drawing leaves the next tick’s starting point alone.
+−1 and 1. To draw a **frame**, one picture between ticks, `shown(x)`
+blends the last two positions without moving the ferry.
 
 ## Give the ferry a key
 
-Give the ferry the only ignition key on the dock.
 Save this as `out/ferry/keys.puck`.
 
 ```puck
@@ -135,7 +129,26 @@ export fn take(own: &State, boat: u8) -> bool {
 }
 ```
 
-Below `take` write what you expect of it. `puckc check` plays it through.
+`Place` is an **enum**, a list of possibilities. Each possibility is a
+**variant**. The key can hang on the hook or ride aboard a boat.
+The `aboard` variant carries a **payload**, the boat number.
+Its type `u8` holds an integer from 0 to 255.
+
+`Place?` makes the key an **optional value**. The `?` allows it to be missing.
+It starts as `none`. `begin` puts it on the hook.
+
+`export` lets a boat call `take`. Only `Keys` can move the key.
+`own` refers to its state, so changing `own.key` moves the actual key.
+
+- `let` names the key’s place. If the key is missing, `else` ends the
+  request with `false`.
+- Each **match arm** tells `match` what to do for one variant.
+  The `hook` arm gives the first boat the key.
+- In `aboard(n)`, `n` is the saved number. `==` asks whether the
+  same boat is asking again.
+
+Below `take`, add a test. `stack(State)` gives it fresh state with the
+key on the hook. Boat 1 can ask twice. Boat 2 must go without.
 
 ```puck
 example {
@@ -146,26 +159,10 @@ example {
 }
 ```
 
-`stack(State)` makes a `Keys` to try things on, with its key on the hook.
-Each line has to be true, so boat 2 must go without.
-
-`Place` lists every place a key can be. This list is called an **enum**.
-On the hook, the key needs no more information. Aboard, it carries
-the boat’s number, a `u8` (0 to 255). The question mark in `Place?`
-means the key itself can be missing. It starts missing (`none`) until
-`begin` puts it on the hook.
-
-`export` lets a boat ask for the key. Only `Keys` can move it.
-`own` refers to its state, so changing `own.key` moves the actual key.
-
-- If the key is missing, `else` ends the request with `false`.
-- Otherwise `let` gives its place a name. `match` runs the lines for
-  that place. The first boat takes the key off the hook.
-- Once aboard, `aboard(n)` gives us the number we saved. `==` asks
-  whether the same boat is asking again.
-
-In `ferry.puck`, add `input keys: Keys` below `input helm: Pads.Stick`
-and `driving: bool = false` inside `state`. Replace the tick with
+In `ferry.puck`, add `input keys: Keys` below `input helm: Pads.Stick`.
+This **owner input** names the module instance that owns the key.
+Inside `state`, add `driving: bool = false` to remember the answer,
+a `bool` (true or false). Replace the tick with
 
 ```puck
 begin { driving = keys.take(boat = 1) }
@@ -175,8 +172,7 @@ tick {
 }
 ```
 
-The ferry remembers the answer, a `bool` (true or false). Without the
-key, `return` ends the tick before the ferry moves.
+Without the key, `return` ends the tick before the ferry moves.
 
 In `world ferry`, replace `Ferry(helm = pad)` with
 
@@ -185,11 +181,11 @@ In `world ferry`, replace `Ferry(helm = pad)` with
   Ferry(helm = pad, keys = Keys)
 ```
 
-Put the owner first. Puck runs the `begin` blocks down this list, so
-the key is on the hook when boat 1 asks. Then it runs the `tick` blocks
-in the same order. Check and compose again.
+Put the owner first. Puck runs the `begin` blocks in this order, so
+the key is on the hook when boat 1 asks. The ticks follow the same order.
 
-An example can also push the stick. Put this below the ferry’s tick.
+Below the ferry’s tick, test one push to the right. Give `begin` the
+key owner so the ferry can ask for the key.
 
 ```puck
 example {
@@ -197,24 +193,25 @@ example {
   let keys = stack(Keys.State)
   begin(own = &own, keys = &keys)
   tick(own = &own, helm = Pads.Stick(dir = (1, 0), buttons = 0))
-  own.x == 0.125
+  own.x == stride
 }
 ```
 
+Run `puckc check out/ferry` to try both tests. Compose again.
+
 ## Change speed during a crossing
 
-Use `puckc run out/ferry --fresh` for a new game. This replaces the
-previous ferry save. `run` says which dice a world began with, as in
-`dice 4f291538`. With `--fresh --dice 4f291538` it begins with them again, so
-a game that went wrong can be played from its beginning once more. Nudge the stick right and release it.
+Run `puckc run out/ferry --fresh` for a new game. **This replaces the
+previous ferry save.** Nudge the stick right and release it.
+
 Leave the window open. Change `stride` from `0.125` to `0.25` and save.
 Once the new plan is ready the same push moves the ferry twice as far.
-Try `Helm` again. The terminal shows the mistake and the ferry keeps
-using the last good rule. Put `helm` back.
+Try spelling `helm` as `Helm` in the formula. The terminal shows the
+mistake and the ferry keeps using the last good rule. Put `helm` back.
 
 Close the window to save and stop. Run `puckc run out/ferry` to resume
-from `out/run/ferry`. Only a new boat gets to run `begin`.
-[Editing](lang.md#2-migration) an existing boat won’t make it ask again.
+from `out/run/ferry`. Only a new boat runs `begin`.
+[Editing](lang.md#2-migration) this boat won’t make it ask again.
 
 ### Without a screen or controller
 
@@ -226,5 +223,4 @@ to sail right on every tick.
 2. Change `stride` to `0.25` and save. Run `puckc run out/ferry --ticks 2`.
    Two more steps take you to the bank at `Ferry.x = 0.75`.
 
-Try step 1 without the `begin` in `keys.puck`. With no key the ferry
-stays at zero. Restore that line and `helm.dir.x * stride`, then start fresh to steer again.
+Restore `helm.dir.x * stride` and start fresh to steer again.

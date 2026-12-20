@@ -115,8 +115,8 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         public IEnumerable<Ty> Types => For(Whole).Types;
         /// <summary>Gets whether the module failed to check and exposes only a partial interface.</summary>
         public bool IsPartial => face.Untold.Count > 0;
-        /// <summary>Returns whether <paramref name="name"/> exists in the module but failed to check.</summary>
-        public bool Refused(string name) => face.Untold.Contains(name);
+        /// <summary>Returns whether <paramref name="name"/>, or a name that starts with it, exists in the module but failed to check.</summary>
+        public bool Refused(string name) => face.Untold.Contains(name) || name.Length > 0 && face.Untold.Any(u => u.StartsWith(name, StringComparison.Ordinal));
         /// <summary>Gets exported names eligible for typo suggestions (excluding <c>tick</c> and float-mode variants).</summary>
         public IEnumerable<string> Names => For(Whole).Names.Where(n => n != "tick" && !n.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal));
         /// <summary>Gets whether an instance of this module can satisfy an owner input (exports <c>State</c> or a function taking it first).</summary>

@@ -282,7 +282,9 @@ public sealed partial class Checker {
 
     void Introduce(Variable v) {
         Local(v, v.Span);
-        Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span);
+        if (!Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
+            misnamed.Add(v.Span);
+        }
         locals[v.Name] = v;  // Bind the shadowing variable even if N002 was reported once.
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
             leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": float32x{leaf.Lanes}" : ": float32");
@@ -1524,12 +1526,14 @@ public sealed partial class Checker {
 
     /// <summary>Checks a trailing expression statement (requires explicit <c>return</c> outside shaders).</summary>
     Statement? Last(Syntax s, Ty result) {
-        if (result == Ty.None || loops > 0 || s.Nodes.Count == 0 || s.Nodes[^1].Kind is SyntaxKind.Invoke or SyntaxKind.Missing or SyntaxKind.Error) {
+        if (result == Ty.None || loops > 0 || s.Nodes.Count == 0 || s.Nodes[^1].Kind is SyntaxKind.Invoke or SyntaxKind.Missing or SyntaxKind.Error || IsNothing(s.Nodes[^1])) {
             return CallStatement(s);
         }
         Error("T022", s.Span, new($"Missing `return` for {FunctionSymbol.Said(current.Name)} result"), Insert(s.Span.Start, "return "));
         return Give(s, result);
     }
+
+    bool IsNothing(Syntax s) => s.Kind == SyntaxKind.Name && Find(s.Text) is null && !declared.ContainsKey(s.Text) && !Language.Contains(s.Text);
 
     Statement? CallStatement(Syntax s) {
         if (s.Nodes.Count == 0) {
@@ -1537,6 +1541,10 @@ public sealed partial class Checker {
         }
         var call = s.Nodes[^1];
         if (call.Kind is SyntaxKind.Missing or SyntaxKind.Error) {
+            return null;
+        }
+        if (IsNothing(call)) {
+            Bind(call, null);
             return null;
         }
         if (call.Kind != SyntaxKind.Invoke) {
@@ -1554,7 +1562,7 @@ public sealed partial class Checker {
             var type = MemoryType(args[0].Value);
             var at = Storing(call.Span, () => Bind(args[1].Value, where == Where.Tick ? new Ty.View(Byte, true) : Ty.Ptr));
             if (type is null) {
-                Bind(args[2].Value, null);
+                Bind(args[2].Value, Ty.Unknown);
                 return null;
             }
             if (See(at) is { } bytes) {
@@ -1570,7 +1578,7 @@ public sealed partial class Checker {
                 return Start(type, bytes, args[1].Value, args[0].Value, Stand(call.Span, "")) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);
-            var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
+            var value = type is null ? Bind(args[2].Value, Ty.Unknown) : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
             if (where is Where.Tick or Where.Migrate or Where.Shader) {
                 Outermost(where == Where.Shader ? "E003" : "E002", call.Span);
                 Error(where == Where.Shader ? "E003" : "E002", call.Span, new($"Cannot call `store` on a raw pointer in {(where == Where.Shader ? "a shader" : "simulation")}") {
@@ -1679,6 +1687,8 @@ public sealed partial class Checker {
                     }
                     if (ConstantExpression(value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
                         pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];
+                    } else {
+                        return;  // what follows may be a part of it
                     }
                     break;
                 default:
