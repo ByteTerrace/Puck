@@ -124,22 +124,24 @@ public static partial class LocalPlayer {
         var objects = Path.Combine(root, "objects");
         var session = new Session(shelf) { Cuts = true };
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
+        // The node and the launcher have sources of their own. On a first start each is compiled on its own thread, beside the world.
+        // The node plan is stored as element 0 ahead of its artifact bytes.
+        var nodeSources = NodeSources(home, ticks != 0);
+        var making = Task.Run(() => shelf.Whole(Windows ? "node for Windows" : "node for Linux", nodeSources, () => {
+            var made = new Session(shelf).Compile(nodeSources, true);
+            if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
+            return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
+        }));
+        var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
+        Source[] stub = [.. StubSources(home).Select(f => Files.Read(home, f))];
+        var linking = Task.Run(() => shelf.Whole("launcher", stub, () =>
+            Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, shelf) == 0
+                ? [File.ReadAllBytes(launcher)] : throw new IOException("Failed to link the launcher executable"))[0]);
         var initial = session.Compile([.. snapshot.Values], true);
         foreach (var d in initial.All.Concat(session.Unsaid(initial))) Console.Error.WriteLine(d);
         if (initial.All.Count != 0) return 1;
         var world = initial.Worlds.Single(w => w.World == family);
-        // The node plan is stored as element 0 ahead of its artifact bytes.
-        var nodeSources = NodeSources(home, ticks != 0);
-        var node = shelf.Whole(Windows ? "node for Windows" : "node for Linux", nodeSources, () => {
-            var made = new Session(shelf).Compile(nodeSources, true);
-            if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
-            return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
-        });
-        var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
-        Source[] stub = [.. StubSources(home).Select(f => Files.Read(home, f))];
-        var program = shelf.Whole("launcher", stub, () =>
-            Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, shelf) == 0
-                ? [File.ReadAllBytes(launcher)] : throw new IOException("Failed to link the launcher executable"))[0];
+        var (node, program) = (making.GetAwaiter().GetResult(), linking.GetAwaiter().GetResult());
         Files.Program(launcher, program, !Windows);
         foreach (var bytes in node) Files.Put(Path.Combine(root, "objects"), bytes);
         Files.Write(root, initial, "objects");

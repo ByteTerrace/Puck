@@ -46,30 +46,32 @@ for floats. Nothing indexes a lane by a counter: no function in std asks for it.
 | | Functions now | Then |
 |---|---|---|
 | `Vectors` | 32 | 9: `dot`, `cross`, `cross3`, `magnitude`, `distance`, `within`, `mix`, and `unit` twice |
-| `Boxes` | 18 | 9, if a struct may have `N` lanes |
-| `Springs` | 3 | 1, if a struct may have `N` lanes |
+| `Boxes` | 18 | 9, with the struct below |
+| `Springs` | 3 | 1, with the struct below |
 
 The numbered names go. The machine code of each version must be what the hand-written one has today; the price board shows it.
 
-## One question
+## A struct with lanes
 
-`Boxes` and `Springs` hold their vectors in a struct: `Box` and `Box3`, `Spring`, `Spring2` and `Spring3`. Generic structs were put off on 12-19. May a
-struct have a number of lanes, and nothing else?
+`Boxes` and `Springs` hold their vectors in a struct: `Box` and `Box3`, `Spring`, `Spring2` and `Spring3`. A struct may have a number of lanes, and
+nothing else open (the owner, 12-20, 09:36).
 
 ```puck
 export struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3
 
 state { room: Box(3) }
-export fn grown(of: Box(N), by: fixed64) -> Box(N) where N in 2..=3 { ... }
+export fn grown(of: Box(N), by: fixed64) -> Box(N) where N in 2..=3 {
+  return Box(least = of.least - by, greatest = of.greatest + by)
+}
 ```
 
-Recommended: yes, as a second step, once the functions stand. A layout then says `Box(3)`, and each number of lanes is a struct of its own, so saves and
-edits work as with any other. A struct for any type `T` stays out.
+A layout says `Box(3)`, and each number of lanes is a struct of its own, so saves and edits work as with any other: from `Box(2)` to `Box(3)` a field
+changes its type. Written as a value, `Box(least = ...)` takes its lanes from its members. A struct for any type `T` stays out.
 
 ## How it is built
 
 1. `sum`, `all` and `any` for plain vectors, in ticks and shaders. `Boxes` and `Vectors` use them at once.
 2. `TxN` in functions. `Vectors` becomes 9 functions.
-3. After the answer above: structs with lanes; `Boxes` and `Springs`.
+3. Structs with lanes. `Boxes` and `Springs` become one of each.
 
 The law on formulas draws `sum` beside the lanes written out, and `TxN` beside each number of lanes. Planted once: `sum` that rounds each product.
