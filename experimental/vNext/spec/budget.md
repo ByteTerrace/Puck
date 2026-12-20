@@ -1,24 +1,16 @@
 # Budget
 
-[Budget.cs](../bootstrap/Formats/Budget.cs) implements the admission formulas.
-
 ## 1. What a world declares
 
 ```puck
 budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 
-| Item | Counts | Held by |
-|---|---|---|
-| `cpu` | §3's formula: swap overlap of arenas and present slots, `TickEnv`s, and 1 s of retained inputs | exact at compose (`BUD01`) |
-| `gpu` | what a frame program allocates | exact at compose (`BUD02`, §4) |
-| `tick @ profile` | tick time target | The composer sums the time (§2). |
-| `frame @ profile` | frame time target | The composer counts CPU recording operations. |
-| `bake` | tiles in flight × tile bytes | declared ceiling |
+The composer enforces `cpu` (§3, `BUD01`) and `gpu` (§4, `BUD02`).
+`bake` caps tiles in flight × tile bytes. Tick and frame targets
+never block admission.
 
 ## 2. The plan's budget section
-
-`spec/plan.md` §2's final section, little-endian:
 
 ```
 u64  cpu declared        u64  cpu need          (§3)
@@ -41,12 +33,9 @@ estimates [worst-path time](../bootstrap/Compiler/Products/Cost.cs) at
 2/7 ns per cycle with L1 hits and predicted branches. Follow the plan's
 bindings and use the caller's view length or the loop bound. Charge
 foreign and indirect calls for the call alone. Saturate at `u64.MAX`.
-Time estimates never block admission.
 
-Compare with [the last landing](prices.txt) using `puckc prices`. A function
-for several types is priced for its widest of up to 64 bits.
-View costs split into a call and a per-element charge. Update the baseline
-with `puckc prices --keep` only when landing.
+Run `puckc prices` to compare with [the last landing](prices.txt).
+Only the landing updates it with `puckc prices --keep`.
 
 **Frame operations.** Count five per pass (begin, bind, push, draw, end).
 
@@ -79,9 +68,10 @@ B takes it over at the switch. Otherwise both allocations must stand together.
 
 ## 4. The GPU need and the driver's check
 
-A frame program has one buffer of what it shows (`frame.md` §3): a present slot's two halves, rounded up to 64 bytes, for each
-of two frames in flight. The program that takes over has one beside it, so the need is four times that, and nothing where
-nothing is shown. The composer refuses a need above `gpu declared` (`BUD02`). The swapchain counts as outside memory.
+For each of two frames in flight reserve the [present slot](layout.md#10-present-blocks-and-snapshot-tags)
+without its 64-byte header. Allow a second program during replacement.
+GPU need is `4 × round(round(P, 8) + P, 64)`, zero if nothing is shown.
+The swapchain counts as outside memory.
 
 ## 5. Node pools and admission
 
