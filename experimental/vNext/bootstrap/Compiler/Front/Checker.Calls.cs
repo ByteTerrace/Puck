@@ -342,7 +342,11 @@ public sealed partial class Checker {
         if (!ran.TryGetValue(called, out var code)) {
             var (found, why) = find();
             if (found is null) {
-                return why is null ? UnknownValue : No($"the compiler cannot work this constant out: {why}");
+                if (why is null) {
+                    codeless = true;
+                    return UnknownValue;
+                }
+                return No($"the compiler cannot work this constant out: {why}");
             }
             ran.Add(called, code = (new Interpreter(found, new byte[16]), Bodies.Of(found, _ => null)[function]));
         }
