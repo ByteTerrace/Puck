@@ -2,11 +2,10 @@
 module Bits
 
 const all: u64 = 0xFFFFFFFFFFFFFFFF
+const halves: [u64; 6] = [for k in 0..6 { all / max((u64(1) << u64(1 << k)) | 1, 1) }]
 
 /// Selects alternate blocks of 2^k bits from the low end to separate pairs of lanes, for k from zero through five.
-export fn fermat(k: u32 in 0..=5) -> u64 {
-  return all / max((u64(1) << u64(1 << k)) | 1, 1)
-}
+export fn fermat(k: u32 in 0..=5) -> u64 { return halves[k] }
 
 example {
   fermat(k = 2) == 0x0F0F0F0F0F0F0F0F
@@ -48,8 +47,9 @@ every(x: u64) { spread2(x = gather2(x = x)) == x & fermat(k = 0) }
 
 /// Places the low 21 bits of a coordinate in every third bit of a three-axis key.
 export fn spread3(x: u32) -> u64 {
-  var v = u64(x & ((1 << 21) - 1))
-  for i in 0..5 {
+  // The first step leaves the upper five of the 21 bits where the second wants them.
+  var v = u64(x & 0xFFFF) | ((u64(x) << 32) & 0x1F000000000000)
+  for i in 1..5 {
     let k = 4 - i
     v = (v | (v << u64(2 << k))) & triad(k = k)
   }

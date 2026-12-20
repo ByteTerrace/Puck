@@ -503,6 +503,7 @@ public sealed partial class Emitter {
 
     void One(Operation o) {
         now = o;
+        stands = o.Code == Code.Select ? stands : null;
         switch (o.Code) {
             case Code.Label:
                 if (o.Loops) {
@@ -596,9 +597,14 @@ public sealed partial class Emitter {
                     FloatCompare(o);
                     break;
                 }
-                var (c, d) = (Compared(o), Target(o.Defines[0], Rax));
-                a.SetByte(c, Rax);
-                a.Extend(d, Rax, 1, false);
+                var d = Target(o.Defines[0], Rax);
+                if (d != Rax && !o.Uses.Any(u => In(u, d))) {
+                    a.Zero(d);  // and then only its low byte is written
+                    a.SetByte(Compared(o), d);
+                } else {
+                    a.SetByte(Compared(o), Rax);
+                    a.Extend(d, Rax, 1, false);
+                }
                 Write(o.Defines[0], d);
                 break;
             }
@@ -770,6 +776,17 @@ public sealed partial class Emitter {
         }
         // A 32-bit instruction clears the upper half of what it writes, which is how a u32 is held, whether it may wrap or not.
         var wide = k != Kind.U32;
+        if (o is { Arith: Arith.And, Number: 1 }) {
+            // Joins.Without: what y has and x has not.
+            var not = Read(x, R11);
+            if (y.IsMemory) {
+                a.AndNot(d, not, At(y), wide);
+            } else {
+                a.AndNot(d, not, Read(y, R10), wide);
+            }
+            Write(o.Defines[0], d);
+            return;
+        }
         if (o.Arith is Arith.Shl or Arith.Shr) {
             var op = o.Arith == Arith.Shl ? Shift.Left : Selector.Signed(k) ? Shift.ArithmeticRight : Shift.Right;
             if (op == Shift.Left && y is { IsConstant: true, Constant: 1 } && Held(x) && !Is(x, d)) {
@@ -1505,6 +1522,11 @@ public sealed partial class Emitter {
             case ConvertOp.Convert when from == Kind.Unit64: {
                 var bits = o.ConvertOp == ConvertOp.Round ? Fixed.Bits(from) : 46;
                 Into(Rax, x);
+                if (o.Fits == Operation.FixedFit.Result) {
+                    RoundHalfToEven(Rax, bits);
+                    a.Shifted(Shift.ArithmeticRight, Rax, bits);
+                    break;
+                }
                 a.Move(Rdx, Rax);
                 a.Shifted(Shift.ArithmeticRight, Rax, bits);
                 a.Shifted(Shift.Left, Rdx, 64 - bits);
@@ -1600,6 +1622,7 @@ public sealed partial class Emitter {
     /// way on both sides, so their low halves compare as they do.
     /// </summary>
     Cc Compared(Operation o) {
+        stands = null;
         var k = o.Compares;
         if (Selector.Wide(k)) {
             return PairCompared(o);
@@ -1699,9 +1722,15 @@ public sealed partial class Emitter {
     }
 
     /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
+    /// <summary>The last operation, where it was a choice, and what its condition left in the flags.</summary>
+    (Operation By, Cc Flags)? stands;
+
     void Select(Operation o) {
         var at = Selector.Wide(o.Compares) ? 4 : 2;  // after what is compared; the address of a load comes last
-        var (then, otherwise, c) = (o.Uses[at], o.Uses[at + 1], Compared(o));
+        var (then, otherwise) = (o.Uses[at], o.Uses[at + 1]);
+        // A move leaves the flags alone, so the next choice on the same condition takes what this one compared.
+        var c = stands is var (by, flags) && by.Cmp == o.Cmp && by.Compares == o.Compares && by.Tests == o.Tests && by.Uses.AsSpan(0, at).SequenceEqual(o.Uses.AsSpan(0, at)) ? flags : Compared(o);
+        stands = o.Uses.Take(at).Any(u => u.IsMemory || u.IsRegister && o.Defines.Contains(u.Register)) ? null : (o, c);
         if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(otherwise)), (Spot.Of(R10), SpotOf(then))]);
             a.Select(c, Rax, R10);

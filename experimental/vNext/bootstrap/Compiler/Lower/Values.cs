@@ -54,6 +54,8 @@ public sealed partial class Values {
     readonly Dictionary<string, Line> lines = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger> constants = new(StringComparer.Ordinal);
     readonly Dictionary<string, Select> choices = new(StringComparer.Ordinal);
+    /// <summary>The comparisons, masks and shifts that gave a value, for what goes on from them.</summary>
+    readonly Dictionary<string, Instr> makers = new(StringComparer.Ordinal);
     /// <summary>How many loops are around a value's definition; a parameter of the function has none.</summary>
     readonly Dictionary<string, int> levels = new(StringComparer.Ordinal);
     /// <summary>What a condition is in the arm being made, as the constant it is there.</summary>
@@ -194,7 +196,7 @@ public sealed partial class Values {
         if (Exits.Folded(next, v => constants.TryGetValue(v.Name, out var c) ? [c] : null) is [[var whole]] && next.Defines.First() is { Type.IsVector: false } folded) {
             next = new Const(folded, new[] { Literals.Bits(folded.Type, whole) });
         }
-        if ((next is Binary plain ? Simpler(plain, blocks.Count - 1) : next is Compare test ? Chosen(test) : null) is var (instead, value)) {
+        if ((next switch { Binary plain => Simpler(plain, blocks.Count - 1) ?? (plain.Result.Type.Kind == Kind.Bool ? Between(plain) : Spread(plain)), Compare test => Chosen(test), Clamp limit => Held(limit), _ => null }) is var (instead, value)) {
             if (value is not null) {
                 now[next.Defines.First().Name] = value;
                 return;
@@ -207,6 +209,8 @@ public sealed partial class Values {
         Describe(next);
         if (next is Select { Result.Type.IsVector: false } choice) {
             choices[choice.Result.Name] = choice;
+        } else if (next is Compare or Binary { Op: Arith.And or Arith.Shl } or Conversion { Op: ConvertOp.Convert or ConvertOp.Raw }) {
+            makers[next.Defines.First().Name] = next;
         }
         Number(next);
     }
@@ -285,6 +289,9 @@ public sealed partial class Values {
             case AddressOf a: return new("address", a.Result.Type, a.Symbol);
             case Offset o: return new("offset", o.Result.Type, Class(o.Address), Detail: o.Bytes);
             case Indexed x: return new("index", x.Result.Type, Class(x.Address), Class(x.Count), Detail: x.Stride);
+            // A function that only computes gives the same for the same: sin(t) beside cos(t) runs their one function once.
+            case Call c when c.Results.Count > 0 && module.Functions.FirstOrDefault(f => f.Name == c.Callee)?.Effect == Effect.Pure:
+                return new("call", c.Results[0].Type, c.Callee, string.Join(' ', c.Args.Select(Class)));
             default: return null;
         }
     }
@@ -296,6 +303,78 @@ public sealed partial class Values {
         }
         return a == by == (c.Op == Cmp.Eq) ? (null, s.Cond) : (new Unary(c.Result, UnaryOp.Not, s.Cond), null);
     }
+
+    /// <summary>The numbers a comparison with a constant lets through, as raw ones; null for any other.</summary>
+    (Value X, Range Lets)? Lets(Value condition) {
+        if (makers.GetValueOrDefault(condition.Name) is not Compare c || c.A.Type is not { IsVector: false } t || !(Word(t) || t.Kind is Kind.Fixed64 or Kind.Unit64)) {
+            return null;
+        }
+        var all = Word(t) ? Range.Of(t) : new(long.MinValue, long.MaxValue);
+        var (x, op, by) = Constant(c.B) is { } right ? (c.A, c.Op, right) : Constant(c.A) is { } left ? (c.B, c.Op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, var same => same }, left) : default;
+        return op switch {
+            _ when x == default => null,
+            Cmp.Lt => (x, new(all.Low, by - 1)),
+            Cmp.Le => (x, new(all.Low, by)),
+            Cmp.Gt => (x, new(by + 1, all.High)),
+            Cmp.Ge => (x, new(by, all.High)),
+            _ => null,
+        };
+    }
+
+    /// <summary>Whether a number lies between two constants, or outside them, is one comparison: how far it is above the lower one, without a sign.</summary>
+    (Instr? Instead, Value? Value)? Between(Binary b) {
+        if (b.Op is not (Arith.And or Arith.Or) || Lets(b.A) is not var (x, p) || Lets(b.B) is not var (y, q) || Class(x) != Class(y) || x.Type != y.Type) {
+            return null;
+        }
+        var all = Word(x.Type) ? Range.Of(x.Type) : new(long.MinValue, long.MaxValue);
+        if (b.Op == Arith.Or) {
+            // What neither side lets through lies between.
+            static Range Rest(Range r, Range all) => r.Low == all.Low ? new(r.High + 1, all.High) : new(all.Low, r.Low - 1);
+            (p, q) = (Rest(p, all), Rest(q, all));
+        }
+        var (low, high) = (BigInteger.Max(p.Low, q.Low), BigInteger.Min(p.High, q.High));
+        if (low > high || p.Low == q.Low || p.High == q.High) {
+            return null;
+        }
+        var block = blocks.Count - 1;
+        Value As(ConvertOp op, PType type, Value v) => Number(new Conversion(Fresh(type), op, v), block)[0];
+        var signed = Word(x.Type) ? x.Type.Width == 64 ? x : As(ConvertOp.Convert, PType.Of(x.Type.IsSigned ? Kind.I64 : Kind.U64), x) : As(ConvertOp.Raw, PType.Of(Kind.I64), x);
+        var word = signed.Type.Kind == Kind.U64 ? signed : As(ConvertOp.Wrap, PType.Of(Kind.U64), signed);
+        var above = low.IsZero ? word : Number(new Binary(Fresh(word.Type), Arith.Sub, Mode.Wrap, word, Literal(word.Type, low & ulong.MaxValue, block)), block)[0];
+        return (new Compare(b.Result, b.Op == Arith.And ? Cmp.Le : Cmp.Gt, above, Literal(word.Type, high - low, block)), null);
+    }
+
+    /// <summary>A limit at the end of a type holds nothing back.</summary>
+    (Instr? Instead, Value? Value)? Held(Clamp c) {
+        if (!Word(c.Result.Type)) {
+            return null;
+        }
+        var all = Range.Of(c.Result.Type);
+        return (Constant(c.Lo) <= all.Low, Constant(c.Hi) >= all.High) switch {
+            (true, true) => (null, c.X),
+            (true, _) => (new Binary(c.Result, Arith.Min, Mode.Proved, c.X, c.Hi), null),
+            (_, true) => (new Binary(c.Result, Arith.Max, Mode.Proved, c.X, c.Lo), null),
+            _ => null,
+        };
+    }
+
+    /// <summary>x | x &lt;&lt; k, where x has only bits of a mask that do not meet themselves k places up, is a sum: x times 3, 5 or 9 in one address.</summary>
+    (Instr? Instead, Value? Value)? Spread(Binary b) {
+        if (b.Op != Arith.Or || b.Result.Type is not { Kind: Kind.U64, IsVector: false }) {
+            return null;
+        }
+        foreach (var (x, moved) in new[] { (b.A, b.B), (b.B, b.A) }) {
+            if (makers.GetValueOrDefault(moved.Name) is Binary { Op: Arith.Shl } s && Class(s.A) == Class(x) && Constant(s.B) is { } k && k >= 1 && k <= 3
+                && makers.GetValueOrDefault(x.Name) is Binary { Op: Arith.And } m && (Constant(m.A) ?? Constant(m.B)) is { } mask && (mask & (mask << (int)k)).IsZero) {
+                return (new Binary(b.Result, Arith.Mul, Mode.Wrap, x, Literal(b.Result.Type, 1 + (BigInteger.One << (int)k), blocks.Count - 1)), null);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The whole number of at most 32 bits that these raw steps are the fixed number of.</summary>
+    Value? Whole(Value raw) => makers.GetValueOrDefault(raw.Name) is Conversion { Op: ConvertOp.Raw, A: { Type: { Kind: Kind.Fixed64, IsVector: false } } of }
+        && makers.GetValueOrDefault(of.Name) is Conversion { Op: ConvertOp.Convert, A: { Type: { IsInt: true, IsVector: false, Width: <= 32 } } number } ? number : null;
 
     /// <summary>An operation with a constant that a cheaper one does, or that leaves its other operand as it is.</summary>
     (Instr? Instead, Value? Value)? Simpler(Binary b, int block) {
@@ -326,6 +405,12 @@ public sealed partial class Values {
             var q = Number(new Binary(Fresh(type), Arith.Div, Mode.Proved, x, b.B), block)[0];
             var product = Number(new Binary(Fresh(type), Arith.Mul, Mode.Proved, q, b.B), block)[0];
             return (new Binary(b.Result, Arith.Sub, Mode.Proved, x, product), null);
+        }
+        if (b.Op == Arith.Shr && Whole(x) is { } number && by.Sign > 0 && by <= Fixed.Bits(Kind.Fixed64)) {
+            // A fixed number made of a whole one of 32 bits, shifted down: the whole one, shifted up by what is left.
+            var left = Fixed.Bits(Kind.Fixed64) - (int)by;
+            var word = Number(new Conversion(Fresh(type), ConvertOp.Convert, number), block)[0];
+            return left == 0 ? (null, word) : (new Binary(b.Result, Arith.Shl, Mode.Proved, word, Literal(type, left, block)), null);
         }
         if (!type.IsInt || by.Sign <= 0 || !by.IsPowerOfTwo || b.Mode == Mode.Sat && b.Op == Arith.Mul) {
             return null;
