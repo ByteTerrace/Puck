@@ -27,7 +27,7 @@ public sealed partial class Checker {
         [HostHash] = ("the built-in HostTable interface hash", default),
     };
     /// <summary>The types made so far: the language's records, and this module's structs, enums and sets as each is first named.</summary>
-    readonly Dictionary<string, Ty> types = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick, ["AddCarry"] = Ty.AddCarry, ["SubBorrow"] = Ty.SubBorrow };
+    readonly Dictionary<string, Ty> types = new(StringComparer.Ordinal) { ["AddCarry"] = Ty.AddCarry, ["SubBorrow"] = Ty.SubBorrow };
     /// <summary>The types being made, so one that holds itself is found.</summary>
     readonly HashSet<string> making = new(StringComparer.Ordinal);
     readonly Dictionary<string, Syntax> constants = new(StringComparer.Ordinal);
@@ -110,12 +110,13 @@ public sealed partial class Checker {
 
     /// <summary>The modules a module's syntax imports, in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
-        syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
+        syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(syntax, i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
             .OfType<(string, Span)>().DistinctBy(i => i.Item1);
 
-    /// <summary>The module that an input asks; null where it is a device's record.</summary>
-    static (string Name, Span Span)? OwnerOf(Syntax input) =>
-        input.Nodes.Count > 0 && input.Nodes[^1] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && name != "Stick" && !Language.Contains(name) && !Plains.ContainsKey(name) ? (name, t.Span) : null;
+    /// <summary>The module that an input asks; null where it is a seat's record, of another module or this one's own.</summary>
+    static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
+        input.Nodes.Count > 0 && input.Nodes[^1] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Language.Contains(name)
+            && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
@@ -234,7 +235,7 @@ public sealed partial class Checker {
     void Declaration(Syntax s) {
         Token? Name(int nth) => s.Token(TokenKind.Name, nth);
         switch (s.Kind) {
-            case SyntaxKind.Import when Name(1) is { } n && module.Syntax.All(SyntaxKind.Input).Any(i => OwnerOf(i)?.Name == s.TextOf(n)):
+            case SyntaxKind.Import when Name(1) is { } n && module.Syntax.All(SyntaxKind.Input).Any(i => OwnerOf(module.Syntax, i)?.Name == s.TextOf(n)):
                 Error("N002", s.Span, $"an input already brings in '{s.TextOf(n)}'; remove the import", Replace(s.Span, ""));
                 break;
             case SyntaxKind.Import when Name(1) is { } n:
@@ -245,7 +246,7 @@ public sealed partial class Checker {
                 module.Imports.Add(s.TextOf(n));
                 break;
             case SyntaxKind.Input when Name(1) is { } n: {
-                var asked = OwnerOf(s);
+                var asked = OwnerOf(module.Syntax, s);
                 if (asked is { } owner && !declared.ContainsKey(owner.Name)) {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
@@ -253,7 +254,7 @@ public sealed partial class Checker {
                 var type = asked is not null ? Asked(s.Nodes[^1]) : s.Nodes.Count > 0 ? Stored(s.Nodes[^1]) : Ty.Unknown;
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat) {
-                    Error("T009", s.Nodes[^1].Span, $"an input is what a seat gives, a Stick or places for several, [Stick?; {Ty.MostPlaces}] at most, or a module to ask, and {type} is none of them", Replace(s.Nodes[^1].Span, "Stick"));
+Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gives: a struct without arrays that is zeros at rest, or places for several, [T?; 4]; {type} is none of them", Stand(s.Span, ""));
                     type = Ty.Unknown;
                 }
                 if (Declare(s.TextOf(n), "an input", n.Span)) {
@@ -491,16 +492,13 @@ public sealed partial class Checker {
         return new Ty.Enum(name, PType.Of(Kind.U8), false, values.ToArray(), Seq<Ty.Value>.Empty, "");
     }
 
-    /// <summary>Whether a name of an enum can hold it, or a <c>T?</c> be it.</summary>
-    static bool Holdable(Ty of) => !of.InPlace && !of.HoldsView && !of.IsPlace && of is not Ty.Maybe && !of.Parts.Any(l => l.IsFloat || l.Kind is Kind.Ptr);
-
     /// <summary>A name with what it holds, <c>deck(u8 in 0..4 = 1)</c>: one value of a kind that state can have.</summary>
     Ty.Value Holding(Ty.Value value, Syntax v, Syntax typed, string name) {
         var of = Stored(typed, field: true);
         if (of.IsBroken) {
             return value;
         }
-        if (!Holdable(of)) {
+        if (!of.IsKept) {
             Error("T039", typed.Span, $"'{value.Name}' holds one value of a kind that state can have, a number, a vector, a bool, an enum or a struct of them, and this is {of}", Stand(typed.Span, "u32"));
             return value;
         }
@@ -787,7 +785,7 @@ public sealed partial class Checker {
 
     static readonly Dictionary<string, Ty> Plains = MakePlains();
     /// <summary>The words that the language has itself, which any text may name.</summary>
-    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "Stick", "none", PictureSize], StringComparer.Ordinal);
+    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "none", PictureSize], StringComparer.Ordinal);
     static HashSet<string>? language;
 
     static Dictionary<string, Ty> MakePlains() {
@@ -833,13 +831,13 @@ public sealed partial class Checker {
         if (doors.To(s.Text) is not { } face) {
             var near = doors.Near(s.Text, k => k != module.Name);
             if (!broken.Contains(s.Text)) {
-                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a Stick or a module to ask" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "Stick"));
+                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a struct that a seat gives or a module to ask" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "u32") : Replace(s.Span, near));
             }
             return Ty.Unknown;
         }
         Noted(s.Span, s.Text, "", null, Uses.Types);
         if (!face.IsOwner) {
-            Error("T036", s.Span, $"'{s.Text}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "Stick"));
+            Error("T036", s.Span, $"'{s.Text}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
         return new Ty.Owner(s.Text);
@@ -875,8 +873,6 @@ public sealed partial class Checker {
         return ownState = new Ty.Record("State", members, "");
     }
 
-    readonly Dictionary<Bounds, int> openEnds = new(ReferenceEqualityComparer.Instance);
-
     Ty Type(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             var type = Type(baseType);
@@ -909,9 +905,7 @@ public sealed partial class Checker {
                 Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
-            var ranged = p with { Limits = limits };
-            if (p.Type.IsFixed && open is { } at && high < lane.Domain.High) openEnds[limits] = at.End;
-            return ranged;
+            return p with { Limits = limits };
         }
         if (Viewed(s, false) is { } view) {
             return view;
@@ -921,7 +915,7 @@ public sealed partial class Checker {
             if (kept.IsBroken) {
                 return Ty.Unknown;
             }
-            if (!Holdable(kept)) {
+            if (!kept.IsKept) {
                 Error("T032", s.Span, $"what is kept as {kept}? is a number, a vector, a bool, an enum or a struct of them, and only a function's result may be another", Stand(s.Span, s.Nodes[0].Text));
                 return Ty.Unknown;
             }
@@ -1050,6 +1044,15 @@ public sealed partial class Checker {
     }
 
     void TableValues(string name, Ty.Table t, Syntax s) {
+        if (s is { Kind: SyntaxKind.Invoke, Nodes: [{ Text: "layout" }, ..] } && ArgumentsOf(s) is [var named]) {
+            // The name that a plan has for a seat's record, its layout's hash.
+            var of = TypeNamed(named.Value) ?? Stored(named.Value, field: true);
+            if (!diagnostics.Any && (t.Element != new Ty.Plain(PType.Of(Kind.U8)) || t.Count != 32 || !of.IsSeat)) {
+                Error("T016", s.Span, "layout(T) is the 32 bytes that name the record of a seat", Stand(s.Span, "[0]"));
+            }
+            Lay(name, t.Element, [.. (of.IsSeat ? of.SeatLayout.Hash : default).ToString().Chunk(2).Select(b => new UInt128[] { System.Convert.ToByte(new string(b), 16) })]);
+            return;
+        }
         var parts = s.Kind is SyntaxKind.List or SyntaxKind.Group ? s.Nodes : [s];
         if (s.Kind != SyntaxKind.List) {
             var (open, close) = s.Kind == SyntaxKind.Group ? (new Span(s.Span.Start, s.Span.Start + 1), new Span(s.Span.End - 1, s.Span.End)) : (Span.At(s.Span.Start), Span.At(s.Span.End));

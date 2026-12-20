@@ -84,7 +84,7 @@ public sealed partial class Checker {
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }
-        var e = Opened(Quick(BindPlace(s, want?.Bare), s));
+        var e = Opened(Quick(BindPlace(s, want), s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
@@ -108,7 +108,7 @@ public sealed partial class Checker {
             return Perhaps(s.Nodes[0], kept);
         }
         var of = kept.Some.Of!;
-        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : of.Bare);
+        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : of);
         if (e.Type.IsUnknown || Same(e.Type, kept)) {
             return e;
         }
@@ -126,7 +126,7 @@ public sealed partial class Checker {
     Ty.Enum? KeptIn(Syntax s) => s.Kind == SyntaxKind.Group && s.Nodes.Count == 1 ? KeptIn(s.Nodes[0])
         : s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && !IsNone(s) ? Quiet().BindPlace(s, null).Type is Ty.Enum { Optional: true } kept ? kept : null : null;
 
-    /// <summary>An operation on a <c>u64x4</c>, where the processor does it to all four at once; of no other is it said as if it did.</summary>
+    /// <summary>Check the CPU operations available on a <c>u64x4</c>. Clamps and integer conversions also have lane implementations.</summary>
     Expr Quick(Expr e, Syntax s) {
         static bool Four(Expr e) => e.Type.Pir is { Kind: Kind.U64, Lanes: 4 };
         static bool Half(Expr e) => e.Range.High <= uint.MaxValue;
@@ -139,8 +139,7 @@ public sealed partial class Checker {
                 _ => false,
             },
             Apply a => !Four(a.A),
-            Limit l => !Four(l),
-            Cast c => !Four(c) && !Four(c.A),
+            Cast c => !Four(c) && !Four(c.A) || c.Type.Pir is { IsInt: true } && c.A.Type.Pir is { IsInt: true },
             _ => true,
         };
         if (quick || where == Where.Shader) return e;
@@ -178,6 +177,9 @@ public sealed partial class Checker {
             && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
             writing = root.Span;
         }
+        // Pass a declared range through parentheses, lanes and alternatives, never
+        // to an operand of a formula whose result has that range.
+        if (want is Ty.Plain { Limits: not null } && s.Kind is not (SyntaxKind.Group or SyntaxKind.Conditional) && !ShortClamp(s)) want = want.Bare;
         var value = Expression(s, want);
         if (writing != saved) Turned(s, Uses.Writes);
         writing = saved;
@@ -196,7 +198,7 @@ public sealed partial class Checker {
             case SyntaxKind.Text: return String(s, want);
             case SyntaxKind.Name: return Named(s, want);
             case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, "this is a type where a value is needed", Stand(s.Span, "0"));
-            case SyntaxKind.List: return want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
+            case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
                 : Bad("T011", s.Span, $"an array is a constant's value, and this is a {want}{(want.Pir is { IsVector: true } ? "; parentheses make a vector" : "")}", Stand(s.Span, want.Pir is { IsVector: true } ? $"({s.Text[1..^1]})" : Zero(want)));
             case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
             case SyntaxKind.Unary: return Unary(s, want);
@@ -258,7 +260,7 @@ public sealed partial class Checker {
         var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
         var whole = hex || !text.Contains('.');
         // Where something else is wanted than a number, that is told, and not what type this one has.
-        var type = said?.Pir ?? (want?.Pir is { } w && (w.IsNumeric || w.Kind == Kind.Snorm16) ? w.Element : (want is null ? Alone(s) : whole ? Ty.I32 : InFloats ? Ty.Float32 : Ty.Fixed64).Pir!);
+        var type = said?.Pir ?? (want?.Pir is { } w && w.IsNumeric ? w.Element : (want is null ? Alone(s) : whole ? Ty.I32 : InFloats ? Ty.Float32 : Ty.Fixed64).Pir!);
         if (!whole) {
             module.Decimals[s.Span] = new Ty.Plain(type);
         }
@@ -373,6 +375,7 @@ public sealed partial class Checker {
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
+        SyntaxKind.Invoke when ShortClamp(s) => Bare.Typed,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Name && s.Nodes[0].Text is "min" or "max" or "abs" or "clamp" or "wrap" or "sat"
             => ArgumentsOf(s).Select(a => Numbers(a.Value)).DefaultIfEmpty(Bare.Typed).Max(),
         _ => Bare.Typed,
@@ -382,7 +385,7 @@ public sealed partial class Checker {
     static Ty ElementOf(Ty type) => type.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : type;
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
-    Expr Tuple(Syntax s, Ty? want) {
+    Expr Tuple(Syntax s, Ty? want, bool clamp = false) {
         if (want is Ty.Record { Name: Given } given) {
             if (s.Nodes.Count != given.Members.Count) {
                 return Bad("T018", s.Span, $"this stage gives {string.Join(", ", given.Members.Select(m => $"{m.Name}: {m.Type}"))}, and here are {s.Nodes.Count} values", Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
@@ -394,18 +397,22 @@ public sealed partial class Checker {
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
         if (element is null) {
             // Nothing outside says: the first part that is not a bare number does.
-            foreach (var n in s.Nodes.Where(n => !Flexible(n))) {
-                if (Own(n)?.Pir is { } p) {
+            foreach (var n in s.Nodes) {
+                var own = Own(n);
+                if (own?.Pir is { } p) {
                     element = new Ty.Plain(p.Element);
                     break;
                 }
+                // What is refused already says none, and the others are not told of it.
+                if (own is { IsUnknown: true }) want = own;
             }
             element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
         }
         var parts = new List<Expr>();
         var lanes = 0;
         foreach (var n in s.Nodes) {
-            var e = Bind(n, element);
+            var lane = want is Ty.Plain { Limits: not null } ranged ? ranged.Lane : element;
+            var e = clamp ? ClampTo(s, n, lane) : Bind(n, lane);
             if (e.Type.IsUnknown) {
                 return UnknownValue;
             }
@@ -569,8 +576,7 @@ public sealed partial class Checker {
     /// <summary>A place in memory, as the expression that reads it.</summary>
     Expr Remembered(Ty type, Expr at, Span span) {
         Node(span, "it reads memory");
-        var read = new MemoryRead(type, at);
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+        return new MemoryRead(type, at);
     }
 
     static Expr Past(Expr at, long bytes) => bytes == 0 ? at : new Advance(at, Constant(Ty.U64, bytes));
@@ -578,9 +584,7 @@ public sealed partial class Checker {
     Expr ReadPlace(Place p) {
         var range = flow.Of(p);
         var read = new Read(p);
-        // A stick's axis is a snorm16 in the record and a number from -1 to 1 in the language (spec/arithmetic.md §2).
-        return p.Type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) }
-            : p.Type.Pir is null ? read : read with { Range = range };
+        return p.Type.Pir is null ? read : read with { Range = range };
     }
 
     /// <summary>State and inputs belong to the tick; each other place has its own way to them.</summary>
@@ -739,10 +743,6 @@ public sealed partial class Checker {
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
             }
-            if (r == Ty.Stick && name == "dir") {
-                Expr Both(Expr stick) => new Build(Ty.Vec2, new[] { Member(stick, "x", span, all), Member(stick, "y", span, all) });
-                return from is MemoryRead m ? Once(m.At, at => Both(m with { At = at })) : Once(from, Both);
-            }
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {
                     var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
@@ -755,9 +755,6 @@ public sealed partial class Checker {
             var i = r.Find(name);
             if (i < 0) {
                 var names = r.Members.Select(m => m.Name).ToList();
-                if (r == Ty.Stick) {
-                    names.Add("dir");
-                }
                 var near = Nearest.To(name, names);
                 return Bad("N010", span, $"{r.Name} has no member '{name}'; it has {string.Join(", ", names)}",
                     near is not null ? Replace(span, near) : names.Count > 0 ? Stand(span, names[0]) : Stand(all, "0"));
@@ -792,8 +789,7 @@ public sealed partial class Checker {
             return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
         }
         var pick = new Pick(type, from, leaf, count, lane);
-        if (lane >= 0) return pick with { Range = from.Range };
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
+        return lane >= 0 ? pick with { Range = from.Range } : pick;
     }
 
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
@@ -1164,7 +1160,8 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
-    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && (made.Contains(text, StringComparison.Ordinal) && !made.Contains("clamp(", StringComparison.Ordinal) || Named(to, text) is not null) ? Replace(span, made) : Stand(span, made);
+    static Edit Convert(Span span, Ty from, Ty to, string text) => Named(to, text) is { } name
+        ? new Edit(span, name, StandIn: false) : Stand(span, ConvertText(from, to, text));
 
     /// <summary>What stands for a bare number where an enum is needed: the name it has there.</summary>
     static string? Named(Ty to, string text) {
@@ -1339,10 +1336,10 @@ public sealed partial class Checker {
         Expr a, b;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
-            a = Arm(l, true, b.Type.IsUnknown ? want : b.Type);
+            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : b.Type);
         } else {
             a = Arm(l, true, want);
-            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !a.Type.IsUnknown ? a.Type : want);
+            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? a.Type : want);
         }
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
@@ -1461,9 +1458,9 @@ public sealed partial class Checker {
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
-                var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(b, out var at)
-                    ? Insert(at, "=") : Replace(span, p.Limit(Text(span), e.Range));
-                return Bad("R015", span, $"this value is not proved to fit {p}", fix);
+                string Show(Range r) => $"{Bounds.Spell(p.Type.Kind, r.Low)} to {Bounds.Spell(p.Type.Kind, r.High)}";
+                return Bad("R015", span, $"this value is not proved to fit {p.Type} (proved: {Show(e.Range)}, promised: {Show(p.Domain)}) — use clamp(...) or handle failure with else on a let or assignment",
+                    Stand(span, $"clamp({Text(span)})"));
             }
             // An assignment's else tests what will actually be stored. Keep it once,
             // even if the formula reads memory or has more than one lane.

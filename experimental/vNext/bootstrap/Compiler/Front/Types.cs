@@ -21,14 +21,6 @@ public abstract record Ty {
     public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
         public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
         public Plain Lane => new(Type.Element, Limits);
-        public string Limit(string value, Range range) {
-            if (Type.IsInt && Limits is { } b) {
-                if (range.Low >= b.Low) return $"min({value}, {b.High})";
-                if (range.High <= b.High) return $"max({value}, {b.Low})";
-            }
-            return Clamp(value);
-        }
-        public string Clamp(string value) => Limits is { } b ? $"clamp({value}, {Bounds.Spell(Type.Kind, b.Low)}, {Bounds.Spell(Type.Kind, b.High)})" : value;
     }
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;
@@ -165,17 +157,11 @@ public abstract record Ty {
         _ => this,
     };
 
-    /// <summary>std.input's Stick (spec/layout.md's `stick` vector): what a seat's command holds in the slice.</summary>
-    public static readonly Record Stick = new("Stick", [
-        ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
-    ]);
+    /// <summary>Whether a name of an enum can hold it, or a <c>T?</c> be it.</summary>
+    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not Maybe && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
-    /// <summary>The most places that a seat has: the pads that a node knows (spec/input.md §7).</summary>
-    public const int MostPlaces = 4;
-    /// <summary>A seat with places, <c>[Stick?; 4]</c>: one is none while nobody sits there.</summary>
-    public static Array Places(int count) => new(Enum.Perhaps(Stick), count);
-    /// <summary>Whether a device can fill it: a stick, or places for several.</summary>
-    public bool IsSeat => this == Stick || this is Array { Count: >= 1 and <= MostPlaces } a && a == Places(a.Count);
+    /// <summary>Whether a seat can give it: a struct without arrays that is zeros at rest, or places for several, <c>[T?; n]</c>, of which one is none while nobody sits there.</summary>
+    public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
     /// <summary>The layout of a seat's command, which names it in a plan. What is no struct lies alone in one.</summary>
     public LayoutDescriptor SeatLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field("places", ToLayout())));
 
@@ -306,11 +292,11 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
     public Range Meet(Range o) => new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero);
 
-    /// <summary>Saturation clamps both ends. A nonzero input can become zero at an unsigned type's lower limit.</summary>
+    /// <summary>A nonzero input can become zero at either end of a declared range.</summary>
     public Range Saturate(Range limits) => new(
         BigInteger.Clamp(Low, limits.Low, limits.High),
         BigInteger.Clamp(High, limits.Low, limits.High),
-        NotZero && (Low >= 0 || limits.Low < 0));
+        NotZero && (Low >= 0 || limits.Low < 0) && (High <= 0 || limits.High > 0));
 
     /// <summary>A product without carries: its highest one stands where the two highest ones come together, so it is zero only where one of them is.</summary>
     public static Range Carryless(Range a, Range b) {

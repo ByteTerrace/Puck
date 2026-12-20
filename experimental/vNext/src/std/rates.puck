@@ -21,7 +21,7 @@ struct Share { whole: i64 rest: i64 }
 fn share(units: i64, hz: u32 in 1.., rest: i64) -> Share {
   let divisor = i128(hz)
   let total = i128(units) + i128(rest)
-  return Share(whole = sat(i64(total / divisor)), rest = i64(total % divisor))
+  return Share(whole = i64(clamp(total / divisor)), rest = i64(total % divisor))
 }
 
 /// `rate` one tick later, at `hz` ticks a second. The world keeps what this gives, and goes by its `step`.

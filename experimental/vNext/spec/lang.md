@@ -62,11 +62,15 @@ type, match on the old names. Review generated conversions before accepting them
 
 ## 3. Ports
 
-A seat is a `Stick`, or has places for several: `seat pads: [Stick?; 4]` is an
-`input pads: [Stick?; 4]`, of which `pads[i]` is `none` while nobody sits there. What
-a player held when they leave is the module's to say, by `if let` and `else`.
-A world can publish a seat with `export drive: Stick = pad`. Another declares
-`port link: Stick from Pilot.drive` and binds it like a seat.
+`seat pad` is a place for a player. It gives what the input takes that it is bound
+to, and all inputs of one seat take the same: `input helm: Pads.Stick`, or any other
+struct that state can hold, without arrays and all zeros at rest. `[Pads.Stick?; 4]`
+has places for several, of which `pads[i]` is `none` while nobody sits there. What a
+player held when they leave is the module's to say, by `if let` and `else`.
+A node plays a world where its devices fill each seat's record, as
+[std's Stick](../src/std/pads.puck). A recording plays with any.
+A world can publish a seat with `export drive = pad`. Another declares
+`port link from Pilot.drive` and binds it like a seat.
 A sample uses the newest completed export, at least one tick late.
 See [port state](input.md#5-ports) for the runtime restriction.
 
@@ -157,7 +161,23 @@ Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. The last
 two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
 
+`clamp(x)` takes its bounds from the receiving name, field, array element,
+argument or result. It means `clamp(x, low, high)` with that range's inclusive
+lane endpoints. A whole-number type supplies its own limits when there is
+no narrower range. For example, `i32(clamp(x))` keeps a wider integer within
+the limits of `i32` before converting it. Without bounds, give all three
+arguments (`R018`). A result ending at a parameter or view length needs
+proof that the range is nonempty before clamping to that end.
+
+```puck
+fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+  return clamp(t * t * t * (t * (t * 6 - 15) + 10))
+}
+```
+
 A constant can call a function, also one of another module that is not raw.
+Elsewhere a simulation call that is given only constants is worked out too when
+the module compiles, if it takes fewer than 65,536 steps.
 Evaluation allows no floats and at most 4,194,304 steps. Use an array
 comprehension for a computed table as in [Angles](../src/std/angles.puck).
 Constants and table elements can also be vectors or structs, as in
@@ -202,13 +222,15 @@ Only the entry's list counts. A world admits none, even if a module writes its o
 - `u32x4` loads and stores transfer 16 bytes, low lane first, at any address.
   Operators and `bswap` run by lane. Tuples can rearrange lanes.
 - CPU `u64x4` permits loads, stores, addition, XOR, AND, OR, constant shifts,
-  lane permutations, scalar broadcast and multiplication with both inputs
+  lane permutations, scalar broadcast, integer conversions, `clamp` and multiplication with both inputs
   proved below 2³² per lane. Calls passing or returning it must inline.
 - In node code `cpuid(leaf = ..., subleaf = ...)` yields EAX, EBX, ECX, EDX.
   Check OSXSAVE before `xcr0()`. Guard `sha256_rnds2`, `sha256_msg1`
   and `sha256_msg2` with a feature check ([PIR §3.6](pir.md)).
   Compare the reserved `host_interface_hash` table with the first 32 bytes
   at `host: Host` before calling [HostTable entries](abi.md) by name.
+  `const one: [u8; 32] = layout(Pads.Stick)` is the name that a plan has for a
+  seat of that record.
 
 ### Foreign calls
 
@@ -452,7 +474,15 @@ a live update. `build`, `compose` and `link` check these without running them.
 ## Diagnostics
 
 `puckc check --json` gives locations, problems and edits.
-`--fix` skips stand-ins that discard code, invent values or choose how
-out-of-range results behave (`wrap`, `min`, `clamp`).
-With both flags each line describes a remaining diagnostic in the edited
+`--fix` applies only edits known to preserve meaning, such as naming positional
+arguments in declaration order. Proposals marked `standIn` stay in the report.
+These include guessed names, changes of type or bounds, invented values,
+deletions and choices about overflow or rounding.
+
+For an unproved range, `R015` shows the proved and promised endpoints in
+lane units. Choose `clamp(...)` to keep the nearest endpoint or put an
+`else` that leaves on the binding or assignment to handle failure.
+`--fix` makes neither choice.
+
+With `--fix --json` each line describes a remaining diagnostic in the edited
 file. Composer errors retain their format codes.

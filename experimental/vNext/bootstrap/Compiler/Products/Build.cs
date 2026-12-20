@@ -205,8 +205,7 @@ public static class Builder {
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
 
-    static Seq<(string, Digest, string)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => i.Type is Ty.Owner o ? (i.Name, Digest.Zero, o.Module)
-        : (i.Name, i.Type.SeatLayout.Hash, "")).ToArray();
+    static Seq<(string, Ty)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => (i.Name, i.Type.Homed(symbol.Name))).ToArray();
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 

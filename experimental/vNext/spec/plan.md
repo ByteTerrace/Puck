@@ -25,7 +25,7 @@ options     = ""   (v1)
   2. `old` with the predecessor's layout hash when compiling against old state.
   3. Each question that its check asked of another module, with the hash of the answer. `Module.name` asks how one name is declared: the answer is
      the interface of that module with this one name in it, a function with its float form. `Module.` asks for the module alone, `Module.*`
-     for all of its interface, and `Module.?` whether the sources have it. What its examples asked is not here, so an example changes no key.
+     for all of its interface, and `Module.?` whether the sources have it. `Module.name()` asks for a function's hash, where a constant was worked out by it. What its examples asked is not here, so an example changes no key.
   4. For each function of another module that it calls, `body <Module.name>` with that function's hash. Where the body does not travel,
      `binds <Module>` stands before it with the interface hash to which its image binds, and the body of a declared interface's function is zero.
 
@@ -127,7 +127,7 @@ Read and write tables hold arena offsets in interface order. Each read must land
 scheduled (`PLN07`, `PLN08`). Seats and complete port states including padding must fit `_world`. Exports must fit
 the arena. `Plan.CheckLayouts` checks that seat lengths fit `u16` and sampled records fit at their aligned offsets and match their descriptors.
 A sampled port has capacity one. Read its record at `offset + round(40, record alignment)` ([input §5](input.md)).
-The composer emits sampled `Stick` records and exports the commands of `Stick` seats. Event ports need positive capacity (`PLN16`).
+The composer emits sampled records and exports the commands of seats, each by the layout of its record. Event ports need positive capacity (`PLN16`).
 Their reads and writes point to the inbound and outbound headers respectively.
 
 ## 4. One tick, in order

@@ -246,11 +246,10 @@ public sealed partial class Lowering {
 
         /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
-            Emit(v => new Load(v, at, field < 0 ? RecordOffset(layout, i) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? layout.Root.Fields[i].Key : layout.Root.Fields[field].Key, t))];
+            Emit(v => new Load(v, at, field < 0 ? ModuleSymbol.LeafOffset(layout.Root, i, layout.Rule, out _) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? "given" : layout.Root.Fields[field].Key, t))];
 
         sealed record Evaluated(Ty Type, Value[] Values) : Expr(Type);
 
-        static int RecordOffset(LayoutDescriptor layout, int leaf) => ModuleSymbol.OffsetOf(layout, leaf, 0);
 
         public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
             for (var i = 0; i < values.Length; i++) {
@@ -1024,7 +1023,7 @@ public sealed partial class Lowering {
                 var plain = UIntOf(type.Kind.Size);
                 // A bool as 1 or 0, a fixed number as its raw one, and a signed one as its bits.
                 x = type.Kind == Kind.Bool ? Emit(v => new Pir.Select(v, x, Constant(plain, 1), Constant(plain, 0)), "t", plain)
-                    : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : type.Kind == Kind.Snorm16 ? As(x, PType.Of(Kind.I16), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
+                    : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
                 Join(at, type.Width == 128 ? As(x, PType.Of(Kind.U64), ConvertOp.Wrap) : x);
                 if (type.Width == 128) {
                     Join(at + 8, As(Emit(v => new Binary(v, Arith.Shr, Mode.Proved, x, Constant(plain, 64)), "t", plain), PType.Of(Kind.U64), ConvertOp.Wrap));
@@ -1053,9 +1052,6 @@ public sealed partial class Lowering {
                 if (type.Kind == Kind.Bool) {
                     var bit = Bits(at, PType.Of(Kind.U8));
                     return Emit(v => new Compare(v, Cmp.Ne, bit, Constant(bit.Type, 0)), "t", PType.Bool);
-                }
-                if (type.Kind == Kind.Snorm16) {
-                    return As(Bits(at, PType.Of(Kind.I16)), type, ConvertOp.Raw);
                 }
                 if (!type.IsFixed) {
                     return Bits(at, type);

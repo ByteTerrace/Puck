@@ -15,7 +15,7 @@ public static class M2Replay {
     static readonly Lazy<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new(() => {
         var session = new Session();
         (Compiled, NodeLaws.Leg) Made(ulong from, string text, string accel, int? ticksPerTurn) {
-            var c = session.Compile([new Source("slice.puck", text)], true);
+            var c = session.Compile([new Source("slice.puck", text), Slices.Pads], true);
             Assert.True(c.Succeeded, $"the world from tick {from} composes:\n{string.Join("\n", c.Diagnostics)}");
             session.Accept(c.Worlds.Single());
             return (c, new(from, c.Worlds.Single(), accel) { TicksPerTurn = ticksPerTurn });
@@ -27,7 +27,7 @@ public static class M2Replay {
         var first = Edit(Edit(Slices.Text, "rate 60", "rate 2520"), "cpu 64 KiB", "cpu 1 MiB");
         var constant = Edit(first, "accel: fixed64 = 0.004", "accel: fixed64 = 0.006");
         // The layout grows a field, which the composer's migration gives its default, and the tick turns it.
-        var spin = Edit(Edit(constant, "  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n"), "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n", "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n  spin = spin + steer.x * 0.01\n");
+        var spin = Edit(Edit(constant, "  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n"), "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n", "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n  spin = spin + steer.dir.x * 0.01\n");
         var last = Edit(spin, "accel: fixed64 = 0.006", "accel: fixed64 = 0.002");
         return [Made(0, first, "0.004", null), Made(2501, constant, "0.006", null), Made(5001, spin, "0.006", 100), Made(7501, last, "0.002", 100)];
     });
@@ -44,7 +44,7 @@ public static class M2Replay {
             var (fromX, fromY, moves, stays) = (x, y, 6 + (int)(g.Next() % 25), (int)(g.Next() % 91));
             for (var i = 1; i <= moves + stays && inputs.Count < Ticks; i++) {
                 (x, y) = (fromX + ((toX - fromX) * Math.Min(i, moves) / moves), fromY + ((toY - fromY) * Math.Min(i, moves) / moves));
-                var bytes = new ByteWriter().U16((ushort)(short)x).U16((ushort)(short)y).U16(0).ToArray();
+                var bytes = new ByteWriter().U64((ulong)Fixed.FromSnorm16((short)x)).U64((ulong)Fixed.FromSnorm16((short)y)).U64(0).ToArray();
                 inputs.Add(new TickInput((ulong)inputs.Count + 1, null, Seq<Route>.Empty, x == 0 && y == 0 ? Seq<Command>.Empty : new[] { new Command(0, bytes) }, Seq<Sample>.Empty, Seq<Event>.Empty, Seq<Ack>.Empty));
             }
         }

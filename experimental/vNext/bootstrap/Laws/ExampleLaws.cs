@@ -34,14 +34,15 @@ public static class ExampleLaws {
           least(p = p) == 2222
           load(u32, p) == 3
         }
+        struct Stick { dir: fixed64x2 }
         fn held(p: ptr) -> Stick {
           add(u32, p, 1)
           return Stick(p + 8)
         }
         fn aimed(p: ptr) -> i64 { return round((held(p = p).dir * 2).y) + round((Stick(p + (8 & ~u64(add(u32, p, 1)))).dir * 2).y) }
         example {
-          let p = stack(16)
-          store(i16, p + 10, 32767)
+          let p = stack(24)
+          store(i64, p + 16, 65536)
           aimed(p = p) == 4
           load(u32, p) == 2
         }
