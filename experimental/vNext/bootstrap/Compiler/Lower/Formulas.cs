@@ -76,8 +76,9 @@ public sealed partial class Lowering {
         Value BelowZero(Number a) => Test(Cmp.Lt, a.High ?? a.Low, Integer((a.High ?? a.Low).Type, 0));
 
         // Evaluate a whole vector at a time: a broadcast, a call or a guarded arm must run only once.
-        Number[] Numerators(Formula f, bool finalAdd = false) {
-            var bits = Size(f.Bits);
+        Number[] Numerators(Formula f, bool finalAdd = false, bool unsignedPair = false) {
+            // A nonnegative final sum may use all 128 bits when its consumer reads them unsigned.
+            var bits = unsignedPair && f.Op is Form.Add or Form.Sub ? 128 : Size(f.Bits);
             switch (f.Op) {
                 case Form.Number: return [Num(f.Bounds.Low, bits)];
                 case Form.Read: {
@@ -140,7 +141,23 @@ public sealed partial class Lowering {
         Value ExactComparison(Comparison c) {
             var (x, y) = (Formula.Of(c.A), Formula.Of(c.B));
             var unit = x.With(y);
+            // A difference of signed words can miss a signed word by one bit.
+            // Subtract the smaller from the larger modulo 2^64 to keep every bit of its magnitude.
+            if (x is { Op: Form.Abs, A.Op: Form.Sub } && x.Unit == unit && y.Unit == unit
+                && x.A.Bits == 65 && y.Bits <= 64 && c.Op is Cmp.Gt or Cmp.Le
+                && Formula.Width(x.A.A.At(unit)) <= 64 && Formula.Width(x.A.B.At(unit)) <= 64) {
+                Value Word(Formula f) => Scale(Numerators(f)[0], f.Count(unit), 64).Low;
+                var (a, b, r) = (Word(x.A.A), Word(x.A.B), Word(y));
+                var gap = Op(Arith.Sub, Op(Arith.Max, a, b), Op(Arith.Min, a, b));
+                var outside = Test(Cmp.Gt, As(gap, U64), As(r, U64));
+                if (y.Bounds.Low < 0) outside = Op(Arith.Or, Test(Cmp.Lt, r, Integer(I64, 0)), outside);
+                return c.Op == Cmp.Gt ? outside : Test(Cmp.Eq, outside, Integer(PType.Bool, 0));
+            }
             var bits = Size(Math.Max(Formula.Width(x.At(unit)), Formula.Width(y.At(unit))));
+            if (bits == 192 && Unsigned(x.At(unit)) && Unsigned(y.At(unit))) {
+                Value Pair(Formula f) => As(Scale(Numerators(f, unsignedPair: true)[0], f.Count(unit), 128).Low, U128);
+                return Test(c.Op, Pair(x), Pair(y));
+            }
             Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
             return CompareNumbers(c.Op, Of(x), Of(y));
         }
@@ -233,6 +250,29 @@ public sealed partial class Lowering {
             }
         }
 
+        static bool Unsigned(Range bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
+
+        // Floor root of a pair, capped at the largest representable result. As in Vectors.root,
+        // dropping 2k bits leaves 63 or 64. The upper estimate misses by at most 2^k, so
+        // one Newton step leaves at most one to subtract.
+        Value FloorRoot(Value square) {
+            Value Unary(UnaryOp op, Value a) => Emit(v => new Pir.Unary(v, op, a), "root", U64);
+            var high = As(Op(Arith.Shr, square, 64), U64);
+            Value Large() {
+                var count = Op(Arith.Shr, Op(Arith.Sub, Integer(U64, 65), Unary(UnaryOp.Lzcnt, high)), 1);
+                var widened = As(count, U128);
+                var k = Emit(v => new Prove(v, widened, 1, 32, false), "shift", U128);
+                var top = As(Op(Arith.Shr, square, Op(Arith.Add, k, k, Mode.Proved)), U64);
+                var estimate = Op(Arith.Shl, As(Op(Arith.Add, Unary(UnaryOp.Isqrt, top), 1), U128), k);
+                var upper = Emit(v => new Prove(v, estimate, 1, BigInteger.One << 64, false), "upper", U128);
+                var mean = Op(Arith.Shr, Op(Arith.Add, upper, Op(Arith.Div, square, upper)), 1);
+                var q = As(As(mean, I64, ConvertOp.Narrow), U64);
+                return Take(Test(Cmp.Gt, Wide(q, q), square), Op(Arith.Sub, q, 1), q);
+            }
+            return Chosen(Test(Cmp.Eq, high, Integer(U64, 0)), Ty.U64,
+                () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()])[0];
+        }
+
         // For sqrt(N/D), first find floor(N/D) and retain the fraction. The integer part
         // must be q(q+1) for the fraction to matter, and then the boundary is exactly 1/4.
         Number Root(Number n, BigInteger divisor) {
@@ -241,15 +281,7 @@ public sealed partial class Lowering {
             if (whole.High is not null) {
                 square = Take(Test(Cmp.Gt, whole.High, Integer(I128, ulong.MaxValue)), Integer(U128, UInt128.MaxValue), square);
             }
-            var guess = new Variable("root", Ty.I64, VariableKind.Local, default);
-            now[guess] = [Integer(U64, 0), Integer(U64, 1L << 62)];
-            Loop([guess], 63, _ => { }, () => {
-                var values = now[guess];
-                var trial = Op(Arith.Or, values[0], values[1]);
-                now[guess] = [Take(Test(Cmp.Le, Wide(trial, trial), square), trial, values[0]), Op(Arith.Shr, values[1], 1)];
-            }, false, null);
-            var q = now[guess][0];
-            now.Remove(guess);
+            var q = FloorRoot(square);
             var edge = Wide(q, Op(Arith.Add, q, 1));
             var up = Test(Cmp.Gt, square, edge);
             if (!divisor.IsOne) {
@@ -272,7 +304,8 @@ public sealed partial class Lowering {
             var floor = conversion == ConvertOp.Floor;
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
             var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
-            var terms = supplied ?? Numerators(f, fast);
+            var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(Formula.Times(f.Bounds, step.N));
+            var terms = supplied ?? Numerators(f, fast, unsignedPair);
             var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
             var bits = Size(f.EndBits(step));
             if (divisor is not null) bits = Math.Max(bits, Size(Formula.Width(Formula.Times(divisor.Range, step.D))));
@@ -298,7 +331,7 @@ public sealed partial class Lowering {
                     }
                     return FixedWord(answer);
                 }
-                n = Scale(n, step.N, bits);
+                n = Scale(n, step.N, unsignedPair ? 128 : bits);
                 Number result;
                 if (root) result = Root(n, step.D);
                 else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, false);
