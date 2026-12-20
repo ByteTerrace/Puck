@@ -923,10 +923,8 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   if w.state == WorldState.preparing and w.candidate.state == CandidateState.ready {
     activate(host = host, node = &node, w = &w, now = now)
   }
-  // An offer for the very first tick is part of startup. Give the worker its turn before advancing.
-  if w.tick == w.resumed and w.scheduled != 0 and w.offer.at == wrap(w.resumed + 1) { return never }
   for i in 0..8 {
-    if w.state != WorldState.active { return never }
+    if w.state != WorldState.active or waits(node = &node, w = &w) { return never }
     let next = due(w = &w, g = &w.generations[min(w.current, 2)])
     if next > now { return next }
     // A stop or quit during the previous tick ends this batch, even if more ticks or worlds are due.
@@ -939,6 +937,14 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
     paced(w = &w, g = &w.generations[min(w.current, 2)], at = now, t = w.tick)
   }
   return next
+}
+
+// Whether the next tick has a scheduled switch that the worker has not answered yet, and the world waits for it. One with its first tick is part
+// of the start. A recording waits at any tick: it has no clock to keep, and under the old plan it would give other states than it has.
+fn waits(node: &State, w: &World) -> bool {
+  return w.scheduled != 0
+      and w.offer.at == wrap(w.tick + 1)
+      and (w.tick == w.resumed or length(tape(w = &w, node = &node)) != 0)
 }
 
 // A prepared first plan begins: the worker left the world at genesis.
@@ -1001,10 +1007,9 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
   if w.state == WorldState.preparing {
     first_plan(host = host, node = &node, w = &w, i = i)
   } else if w.scheduled != 0 {
-    let first = w.offer.at == wrap(w.resumed + 1)
     if not consider(host = host, node = &node, w = &w) { return }
     queue_boot(w = &w, i = i, remaining = wrap(w.scheduled - 1))
-    if first { ring_ticks(host = host, node = &node) }
+    ring_ticks(host = host, node = &node)      // its world may wait for this (waits)
     if w.scheduled != 0 and w.candidate.state == CandidateState.none { ring_worker(host = host, node = &node) }
   } else if w.offer.asked != w.offer.taken {
     if consider(host = host, node = &node, w = &w) { w.offer.taken = w.offer.asked }
@@ -1037,7 +1042,9 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
   }
   w.release = w.offer.release
   let busy = w.reserved != 0 or crowded(node = &node)
-  if w.scheduled != 0 and (w.tick >= w.offer.at or (busy and w.offer.at == wrap(w.resumed + 1))) {
+  let late = w.tick >= w.offer.at
+      or (busy and w.offer.at == wrap(w.resumed + 1) and length(tape(w = &w, node = &node)) == 0)
+  if w.scheduled != 0 and late {
     refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = Refusals.Why.missed)
     return true
   }

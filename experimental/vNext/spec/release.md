@@ -198,7 +198,8 @@ a recording from another federation, for no world crosses between two. List up t
 switches per family at strictly increasing positive ticks. A checkpoint must match the world and have its plan and
 snapshot in the store. Resume after its tick, skipping switches up to that tick. `--record` captures device worlds.
 
-Open: waiting for late preparation during replay. Today the node refuses the switch (`NOD15`) and continues on the old plan.
+A world that plays a recording waits before the tick of a switch until the plan is ready or refused, since it has no clock to keep. One that is
+played live goes on without it: the node refuses the switch (`NOD15`) and continues on the old plan.
 
 ### Selection and trial
 
