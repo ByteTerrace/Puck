@@ -224,8 +224,6 @@ public sealed partial class Selector {
 public sealed partial class Emitter {
     const Xmm X14 = Xmm.X14, X15 = Xmm.X15;
 
-    Xmm ReadPacked(Operand o, Xmm scratch) => Read(o, scratch);
-    Xmm TargetPacked(int define) => homes.Homes[define].InRegister ? (Xmm)homes.Homes[define].Number : X14;
     bool In(Operand o, Xmm r) => o.IsRegister && HomeOf(o) is { InRegister: true } h && (Xmm)h.Number == r;
     void Into(Xmm d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
 
@@ -251,7 +249,7 @@ public sealed partial class Emitter {
                 return;
             }
         }
-        var to = TargetPacked(o.Defines[0]);
+        var to = Target(o.Defines[0], X14);
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadWhole(to, At(u[0])); break;
             case PackedOp.Broadcast when u[0] is { IsConstant: true, Constant: 0 }: a.Whole(0xEF, to, to, to); break;
@@ -283,69 +281,53 @@ public sealed partial class Emitter {
             return;
         }
         switch (o.PackedOp) {
-            case PackedOp.Load: {
-                var d = TargetPacked(o.Defines[0]);
-                a.LoadAll(d, At(u[0]));
-                Write(o.Defines[0], d);
-                return;
-            }
             case PackedOp.Store:
-                a.StoreAll(At(u[0]), ReadPacked(u[1], X14));
+                a.StoreAll(At(u[0]), Read(u[1], X14));
                 return;
             case PackedOp.CpuLane:
-                a.Shuffle(X14, ReadPacked(u[0], X14), o.Number);
+                a.Shuffle(X14, Read(u[0], X14), o.Number);
                 a.Move(Rax, X14);
                 Write(o.Defines[0], Rax);
                 return;
             case PackedOp.Lane: {
                 var d = Target(o.Defines[0], Rax);
-                a.Lane(d, ReadPacked(u[0], X14), o.Number);
+                a.Lane(d, Read(u[0], X14), o.Number);
                 Write(o.Defines[0], d);
                 return;
             }
-            case PackedOp.Constant: {
-                var d = TargetPacked(o.Defines[0]);
-                if ((u[0].Constant | u[1].Constant) == 0) {
-                    a.Zero(d);
+        }
+        // What reads several operands after its first write is made in the scratch register.
+        var to = o.PackedOp is PackedOp.Broadcast or PackedOp.Build or PackedOp.Rnds2 or PackedOp.CpuId or PackedOp.Select ? X14 : Target(o.Defines[0], X14);
+        switch (o.PackedOp) {
+            case PackedOp.Load: a.LoadAll(to, At(u[0])); break;
+            case PackedOp.Shuffle: a.Shuffle(to, Read(u[0], X14), o.Number); break;
+            case PackedOp.Constant when (u[0].Constant | u[1].Constant) == 0: a.Zero(to); break;
+            case PackedOp.Constant:
+                a.Move(R10, u[0].Constant);
+                a.MoveWord(to, R10);
+                if (u[0].Constant == u[1].Constant) {
+                    a.Shuffle(to, to, 0b01_00_01_00);
                 } else {
-                    a.Move(R10, u[0].Constant);
-                    a.MoveWord(d, R10);
-                    if (u[0].Constant == u[1].Constant) {
-                        a.Shuffle(d, d, 0b01_00_01_00);
-                    } else {
-                        a.Move(R10, u[1].Constant);
-                        a.InsertWord(d, R10);
-                    }
+                    a.Move(R10, u[1].Constant);
+                    a.InsertWord(to, R10);
                 }
-                Write(o.Defines[0], d);
-                return;
-            }
+                break;
             case PackedOp.Broadcast:
-                a.Move(X14, Read(u[0], Rax));
-                a.Shuffle(X14, X14, 0);
-                Write(o.Defines[0], X14);
-                return;
+                a.Move(to, Read(u[0], Rax));
+                a.Shuffle(to, to, 0);
+                break;
             case PackedOp.Build:
-                a.Move(X14, Read(u[0], Rax));
+                a.Move(to, Read(u[0], Rax));
                 for (var k = 1; k < 4; k++) {
-                    a.Insert(X14, Read(u[k], Rax), k);
+                    a.Insert(to, Read(u[k], Rax), k);
                 }
-                Write(o.Defines[0], X14);
-                return;
-            case PackedOp.Shuffle: {
-                var d = TargetPacked(o.Defines[0]);
-                a.Shuffle(d, ReadPacked(u[0], X14), o.Number);
-                Write(o.Defines[0], d);
-                return;
-            }
-            case PackedOp.Rnds2: {
+                break;
+            case PackedOp.Rnds2:
                 // It reads its words from xmm0, which no value here lives in.
                 Into(Xmm.X0, u[2]);
-                Into(X14, u[0]);
-                a.Sha256(0xCB, X14, ReadPacked(u[1], X15));
-                Write(o.Defines[0], X14);
-                return;
-            }
+                Into(to, u[0]);
+                a.Sha256(0xCB, to, Read(u[1], X15));
+                break;
             case PackedOp.CpuId:
                 // It writes four registers: two are scratch, and the owners of the other two get them back.
                 a.Move(R10, Gpr.Rbx);
@@ -353,34 +335,40 @@ public sealed partial class Emitter {
                 ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
                 a.CpuId();
                 // SSE2: interleave the low dwords in each pair, then the two low qwords.
-                a.Move(X14, Rax);
+                a.Move(to, Rax);
                 a.Move(X15, Gpr.Rbx);
-                a.Packed(0x62, X14, X15); // punpckldq
+                a.Packed(0x62, to, X15); // punpckldq
                 a.Move(X15, Gpr.Rcx);
                 a.Move(Xmm.X0, Rdx);
                 a.Packed(0x62, X15, Xmm.X0);
-                a.Packed(0x6C, X14, X15); // punpcklqdq
+                a.Packed(0x6C, to, X15); // punpcklqdq
                 a.Move(Gpr.Rbx, R10);
                 a.Move(Gpr.Rcx, R11);
-                Write(o.Defines[0], X14);
-                return;
+                break;
             case PackedOp.Select: {
                 var (other, done) = (a.NewLabel(), a.NewLabel());
                 var c = Read(u[0], Rax);
                 a.Test(c, c);
                 a.Jump(Cc.Equal, other);
-                Into(X14, u[1]);
+                Into(to, u[1]);
                 a.Jump(done);
                 a.Bind(other);
-                Into(X14, u[2]);
+                Into(to, u[2]);
                 a.Bind(done);
-                Write(o.Defines[0], X14);
-                return;
+                break;
             }
+            default:
+                to = InPlace(o, to);
+                break;
         }
-        // The rest change their first operand. An align's is the later one, whose lanes come out above.
+        Write(o.Defines[0], to);
+    }
+
+    /// <summary>What changes its first operand: where that is made, which is the scratch register where the target holds what is still read.</summary>
+    Xmm InPlace(Operation o, Xmm to) {
+        var u = o.Uses;
+        // An align's first is the later one, whose lanes come out above.
         var (x, y) = o.PackedOp == PackedOp.Align ? (u[1], u[0]) : (u[0], u.Length > 1 ? u[1] : default);
-        var to = TargetPacked(o.Defines[0]);
         if (u.Length > 1 && o.PackedOp != PackedOp.Insert && In(y, to) && !In(x, to)) {
             if (o.PackedOp is PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max) {
                 (x, y) = (y, x);
@@ -404,16 +392,16 @@ public sealed partial class Emitter {
                 a.Packed(0x3800, to, X15);
                 break;
             case PackedOp.Insert: a.Insert(to, Read(u[1], Rax), o.Number); break;
-            case PackedOp.Msg1: a.Sha256(0xCC, to, ReadPacked(y, X15)); break;
-            case PackedOp.Msg2: a.Sha256(0xCD, to, ReadPacked(y, X15)); break;
-            case PackedOp.Align: a.Align(to, ReadPacked(y, X15), o.Number); break;
-            case PackedOp.Halves: a.Halves(to, ReadPacked(y, X15), o.Number); break;
+            case PackedOp.Msg1: a.Sha256(0xCC, to, Read(y, X15)); break;
+            case PackedOp.Msg2: a.Sha256(0xCD, to, Read(y, X15)); break;
+            case PackedOp.Align: a.Align(to, Read(y, X15), o.Number); break;
+            case PackedOp.Halves: a.Halves(to, Read(y, X15), o.Number); break;
             default:
                 a.Packed(o.PackedOp switch {
                     PackedOp.Add => 0xFE, PackedOp.Sub => 0xFA, PackedOp.Mul => 0x3840, PackedOp.And => 0xDB, PackedOp.Or => 0xEB, PackedOp.Xor => 0xEF, PackedOp.Min => 0x383B, _ => 0x383F,
-                }, to, ReadPacked(y, X15));
+                }, to, Read(y, X15));
                 break;
         }
-        Write(o.Defines[0], to);
+        return to;
     }
 }

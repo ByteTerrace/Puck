@@ -122,6 +122,7 @@ public static class Linker {
         var placed = new List<PlacedFunction>();
         var fixups = new List<Fixup>();
         var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
+        var stacks = new Dictionary<string, ulong>(StringComparer.Ordinal);
         foreach (var name in order) {
             while (text.Count % 16 != 0) {
                 text.Add(0xCC);
@@ -151,6 +152,9 @@ public static class Linker {
         return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
 
         ulong StackOf(string name) {
+            if (stacks.TryGetValue(name, out var known)) {
+                return known;
+            }
             var code = made[name];
             var deepest = code.Callees.Where(made.ContainsKey).Select(StackOf).DefaultIfEmpty(0UL).Max();
             if (functions.TryGetValue(name, out var f)) {
@@ -162,7 +166,7 @@ public static class Linker {
                     }
                 }
             }
-            return (ulong)code.FrameBytes + deepest;
+            return stacks[name] = (ulong)code.FrameBytes + deepest;
         }
     }
 
