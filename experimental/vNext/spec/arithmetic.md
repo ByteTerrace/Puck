@@ -122,6 +122,11 @@ the rounded results they produce.
   Where that axis is undefined, turn halfway about the unit vector along u crossed
   with its least aligned coordinate axis, breaking ties x then y then z.
 
+### Headings
+
+In `Headings` a rotation of the plane is a unit vector (x, y), the direction that positive x is turned to. `join` and `turn` are the complex product as it stands,
+with each of its products rounded, so a component is less than one step off. `join` does not normalize: after a million joins the length is 1 within 2·10⁻¹³.
+
 ## 3. Integers
 
 `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128`, two's complement of width `w` (128 bits is the widest integer), and `bool`

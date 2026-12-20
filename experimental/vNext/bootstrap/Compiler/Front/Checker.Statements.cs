@@ -130,10 +130,11 @@ public sealed partial class Checker {
         said.Clear();
         if (!flow.Dead && f.Result != Ty.None) {
             // A last call that gives what the function does is most plainly its result.
-            var fix = f.Body.Count == block.Nodes.Count && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
-                ? Insert(block.Nodes[^1].Span.Start, "return ")
-                : Insert(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), $" return {Zero(f.Result)} ");
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' gives {f.Result}, and this end of it gives nothing", fix);
+            var fix = block.Nodes is [.., { Kind: SyntaxKind.Call or SyntaxKind.Value } lastCall]
+                && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
+                ? Insert(lastCall.Span.Start, "return ")
+                : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(f.Result)} ");
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' must return {f.Result} on every path", fix);
         }
         foreach (var p in f.Parameters) {
             Retire(p);
@@ -211,28 +212,34 @@ public sealed partial class Checker {
     List<Statement>? before;
 
     /// <summary>Binds what a let or an assignment keeps. With an else after it, what it reaches is checked there and then, and the else leaves where it is not (spec/lang.md §11).</summary>
-    T Asking<T>(Syntax s, Ty result, Func<T> bind) {
-        if (s.Child(SyntaxKind.Block) is not { } block) {
-            return bind();
+    Statement? Asking(Syntax s, Ty result, List<Variable> mine) {
+        if (s.Child(SyntaxKind.Block) is { } block) {
+            failing = Otherwise(block, result);
+            ahead = [];
+        } else {
+            fallback = (s.Span.End, result);
         }
-        var (savedAhead, savedFailing) = (ahead, failing);
-        (ahead, failing) = ([], Otherwise(block, result));
-        var made = bind();
-        (before, ahead, failing) = (ahead, savedAhead, savedFailing);
+        var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
+        before ??= ahead;
+        (ahead, failing, fallback) = (null, null, null);
         return made;
     }
 
+    (int End, Ty Result)? fallback;
+
+    string Exit(Ty result) => loops > 0 ? "break" : showing || result == Ty.None ? "return" : $"return {Zero(result)}";
+
     /// <summary>What an else does, which leaves.</summary>
     Seq<Statement> Otherwise(Syntax block, Ty result) {
-        var (saved, savedAhead, savedFailing) = (flow, ahead, failing);
-        (ahead, failing, flow) = (null, null, flow.Clone());
+        var saved = flow;
+        flow = flow.Clone();
         otherwises++;
         var otherwise = Statements(block, result);
         otherwises--;
         if (!flow.Dead) {
-            Error("A011", block.Span, "this else goes on, and what stands before it has no value then; leave by return, break or continue", Insert(block.Span.End - 1, loops > 0 ? " break " : result == Ty.None ? " return " : $" return {Zero(result)} "));
+            Error("A011", block.Span, "this else must leave before the missing value is used; return, break or continue", Stand(Span.At(block.Span.End - 1), $" {Exit(result)} "));
         }
-        (flow, ahead, failing) = (saved, savedAhead, savedFailing);
+        flow = saved;
         return otherwise;
     }
 
@@ -306,8 +313,7 @@ public sealed partial class Checker {
             return null;
         }
         switch (s.Kind) {
-            case SyntaxKind.Let or SyntaxKind.Var: return Asking(s, result, () => Local(s, mine));
-            case SyntaxKind.Assign: return Asking(s, result, () => Assign(s));
+            case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: return Asking(s, result, mine);
             case SyntaxKind.If: return If(s, result);
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);
@@ -392,7 +398,7 @@ public sealed partial class Checker {
             Error("T011", valueNode!.Value.Span, $"{whole} lives in state or memory; use next on a stream or index an array in place", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
-            Error("T026", valueNode!.Value.Span, $"a var may name another place on another way through the code, and {place} names one for good; keep it by let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
+            Error("T026", valueNode!.Value.Span, $"a {place} must keep referring to the same place; use let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
             value = UnknownValue;
         }
         if (value is { Type: var none } && none == Ty.None) {
@@ -476,7 +482,6 @@ public sealed partial class Checker {
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
         if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref { Target.InPlace: true }) {
-            Node(left.Span, "it writes memory");
             return Copied(Bind(left, null), left, right);
         }
         var target = Target(left, s);
@@ -507,11 +512,11 @@ public sealed partial class Checker {
     /// <summary>An assignment to a place in memory, through a reference or a struct over an address.</summary>
     Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
         if (place.Only) {
-            Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            Error("N011", left.Span, $"'{left.Text}' comes from a read-only view; pass a writable view with &[T] to change it", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (place.Type == Ty.Stream) {
-            Error("T011", left.Span, $"{place.Type} lives in place; draw with next or assign individual members", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            Error("T011", left.Span, "a stream advances only through next; give each stream its own field", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
@@ -762,11 +767,16 @@ public sealed partial class Checker {
         }
         var nth = ++current.Loops;
         var typed = ResultNode(s);
-        var parts = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.Block)).ToList();
+        var parts = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).ToList();
         if (parts.Count < 2) {
             return null;
         }
         Ty? type = typed is { } t ? Type(t) : null;
+        if (typed is { } annotation && type is { IsUnknown: false } && type.Scalar?.IsInt != true) {
+            Error("T001", annotation.Span, $"a loop counter needs a whole number, but this declares {type}; omit the type to infer it from the bounds",
+                Replace(new Span(n.End, annotation.Span.End), ""));
+            return null;
+        }
         Expr first, end;
         if (type is null && Flexible(parts[0]) && Flexible(parts[1])) {
             type = EitherNegative(parts[0], parts[1]) ? Ty.I32 : Ty.U32;
@@ -810,6 +820,8 @@ public sealed partial class Checker {
             Expr As(Expr e) => wide ? new Cast(Ty.I64, ConvertOp.Convert, e) : e;
             asked = [one, other];
             asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound))), Past(s, nth, result), Seq<Statement>.Empty));
+        } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
+            Otherwise(s.Nodes[^2], result);
         }
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
@@ -839,7 +851,7 @@ public sealed partial class Checker {
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
-            const string why = "it has a loop without a bound";
+            const string why = "it can wait indefinitely in an unbounded loop";
             if (where != Where.Function) {
                 Error(where == Where.Shader ? "E003" : "E002", s.Nodes[1].Span, "a tick and a shader always end, so each loop of theirs has a bound", Replace(s.Nodes[1].Span, "bound 64"));
             }
@@ -878,12 +890,10 @@ public sealed partial class Checker {
             if (result is Ty.Maybe maybe) {
                 flow.Dead = true;
                 if (node is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null) {
-                    flow.Dead = true;
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
                 var given = Coerce(Bind(node, maybe.Of), maybe.Of, node.Span);
-                flow.Dead = true;
                 if (given.Type.IsUnknown) {
                     return null;
                 }

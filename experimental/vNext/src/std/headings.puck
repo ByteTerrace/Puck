@@ -1,0 +1,68 @@
+/// Directions in the plane, which are its rotations too: a unit vector (x, y) is the turn from positive x toward
+/// positive y that leads to it.
+module Headings
+import Angles
+import Vectors
+
+/// The heading at an angle in turns from positive x.
+export fn about(turns: unit64) -> unit64x2 { return (Angles.cos(turns = turns), Angles.sin(turns = turns)) }
+
+example {
+  let h = about(turns = 0.25)
+  h.x == 0 and h.y == 1
+}
+
+/// The heading at an angle, in a shader.
+export fn about(turns: float32) -> float32x2 { return (Angles.cos(turns = turns), Angles.sin(turns = turns)) }
+
+/// The turn that undoes `h`.
+export fn inverse(h: unit64x2) -> unit64x2 { return (h.x, -h.y) }
+
+example {
+  let h = inverse(h = (0, 1))
+  h.x == 0 and h.y == -1
+}
+
+/// The turn that undoes `h`, in a shader.
+export fn inverse(h: float32x2) -> float32x2 { return (h.x, -h.y) }
+
+/// Both turns, one after the other; which comes first makes no difference.
+export fn join(a: unit64x2, b: unit64x2) -> unit64x2 { return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x) }
+
+example {
+  let half = join(a = (0, 1), b = (0, 1))
+  half.x == -1 and half.y == 0
+}
+
+/// Both turns, in a shader.
+export fn join(a: float32x2, b: float32x2) -> float32x2 { return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x) }
+
+/// A vector turned by `h`.
+export fn turn(h: unit64x2, v: fixed64x2) -> fixed64x2 { return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y) }
+
+example {
+  let v = turn(h = (0, 1), v = (3, 1))
+  v.x == -1 and v.y == 3
+}
+
+/// A vector turned by `h`, in a shader.
+export fn turn(h: float32x2, v: float32x2) -> float32x2 { return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y) }
+
+/// The turn that leads from the direction of `a` to that of `b`, or none where either is no direction.
+export fn between(a: fixed64x2, b: fixed64x2) -> unit64x2? {
+  let from = Vectors.unit(v = a) else { return none }
+  let to = Vectors.unit(v = b) else { return none }
+  return join(a = inverse(h = from), b = to)
+}
+
+example {
+  let h = between(a = (2, 0), b = (0, 7)) else { return }
+  h.x == 0 and h.y == 1
+}
+
+/// The turn that leads from the direction of `a` to that of `b` in a shader, or none where either is no direction.
+export fn between(a: float32x2, b: float32x2) -> float32x2? {
+  let from = Vectors.unit(v = a) else { return none }
+  let to = Vectors.unit(v = b) else { return none }
+  return join(a = inverse(h = from), b = to)
+}

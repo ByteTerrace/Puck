@@ -19,29 +19,25 @@ public static class Composer {
     /// running one is enough.
     /// </summary>
     public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics) {
+        var made = Make(world, modules, predecessors, diagnostics);
+        if (made is null) return null;
+        var plan = made.Plan;
+        plan.Validate();
+        plan.CheckLayouts(made.Layout);
         try {
-            var made = Make(world, modules, predecessors, diagnostics);
-            if (made is not null) {
-                made.Plan.Validate();
-                made.Plan.CheckLayouts(made.Layout);
-                if (world.Node is null) {
-                    Budgets.CheckCpu(world.Name, made.Plan, predecessors.Select(p => p.Plan), made.Layout);
-                    Budgets.CheckGpu(world.Name, made.Plan);
-                }
-                Binding.Check(made.Plan, d => modules.Values.First(m => m.Image == d).Code!);
+            if (world.Node is null) {
+                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), made.Layout);
+                Budgets.CheckGpu(world.Name, plan);
             }
-            return made;
         } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
-            var (what, plan) = (r.Code == "BUD01" ? "cpu" : "gpu", Make(world, modules, predecessors, new Diagnostics())!.Plan);
-            var need = what == "gpu" ? Budgets.GpuNeed(plan) : Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => Known(d, modules, predecessors, world));
+            var (what, need) = r.Code == "BUD01" ? ("cpu", plan.Budget.CpuNeed) : ("gpu", plan.Budget.GpuNeed);
             var item = world.Syntax.Child(SyntaxKind.Budget)!.Value.All(SyntaxKind.BudgetItem).First(b => Checker.NameOf(b, 0) == what);
             diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"{what} {(need + 1023) / 1024} KiB"));
             return null;
         }
+        Binding.Check(plan, d => modules.Values.First(m => m.Image == d).Code!);
+        return made;
     }
-
-    static LayoutDescriptor Known(Digest d, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, WorldSymbol world) =>
-        modules.Values.Select(m => m.State).Append(StickLayout).Append(WorldBlock(world).Layout).FirstOrDefault(l => l.Hash == d) ?? predecessors.First(p => p.Layouts.ContainsKey(d)).Layout(d);
 
     static readonly LayoutDescriptor StickLayout = new(LayoutRule.State, (StructType)Ty.Stick.ToLayout());
 
@@ -170,7 +166,7 @@ public static class Composer {
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, stick, (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)StickLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
-                world.Instances.Aggregate(0UL, (sum, i) => sum + modules[i.Module].Operations), FrameOperations(frame),
+                world.Instances.Aggregate(0UL, (sum, i) => sum + modules[i.Module].Operations), 5UL * (ulong)(frame?.Passes.Count ?? 0),
                 world.Instances.Select(i => modules[i.Module].Stack).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });
@@ -204,11 +200,6 @@ public static class Composer {
     /// <summary>The module, among these and those they call, that has no image because it imports from the OS. One whose types or constants alone are used is in no image.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>
         m.Code is null ? m.Name : m.Pir!.Externals.Select(e => e.Library).Distinct().Where(modules.ContainsKey).Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
-
-    /// <summary>
-    /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end.
-    /// </summary>
-    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : 5 * (ulong)f.Passes.Count;
 
     // ---- the frame
 

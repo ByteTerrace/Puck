@@ -8,6 +8,8 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | [Angles](angles.puck) | `sin`, `cos`, `sincos` and `of` (a vector's angle) in `unit64` turns. `sincos_half` keeps the extra half step for rotations. |
 | [Vectors](vectors.puck) | `dot`, `cross`, `magnitude`, `distance`, `within`, `unit` and `mix` in the plane. Append `3` for space. `within` compares squared distances. `unit` returns `unit64` components. |
 | [Rotations](rotations.puck) | `about`, `join`, `inverse`, `between` and `turn` use `unit64x4` quaternions. `turn` rounds each `fixed64` coordinate once. [Arithmetic](../../spec/arithmetic.md) gives the rounding rules and the built-in roots `isqrt` and `sqrt`. |
+| [Boxes](boxes.puck) | Boxes along the axes: do two `overlap`, does one hold a point (`holds`) or a box (`holds_box`), `joined`, `grown`, `cut`, and the part of a way that is in one (`crossed`). Touching counts. Append `3` for space. The [court](../../worlds/court/court.puck) has a ball among bricks. |
+| [Headings](headings.puck) | `about`, `inverse`, `join`, `turn` and `between` in the plane. A heading is a `unit64x2`: a unit vector and the rotation that leads to it from positive x, so `Vectors.unit` gives one. |
 | `Bits` | Fermat and every-third-block masks, two- and three-way spreading and gathering, leading-bit comparison, spans between marks and power-of-two capacities |
 | `Chance` | `hash2` and `hash3` key signed lattice coordinates by a seed. Give `below`, `between` or `chance` a word from either hash or a tick's `next(sea)` (spec/arithmetic.md §4). |
 | `Views` | copies, comparisons and order of bytes whose view says how many they are |
@@ -22,7 +24,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `on_curve` for a key, `check_signature` for a signature before any arithmetic, then `verify` |
 
-In a shader the same names of Angles, Vectors and Rotations take and give `float32`, but for `raw_dot4`. Each device rounds them its own way.
+In a shader the same names of Angles, Vectors, Rotations and Headings take and give `float32`, but for `raw_dot4`. Each device rounds them its own way.
 
 The [marks world](../../worlds/marks/marks.puck) calls both `Chance` and `Bits` from a tick. From the vNext root run
 `puckc compose worlds/marks src/std/bits.puck src/std/draws.puck --out out/marks`. The plan binds imported functions
