@@ -26,9 +26,9 @@ sealed partial class Flow {
     /// <summary>What a name may be where nothing is proved of it.</summary>
     static Range Unproved(Variable v, int leaf) => LeafRanges(v.Type).ElementAt(leaf);
 
-    /// <summary>Learns that <c>a + k &lt;= b</c>. Of a name and itself it would say nothing, or be of the name's last value.</summary>
+    /// <summary>Learns that <c>a + k &lt;= b</c>. Of a name and itself, or so many times itself, it would say nothing, or be of the name's last value.</summary>
     public void Learn(Term a, BigInteger k, Term b) {
-        if (a != b) {
+        if (a != b && !(a.Root == b.Root && (a.Leaf < 0 || b.Leaf < 0))) {
             facts[(a, b)] = facts.TryGetValue((a, b), out var known) ? BigInteger.Max(known, k) : k;
         }
     }
