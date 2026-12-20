@@ -90,13 +90,21 @@ public static class Bodies {
 
     /// <summary>
     /// What a module's text names in others, each with the hash of how it is declared there. The checker reads no more of them, so a new export that
-    /// nobody names checks nobody again. A name before a dot that is a module's and not imported is asked for too: it is refused.
+    /// nobody names checks nobody again. A name before a dot that is a module's and not imported is asked for too: it is refused. One that has an
+    /// input from a module asks for all of its interface. What <paramref name="examples"/> ask for is told apart, since no product is made of them.
     /// </summary>
-    public static IEnumerable<(string Name, Digest Declared)> Asked(Syntax module, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> known) {
+    public static IEnumerable<(string Name, Digest Declared)> Asked(Syntax module, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> known, bool examples = false) {
         var (tree, seen) = (module.Tree, new HashSet<string>(StringComparer.Ordinal));
+        var asides = module.All(SyntaxKind.Example).ToList();
         string Text(int token) => tree.TokenAt(token) is var t ? tree.Source.Text.Substring(t.Start, t.Length) : "";
+        foreach (var owner in examples ? [] : Checker.OwnersOf(module).Where(imports.ContainsKey)) {
+            yield return ($"asks {owner}", imports[owner].Hash);
+        }
         for (var i = module.First; i + 2 < module.End; i++) {
             if (tree.TokenAt(i).Kind != TokenKind.Name || tree.TokenAt(i + 1).Kind != TokenKind.Dot) {
+                continue;
+            }
+            if (asides.Any(a => a.First <= i && i < a.End) != examples) {
                 continue;
             }
             var (home, name) = (Text(i), Text(i + 2));

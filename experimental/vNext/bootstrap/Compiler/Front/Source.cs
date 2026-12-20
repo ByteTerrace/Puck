@@ -7,8 +7,8 @@ public readonly record struct Span(int Start, int End) {
     public static Span At(int position) => new(position, position);
 }
 
-/// <summary>A source file: its path as the module names it (relative, <c>/</c>-separated) and its text.</summary>
-public sealed class Source {
+/// <summary>A source file: its path as the module names it (relative, <c>/</c>-separated) and its text. Two that say the same are the same one.</summary>
+public sealed class Source : IEquatable<Source> {
     /// <summary>The longest source, in characters: every stage's memory follows from it.</summary>
     public const int MostCharacters = 1 << 20;
 
@@ -38,6 +38,12 @@ public sealed class Source {
     public bool Standard { get; init; }
     public string Text { get; }
     public string Slice(Span s) => Text[s.Start..s.End];
+
+    public bool Equals(Source? other) => ReferenceEquals(this, other) || other is not null && Path == other.Path && Standard == other.Standard && Text == other.Text;
+    public override bool Equals(object? other) => Equals(other as Source);
+    public override int GetHashCode() => HashCode.Combine(Path, Text.Length);
+    public static bool operator ==(Source? a, Source? b) => a is null ? b is null : a.Equals(b);
+    public static bool operator !=(Source? a, Source? b) => !(a == b);
 
     /// <summary>The line and column of a position, both from 1.</summary>
     public (int Line, int Column) Position(int at) {

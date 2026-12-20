@@ -165,11 +165,11 @@ public sealed partial class Checker {
     Expr Known(Syntax s, string home, InterfaceExport export, Seq<Expr> args) {
         var name = $"{home}.{export.Name}";
         return Known(s, name, export.Result, args, () => Bars(home, export.Name, export.Effect) is { } why ? (null, why)
-            : (Elsewhere(home, export.Name) is { } there ? Bodies.Linked(there, [export.Name], others!.GetValueOrDefault) : null, null));
+            : (CodeOf(home, export.Name) is { } there ? Bodies.Linked(there, [export.Name], others!.GetValueOrDefault) : null, null));
     }
 
     /// <summary>The module of a function that a constant calls, which the constant then rests on; null where that has no code here, since it does not check.</summary>
-    Module? Elsewhere(string home, string function) {
+    Module? CodeOf(string home, string function) {
         if (others?.GetValueOrDefault(home) is not { } there) {
             return null;
         }
@@ -213,7 +213,7 @@ public sealed partial class Checker {
         if (calls.Select(c => Bars(c.Library!, c.Symbol, c.Effect)).FirstOrDefault(w => w is not null) is { } bar) {
             return (null, bar);
         }
-        return (calls.Count(c => Elsewhere(c.Library!, c.Symbol) is null) > 0 ? null : Bodies.Linked(Lowering.Only(module, all), [f.Name], name => others?.GetValueOrDefault(name)), null);
+        return (calls.Count(c => CodeOf(c.Library!, c.Symbol) is null) > 0 ? null : Bodies.Linked(Lowering.Only(module, all), [f.Name], name => others?.GetValueOrDefault(name)), null);
     });
 
     /// <summary>
@@ -300,9 +300,26 @@ public sealed partial class Checker {
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i]) : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
+
+    /// <summary>Whether <c>&amp;state</c> stands here for the state of the tick's module, and no name of the module's own does.</summary>
+    bool IsOwnState(Syntax s) => s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] } && where == Where.Tick && Find("state") is null;
+
+    /// <summary>The tick's own state for a function that takes it: what was proved of its fields is of their last values, for the function may write them.</summary>
+    Expr StateGiven(Syntax s, Ty want) {
+        if (OwnState() is not { IsBroken: false } state || want != new Ty.Ref(state)) {
+            return want.IsUnknown ? UnknownValue : Bad("T036", s.Span, OwnState() is null ? "this module has no state" : $"this parameter is {want}, and &state goes to one that is &State", Stand(s.Span, Zero(want)));
+        }
+        if (behind > 0) {
+            return Bad("T036", s.Span, "a call that may change this module's state stands by itself, not behind and, or, then or else; give its answer a name with let first", Stand(s.Span, Zero(want)));
+        }
+        foreach (var f in module.Fields.Where(f => !f.Variable.Type.InPlace)) {
+            flow.Forget(f.Variable);
+        }
+        return new OwnState(want);
+    }
 
     Expr ForeignCall(Syntax s, ExternalSymbol e) {
         var types = e.Parameters.ToList();
@@ -352,31 +369,12 @@ public sealed partial class Checker {
             if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {
                 return UnknownValue;
             }
-            var export = import.Exports.FirstOrDefault(x => x.Name == name + FunctionSymbol.Float) is { } twin && Floated(s) ? twin : import.Exports.FirstOrDefault(x => x.Name == name);
-            if (export is null || name is "tick") {
-                return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
-            }
-            var types = export.Parameters.ToList();
-            if (!Counted(s, $"{left.Text}.{name}", types.Count, types, names: export.Names) || !ByName(s, $"{left.Text}.{name}", export.Names)) {
-                return UnknownValue;
-            }
-            var args = Arguments(s, types);
-            if (where == Where.Constant && args is not null && !export.Result.IsUnknown && !diagnostics.Any) {
-                Noted(member.Span, left.Text, name, null, Uses.Calls);
-                return Known(s, left.Text, export, args);
-            }
-            var symbol = new ExternalSymbol($"{left.Text}.{export.Name}", Convention.Puck, left.Text, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
-            Use(symbol);
-            Noted(member.Span, left.Text, name, null, Uses.Calls);
-            current.OutsideCalls.Add((symbol, s.Span));
-            current.Effect |= export.Effect;
-            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
-            if (!Effect.Sim.HasFlag(export.Effect)) {
-                current.Beyond ??= (s.Span, $"'{symbol.Name}' does more than compute from what it is given");
-            }
-            return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
+            return Elsewhere(s, callee, member, import, left.Text, null);
         }
         var host = Bind(left, null);
+        if (host.Type is Ty.Owner owner) {
+            return imports.GetValueOrDefault(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host) : UnknownValue;
+        }
         if (host.Type != Ty.Host) {
             return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
         }
@@ -399,6 +397,44 @@ public sealed partial class Checker {
         Noted(member.Span, "host", name, null, Uses.Calls);
         var given = Arguments(s, want);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
+    }
+
+    /// <summary>A call of a function that another module exports; one that is asked takes the state of the instance <paramref name="own"/> first.</summary>
+    Expr Elsewhere(Syntax s, Syntax callee, Token member, ModuleInterface import, string from, Expr? own) {
+        var name = callee.TextOf(member);
+        var export = import.Exports.FirstOrDefault(x => x.Name == name + FunctionSymbol.Float) is { } twin && Floated(s) ? twin : import.Exports.FirstOrDefault(x => x.Name == name);
+        if (export is null || name is "tick") {
+            return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
+        }
+        // The input stands for the state that the function takes first.
+        var asks = !module.Raw && export.Parameters.FirstOrDefault() == new Ty.Owner(from);
+        if (asks != (own is not null)) {
+            return Bad("T036", callee.Span, asks ? $"'{from}.{name}' is asked of an instance; take it as an input, 'input {from.ToLowerInvariant()}: {from}', and write {from.ToLowerInvariant()}.{name}(...)"
+                : $"'{name}' takes no state of '{from}'; call it as {from}.{name}(...)", asks ? Stand(s.Span, Zero(export.Result)) : Replace(callee.Nodes[0].Span, from));
+        }
+        var types = export.Parameters.Skip(asks ? 1 : 0).ToList();
+        var names = !asks || export.Names is not { } all ? export.Names : new Seq<string>(all.Skip(1));
+        if (!Counted(s, callee.Text, types.Count, types, names: names) || !ByName(s, callee.Text, names)) {
+            return UnknownValue;
+        }
+        var args = Arguments(s, types);
+        if (asks && args is { } given) {
+            args = new Seq<Expr>(given.Prepend(own!));
+        }
+        if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !diagnostics.Any) {
+            Noted(member.Span, from, name, null, Uses.Calls);
+            return Known(s, from, export, args);
+        }
+        var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
+        Use(symbol);
+        Noted(member.Span, from, name, null, Uses.Calls);
+        current.OutsideCalls.Add((symbol, s.Span));
+        current.Effect |= export.Effect;
+        current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
+        if (!Effect.Sim.HasFlag(export.Effect)) {
+            current.Beyond ??= (s.Span, $"'{symbol.Name}' does more than compute from what it is given");
+        }
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
     }
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));

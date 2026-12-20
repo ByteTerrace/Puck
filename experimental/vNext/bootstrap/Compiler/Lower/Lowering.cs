@@ -52,8 +52,8 @@ public sealed partial class Lowering {
 
     Module Module() {
         var all = new List<Function>();
-        if (module.Tick is { } tick) {
-            all.Add(Simulation(tick));
+        foreach (var simulated in new[] { module.Tick, module.Begin }.OfType<FunctionSymbol>()) {
+            all.Add(Simulation(simulated));
         }
         foreach (var f in module.Functions) {
             all.Add(Plain(f));
@@ -104,13 +104,13 @@ public sealed partial class Lowering {
         }
         foreach (var input in module.Inputs) {
             var at = b.Emit(v => new Load(v, env, 24 + 8 * input.Index), input.Name, PType.Ptr);
-            b.Set(input, b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
+            b.Set(input, input.Type is Ty.Owner ? [at] : b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
         }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
             b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
         }
-        return b.Finish("tick", Seq<PType>.Empty, Effect.Sim, []);
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []);
     }
 
     /// <summary>migrate(old, new, env) -> u32: every field from the old block into the new one; 0 accepts.</summary>
@@ -248,6 +248,8 @@ public sealed partial class Lowering {
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
             Emit(v => new Load(v, at, field < 0 ? RecordOffset(layout, i) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? layout.Root.Fields[i].Key : layout.Root.Fields[field].Key, t))];
 
+        sealed record Evaluated(Ty Type, Value[] Values) : Expr(Type);
+
         static int RecordOffset(LayoutDescriptor layout, int leaf) => ModuleSymbol.OffsetOf(layout, leaf, 0);
 
         public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
@@ -310,11 +312,24 @@ public sealed partial class Lowering {
             return false;
         }
 
+        /// <summary>The state fields that a tick keeps as values until it ends.</summary>
+        IEnumerable<FieldSymbol> Plain => owner.module.Fields.Where(f => !f.Variable.Type.InPlace);
+
+        static IEnumerable<Expr> Expressions(Statement s) => s switch {
+            Store x => [x.Value], Branch x => [x.Condition], Count x => [x.First, x.Last], Repeat x => [x.Condition], Leave { Value: { } value } => [value],
+            Do x => [x.Call], MemoryWrite x => [x.At, x.Value], _ => [],
+        };
+        static bool GivesState(Expr e) => e is OwnState || Escapes.Children(e).Any(GivesState) || e is Sequence q && q.First.Any(Gives);
+        static bool Gives(Statement s) => Expressions(s).Any(GivesState) || Inside(s).Any(Gives);
+
         public bool Writes(Seq<Statement> list, Variable v) => Written(list).Contains(v);
 
         HashSet<Variable> Written(IEnumerable<Statement> list) {
             var set = new HashSet<Variable>();
             void Visit(Statement s) {
+                if (Expressions(s).Any(GivesState)) {
+                    set.UnionWith(Plain.Select(f => f.Variable));
+                }
                 switch (s) {
                     case Store x: set.Add(x.Place.Root); break;
                     case Leave { Discards: true }:
@@ -791,6 +806,19 @@ public sealed partial class Lowering {
                     return [ShownAs(s.Stored, s.At, from.At, from.Past, s.Less is { } less ? Placed(less) : null)];
                 }
                 case Shading s: return [Shaded(s)];
+                case Invoke i when i.Args.Any(a => a is OwnState): {
+                    var args = i.Args.Select(a => (Expr)(a is OwnState ? a : new Evaluated(a.Type, Eval(a)))).ToArray();
+                    foreach (var f in Plain) {
+                        StoreAll(owner.module.State!, f.Variable.Index, Get(f.Variable), State!);
+                    }
+                    var answer = Call(i with { Args = args });
+                    foreach (var f in Plain) {
+                        Set(f.Variable, LoadAll(owner.module.State!, f.Variable.Index, f.Variable.Type, State!));
+                    }
+                    return answer;
+                }
+                case OwnState: return [State!];
+                case Evaluated v: return v.Values;
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
             }
