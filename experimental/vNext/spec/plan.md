@@ -29,7 +29,7 @@ options     = ""   (v1)
 - **Interfaces** (`PUCKIFC` version 6) hash the module name followed by a byte for raw status. Zero means ordinary,
   one means raw (including a platform contract), and two means a raw implementation of an ordinary contract.
   For binding only, two becomes zero so every implementation binds by its declaration. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
-  constants, ordered signatures, effects and operation and stack classes (`budget.md` §2). An export's position gives
+  constants, ordered signatures, effects and time and stack classes (`budget.md` §2). An export's position gives
   its ordinal. A declared interface hashes its declaration alone, including its name and cost classes. Implementers
   bind by that hash and must match function order and signatures, permitted effects and cost bounds. Composition
   binds to the unique instanced implementation (`W012`), and mapping checks the interface hash (`PKM22`).
