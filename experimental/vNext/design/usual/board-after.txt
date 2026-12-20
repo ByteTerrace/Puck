@@ -165,7 +165,7 @@ Views.before                     16.9 + 1.1 each     16.9 + 1.1 each
 Views.blank                      14.9 + 0.6 each     14.9 + 0.6 each
 Views.clear                      2.6 + 0.6 each      2.6 + 0.6 each
 Views.copy                       6.9 + 0.6 each      6.9 + 0.6 each
-Views.copy usual                 13.1                6.9 + 0.6 each  jumps 0.09 0.00 1.00 0.44 1.00 0.18 0.16 0.21 0.50 0.48, turns 59.2
+Views.copy usual                 10.0                6.9 + 0.6 each  jumps 0.12 0.00 1.00 0.61 1.00 0.27 0.32 0.18 0.52 0.29, turns 32.3
 Views.equal                      8.6 + 0.9 each      8.6 + 0.9 each
 Views.equal usual                3.7                 8.6 + 0.9 each  jumps 0.00 1.00 0.00 1.00 1.00 0.00
 Wholes.align_down for u64        5.4                 13.1
@@ -199,7 +199,7 @@ world shoal                      94.9                102.6
 world slice                      14.0                14.0
 world stroll                     38.6                48.0
 Texts.put usual                  10.6                10.6 + 0.6 each, new
-Views.copy usual                 13.1                6.9 + 0.6 each, new
+Views.copy usual                 10.0                6.9 + 0.6 each, new
 Views.equal usual                3.7                 8.6 + 0.9 each, new
 Wholes.align_down usual          0.3                 0.3, new
 0 usually slower and 0 faster than in spec/prices.txt; 0 changed only at the longest

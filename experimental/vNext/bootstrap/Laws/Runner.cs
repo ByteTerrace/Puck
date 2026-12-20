@@ -35,6 +35,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/examples", ExampleLaws.Hold),
+            new("usual/records", CallRecordLaws.Hold, Within: 180),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
@@ -67,6 +68,10 @@ public static class Runner {
         try {
             if (args is ["--keep"]) {
                 AcceptedLaws.Keep();
+                return 0;
+            }
+            if (args is ["--record"]) {
+                CallRecordLaws.Record();
                 return 0;
             }
             _ = Scratch.Run;
