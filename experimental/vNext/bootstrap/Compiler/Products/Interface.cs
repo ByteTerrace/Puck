@@ -68,9 +68,16 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
-                    table.U8(3).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
+                    var begins = r.Members.Any(m => m.Start is not null);
+                    table.U8(begins ? 10 : 3).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
                     foreach (var (m, type) in r.Members.Zip(members)) {
                         WriteNames(table.Str(m.Name).U32(type), m.Was);
+                        if (begins) {
+                            table.U8(m.Start is null ? 0 : 1);
+                            foreach (var lane in (m.Start ?? Seq<Seq<UInt128>>.Empty).SelectMany(l => l)) {
+                                table.U64((ulong)lane).U64((ulong)(lane >> 64));
+                            }
+                        }
                     }
                     WriteNames(table, r.Retired);
                     break;
@@ -195,11 +202,24 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes));
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
-            case 3: {
+            case var form and (3 or 10): {
                 var (home, name) = (Home(r.Str("struct's module", "PLN99")), r.Str("struct's name", "PLN99"));
                 var members = new List<Ty.Member>();
                 for (var n = r.U32("member count"); n > 0; n--) {
-                    members.Add(new Ty.Member(r.Str("member's name", "PLN99"), At(ref r, table), ReadNames(ref r)));
+                    var member = new Ty.Member(r.Str("member's name", "PLN99"), At(ref r, table), ReadNames(ref r));
+                    if (form == 10 && r.U8("whether a member has a default") == 1) {
+                        var start = new List<Seq<UInt128>>();
+                        foreach (var leaf in member.Type.Leaves) {
+                            var lanes = new UInt128[leaf.Lanes];
+                            for (var k = 0; k < lanes.Length; k++) {
+                                var low = r.U64("a default");
+                                lanes[k] = new UInt128(r.U64("a default"), low);
+                            }
+                            start.Add(lanes);
+                        }
+                        member = member with { Start = start.ToArray() };
+                    }
+                    members.Add(member);
                 }
                 return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home);
             }

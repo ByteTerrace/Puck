@@ -287,13 +287,25 @@ public sealed partial class Checker {
             if (members.Any(x => x.Name == m.TextOf(mn))) {
                 Error("N002", mn.Span, $"'{m.TextOf(mn)}' already names a member of '{name}'; names are distinct", Replace(mn.Span, m.TextOf(mn) + "2"));
             } else {
-                members.Add(new Ty.Member(m.TextOf(mn), type, EarlierNames(m)));
+                members.Add(new Ty.Member(m.TextOf(mn), type, EarlierNames(m)) { Start = Begin(m, type, m.TextOf(mn)) });
             }
         }
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, $"struct '{name}' has no members", Insert(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
         return new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+    }
+
+    /// <summary>What a member says that it begins as.</summary>
+    Seq<Seq<UInt128>>? Begin(Syntax m, Ty type, string name) {
+        if (m.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is not { } value || type.IsBroken) {
+            return null;
+        }
+        if (type.InPlace || type.Held is null && type is not Ty.Record) {
+            Error("A004", value.Span, type.InPlace ? $"{type} holds an array or a stream, which begins as its elements do" : $"{type} names memory, which no default has", Stand(new Span(m.Nodes[0].Span.End, value.Span.End), ""));
+            return null;
+        }
+        return ConstantExpression(value, type, $"the default of '{name}'") is { Type.IsUnknown: false } known ? new Seq<Seq<UInt128>>(Constants(known, type)) : null;
     }
 
     static Seq<string> EarlierNames(Syntax item) => item.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : Seq<string>.Empty;
@@ -860,7 +872,7 @@ public sealed partial class Checker {
         Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
-        Ty.Record r => $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
+        Ty.Record r => $"{r}({string.Join(", ", r.Members.Where(m => m.Start is null && !m.Type.Begins).Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
     };
 
@@ -902,15 +914,17 @@ public sealed partial class Checker {
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
         if (value is not { } v) {
-            if (!type.IsUnknown && !type.InPlace) {
+            if (!type.IsUnknown && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));
             }
-            defaults = Constants(UnknownValue, type);
+            defaults = [.. type.Starts];
         } else if (type.InPlace) {
             if (type.HoldsStream) {
                 Error("A004", v.Span, "the world seeds streams; omit the default", Stand(new Span(typeNode.Span.End, v.Span.End), ""));
             } else if (v.Text != "0") {
                 Error("A004", v.Span, $"{type} holds an array, whose default is 0: every byte of it zero", Stand(v.Span, "0"));
+            } else if (type.BeginsApart) {
+                Error("A004", v.Span, $"{type} does not begin as zeros but as its struct says; leave the default out", Replace(new Span(typeNode.Span.End, v.Span.End), ""));
             }
             defaults = Constants(UnknownValue, type);
         } else {
@@ -934,14 +948,41 @@ public sealed partial class Checker {
         var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
+        // What holds an array lies in place, and each element begins as its struct says.
+        void Begin(Ty type, int at) {
+            if (type is Ty.Array a && a.BeginsApart) {
+                var (size, align) = Measure.Of(a.Element.ToLayout(), LayoutRule.State);
+                for (var i = 0; i < a.Count; i++) {
+                    Begin(a.Element, at + (i * Measure.Round(size, align)));
+                }
+            } else if (type is Ty.Record r && r.BeginsApart) {
+                var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
+                for (var i = 0; i < r.Members.Count; i++) {
+                    var (member, from) = (r.Members[i], at + offsets[i]);
+                    if (member.Start is { } start && member.Type is not Ty.Record) {
+                        Put(member.Type.Held!, start[0], from);
+                    } else {
+                        Begin(member.Start is { } given ? Said((Ty.Record)member.Type, new(given)) : member.Type, from);
+                    }
+                }
+            }
+        }
+        // A struct that begins as the member which holds it says.
+        static Ty.Record Said(Ty.Record r, Queue<Seq<UInt128>> given) => r with {
+            Members = r.Members.Select(m => m.Type is Ty.Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = new Seq<UInt128>[] { given.Dequeue() } }).ToArray(),
+        };
+        void Put(PType leaf, Seq<UInt128> lanes, int at) {
+            for (var lane = 0; lane < leaf.Lanes; lane++) {
+                BitConverter.GetBytes(lanes[lane]).AsSpan(0, leaf.Width / 8).CopyTo(image.AsSpan(at + (lane * leaf.Width / 8)));
+            }
+        }
         for (var i = 0; i < module.Fields.Count; i++) {
+            if (module.Fields[i].Variable.Type is { InPlace: true, BeginsApart: true } placed) {
+                Begin(placed, Measure.Struct(root, LayoutRule.State).Offsets[i]);
+            }
             var leaves = module.Fields[i].Variable.Type is { InPlace: false } type ? type.Leaves.ToList() : [];
             for (var k = 0; k < leaves.Count; k++) {
-                var at = ModuleSymbol.OffsetOf(bare, i, k);
-                var size = leaves[k].Width / 8;
-                for (var lane = 0; lane < leaves[k].Lanes; lane++) {
-                    BitConverter.GetBytes(module.Fields[i].Default[k][lane]).AsSpan(0, size).CopyTo(image.AsSpan(at + lane * size));
-                }
+                Put(leaves[k], module.Fields[i].Default[k], ModuleSymbol.OffsetOf(bare, i, k));
             }
         }
         return new LayoutDescriptor(LayoutRule.State, root, image);
