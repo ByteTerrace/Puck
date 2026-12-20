@@ -192,7 +192,7 @@ public static class Composer {
         foreach (var (d, l) in predecessors.SelectMany(p => p.Layouts)) {
             all[d] = l;
         }
-        var migrations = plan.Migrations.ToList();
+        List<MigrationEntry> migrations = [.. plan.Migrations, .. world.Instances.Where(i => modules[i.Module].Migrated is not null).Select(i => MigrationEntry.Done(i.Key, modules[i.Module].Migrated!))];
         var dropped = new List<string>();
         foreach (var old in predecessors.Where(p => p.Plan.ArenaDigest != plan.ArenaDigest).DistinctBy(p => p.Plan.ArenaDigest)) {
             if (Replaced(world, modules, blocks, old, diagnostics)) {
@@ -202,7 +202,6 @@ public static class Composer {
                 var derived = Derive.Program(old.Plan, plan, d => all[d]);
                 migrations.Add(new MigrationEntry(old.Plan.ArenaDigest, derived.Program));
                 dropped.AddRange(derived.Dropped.Except(dropped));
-                UnusedMigrates(world, modules, blocks, old, derived.Program, diagnostics);
             } catch (Refusal r) when (r.Code is "LAY07" or "LAY08") {
                 Refused(r, world, modules, old, diagnostics);
                 return null;
@@ -408,16 +407,5 @@ public static class Composer {
             found = true;
         }
         return found;
-    }
-
-    /// <summary>A migrate the derived program never calls would be code that looks as if it ran (spec/plan.md §6).</summary>
-    static void UnusedMigrates(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks, WorldProduct old, Seq<MigrationOp> program, Diagnostics diagnostics) {
-        for (var b = 1; b < blocks.Count; b++) {
-            var m = modules[world.Instances[b - 1].Module];
-            var mine = m.Migrates && m.Symbol?.Previous is { } previous && old.Plan.Blocks.Any(x => x.Layout == previous.Hash && (x.Key == blocks[b].Key || blocks[b].Was.Contains(x.Key)));
-            if (mine && !program.Any(op => op is MigrationOp.Call c && c.Block == b) && m.Symbol!.Syntax.Child(SyntaxKind.Migrate) is { } s) {
-                diagnostics.Add("F004", m.Symbol.Source, s.Span, "this migrate never runs: every field comes across without it; remove it", new Edit(s.Span, ""));
-            }
-        }
     }
 }

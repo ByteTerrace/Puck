@@ -82,10 +82,11 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
+    bool settled;
+
+    /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §2).</summary>
     void Migrate(Syntax s) {
-        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
-            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]) { Remark = true };
+        if (settled || module.Previous is { } running && module.State is { } same && running.Root == same.Root) {
             return;
         }
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
@@ -94,29 +95,20 @@ public sealed partial class Checker {
             return;
         }
         Code(f, b, Where.Migrate);
+        if (module.Previous is not { } previous || module.State is not { } state || last.Dead) {
+            return;
+        }
+        static bool Says(Syntax s, string name) => s.Kind == SyntaxKind.Name && s.Text == name || s.Nodes.Any(n => Says(n, name));
         // What type an unknown one has was refused elsewhere, and its assignment with it.
-        var missing = module.Fields.Where(x => !x.Variable.Type.InPlace && !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
+        var open = Derive.Open(previous, state);
+        var missing = module.Fields.Where(x => open.Contains(x.Variable.Name) && !x.Variable.Type.IsUnknown && !(x.Variable.Type.InPlace ? Says(b, x.Variable.Name) : last.Assigned(x.Variable))).ToList();
         if (missing.Count > 0) {
-            var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
-            Error("A002", s.Operator!.Value.Span, $"a migrate assigns each field without arrays once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
+            var text = string.Concat(missing.SelectMany(m => Carries(m, previous)).Select(line => $" {line}"));
+            Error("A002", s.Operator!.Value.Span, $"nothing derives {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} from the state that runs, and this migrate gives {(missing.Count == 1 ? "it" : "them")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
         }
     }
 
-    /// <summary>How a field most plainly comes from its predecessor: what a fix writes in a migrate.</summary>
-    static string Carried(FieldSymbol f, ModuleSymbol symbol, LayoutDescriptor? previous) {
-        var old = previous?.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
-        if (old is null) {
-            if (previous is null) {
-                return $"old.{f.Variable.Name}";
-            }
-            var field = symbol.Syntax.Child(SyntaxKind.State)!.Value.All(SyntaxKind.Field).First(s => s.Span == f.All);
-            return field.Nodes.Skip(1).FirstOrDefault(n => n.Kind != SyntaxKind.Lineage) is { Tree: not null } value ? value.Text : Zero(f.Variable.Type);
-        }
-        var type = Ty.FromLayout(old.Type);
-        var read = $"old.{old.Key}";
-        return Carry(type, f.Variable.Type, read);
-    }
-
+    /// <summary>How a value most plainly comes from its predecessor: what a fix writes in a migrate.</summary>
     static string Carry(Ty type, Ty to, string read) {
         if (type is Ty.Enum { Optional: true } && !Same(type, to)) {
             return $"{read} else {Zero(to)}";
@@ -172,7 +164,15 @@ public sealed partial class Checker {
 
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
-        var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
+        var open = Derive.Open(previous, symbol.State!);
+        var text = $"migrate {{\n{string.Join('\n', symbol.Fields.Where(f => open.Contains(f.Variable.Name)).SelectMany(f => Carries(f, previous)).Select(line => "  " + line))}\n}}";
+        // One that is done makes room.
+        return symbol.Syntax.Child(SyntaxKind.Migrate) is { } done ? new Edit(done.Span, text, StandIn: true)
+            : new Edit(Span.At((symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value).Span.End), $"\n{text}\n", StandIn: true);
+    }
+
+    /// <summary>What a migrate says for a field that nothing derives, as plainly as it can.</summary>
+    static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
             if (Same(from, to)) yield break;
             if ((from, to) is (Ty.Enum { Optional: true } there, Ty.Enum { Optional: true } here)) {
@@ -205,15 +205,10 @@ public sealed partial class Checker {
                 yield return $"{target} = {Carry(from, to, read)}";
             }
         }
-        var lines = new List<string>();
-        foreach (var f in symbol.Fields) {
-            var name = f.Variable.Name;
-            var was = previous.Root.Fields.FirstOrDefault(x => x.Key == name || f.Was.Contains(x.Key));
-            if (!f.Variable.Type.InPlace && !(was is not null && Told(Ty.FromLayout(was.Type), f.Variable.Type))) lines.Add($"  {name} = {Carried(f, symbol, previous)}");
-            else if (was is { } old)
-                lines.AddRange(InPlace(f.Variable.Type, Ty.FromLayout(old.Type), name, $"old.{old.Key}", 0).Select(line => "  " + line));
-        }
-        return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
+        var name = f.Variable.Name;
+        var old = previous.Root.Fields.First(x => x.Key == name || f.Was.Contains(x.Key));
+        var (type, read) = (Ty.FromLayout(old.Type), $"old.{old.Key}");
+        return f.Variable.Type.InPlace || Told(type, f.Variable.Type) ? InPlace(f.Variable.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Variable.Type, read)}"];
     }
 
     /// <summary>The flow at the end of the last block of code.</summary>
@@ -729,7 +724,7 @@ public sealed partial class Checker {
         value = Coerce(value, p.Type, right.Span);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
-                Error("A002", s.Span, $"a migrate assigns each field without arrays once, whole, and '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
+                Error("A002", s.Nodes[0].Span, $"a migrate assigns each field without arrays once, whole, and '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
                 return null;
             }
         }
