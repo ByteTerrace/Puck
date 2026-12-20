@@ -96,55 +96,127 @@ public static class Usuals {
         var shared = own.Shared(copy, scale);
         var cost = Costed(shared, call, modules);
 
-        // Recorded calls, fed to the copy's parameters by the record's names for them: a view as a zeroed buffer of its length. Arguments that the
-        // block writes into its call are compiled into the copy and are not fed; the names of those are given back.
-        Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) {
-            var ps = copy.Functions.First(f => f.Name == call).Params;
-            var place = names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
-            string Named(int i) => i > 0 && ps[i].Name.EndsWith("'1", StringComparison.Ordinal) && ps[i - 1].Type.Kind == Kind.Ptr && ps[i - 1].Name == ps[i].Name[..^1] + "0"
-                ? ps[i].Name[..^2] + ".length" : ps[i].Name.Replace('\'', '.');
-            var taken = Enumerable.Range(0, ps.Count).Where(i => ps[i].Type.Kind != Kind.Ptr).Select(Named).ToHashSet(StringComparer.Ordinal);
-            var written = names.Where(n => !taken.Contains(n)).ToList();
-            var all = tuples.ToList();
-            var calls = all.Aggregate(0UL, (t, x) => t + x.Count);
-            for (var i = 0; i < ps.Count; i++) {
-                var why = ps[i].Type.Kind == Kind.Ptr && !(i + 1 < ps.Count && ps[i].Name.EndsWith("'0", StringComparison.Ordinal) && Named(i + 1) == ps[i].Name[..^2] + ".length") ? $"`{ps[i].Name}` is a reference, and a record keeps no reference"
-                    : ps[i].Type.Kind != Kind.Ptr && !place.ContainsKey(Named(i)) ? $"the record has no `{Named(i)}`" : null;
-                if (why is not null) return new([], [], cost.Time(call, false), calls, 0, written, why);
-            }
-            var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
-            var replayed = 0UL;
-            foreach (var (values, count) in all) {
-                var given = values.Split(", ").Select(v => v.TrimStart('(').TrimEnd(')').Split(' ').Select(x => BigInteger.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
-                var args = new BigInteger[ps.Count][];
-                var at = 0L;
-                for (var i = 0; i < ps.Count; i++) {
-                    if (ps[i].Type.Kind != Kind.Ptr) {
-                        args[i] = given[place[Named(i)]];
-                        continue;
-                    }
-                    args[i] = [4096 + at];
-                    at += ((long)given[place[Named(i + 1)]][0] + 15) / 16 * 16;
-                }
-                if (at > memory.Length) continue;
-                fed.Add((args, r => {
-                    Array.Clear(memory);
-                    r.Stacked = (Array.Empty<byte>(), 0);
-                }, count));
-                replayed += count;
-            }
-            var again = Measured(copy, call, memory, maybe, fed);
-            var (questions, loops) = (new List<(double, double)>(), new List<(double, double)>());
-            foreach (var (i, (part, whole)) in own.Seen.Where(x => x.Value.Whole > 0 && again.Seen.TryGetValue(x.Key, out var w) && w.Whole > 0)) {
-                var (p, w) = again.Seen[i];
-                if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole * scale, p / w));
-                if (i is Loop) loops.Add((part / whole, p / w));
-            }
-            return new(questions, loops, Costed(again.Shared(copy, 1), call, modules).Time(call, false), calls, replayed, written, null);
-        }
+        Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, own, scale);
         return new(function, name, cost.Time(call, false), cost.Time(call, true), redraws, maybe ? own.Nones / own.Cases * scale : null, Jumps(shared), Turns(shared), block) {
             Again = Again,
         };
+    }
+
+    // Recorded calls, fed to the copy by the record's names for what it keeps (CallRecords.Shape): a view as a zeroed buffer of its length, and a
+    // reference as a buffer holding the values read through it, its views again zeroed buffers. Arguments that the block writes into its call
+    // are compiled into the copy and are not fed; the names of those are given back.
+public static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
+    IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, null, 1);
+
+static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
+    IEnumerable<(string Values, ulong Count)> tuples, Measure? own, double scale) {
+        var memory = new byte[1 << 16];
+        var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
+        var fn = copy.Functions.First(f => f.Name == call);
+        var ps = fn.Params;
+        var shape = CallRecords.Shape(copy, fn);
+        var place = names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
+        var taken = shape.Where(i => i.Kept && i.Through is null).Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
+        var written = names.Where(n => !n.Contains('[') && !taken.Contains(n)).ToList();
+        var all = tuples.ToList();
+        var calls = all.Aggregate(0UL, (t, x) => t + x.Count);
+        if (shape.FirstOrDefault(i => i.Kept && i.Through is null && !place.ContainsKey(i.Name)) is { } missing) {
+            return new([], [], Costed(copy, call, modules).Time(call, false), calls, 0, written, $"the record has no `{missing.Name}`");
+        }
+        var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
+        var replayed = 0UL;
+        foreach (var (values, count) in all) {
+            var given = values.Length == 0 ? [] : values.Split(", ").Select(v => v.TrimStart('(').TrimEnd(')').Split(' ').Select(x => BigInteger.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
+            BigInteger[] Given(string name) => given[place[name]];
+            var bytes = new byte[memory.Length];
+            var at = 0L;
+            long Take(long size) {
+                var start = at;
+                at += (Math.Max(size, 1) + 15) / 16 * 16;
+                return start;
+            }
+            var args = new BigInteger[ps.Count][];
+            for (var i = 0; i < ps.Count && at <= bytes.Length; i++) {
+                var p = ps[i];
+                if (p.Type.Kind != Kind.Ptr) {
+                    args[i] = shape.First(x => x.Param == i && x.Through is null).Name is var n ? Given(n) : [0];
+                } else if (p.Name.EndsWith("'0", StringComparison.Ordinal) && i + 1 < ps.Count && ps[i + 1].Name == p.Name[..^1] + "1") {
+                    args[i] = [4096 + Take((long)Given(p.Name[..^2] + ".length")[0])];
+                } else {
+                    var through = shape.Where(x => x.Param == i && x.Through is not null).ToList();
+                    var start = Take(through.Select(x => (long)x.Through!.Value + x.Type.Kind.Size * x.Type.Lanes).DefaultIfEmpty(16).Max());
+                    args[i] = [4096 + start];
+                    foreach (var x in through) {
+                        if (start + x.Through!.Value + 8 > bytes.Length) break;
+                        if (x.Kept && place.ContainsKey(x.Name)) Poke(bytes, start + x.Through.Value, x.Type, Given(x.Name));
+                        else if (place.TryGetValue($"{p.Name}[{x.Through}].length", out var k)) {
+                            var buffer = Take((long)given[k][0]);
+                            if (at <= bytes.Length) BitConverter.TryWriteBytes(bytes.AsSpan((int)(start + x.Through.Value), 8), (ulong)(4096 + buffer));
+                        }
+                    }
+                }
+            }
+            if (at > bytes.Length) continue;
+            fed.Add((args, r => {
+                bytes.CopyTo(memory, 0);
+                r.Stacked = (Array.Empty<byte>(), 0);
+            }, count));
+            replayed += count;
+        }
+        var again = Measured(copy, call, memory, maybe, fed);
+        var (questions, loops) = (new List<(double, double)>(), new List<(double, double)>());
+        foreach (var (i, (part, whole)) in (own?.Seen ?? []).Where(x => x.Value.Whole > 0 && again.Seen.TryGetValue(x.Key, out var w) && w.Whole > 0)) {
+            var (p, w) = again.Seen[i];
+            if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole * scale, p / w));
+            if (i is Loop) loops.Add((part / whole, p / w));
+        }
+        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules).Time(call, false), calls, replayed, written, null);
+    }
+
+    /// <summary>A function's price by the calls that the worlds make: alone, and with the arguments that its callers write in written into it.</summary>
+    /// <param name="Written">The usual time with each written argument compiled in, weighed by its calls, if callers write any in.</param>
+    /// <param name="Names">The arguments taken as written: those that the record shows with at most four values.</param>
+    public sealed record ByWorlds(Replay Alone, ulong? Written, IReadOnlyList<string> Names);
+
+    /// <summary>
+    /// Prices <paramref name="function"/> of <paramref name="module"/> by recorded calls, as the module compiles it alone. An argument that the calls give
+    /// at most four values of is taken as one that callers write in: each set of such values is priced again in a function that calls this one with
+    /// them written in, and the inliner and folding make of that what they would make of a caller.
+    /// </summary>
+    public static ByWorlds Worlds(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
+        IReadOnlyList<(string Values, ulong Count)> tuples, IReadOnlyList<string> written) {
+        var linked = Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir);
+        var alone = Replayed(Inliner.Run(WorkedOut.In(linked), [function]), function, modules, names, tuples);
+        var f = linked.Functions.First(x => x.Name == function);
+        var shape = CallRecords.Shape(linked, f).Where(i => i.Kept && i.Through is null && !i.Name.EndsWith(".length", StringComparison.Ordinal)).ToList();
+        var place = names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
+        var split = tuples.Select(t => (Values: t.Values.Length == 0 ? [] : t.Values.Split(", "), t.Count, t.Values)).ToList();
+        var given = shape.Where(i => place.ContainsKey(i.Name) && written.Contains(i.Name)).ToList();
+        if (given.Count == 0 || alone.Why is not null) return new(alone, null, []);
+        var (sum, weight) = (0.0, 0.0);
+        foreach (var group in split.GroupBy(t => string.Join(", ", given.Select(i => t.Values[place[i.Name]])))) {
+            var values = group.First().Values;
+            var kept = f.Params.Where((p, k) => given.All(i => i.Param != k)).ToArray();
+            List<Instr> body = [];
+            var args = f.Params.Select((p, k) => {
+                if (given.FirstOrDefault(i => i.Param == k) is not { } w) return p;
+                var constant = new Value(p.Name + "'written", p.Type);
+                var lanes = values[place[w.Name]].TrimStart('(').TrimEnd(')').Split(' ').Select(x => BigInteger.Parse(x, System.Globalization.CultureInfo.InvariantCulture));
+                body.Add(new Const(constant, lanes.Select(x => (UInt128)(x & ((BigInteger.One << 128) - 1))).ToArray()));
+                return constant;
+            }).ToArray();
+            var results = f.Results.Select((t, k) => new Value($"record'result'{k}", t)).ToArray();
+            body.Add(new Call(results, function, args));
+            body.Add(new Return(results));
+            const string With = "record'with";
+            var with = f with { Name = With, ParamBindings = kept.Select(_ => (Puck.Pir.Binding?)null).ToArray(), Body = new Region(kept, body.ToArray()) };
+            var made = Inliner.Run(WorkedOut.In(linked with { Functions = linked.Functions.Append(with).ToArray() }), [With]);
+            var priced = Replayed(made, With, modules, names, group.Select(t => (Values: string.Join(", ", t.Values), t.Count)));
+            if (priced.Why is not null) return new(alone, null, []);
+            var calls = group.Aggregate(0UL, (x, t) => x + t.Count);
+            (sum, weight) = (sum + priced.Usual * (double)calls, weight + calls);
+        }
+        return new(alone, (ulong)(sum / weight), [.. given.Select(i => i.Name)]);
     }
 
     /// <summary>What a run of a block's copy over some calls did: each question's held and asked, each loop's turns and runs, weighed by the calls.</summary>
@@ -177,7 +249,18 @@ public static class Usuals {
                 if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight);
             },
         };
-        foreach (var (args, prepare, w) in cases) {
+        // A module that keeps state in a cell answers a call by what earlier calls left there (Cpu.features caches what cpuid said): each case runs once
+        // unweighed first, so that the measured runs see the state that a run of the worlds has after its first calls.
+        var all = cases.ToList();
+        if (copy.Cells.Count > 0) {
+            weight = 0;
+            foreach (var (args, prepare, _) in all) {
+                run.Steps = 10_000_000;
+                prepare(run);
+                run.Call(call, args);
+            }
+        }
+        foreach (var (args, prepare, w) in all) {
             weight = w;
             run.Steps = 10_000_000;
             // The lines' `stack` buffers, as they were when the call was made: views among the arguments point into them.
@@ -187,6 +270,16 @@ public static class Usuals {
             if (maybe && results[^1][0].IsZero) m.Nones += w;
         }
         return m;
+    }
+
+    /// <summary>Writes a value of <paramref name="t"/> lane by lane, little-endian, as the interpreter reads it.</summary>
+    static void Poke(byte[] bytes, long at, PType t, BigInteger[] lanes) {
+        var size = t.Kind.Size;
+        for (var k = 0; k < lanes.Length && at + (k + 1) * size <= bytes.Length; k++) {
+            var raw = (lanes[k] % (BigInteger.One << (8 * size)) + (BigInteger.One << (8 * size))) % (BigInteger.One << (8 * size));
+            var b = raw.ToByteArray(isUnsigned: true);
+            b.AsSpan(0, Math.Min(b.Length, size)).CopyTo(bytes.AsSpan((int)(at + k * size), size));
+        }
     }
 
     static List<double> Jumps(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<If>().Where(x => x.Answers != Answers.Mostly && x.Holds is not null).Select(x => x.Holds!.Value)];

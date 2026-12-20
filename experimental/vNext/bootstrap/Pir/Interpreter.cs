@@ -479,6 +479,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return at;
     }
 
+    /// <summary>Reads a value of <paramref name="t"/> at <paramref name="address"/>, lane by lane, wherever it lies: memory, a `stack` buffer or a table.</summary>
+    public BigInteger[] Peek(PType t, ulong address) => [.. Enumerable.Range(0, t.Lanes).Select(k => Read(t.Element, (int)address + k * Size(t.Element)))];
+
     BigInteger Read(PType t, int at) {
         UInt128 bits = 0;
         for (var k = Size(t) - 1; k >= 0; k--) {

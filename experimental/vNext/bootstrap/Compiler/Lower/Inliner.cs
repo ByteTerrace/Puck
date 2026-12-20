@@ -107,11 +107,11 @@ public sealed class Inliner {
 
     /// <summary>Returns whether to inline <paramref name="callee"/> into a caller of cost <paramref name="caller"/> under the <see cref="Always"/>, <see cref="InLoop"/>, <see cref="Largest"/>, <see cref="Growth"/>, <see cref="Leaves"/>, and <see cref="Whole"/> thresholds.</summary>
     bool Goes(string callee, int caller, bool innermost, bool thin) {
-        if (CallRecords.Recorded?.Records(module, callee) == true) {
-            return false;  // A recording build keeps each call of a recorded function, so that its one body notes them all.
-        }
         if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
             return false;  // Skip imports and callees with stack buffers so caller frames do not extend buffer lifetimes.
+        }
+        if (CallRecords.Recorded?.Records(module, callee) == true && CallRecords.Recording.Keepable(f)) {
+            return false;  // A recording build keeps each call of a recorded function, so that its one body notes them all.
         }
         var (_, size, leaf) = Make(callee);
         if (InParts(f)) {

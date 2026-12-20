@@ -45,6 +45,8 @@ public static class Prices {
         // What the cases of each `usual` block did, beside its price.
         var shares = new Dictionary<string, string>(StringComparer.Ordinal);
         var refused = new Diagnostics();
+        // Each function that the worlds call is priced again by their calls, as recorded (spec/budget.md §2), on a line beside its own.
+        var pooled = CallRecords.Pooled(home);
         foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
             var made = session.Compile([.. Files.Find([directory]).Select(f => Files.Read(home, f))], true);
             if (made.All.Count > 0) return made.All;
@@ -72,12 +74,30 @@ public static class Prices {
                     shares[line] = b.Shares;
                 }
                 foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
+                void Worlds(string line, string function, Time longest) {
+                    if (!pooled.TryGetValue($"{m.Name}.{function}", out var calls) || calls.Tuples.Count == 0) return;
+                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written);
+                    var said = new List<string> { string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick") };
+                    if (by.Alone.Why is { } why) said.Add("not run again: " + why);
+                    else if (by.Written is { } written) said.Add(string.Create(CultureInfo.InvariantCulture, $"{Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in"));
+                    var usual = by.Alone.Why is null ? Nanoseconds(by.Alone.Usual) : now.TryGetValue(line, out var plain) ? plain.Usual.Call : 0;
+                    now.Add(line + " by the worlds", new(new(usual, 0), longest));
+                    shares[line + " by the worlds"] = string.Join(", ", said);
+                }
+                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && f.Of is null)) {
+                    Worlds($"{m.Name}.{f.Name}", f.Name, now[$"{m.Name}.{f.Name}"].Longest);
+                }
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
                 foreach (var g in m.Interface.Generics) {
                     var (widest, _) = g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width);
                     foreach (var (choice, export) in g.Versions.Where(v => v.Choice.Kind == widest.Kind)) {
                     var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
                     now.Add($"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}", Of(made.Modules, m, alone, export.Name));
+                    }
+                    // Every version that the worlds call, the widest or not.
+                    foreach (var (choice, export) in g.Versions) {
+                        var line = $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
+                        Worlds(line, export.Name, now.TryGetValue(line, out var own) ? own.Longest : new(0, 0));
                     }
                 }
             }
