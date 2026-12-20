@@ -173,7 +173,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Generates placeholder migration statements for a state field that cannot be migrated automatically.</summary>
-    static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
+    internal static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
         // Arrays that shrink are not derived automatically, regardless of element type.
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth, bool all = false) {
             if (Same(from, to) && (!all || !to.InPlace)) {

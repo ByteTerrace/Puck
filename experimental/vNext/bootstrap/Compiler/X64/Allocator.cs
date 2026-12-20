@@ -1,3 +1,5 @@
+using Puck.Formats;
+
 namespace Puck.Compiler.X64;
 
 /// <summary>
@@ -23,7 +25,7 @@ public readonly record struct Home(bool InRegister, int Number);
 public static class Allocator {
     static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx];
     /// <summary>Callee-saved integer registers (spec/abi.md §1), excluding frame pointer <c>rbp</c>.</summary>
-    static readonly Gpr[] Preserved = [Gpr.Rbx, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
+    static readonly Gpr[] Preserved = [.. Abi.Preserved.Where(r => r != "rbp").Select(Places.Register)];
     const int FloatRegisters = 14;
     /// <summary>Operation count above which speculative <see cref="Order.Run"/> rescheduling is skipped to avoid a second allocation.</summary>
     const int Reordered = 8192;

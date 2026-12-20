@@ -1,6 +1,7 @@
 # ABI
 
-Windows and Linux share the [Puck ABI](../bootstrap/Formats/Abi.cs) for each instruction set.
+Windows and Linux share the Puck ABI for each instruction set. [One table](../bootstrap/Formats/Abi.cs)
+gives its registers to the compiler, the signature hashes and the [vectors](vectors/abi/locate.txt).
 
 ## 1. The Puck ABI
 
@@ -116,7 +117,10 @@ and no internal spaces. Flatten vectors in lane order and structs in member
 order. List results in order, with any optional value’s presence flag last.
 Prefix foreign signatures with the convention and one space. Variadic lists
 end with `...` (`sysv fn(ptr,...)->i32`). Hash canonical text (`ABI02`) as
-`SHA-256(tag("puck.sig.v1") ‖ ASCII text)`.
+`SHA-256(tag("puck.sig.v2") ‖ ASCII text)`. For Puck signatures append
+` = <arguments> ; <results> ; <preserved registers>`, the places that §1 gives
+them ([examples](vectors/abi/locate.txt)). Images built under different rules
+then refuse to link (`PKM23`).
 
 ## 5. The HostTable, v1
 
