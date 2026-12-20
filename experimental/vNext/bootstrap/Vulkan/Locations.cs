@@ -1,6 +1,6 @@
 namespace Puck.Vulkan;
 
-/// <summary>Where the tool's files are, and the SDK's registry.</summary>
+/// <summary>Locates repository binding files and an installed Vulkan SDK's <c>vk.xml</c> registry.</summary>
 public static class Locations {
     public static string List(string root) => Path.Combine(root, "bootstrap", "Vulkan", "engine.txt");
     public static string Written(string root) => Path.Combine(root, "src", "gpu", "vulkan.puck");
@@ -15,8 +15,7 @@ public static class Locations {
     }
 
     /// <summary>
-    /// The registry of an installed SDK or package whose headers are of a version, or null: VULKAN_SDK's, LunarG's own directory on Windows, or a Linux
-    /// distribution's.
+    /// Searches <c>VULKAN_SDK</c>, <c>C:\VulkanSDK</c> (Windows), and <c>/usr</c> for a <c>vk.xml</c> matching <paramref name="version"/>.
     /// </summary>
     public static string? Find(string version, string? sdk = null) {
         var roots = new List<string>();
@@ -34,7 +33,7 @@ public static class Locations {
                     return path;
                 }
             } catch (Exception e) when (e is BindingFailure or System.Xml.XmlException) {
-                // Not a readable SDK. Keep looking for the requested one.
+                // Unreadable or malformed SDK registry; continue searching remaining candidates.
             }
         }
         return null;

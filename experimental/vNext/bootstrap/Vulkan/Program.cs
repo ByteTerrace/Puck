@@ -1,7 +1,7 @@
 using System.Text;
 using Puck.Vulkan;
 
-// puck-vulkan [vk.xml]: writes src/gpu/vulkan.puck from Khronos's registry and engine.txt. Without a path the registry is the installed SDK's.
+// Usage: puck-vulkan [vk.xml]. Generates src/gpu/vulkan.puck from Khronos's vk.xml (default: installed SDK) and engine.txt.
 try {
     var root = Locations.Root();
     var list = File.ReadAllText(Locations.List(root));
