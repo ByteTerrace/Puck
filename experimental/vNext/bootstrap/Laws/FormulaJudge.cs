@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Numerics;
 using Puck.Formats;
 
@@ -64,11 +65,14 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
 
     public string Print(int within = 0) {
         string In(int i, int at) => Of[i].Print(at);
+        static bool Whole(string text) => !Regex.IsMatch(Regex.Replace(text, "min|max|abs|clamp", ""), "[a-z.]");
         var (level, text) = Shape switch {
             Shape.Name or Shape.Number => (Text.StartsWith('-') ? 6 : 9, Text),
             Shape.Add => (4, $"{In(0, 4)} + {In(1, 5)}"),
             Shape.Sub => (4, $"{In(0, 4)} - {In(1, 5)}"),
             Shape.Mul => (5, $"{In(0, 5)} * {In(1, 6)}"),
+            // A quotient of whole numbers drops its remainder, so one of them is written as a decimal.
+            Shape.Div when Whole(In(0, 5)) && Whole(In(1, 6)) => (5, $"{new Regex("[0-9]+").Replace(In(0, 5), "$0.0", 1)} / {In(1, 6)}"),
             Shape.Div => (5, $"{In(0, 5)} / {In(1, 6)}"),
             Shape.Neg => (6, $"-{In(0, 7)}"),
             Shape.If => (0, $"if {In(0, 0)} then {In(1, 1)} else {In(2, 1)}"),
