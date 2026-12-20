@@ -181,8 +181,8 @@ public static class Program {
         return 0;
     }
 
-    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
-        var result = new Session().Compile(sources, false);
+    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output, Shelf? shelf = null) {
+        var result = new Session(shelf).Compile(sources, false);
         if (result.All.Count > 0) {
             return Report(result.All, false);
         }

@@ -139,7 +139,8 @@ which rounds its ends ([arithmetic §2](arithmetic.md)). A vector has one range 
   the range of the other. `!=` takes one number off an end, or leaves out zero.
   `and` teaches both sides where it holds, `or` where it does not, and `not` the reverse.
 - Where `b <= a` holds of two names of an unsigned type, `a - b` is not below zero, as in
-  `if price <= gold { gold = gold - price }`. [§11](#11-views) says what else is known of two names.
+  `if price <= gold { gold = gold - price }`, and at least 1 where `b < a`.
+  [§11](#11-views) says what else is known of two names.
 - A condition holds in its branch, in the body of its `while`, and after an `if`
   whose other way leaves. In `for i in a..b`, `i` lies from the lowest end of `a` to
   below the highest of `b`.

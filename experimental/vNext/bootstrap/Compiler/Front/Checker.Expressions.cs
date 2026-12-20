@@ -1361,7 +1361,10 @@ public sealed partial class Checker {
         }
         var exact = Range.Arith(op, a.Range, b.Range);
         if (op == Arith.Mul && exact.Low < 0 && a is Read && a == b) exact = exact with { Low = 0 };
-        if (op == Arith.Sub && !t.IsSigned && exact is { Low.Sign: < 0, High.Sign: >= 0 } && !type.Type.IsVector && Proves(b, 0, a)) exact = exact with { Low = 0 };
+        if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
+            if (exact is { Low.Sign: < 0, High.Sign: >= 0 } && Proves(b, 0, a)) exact = exact with { Low = 0 };
+            if (exact is { Low.Sign: 0, High.Sign: > 0 } && Proves(b, 1, a)) exact = exact with { Low = 1 };
+        }
         var checkedOp = op is Arith.Add or Arith.Sub or Arith.Mul;
         if (checkedOp && mode == Mode.Proved) {
             mode = wrapping ? Mode.Wrap : Mode.Proved;
