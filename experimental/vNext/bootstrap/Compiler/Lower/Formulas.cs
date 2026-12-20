@@ -83,6 +83,10 @@ public sealed partial class Lowering {
         Number Scale(Number a, BigInteger n, int bits) {
             if (n.IsOne) return Resize(a, bits);
             if (n.IsPowerOfTwo && bits <= 128 && n.GetBitLength() <= bits) return new(Op(Arith.Shl, Resize(a, bits).Low, (int)n.GetBitLength() - 1));
+            // A left shift of at least one word leaves zero below a shifted pair.
+            if (n.IsPowerOfTwo && bits == 192 && n.GetBitLength() is > 64 and <= 192) {
+                return new(Integer(U64, 0), Op(Arith.Shl, Resize(a, 128).Low, (int)n.GetBitLength() - 65));
+            }
             return Product(a, Num(n, (int)n.GetBitLength() + 1), bits);
         }
 

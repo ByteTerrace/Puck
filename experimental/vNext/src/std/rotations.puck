@@ -77,9 +77,9 @@ export fn turn(q: unit64x4, v: fixed64x3) -> fixed64x3 {
   let r: unit64x4 in -1..=1 = q else { return v }
   let (x, y, z, w) = r
   return (
-    2 * ((0.5 - y * y - z * z) * v.x + (x * y - z * w) * v.y + (x * z + y * w) * v.z),
-    2 * ((x * y + z * w) * v.x + (0.5 - x * x - z * z) * v.y + (y * z - x * w) * v.z),
-    2 * ((x * z - y * w) * v.x + (y * z + x * w) * v.y + (0.5 - x * x - y * y) * v.z)
+    v.x + 2 * (y * (x * v.y - y * v.x + w * v.z) - z * (z * v.x - x * v.z + w * v.y)),
+    v.y + 2 * (z * (y * v.z - z * v.y + w * v.x) - x * (x * v.y - y * v.x + w * v.z)),
+    v.z + 2 * (x * (z * v.x - x * v.z + w * v.y) - y * (y * v.z - z * v.y + w * v.x))
   )
 }
 

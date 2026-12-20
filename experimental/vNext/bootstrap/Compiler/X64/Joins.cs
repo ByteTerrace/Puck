@@ -37,7 +37,6 @@ static class Joins {
             }
             Test(at);
             Round(at);
-            Funnel(at);
             Update(at);
             foreach (var (slot, swap) in Slots(ops[at])) {
                 Take(at, slot, swap);
@@ -114,22 +113,6 @@ static class Joins {
             gone.Add(shift);
             ops[at] = pair.With([pair.Uses[0], pair.Uses[1], bias.Uses[1], Operand.Const(0)]);
             ops[at].Number = (int)count.Constant * (invert ? -1 : 1);
-        }
-
-        // The low word of (high:low >> n). Neither shift reads memory or sets
-        // a flag used elsewhere. Both source words must still be live here.
-        void Funnel(int at) {
-            var o = ops[at];
-            if (o is not { Code: Code.Arith, Arith: Arith.Or, Kind: Kind.U64 or Kind.I64 }
-                || Giver(at, o.Uses[0]) is not { } i || Giver(at, o.Uses[1]) is not { } j) return;
-            if (ops[i].Arith == Arith.Shl) (i, j) = (j, i);
-            if (ops[i] is not { Code: Code.Arith, Arith: Arith.Shr, Kind: Kind.U64 } right
-                || ops[j] is not { Code: Code.Arith, Arith: Arith.Shl, Kind: Kind.I64 or Kind.U64 } left
-                || right.Uses[1] is not { IsConstant: true, Constant: > 0 and < 64 } n
-                || left.Uses[1] != Operand.Const(64 - n.Constant) || !Passes(i, at) || !Passes(j, at)) return;
-            gone.Add(right);
-            gone.Add(left);
-            ops[at] = new Operation(Code.Funnel, o.Defines, [right.Uses[0], left.Uses[0]]) { Kind = o.Kind, Number = (int)n.Constant };
         }
 
         void Update(int at) {
