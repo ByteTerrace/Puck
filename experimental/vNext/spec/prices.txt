@@ -78,8 +78,8 @@ Noise.slope3                 63.7
 Noise.value                  26.6
 Noise.value3                 66.0
 P384.check_signature         16.6
-P384.on_curve                282.6
-P384.verify                  612886.0 + 600.0 each
+P384.on_curve                285.7
+P384.verify                  612682.6 + 600.0 each
 Places.inverse               27.1
 Places.join                  45.1
 Places.point_in              29.1
@@ -170,9 +170,9 @@ Xxh3.update                  289.1 + 7.1 each
 Zorder.before2               1.4
 Zorder.before3               2.0
 Zorder.cell2                 7.1
-Zorder.cell3                 9.7
+Zorder.cell3                 9.4
 Zorder.key2                  4.3
-Zorder.key3                  10.3
+Zorder.key3                  9.1
 Zorder.level2                1.1
 Zorder.level3                2.3
 Zorder.next2                 9.4
