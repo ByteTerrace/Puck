@@ -134,6 +134,28 @@ public static partial class FrontLaws {
         ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
         ("R015", View, "BODY", "fn f() { let end: u32 in 0..8 = 8 }"),
         ("R015", View, "BODY", "fn f(x: fixed64) { var v: fixed64x2 in -1..=1 = (0, 0) v.y = x }"),
+        ("R015", View, "BODY", "fn angle(x: unit64) -> unit64 in 0..1 { return x }"),
+        ("R015", View, "BODY", "fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return t * t * t * (t * (t * 6 - 15) + 10) }"),
+        ("R015", View, "BODY", "fn f(x: fixed64 in -0.1..=1.2) { let y: fixed64 in 0..=1 = x }"),
+        ("R015", View, "BODY", "fn f(x: fixed64 in 0..=1) -> fixed64 in 0..1 { return x }"),
+        ("R015", View, "BODY", "fn take(v: i32x2 in -4..4) { } fn f(x: i64x2) { take(v = i32(clamp(x))) }"),
+        ("R015", View, "BODY", "struct Dot { at: fixed64x2 in -1..=1 } fn f(v: fixed64x2) { let p = Dot(at = v * 2) }"),
+        ("R015", View, "BODY", "fn f(v: u64x4) -> u64x4 in 0..=9 { return v }"),
+        ("R015", View, "BODY", "fn f(v: fixed64x2) -> fixed64x2 in 0..=1 { let p: fixed64x2 in 0..=1 = (clamp(v.x), clamp(v.y)) return v }"),
+        ("R015", View, "BODY", "fn f() -> u8 in 0..10 { return u8(clamp(256)) }"),
+        ("R015", View, "BODY", "fn f(x: u64, end: u64) -> u64 in 0..=end { return x }"),
+        ("R015", View, "BODY", "fn f(x: u64, v: [u8]) -> u64 in 0..length(v)? { if length(v) == 0 { return none } return x }"),
+        ("R015", View, "BODY", "fn f() -> u8x2 in 0..8 { return u8(clamp((257, -10))) }"),
+        ("R015", View, "BODY", "fn f(x: u64x4) -> u32x4 in 0..8 { return u32(clamp(x)) }"),
+        ("R002", View, "BODY", "fn zero(n: i32) -> i32 { if n == 0 { return 0 } let d: i32 in -10..=0 = clamp(n) return 1 / d }"),
+        ("R006", View, "BODY", "fn f(x: i32x2) -> i32x2 { return clamp(x, (1, 0), (0, 1)) }"),
+        ("R018", View, "BODY", "fn f(x: fixed64) -> fixed64 { return clamp(x) }"),
+        ("R018", View, "BODY", "fn f() { let n = clamp(3) + 1 }"),
+        ("R018", View, "BODY", "fn f(x: i32) { let n = clamp(x) }"),
+        ("R018", View, "BODY", "fn f(x: fixed64) -> fixed64 in 0..=1 { return clamp(x) * 0 }"),
+        ("R001", View, "BODY", "fn left(n: u32) -> u32 { return n - 1 }"),
+        ("R001", View, "BODY", "fn f(n: i32) -> i32 { return abs(n) }"),
+        ("R001", View, "BODY", "fn f(x: fixed64) -> unit64 { return unit64(x * 2) }"),
         ("A003", View, "BODY", "fn f() { let a = stack([u8 in 1..8; 4]) }"),
         ("T001", View, "BODY", "fn put(a: &[u8]) { } fn f(a: &[u8 in 0..8]) { put(a = a) }"),
         ("E012", Desk, "fn raise", "fn read(p: ptr) -> u32 { return load(u32, p) } fn raise"),
@@ -257,7 +279,7 @@ public static partial class FrontLaws {
         ("E011", View, "BODY", "struct Named { name: [u8; 64] }\nfn f(box: &Box) { let mine = stack(Named) box.view = mine.name }"),
     ];
 
-    // Applies fixes until nothing is refused: what puckc check --fix does.
+    // Accept even proposals that puckc check --fix leaves to the author.
     internal static (string Text, Compiled Last, int Rounds) Fixed(string text) {
         var c = Compile(text);
         var rounds = 0;
@@ -295,6 +317,21 @@ public static partial class FrontLaws {
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
+            if (code is "S007" or "S010" || to == "height + twice(step)") {
+                Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix can keep the meaning: {to}");
+            }
+            if (code is "R001" or "R006" or "R007" or "R009" or "R015" or "R018" or "S005" or "S008" or "T021" or "W001" or "W002" or "W006" || to == "count = height height = clamp") {
+                Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must leave the choice to the author: {to}");
+                if (code == "R015") {
+                    var problem = c.All.Single().Problem;
+                    Assert.True(problem.Contains("proved: ") && problem.Contains("promised: ") && problem.Contains("else"), problem);
+                    if (to.Contains("-0.1")) Assert.True(problem.Contains("proved: -0.1 to 1.2, promised: 0 to 1"), problem);
+                    var proposed = Diagnostics.Apply(c.All[0].Source, c.All);
+                    var checkedOnce = Compile(proposed);
+                    Assert.True(proposed.Contains("clamp(") && checkedOnce.Succeeded, $"{proposed}\n{string.Join('\n', checkedOnce.All)}");
+                }
+                if (code == "R018") Assert.True(c.All.Single().Problem.Contains("bounds"), "say what clamp lacks");
+            }
             var (after, last, rounds) = Fixed(text);
             Assert.True(last.All.Count == 0, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
         }
