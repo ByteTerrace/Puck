@@ -48,6 +48,7 @@ export struct Block {
   offset: u32 bytes: u32
   code: u32 tick: u32 migrate: u32
   reads: u32 read_count: u32 writes: u32 write_count: u32
+  view: ptr            /// its layout, opened (Layouts.Layout)
   carry: ptr           /// its `migrate`, once the code is mapped
   pending: u32
 }
@@ -613,6 +614,13 @@ export fn advance(p: &Plan, t: u64) {
     Env(steps[i].env).tick = t
     if steps[i].call != null { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
   }
+}
+
+/// Stage prev before committing it. A copy says how many bytes, but only the destination knows their range.
+export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) -> bool {
+  Views.copy(to = to, from = state)
+  copies(list = list, source = state, to = to)
+  return Layouts.holds(v = &world, block = to)
 }
 
 /// Does what a list of copies says: those before a tick inside the arena, or what the frame is shown from it into a

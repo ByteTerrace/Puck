@@ -6,12 +6,12 @@ import Os
 struct Region {
   at: ptr
   used: ptr            // a byte for each page
-  pages: u32
+  pages: u32 in 0..=1048576
   lock: u32            // threads give pages back while another maps
 }
 cell region
 
-fn pages(bytes: u32) -> u64 { return (u64(bytes) + 4095) / 4096 }
+fn pages(bytes: u32) -> u64 in 1..=1048576 { return max((u64(bytes) + 4095) / 4096, 1) }
 
 /// Reserves the region, or keeps the one there is; false if the system gave none.
 export fn init(bytes: u64) -> bool {
@@ -22,7 +22,7 @@ export fn init(bytes: u64) -> bool {
   let used = Os.reserve(bytes = count)
   if u64(at) == 0 or u64(used) == 0 { return false }
   r.used = used
-  r.pages = u32(min(count, 1048576))
+  r.pages = u32(count)
   r.at = at
   return true
 }
@@ -38,7 +38,7 @@ fn unlock(r: &Region) { exchange(u32, address(r.lock), 0) }
 /// Zeroed pages to write to for `bytes`; null when the region has no run as long.
 export fn take(bytes: u32) -> ptr {
   let r = &Region(address(region))
-  let want = clamp(pages(bytes = bytes), 1, 1048576)
+  let want = pages(bytes = bytes)
   lock(r = &r)
   let used = claim(&[u8], r.used, r.pages)
   var run: u64 = 0
@@ -79,7 +79,7 @@ export fn in_use() -> u64 {
 /// Gives back what `take` gave for `bytes`; what it held is gone.
 export fn give(at: ptr, bytes: u32) {
   let r = &Region(address(region))
-  let want = clamp(pages(bytes = bytes), 1, 1048576)
+  let want = pages(bytes = bytes)
   Os.decommit_pages(at = at, bytes = want * 4096)
   let first = wrap(u64(at) - u64(r.at)) / 4096
   lock(r = &r)
