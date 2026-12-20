@@ -517,7 +517,7 @@ explicitly with `&v[..]` or by context. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
 `stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Use state
-element types in simulation. `stack(Cursor)` gives a struct reference.
+element types in simulation. `stack(Cursor)` gives a struct in place. Pass it on as `&cursor`.
 Raw `claim([T], p, n)` and its writable form check the byte count.
 The caller guarantees address, alignment, contents and lifetime.
 `address(v)` recovers the address. On integer views `load` and `store`
