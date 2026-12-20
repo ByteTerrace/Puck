@@ -1,27 +1,80 @@
-/// Putting things in order by a number, by its digits from the lowest up (radix sort). Things of the same number stay
-/// in the order they had.
+/// Putting things in order by a number: in their places where few are out of them, by counting where they are few, and
+/// else by the number's digits from the lowest up (radix sort). Things of the same number stay in the order they had.
 module Sorts
 
-// Up to this many, putting each thing in its place among those before it is faster than any walk over all.
-const few: u64 = 16
-// And up to this many more than the bits that decide: a walk for eight bits takes as long as eight things more do.
-const few_beside_bits: u64 = 10
-const most_inserted: u64 = few_beside_bits + 64
+// Up to this many need no room of the caller's.
+const few: u64 = 24
+// Asking every two of them is faster than walking by digits up to this many things more than the bits that decide: each
+// thing more is one question more for every thing, and eight bits more are two walks.
+const few_beside_bits: u64 = 18
+const most_ranked: u64 = few_beside_bits + 64
 
+// Whether at most one thing in eight has a key that is less than the one before it. Of things at random half have.
+fn near(keys: [u64]) -> bool {
+  let n = length(keys)
+  var down: u64 = 0
+  for block in 0..n / 64 + 1 bound 67108864 {
+    let part = keys[block * 64..min(block * 64 + 65, n)] else { break }
+    for i in 1..length(part) bound 65 { down = wrap(down + (if part[i] < part[i - 1] then 1 else 0)) }
+    if down > n / 8 { return false }
+  }
+  return true
+}
+
+// Puts each thing in its place among those before it, and gives up after three steps for each: a step moves one thing up
+// or puts one down. What is done then keeps what is the same in its order, so another sort goes on from there.
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
-  for i in 1..length(keys) bound most_inserted {
-    let key = keys[i]
-    let id = ids[i] else { return false }
-    var j = i
-    while j > 0 bound most_inserted {
-      let left = keys[j - 1] else { return false }
-      if left <= key { break }
-      keys[j] = left else { return false }
-      ids[j] = ids[j - 1] else { return false }
-      j = j - 1
+  let n = length(keys)
+  var i: u64 = 0     // the thing in hand
+  var free: u64 = 0  // the place that it has come down to
+  var key = keys[0] else { return true }
+  var id = ids[0] else { return true }
+  for _ in 0..n * 3 bound 4294967295 {
+    if free > 0 {
+      let left = keys[free - 1] else { return false }
+      if left > key {
+        keys[free] = left else { return false }
+        ids[free] = ids[free - 1] else { return false }
+        free = free - 1
+        continue
+      }
     }
-    keys[j] = key else { return false }
-    ids[j] = id else { return false }
+    keys[free] = key else { return false }
+    ids[free] = id else { return false }
+    i = wrap(i + 1)
+    if i >= n { return true }
+    key = keys[i]
+    id = ids[i] else { return false }
+    free = i
+  }
+  keys[free] = key else { return false }
+  ids[free] = id else { return false }
+  return false
+}
+
+// The place of each thing is how many go before it: of two, the later one goes after unless its key is less. No jump
+// goes by a key, so things at random cost no more than others. They go over `to` and come back.
+fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
+  let n = length(keys)
+  if n > most_ranked or n > length(ids) { return false }
+  let places = stack([u32; most_ranked])
+  for i in 0..n {
+    let key = keys[i]
+    var later: u32 = 0
+    for j in 0..i {
+      let less = if key < keys[j] then 1u32 else 0
+      places[j] = wrap(places[j] + less)
+      later = wrap(later + less)
+    }
+    places[i] = wrap(u32(i) - later)
+  }
+  for i in 0..n {
+    to[places[i]] = keys[i] else { return false }
+    to_ids[places[i]] = ids[i] else { return false }
+  }
+  for i in 0..n {
+    keys[i] = to[i] else { return false }
+    ids[i] = to_ids[i] else { return false }
   }
   return true
 }
@@ -84,16 +137,17 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 }
 
 /// Sorts `keys` from the least to the greatest and takes `ids` along, the numbers of the things that the keys are of.
-/// Above 16 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
-/// too short. It walks twice for every eight bits that decide, so small whole numbers sort fastest. Many cost the same
-/// however disordered they are, and few cost least where they are nearly in order.
+/// Above 24 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
+/// too short. Things that are nearly in order cost about half as much as others, so a world that keeps last tick's
+/// order gains by it. Else many are walked twice for every eight bits that decide, so small whole numbers sort fastest.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
   if n > few and min(length(room), length(room_ids)) < n { return false }
-  var left = if n <= few then 0 else deciding(keys = keys)
-  // Asked in one place, so that the few cost no call.
-  if n <= max(few, few_beside_bits + popcount(left)) { return insert(keys = keys, ids = ids) }
+  if (n <= 4 or near(keys = keys)) and insert(keys = keys, ids = ids) { return true }
+  if n <= few { return rank(keys = keys, ids = ids, to = stack([u64; few]), to_ids = stack([u32; few])) }
+  var left = deciding(keys = keys)
+  if n <= few_beside_bits + popcount(left) { return rank(keys = keys, ids = ids, to = room, to_ids = room_ids) }
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
   var away = false
@@ -114,23 +168,29 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   return true
 }
 
-// Forty things with the numbers 0 and 1 by turns: the even ones come first, each half in the order it had.
-fn evens_first() -> bool {
-  let keys = stack([u64; 40])
-  let ids = stack([u32; 40])
-  let room = stack([u64; 40])
-  let room_ids = stack([u32; 40])
-  for i in 0..40 {
-    keys[i] = u64(i & 1)
+// The numbers from 0 to `values - 1` over and over: sorted, each stands by itself in the order that its things had.
+fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
+  let keys = stack([u64; 80])
+  let ids = stack([u32; 80])
+  let room = stack([u64; 80])
+  let room_ids = stack([u32; 80])
+  for i in 0..count {
+    keys[i] = u64(i % values)
     ids[i] = i
   }
-  return by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
-      and ids[0] == 0
-      and ids[19] == 38
-      and ids[20] == 1
-      and ids[39] == 39
+  if not by_key(keys = keys[0..u64(count)], ids = ids[0..u64(count)], room = room, room_ids = room_ids) { return false }
+  let each = max(count / values, 1)
+  for i in 0..count {
+    if keys[i] != u64(i / each) or ids[i] != i % each * values + i / each { return false }
+  }
+  return true
 }
 
+// By counting and by digits, at once and where the insertion has given up.
 example {
-  evens_first()
+  over_and_over(values = 2, count = 40)
+  over_and_over(values = 2, count = 80)
+  over_and_over(values = 8, count = 40)
+  over_and_over(values = 8, count = 80)
+  over_and_over(values = 1, count = 80)
 }
