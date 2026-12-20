@@ -35,7 +35,7 @@ internal readonly record struct Step(BigInteger N, BigInteger D) {
     }
 }
 
-internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Vector }
+internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Vector, Factor }
 
 // Bounds count whole steps, before rounding or holding. Degree is syntactic, even for a
 // variable whose interval happens to be a point. Only a stored leaf asks for a rounded value.
@@ -52,6 +52,48 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
         return new(Form.Read, new(1, scale), e.Range, 1, e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);
+    public int Lanes => Op switch {
+        Form.Number => 1, Form.Read => Leaf!.Type.Pir!.Lanes,
+        Form.Vector => Parts.Sum(p => p.Lanes), Form.Factor => FactorLanes,
+        _ => Parts.Max(p => p.Lanes),
+    };
+
+    // A constructor can mix products, affine expressions and coefficients. Even a
+    // broadcast product can need both its exact and its stored value in one use.
+    int FactorLanes { get; init; }
+    int RoundMask { get; init; }
+    public bool Rounds(int lane) => (RoundMask & (1 << lane)) != 0;
+
+    int DegreeAt(int lane) {
+        if (Degree == 0 || Lanes == 1) return Degree;
+        if (Op == Form.Vector) {
+            foreach (var part in Parts) {
+                if (lane < part.Lanes) return part.DegreeAt(lane);
+                lane -= part.Lanes;
+            }
+        }
+        return Op switch {
+            Form.Read => 1,
+            Form.Factor => Rounds(lane) ? 1 : A.DegreeAt(lane),
+            Form.Product => A.DegreeAt(lane) + B.DegreeAt(lane),
+            _ => Math.Max(Op == Form.If ? 1 : 0, Parts.Max(p => p.DegreeAt(lane))),
+        };
+    }
+
+    public Formula Factor(Expr e, Formula other) {
+        if (Degree < 2 || other.Degree == 0) return this;
+        int lanes = Math.Max(Lanes, other.Lanes), mask = 0;
+        for (var i = 0; i < lanes; i++)
+            if (DegreeAt(i) == 2 && other.DegreeAt(i) != 0) mask |= 1 << i;
+        if (mask == 0) return this;
+        var stored = Stored(e);
+        if (mask == (1 << lanes) - 1) return stored;
+        var unit = With(stored);
+        return new Formula(Form.Factor, unit, At(unit).Join(stored.At(unit)), 2, e, this, stored) {
+            FactorLanes = lanes, RoundMask = mask,
+        };
+    }
+
     public Formula A => Parts[0];
     public Formula B => Parts[1];
     public bool Zero => Op == Form.Number && Bounds.Low == 0;
@@ -77,7 +119,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
     // when multiplied by itself. Calls and reads through addresses can differ.
     bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
         Form.Read => Leaf is Read && Leaf == other.Leaf,
-        Form.If => false,
+        Form.If or Form.Factor => false,
         _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
     };
 
@@ -94,7 +136,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
         if (op == Arith.Mul) {
             var product = Range.Arith(op, a.Bounds, b.Bounds);
             if (product.Low < 0 && a.SameValue(b)) product = product with { Low = 0 };
-            return new(Form.Product, a.Unit.Times(b.Unit), product, a.Degree + b.Degree, null, a, b);
+            return new(Form.Product, a.Unit.Times(b.Unit), product, Math.Min(2, a.Degree + b.Degree), null, a, b);
         }
         var step = a.With(b);
         var kind = op switch { Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, _ => Form.Max };
@@ -180,10 +222,7 @@ public sealed partial class Checker {
             }
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
-            if (op == Arith.Mul && x.Degree != 0 && y.Degree != 0) {
-                if (x.Degree == 2) x = Formula.Stored(a);
-                if (y.Degree == 2) y = Formula.Stored(b);
-            }
+            if (op == Arith.Mul) (x, y) = (x.Factor(a, y), y.Factor(b, x));
             plan = Formula.Binary(op, x, y);
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };

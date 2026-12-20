@@ -101,9 +101,18 @@ public sealed partial class Lowering {
                         return f.Op == Form.Neg ? Negative(a) : Magnitude(a, BelowZero(a));
                     })];
                 case Form.Vector: return [.. f.Parts.SelectMany(Aligned)];
+                case Form.Factor: {
+                    var values = Numerators(f.A);
+                    var rounded = End(f.A, f.Leaf!.Type.Pir!, supplied: values);
+                    return [.. Enumerable.Range(0, f.Lanes).Select(i => {
+                        if (!f.Rounds(i)) return Scale(values[i % values.Length], f.A.Count(f.Unit), bits);
+                        var lane = rounded.Type.IsVector ? Lane(rounded, i) : rounded;
+                        return Scale(new Number(As(lane, I64, ConvertOp.Raw)), f.B.Count(f.Unit), bits);
+                    })];
+                }
                 case Form.If: {
                     var condition = One(f.Leaf!);
-                    var lanes = Lanes(f);
+                    var lanes = f.Lanes;
                     var result = new Variable("choice", Ty.I64, VariableKind.Local, default);
                     now[result] = [.. Enumerable.Range(0, lanes).SelectMany(_ => Num(0, bits).Words)];
                     void Arm(Formula part) => now[result] = [.. Aligned(part).SelectMany(n => n.Words)];
@@ -123,9 +132,6 @@ public sealed partial class Lowering {
                 : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
 
             Number[] Aligned(Formula part) => [.. Numerators(part).Select(n => Scale(n, part.Count(f.Unit), bits))];
-            static int Lanes(Formula p) => p.Op switch {
-                Form.Read => p.Leaf!.Type.Pir!.Lanes, Form.Number => 1, Form.Vector => p.Parts.Sum(Lanes), _ => p.Parts.Max(Lanes),
-            };
         }
 
         static Number[] Pairs(Number[] x, Number[] y, Func<Number, Number, Number> both) =>
@@ -258,7 +264,7 @@ public sealed partial class Lowering {
             return new(As(Op(Arith.Add, q, Bit(up, U64)), I64, ConvertOp.Narrow));
         }
 
-        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved) {
+        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved, Number[]? supplied = null) {
             var t = type.Element;
             BigInteger scale = t.IsFixed ? Fixed.Scale(t.Kind) : 1;
             var step = f.To(root || divisor is not null ? scale * scale : scale);
@@ -266,7 +272,7 @@ public sealed partial class Lowering {
             var floor = conversion == ConvertOp.Floor;
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
             var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
-            var terms = Numerators(f, fast);
+            var terms = supplied ?? Numerators(f, fast);
             var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
             var bits = Size(f.EndBits(step));
             if (divisor is not null) bits = Math.Max(bits, Size(Formula.Width(Formula.Times(divisor.Range, step.D))));
