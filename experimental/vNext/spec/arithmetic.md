@@ -107,28 +107,20 @@ or restored (`LAY10`).
 
 ### Turns
 
-A turn is one revolution. `Angles` uses `unit64`. Keep the fractional part of the input,
-halve it exactly for `sincos_half`, then add a quarter turn for cosine. Reflect sine into
-the first quadrant, retaining its sign separately. Let t be four times the reflected
-angle. At t = 1 use exactly 1. Else evaluate sin(πt/2) through degree 23 with coefficients
-`(−1)^j (π/2)^(2j+1) / (2j+1)!` for j = 11 down to 0.
+A turn is one revolution. `Angles` uses `unit64`. Sine and cosine come from one angle in parts of 2^64 of a turn, so
+`sincos_half` keeps the fractional part of its input and loses nothing by halving it. The upper two bits are the quarter.
+Reflect the rest from the quarter's end in the second and fourth, and set both signs last. The nearest 64th a of a quarter
+turn is looked up, with sine and cosine to 2^-63. The rest x, at most π/256 either way, takes
+`x − x³/3! + x⁵/5! − x⁷/7!` and `1 − x²/2! + x⁴/4! − x⁶/6!`. Then `sin a cos x ± cos a sin x` gives the sine and
+`cos a cos x ∓ sin a sin x` the cosine. `std/angles.puck` says which bits each product keeps. Quarter turns are exact,
+and the error stays below two steps of `unit64`.
 
-`of(x,y)` returns none at zero. Put the larger absolute raw coordinate in X and the
-smaller in Y. Reduce the first octant using the first matching row.
-
-| Condition | Base in turns | t |
-|---|---:|---:|
-| 4Y ≤ X | 0 | Y / X |
-| 4Y ≥ 3X | 1/8 | (Y − X) / (X + Y) |
-| otherwise | atan(1/2)/(2π) | (2Y − X) / (2X + Y) |
-
-Truncate this t toward zero to `unit64`. Add to the base the polynomial with coefficients
-`(−1)^j / (2π(2j+1))` for j = 11 down to 0. Reflect from 1/4 if |y| > |x|, then from
-1/2 if x < 0, then negate if y < 0. Keep the fractional part.
-
-Both polynomials use nearest `unit64` constants. Each Horner step in t² rounds
-the product and coefficient together. The final multiplication by t and any
-addition of the base round together. Absolute error stays below 2^-46.
+`of(x,y)` returns none at zero. Put the larger absolute raw coordinate in X and the smaller in Y. Shift both left until X
+fills 64 bits. Let i be the nearest whole number to 64 Y / X, from the upper 32 bits of each. Its angle is looked up to
+2^-65 of a turn. What is left is the angle of `t = (64 Y − i X) / (64 X + i Y)`, truncated toward zero to 2^-68; the
+divisor leaves the lower eight bits of X and Y out. It is `t − t³/3 + t⁵/5 − t⁷/7` over 2π. Round the sum of both angles
+to `unit64`. Reflect from 1/4 if |y| > |x|, then from 1/2 if x < 0, then negate if y < 0. Keep the fractional part. The
+error stays below two steps of `unit64`.
 
 ### Vectors
 
@@ -140,25 +132,52 @@ saturate once. Distance is the magnitude of the difference. If a component of th
 difference saturates, the distance must saturate too.
 
 `within(a, b, r)` tests r ≥ 0 and the exact sum of squared raw differences ≤ raw(r)².
-`unit` returns none for zero. Otherwise round each component to the nearest integer to
+`unit`, `unit3` and `unit4` return none for zero. The underlying `unit_vector` gives
+zero there. Otherwise round each component to the nearest integer to
 2^62 x/√n in raw `unit64`, where n is the sum of raw squares. For absolute x choose
 q over q+1 iff 2^126 x² ≤ n(2q+1)². This works even if the length would saturate.
+Ordinary division by `sqrt(...)` rounds the divisor first.
+
+The [x64 routine](../bootstrap/Compiler/X64/Direction.cs) scales each magnitude
+to X = |x| 2^k so their squared sum N is in [2^126, 2^128). Four minimum
+lanes give 2^128 before scaling and return four copies of −½ directly.
+It estimates R = 2^126/√N from floor(N/2^65) with a binary64 square root and
+division. The numerator is 2^93.5 biased down by about 2^−50. Dropping the
+fraction loses less than 2^−61 relatively. Conversion, root and division each
+round within 2^−53 relatively. Thus the truncated estimate r is below R
+with relative error less than 2^−49, including at R = 2^63.
+
+One [Newton correction](https://arxiv.org/abs/2112.14321) adds r(1 − Nr²/2^252)/2.
+For relative shortfall e the remaining shortfall is e²(3 − e)/2, below
+2^−97. Truncating Nr² to its top pair with two partial products rounded
+down loses less than 3·2^−124 in the residual. Keeping 110 fractional bits
+there and 47 in the correction, then discarding the bottom word of X times
+the correction, costs less than 2^−45 of an output step in total.
+Thus Xr/2^64 with the correction is within 2^−34 of the exact lane.
+Within 2^−29 of a midpoint the full integer comparison above decides.
 
 ### Rotations
 
-In `Rotations` a rotation is a unit `unit64x4` quaternion (x, y, z, w), w real, right-handed. The
-identity is (0, 0, 0, 1). Use the unit-component rule above for normalization, with
-four squares for quaternions. The following operations take unit quaternions, including
-the rounded results they produce.
+A rotation is a right-handed `unit64x4` quaternion (x, y, z, w), w real, within two
+steps (2⁻⁶¹) of unit length with components in [−1, 1]. Identity is (0, 0, 0, 1).
+Normalization uses the unit-component rule above with four squares.
 
 - `about(axis, turns)` normalizes the axis (none for zero). Reduce the turn to
   [0, 1) before halving, keeping the extra phase bit. Take sine and cosine as above
   at this exact half angle. Normalize (unit axis × sine, cosine).
 - `inverse(q)` negates the first three components. `join(a, b)` applies a then b.
-  Normalize the Hamilton product b × a after rounding each four-term sum once.
-- `turn(q, v)` computes q × (v, 0) × conjugate(q) divided by the sum of squares
-  of q. Round each of the three coordinates only at the end. This division removes
-  the scale error of a rounded unit quaternion.
+  Let p be the Hamilton product b × a, rounding each sum once. Return
+  p(3 − |p|²)/2 with one final rounding per lane. Before correction the length
+  error is at most six steps including the rounding of p. A length 1 + e becomes
+  1 − e²(3 + e)/2, so even after another step of rounding error the bound holds
+  again. No component can round past one.
+- `turn(q, v)` gives v + 2u × (u × v + wv), u = (x, y, z), rounding once per
+  coordinate. The matrix does not divide out a scale factor.
+- Neither operation checks length or repairs arbitrary inputs. Outside the
+  contract the same arithmetic applies, with two guards. A component outside
+  [−1, 1] leaves v unchanged. The Hamilton product wraps after rounding and
+  a component outside [−9/8, 9/8] then gives identity. The guard leaves room
+  for rounding while keeping the sum of four squares below eight.
 - `between(a, b)` normalizes both directions to u and v (none for either zero).
   Let (p, w) be the rounded Hamilton product (u, 0) × (v, 0). For w ≤ 0 normalize
   (p, 1 − w). Otherwise let m = unit(u + v), axis = unit(u × m), and

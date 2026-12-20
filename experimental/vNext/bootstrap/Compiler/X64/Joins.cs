@@ -37,6 +37,7 @@ static class Joins {
             }
             Test(at);
             Round(at);
+            Accumulate(at);
             Update(at);
             foreach (var (slot, swap) in Slots(ops[at])) {
                 Take(at, slot, swap);
@@ -115,6 +116,23 @@ static class Joins {
             ops[at].Number = (int)count.Constant * (invert ? -1 : 1);
         }
 
+        // Consume both words straight from rdx:rax. The multiply immediately
+        // precedes its sole use, before either operation has folded a load.
+        void Accumulate(int at) {
+            if (at == 0 || ops[at] is not { Code: Code.Arith, Kind: Kind.I128, Arith: Arith.Add or Arith.Sub,
+                    Mode: not Mode.Sat, Number: 0, Uses.Length: 4 } sum
+                || ops[at - 1] is not { Code: Code.MultiplyWide, Kind: Kind.I64 } product
+                || gone.Contains(product)) return;
+            var (lo, hi) = (product.Defines[0], product.Defines[1]);
+            if (uses[lo] != 1 || uses[hi] != 1) return;
+            var p = sum.Uses[2] == Operand.Reg(lo) ? 2 : 0;
+            if (sum.Uses[p] != Operand.Reg(lo) || sum.Uses[p + 1] != Operand.Reg(hi) || p == 0 && sum.Arith == Arith.Sub) return;
+            gone.Add(product);
+            ops[at] = new Operation(Code.Accumulate, sum.Defines, [sum.Uses[2 - p], sum.Uses[3 - p], .. product.Uses]) {
+                Kind = sum.Kind, Arith = sum.Arith, At = sum.At,
+            };
+        }
+
         void Update(int at) {
             var store = ops[at];
             if (store is not { Code: Code.Store, Swapped: false } || store.Kind == Kind.Float32 || store.Kind.Size == 2 || Giver(at, store.Uses[1]) is not { } i
@@ -174,6 +192,9 @@ static class Joins {
                 } else {
                     ops[at] = new Operation(Code.Moves, [.. kept.Select(k => o.Defines[k])], [.. kept.Select(k => o.Uses[k])]);
                 }
+            } else if (o.Code == Code.Divide && o.Defines.Any(d => uses[d] > 0)) {
+                var read = o.Defines.Where(d => uses[d] > 0).ToArray();
+                ops[at] = new Operation(Code.Divide, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
             } else if (o.Defines.All(d => uses[d] == 0)) {
                 gone.Add(o);
                 foreach (var u in o.Uses) {

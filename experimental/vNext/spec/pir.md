@@ -68,6 +68,7 @@ value or bits; vectors write `(a, b)`.
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical complement |
 | `%x = sqrt %a` | `Unary` | nearest fixed square root with every lane proved nonnegative (`PIR13`), or `float32` square root (GLSL.std.450 Sqrt on the GPU) |
 | `%x = isqrt %a` | `Unary` | floor square root on scalar `u64` |
+| `%x = direction %a` | `Unary` | [unit direction](arithmetic.md#vectors) of a `unit64` vector, zero for zero. A common raw scale cancels, so metre inputs can use the same instruction. |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | `Unary` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | `Compare` | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `Select` | `%a` if scalar `bool` `%c`, else `%b` |

@@ -150,6 +150,19 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Set(c.Out, [exact < 0 || exact > ulong.MaxValue ? 1 : 0]);
                 break;
             }
+            case Unary { Op: UnaryOp.Direction } u: {
+                var lanes = V(u.A);
+                var n = lanes.Aggregate(BigInteger.Zero, (sum, x) => sum + x * x);
+                BigInteger Component(BigInteger x) {
+                    if (x.IsZero) return 0;
+                    var square = x * x << 124;
+                    BigInteger q = Int.Isqrt((UInt128)(square / n));
+                    var odd = 2 * q + 1;
+                    return x.Sign * (4 * square > odd * odd * n ? q + 1 : q);
+                }
+                Set(u.Result, [.. lanes.Select(Component)]);
+                break;
+            }
             case Unary u: {
                 var t = u.A.Type.Element;
                 Set(u.Result, [.. V(u.A).Select(a => u.Op switch {
