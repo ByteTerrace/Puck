@@ -1,6 +1,6 @@
-/// Where the release that runs comes from (`spec/release.md` §3 to §5): the first install, and the update before each
-/// launch. A head that is refused changes nothing, and the installed release runs. Bare addresses, for a record is
-/// copied as it lies in memory.
+/// Handles first installation and pre-launch release updates (`spec/release.md` §3 to §5). A refused channel head
+/// leaves the install record unchanged so the installed release keeps running. Raw module because install records are
+/// copied verbatim to and from disk.
 raw module Updates
 import Bytes
 import Cas
@@ -16,20 +16,21 @@ import Terminal
 import Texts
 import Views
 
-// What an update that fails ends its line with.
+// Suffix appended to update refusal messages.
 fn goes_on() -> [u8] { return "; running the installed release\n" }
 
-/// Accepts the channel's newest release, if it is another, and gets what it needs. `selected` is the launcher that the
-/// selector took this one for, zeros where nobody says, and becomes the record's active one. False where this launcher
-/// makes way, for the selector to start another.
+/// Checks `server` for a newer release, verifies and fetches its required artifacts, and updates the install record.
+/// When `selected` is non-zero and differs from the active launcher, returns `false` so the selector restarts into the
+/// active one. Also returns `false` after staging a new trial launcher. Otherwise updates `selected` to the active
+/// launcher digest and returns `true`.
 export fn update(root: ptr, server: [u8], selected: &[u8; 32]) -> bool {
   if not trial_waits(root = root) {
     return update_alone(root = root, server = server, selected = selected, waiting = false)
   }
-  // Another copy of the game is trying it: the record is its to change until that is settled.
+  // Another process holds the trial lock while testing it; defer record changes until that trial settles.
   let trial = Cas.take_trial(root = root)
   if trial == 0 { return true }
-  // Nobody is: it could not be placed or started when it was last to be tried. It stands until it can, or until a later release takes its place.
+  // No process is running the pending trial, so it can remain or be superseded by a newer release.
   let stays = update_alone(root = root, server = server, selected = selected, waiting = true)
   Os.close(file = trial)
   return stays
@@ -40,7 +41,7 @@ fn trial_waits(root: ptr) -> bool {
   return Records.read(root = root, to = &r) and not Views.blank(of = r.trial)
 }
 
-// waiting: the trial that the record may have is this program's to replace.
+// waiting is true when this process holds the trial lock and may replace an unstarted pending trial.
 fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> bool {
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return true }
@@ -51,7 +52,7 @@ fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> 
   let m = stack(Release.Manifest)
   let name = stack([u8; 32])
   if not next_release(root = root, server = server, r = &r, head = &head, m = &m, name = name) { return true }
-  // A release that the next ordinary launch has no place for is not taken. This launch may play a recording instead of a world.
+  // Reject a release whose new worlds do not fit in the install record even if this launch only plays a recording.
   let fresh = stack(Records.Record)
   let unplayed = stack([Replays.Play; 1])
   Bytes.copy(to = address(fresh), from = address(r), count = size(Records.Record))
@@ -67,7 +68,7 @@ fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> 
   return publish(root = root, was = &r, fresh = &fresh, text = head.rest, m = &m, name = name, staged = staged)
 }
 
-// The channel's head, where it is one that this install has not got and takes.
+// Fetches and verifies the channel head if it differs from the last accepted manifest.
 fn next_release(
   root: ptr,
   server: [u8],
@@ -88,7 +89,7 @@ fn next_release(
     return false
   }
   Sha256.hash(data = head.rest, out = name)
-  // The next release continues from the last head that was accepted, which after a rollback is not the one that runs.
+  // Continue lineage from the last accepted head (tried after a rollback or while a trial awaits launch).
   let tried = not Views.blank(of = r.tried)
   if tried and r.tried == name {
     Terminal.say_number(
@@ -116,7 +117,7 @@ fn next_release(
   return verdict == .accepted
 }
 
-// The head stays in memory, for the manifest read from it has views of it.
+// Reserves a dedicated page for the head text because Release.Manifest holds views pointing into it.
 fn get_head(server: [u8], channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
   let pages = Os.reserve(bytes = Http.text_most)
   if pages == null { return .store }
@@ -149,7 +150,7 @@ fn say_verdict(verdict: Heads.Verdict, after: [u8]) {
   }
 }
 
-// Puts a new launcher where the selector starts it from.
+// Verifies and stages a new launcher binary where the selector can launch it.
 fn stage(root: ptr, name: [u8; 32]) -> bool {
   if not Cas.may_follow(root = root, name = name) {
     Terminal.say_failure(
@@ -169,8 +170,8 @@ fn stage(root: ptr, name: [u8; 32]) -> bool {
   return placed
 }
 
-// The head goes into the record as it is now, not as it was before the download: another copy of the game may have kept a checkpoint or made a
-// world since. One that has installed a release or staged a stub since has the say, and this copy runs what it installed.
+// Re-reads the install record before replacing so concurrent saves are preserved. If another process already changed
+// the active launcher, trial, or manifest, defers to that update.
 fn publish(
   root: ptr,
   was: &Records.Record,
@@ -198,13 +199,13 @@ fn publish(
       fresh.tried = name
       fresh.tried_sequence = m.sequence
     } else {
-      // No trial outlives the release after it: one that never started gives way to none.
+      // Clear any waiting trial when a non-stub release supersedes it.
       Bytes.fill(to = address(fresh.trial), value = 0, count = 32)
       Bytes.fill(to = address(fresh.tried), value = 0, count = 32)
       fresh.tried_sequence = 0
       fresh.manifest = name
       fresh.sequence = m.sequence
-      // A full disk immediately after publication must not strand a release without its new worlds.
+      // Populate world entries before publishing so a full disk cannot strand the release without its worlds.
       if not give_worlds(r = &fresh, text = text, plays = &unplayed[0..0], after = goes_on()) {
         return true
       }
@@ -222,9 +223,9 @@ fn publish(
   return not staged
 }
 
-/// Gives the record a world of each family that the manifest lists and it has none of, but for a played one, whose
-/// world is the recording's. A world that exists stays, and never has its nonce drawn again. False once it was said why
-/// it cannot, with `after` behind that.
+/// Adds an entry to `r` for each world family listed in manifest `text` that is neither already in `r` nor in `plays`.
+/// Existing worlds keep their random nonces. Logs the refusal with `after` appended and returns `false` if `r` is full
+/// (120 worlds) or if `Os.random` fails.
 export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], after: [u8]) -> bool {
   let lines = stack(Texts.Cursor)
   lines.rest = text
@@ -258,8 +259,9 @@ export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], af
   return true
 }
 
-/// The first install: the channel's head, accepted under the root key that this program has, with `own`, this launcher,
-/// as its stub. A head that is refused leaves no record. False once it was said why.
+/// Performs a first install by fetching and verifying the `channel` head against the embedded root key and pinned
+/// launcher digest `own`. Writes the install record only if the head is accepted; returns `false` after logging any
+/// refusal. Succeeds idempotently if the store already holds the exact same untouched install.
 export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool {
   let head = stack(Texts.Cursor)
   let code = get_head(server = server, channel = channel, known = "", head = &head)
@@ -314,8 +316,8 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
       return false
     }
   }
-  // A repeated install may finish placing the same stub. Never reset the player's record to its initial state. The texts and the five digests
-  // lie side by side.
+  // Allow retrying an interrupted first install of the same manifest without resetting an active record.
+  // The 264-byte slice covers channel, server, and the five 32-byte digests laid out contiguously.
   if current.sequence == r.sequence
       and current.attempts == 0
       and Bytes.equal(a = address(current.channel), b = address(r.channel), count = 264) {

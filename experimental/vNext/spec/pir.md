@@ -8,17 +8,17 @@ A function body is a region with the function’s parameters. Each value
 has one definition per function and is visible in the rest of its region
 and nested regions. Only `if` and `loop` results escape a region.
 Each region ends in one terminator, `return` for functions, `yield` for
-`if` arms and `next` for loops.
+`if` branches and `next` for loops.
 
 ## 2. Types
 
 | Type | Meaning |
 |---|---|
 | `bool` | true or false |
-| `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128` | two's-complement integers (`spec/arithmetic.md` §3) |
-| `fixed64 fixed32 unit64` | Q48.16, Q16.16 and Q2.62 (`spec/arithmetic.md` §2) |
+| `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128` | [two’s-complement integers](arithmetic.md#3-integers) |
+| `fixed64 fixed32 unit64` | [Q48.16, Q16.16 and Q2.62](arithmetic.md#2-fixed-point) |
 | `snorm16` | [normalized signed integer](arithmetic.md#conversions) |
-| `float16 float32` | IEEE floats subject to §4. `float16` is unavailable in the interpreter, x86-64 ABI (`PIR04`) and target 1 (`PIR11`). |
+| `float16 float32` | IEEE floating-point numbers subject to §4. `float16` is unavailable in the interpreter, x86-64 ABI (`PIR04`) and target 1 (`PIR11`). |
 | `ptr` | CPU address. Memory access follows §4 and [layout](layout.md#2-sizes-and-alignment). |
 | `Tx2 Tx3 Tx4` | 2-, 3- or 4-lane vectors of scalars other than `ptr` |
 
@@ -38,37 +38,37 @@ Apostrophes distinguish generated names. A dot separates a module and its member
 
 The parser accepts arbitrary whitespace. Print one instruction per line,
 two spaces per region depth and a blank line between top-level items.
-Print decimal integers, the shortest fixed and float literals that recover
-the exact raw values or bits, and vectors as `(a, b)`.
+Print integers in decimal and vectors as `(a, b)`. Use the shortest
+fixed-point and floating-point literals recovering the exact bits.
 
 | Text | Meaning |
 |---|---|
 | `%x = const T lit` | literal value (per lane); `const ptr null` is the only address |
-| `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | [arithmetic](arithmetic.md) for fixed and integers, IEEE for floats. Scalars broadcast. Integer `add sub mul` and `unit64` `add sub` take `.wrap`. Only integers take `.sat`. |
+| `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | [integer and fixed-point arithmetic](arithmetic.md), IEEE floating-point arithmetic. Scalars broadcast. Integer `add sub mul` and `unit64` `add sub` take `.wrap`. Only integers take `.sat`. |
 | `%x = mul.wide %a, %b` / `clmul %a, %b` | exact `u64×u64→u128` or `i64×i64→i128`; carryless `u64×u64→u128` (§3.5) |
 | `%x = crc32 %h, %a` | CRC-32C of a `u32` state and eight bytes more, a `u64` (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `u64` word step with `bool` carry or borrow in and out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | scalar `u32` or `u64` rotated by count of the same type modulo width |
 | `%x = neg %a`, `abs`, `not` | negation, absolute value, bitwise or logical complement |
-| `%x = sqrt %a` | nearest fixed root (prove nonnegative lanes, `PIR13`), scalar `u128` → nearest integer root capped at `i64.MAX`, or `float32` root (`GLSL.std.450 Sqrt` on GPU) |
+| `%x = sqrt %a` | nearest fixed-point root (prove nonnegative lanes, `PIR13`), scalar `u128` → nearest integer root capped at `i64.MAX`, or `float32` root (`GLSL.std.450 Sqrt` on GPU) |
 | `%x = isqrt %a` | floor square root on scalar `u64` |
 | `%x = direction %a` | [unit direction](arithmetic.md#vectors) of a `unit64` vector. Metre vectors use the same raw lanes. |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
 | `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
-| `%x = convert T, %a` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed, numeric or `snorm16` → float, float → float |
+| `%x = convert T, %a` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed-point, numeric or `snorm16` → floating-point (including between floating-point types) |
 | `%x = raw T, %a` | `fixed64` or `unit64` to `i64` or the reverse, clipping MIN only on entry to `fixed64`, by lane |
-| `%x = round T, %a`, `floor T, %a` | fixed → integer `T` (`spec/arithmetic.md` §2) |
+| `%x = round T, %a`, `floor T, %a` | [fixed-point → integer `T`](arithmetic.md#conversions) |
 | `%x = narrow T, %a`, `wrap T, %a` | `narrow` saturates `fixed64` to `fixed32` or integers to smaller or differently signed types. `wrap` reduces an integer modulo the target width. |
 | `%x = shade op : T %a, …` | in `gpu` functions, of `float32` and its vectors: `sqrt sin cos atan2 pow exp fract smoothstep` by `GLSL.std.450`, in radians; `floor` and `nearest` to `i32` or `u32`, held to the last that fits, NaN to the least |
 | `%v = vec TxN, %a, …` | vector from scalar lanes |
 | `%x = extract %v, k` / `%w = insert %v, k, %x` | read or replace lane `k` |
 | `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | CPU memory at constant byte offset |
 | `%x = push block.member : T` | load member of the entry's push block |
-| `%x = shown %i` | the `%i`-th `u32` of what the frame shows (`spec/frame.md` §3), in a stage entry |
-| `%r = call @f(%a) -> (T)` | function call (always inlined on GPU, `spec/frame.md` §2) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen arm yields the results. Only a resultless `if` can omit `else`. `if guessed %c` says that the data may choose either arm, and `if mostly %c` that the first nearly always runs; both count only for the [time](budget.md#2-the-plans-budget-section). |
+| `%x = shown %i` | word `%i` (`u32`) of the [snapshot](frame.md#3-what-a-shader-reads) in a stage entry |
+| `%r = call @f(%a) -> (T)` | function call ([GPU restrictions](frame.md#2-the-gpu-subset)) |
+| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen branch yields the results. Only a resultless `if` can omit `else`. `if guessed %c` says that the data may choose either branch, `if mostly %c` that the first nearly always runs. Both count only for the [estimated time](budget.md#2-the-plans-budget-section). |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | bounded loop (§3.1) |
 | `discard` | ends a fragment without a colour: alone before the `yield` of an `if` in a fragment entry that has no results and no `else` (`PIR05`) |
 
@@ -78,7 +78,7 @@ Run a bounded loop at least once. Pass the optional `u32` index from zero
 and the values initialized by `carry`. Each `next` supplies new carries.
 Return those values when its optional `while` is false or after N iterations.
 
-`bound N` requires 1 ≤ N ≤ 2³² − 1. Adding `ends` allows N = 2³² and
+The iteration limit `bound N` requires 1 ≤ N ≤ 2³² − 1. Adding `ends` allows N = 2³² and
 promises a `while` condition false by iteration N. The verifier requires
 the condition and the interpreter checks the promise (`PIR07`).
 Keep N for cost even if the back end omits the test.
@@ -104,30 +104,32 @@ Module items appear after push blocks and before functions in this order:
 | `%q = index %p, %i, s` | memory effects | `%p + %i × s` modulo 2^64 (`s ≥ 1`) |
 | `%p = address @k` | `node`; a table's, memory effects | address of a table, cell or CPU function (inbound thunk when `inbound`) |
 | `%p = stack N` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
-| `fault %p` | memory effects | ends the program. `%p` is a text ended by a zero that says where; on x86-64 it is what the operand of a `ud1` addresses |
+| `fault %p` | memory effects | terminates execution. `%p` points to the zero-terminated fault location, addressed by `ud1` on x86-64 |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `node` | pointer-to-`u64` bit identity and back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `node` | atomic read-modify-write (§3.4) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
 
 ### 3.3 Proved facts
 
-The back end trusts the compiler’s proofs. `%d = prove %b, lo, hi[, nonzero]`
-aliases `%b` with inclusive per-lane bounds and optional nonzero fact
-scoped to `%d`. Write fixed bounds as fixed literals and compare raw units.
+The back end trusts `%d = prove %b, lo, hi[, nonzero]`. Only the alias
+`%d` gains the inclusive per-lane range and optional nonzero fact.
+Write fixed-point limits as fixed-point literals and compare raw units.
 
-The parser checks that bounds fit. The verifier checks matching integer
-or fixed types and `lo ≤ hi` (`PIR04`). The interpreter checks the fact
-at execution. For these preconditions the verifier uses only constants
-and `prove` results (`PIR13`).
+The parser checks that limits fit. The verifier checks matching integer
+or fixed-point types and `lo ≤ hi` (`PIR04`). The interpreter checks the
+fact at execution. The verifier accepts only constants and `prove`
+results for these checks (`PIR13`).
 
-- Integer division and remainder and fixed division need a nonzero divisor. For signed integers the divisor's range
-  must exclude −1 or the dividend's lower bound must exceed `MIN`.
-- A shift count must lie in `[0, w − 1]` and a table index in `[0, count − 1]`.
+- Integer division and remainder and fixed-point division require a
+  nonzero divisor. For signed integers, exclude −1 from the divisor’s
+  range or prove the dividend’s lower bound exceeds `MIN`.
+- Require shift counts in `[0, w − 1]` and table indices in `[0, count − 1]`.
 
-The compiler can emit plain `add`, `sub` and `mul` even for `.sat` and `.wrap` when it proves the result fits.
-For fixed arithmetic, operand ranges may rule out saturation of the sum, difference or rounded product.
-A product computed in one word must also fit before scaling, including its rounding bias.
-The compiler also proves the range of `neg`, `abs`, `round` and `floor` and the order of integer and fixed clamp bounds.
+The compiler may drop `.sat` or `.wrap` on `add`, `sub` and `mul` when
+the result fits. For fixed-point products check the rounded result.
+A single-word product must also fit before scaling, including the
+rounding bias. Prove ranges for `neg`, `abs`, `round` and `floor` and
+the order of integer and fixed-point clamp limits.
 
 ### 3.4 Words that threads share
 
@@ -162,17 +164,17 @@ Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and resul
 
 ## 4. Effects and the verifier
 
-A caller's effect must include each callee's effect, including through
-imports. The front end infers effects and records exports' effects in the interface.
+Each inferred effect includes all callees’ effects, even across imports.
+The interface records exported functions’ effects.
 
-| Effect | Holds | Types | Memory |
+| Effect | Capabilities | Types | Memory |
 |---|---|---|---|
-| `pure` | nothing | no floats | none but `lookup` |
-| `sim` | memory | no floats | `stack`, `lookup`, `load store offset index` on local buffers and `ptr` parameters, reads from tables |
-| `floats` | floats | all | none but `lookup` |
-| `present` | memory and floats | all | as `sim` |
-| `node` | all that a CPU does | all | all |
-| `gpu` | floats, and what only a GPU does | `bool i32 u32 float32 float16` and their vectors | none; push blocks and what the frame shows in stage entries |
+| `pure` | computation | no floating-point types | `lookup` only |
+| `sim` | memory | no floating-point types | `stack`, `lookup`, `load store offset index` on local buffers and `ptr` parameters, reads from tables |
+| `floats` | floating-point operations | all | `lookup` only |
+| `present` | memory and floating-point operations | all | as `sim` |
+| `node` | all CPU operations | all | all |
+| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16` and their vectors | only push blocks and `shown` in stage entries |
 
 Foreign externals require `node`. All code reachable from `gpu` must satisfy the GPU restrictions after inlining.
 
@@ -191,7 +193,7 @@ Tables, cells and CPU functions share another. See [negative fixtures](../bootst
 
 Every parameter and result has a binding. Builtins and nonnegative location numbers are unique per direction (`PIR10`).
 Inputs and outputs may reuse a location. Compute workgroup dimensions must each be at least one.
-Push blocks follow the `gpu` (std430) rule (`spec/layout.md` §2). What `puckc` makes has the one of `spec/frame.md` §3.
+Push blocks use [std430](layout.md#2-sizes-and-alignment). `puckc` emits the [frame push block](frame.md#3-what-a-shader-reads).
 
 ## 6. Lowering to SPIR-V
 
@@ -202,7 +204,7 @@ Keep a signed divisor on one side of zero.
 
 | PIR | SPIR-V |
 |---|---|
-| `if` | `OpSelectionMerge` and `OpBranchConditional` select an arm. `OpPhi` joins results at the merge. |
+| `if` | `OpSelectionMerge` and `OpBranchConditional` select a branch. `OpPhi` joins results at the merge. |
 | `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
 | `add sub mul div min max` / `rem` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on a `rem` that may lie below zero) |
 | `rotl`, `rotr`, `bswap` | Mask counts by 31 and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
@@ -213,8 +215,7 @@ Keep a signed divisor on one side of zero.
 | entry bindings / `push block.member` | `Input`/`Output` variables on `OpEntryPoint`; `OpAccessChain` into `Block`-decorated `PushConstant` |
 | `shown` | `OpAccessChain` into a `NonWritable` runtime array of `u32` in a `StorageBuffer` at set 0, binding 0 |
 
-**Floats.** GPU `float32` follows Vulkan's SPIR-V precision rules: `+ - ×` and integer-to-float conversions are correctly
+**Floating-point precision.** On the GPU, `float32` operations `+ - ×` and conversions from integers are correctly
 rounded (device rounding mode), `/` is within 2.5 ulp for divisor magnitudes in `[2^-126, 2^126]`, `neg`/`abs`/`min`/`max` and
 comparisons are exact, subnormals may flush to zero, infinities and NaNs are unspecified, and target 1 omits
-`NoContraction` and float controls, allowing devices to fuse or reassociate expressions. Law `gpu/values` adds
-`NoContraction` to test rounding one operation at a time.
+`NoContraction` and float controls, allowing devices to fuse or reassociate expressions.

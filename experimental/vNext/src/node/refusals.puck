@@ -1,5 +1,5 @@
-/// Why this node refuses a plan, a layout, an input or a checkpoint, and what it says then. The number is what a log
-/// and a report print: its family times a thousand, and the code in it, so 4004 is BUD04 and 6001 is NOD01.
+/// Defines numeric refusal codes and formats log descriptions for plans, layouts, inputs, images, and node failures.
+/// Numeric values equal family index * 1000 + code (for example, 4004 is BUD04 and 6001 is NOD01).
 module Refusals
 import Texts
 
@@ -20,18 +20,18 @@ export enum Why: u32 {
   image_function = 5006 image_kind = 5007 image_cell = 5008 image_unwind = 5009 image_padding = 5010
   image_trailing = 5011 image_extent = 5012 image_thunk = 5013 unverified = 5020 image_slot = 5021
   image_interface = 5022 image_signature = 5023 image_raw = 5024
-  // NOD, this node's own (README.md)
+  // NOD: node-specific refusals and fatal display errors.
   links = 6001 pools = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
   pages = 6012 dormant = 6013 unacknowledged = 6014 missed = 6015 checkpoint = 6016 snapshot = 6017 unkept = 6018
   busy = 6020 unfollowed = 6021
-  // and why the game cannot be shown, for which the node ends
+  // Fatal display errors that stop the node.
   no_thread = 6011 no_window = 6022 no_vulkan = 6023 no_instance = 6024 no_surface = 6025 no_gpu = 6026
   gpu_refused = 6027
   no_swapchain = 6028 gpu_lost = 6029
 }
 
-/// Adds the code and a sentence on it, in printable ASCII: "PLN04 the rate does not divide 50400; choose a rate such as
-/// 30, 60 or 120".
+/// Appends the formatted refusal code and ASCII explanation for `why` to `w` (for example, "PLN04 the tick rate does
+/// not divide 50400; choose a tick rate such as 30, 60 or 120").
 export fn explain(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"
   let number = u32(why)
@@ -47,55 +47,67 @@ fn said(why: Why) -> [u8] {
     none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut, layout_magic, type_index, type_kind, type_size, default_run, stream, layout_rest, budget {
     }
     input_cut, flags, command_order, command_size, command_blank, absent, input_rest, tick, command_value, not_recorded {
-      return " the recording cannot play in this plan's seats (spec/input.md)"
+      return " the recording is damaged or does not fit the seats of this plan (spec/input.md)"
     }
-    rate { return " the rate does not divide 50400; choose a rate such as 30, 60 or 120" }
-    unmigrated { return " no migration from the running arena; recompose against the running plan" }
-    migration { return " a migration op has bytes outside an arena; recompose the plan against the running plan" }
-    room { return " a node pool has not the room this update needs; retire a plan or raise the pool at the next start" }
-    unverified { return " the product's bytes were not verified against its name; fetch them again" }
-    links { return " the plan has ports or exports, which this node does not deliver yet" }
-    pools { return " a layout holds a pool or handle, which this node does not keep yet" }
+    rate { return " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
+    unmigrated { return " the plan has no migration from the running arena; recompose it against the running plan" }
+    migration { return " a migration operation reaches outside an arena; recompose the plan against the running plan" }
+    room {
+      return " a node pool is too small for this plan; retire a plan, or raise the size of the pool for the next start"
+    }
+    unverified {
+      return " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
+    }
+    links { return " the plan has ports or exports, which this node does not support yet" }
+    pools { return " a layout has a pool or a handle, which this node does not support yet" }
     seat {
-      return " no device fills the record of a seat; take Pads.Stick or [Pads.Stick?; 4] there, or play a recording"
+      return " no input device can drive one of the seats; give the seat the type Pads.Stick or [Pads.Stick?; 4], or play a recording"
     }
-    recording { return " the recording was made in another world; name one of this world" }
-    unpublished { return " a product is neither in the store nor on the channel; publish the plan's whole closure" }
-    network { return " a product could not be fetched; the network failed" }
-    family { return " the plan is another family's, or no world's" }
-    pages { return " the OS gave no pages for the plan's code" }
-    exports { return " the plan's code exports no tick or migrate where it says" }
+    recording { return " the recording belongs to another world; choose a recording of this world" }
+    unpublished {
+      return " a required file is missing; publish every artifact that the plan needs, or restore a save from a backup"
+    }
+    network { return " an artifact could not be fetched; check the connection to the server and try again" }
+    family { return " the plan belongs to another world family, or is not the plan of a world" }
+    pages { return " the system could not provide memory for the plan's code; close other programs and start again" }
+    exports { return " the plan names a begin, tick or migrate that its code does not export; recompose the plan" }
     dormant { return " the world went dormant before the switch; offer the plan to a ticking world" }
-    unacknowledged { return " the prepare acknowledgement could not be stored; check the store before retrying" }
+    unacknowledged {
+      return " the prepare acknowledgement could not be stored; check that the game folder can be written and has free space"
+    }
     missed { return " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
-    checkpoint { return " the checkpoint is not whole or is another world's; resume from one of this world" }
-    snapshot { return " the snapshot does not give the checkpoint's state hash; fetch the snapshot again by hash" }
+    checkpoint { return " the file is not a valid checkpoint of this world; resume from a checkpoint of this world" }
+    snapshot { return " the snapshot does not match the state of its checkpoint; restore the saves from a backup" }
     unkept {
-      return " the checkpoint could not be stored; check the store, since the next run resumes from the last one kept"
+      return " the checkpoint could not be saved; check that the game folder can be written and has free space. The next run resumes from the last successful save"
     }
     busy {
-      return " the store cannot read a product now, for another program holds its file; close that program and start again"
+      return " a required file could not be read or stored; close other programs that use the game folder, and check that it can be written and has free space"
     }
     unfollowed {
-      return " the install record has a checkpoint this run did not continue, and keeps it; start again to go on from that one"
+      return " the install record keeps a checkpoint that this run did not resume from; start again to continue from that checkpoint"
     }
     restored {
-      return " restored bytes break the layout; the snapshot is corrupt or from another layout, so fetch it again by hash"
+      return " the state does not fit the layout of the plan; if it comes from a save, restore that save from a backup"
     }
-    no_thread { return " the system gave no thread for the window; close other programs and start the game again" }
+    no_thread { return " could not start a thread for the game window; close other programs and start the game again" }
     no_window {
-      return " the window did not open; start the game where this system shows windows, in a desktop session"
+      return " could not open the game window; start the game in a desktop session"
     }
-    no_vulkan { return " this system has no Vulkan; install the driver that the graphics card's maker offers" }
-    no_instance { return " Vulkan did not start; install the driver that the graphics card's maker offers anew" }
-    no_surface { return " Vulkan gives this window no picture; update the graphics driver" }
-    no_gpu { return " no graphics card here has Vulkan 1.3 and can show a picture; update the graphics driver" }
-    gpu_refused { return " the graphics card refused what the game needs; update the graphics driver" }
-    no_swapchain { return " the graphics card gave the window no pictures to draw on; update the graphics driver" }
-    gpu_lost { return " the graphics card was lost, and the worlds were saved; start the game again" }
+    no_vulkan { return " could not load Vulkan, which the game needs; install or update the graphics driver" }
+    no_instance { return " could not start Vulkan; update or reinstall the graphics driver" }
+    no_surface { return " could not connect Vulkan to the game window; update the graphics driver" }
+    no_gpu {
+      return " could not find a compatible graphics device for this window. The game needs Vulkan 1.3; update the graphics driver"
+    }
+    gpu_refused { return " could not set up the graphics device for the game; update the graphics driver" }
+    no_swapchain { return " could not create the images for the game window; update the graphics driver" }
+    gpu_lost {
+      return " the graphics device stopped working. Progress since the last successful save may be lost; start the game again"
+    }
     image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell, image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_slot, image_interface, image_signature, image_raw {
-      return " the stub refused the plan's code (spec/image.md)"
+      return " the launcher rejected the plan's code (spec/image.md); recompose the plan"
     }
   }
-  return " the plan or a layout is not what its composer writes; recompose it"
+  return " the plan or one of its layouts is malformed; recompose the plan"
 }

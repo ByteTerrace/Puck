@@ -1,7 +1,6 @@
 # Plan
 
-The plan is the composer's immutable runtime description of a world or a node (`bootstrap/Formats/Plan.cs`,
-`Migration.cs`). Nodes map plans and switch between them at tick boundaries.
+Nodes switch immutable [world and node plans](../bootstrap/Formats/Plan.cs) at tick boundaries.
 
 ## 1. Products and their keys
 
@@ -9,54 +8,72 @@ The plan is the composer's immutable runtime description of a world or a node (`
 source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ UTF-8 text)
 compiler_id = SHA-256(tag("puck.compiler.v1") ‖ u32 n ‖ (str library ‖ u64 length ‖ code)*n)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
-                      u32 n ‖ (str name ‖ hash)*n)                what it is made from
+                      u32 n ‖ (str name ‖ hash)*n)
 target      = "x86-64-v3+spirv-1.6"
 options     = ""   (v1)
 ```
 
-- **Module text** is the module's tokens from `module` through its last item, with an LF between two where a line begins and one space elsewhere, and
-  an LF after the last. Within tokens write CRLF as LF. Skip examples, keeping a break on either side between the surrounding tokens.
-  Comments, examples, empty lines, the file's path and its other modules are absent, so they rebuild nothing.
-- **Compiler identity** includes `puckc` and every transitively referenced `Puck.*` assembly, sorted by ordinal name
-  without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
-  each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
-- **What it is made from** stands in this order:
-  1. `implements <Interface>`, or `implements platform <Interface>` for an OS implementation, with the declared interface's hash.
-  2. `old` with the predecessor's layout hash when compiling against old state.
-  3. Each question that its check asked of another module, with the hash of the answer. `Module.name` asks how one name is declared: the answer is
-     the interface of that module with this one name in it, a function with its float form. `Module.` asks for the module alone, `Module.*`
-     for all of its interface, and `Module.?` whether the sources have it. What its examples asked is not here, so an example changes no key.
-     `Module.name()` asks for what a call of a function rests on, as a constant does that was worked out by it: the function's hash. Where the body does
-     not travel it is the hash of `<binding hash> <function's hash>`, and for a declared interface the binding hash alone.
-  4. `Module.name()` in the same way for each function of another module that its code calls.
+**Module text.** From `module` through the last item, separate tokens with
+one LF where a line begins and one space elsewhere. End with LF. Normalize
+CRLF inside tokens to LF. Omit comments and examples. If either side of a
+skipped example had a line break, keep one LF between the remaining tokens.
 
-  An instance that is given other [numbers](lang.md#8-worlds) than its module names has an image and shaders of its own, with the
-  numbers in them like constants. Their key is over the module's key, and the numbers under `given`. The check and the interface are
-  the module's. Instances with the same numbers have the same image.
+**Compiler identity.** Include `puckc` and all transitively referenced
+`Puck.*` assemblies, sorted by ordinal name without `.dll`. Hash all file
+bytes with the COFF timestamp, 16-byte module ID, debug directory and
+each range it points to zeroed. A missing assembly prevents identification.
 
-  The checker knows other modules only by [asking](../bootstrap/Compiler/Front/Doors.cs), and what it asked is written down. A session finds a module by
-  its text and asks the same again. While the answers of 3 are the same the check stands, and while those of 4 are the products do. So a new
-  export that nobody asked for builds nobody again.
-- **A function's hash** is over its module's name and its PIR ([text form](pir.md)), followed by each function and table that it uses, by name and hash, in the
-  order of their first use. No function calls itself and no imports go round, so each callee has its hash first. A shader is made again when its
-  stage's hash changes, code when an export's does, and an example or `every` is tried again when its own does.
-  [Bodies](../bootstrap/Compiler/Products/Bodies.cs) has it. What is made may depend on nothing else: functions and tables lie in the order in which they are reached.
-- **Bodies travel.** An image has the code of all that its exports reach in other modules, as a program has, so it binds to none of them. A module
-  keeps its functions behind its interface if it is raw, implements a declared interface, has a cell, calls foreign code or calls a module
-  that keeps its own. The images that call it bind to it. Copying is done on PIR, where each formula has its rounding already, so a copied body
-  gives what the call gave.
-- [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
-  `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
-- **Interfaces** (`PUCKIFC` version 13) hash the module name followed by a byte: 1 where the module is raw, 2 where it
-  implements a contract, 4 where that one is raw, a platform's, and 8 where it has number inputs, which stand last with what they begin as. An implementation has the functions of its contract and its own inputs, and
-  is bound by the hash of the contract alone. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
-  constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
-  its ordinal. A function for several types has none: the interface has its group and what it takes, gives and does for each type,
-  its body was checked for all of them where it stands, and a caller copies the version that it calls as any body that travels. A declared interface hashes its declaration alone, including its name. Implementers
-  bind by that hash and must match function order and signatures and permitted effects. Composition
-  binds to the unique instanced implementation (`W012`), and mapping checks the interface hash (`PKM22`).
+**Build dependencies.** Append name and digest pairs in this order.
 
-Composition also needs state layouts and pass metadata.
+1. `implements <Interface>` or `implements platform <Interface>` with the
+   declared interface hash, if applicable.
+2. For `migrate`, `old` with the predecessor layout hash when compiling
+   against old state. Use `migrated` with a zero digest for a completed
+   migration or a build without a predecessor.
+3. Each distinct [checker query](../bootstrap/Compiler/Front/Doors.cs)
+   in first-use order, excluding examples. `Module.name` hashes the interface
+   restricted to that name, including a function’s floating-point overload.
+   `Module.` selects the module alone, `Module.*` its entire interface and
+   `Module.?` its presence (SHA-256 of ASCII `?` if present, zero otherwise).
+   Queries for function bodies use the rule below.
+4. `Module.name()` for each imported Puck function called, in import
+   order. Use the function hash for a copied body, SHA-256 of the text
+   `<binding hash> <function hash>` for a bound body and the binding
+   hash alone for a declared interface.
+
+**[Number inputs](lang.md#8-worlds).** Substitute defaults before comparing
+module instances. Equal values share an image.
+Nondefault values specialize the image and shaders, keeping the module’s
+interface and check.
+Reuse the build formula with the module’s build key as `source_hash`,
+zero `compiler_id` and one pair, `given` and the SHA-256 of the UTF-8
+values. Write raw lanes as unsigned decimal integers, comma-separated
+within each input and space-separated between inputs in declaration order.
+
+**[Function hash](../bootstrap/Compiler/Products/Bodies.cs).** Hash the UTF-8
+module name, LF, [PIR text](pir.md) and one `name hash` line ending in LF
+per referenced function or table in first-use order. Hash callees first.
+Emit functions and tables in traversal order.
+
+**Bodies travel** as PIR into each image that reaches them. Bind instead
+if the defining module is raw, implements an interface, has a cell, calls
+foreign code or calls another such module. [Build associations](channel.md)
+record image, interface and shader digests. Products embed neither
+`source_hash` nor `compiler_id`.
+
+**[Interface](../bootstrap/Compiler/Products/Interface.cs).** In `PUCKIFC`
+version 13 the module name precedes a flags byte (1 raw, 2 implements a
+contract, 4 raw contract, 8 number inputs). Include dependent types and
+their defining modules, inputs, ordered signatures, effects, shader
+restrictions and exported constants. Number inputs come last with their
+defaults. Export position gives the ordinal. [Functions for several types](lang.md#functions-for-several-types)
+have a group and per-type signatures and effects instead of an ordinal.
+
+An implementation has its own inputs but binds by the declared interface
+hash, including the interface name. Match function order, signatures and
+permitted effects. Composition selects the unique module instance
+implementing the interface (`W012`). Mapping checks its hash (`PKM22`).
+Composition also requires state layouts and pass metadata.
 
 ## 2. The plan's bytes
 
@@ -89,15 +106,15 @@ Its present section contains three zero `u32` words.
 str     family              world family ('slice'), or 'node'
 u32     rate                ticks per second, dividing 50,400 (PLN04)
 u32     arena size          a multiple of 4096 (spec/layout.md §6)
-u32     entry block         node plans: instance exporting 'run' and workers; world plans: 0xFFFFFFFF (PLN03)
+u32     entry block         node plans: module instance exporting 'run' and workers; world plans: 0xFFFFFFFF (PLN03)
 u32     run ordinal         node plans: ordinal of 'run' in that image; world plans: 0xFFFFFFFF (PLN03)
 u32 n   code table          n mapped bindings (spec/image.md §4; acyclic, PLN06):
           u32 k, {u32 isa, D image}[k]          sorted by ISA (v1: ISA 1), all sharing one interface
           u32 m, {u32 target, u32 ordinal}[m]   per import: code index, 0xFFFFFFFF/0 cell, or 0xFFFFFFFE/0 platform
-u32 n   blocks              block 0 '_world' at offset 0 (no code or exports), then instances at 64-aligned offsets:
+u32 n   blocks              block 0 '_world' at offset 0 (no code or exports), then module instances at 64-aligned offsets:
           str key, u16 w, str was[w], D layout, u32 offset, u32 size, u32 code, u32 tick, u32 migrate,
           u32 r, u32 read[r] (TickEnv.read offsets), u32 w, u32 write[w] (TickEnv.write offsets)
-u32 n   schedule            each instance block index once, in tick order (§4, PLN07)
+u32 n   schedule            each module instance block index once, in tick order (§4, PLN07)
 u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
 u32 n   seats               {str key, D command layout, u32 offset in '_world'}, sorted by key
 u32 n   ports               {str key, u32 kind (1 sampled in, 2 event in, 3 event out), D record layout,
@@ -109,7 +126,7 @@ u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (�
 Block and code indices start at zero. Preserve composer order and bind slots in image import order. Use
 `0xFFFFFFFF` for block 0's code and any absent tick or migrate ordinal. Sorted keys use strict byte order.
 Block keys and all their `was` entries must be distinct (`PLN09`). Blocks cannot overlap or leave the arena
-(`PLN05`). The composer starts instances at 64 or later even when `_world` is empty.
+(`PLN05`). The first module instance starts at 64 or later even for an empty `_world`.
 
 ### The present and budget sections
 
@@ -146,7 +163,7 @@ Use the running plan’s schedule for each tick, including replay.
    (`spec/input.md` §6).
 2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
-4. In schedule order call `begin(self, env)` for the instances named by §6
+4. In schedule order call `begin(self, env)` for the module instances named by §6
    at tick 1 or on a successful switch. Then call each available `tick(self, env)`
    in schedule order. The schedule follows world declaration order.
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
@@ -171,28 +188,31 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 5 `nullh` | `u32 first, u32 count, u32 stride, u32 limit` | zeroes handles at `first + k × stride` (`0 ≤ k < count`, `stride ≥ 8`) whose index is `≥ limit` |
 | 6 `seed` | `u32 to, str instance_key, str field_path` | seeds a newly added stream (`spec/arithmetic.md` §4) |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
-| 8 `begin` | `u32 new_block, u32 ordinal` | the block's instance begins in this tick, by the function at `ordinal` of its image |
+| 8 `begin` | `u32 new_block, u32 ordinal` | calls `ordinal` in the module instance’s image at the start of this tick (§4) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |
 | 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops` | runs the next `ops` ops `count` times, each a stride further in both arenas. None of them is a `repeat`, and no `unless` skips past its end |
-| 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 whole), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | brings `count` numbers of the new arena into `low` to `high`, each to the nearest end |
-| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | changes nothing. Counts the old elements that are not these bytes, with which they began |
+| 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
+| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing |
 
-`hold` and `gone` are only in a plan of `puckc run`, and `puck-channel release` refuses them. After a switch
-the world's log has a line for each path whose numbers were held or whose elements were something:
-`Keys/left: 1450 held at 600`, `Bodies/hp: 3 held in 0..=100`, `Bodies/body: 2 behind the first 6 are gone`.
+Only `puckc run` emits `hold` and `gone`. After a switch, log each path
+with clamped values or discarded nondefault elements. `puck-channel release`
+refuses both operations.
 
-Derive steps per block (`layout.md` §7). Where a block's layout changes and its module has a `migrate` that is not
-done, emit its `call` after that block's derived writes and handle clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
-For node arena reuse see [ABI §6](abi.md).
+For each block, [derive writes](layout.md#7-zeroing-and-what-migrations-derive)
+and clear handles before `call`. Emit `call` only for a layout change with
+a pending `migrate`. New module instances start at defaults. A changed
+arena digest without a migration entry fails at prepare (`PLN10`).
+See [node arena reuse](abi.md#6-gates-and-retirement-epochs).
 
-An entry without ops whose `from` is `SHA-256(tag("puck.migrated.v1") ‖ str block key ‖ the migrate's tokens, a space
-between each two)` says that the block is done with this `migrate`: it went through it, or began after it. Every plan
-has one for each block whose module's text has a `migrate`. Only the composer reads it.
+For each block whose module contains `migrate`, emit an empty entry with
+`from = SHA-256(tag("puck.migrated.v1") ‖ str block key ‖ UTF-8 migrate tokens)`.
+Separate tokens with one space. Only the composer reads this marker.
+It records that the block ran that migration or began with it already present.
 
-The zero-digest entry lists all `begin` functions in block order. It supplies
-the ordinals for mapping and the list for tick 1. A predecessor entry lists
-only newly added instances’ `begin` operations, after their seeds.
+The zero-digest entry lists all `begin` functions in block order for mapping
+and tick 1. A predecessor entry lists only new module instances’ `begin`
+operations, after their seeds.
 
 ## 7. What compose refuses
 
