@@ -19,12 +19,14 @@ public static class Program {
         puck-channel key <secret-file>
             Create a P-384 signing key if the file is absent. Print its public key.
         puck-channel certify <root-secret-file> <signer-public-key-file> <channel>[,<channel>...] <expiry>
-            Read the public key printed by `key`. Print the signed certificate. Expiry is in Unix seconds.
+            Read the public key printed by `key`. Print the signed certificate (spec/release.md §2).
+            Give the expiry in Unix seconds.
         puck-channel sign build <secret-file> <body-file> <certificate-file>
         puck-channel sign lease|prepare|report <secret-file> <body-file>
-            Read the signing input and write the signed record to stdout. Leases and prepares are binary.
+            Read the exact signing input and write the signed record to stdout. Leases and prepares are binary.
         puck-channel sign program <settings-file> <program>...
-            Sign Windows programs such as the selector. Replace each file after Windows verifies it.
+            Sign Windows programs in place. Replace each file after Windows verifies it.
+            Sign the selector separately because releases do not carry it.
         puck-channel publish <host:port> <channel> <secret-file> <certificate-file> <product>...
             Publish the supplied files and print the new head sequence and content digest.
             Use stub:<platform>=<file>, node:<platform>=<file>, world:<family>=<file> or object=<file>.
@@ -32,7 +34,7 @@ public static class Program {
             Publish compiled plans and their dependencies. Use stub:<platform>=<file>,
             node:<platform>=<plan> or world:<family>=<plan>. A plan is a file or a content digest.
             The tool reads dependencies and plans named by digest from <products-dir>/o/<digest>.
-            Stubs must omit the public test root. Windows stubs need a manifest and version.
+            Stubs must omit the public test root (REL22). Windows stubs need a manifest and version (REL24).
             For Windows add signing=<settings-file> or, for development only, unsigned.
             The tool stamps the release version unless it can reuse the prior stub. Signing
             requires a trusted signature for reuse. An unsigned stub cannot replace a signed one.

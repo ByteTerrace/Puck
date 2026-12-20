@@ -143,7 +143,7 @@ public static class Fixed {
             q = -q;
         }
         if (q < Least(t) || q > Max(t)) {
-            var range = t == Kind.Unit64 ? "[-2, 2)" : $"±{Max(t)} raw units (1/65536 each)";
+            var range = t == Kind.Unit64 ? "[-2, 2)" : $"±{Max(t)}/65536";
             throw new Refusal("FIX03", $"Literal `{text}` rounds outside the `{t.Name}` range of {range}");
         }
         return (long)q;

@@ -228,7 +228,7 @@ public sealed class LayoutDescriptor {
         }
     }
 
-    /// <summary>Gets the default image encoded as maximal non-zero byte runs.</summary>
+    /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
     public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
 
     void Handles(LType t) {

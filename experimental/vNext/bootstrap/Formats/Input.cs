@@ -203,7 +203,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
                         $"Event on port `{e.Port}` from `{e.Sender}` must match a nonzero routed peer. Current peer is `{inbound.Peer}`.");
                 var ok = e.Seq != 0 && (floor is null || (e.Seq > floor && e.Seq - floor == (ulong)k))
                     && k <= p.Capacity && e.Bytes.Length <= p.MaxBytes;
-                Require.That(ok, "INP08", $"Event `{e.Seq}` on port `{e.Port}` fails a sequence, count or size check. Require positive sequence numbers, consecutive after the floor when known ({floor}). Capacity is `{p.Capacity}`. Received {e.Bytes.Length} {(e.Bytes.Length == 1 ? "byte" : "bytes")}. Limit per event is {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}.");
+                Require.That(ok, "INP08", $"Event `{e.Seq}` on port `{e.Port}` fails a sequence, count or size check. Use positive sequence numbers, consecutive after the floor if supplied. Floor (blank if unknown) `{floor}`. Capacity is `{p.Capacity}`. Received {e.Bytes.Length} {(e.Bytes.Length == 1 ? "byte" : "bytes")}. Limit per event is {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}.");
                 Value(layouts(p.Layout), e.Bytes, $"port {e.Port}'s event {e.Seq}");
             }
         }

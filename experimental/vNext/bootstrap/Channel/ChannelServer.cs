@@ -113,7 +113,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         }
     }
 
-    /// <summary>Handles one request; returns <see langword="false"/> to close the connection, including when the client requested closure.</summary>
+    /// <summary>Handles one request and returns whether to read another. Matched routes honor <c>Connection: close</c>.</summary>
     async Task<bool> Handle(HttpConnection c, HttpMessage request) {
         var length = request.ContentLength ?? 0;
         if (!request.IsRequest) {
@@ -194,13 +194,13 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
                     return true;
                 }
             } else {
-                await Text(c, 428, "Missing head publication condition. Use `If-Match: \"<parent digest>\"` or `If-None-Match: *` for the first manifest.");
+                await Text(c, 428, "Head update lacks a valid precondition. Use `If-None-Match: *` for the first manifest and `If-Match: \"<parent digest>\"` thereafter.");
                 return true;
             }
             if (current is null ? m.Sequence != 1 : m.Follows(current.Name, current.Sequence) != Manifest.Outcome.Accept) {
                 await Text(c, 422, current is null
                     ? $"First manifest has sequence `{m.Sequence}`. Expected `1` with a zero parent digest."
-                    : $"Sequence `{m.Sequence}` does not advance head `{current.Sequence}`. Expected parent `{current.Name}` and sequence `{current.Sequence + 1}`.");
+                    : $"Sequence `{m.Sequence}` does not immediately follow head `{current.Sequence}`. Expected parent `{current.Name}`. The next sequence (`{current.Sequence + 1}`) must not wrap to zero.");
                 return true;
             }
             var products = m.Stubs.Concat(m.Nodes).Concat(m.Worlds).Select(r => (r.Hash, r.Size)).Concat(m.Objects.Select(o => (o.Hash, o.Size))).ToList();
@@ -313,7 +313,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         return true;
     }
 
-    // Number reports under the publication lock after parsing, independently of connection order.
+    // Serialize report numbering after parsing. Connections can finish in any order.
     async Task<bool> Reports(HttpConnection c, HttpMessage request, string channel, long length) {
         var rest = request.Target[(3 + channel.Length)..];
         if (request.Method == "POST") {
