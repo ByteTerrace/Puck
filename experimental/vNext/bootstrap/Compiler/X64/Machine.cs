@@ -73,6 +73,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool KeepCarry { get; set; }
     /// <summary>A label that a loop with no other inside it jumps back to.</summary>
     public bool Loops { get; init; }
+    /// <summary>A jump that a program's own question decides, so that the processor may guess it wrong.</summary>
+    public bool Guessed { get; init; }
     /// <summary>How often a loop runs what follows its label, at most.</summary>
     public ulong Turns { get; init; }
     /// <summary>Where in the source the statement starts that this is part of; 0 where that is not known.</summary>
@@ -87,7 +89,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>The same operation on other uses, its condition turned or made a test of bits of this kind.</summary>
     public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null, Arith? arith = null) => new(Code, Defines, uses) {
         Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = arith ?? Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
-        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null,
+        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null, Guessed = Guessed,
     };
 }
 
@@ -342,37 +344,38 @@ public sealed partial class Selector {
     /// Jumps where a condition is as given. A compare held back for this is the jump's own flags, and what joins conditions is a jump for
     /// each, so the second is only asked where the first leaves it open.
     /// </summary>
-    void Branch(Value condition, bool when, int label) {
+    /// <param name="guessed">Whether a program's own question decides it (<see cref="Operation.Guessed"/>): one question is one guess, so only its last jump is said to be.</param>
+    void Branch(Value condition, bool when, int label, bool guessed = false) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
             case Compare c when when && c.A.Type.Kind == Kind.Float32: {
                 // Its inverse is another compare where one of them is no number.
                 var past = Label();
-                Branch(condition, false, past);
+                Branch(condition, false, past, guessed);
                 Jump(label);
                 Mark(past);
                 break;
             }
             case Compare c: {
                 var (uses, cmp, kind) = Compared(c);
-                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = kind, Number = label });
+                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = kind, Number = label, Guessed = guessed });
                 break;
             }
             case Unary n:
-                Branch(n.A, !when, label);
+                Branch(n.A, !when, label, guessed);
                 break;
             case Binary b when b.Op == Arith.Or == when:
                 Branch(b.A, when, label);
-                Branch(b.B, when, label);
+                Branch(b.B, when, label, guessed);
                 break;
             case Binary b: {
                 var past = Label();
                 Branch(b.A, !when, past);
-                Branch(b.B, when, label);
+                Branch(b.B, when, label, guessed);
                 Mark(past);
                 break;
             }
             default:
-                Add(new Operation(Code.JumpUnless, [], [One(condition), Operand.Const(0)]) { Cmp = when ? Cmp.Eq : Cmp.Ne, Kind = Kind.Bool, Number = label });
+                Add(new Operation(Code.JumpUnless, [], [One(condition), Operand.Const(0)]) { Cmp = when ? Cmp.Eq : Cmp.Ne, Kind = Kind.Bool, Number = label, Guessed = guessed });
                 break;
         }
     }
@@ -879,7 +882,7 @@ public sealed partial class Selector {
             return;
         }
         var (otherwise, end) = (Label(), Label());
-        Branch(i.Cond, false, otherwise);
+        Branch(i.Cond, false, otherwise, i.Guessed);
         var results = i.Results.Select(Define).ToList();
         void Arm(Region? r) {
             if (r is null) {
@@ -1108,7 +1111,7 @@ public sealed partial class Selector {
         var away = Label();
         var turned = Leaves(x.Then) && !Leaves(x.Else!);
         var (first, second) = turned ? (x.Else!, x.Then) : (x.Then, x.Else!);
-        Branch(x.Cond, turned, away);
+        Branch(x.Cond, turned, away, x.Guessed);
         Arm(first);
         void Other() {
             Mark(away);

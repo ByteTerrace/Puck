@@ -30,7 +30,8 @@ Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entr
 
 **Tick time.** The [Deck model](../bootstrap/Compiler/X64/Zen2.cs)
 estimates [worst-path time](../bootstrap/Compiler/Products/Cost.cs) at
-2/7 ns per cycle with L1 hits and predicted branches. Follow the plan's
+2/7 ns per cycle with L1 hits. Of 100 [choices by data](pir.md#3-instructions-and-the-text-form) that go on either way, 30 are guessed
+wrong; every other branch is predicted. Follow the plan's
 bindings and use the caller's view length or the loop bound. Charge
 foreign and indirect calls for the call alone. Saturate at `u64.MAX`.
 

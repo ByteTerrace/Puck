@@ -31,7 +31,7 @@ public sealed class Cost(MachineCode code) {
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
-    readonly Dictionary<(int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
+    readonly Dictionary<(int, bool, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
     const int Returned = -1;
     /// <summary>Of a callee that is longer than the processor looks ahead, the time is found once.</summary>
@@ -44,12 +44,22 @@ public sealed class Cost(MachineCode code) {
     /// <summary>Whether the last way gone had such a loop.</summary>
     public bool IsUnknown { get; private set; }
 
-    /// <summary>In picoseconds, at the Deck's 3.5 GHz.</summary>
-    public ulong Time(string function) => Picoseconds(Run(function).At.Cycles);
+    /// <summary>
+    /// Of a hundred jumps that go by data (<see cref="PlacedFunction.Guessed"/>), how many the processor guesses wrong. Counted on the Deck for the
+    /// fifteen functions of std that have such jumps, with cases drawn anew in every pass and the middle of seven passes: 8.7 of the 29 on their ways. With
+    /// the same cases again and again it learns them.
+    /// </summary>
+    const uint Wrong = 30;
+
+    /// <summary>In picoseconds, at the Deck's 3.5 GHz: the way with every guess right, and the share of what it takes longer with every one wrong.</summary>
+    public ulong Time(string function) {
+        var (right, wrong) = (Run(function, false).At.Cycles, Run(function, true).At.Cycles);
+        return Picoseconds(wrong <= right ? right : Zen2.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100)));
+    }
     PlacedFunction Function(string name) => code.Function(name);
     static ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / 2000 ? ulong.MaxValue : cycles * 2000 / 7;
 
-    Way Run(string function) => Run(GraphOf(Function(function).Offset), new(new(), null), null);
+    Way Run(string function, bool fooled) => Run(GraphOf(Function(function).Offset), new(new() { Fooled = fooled }, null), null);
 
     /// <summary>The same by line, where its statement starts in the source.</summary>
     public Dictionary<int, double> Lines(string function) {
@@ -63,7 +73,8 @@ public sealed class Cost(MachineCode code) {
                 }
             }
         }
-        Sum(Run(function).Spent, null, 1);
+        Sum(Run(function, false).Spent, null, 1 - Wrong / 100.0);
+        Sum(Run(function, true).Spent, null, Wrong / 100.0);
         return lines;
     }
 
@@ -164,6 +175,10 @@ public sealed class Cost(MachineCode code) {
             var goes = last.IsConditional ? here.At.Known.Flags?.Holds(last.Opcode) : null;
             if (goes is null && within is not null && last.IsConditional && within.Blocks.Contains(block.Jumps) != within.Blocks.Contains(block.Falls) && here.At.Known.Flags is { } flags) {
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps)));
+            }
+            // A loop's own jump and one that leaves it go the same way each turn but one.
+            if (goes is null && last.IsConditional && g.Function.Guessed.Contains(last.At - g.Function.Offset) && (within is null || within.Blocks.Contains(block.Jumps) && within.Blocks.Contains(block.Falls))) {
+                here.At.Guess();
             }
             var jumps = block.Jumps != Returned && goes != false;
             if (block.Falls != Returned && goes != true) {
@@ -290,7 +305,7 @@ public sealed class Cost(MachineCode code) {
     }
 
     Way Into(int offset, Way way, int line) {
-        var key = (offset, way.At.Known.Arguments);
+        var key = (offset, way.At.Fooled, way.At.Known.Arguments);
         if (known.TryGetValue(key, out var time)) {
             way.At.Wait(time);
             return way;

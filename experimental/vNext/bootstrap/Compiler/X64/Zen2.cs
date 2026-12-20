@@ -215,7 +215,7 @@ public sealed class Zen2 {
 
     /// <summary>The cycles that a run has been moved on by, beside which all others count.</summary>
     public ulong Past;
-    long now, retired, taken = -1;
+    long now, retired, judged, taken = -1;
     int started, order, writes, stores;
     readonly long[] ready = new long[34], ended = new long[Under], wrote = new long[Written], queue = new long[64], busy = new long[Window];
     /// <summary>What the registers and the stack hold, by which addresses are told apart.</summary>
@@ -228,7 +228,7 @@ public sealed class Zen2 {
     public Zen2() => Array.Fill(queue, -1);
 
     Zen2(Zen2 o) {
-        (Known, taken, Past, now, retired, started, order, writes, stores) = (o.Known.Copy(), o.taken, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores);
+        (Known, Fooled, taken, judged, Past, now, retired, started, order, writes, stores) = (o.Known.Copy(), o.Fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores);
         (ready, ended, wrote, queue, busy, wroteTo, kept) = ([.. o.ready], [.. o.ended], [.. o.wrote], [.. o.queue], [.. o.busy], [.. o.wroteTo], [.. o.kept]);
     }
 
@@ -397,6 +397,9 @@ public sealed class Zen2 {
         Out(Uses.CarryOut, Carry, done);
         Out(Uses.FlagsOut, Flags, done);
         Known.Run(i, uses);
+        if (i.IsConditional) {
+            judged = done;
+        }
         retired = Math.Max(retired, whole);
         ended[order++ % Under] = retired;
         if (writesWhole) {
@@ -404,6 +407,18 @@ public sealed class Zen2 {
         }
         if (i.IsJump && !i.IsConditional || i.IsCall || i.IsReturn) {
             Taken();
+        }
+    }
+
+    /// <summary>Whether it guesses each jump wrong that it has to guess, or each right.</summary>
+    public bool Fooled { get; init; }
+    /// <summary>The cycles from when a jump is found to have been guessed wrong until what follows starts: with it the model loses as much as the Deck did, 23 cycles a guess over nine probes of std.</summary>
+    const int Again = 20;
+
+    /// <summary>After a jump that was guessed wrong nothing starts until it is known where it goes, and then what follows is fetched anew.</summary>
+    public void Guess() {
+        if (Fooled) {
+            Held(judged + Again, 0);
         }
     }
 

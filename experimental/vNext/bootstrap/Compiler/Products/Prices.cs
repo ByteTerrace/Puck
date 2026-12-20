@@ -6,7 +6,8 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// The price board: what each function that std exports and each world's tick takes on the Steam Deck, by the machine code that runs there (spec/budget.md §2).
-/// The board in the tree is the last landing's, so what became dearer since stands beside it.
+/// The board in the tree is the last landing's, so what became dearer since stands beside it. A choice by data costs its share of wrong guesses, which
+/// the Deck's own counters gave (<see cref="Cost"/>).
 /// </summary>
 public static class Prices {
     /// <summary>Nanoseconds: for the call, and for each element of a view whose length only a caller knows.</summary>

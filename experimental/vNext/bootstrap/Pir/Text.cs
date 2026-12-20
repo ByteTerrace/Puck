@@ -261,7 +261,7 @@ public static class Printer {
                 if (i.Results.Count > 0) {
                     sb.Append(Names(i.Results)).Append(" = ");
                 }
-                sb.Append("if ").Append(i.Cond);
+                sb.Append(i.Guessed ? "if guessed " : "if ").Append(i.Cond);
                 if (i.Results.Count > 0) {
                     sb.Append(" -> (").Append(string.Join(", ", i.Results.Select(r => r.Type))).Append(')');
                 }

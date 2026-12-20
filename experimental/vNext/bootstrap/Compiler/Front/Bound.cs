@@ -168,7 +168,17 @@ public abstract record Statement {
 /// <summary>A <c>var</c> without a first value: it holds zeros, which definite assignment keeps anyone from reading.</summary>
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
-public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement;
+public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
+    /// <summary>The program chooses here by its data, so that the processor may guess the way wrong; where a check fails or a value is missing, it learns the answer.</summary>
+    public bool Guessed { get; init; }
+    /// <summary>Whether a condition goes either way by the data: an order does, and so do single bits. That two numbers are equal is seldom so.</summary>
+    public static bool ByData(Expr condition) => condition switch {
+        Comparison { Op: Cmp.Eq or Cmp.Ne } c => c.A is Operate { Op: Arith.And or Arith.Rem } || c.B is Operate { Op: Arith.And or Arith.Rem },
+        Logic l => ByData(l.A) || ByData(l.B),
+        Apply { Op: UnaryOp.Not } n => ByData(n.A),
+        _ => true,
+    };
+}
 /// <summary>From <see cref="First"/> while below <see cref="Last"/>, which is at most <see cref="Bound"/> times: proved, or asked before it.</summary>
 public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body, bool Inclusive = false) : Statement;
 /// <summary>While its condition holds, which is at most <see cref="Bound"/> times, as its body sees to; 0 where nothing bounds it.</summary>

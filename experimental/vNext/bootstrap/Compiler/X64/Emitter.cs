@@ -9,6 +9,8 @@ public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, 
     public IReadOnlyList<int> Epilogues { get; init; } = [];
     /// <summary>Where each loop starts, and its turns at most.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
+    /// <summary>Where each jump lies that a program's own question decides, so that the processor may guess it wrong.</summary>
+    public IReadOnlyList<int> Guessed { get; init; } = [];
     /// <summary>The line it begins on: 64 bytes where a short loop has to lie in one.</summary>
     public int Line { get; init; } = 16;
     /// <summary>From where on the code is that of a statement, by where that starts in the source.</summary>
@@ -282,7 +284,7 @@ public sealed partial class Emitter {
                 }
             } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump, Number: var there } && (Follows(j, o.Number) || a.Bound(labels[there]))) {
                 // It would jump over a jump: one to there, where the condition holds, does for both. Back to a loop's head it is the one jump of each turn.
-                a.Jump(Compared(now = o), labels[there]);
+                a.Jump(Compared(now = o), labels[there], o.Guessed);
                 if (!Follows(j, o.Number)) {
                     a.Jump(labels[o.Number]);
                 }
@@ -296,7 +298,7 @@ public sealed partial class Emitter {
         }
         var (code, fixups, place) = a.Finish();
         return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
-            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
+            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Guessed = a.Guessed, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
         };
     }
 
@@ -1740,20 +1742,20 @@ public sealed partial class Emitter {
     void JumpUnless(Operation o) {
         var label = labels[o.Number];
         if (o.Kind != Kind.Float32) {
-            a.Jump(Not(Compared(o)), label);
+            a.Jump(Not(Compared(o)), label, o.Guessed);
             return;
         }
         var c = FloatCompared(o);
         if (o.Cmp == Cmp.Eq) {
             a.Jump(Cc.Parity, label);
-            a.Jump(Cc.NotEqual, label);
+            a.Jump(Cc.NotEqual, label, o.Guessed);
         } else if (o.Cmp == Cmp.Ne) {
             var differs = a.NewLabel();
             a.Jump(Cc.Parity, differs);
-            a.Jump(Cc.Equal, label);
+            a.Jump(Cc.Equal, label, o.Guessed);
             a.Bind(differs);
         } else {
-            a.Jump(Not(c), label);
+            a.Jump(Not(c), label, o.Guessed);
         }
     }
 

@@ -57,8 +57,11 @@ public sealed class Assembler {
 
     readonly Dictionary<int, int> branchesBefore = [];
     readonly List<(int Label, ulong Turns)> loops = [];
+    readonly List<int> guessed = [];
     /// <summary>Where each loop starts in the finished bytes, and its turns.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; private set; } = [];
+    /// <summary>Where each jump lies that was said to be guessed.</summary>
+    public IReadOnlyList<int> Guessed { get; private set; } = [];
     /// <summary>The line of 16 or 64 bytes that the finished bytes have to begin on.</summary>
     public int Line { get; private set; } = 16;
 
@@ -82,7 +85,12 @@ public sealed class Assembler {
     public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
-    public void Jump(Cc c, Label l) => branches.Add((code.Count, c, l.Id));
+    public void Jump(Cc c, Label l, bool guessed = false) {
+        if (guessed) {
+            this.guessed.Add(branches.Count);
+        }
+        branches.Add((code.Count, c, l.Id));
+    }
 
     // ---- encoding
 
@@ -627,6 +635,7 @@ public sealed class Assembler {
         int Target(int i) => Where(branches[i].Target);
         int Where(int label) => labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
         Loops = [.. loops.Select(l => (Where(l.Label), l.Turns))];
+        Guessed = [.. guessed.Select(i => branches[i].At + starts[i])];
         Line = Enumerable.Range(0, branches.Count).Any(i => branches[i].Target == ToLine && Short(i) > 0) ? 64 : 16;
         var output = new List<byte>(code.Count + starts[^1]);
         var at = 0;
