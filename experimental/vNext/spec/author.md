@@ -237,8 +237,8 @@ Save this as `out/meadow/meadow.puck` and run `puckc run out/meadow --fresh`.
 ```puck
 module Meadow
 
-const wide: u32 = 12
-const count: u32 = 96
+const wide = 12
+const count = 96
 
 state {
   grass: [u8 in 0..=10; count]
