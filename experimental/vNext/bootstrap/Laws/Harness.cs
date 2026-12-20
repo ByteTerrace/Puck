@@ -129,8 +129,8 @@ public static unsafe partial class NodeLaws {
 
     // A plan the world runs from a tick on, with its shape's constant.
     internal sealed record Leg(ulong From, WorldProduct World, string Accel) {
-        // What the shape's spin gains a tick at full stick to the right, where its tick turns it.
-        public string? Spin { get; init; }
+        // The number of ticks per turn at full stick to the right.
+        public int? TicksPerTurn { get; init; }
     }
 
     // spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.
@@ -163,10 +163,12 @@ public static unsafe partial class NodeLaws {
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(16 + (8 * k))..], vel[k]);
             }
             var held = 0L;
-            if (leg.Spin is { } turns) {
+            if (leg.TicksPerTurn is { } ticks) {
                 var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
-                BinaryPrimitives.WriteInt64LittleEndian(spin, held = Fixed.Add(Kind.Fixed64, BinaryPrimitives.ReadInt64LittleEndian(spin),
-                    Fixed.Mul(Kind.Fixed64, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(Kind.Fixed64, turns))));
+                var old = BinaryPrimitives.ReadInt64LittleEndian(spin);
+                var direction = Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat));
+                held = Fixed.Saturate(Kind.Fixed64, Fixed.RoundDiv((Int128)old * ticks + direction, ticks));
+                BinaryPrimitives.WriteInt64LittleEndian(spin, held);
             }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
@@ -225,7 +227,8 @@ public static class Slice {
         var d = Fixed.Literal(f, "0.9");
         long[] dir = [Fixed.FromSnorm16(stickX), Fixed.FromSnorm16(stickY)];
         for (var i = 0; i < 2; i++) {
-            vel[i] = Fixed.Sub(f, Fixed.Add(f, Fixed.Mul(f, vel[i], d), Fixed.Mul(f, dir[i], a)), Fixed.Clamp(f, vel[i], -1, 1));
+            var sum = (Int128)vel[i] * d + (Int128)dir[i] * a - Fixed.One * Fixed.Clamp(f, vel[i], -1, 1);
+            vel[i] = Fixed.Saturate(f, Fixed.RoundDiv(sum, Fixed.One));
             pos[i] = Fixed.Clamp(f, Fixed.Add(f, pos[i], vel[i]), -Fixed.One, Fixed.One);
         }
     }
