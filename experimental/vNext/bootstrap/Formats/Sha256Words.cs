@@ -3,15 +3,15 @@ using System.Numerics;
 namespace Puck.Formats;
 
 /// <summary>
-/// The processor's SHA-256 steps on four words, lowest lane first, as the Intel SDM defines them (volume 2, SHA256RNDS2, SHA256MSG1 and
-/// SHA256MSG2): the reference the interpreter runs and emitted code is checked against. The functions are FIPS 180-4 §4.1.2's.
+/// Implements reference SHA-256 vector steps (<c>SHA256RNDS2</c>, <c>SHA256MSG1</c>, <c>SHA256MSG2</c>) on four <c>u32</c> lanes, lowest lane first.
 /// </summary>
+/// <remarks>The interpreter and code tests use Intel SDM Volume 2 instruction definitions and FIPS 180-4 §4.1.2 message schedule functions.</remarks>
 public static class Sha256Words {
     static uint Turn(uint x, int n) => BitOperations.RotateRight(x, n);
     static uint Small0(uint x) => Turn(x, 7) ^ Turn(x, 18) ^ (x >> 3);
     static uint Small1(uint x) => Turn(x, 17) ^ Turn(x, 19) ^ (x >> 10);
 
-    /// <summary>Two rounds: from (h, g, d, c) and (f, e, b, a) and two words of schedule plus constant, the new (f, e, b, a).</summary>
+    /// <summary>Performs two SHA-256 rounds from <c>(h, g, d, c)</c>, <c>(f, e, b, a)</c>, and two <c>W[i] + K[i]</c> words, returning the updated <c>(f, e, b, a)</c>.</summary>
     public static uint[] Rounds(IReadOnlyList<uint> hgdc, IReadOnlyList<uint> feba, IReadOnlyList<uint> wk) {
         var (h, g, d, c) = (hgdc[0], hgdc[1], hgdc[2], hgdc[3]);
         var (f, e, b, a) = (feba[0], feba[1], feba[2], feba[3]);
@@ -23,10 +23,10 @@ public static class Sha256Words {
         return [f, e, b, a];
     }
 
-    /// <summary>The first half of four schedule words: each word plus σ0 of the one after it.</summary>
+    /// <summary>Computes the first half of four message-schedule words: <c>x[i] + σ0(x[i+1])</c> (wrapping into <c>y[0]</c>).</summary>
     public static uint[] Message1(IReadOnlyList<uint> x, IReadOnlyList<uint> y) => unchecked([x[0] + Small0(x[1]), x[1] + Small0(x[2]), x[2] + Small0(x[3]), x[3] + Small0(y[0])]);
 
-    /// <summary>The second half: each word plus σ1 of the one two before it, the last two from the first two of this.</summary>
+    /// <summary>Computes the second half of four message-schedule words using <c>σ1</c> from <c>y[2..=3]</c> and the first two outputs.</summary>
     public static uint[] Message2(IReadOnlyList<uint> x, IReadOnlyList<uint> y) {
         unchecked {
             var (a, b) = (x[0] + Small1(y[2]), x[1] + Small1(y[3]));

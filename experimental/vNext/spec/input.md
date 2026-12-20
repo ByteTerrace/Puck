@@ -1,7 +1,5 @@
 # Input
 
-Each world consumes one canonical `TickInput` per tick.
-
 ## 1. Identities
 
 ```
@@ -11,14 +9,15 @@ NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 ```
 
 `federation` names the [root key](release.md#0-signatures-and-names).
-`maker` identifies the author (zero if unassigned). `family` is 1 to 64
-UTF-8 bytes without spaces, padded with zeros. Draw the 16-byte random
-`nonce` once at genesis (`puckc run` draws its first eight digits, or takes `--dice`). Install records, boot records, recordings and
-checkpoints store the identity alone. Each world counts ticks from 1.
+`maker` identifies the author (zero if unassigned). Pad `family` (1 to 64
+UTF-8 bytes without spaces) with zeros. Draw the random 16-byte `nonce`
+once at genesis. For local play, `puckc run` pads eight random hex digits
+or the 1 to 32 digits of `--dice` on the right with zeros. Install and
+boot records, recordings and checkpoints store the identity alone.
 
 ## 2. `TickInput`
 
-Truncation gives `INP01`, trailing bytes `INP10` and unsorted or duplicate entries `INP03`.
+Consume one canonical record per tick starting at 1. Truncation gives `INP01`, trailing bytes `INP10` and unsorted or duplicate entries `INP03`.
 
 ```
 u64  tick
@@ -34,11 +33,11 @@ u16  n, events[n]            {u16 port, D sender world, u64 seq, u32 length, byt
 u16  n, acks[n]              {u16 port, u64 floor}: event outbound ports (INP06, INP09), sorted by port, unique
 ```
 
-Index seats and ports from zero in the proposed plan on a switch (even on refusal)
-or the running plan otherwise. Check indices and kinds (`INP06`) and validate
-commands, samples and event payloads [before copying](layout.md#8-restore) (`INP14`).
-Supply pre-route `EventState(peer, floor or acked, next_seq)` to `TickInput.Check`
-to verify pending events, sender, sequence and acknowledgements against live state.
+Index seats and ports from zero in the proposed plan on a switch (even
+on refusal) or the running plan otherwise. Check indices and kinds
+(`INP06`) and [validate payloads](layout.md#8-restore) before copying
+(`INP14`). Check events and acknowledgements against pre-route
+`EventState(peer, floor or acked, next_seq)` (§5).
 
 A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21`):
 
@@ -46,10 +45,13 @@ A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21
 recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
-With `puck run --record`, a device world starting at genesis records commands only, through the last whole tick
-that fits in 16 MiB. If allocation succeeds the node stores the recording at exit and logs `recorded <n> ticks as <hash>`.
-Playback substitutes record `t` for device commands and stops after the last record. For one authority at epoch 0
-without ports, the same genesis plan and separately sealed switches reproduce each tick's chain and state hash.
+`puck run --record` records only commands for a device world starting at
+genesis, through the last complete tick fitting in 16 MiB. On successful
+allocation the node stores the recording at exit and logs its length and
+content digest. [Playback](release.md#installed-worlds-and-replays)
+uses record `t` for tick `t` and stops after the last record. For one
+authority at epoch 0 without ports, replay with the same genesis plan
+and separately sealed switches reproduces every chain and state hash.
 
 ## 3. The chain
 
@@ -75,11 +77,11 @@ Reject a wrong scheme or length (`INP17`), wrong signer or failed verification
 The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease.
 Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previous lease and next tick.
 
-A checkpoint names the plan, chain, state fingerprint and snapshot after its tick.
-Reject other versions (`INP01`, `NOD16`). Hash the raw arena for the snapshot name,
-except during play when the snapshot is `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`.
-The 53-byte prefix distinguishes it from a raw snapshot and gives it a separate name
-for deletion. `state` covers only the arena.
+A checkpoint describes state after its tick. Reject other versions
+(`INP01`, `NOD16`). The snapshot name is the content digest of the raw
+arena, or for [automatic saves](release.md#installed-worlds-and-replays)
+of `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`. The 53-byte prefix
+lets deletion distinguish automatic saves. `state` covers only the arena.
 
 **Resume.** Given a [boot checkpoint](abi.md#entry-points), map its plan,
 restore its snapshot, adopt its chain and epoch and continue at `tick + 1`.
@@ -100,9 +102,9 @@ Port states occupy `_world` (`layout.md` §6). Let `align` be the sampled record
 
 ```
 Sampled inbound (kind 1), size round(round(40, align) + record size, max(8, align))
-0                 D    sender world (zero before first sample)
-32                u64  sender tick  (0 before first sample)
-round(40, align)  ...  record bytes (offset 40 unless the record is 16-aligned)
+0                 D    sender       (world, [u8; 32], zero before first sample)
+32                u64  sender_tick  (0 before first sample)
+round(40, align)  ...  record       (offset 40 unless the record is 16-aligned)
 
 Event outbound (kind 3), size 48 + c × e
 0   u64  next seq (starts at 1; never wraps: at 2^64 - 1 emission is refused until re-routed)
@@ -138,7 +140,7 @@ prepare      = prepare body ‖ str scheme ‖ u32 n ‖ sig[n]
 ```
 
 After [admission](budget.md#5-node-pools-and-admission) the worker stores a ready
-acknowledgement. The swapchain worker prepares pipelines separately on scene request.
+acknowledgement independently of [pipeline preparation](frame.md#5-the-frame-thread).
 A live offer names the earliest switch tick. A scheduled switch requires that exact tick
 (`NOD15`). Prepare failure leaves A running without a switch. See [plan §4](plan.md#4-one-tick-in-order)
 for migration refusal. A release naming the current plan gets its original activation tick.
@@ -191,8 +193,8 @@ slots in plan order. Only recordings admit other records (`NOD03`).
 - [`Pads.Stick`](../src/std/pads.puck) takes one slot. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
   and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit a resting stick.
-- `[Pads.Stick?; n]` takes n slots (1 to 4). The layout is a struct with one
-  field `places`. An empty slot gives `none`. A connected pad at rest is
+- `[Pads.Stick?; n]` takes n slots (1 to 4). The struct’s only
+  member is `places`. An empty slot gives `none`. A connected pad at rest is
   present. Omit the command only when all places are empty.
 
 ## Example of the first tick

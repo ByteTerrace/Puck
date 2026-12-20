@@ -29,18 +29,15 @@ momentarily empty file during a save.
 
 ## What the next process finds
 
-`check`, `build`, `compose`, `serve` and `run` leave on a [shelf](Products/Shelf.cs) in the checkout's
-`out/kept` what they made, and begin with what lies there: each module's products with the
-[questions](../../spec/plan.md#1-products-and-their-keys) that it rests on, machine code and shaders by the hashes of their
-functions, which examples were right and held, sources that had nothing wrong, the node and the launcher. Nothing
-else is kept, since the rest costs less to make than to read.
+`check`, `build`, `compose`, `serve` and `run` share a disposable
+[cache](Products/Shelf.cs) in `out/kept`. Reuse requires the same
+loaded assembly IDs, .NET version and [dependencies](../../spec/plan.md#1-products-and-their-keys).
+`ask`, refactorings and laws bypass the cache.
 
-The name of a file is the hash of the compiler that runs, of what the file is and of its key, so another build of puckc
-finds nothing. Each library says which it is by the module id that it was loaded with, and .NET its version. A file has the hash of its name and bytes in front. One that is damaged, cannot be read or cannot be written is
-made from the source again without a word. Over 256 MiB, what was used longest ago goes until half is left.
-Delete the folder at any time.
-
-`ask`, the refactorings and the laws make everything anew.
+Name entries by `SHA-256(tag("puck.kept.v1") ‖ D running ‖ D key ‖ str kind)`
+using the [running compiler identity](Products/Identity.cs). Prefix the
+payload with `SHA-256(str filename ‖ payload)`. Rebuild missing or damaged
+entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
 
 ## Native code
 
@@ -49,14 +46,15 @@ Windows thunk saves at displacements of 1 MiB or more need `UWOP_SAVE_XMM128_FAR
 Reserve xmm0 for SHA steps. In functions using ymm registers use VEX encodings
 and clear upper halves at call boundaries.
 
-Inline across modules only what [travels](../../spec/plan.md#1-products-and-their-keys). An image's other imports
-can be rebound by a plan. Keep entry frames and unwind data. Charge the code that actually runs.
+Inline only imported [bodies that travel](../../spec/plan.md#1-products-and-their-keys).
+Plans can rebind other imports. Preserve entry frames and unwind data.
+Charge the code that runs.
 Keep stack buffers in the frame whose return ends their lifetime.
 
 Include the rounding bias when sizing [fixed formulas](../../spec/arithmetic.md#fixed-formulas).
 Even when only a wrapped word survives, lower bits can break a midpoint tie.
 
-An unproved loop bound can fault after the last `ret`. Decode `0F B9 05`
+Exceeding an iteration limit can fault after the last `ret`. Decode `0F B9 05`
 plus a RIP-relative displacement to find `Module.function loop n`.
 Line numbers would make comments change products.
 
@@ -65,11 +63,10 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
 
 ## Reviewing native passes
 
-- **Control flow.** Identify arms by position. PIR records compare
-  structurally, so two different arms can compare equal. Move work
-  ahead of a guard only if its proofs still hold there. When selecting
-  a continuation for both arms, clear the first arm’s deferred values
-  and addresses before selecting the second.
+- **Control flow.** Identify branches by position because PIR records
+  compare structurally. Hoist work across a guard only if its proofs
+  still hold. Before selecting a shared continuation for the second
+  branch, clear the first branch’s deferred values and addresses.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
 - **Constants.** Restrict [constant folding](Lower/WorkedOut.cs) to
@@ -88,7 +85,6 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
 ## Laws
 
 [`front/examples`](../../README.md#build-and-laws) checks engine sources
-in the interpreter and as native code. Use `puckc check` on other sources.
-Each example has ten million PIR
-instructions including terminators. Native execution charges a region
-on entry.
+in the interpreter and as native code. Use `puckc check` on [other examples](../../spec/lang.md#documentation).
+Each gets ten million PIR instructions including terminators. Native
+execution charges a region on entry.

@@ -1,25 +1,24 @@
-/// ECDSA on P-384 with SHA-384 (FIPS 186-5), as far as it verifies. Everything here is public, so nothing takes the
-/// same time whatever it is. A key is the 97 bytes 04, x and y of SEC1's uncompressed point, and a signature the 96
-/// bytes r and s, each number 48 bytes, the highest first.
+/// ECDSA verification on P-384 with SHA-384 (FIPS 186-5). Variable time, public inputs only. Keys use 97-byte SEC1
+/// (0x04 ‖ x ‖ y), signatures 96-byte (r ‖ s). Each integer is 48 bytes, big-endian.
 module P384
 import Sha384
 
-/// What is wrong with a signature before any arithmetic.
+/// Structural validity of a signature before curve verification.
 export enum Signature {
   good
-  outside          /// r or s is zero, or not below the order
-  high             /// s is above half the order, where each signature has a twin that is not
+  outside          /// r or s is zero, or >= curve order n
+  high             /// s > n / 2 (malleable high-S twin)
 }
 
-// Numbers are six words, the lowest first. Those of the curve stand in Montgomery form, times 2^384: one, b, G and 2^768 for the prime p of
-// its field, and one and 2^768 for the order n of its points.
+// Six 64-bit words per number, least significant first. With R = 2^384, b and G use Montgomery form mod p.
+// Each modulus p and n has constants for R and R^2 reduced modulo it.
 const p_words: [u64; 6] = [
   0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
 ]
 const n_words: [u64; 6] = [
   0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
 ]
-// n / 2, and 2^384 less p and n, which is 1 in the two forms.
+// n / 2, and Montgomery 1 (2^384 mod p and mod n).
 fn half_word(i: u32 in 0..6) -> u64 { return (n_words[i] >> 1) | (if i < 5 then n_words[min(i + 1, 5)] << 63 else 0) }
 fn negative(word: u64, i: u32) -> u64 { return wrap(~word + (if i == 0 then 1 else 0)) }
 const n_half: [u64; 6] = [for i in 0..6 { half_word(i = i) }]
@@ -44,7 +43,7 @@ fn less_two(word: u64, i: u32) -> u64 { return wrap(word - (if i == 0 then 2 els
 const p_minus2: [u64; 6] = [for i in 0..6 { less_two(word = p_words[i], i = i) }]
 const n_minus2: [u64; 6] = [for i in 0..6 { less_two(word = n_words[i], i = i) }]
 const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
-// What makes the low word of a product zero: -1 over the number, modulo 2^64. Each round has twice the right bits of the last (Newton).
+// Newton doubles the correct bits of the inverse each round. Its negative cancels the low word in mont.
 fn minus_inverse(of: u64) -> u64 {
   var x: u64 = 1
   for i in 0..6 { x = wrap(x * (2 - of * x)) }
@@ -66,7 +65,7 @@ fn equal(a: [u64; 6], b: [u64; 6]) -> bool {
   return true
 }
 
-// Writes a - b, and gives whether it is below zero.
+// Writes a - b to out and returns the borrow.
 fn subtract(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
   var borrow = false
   for i in 0..6 {
@@ -77,7 +76,7 @@ fn subtract(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
   return borrow
 }
 
-// Writes a + b, and gives whether it is 2^384 or more.
+// Writes a + b to out and returns the carry.
 fn sum(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
   var carry = false
   for i in 0..6 {
@@ -90,14 +89,14 @@ fn sum(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
 
 fn below(a: [u64; 6], b: [u64; 6]) -> bool { return subtract(a = a, b = b, out = stack([u64; 6])) }
 
-// Takes m once from t, or from 2^384 + t, where that is m or more: both are below 2m.
+// Subtracts m once from t (or 2^384 + t if over) when >= m; input is < 2*m.
 fn reduce(t: [u64; 6], over: bool, m: [u64; 6], out: &[u64; 6]) {
   let less = stack([u64; 6])
   let under = subtract(a = t, b = m, out = less)
   if over or not under { copy(to = out, from = less) } else { copy(to = out, from = t) }
 }
 
-// a * b / 2^384 modulo m, by a word of b at a time (Montgomery's product, CIOS).
+// Computes a * b * 2^-384 mod m (CIOS Montgomery multiplication).
 fn mont(a: [u64; 6], b: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64) {
   let t = stack([u64; 8])
   for i in 0..6 {
@@ -139,7 +138,7 @@ fn take(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
   if subtract(a = a, b = b, out = out) { let _ = sum(a = out, b = p_words, out = out) }
 }
 
-// a to the power e, from its highest bit down.
+// Computes a^e mod m in Montgomery form (left-to-right square-and-multiply).
 fn power(a: [u64; 6], e: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64, one: [u64; 6]) {
   let r = stack([u64; 6])
   copy(to = r, from = one)
@@ -156,7 +155,7 @@ fn read(bytes: [u8; 48], out: &[u64; 6]) {
   for i in 0..6 { out[5 - i] = bswap(load(u64, bytes[i * 8..])) }
 }
 
-// A point x / z^2, y / z^3, so that adding two divides nothing. Where z is zero it is the point at infinity.
+// Jacobian point (x/z^2, y/z^3) to avoid field inversions; z = 0 is infinity.
 struct Point { x: [u64; 6] y: [u64; 6] z: [u64; 6] }
 
 fn place(to: &Point, x: [u64; 6], y: [u64; 6], z: [u64; 6]) {
@@ -165,7 +164,7 @@ fn place(to: &Point, x: [u64; 6], y: [u64; 6], z: [u64; 6]) {
   copy(to = to.z, from = z)
 }
 
-// The formulas dbl-2001-b, for a = -3, and add-2007-bl of Bernstein and Lange's Explicit-Formulas Database. out may be what goes in.
+// dbl-2001-b (a = -3) and add-2007-bl from Bernstein & Lange's Explicit-Formulas Database. out may alias inputs.
 fn double(p: &Point, out: &Point) {
   let delta = stack([u64; 6])
   let gamma = stack([u64; 6])
@@ -231,7 +230,7 @@ fn join(a: &Point, b: &Point, out: &Point) {
   take(a = s2, b = s1, out = r)
   add(a = r, b = r, out = r)
   if zero(a = h) {
-    // The formula has no answer for a point and itself, or its opposite.
+    // For equal x coordinates, handle doubling and opposite points separately from the general addition formula.
     if zero(a = r) {
       double(p = &a, out = &out)
     } else {
@@ -264,7 +263,7 @@ fn join(a: &Point, b: &Point, out: &Point) {
   place(to = &out, x = q.x, y = q.y, z = q.z)
 }
 
-// Reads a key as a point of the curve; false where it is none: y^2 = x^3 - 3x + b.
+// Decodes a 97-byte SEC1 uncompressed key and verifies y^2 = x^3 - 3x + b mod p.
 fn point(key: [u8; 97], out: &Point) -> bool {
   read(bytes = key[1..49], out = out.x)
   read(bytes = key[49..97], out = out.y)
@@ -285,10 +284,10 @@ fn point(key: [u8; 97], out: &Point) -> bool {
   return equal(a = left, b = right)
 }
 
-/// Whether a key is a point of the curve, written as a key has to be.
+/// Returns `true` if `key` is a valid 97-byte SEC1 uncompressed point on P-384.
 export fn on_curve(key: [u8; 97]) -> bool { return point(key = key, out = stack(Point)) }
 
-/// What is wrong with a signature whatever it signs.
+/// Validates that `signature` has nonzero scalars below the curve order and s <= n / 2.
 export fn check_signature(signature: [u8; 96]) -> Signature {
   let r = stack([u64; 6])
   let s = stack([u64; 6])
@@ -300,7 +299,7 @@ export fn check_signature(signature: [u8; 96]) -> Signature {
   return if below(a = n_half, b = s) then .high else .good
 }
 
-/// Whether the owner of `key` signed `message`. It asks `check_signature` and `on_curve` itself.
+/// Verifies a low-S P-384 signature of `message` with SHA-384. Returns `false` for an invalid key or signature.
 export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   let q = stack(Point)
   if check_signature(signature = signature) != .good or not point(key = key, out = &q) { return false }
@@ -313,7 +312,7 @@ export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   reduce(t = e, over = false, m = n_words, out = e)
   read(bytes = signature[0..48], out = r)
   read(bytes = signature[48..96], out = s)
-  // u1 = e / s and u2 = r / s modulo the order, the quotient by Fermat: s to the power n - 2.
+  // u1 = e / s and u2 = r / s mod n via Fermat's little theorem (s^(n - 2)).
   let w = stack([u64; 6])
   let u1 = stack([u64; 6])
   let u2 = stack([u64; 6])
@@ -321,7 +320,7 @@ export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   power(a = w, e = n_minus2, out = w, m = n_words, inverse = n_inverse, one = n_one)
   mont(a = e, b = w, out = u1, m = n_words, inverse = n_inverse)
   mont(a = r, b = w, out = u2, m = n_words, inverse = n_inverse)
-  // u1 * G + u2 * Q, both at once: one doubling for each bit, then G, Q or their sum as the two bits say (Shamir's trick).
+  // Shamir's trick for u1*G + u2*Q. Double once per bit pair, then add G, Q, their sum or nothing.
   let g = stack(Point)
   let both = stack(Point)
   let at = stack(Point)
@@ -340,7 +339,7 @@ export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
     }
   }
   if zero(a = at.z) { return false }
-  // Its x, out of Montgomery form and modulo the order, has to be r.
+  // Convert Jacobian x to affine, leave Montgomery form, reduce mod n, and compare with r.
   let x = stack([u64; 6])
   power(a = at.z, e = p_minus2, out = x, m = p_words, inverse = p_inverse, one = p_one)
   multiply(a = x, b = x, out = x)

@@ -1,13 +1,14 @@
-/// Cells in Z-order: a cell's key is its coordinates bit by bit, x lowest, then y, then z. Cells that are near each
-/// other mostly have keys near each other, and every square or cube of 2^n cells is one unbroken run of keys.
+/// Morton (Z-order) encoding for 2D and 3D grid cells. Keys interleave coordinate bits from low to high in x, y, z
+/// order. An aligned square or cube of side 2^n cells (whose lower coordinates are multiples of 2^n) occupies one
+/// contiguous range of keys.
 module Zorder
 import Bits
 
-// The sign's bit turned over puts the numbers below zero before the others.
+// Flipping the sign bit maps signed i32 values into monotonic unsigned order.
 const sign: u32 = 1 << 31
 fn pair(x: i32) -> u64 { return Bits.spread2(x = wrap(u32(x)) ^ sign) }
 
-/// The key of a cell in the plane.
+/// Returns the 64-bit 2D Morton key for grid `cell`.
 export fn key2(cell: i32x2) -> u64 { return pair(x = cell.x) | (pair(x = cell.y) << 1) }
 
 example {
@@ -16,7 +17,7 @@ example {
   key2(cell = (1, 0)) < key2(cell = (0, 1))
 }
 
-/// The cell that a key in the plane is of.
+/// Returns the 2D grid cell decoded from Morton `key`.
 export fn cell2(key: u64) -> i32x2 {
   return (wrap(i32(Bits.gather2(x = key) ^ sign)), wrap(i32(Bits.gather2(x = key >> 1) ^ sign)))
 }
@@ -31,12 +32,12 @@ example {
   c.x == -20 and c.y == 6
 }
 
-// Three axes of 21 bits each fill 63: so cells in space lie from -2^20 to 2^20 along each, and a key has its highest bit free.
+// Three 21-bit axes fill 63 bits: coordinates lie in -2^20..2^20, leaving bit 63 clear.
 const bits: u32 = 21
 const side: i32 = 1 << i32(bits - 1)
 const last: u64 = (u64(1) << u64(3 * bits)) - 1
 
-/// The key of a cell in space, which has 2,097,152 cells along each axis.
+/// Returns the 63-bit 3D Morton key for grid `cell`, with each coordinate in `-1048576..1048576` (`-2^20..2^20`).
 export fn key3(cell: i32x3 in -side..side) -> u64 in 0..=last {
   let x = Bits.spread3(x = u32(cell.x + side))
   let y = Bits.spread3(x = u32(cell.y + side))
@@ -48,7 +49,7 @@ example {
   key3(cell = (-1048575, -1048576, -1048575)) == 5
 }
 
-/// The cell that a key in space is of.
+/// Returns the 3D grid cell decoded from 63-bit Morton `key`, with each coordinate in `-1048576..1048576`.
 export fn cell3(key: u64 in 0..=last) -> i32x3 in -side..side {
   let x = i32(Bits.gather3(x = key) & ((1 << bits) - 1)) - side
   let y = i32(Bits.gather3(x = key >> 1) & ((1 << bits) - 1)) - side
@@ -68,9 +69,10 @@ example {
 
 fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(u64(raw(a) ^ raw(b))) }
 
-/// Whether `a` comes before `b` in the same order, by their whole positions and without a key.
+/// Returns `true` if 2D point `a` precedes `b` in Z-order, comparing full `fixed64` positions directly without encoding
+/// keys.
 export fn before2(a: fixed64x2, b: fixed64x2) -> bool {
-  // The axis whose difference has the highest bit decides; at the same bit the one that lies higher in a key.
+  // The axis whose coordinates differ at the highest bit decides; on a tie, the higher-interleaved axis wins.
   return if Bits.above(x = apart(a = a.y, b = b.y), y = apart(a = a.x, b = b.x)) then a.x < b.x else a.y < b.y
 }
 
@@ -86,7 +88,8 @@ example {
   not before2(a = (0, 0), b = (0, 0))
 }
 
-/// The same in space.
+/// Returns `true` if 3D point `a` precedes `b` in Z-order, comparing full `fixed64` positions directly without encoding
+/// keys.
 export fn before3(a: fixed64x3, b: fixed64x3) -> bool {
   let x = apart(a = a.x, b = b.x)
   let y = apart(a = a.y, b = b.y)
@@ -99,7 +102,8 @@ example {
   before3(a = (1, 1, -1), b = (-1, -1, 1))
 }
 
-/// How many times the squares have to double, from one cell, until one of them holds both cells: 0 for the same cell.
+/// Returns k in `0..=32` for the smallest aligned square of side 2^k containing the cells of `a` and `b`. Align from
+/// -2^31 on each axis. Equal keys give 0.
 export fn level2(a: u64, b: u64) -> u32 in 0..=32 { return u32((65 - lzcnt(a ^ b)) / 2) }
 
 example {
@@ -108,7 +112,8 @@ example {
   level2(a = key2(cell = (0, 0)), b = key2(cell = (2, 0))) == 2
 }
 
-/// The same for cubes in space.
+/// Returns k in `0..=21` for the smallest aligned cube of side 2^k containing the cells of `a` and `b`. Align from
+/// -2^20 on each axis. Equal keys give 0.
 export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=22 {
   return u32((66 - lzcnt(a ^ b)) / 3)
 }
@@ -119,10 +124,9 @@ example {
   level3(a = 0, b = 0x4000000000000000) == 21
 }
 
-// The first key after another that lies in a box (Tropf and Herzog's BIGMIN, 1981), without a walk over the bits: it is the key itself down to
-// some bit, where it has a one for the key's zero, and below that the least that the box allows. The lowest such bit gives the nearest key.
-// For one axis, `turned` has the bits that it can turn to one, and `kept` those below which it can be as small or large as the box asks
-// when another axis turns. Both end where the key first differs from the box's ends.
+// BIGMIN (Tropf and Herzog, 1981). Keep the longest possible prefix by flipping the lowest feasible zero bit.
+// Each axis marks bits it can flip (turned) or let another axis flip (kept). The highest differences from the
+// bounds limit these masks. Clear lower bits, then raise each coordinate to at least its minimum.
 struct Axis { turned: u64 kept: u64 }
 fn axis(key: u64, low: u64, high: u64, mask: u64) -> Axis {
   let k = key & mask
@@ -138,14 +142,14 @@ fn axis(key: u64, low: u64, high: u64, mask: u64) -> Axis {
 }
 const all: u64 = 0xFFFFFFFFFFFFFFFF
 
-// The key with the lowest of these bits turned to one and nothing below it.
+// Keep the key above the lowest candidate bit, set that bit and clear everything below it.
 fn turn(key: u64, ones: u64 in 1..) -> u64 {
   let below = ones ^ (ones - 1)
   return (key & ~below) | (ones & below)
 }
 
-/// The first key after `key` of a cell in a rectangle, which is given by the keys of its least and greatest cell. So a
-/// search through sorted keys leaps over all that lies outside.
+/// Returns the smallest 2D Morton key strictly greater than `key` inside the axis-aligned rectangle from `low` to
+/// `high`, or `none` if none exists (or the rectangle is empty).
 export fn next2(key: u64, low: u64, high: u64) -> u64? {
   let x = Bits.fermat(k = 0)
   let y = ~x
@@ -158,7 +162,7 @@ export fn next2(key: u64, low: u64, high: u64) -> u64? {
   return max(next & x, low & x) | max(next & y, low & y)
 }
 
-// Nothing in the rectangle lies between: no cell of it, whichever is asked, has a key after `from` and before the one found.
+// No cell inside [low, high] has a key strictly between key and found.
 every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8) {
   let low = min(a, b)
   let high = max(a, b)
@@ -177,7 +181,8 @@ example {
   k == 2
 }
 
-/// The same for a box in space.
+/// Returns the smallest 3D Morton key strictly greater than `key` inside the axis-aligned box from `low` to `high`, or
+/// `none` if none exists (or the box is empty).
 export fn next3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 0..=last) -> u64? {
   let x = Bits.triad(k = 0) & last
   let y = x << 1

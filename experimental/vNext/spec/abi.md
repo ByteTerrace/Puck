@@ -1,21 +1,21 @@
 # ABI
 
-One Puck ABI per instruction set lets one compiled image serve Windows and Linux alike. `bootstrap/Formats/Abi.cs`
-defines signature texts and hashes, argument locations for each calling convention, and the HostTable v1.
+Windows and Linux share the [Puck ABI](../bootstrap/Formats/Abi.cs) for each instruction set.
 
 ## 1. The Puck ABI
 
 Calls across modules or from the stub or node into a module use the Puck ABI. ISA 1 requires **x86-64-v3 and
-`PCLMULQDQ`**. Hashing checks CPUID before using SHA extensions. The selector and stub start on baseline x86-64.
+`PCLMULQDQ`**. Guard [SHA instructions](pir.md#36-steps-not-every-processor-has) separately. The selector and stub start on baseline x86-64.
 They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLMULQDQ`, `OSXSAVE` with `AVX` and
-`XGETBV(0)` bits 1 and 2 (`src/std/cpu.puck`). On failure they name the first missing feature and exit 1.
+`XGETBV(0)` bits 1 and 2 ([CPU checks](../src/std/cpu.puck)). On failure they name the first missing feature and exit 1.
 
 | Rule | Puck ABI |
 |---|---|
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9`, in argument order among integer and pointer arguments |
-| `float32` arguments | `xmm0`–`xmm7`, in order among float arguments (non-`sim` code only) |
+| `float32` arguments | `xmm0`–`xmm7`, in order among floating-point arguments (non-`sim` code only) |
 | `i128` and `u128` | two integer arguments or results each, low word first; module-internal only (absent from §4 signatures) |
-| Views (`lang.md` §11) | `[T]` is two integer arguments, address then length, and `[T; N]` its address alone. A result is `rax` and `rdx`; a length of 2^64 − 1 says that there is none, and a number that may not be there has its `bool` in `rdx`. The caller's checker kept the length; nothing asks again |
+| [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return address in `rax` and length in `rdx`. |
+| Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, `rdx` holds the presence flag (`bool`). |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
 | Results | integer or pointer in `rax` (a second in `rdx`); `float32` in `xmm0` (a second in `xmm1`); further results take 8-byte caller-allocated slots above the stack arguments |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
@@ -35,7 +35,7 @@ Views, references and tick state use implicit pointers. See
 
 | Export | Signature | Meaning |
 |---|---|---|
-| `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the instance's arena block and `env` is its `TickEnv` |
+| `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the module instance’s arena block and `env` is its `TickEnv` |
 | `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#4-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
 | `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for display and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
@@ -59,8 +59,8 @@ MigrateEnv, 8-aligned
 28        u32 0
 ```
 
-**The boot record** (`bootstrap/Formats/Boot.cs`) is written by the stub and stays read-only until `run` returns; a node
-that cannot decode it logs `ABI06` and returns 5. Families and all starting and scheduled world plan hashes must be nonzero.
+The stub’s [boot record](../bootstrap/Formats/Boot.cs) stays read-only until `run` returns.
+On decode failure the node logs `ABI06` and returns 5. Families and all starting and scheduled world plan hashes must be nonzero.
 
 ```
 Boot, 8-aligned
@@ -90,9 +90,8 @@ then each world's k switches in world order, 40 bytes each, ticks > 0 ascending 
 
 ## 2. Foreign thunks
 
-Generated thunks translate between Puck and foreign calls. Only scalar arguments and results from §4 are supported
-(`ABI03`). For portable function pointers use [`foreign c`](lang.md#foreign-calls). An image embeds System V and Win64 outbound
-thunks and calls through a platform slot with the target in `r11`. Mapping selects Win64 on Windows and System V
+Thunks accept only §4 scalars (`ABI03`). For [`foreign c`](lang.md#foreign-calls),
+images embed System V and Win64 outbound thunks and call through a platform slot with the target in `r11`. Mapping selects Win64 on Windows and System V
 on Linux once per slot. Executables resolve `c` at link time. Inbound `c` bodies are refused (`E008`).
 
 - **Outbound Win64:** argument `i` (`0..3`, counting all arguments) passes in `rcx rdx r8 r9` (integer/pointer) or
@@ -113,9 +112,10 @@ OS libraries only through the HostTable and `os`-module thunks over `host.sym` a
 ## 4. Signatures and their hashes
 
 Write `fn(ptr,u64)->u32` or `fn()->()`, using comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool float32 ptr`
-and no internal spaces. Puck signatures flatten vectors in lane order and structs in the order of their members. List all results, the presence flag of an optional last, e.g.
-`fn(ptr,u64)->ptr,u64`. Prefix a foreign signature with its convention and one space. A variadic list ends
-with an extra item `...` (e.g. `sysv fn(ptr,...)->i32`). Hash the canonical text (`ABI02`) as
+and no internal spaces. Flatten vectors in lane order and structs in member
+order. List results in order, with any optional value’s presence flag last.
+Prefix foreign signatures with the convention and one space. Variadic lists
+end with `...` (`sysv fn(ptr,...)->i32`). Hash canonical text (`ABI02`) as
 `SHA-256(tag("puck.sig.v1") ‖ ASCII text)`.
 
 ## 5. The HostTable, v1
@@ -148,7 +148,7 @@ Hash all 29 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 6 | `release(object)` | `fn(ptr)->()` | releases a view returned by `object` |
 | 7 | `map(plan, handle)` | `fn(ptr,ptr)->u32` | plan digest, `u64*` out handle → maps plan code (`spec/image.md` §5); 0 ok, `PKM` code number, 100 OS page refusal, 101 code pool full |
 | 8 | `unmap(handle)` | `fn(u64)->()` | retires a mapped plan for reclamation after a quiescent epoch (§6) |
-| 9 | `export(handle, block, ordinal)` | `fn(u64,u32,u32)->ptr` | handle, instance block index, export ordinal → function address or 0 |
+| 9 | `export(handle, block, ordinal)` | `fn(u64,u32,u32)->ptr` | handle, module instance block index, export ordinal → function address or 0 |
 | 10 | `reserve(pool, bytes)` | `fn(u32,u64)->ptr` | Reserve bytes once per pool by sorted index below 64. Return null for `code`, unknown pools, excess size, failure or after `seal`. |
 | 11 | `seal()` | `fn()->()` | ends startup so `reserve` returns 0 thereafter (`spec/budget.md` §5) |
 | 12 | `commit(pages, bytes)` | `fn(ptr,u64)->u32` | commits pages in a reservation (Windows commit charge, Linux touched pages); 0 ok, 1 refused |

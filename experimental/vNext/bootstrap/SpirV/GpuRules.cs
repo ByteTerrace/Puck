@@ -3,61 +3,59 @@ using Puck.Formats;
 
 namespace Puck.SpirV;
 
-/// <summary>A rule every emitted module obeys, with where it comes from: a spec rule, or the driver defect it keeps
-/// the output clear of. Device lowerings (how an operation is expressed for a feature level) live in lowering; these
-/// are the checks on what any lowering may emit, kept apart (Shokado's idea 2: gen_option.inl against gen_quirk.inl).</summary>
+/// <summary>Describes a post-emission validation rule enforced on every generated SPIR-V module.</summary>
 public sealed record GpuRule(string Name, string Source, string Fix);
 
 /// <summary>
-/// Rechecks a SPIR-V module word by word after emission (Shokado's idea 2: "recheck emitted instructions even after a
-/// legal transformation"), through the one opcode table, against spec/frame.md §2's subset. It covers what
-/// <c>spirv-val</c> accepts but the subset forbids (calls, signed remainder, unproved division and shifts, dynamically
-/// indexed local arrays) and some of what <c>spirv-val</c> also checks (the header, the interface list), so the gate
-/// holds where <c>spirv-val</c> is absent. A module that breaks a rule is refused with <c>FRM01</c>.
+/// Validates an assembled SPIR-V module word by word against the supported subset through <see cref="Ops"/>.
 /// </summary>
+/// <remarks>
+/// Checks for calls, signed remainder, missing division and shift proofs, and dynamic local array indexing.
+/// Checks headers and interfaces even when spirv-val is available. Device-specific lowering stays separate.
+/// </remarks>
 public static class GpuRules {
     public static IReadOnlyList<GpuRule> Rules { get; } = [
-        new("header", "SPIR-V 1.6 §2.3 and spec/frame.md §2", "emit a complete SPIR-V 1.6 module with Shader alone and Logical GLSL450"),
-        new("known-opcode", "Ops.Table and spec/frame.md §2", "emit an opcode and operands matching the subset table"),
-        new("one-entry", "spec/frame.md §2", "emit one vertex, fragment or compute entry named main"),
-        new("call-free", "spec/frame.md §2 and docs/upstream/nvidia-vulkan-spirv-defects.md", "inline every function into main"),
-        new("no-signed-remainder", "spec/frame.md §2 and choice 17", "prove the operands non-negative and use unsigned remainder"),
-        new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "divide by a non-zero constant, excluding signed -1, or by the greater of a value and a positive constant"),
-        new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "use a constant shift count from 0 to 31, or one a constant masks to that"),
-        new("no-dynamic-local-array", "spec/frame.md §2", "index Function-storage arrays with in-range constants"),
-        new("interface-complete", "SPIR-V 1.4+ OpEntryPoint and spec/frame.md §2", "list every referenced global in the entry interface"),
-        new("stage-legal", "Ops.Table execution models", "emit instructions legal for this stage"),
+        new("header", "SPIR-V 1.6 §2.3 and spec/frame.md §2", "Emit SPIR-V 1.6 with only `Shader` capability and `Logical GLSL450` memory model"),
+        new("known-opcode", "Ops.Table and spec/frame.md §2", "Match the opcode and operands to `Ops.Table`"),
+        new("one-entry", "spec/frame.md §2", "Emit one vertex, fragment or compute entry named `main`"),
+        new("call-free", "spec/frame.md §2 and docs/upstream/nvidia-vulkan-spirv-defects.md", "Emit one function and inline all calls into `main`"),
+        new("no-signed-remainder", "spec/frame.md §2 and choice 17", "Use unsigned remainder only after proving both operands nonnegative"),
+        new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "Use a nonzero constant or a recognized min/max bound. For signed division exclude `-1` too"),
+        new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "Use a constant count in `0..=31` or mask the count with a constant in that range"),
+        new("no-dynamic-local-array", "spec/frame.md §2", "Use constant in-range indices for local arrays and structs"),
+        new("interface-complete", "SPIR-V 1.4+ OpEntryPoint and spec/frame.md §2", "List all referenced globals in the entry point interface"),
+        new("stage-legal", "Ops.Table execution models", "Use instructions allowed for this shader stage"),
     ];
 
-    /// <summary>Checks a module's bytes; throws <c>FRM01</c> naming the first rule it breaks.</summary>
+    /// <summary>Validates <paramref name="blob"/> and throws <c>FRM01</c> on the first violated rule.</summary>
     public static void Check(ReadOnlySpan<byte> blob) {
         var hash = Digest.Of(blob);
         void Fail(string name, string detail) {
             var rule = Rules.Single(r => r.Name == name);
-            throw new Refusal("FRM01", $"SPIR-V {hash} fails the GPU rule {name}: {detail} ({rule.Source}); {rule.Fix}");
+            throw new Refusal("FRM01", $"Shader `{hash}` failed GPU rule `{name}`\n{detail} ({rule.Source}). {rule.Fix}.");
         }
         if (blob.Length % 4 != 0 || blob.Length < 20) {
-            Fail("header", $"{blob.Length} bytes is not a whole number of words holding a header");
+            Fail("header", $"Module size `{blob.Length}` must be a multiple of 4 bytes and at least 20 bytes");
         }
         var w = MemoryMarshal.Cast<byte, uint>(blob).ToArray();
         if (w[0] != 0x07230203 || w[1] != 0x00010600 || w[4] != 0) {
-            Fail("header", $"magic {w[0]:x8}, version {w[1]:x8}, schema {w[4]}; expected 07230203, SPIR-V 1.6 (00010600) and schema 0");
+            Fail("header", $"Found magic `{w[0]:x8}`, version `{w[1]:x8}` and schema `{w[4]}`. Expected `07230203`, `00010600` and `0`");
         }
         var insts = new List<(OpInfo Info, int At, int Count)>();
         for (var at = 5; at < w.Length;) {
             var count = (int)(w[at] >> 16);
             var op = (ushort)(w[at] & 0xFFFF);
             if (count == 0 || at + count > w.Length) {
-                Fail("header", $"the instruction at word {at} has word count {count}, past the module's end");
+                Fail("header", $"Instruction at word `{at}` has zero length or extends past the module (word count `{count}`)");
             }
             var info = Ops.Find(op);
             if (info is null) {
-                Fail("known-opcode", $"opcode {op} at word {at} is not in the subset's opcode table");
+                Fail("known-opcode", $"Unknown opcode `{op}` at word `{at}`");
             }
             try {
                 Ops.Operands(info!, w.AsSpan(at + 1, count - 1));
             } catch (FormatException e) {
-                Fail("known-opcode", $"{info!.Name} at word {at}: {e.Message}");
+                Fail("known-opcode", $"Invalid `{info!.Name}` at word `{at}`. {e.Message}");
             }
             insts.Add((info!, at, count));
             at += count;
@@ -66,37 +64,37 @@ public static class GpuRules {
 
         var caps = insts.Select((x, i) => (x, i)).Where(p => p.x.Info.Code == Ops.Capability).Select(p => Words(p.i)[0]).ToList();
         if (caps.Count != 1 || caps[0] != 1) {
-            Fail("header", $"capabilities [{string.Join(", ", caps)}]; the subset declares Shader (1) alone");
+            Fail("header", $"Expected only capability `Shader` (1), found [{string.Join(", ", caps)}]");
         }
         var models = insts.Select((x, i) => (x, i)).Where(p => p.x.Info.Code == Ops.MemoryModel).Select(p => (Words(p.i)[0], Words(p.i)[1])).ToList();
         if (models.Count != 1 || models[0] != (0u, 1u)) {
-            Fail("header", "the memory model is not one OpMemoryModel Logical GLSL450");
+            Fail("header", "Expected exactly one `OpMemoryModel Logical GLSL450`");
         }
         var entries = insts.Select((x, i) => i).Where(i => insts[i].Info.Code == Ops.EntryPoint).ToList();
         if (entries.Count != 1) {
-            Fail("one-entry", $"{entries.Count} entry points");
+            Fail("one-entry", $"Expected one entry point, found `{entries.Count}`");
         }
         var entry = Ops.Operands(insts[entries[0]].Info, Words(entries[0]));
         var name = Assembler.String("main");
         var nameWords = entry.Where(o => o.Kind == Word.String).Select(o => o.Value).ToArray();
         if (!nameWords.SequenceEqual(name)) {
-            Fail("one-entry", "the entry point is not named main");
+            Fail("one-entry", "Expected entry point name `main`");
         }
         var model = entry[0].Value;
         var stage = model switch { 0 => Stages.Vertex, 4 => Stages.Fragment, 5 => Stages.Compute, _ => (Stages)0 };
         if (stage == 0) {
-            Fail("one-entry", $"execution model {model} is not vertex, fragment or GLCompute");
+            Fail("one-entry", $"Unsupported execution model `{model}`");
         }
         var iface = entry.Where(o => o.Kind == Word.Id).Skip(1).Select(o => o.Value).ToHashSet();
 
         var functions = insts.Count(x => x.Info.Code == Ops.Function);
         if (functions != 1) {
-            Fail("call-free", $"{functions} functions");
+            Fail("call-free", $"Expected one function, found `{functions}`");
         }
         var constants = new Dictionary<uint, uint[]>();
         bool Counts(uint id) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => l < 32);
         var masked = new HashSet<uint>();
-        var (apart, unsigned) = (new HashSet<uint>(), new HashSet<uint>());  // on one side of zero: as signed numbers, and as unsigned ones
+        var (apart, unsigned) = (new HashSet<uint>(), new HashSet<uint>());  // Proven non-zero values: signed (apart from 0/-1) and unsigned.
         bool Lies(uint id, Func<int, bool> where) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => where((int)l));
         var aggregates = new Dictionary<uint, int>();
         var localPointerTypes = new Dictionary<uint, uint>();
@@ -138,11 +136,11 @@ public static class GpuRules {
                 continue;
             }
             if ((info.Stages & stage) == 0) {
-                Fail("stage-legal", $"{info.Name} at word {at} is not allowed in a {stage.ToString().ToLowerInvariant()} entry");
+                Fail("stage-legal", $"`{info.Name}` at word `{at}` is invalid in a `{stage.ToString().ToLowerInvariant()}` entry");
             }
             switch (info.Code) {
                 case Ops.FunctionCall:
-                    Fail("call-free", $"OpFunctionCall at word {at}");
+                    Fail("call-free", $"Unexpected `OpFunctionCall` at word `{at}`");
                     break;
                 case Ops.BitwiseAnd when Counts(o[2]) || Counts(o[3]):
                     masked.Add(o[1]);
@@ -160,18 +158,18 @@ public static class GpuRules {
                     unsigned.Add(o[1]);
                     break;
                 case Ops.SRem or Ops.SMod:
-                    Fail("no-signed-remainder", $"{info.Name} at word {at}");
+                    Fail("no-signed-remainder", $"Forbidden signed remainder `{info.Name}` at word `{at}`");
                     break;
                 case Ops.SDiv or Ops.UDiv or Ops.UMod: {
                     var ok = constants.TryGetValue(o[3], out var lanes) && lanes.Length > 0 && lanes.All(l => l != 0 && (info.Code != Ops.SDiv || l != uint.MaxValue)) || (info.Code == Ops.SDiv ? apart : unsigned).Contains(o[3]);
                     if (!ok) {
-                        Fail("proved-division", $"{info.Name} at word {at} divides by %{o[3]}, which is no constant but zero{(info.Code == Ops.SDiv ? " and -1" : "")}, nor kept from it by one");
+                        Fail("proved-division", $"`{info.Name}` at word `{at}` lacks proof that divisor `%{o[3]}` excludes `0`{(info.Code == Ops.SDiv ? " and `-1`" : "")}");
                     }
                     break;
                 }
                 case Ops.ShiftLeftLogical or Ops.ShiftRightLogical or Ops.ShiftRightArithmetic: {
                     if (!Counts(o[3]) && !masked.Contains(o[3])) {
-                        Fail("proved-shift", $"{info.Name} at word {at} shifts by %{o[3]}, which is not a constant in [0, 31], nor masked by one");
+                        Fail("proved-shift", $"`{info.Name}` at word `{at}` lacks proof that count `%{o[3]}` is in `0..=31`");
                     }
                     break;
                 }
@@ -184,25 +182,25 @@ public static class GpuRules {
                         }
                         var aggregate = Words(decl);
                         if (!constants.TryGetValue(index, out var value) || value.Length != 1) {
-                            Fail("no-dynamic-local-array", $"{info.Name} at word {at} indexes local type %{type} with non-constant %{index}");
+                            Fail("no-dynamic-local-array", $"`{info.Name}` at word `{at}` needs a scalar constant index for local type `%{type}`, found `%{index}`");
                             break;
                         }
                         if (insts[decl].Info.Code == Ops.TypeArray) {
                             if (!constants.TryGetValue(aggregate[2], out var length) || length.Length != 1 || value[0] >= length[0]) {
-                                Fail("no-dynamic-local-array", $"{info.Name} at word {at} cannot prove index {value[0]} below the length of local array %{type}");
+                                Fail("no-dynamic-local-array", $"`{info.Name}` at word `{at}` lacks proof that index `{value[0]}` fits local array `%{type}`");
                             }
                             type = aggregate[1];
                         } else if (value[0] < aggregate.Length - 1) {
                             type = aggregate[1 + (int)value[0]];
                         } else {
-                            Fail("no-dynamic-local-array", $"{info.Name} at word {at} selects missing member {value[0]} of local struct %{type}");
+                            Fail("no-dynamic-local-array", $"`{info.Name}` at word `{at}` selects missing member `{value[0]}` of local struct `%{type}`");
                         }
                     }
                     break;
             }
             foreach (var (kind, value) in Ops.Operands(info, o)) {
                 if (kind == Word.Id && globals.Contains(value) && !iface.Contains(value)) {
-                    Fail("interface-complete", $"{info.Name} at word {at} references the global %{value}, which the entry point's interface does not list");
+                    Fail("interface-complete", $"`{info.Name}` at word `{at}` references global `%{value}` missing from the entry interface");
                 }
             }
         }

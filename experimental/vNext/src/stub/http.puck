@@ -1,41 +1,40 @@
-/// The channel's client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request a connection. A server's word
-/// counts for nothing: an object is kept only if it hashes to its name.
+/// Implements the channel HTTP/1.1 client (`spec/channel.md`): single-request plain TCP GETs. Objects are accepted into
+/// the store only after their bytes hash to the requested SHA-256 content digest.
 raw module Http
 import Os
 import Bytes
 import Cas
 import Texts
 
-/// What became of a request. From 100 on it is the HTTP status that the server gave.
+/// Request outcome. Values `>= 100` match the HTTP status code returned by the server.
 export enum Code: u32 {
   got = 0
-  /// The answer ended too soon, or was none that this reader takes (CHN01, CHN02, CHN03, CHN04 and CHN07).
+  /// Truncated or malformed HTTP response (CHN01, CHN02, CHN03, CHN04, and CHN07).
   ended = 1 no_status = 2 no_header = 3 no_length = 4 long_head = 7
-  /// No request went out: the address is none, or nobody answers there.
+  /// Request was not sent (invalid address or connection failure).
   unsent = 8
-  /// The bytes do not hash to the name, so nothing was kept.
+  /// Response bytes failed SHA-256 verification and were discarded.
   wrong = 9
-  /// The store could not keep or read it, and `Cas.failure` says why.
+  /// Store read or write failed; inspect `Cas.failure`.
   store = 11
-  /// It is more than the caller takes.
+  /// Response exceeded the caller's byte limit.
   large = 12
   unchanged = 304 refused = 400 unauthorized = 401 forbidden = 403 absent = 404 slow = 408 gone = 410 busy = 429
   failed = 500 bad_gateway = 502 unavailable = 503 gateway_slow = 504
-  /// Any other.
+  /// Any other HTTP status code.
   other = 999
 }
 
 struct Response { status: u32 length: u64 sized: bool coded: bool }
 
-// The server's word is nothing, its silence included: a launch asks the channel before it runs, so no server may hold it. A
-// request waits for silence in all, and each byte that comes gives back the time a byte takes at 4 KiB/s, up to silence again. So
-// a server that stops ends the request after 10 s, one slower than 4 KiB/s a little later, and one that keeps its pace never.
+// Per-request silence timeout (10 s). Each received byte credits back time at 4 KiB/s up to silence so stalled servers
+// abort quickly while steady downloads continue.
 const silence: u64 = 10000000000
 
-// A connection: filled bytes of its buffer have come, and at of those were taken; patience is what is left of silence.
+// Buffered TCP connection state; filled/at index buffer, patience tracks remaining timeout budget.
 struct Connection { socket: u64 filled: u64 at: u64 patience: Os.Patience buffer: [u8; 16384] }
 
-// Ends a request's first line and names the host.
+// Appends the HTTP/1.1 version suffix and Host header line.
 fn host(w: &Texts.Writer, server: [u8]) {
   Texts.put(w = &w, text = " HTTP/1.1\r\nHost: ")
   Texts.put(w = &w, text = server)
@@ -80,7 +79,7 @@ fn more(c: &Connection) -> bool {
   return true
 }
 
-// The head at the start of what has come, with the blank line that ends it; none before that line has come.
+// Returns the response header slice ending at "\r\n\r\n", or none if incomplete.
 fn whole(data: [u8]) -> [u8]? {
   for i in 3..length(data) bound 16384 {
     if data[i - 3] == 13 and data[i - 2] == 10 and data[i - 1] == 13 and data[i] == 10 { return data[0..i + 1] }
@@ -90,7 +89,7 @@ fn whole(data: [u8]) -> [u8]? {
 
 fn lower(c: u8) -> u8 { return if c >= 65 and c <= 90 then c + 32 else c }
 
-// Whether text is name, ignoring ASCII case (header names are case-insensitive).
+// Case-insensitive ASCII comparison for HTTP header names.
 fn named(text: [u8], name: [u8]) -> bool {
   if length(text) != length(name) { return false }
   for i in 0..length(text) bound 64 {
@@ -99,7 +98,7 @@ fn named(text: [u8], name: [u8]) -> bool {
   return true
 }
 
-// The decimal at the cursor, up to the first byte that is not a digit.
+// Parses an unsigned decimal integer at the cursor (up to 19 digits).
 fn digits(r: &Texts.Cursor) -> u64? {
   let text = r.rest
   var n: u64 = 0
@@ -116,11 +115,11 @@ fn trimmed(text: [u8]) -> [u8] {
   return rest
 }
 
-// A whole head into the response.
+// Parses a complete HTTP response header block into to.
 fn parse(data: [u8], to: &Response) -> Code {
   let r = stack(Texts.Cursor)
   r.rest = data
-  // The status line: HTTP/1.1, a space, three digits, then a space or the line's end.
+  // Status line: "HTTP/1.1 <3-digit code>..." followed by space or CR.
   if not Texts.follows(r = &r, start = "HTTP/1.1 ") { return .no_status }
   let s = r.rest
   if length(s) < 5 { return .no_status }
@@ -130,7 +129,7 @@ fn parse(data: [u8], to: &Response) -> Code {
   if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (s[3] != 32 and s[3] != 13) { return .no_status }
   to.status = u32(a - 48) * 100 + u32(b - 48) * 10 + u32(d - 48)
   let reason = Texts.until(r = &r, stop = 10) else { return .no_status }
-  // Header lines up to the blank line.
+  // Header lines terminated by the empty line.
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
     field.rest = Texts.until(r = &r, stop = 13) else { return .no_header }
@@ -155,7 +154,7 @@ fn parse(data: [u8], to: &Response) -> Code {
   return Code(to.status) else .other
 }
 
-// Reads the response's head. Where it is one, its status is the answer, with got for 200.
+// Reads and parses the response header (max 8 KiB). Returns Code.got for HTTP 200 or the status/error code.
 fn response(c: &Connection, to: &Response) -> Code {
   for turn in 0..16384 {
     let come = c.buffer[0..min(c.filled, 16384)]
@@ -171,7 +170,7 @@ fn response(c: &Connection, to: &Response) -> Code {
   return .ended
 }
 
-// The next bytes of the body, at most this many, which the next call may overwrite; none when the connection ends.
+// Returns up to most unread bytes (valid until the next call), or none on EOF/error.
 fn next(c: &Connection, most: u64) -> [u8]? {
   if c.at >= c.filled {
     c.at = 0
@@ -184,7 +183,7 @@ fn next(c: &Connection, most: u64) -> [u8]? {
   return part
 }
 
-// Reads the body's count bytes, at most most, into a store's writer.
+// Streams count body bytes (up to most) into store writer w.
 fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
   if count > most { return .large }
   var left = count
@@ -196,7 +195,7 @@ fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
   return .got
 }
 
-// Fills to with the body.
+// Reads the response body into to.
 fn read_body(c: &Connection, to: &[u8]) -> Code {
   var rest = &to
   while length(rest) > 0 bound 4294967295 {
@@ -208,14 +207,14 @@ fn read_body(c: &Connection, to: &[u8]) -> Code {
   return .got
 }
 
-/// The most bytes of an object whose size nobody says, which is what the store reads.
+/// Maximum object download size in bytes (`2^32 - 1`).
 export const object_most: u64 = 0xFFFFFFFF
 
-/// The most bytes of a manifest or a certificate.
+/// Maximum manifest or certificate size in bytes (1 MiB).
 export const text_most: u64 = 1048576
 
-/// Gets an object into the store at `root`, if its bytes hash to `name`. One of more than `most` bytes is refused
-/// before any is written.
+/// Downloads object `name` from `server` into `root`, verifying its SHA-256 content digest before storing. Rejects
+/// responses larger than `most` bytes before writing to disk.
 export fn object(server: [u8], root: ptr, name: [u8; 32], most: u64) -> Code {
   if most > object_most { return .large }
   let w = stack(Cas.Writer)
@@ -238,8 +237,8 @@ fn download(server: [u8], name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
   return code
 }
 
-/// Gets the channel's head into the start of `room`, and `head` is then that part of it. With `known`, the name of a
-/// manifest or nothing, the answer is `Code.unchanged` where that is the head still.
+/// Fetches the `channel` head from `server` into `room`, setting `head.rest` to the received slice. Sends If-None-Match
+/// when `known` is non-empty and returns `Code.unchanged` on HTTP 304.
 export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
@@ -270,8 +269,8 @@ export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &
   return code
 }
 
-/// Opens an object of the store. One that the store lacks, or has with other bytes, is got from `server` first, where
-/// that is not empty. `Cas.drop` ends what `to` then has.
+/// Opens verified object `name` from `root`, fetching it from `server` first if it is absent or corrupt and `server` is
+/// non-empty. Call `Cas.drop` on `to.rest` when done.
 export fn open(server: [u8], root: ptr, name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
   let held = opened(root = root, name = name, to = &to)
   if held == .got {
@@ -299,7 +298,7 @@ fn opened(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Code {
   return told(kept = Cas.open_object(root = root, folder = .objects, name = name, to = &to))
 }
 
-/// Whether the text names a channel: 1 to 32 of a-z, 0-9 and - (REL05).
+/// Returns `true` if `text` is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).
 export fn is_channel(text: [u8]) -> bool {
   if length(text) == 0 or length(text) > 32 { return false }
   for i in 0..length(text) bound 32 {
@@ -329,7 +328,7 @@ fn endpoint(server: [u8], to: &Endpoint) -> bool {
   return true
 }
 
-/// Whether the text is a server's address, a.b.c.d:port, in the one way to write it.
+/// Returns `true` if `text` is a canonical IPv4 endpoint (a.b.c.d:port, port `1..=65535`).
 export fn is_server(text: [u8]) -> bool {
   let to = stack(Endpoint)
   return endpoint(server = text, to = &to)

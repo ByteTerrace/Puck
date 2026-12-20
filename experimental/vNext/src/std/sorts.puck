@@ -1,15 +1,14 @@
-/// Putting things in order by a number: in their places where few are out of them, by counting where they are few, and
-/// else by the number's digits from the lowest up (radix sort). Things of the same number stay in the order they had.
+/// Stable ascending sort for `u64` keys with parallel `u32` payload indices: insertion sort for nearly sorted input,
+/// rank sort for few keys, LSD radix sort for the rest.
 module Sorts
 
-// Up to this many need no room of the caller's.
+// Always use rank sort through this many keys, in buffers of its own.
 const few: u64 = 24
-// Asking every two of them is faster than walking by digits up to this many things more than the bits that decide: each
-// thing more is one question more for every thing, and eight bits more are two walks.
+// Allow this many keys plus one per deciding bit before switching from rank sort to radix sort.
 const few_beside_bits: u64 = 18
 const most_ranked: u64 = few_beside_bits + 64
 
-// Whether at most one thing in eight has a key that is less than the one before it. Of things at random half have.
+// Returns whether at most one key in eight is less than the key before it. In random input, half of them are.
 fn near(keys: [u64]) -> bool {
   let n = length(keys)
   var down: u64 = 0
@@ -21,12 +20,12 @@ fn near(keys: [u64]) -> bool {
   return true
 }
 
-// Puts each thing in its place among those before it, and gives up after three steps for each: a step moves one thing up
-// or puts one down. What is done then keeps what is the same in its order, so another sort goes on from there.
+// Insertion sort that gives up after three steps per key, so one call is linear. A step places a key or moves one key up.
+// Giving up leaves a permutation that preserves ties, so another stable sort can continue from it.
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
   let n = length(keys)
-  var i: u64 = 0     // the thing in hand
-  var free: u64 = 0  // the place that it has come down to
+  var i: u64 = 0     // the key being placed
+  var free: u64 = 0  // the free slot, where it goes unless the key to its left is greater
   var key = keys[0] else { return true }
   var id = ids[0] else { return true }
   for _ in 0..n * 3 bound 4294967295 {
@@ -52,8 +51,8 @@ fn insert(keys: &[u64], ids: &[u32]) -> bool {
   return false
 }
 
-// The place of each thing is how many go before it: of two, the later one goes after unless its key is less. No jump
-// goes by a key, so things at random cost no more than others. They go over `to` and come back.
+// Rank sort: the rank of a key is the number of keys that precede it. Compares every pair without a branch on the keys, so
+// random input causes no branch mispredictions. `to` and `to_ids` are scratch buffers.
 fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
   let n = length(keys)
   if n > most_ranked or n > length(ids) { return false }
@@ -79,9 +78,8 @@ fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
   return true
 }
 
-// The bits that decide the order of keys: those that differ, but for one that always goes with the bit one, two or three
-// places above it, or always against it, for keys that differ in it differ above it too. Small numbers on both sides of
-// zero have many of these below their sign, and two or three such numbers in Z-order have them two or three apart.
+// Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a
+// bit is already decided higher up. This skips repeated sign bits even in 2D and 3D Morton keys.
 fn deciding(keys: [u64]) -> u64 {
   let n = length(keys)
   if n < 4 { return 0xFFFFFFFFFFFFFFFF }
@@ -91,14 +89,14 @@ fn deciding(keys: [u64]) -> u64 {
   var two = differ
   var three = differ
   for i in 0..(n + 3) / 4 bound 4294967295 {
-    let at = min(i * 4, n - 4)  // the last four again, where fewer are left
+    let at = min(i * 4, n - 4)  // re-read the last four elements if fewer than 4 remain
     let x = load(u64x4, keys[at..at + 4]) ^ first
     differ = differ | x
     one = one | (x ^ (x >> 1))
     two = two | (x ^ (x >> 2))
     three = three | (x ^ (x >> 3))
   }
-  // Each over all keys first: a bit may differ in one lane and go alone in another.
+  // Combine each mask across lanes before intersecting. Different lanes can rule out different redundancies.
   return joined(of = differ) & joined(of = one) & joined(of = two) & joined(of = three)
 }
 
@@ -113,7 +111,7 @@ fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 
 fn digit(key: u64, first: u64 in 0..64) -> u64 in 0..256 { return (key >> first) & 255 }
 
-// Where each digit's things begin, and then one walk forward, so that what lower digits put in order stays so.
+// Computes bucket offsets for one 8-bit digit and scatters forward to preserve stability.
 fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0..64) -> bool {
   let starts = stack([u32; 256])
   for i in 0..length(keys) {
@@ -136,10 +134,13 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
   return true
 }
 
-/// Sorts `keys` from the least to the greatest and takes `ids` along, the numbers of the things that the keys are of.
-/// Above 24 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
-/// too short. Things that are nearly in order cost about half as much as others, so a world that keeps last tick's
-/// order gains by it. Else many are walked twice for every eight bits that decide, so small whole numbers sort fastest.
+/// Sorts `keys` in ascending order and moves `ids` with them, preserving ties. Use disjoint views. `keys` and `ids`
+/// need equal lengths. Above 24 keys, `room` and `room_ids` each need at least that many elements. Returns `false`
+/// before writing on a length mismatch, `true` on success.
+///
+/// Nearly sorted input costs about half as much as random input, so keep the order of the last tick if you have it.
+/// Other input uses rank sort through `max(24, 18 + deciding bits)` keys, then radix sort. Each radix pass counts then
+/// scatters on eight bits starting at the lowest remaining deciding bit.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
@@ -168,7 +169,7 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   return true
 }
 
-// The numbers from 0 to `values - 1` over and over: sorted, each stands by itself in the order that its things had.
+// Sort the numbers 0 to `values - 1`, repeated, and check every key and index.
 fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
   let keys = stack([u64; 80])
   let ids = stack([u32; 80])
@@ -186,7 +187,7 @@ fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
   return true
 }
 
-// By counting and by digits, at once and where the insertion has given up.
+// Cover rank sort and radix sort, each directly and after insertion sort gives up, and input that is already sorted.
 example {
   over_and_over(values = 2, count = 40)
   over_and_over(values = 2, count = 80)

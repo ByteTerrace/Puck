@@ -3,7 +3,7 @@ import Boxes
 
 const bricks: u32 = 6
 
-// A ball of no size in a court with bricks in it. A brick that it meets goes, and the ball turns back where it entered.
+// A point-sized ball bounces around a court and removes bricks it hits.
 state {
   ball: fixed64x2 = (-3, -2)
   speed: fixed64x2 = (0.11, 0.07)
@@ -20,10 +20,10 @@ tick {
   var way = speed
   for i in 0..bricks {
     let met = Boxes.crossed(of = brick[i], from = ball, by = way) else { continue }
-    // Back by the side it came through: the one it was outside of.
+    // Approximate bounce from starting position: reverse x if outside the brick's horizontal span, else y.
     if ball.x < brick[i].least.x or ball.x > brick[i].greatest.x { speed.x = -speed.x } else { speed.y = -speed.y }
     way = way * fixed64(met.enters)
-    brick[i] = Boxes.grown(of = brick[i], by = -1)      // nothing is left of it
+    brick[i] = Boxes.grown(of = brick[i], by = -1)      // shrink to empty box to remove brick
     left = wrap(left - 1)
   }
   ball = ball + way

@@ -143,7 +143,10 @@ public sealed class Session(Shelf? shelf = null) {
                 }
                 var kind = moduleName ? "module or interface" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world";
                 var other = (group.TryGetValue(name, out var same) ? same : modules.TryGetValue(name, out same) ? same : interfaces[name]).Tree.Source;
-                errors.Add("N002", tree.Source, token.Span, $"{(other.Standard && !tree.Source.Standard ? $"the language has a module '{name}' of its own, which is used here too" : $"another {kind} is named '{name}'{(other == tree.Source ? "" : $", in {other.Path}")}")}; choose a distinct name", new Edit(token.Span, name + "2", Trust: Trust.Placeholder));
+                errors.Add("N002", tree.Source, token.Span, new($"`{name}` already names a {kind}") {
+                    Note = other.Standard && !tree.Source.Standard ? "The standard library supplies this name." : other == tree.Source ? null : $"The other declaration is in `{other.Path}`.",
+                    Help = "Choose a distinct name.",
+                }, new Edit(token.Span, name + "2", Trust: Trust.Placeholder));
             }
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
@@ -245,8 +248,11 @@ public sealed class Session(Shelf? shelf = null) {
                 }
                 if (state.GetValueOrDefault(import) == 1) {
                     var node = modules[name].Nodes.First(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input && n.Span.Start <= span.Start && span.End <= n.Span.End);
-                    errors.Add("N013", modules[name].Tree.Source, span, name == import ? $"'{name}' is this module; what is its own it has by name, without asking"
-                        : $"'{name}' and '{import}' {(node.Kind == SyntaxKind.Import ? "import" : "ask")} each other; move what both use into a third module", new Edit(node.Span, ""));
+                    errors.Add("N013", modules[name].Tree.Source, span, name == import ? new($"Module `{name}` depends on itself") {
+                        Help = "Remove the self-dependency and use local declarations directly.",
+                    } : new($"Dependency from `{name}` to `{import}` closes a cycle") {
+                        Help = "Break the cycle, for example by moving shared declarations into a separate module.",
+                    }, new Edit(node.Span, "", Trust: Trust.Placeholder));
                     flawed.Add(name);
                     flawed.Add(import);
                 } else if (state.GetValueOrDefault(import) == 0) {
