@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using Puck.Formats;
 
@@ -164,6 +165,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
     readonly Trials trials = new();
     // A wake-up always scans all inputs. Only one more scan can be pending.
     readonly BlockingCollection<long> changes = new(1);
+    readonly CancellationTokenSource warming = new();
     Dictionary<string, Source> sources = new(StringComparer.Ordinal);
     string root = "";
 
@@ -177,6 +179,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             Rebuild(0);
             var count = Math.Max(sources.Count, Files.Given(paths).Count);
             log($"watching {count} file{(count == 1 ? "" : "s")} under {root}");
+            if (publish is not null) new Thread(Warm) { IsBackground = true }.Start(sources.Values.ToList());
             // A mounted source tree can miss change notifications (notably WSL's Windows drives).
             // Still watch for immediate edits, but reconcile the snapshot even after a lost wake-up.
             while (!stop.IsCancellationRequested) {
@@ -185,11 +188,28 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             }
         } catch (OperationCanceledException) {
         } finally {
+            warming.Cancel();
             foreach (var w in watchers) {
                 w.Dispose();
             }
         }
     }
+
+    /// <summary>
+    /// A run that found all it needs on the shelf has compiled nothing, and .NET would make the compiler's own code while the first save waits for it. So that is
+    /// done beside the playing world: without the shelf, for nobody, after the world's own threads, and no longer than until somebody saves.
+    /// </summary>
+    void Warm(object? inputs) {
+        if (OperatingSystem.IsLinux()) _ = setpriority(0, 0, 10);   // of this thread alone; .NET does not pass its own priorities on there
+        else Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+        try {
+            for (var i = 0; i < 3; i++) new Session().Compile((List<Source>)inputs!, true, new Stages(warming.Token));
+        } catch (OperationCanceledException) {
+        }
+    }
+
+    [DllImport("libc")]
+    static extern int setpriority(int which, uint who, int priority);
 
     FileSystemWatcher Watch(string directory) {
         var w = new FileSystemWatcher(directory, "*.puck") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
@@ -243,6 +263,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         if (changed.Count == 0 || sources.Values.All(s => s.Text.Length == 0)) {
             return;
         }
+        if (seen != 0) warming.Cancel();
         var names = string.Join(", ", changed.Select(c => Path.GetRelativePath(root, c).Replace('\\', '/')));
         var inputs = sources.Values.ToList();
         if (seen == 0 && publish is null) {
