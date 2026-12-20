@@ -205,7 +205,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
         if Reader.long(r = &r) != u64(one.count) { one.names = lists }
         one.count = wrap(one.count + 1)
         pass_names(r = &r)
-        if form == 2 and list == 0 {
+        if form >= 2 and list == 0 {
           let inner = held(r = &r)
           if inner == nothing { continue }
           if r.cut or inner >= i { return .type_index }
@@ -227,7 +227,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if of.bounds != 0 or u32(of.kind) < 2 or u32(of.kind) > 9 { return .type_kind }
     one.bytes = of.bytes
     one.align = of.align
-    if form > 2 { return .layout_rest }
+    if form > 3 { return .layout_rest }
     if one.held != 0 {
       // Its number, then room for the largest of what its names hold, in whole words (spec/layout.md §2).
       if of.bytes != 1 or one.names != 0 { return .type_kind }
