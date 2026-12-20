@@ -40,7 +40,7 @@ Boxes.joined                 2.3
 Boxes.joined3                4.3
 Boxes.overlap                4.0
 Boxes.overlap3               5.1
-Bytes.append                 18728.6 + 0.4 each
+Bytes.append                 18728.9 + 0.3 each
 Bytes.blank                  5.4 + 0.3 each
 Bytes.copy                   1.7 + 0.4 each
 Bytes.decimal                34.9
@@ -179,7 +179,7 @@ Zorder.next2                 9.7
 Zorder.next3                 13.7
 world cells                  5323.4
 world court                  174.9
-world marks                  6.3
+world marks                  6.0
 world moon                   12.3
 world shoal                  80.9
 world slice                  13.4

@@ -126,6 +126,20 @@ export fn take(own: &State, boat: u8) -> bool {
 }
 ```
 
+Below `take` write what you expect of it. `puckc check` plays it through.
+
+```puck
+example {
+  let own = stack(State)
+  take(own = &own, boat = 1)
+  take(own = &own, boat = 1)
+  not take(own = &own, boat = 2)
+}
+```
+
+`stack(State)` makes a `Keys` to try things on, with its key on the hook.
+Each line has to be true, so boat 2 must go without.
+
 `Place` lists every place a key can be. This list is called an **enum**.
 On the hook, the key needs no more information. Aboard, it carries
 the boat’s number, a `u8` (0 to 255). The question mark in `Place?`
