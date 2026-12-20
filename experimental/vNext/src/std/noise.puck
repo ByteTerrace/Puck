@@ -1,9 +1,9 @@
-/// Smooth noise over a lattice: each whole place has a number of its own from -1 to 1 by the seed, and between them the
-/// numbers flow. A tick and a shader get the same noise.
+/// Smooth 2D and 3D lattice value noise in -1..=1. Ticks and shaders share exact values at integer grid points;
+/// interpolated values between grid points can differ between fixed-point and floating-point arithmetic.
 module Noise
 import Chance
 
-// Perlin's fade, and its slope.
+// Perlin's quintic fade 6t^5 - 15t^4 + 10t^3 and its derivative.
 fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(t * t * t * (t * (t * 6 - 15) + 10)) }
 fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
 fn rise(t: fixed64 in 0..=1) -> fixed64 in 0..=2 { return clamp(30 * t * t * (1 - t) * (1 - t)) }
@@ -12,11 +12,11 @@ fn rise(t: float32) -> float32 {
   return p * p * 30
 }
 
-// The number of a place, by the upper half of its word: fixed64 and float32 both hold it whole.
+// Maps the upper 16 hash bits to [-1, 1] identically in fixed64 and float32.
 fn fixed_of(word: u32) -> fixed64 in -1..=1 { return from_raw(2 * i64(word >> 16) - 65536) }
 fn float_of(word: u32) -> float32 { return float32(word >> 16) / 32768 - 1 }
 
-// A quarter's noise and its slopes from the numbers at (0, 0), (1, 0), (0, 1) and (1, 1).
+// Bilinearly interpolates corner values (0,0), (1,0), (0,1), (1,1) and returns (value, d/dx, d/dy).
 fn blend(of: fixed64x4 in -1..=1, t: fixed64x2 in 0..=1) -> fixed64x3 in -16..=16 {
   let u = fade(t = t.x)
   let v = fade(t = t.y)
@@ -46,12 +46,12 @@ fn words(seed: u32, x: i32, y: i32) -> u32x4 {
   return Chance.hash2_four(seed = seed, x = (w, e, w, e), y = (s, s, n, n))
 }
 
-// The whole below a coordinate, and the part that stands above it.
+// Splits a fixed64 coordinate into its integer floor (wrapping i32) and fractional part in 0..1.
 fn whole(x: fixed64) -> i32 { return wrap(i32(floor(x))) }
 fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & 0xFFFF) }
 
-/// The noise at a place in the plane, and how steeply it rises there along x and y. `at` counts from the corner of
-/// `cell`: a shader far out gives the eye's cell whole and the rest as a float, so that nothing is lost.
+/// Returns 2D noise and its partial derivatives (value, d/dx, d/dy) at `cell` + `at` for `seed`. Splitting integer
+/// `cell` from `at` matches the shader overload to preserve precision far from the origin.
 export fn slope(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64x3 {
   let w = words(seed = seed, x = wrap(cell.x + whole(x = at.x)), y = wrap(cell.y + whole(x = at.y)))
   return blend(
@@ -67,7 +67,8 @@ example {
   s.y == 0 and s.z == 0
 }
 
-/// The noise and its slopes in the plane, in a shader.
+/// Returns 2D noise and its partial derivatives (value, d/dx, d/dy) at `cell` + `at` for `seed`, for shaders. Pass the
+/// camera's integer `cell` and a small `at` to keep `float32` precision far from the origin.
 export fn slope(seed: u32, cell: i32x2, at: float32x2) -> float32x3 {
   let x: i32 = sat(floor(at.x))
   let y: i32 = sat(floor(at.y))
@@ -78,7 +79,7 @@ export fn slope(seed: u32, cell: i32x2, at: float32x2) -> float32x3 {
   )
 }
 
-/// The noise at a place in the plane, from -1 to 1.
+/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
 export fn value(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64 { return slope(seed = seed, cell = cell, at = at).x }
 
 every(seed: u32, cell: i32x2, at: fixed64x2) { abs(value(seed = seed, cell = cell, at = at)) <= 1 }
@@ -87,7 +88,7 @@ example {
   value(seed = 0, cell = (0, 0), at = (-3.25, 7.5)) == value(seed = 0, cell = (-4, 7), at = (0.75, 0.5))
 }
 
-/// The noise at a place in the plane, in a shader.
+/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`, for shaders.
 export fn value(seed: u32, cell: i32x2, at: float32x2) -> float32 { return slope(seed = seed, cell = cell, at = at).x }
 
 fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
@@ -99,7 +100,7 @@ fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
   return Chance.hash3_four(seed = seed, x = (w, e, w, e), y = (s, s, n, n), z = (u, u, u, u))
 }
 
-/// The noise at a place in space, and how steeply it rises there along x, y and z.
+/// Returns 3D noise and its partial derivatives (value, d/dx, d/dy, d/dz) at `cell` + `at` for `seed`.
 export fn slope3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64x4 {
   let cx = wrap(cell.x + whole(x = at.x))
   let cy = wrap(cell.y + whole(x = at.y))
@@ -125,7 +126,7 @@ example {
   s.y == 0 and s.z == 0 and s.w == 0
 }
 
-/// The noise and its slopes in space, in a shader.
+/// Returns 3D noise and its partial derivatives (value, d/dx, d/dy, d/dz) at `cell` + `at` for `seed`, for shaders.
 export fn slope3(seed: u32, cell: i32x3, at: float32x3) -> float32x4 {
   let x: i32 = sat(floor(at.x))
   let y: i32 = sat(floor(at.y))
@@ -145,7 +146,7 @@ export fn slope3(seed: u32, cell: i32x3, at: float32x3) -> float32x4 {
   return (low + (high - low) * fade(t = t.z), rise(t = t.z) * (high.x - low.x))
 }
 
-/// The noise at a place in space, from -1 to 1.
+/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
 export fn value3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64 {
   return slope3(seed = seed, cell = cell, at = at).x
 }
@@ -154,7 +155,7 @@ example {
   value3(seed = 9, cell = (1, 2, 3), at = (0.5, 0.5, 0.5)) == value3(seed = 9, cell = (0, 0, 0), at = (1.5, 2.5, 3.5))
 }
 
-/// The noise at a place in space, in a shader.
+/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`, for shaders.
 export fn value3(seed: u32, cell: i32x3, at: float32x3) -> float32 {
   return slope3(seed = seed, cell = cell, at = at).x
 }

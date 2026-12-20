@@ -1,37 +1,38 @@
-/// A quantity that changes at a rate, in whole steps that add up exactly. The world keeps a `Rate`, one for each rate,
-/// and starts it at zeros.
+/// Fixed-rate accumulators that divide a per-second rate across ticks without rounding drift. Keep one `Rate` per
+/// tracked quantity, starting at zero.
 module Rates
 
 export struct Rate {
-  /// How far it went in the last tick.
+  /// Change applied during the last tick.
   step: fixed64 = 0
-  /// What is too little for a whole step yet, below the ticks of a second.
+  /// Signed remainder carried into the next tick (starts at 0; magnitude stays below the tick rate).
   rest: i64 in -4294967295..4294967296 = 0
 }
-/// A rate in the plane, with the members of `Rate`.
+/// A 2D fixed-rate accumulator with per-axis step and carried remainder.
 export struct Rate2 { step: fixed64x2 = (0, 0) rest: i64x2 in -4294967295..4294967296 = (0, 0) }
-/// A rate in space, with the members of `Rate`.
+/// A 3D fixed-rate accumulator with per-axis step and carried remainder.
 export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 in -4294967295..4294967296 = (0, 0, 0) }
-/// A rate in turns, with the members of `Rate`.
+/// An angular fixed-rate accumulator in turns with step and carried remainder.
 export struct Turn { step: unit64 = 0 rest: i64 in -4294967295..4294967296 = 0 }
 
 struct Share { whole: i64 rest: i64 in -4294967295..4294967296 }
 
-// Widen before adding, even a small remainder can carry past either end of i64.
+// Widen to i128 before adding because even a small remainder can carry past the ends of i64.
 fn share(units: i64, hz: u32 in 1.., rest: i64 in -4294967295..4294967296) -> Share {
   let divisor = i128(hz)
   let total = i128(units) + i128(rest)
   return Share(whole = i64(clamp(total / divisor)), rest = i64(total % divisor))
 }
 
-/// `rate` one tick later, at `hz` ticks a second. The world keeps what this gives, and goes by its `step`.
+/// Advances `rate` by one tick at `hz` ticks per second for speed `per_second`. Store the returned `Rate` and add its
+/// `step` to the tracked value.
 export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return Rate(step = from_raw(s.whole), rest = s.rest)
 }
 
 every(per_second: fixed64, hz: u32 in 1..) {
-  // Nothing is lost: the steps of a second and what is left are the rate.
+  // Conservation law: hz * step + rest equals per_second in raw units.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
   i128(raw(a.step)) * i128(hz) + i128(a.rest) == i128(raw(per_second))
 }
@@ -43,7 +44,8 @@ example {
   b.step == from_raw(1) and b.rest == 0
 }
 
-/// `step` in the plane.
+/// Advances 2D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate2` and
+/// add its `step` to the tracked vector.
 export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..) -> Rate2 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
@@ -56,7 +58,8 @@ example {
   a.rest.x == 16 and a.rest.y == -16
 }
 
-/// `step` in space.
+/// Advances 3D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate3` and
+/// add its `step` to the tracked vector.
 export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..) -> Rate3 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
@@ -70,14 +73,15 @@ example {
   a.rest.x == 2 and a.rest.y == 0 and a.rest.z == -1
 }
 
-/// `step` in turns.
+/// Advances angular `rate` by one tick at `hz` ticks per second for angular velocity `per_second` (in turns). Store the
+/// returned `Turn` and add its `step`.
 export fn turn(rate: Turn, per_second: unit64, hz: u32 in 1..) -> Turn {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return Turn(step = unit_raw(s.whole), rest = s.rest)
 }
 
 example {
-  // One turn in a day at 60 ticks per second.
+  // One full turn per day at 60 ticks per second.
   let a = turn(rate = Turn(), per_second = 1, hz = 24 * 60 * 60 * 60)
   raw(a.step) == 889599926394 and a.rest == 891904
 }
