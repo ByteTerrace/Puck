@@ -238,7 +238,8 @@ public abstract record Ty {
     /// <summary>The layout of a type that state or a command holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
         _ when this == Stream => new StreamType(),
-        Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b) : new ScalarType(p.Type.Kind, b),
+        // A layout has the ends alone: two of them are compared, and what one of them was written as may be another number in the other.
+        Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
