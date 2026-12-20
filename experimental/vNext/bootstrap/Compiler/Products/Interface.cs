@@ -14,6 +14,8 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
     public Seq<string>? Names { get; init; }
     /// <summary>The parameter that its result ends at, which a caller knows of what it gave.</summary>
     public ResultEnd? End { get; init; }
+    /// <summary>What it uses that no shader has, or null: a shader takes its code in.</summary>
+    public string? OutsideGpu { get; init; }
 }
 
 /// <summary>An exported constant: its type and its bits, one entry per lane, or per element of a table.</summary>
@@ -21,14 +23,14 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 08</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
+/// own: <c>PUCKIFC 09</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. Costs are held as the power of two above them, a sound bound that a small body
 /// edit leaves alone, so such an edit changes no interface hash and rebuilds no importer.
 /// </summary>
 public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x08];
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x09];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
@@ -53,6 +55,14 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
     /// <summary>Every name it exports: what a slip is near.</summary>
     public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
     public Digest Hash => hash ??= Digest.Of(Encode());
+
+    /// <summary>The hash of some types, with their ranges.</summary>
+    public static Digest HashOf(IEnumerable<Ty> types) => new ModuleInterface("", Seq<(string, Digest)>.Empty, new[] { new InterfaceExport("", Signature.Of([], []), types.ToArray(), Ty.None, Effect.Sim) }, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, false).Hash;
+
+    readonly Dictionary<string, Digest> declared = new(StringComparer.Ordinal);
+    /// <summary>The hash of how one of its names is declared, with all the types that this rests on.</summary>
+    public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Digest)>.Empty,
+        exports.Where(e => e.Name == name).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw).Hash;
 
     public byte[] Encode() {
         var (table, index) = (new ByteWriter(), new Dictionary<Ty, int>());
@@ -115,7 +125,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             }
             rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Names is null ? 1 : 0);
             WriteNames(rest, e.Names ?? Seq<string>.Empty);
-            rest.U8(e.End is null ? 0 : 1);
+            rest.Str(e.OutsideGpu ?? "").U8(e.End is null ? 0 : 1);
             if (e.End is { } end) {
                 rest.U8(end.Parameter).U8(end.Length ? 1 : 0).U8(end.More);
             }
@@ -143,7 +153,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 8; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 9; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var raw = r.U8("raw");
@@ -165,7 +175,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             }
             var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
             var positional = r.U8("whether it takes its arguments by their places") == 1;
-            export = export with { Names = ReadNames(ref r) is var names && positional ? null : names };
+            export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("what no shader has", "PLN99") is { Length: > 0 } outside ? outside : null };
             exports.Add(r.U8("whether its result ends at a parameter") == 1 ? export with { End = new(r.U8("parameter"), r.U8("whether at its length") == 1, r.U8("how far before it")) } : export);
         }
         var types = new List<Ty>();

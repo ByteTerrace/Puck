@@ -24,7 +24,7 @@ public static class InterfaceChecker {
             var parameters = f.Parameters.Select(p => p.Type).ToArray();
             // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
             var effect = !f.Syntax.Has("pure") ? Effect.Node : parameters.Append(f.Result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
-            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names });
+            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names, OutsideGpu = "what each implementation brings" });
         }
         var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
         return new DeclaredInterface(name, platform, face, s);

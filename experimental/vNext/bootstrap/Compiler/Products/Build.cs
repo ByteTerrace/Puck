@@ -37,6 +37,14 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports) {
     /// <summary>The machine code before it is an image: by it the composer reckons a tick's time and the stack.</summary>
     internal X64.MachineCode? Machine { get; init; }
+    /// <summary>The hashes of the functions that it was made from.</summary>
+    internal Digest MachineKey { get; init; }
+    /// <summary>The shaders, each by the hash of its stage.</summary>
+    internal IReadOnlyDictionary<Digest, byte[]> Shaders { get; init; } = new Dictionary<Digest, byte[]>();
+    /// <summary>The hash of each function with all that it comes to (<see cref="Compiler.Bodies"/>).</summary>
+    public IReadOnlyDictionary<string, Digest> Bodies { get; init; } = new Dictionary<string, Digest>();
+    /// <summary>The functions of others that it calls, as they were when it was made, and the interfaces that its image binds to.</summary>
+    internal Digest Below { get; init; }
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     public Module? Pir { get; init; }
@@ -72,8 +80,9 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 /// <summary>Compiles one checked module to its products.</summary>
 public static class Builder {
     /// <summary>
-    /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
-    /// image depends on it, so its key does (spec/plan.md §1). Of its source it has what can change a product: the tokens but for examples, and where lines begin.
+    /// A module's build key, by which it is checked: its own text, and how each name that it uses of another module is declared there
+    /// (<see cref="Bodies.Asked"/>). One that migrates also has its predecessor's state layout, named <c>old</c>, since its image depends on it
+    /// (spec/plan.md §1). Of the text it has what can change a product: the tokens but for examples, and where lines begin.
     /// </summary>
     public static Digest Key(Digest compiler, Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
         BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module))), compiler, BuildKey.Target, "",
@@ -104,26 +113,38 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null, IReadOnlyList<Module>? reached = null) {
-        var pir = stages.Run("lower", () => Lowering.Lower(symbol));
+    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyList<Module> reached, Func<External, Digest?> elsewhere, ModuleProduct? before) {
+        var pir = before?.Symbol == symbol ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol));
+        var bodies = stages.Run("hash", () => Bodies.Of(pir, elsewhere));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
         string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
-        var cpu = stages.Run("inline", () => Inliner.Run(pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() }, roots));
-        Inliner.Refuse(cpu);
-        var code = stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
-        var signatures = cpu.Functions.Select(f => pir.Functions.First(x => x.Name == f.Name) is { Effect: Effect.Gpu } shades ? f with { Effect = shades.Effect } : f).ToDictionary(f => f.Name, StringComparer.Ordinal);
-        var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
-            exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty, End = symbol.Functions.FirstOrDefault(f => f.Name == e)?.End } : null!).ToArray(),
-            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
-        // The declaration fixes the binding hash. The module still reports its own raw status.
-        if (implemented is not null) {
-            face = InterfaceChecker.Conform(face, implemented);
+        var hollow = pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
+        // An import stays a call through a slot, so what it does changes no code here.
+        var alone = stages.Run("hash", () => Bodies.Of(hollow, _ => null));
+        var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
+        var code = before is not null && before.MachineKey == machineKey ? before.Machine! : Machine();
+        MachineCode Machine() {
+            var cpu = stages.Run("inline", () => Inliner.Run(Bodies.Ordered(hollow, roots), roots));
+            Inliner.Refuse(cpu);
+            return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
         }
+        // The declaration fixes the binding hash. The module still reports its own raw status.
+        var face = implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented);
         // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined, an import's too: no plan binds a shader.
-        var whole = symbol.Passes.Count == 0 || reached is null or [] ? pir : Inliner.Reached(Linker.Merge([pir, .. reached], true), [.. symbol.Passes.SelectMany(p => new[] { p.Vertex!.Name, p.Fragment!.Name })]) with { PushBlocks = pir.PushBlocks };
-        var shaders = symbol.Passes.Count == 0 ? [] : stages.Run("spir-v", () => symbol.Passes.Select(p => (Vertex: SpirV.Backend.Compile(whole, p.Vertex!.Name), Fragment: SpirV.Backend.Compile(whole, p.Fragment!.Name))).ToArray());
+        var shaders = new Dictionary<Digest, byte[]>();
+        Module? whole = null;
+        byte[] Shader(string stage) {
+            if (!shaders.TryGetValue(bodies[stage], out var made)) {
+                shaders.Add(bodies[stage], made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? stages.Run("spir-v", () => {
+                    whole ??= Linker.Merge([pir, .. reached], true) with { PushBlocks = pir.PushBlocks };
+                    return SpirV.Backend.Compile(Bodies.Ordered(whole, [stage]), stage);
+                }));
+            }
+            return made;
+        }
+        var stagesOf = symbol.Passes.Select(p => (Vertex: Shader(p.Vertex!.Name), Fragment: Shader(p.Fragment!.Name))).ToArray();
         return stages.Run("image", () => {
             var bytes = new Dictionary<Digest, byte[]>();
             Digest Add(byte[] b) {
@@ -132,10 +153,11 @@ public static class Builder {
                 return d;
             }
             bytes[face.Hash] = face.Encode();
-            var exports = exported.Select(e => (e, Linker.SignatureOf(signatures[e]))).ToList();
+            var signatures = pir.Functions.ToDictionary(f => f.Name, Linker.SignatureOf, StringComparer.Ordinal);
+            var exports = exported.Select(e => (e, signatures[e])).ToList();
             if (symbol.Migrate is not null) {
                 // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
-                exports.Add(("migrate", Linker.SignatureOf(signatures["migrate"])));
+                exports.Add(("migrate", signatures["migrate"]));
             }
             var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
                 var target = imports[e.Library];
@@ -143,31 +165,30 @@ public static class Builder {
             }) with { Raw = face.Raw };
             var name = image is null ? Digest.Zero : Add(image.Encode());
             Add(state.Encode());
-            var passes = symbol.Passes.Zip(shaders, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
+            var passes = symbol.Passes.Zip(stagesOf, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, Symbol = symbol, Implements = implemented?.Name,
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Below = Below(pir, imports, elsewhere), Symbol = symbol, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
     }
 
-    /// <summary>A checked module's interface before code is built: what importers and worlds check against when no build runs.</summary>
+    /// <summary>What a product that stands for its own text was made from all the same: the functions of others that it calls, and their interfaces, to which its image binds.</summary>
+    public static Digest Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, Func<External, Digest?> elsewhere) =>
+        Bodies.Hash(string.Join('\n', pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => $"{imports[e.Library].BindingHash} {elsewhere(e)}")));
+
+    /// <summary>A checked module's interface, which no code is needed for.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>
         implemented?.Face.ForImplementation(symbol.Raw) ?? new ModuleInterface(symbol.Name,
             symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
                 ? new InterfaceExport(e, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)),
-                    f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End }
-                : new InterfaceExport(e, Signature.Of([.. Enumerable.Repeat(Kind.Ptr, 1 + symbol.Inputs.Count)], []),
-                    Enumerable.Repeat((Ty)Ty.Ptr, 1 + symbol.Inputs.Count).ToArray(), Ty.None, Effect.Sim)).ToArray(),
+                    f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type }
+                // A tick takes its state and its TickEnv (spec/abi.md §1).
+                : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
-
-    /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
-    static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>
-        symbol.Functions.FirstOrDefault(x => x.Name == export) is { } declared ? (declared.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(declared.Result))
-            : (f.Params.Select(p => (Ty)new Ty.Plain(p.Type)).ToArray(), Ty.None);
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 

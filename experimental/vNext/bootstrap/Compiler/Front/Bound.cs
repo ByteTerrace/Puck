@@ -198,6 +198,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
 public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span) {
     /// <summary>What a call names its arguments, as <see cref="FunctionSymbol.Names"/> does.</summary>
     public Seq<string>? Names { get; init; }
+    /// <summary>What it uses that no shader has, or null.</summary>
+    public string? OutsideGpu { get; init; }
 }
 
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All) {

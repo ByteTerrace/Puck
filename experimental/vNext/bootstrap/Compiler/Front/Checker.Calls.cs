@@ -327,7 +327,7 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             var args = Arguments(s, types);
-            var symbol = new ExternalSymbol($"{left.Text}.{export.Name}", Convention.Puck, left.Text, export.Name, null, export.Parameters, export.Result, false, export.Effect, default);
+            var symbol = new ExternalSymbol($"{left.Text}.{export.Name}", Convention.Puck, left.Text, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
             Use(symbol);
             Noted(member.Span, left.Text, name, null, Uses.Calls);
             current.OutsideCalls.Add((symbol, s.Span));

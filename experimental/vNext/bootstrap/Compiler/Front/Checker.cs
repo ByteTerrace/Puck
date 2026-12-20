@@ -74,10 +74,6 @@ public sealed partial class Checker {
         reachesOs = platform || native || syntax.Child(SyntaxKind.Entry) is not null;
     }
 
-    /// <summary>The imported modules as they were checked: a shader takes their functions' code in, so what they use matters to it.</summary>
-    IReadOnlyDictionary<string, ModuleSymbol> code = new Dictionary<string, ModuleSymbol>();
-    HashSet<string> declaredInterfaces = [];
-
     /// <summary>
     /// Checks a module. <paramref name="previous"/> is the state layout <c>old</c> names; without one, what
     /// <c>migrate</c> reads of it has no known type and goes unchecked, and the module cannot be built.
@@ -87,8 +83,8 @@ public sealed partial class Checker {
     /// <param name="broken">The modules these sources have that did not check.</param>
     /// <param name="known">The names of every module and interface these sources have.</param>
     /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, IReadOnlyDictionary<string, ModuleSymbol>? code = null) {
-        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples, code = code ?? new Dictionary<string, ModuleSymbol>(), declaredInterfaces = interfaces?.Keys.ToHashSet(StringComparer.Ordinal) ?? [] };
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false) {
+        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples };
         c.Module();
         c.module.References = c.Owned();
         return c.module;
@@ -640,7 +636,7 @@ public sealed partial class Checker {
             var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
             externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? first?.Value ?? symbol.Name : symbol.Name,
                 versioned?.Value, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
-                variadic is not null, Effect.Node, n.Span) { Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
+                variadic is not null, Effect.Node, n.Span) { OutsideGpu = "foreign code", Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
         }
     }
 
@@ -1199,7 +1195,7 @@ public sealed partial class Checker {
                     }
                 }
                 foreach (var (callee, span) in f.OutsideCalls) {
-                    if (f.OutsideGpu is null && Outside(callee) is { } type) {
+                    if (f.OutsideGpu is null && callee.OutsideGpu is { } type) {
                         f.OutsideGpu = (span, type);
                         changed = true;
                     }
@@ -1221,8 +1217,8 @@ public sealed partial class Checker {
                 var why = callee.Node ?? (callee.OutsideGpu is { } o ? $"it uses {o.Type}, which no shader has" : "it uses CPU memory");
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
-            foreach (var (callee, span) in f.OutsideCalls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || Outside(c.Callee) is not null)) {
-                var why = callee.Effect == Effect.Node ? "it is node code" : callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {Outside(callee)}, which no shader has";
+            foreach (var (callee, span) in f.OutsideCalls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
+                var why = callee.Effect == Effect.Node ? "it is node code" : callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {callee.OutsideGpu}, which no shader has";
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
         }
@@ -1242,10 +1238,6 @@ public sealed partial class Checker {
             Exportable(f);
         }
     }
-
-    /// <summary>What an imported function uses that no shader has, null where that is nothing or its module did not check.</summary>
-    string? Outside(ExternalSymbol callee) => callee.Library is not { } from ? "foreign code" : declaredInterfaces.Contains(from) ? "what each implementation brings"
-        : code.TryGetValue(from, out var m) ? m.Functions.FirstOrDefault(f => f.Name == callee.Symbol)?.OutsideGpu?.Type : null;
 
     /// <summary>Recursion has no static stack bound, so a call that closes a cycle is refused.</summary>
     void Recursion() {

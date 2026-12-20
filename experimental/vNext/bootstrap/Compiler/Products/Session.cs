@@ -13,10 +13,15 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     /// <summary>Every product's bytes by hash.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 
-    /// <summary>Link the examples to the pure functions they call, without a plan or host; with the sentences for every input where they are wanted too.</summary>
-    public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots, bool every = false) {
+    /// <summary>Link the examples to the pure functions they call, without a plan or host.</summary>
+    public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots) {
         var pir = Lowering.Lower(examples);
-        roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal) || every && n.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal))];
+        roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal))];
+        return Linked(pir, roots);
+    }
+
+    /// <summary>What some functions of a module reach, with the functions that they call elsewhere.</summary>
+    internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) {
         pir = Inliner.Reached(pir, roots);
         if (pir.Externals.Count == 0) return pir;
         var imports = new Dictionary<string, Pir.Module>();
@@ -33,8 +38,8 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 
 /// <summary>
 /// A compile session: the one path the command line, <c>serve</c> and the laws all take. It keeps each module's products
-/// by build key, so a compile rebuilds the modules whose source or whose imports' interfaces changed and no other, and
-/// the plans that run, which the next ones migrate from.
+/// by build key, so a compile checks the modules whose text changed, or how a name is declared that they use, and of what is
+/// made from functions it makes again what has one that changed. It keeps the plans that run, which the next ones migrate from.
 /// </summary>
 public sealed class Session {
     readonly Digest compiler = CompilerIdentity.Own;
@@ -48,6 +53,8 @@ public sealed class Session {
 
     /// <summary>The products by build key, those used last at the end.</summary>
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
+    /// <summary>What each module was last: of it the next one takes what did not change.</summary>
+    readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
     readonly Dictionary<(string Path, string Text), (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
 
@@ -241,17 +248,16 @@ public sealed class Session {
         // An import names a module, or a declared interface, whose hash any implementation shares.
         var imports = Checker.ImportsOf(syntax).Where(i => faces.GetValueOrDefault(i.Name) is not null || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
             .ToDictionary(i => i, i => declared.TryGetValue(i, out var face) ? face.Face : faces[i]!, StringComparer.Ordinal);
-        var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
+        var ordered = Bodies.Asked(syntax, imports, names).ToList();
         var implemented = syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } it && declared.TryGetValue(syntax.TextOf(it), out var di) ? di : null;
         if (implemented is not null) {
             // Only a platform implementation may reach the OS. The callable interface alone cannot tell us that.
             ordered.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
-        // A shader has the code of what it calls, so its module is built anew when any module it can reach is.
+        // A shader has the code of what it calls.
         var reached = syntax.Child(SyntaxKind.Pass) is null ? []
-            : ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault);
-        ordered.AddRange(reached.Select(p => ("code " + p.Name, p.BuildKey)));
-        var code = imports.Keys.Where(products.ContainsKey).ToDictionary(i => i, i => products[i].Symbol!, StringComparer.Ordinal);
+            : ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).Select(p => p.Pir!).ToList();
+        Digest? Elsewhere(Pir.External e) => products.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         var key = Builder.Key(compiler, syntax, name, ordered, null);
@@ -264,13 +270,13 @@ public sealed class Session {
         // Only a completed switch permits the exact same source to stand with its spent migrate.
         // For any other predecessor the old offsets are part of the build key, even on a retry.
         if (!unbuilt && previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
-            return Placed(built[kept]);
+            return Standing(built[kept]);
         }
         var full = previous is null ? key : Builder.Key(compiler, syntax, name, ordered, previous);
         if (!unbuilt && built.TryGetValue(full, out var known)) {
-            return Placed(known);
+            return Standing(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, code: code));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
             Examples(words, previous);
@@ -293,26 +299,44 @@ public sealed class Session {
             }
             return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
         }
-        try {
-            var product = Shown(Builder.Build(symbol, full, imports, stages, implemented, [.. reached.Select(p => p.Pir).OfType<Puck.Pir.Module>()]));
-            if (migrates) {
-                migrated[key] = full;
-            }
-            rebuilt.Add(name);
-            return Used(product);
-        } catch (Refusal r) {
-            d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
+        if (Made(symbol, full, latest.GetValueOrDefault(name)) is not { } product) {
             return null;
+        }
+        if (migrates) {
+            migrated[key] = full;
+        }
+        return Used(Shown(product));
+
+        // What was made before stands wherever the functions that it was made from do.
+        ModuleProduct? Made(ModuleSymbol of, Digest by, ModuleProduct? before) {
+            try {
+                var made = Builder.Build(of, by, imports, stages, implemented, reached, Elsewhere, before);
+                if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
+                    rebuilt.Add(name);
+                }
+                return made;
+            } catch (Refusal r) {
+                d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
+                return null;
+            }
+        }
+
+        // Its own text stands, and so does the product unless a function below it or an interface changed.
+        ModuleProduct? Standing(ModuleProduct p) {
+            p = Placed(p);
+            return p.Below == Builder.Below(p.Pir!, imports, Elsewhere) ? p
+                : Made(p.Symbol!, p.BuildKey, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside }) : null;
         }
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
         ModuleProduct Placed(ModuleProduct p) => Used(ReferenceEquals(p.Symbol!.Source, source) ? p
-            : Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, code: code)) }));
+            : Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) }));
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
         ModuleProduct Used(ModuleProduct p) {
             built.Remove(p.BuildKey);
             built.Add(p.BuildKey, p);
+            latest[name] = p;
             while (built.Count > most) {
                 var unused = built.GetAt(0).Key;
                 built.RemoveAt(0);
@@ -325,7 +349,7 @@ public sealed class Session {
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
         ModuleSymbol? Examples(Diagnostics aside, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true, code));
+            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true));
 
         ModuleProduct Shown(ModuleProduct p) {
             var aside = new Diagnostics();

@@ -142,7 +142,7 @@ static class Edges {
 }
 
 /// <summary>
-/// Runs examples, and tries each <c>every</c>, in the reference interpreter. What was tried is remembered by its code and by all that the code reaches, so that
+/// Runs examples, and tries each <c>every</c>, in the reference interpreter. What was tried is remembered by the hash of its body (<see cref="Bodies"/>), so that
 /// a save tries what it changed and no more. The same code has the same answer, however many threads look for it.
 /// </summary>
 public sealed class Trials {
@@ -165,14 +165,16 @@ public sealed class Trials {
         var linked = all.AsParallel().Select(m => {
             var of = Hash(m.Examples!.Syntax.Text + string.Concat(ModuleProduct.Reach(m.Imports, c.Modules.GetValueOrDefault).Select(r => r.BuildKey.ToString())));
             if (modules.TryGetValue(m.Name, out var had) && had.Of == of) return (m.Name, of, Roots: []);
-            var pir = c.ExampleCode(m.Examples, out var names, true);
-            return (m.Name, of, Roots: names.Select(n => {
-                var (code, f) = (Inliner.Reached(pir, [n]), m.Examples.Functions.First(f => f.Name == n));
-                var parts = Parts(code, f);
-                return (Function: f, Code: code, Parts: parts, Key: Hash(Printer.Print(code) + string.Concat(parts.Select(p => $"{p.Type} {string.Join(',', p.Known)};"))));
-            }).ToArray());
+            var pir = Lowering.Lower(m.Examples);
+            var bodies = Bodies.Of(pir, e => c.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);
+            // What an input is made of is said by the types, and a range in one of them is in no code.
+            var roots = m.Examples.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal));
+            return (m.Name, of, Roots: roots.Select(f => (Function: f, Pir: pir, Key: Hash($"{bodies[f.Name]} {ModuleInterface.HashOf(f.Parameters.Select(p => p.Type))}"))).ToArray());
         }).ToList();
-        var found = linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key)).AsParallel().Select(r => (r.Key, Found: Look(r.Code, r.Function, r.Parts))).ToList();
+        var found = linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key)).AsParallel().Select(r => {
+            var code = c.Linked(r.Pir, [r.Function.Name]);
+            return (r.Key, Found: Look(code, r.Function, Parts(code, r.Function)));
+        }).ToList();
         foreach (var (key, how) in found) known.Add(key, how);
         Tried = found.Count;
         foreach (var (name, of, roots) in linked.Where(l => l.Roots.Length > 0)) modules[name] = (of, [.. roots.Select(r => (r.Function.Name, r.Key))]);
