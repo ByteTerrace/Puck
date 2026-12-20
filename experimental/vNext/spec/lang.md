@@ -85,6 +85,9 @@ member, parameter, result, `let`, `var` or array element. In types, loops and sl
 Each read carries its declared bounds. Prove writes, arguments and returns
 after [rounding](arithmetic.md#1-notation) or handle failure with §11's `else`.
 An empty range is invalid. Read-only views accept tighter element bounds.
+A `u64` result can end at a parameter, as in
+`fn held(items: [Item], by: u32) -> u64 in 0..length(items)?` or `u64 in 0..=n`.
+The function proves it at each `return`. The caller then indexes the view it gave without an `else`.
 Writable views and references require identical bounds. Atomics, `load` and
 `store` use unrestricted words. Raw and foreign code must maintain bounds.
 
@@ -142,6 +145,8 @@ two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 A constant can call a function of its own module. Evaluation allows no
 floats or cross-module calls and at most 4,194,304 steps. Use an array
 comprehension for a computed table as in [Angles](../src/std/angles.puck).
+Constants and table elements can also be vectors or structs, as in
+`const zones: [Zone; 2] = [Zone(at = (0, 4)), Zone(at = (9, 4))]`.
 
 - **Streams:** Give each generator its own field, as in `state { sea: stream wave: u32 = 0 }`.
   In `tick { wave = next(sea) }`, each evaluated call advances the field once and returns a `u32` (arithmetic §4).
@@ -210,6 +215,9 @@ with a body. Match scalar arguments and results exactly. See [ABI §2](abi.md).
 or nested arrays. Arrays and structs containing them stay in place.
 Initialize elements from member defaults, otherwise zero. Omit the initializer
 or use `= 0` for zeros. A range excluding zero needs a valid default.
+An array whose elements hold no array can begin as a table is written, as in
+`body: [Body; 8] = [Body(at = (4, 0)), Body(at = (9, 0))]`. Write every element
+unless all members have defaults.
 Struct construction may omit defaulted members. State can omit a default
 when all members have one. Zeroed stack storage requires zero-compatible types.
 

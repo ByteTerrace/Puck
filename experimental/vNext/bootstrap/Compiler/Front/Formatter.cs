@@ -174,7 +174,7 @@ public sealed class Formatter {
             // A singleton with a comma cannot turn into a view type in claim.
             case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
                 return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
-            case SyntaxKind.List: return Several(parts, false, true);
+            case SyntaxKind.List: return Several(parts, false, !s.Nodes.Any(n => n.Kind == SyntaxKind.Invoke));  // numbers fill their lines, and structs have one each
             case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
         }
         if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {

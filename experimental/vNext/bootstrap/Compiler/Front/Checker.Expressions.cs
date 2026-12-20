@@ -320,7 +320,7 @@ public sealed partial class Checker {
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
-        SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Name && s.Nodes[0].Text is "min" or "max" or "abs" or "clamp"
+        SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Name && s.Nodes[0].Text is "min" or "max" or "abs" or "clamp" or "wrap" or "sat"
             => ArgumentsOf(s).Select(a => Numbers(a.Value)).DefaultIfEmpty(Bare.Typed).Max(),
         _ => Bare.Typed,
     };
@@ -397,6 +397,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in constantValues) { quiet.constantValues[k] = v; }
         foreach (var (k, v) in tables) { quiet.tables[k] = v; }
         foreach (var (k, v) in tableTypes) { quiet.tableTypes[k] = v; }
+        foreach (var (k, v) in wide) { quiet.wide[k] = v; }
         foreach (var (k, v) in functions) { quiet.functions[k] = v; }
         foreach (var (k, v) in externals) { quiet.externals[k] = v; }
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
@@ -444,7 +445,7 @@ public sealed partial class Checker {
         if (name == HostHash || constants.ContainsKey(name)) {
             var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
             Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
-            return name == HostHash || tables.ContainsKey(name)
+            return name == HostHash || tables.ContainsKey(name) || wide.ContainsKey(name)
                 ? Bad("T011", s.Span, $"'{name}' is a table; read one element", StandAt(s.Span.End, "[0]"))
                 : value;
         }
@@ -569,11 +570,11 @@ public sealed partial class Checker {
     }
 
     /// <summary>A table's name, its own or an import's.</summary>
-    Ty Tabled(Syntax s, Table table, Span access) {
+    Ty Tabled(Syntax s, string table, Span access) {
         var own = s.Kind == SyntaxKind.Name;
         if (own && s.Text == HostHash) Node(access, "it reads host_interface_hash");
         Noted(own ? s.Span : s.Token(TokenKind.Name)!.Value.Span, own ? s.Text == HostHash ? null : "" : s.Nodes[0].Text, own ? s.Text : s.TextOf(s.Token(TokenKind.Name)!.Value), null, Uses.Reads);
-        return tableTypes.TryGetValue(table.Name, out var type) ? type : new Ty.Plain(table.Element);
+        return tableTypes.TryGetValue(table, out var type) ? type : new Ty.Plain(tables[table].Element);
     }
 
     /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
@@ -597,7 +598,7 @@ public sealed partial class Checker {
         if (face.Constant(name) is { } c) {
             Noted(span, face.Module, name, null, Uses.Reads);
             return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", StandAt(all.End, "[0]"))
-                : new Literal(c.Type, c.Values) is var value && c.Type.Held is { IsFloat: false } t ? value with { Range = c.Values.Select(v => Range.Exactly(Literals.Value(t.Element, v))).Aggregate((a, b) => a.Join(b)) } : value;
+                : Rebuilt(c.Type, new(c.Values));
         }
         if (face.Exports.FirstOrDefault(e => e.Name == name && name != "tick") is { } f) {
             return Bad("N008", all, $"'{face.Module}.{name}' is a function, not a value", f.Parameters.Count == 0 ? Insert(all.End, "()") : Stand(all, "0"));
@@ -697,6 +698,9 @@ public sealed partial class Checker {
         }
         var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
         if ((ResolveTable(name, s.Nodes[0].Span) ?? ImportedTable(s.Nodes[0])) is not { } table) {
+            if (ResolveWide(s.Nodes[0]) is var (table_, rows)) {
+                return Row(s, table_, rows);
+            }
             var from = BindPlace(s.Nodes[0], null);
             if (from is MemoryRead { Type: Ty.Array array, Viewed: false } place && failing is null) {
                 return Indexed(s, place, array);
@@ -711,7 +715,7 @@ public sealed partial class Checker {
         if (where == Where.Shader) {
             return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, "0"));
         }
-        var ty = Tabled(s.Nodes[0], table, s.Span);
+        var ty = Tabled(s.Nodes[0], table.Name, s.Span);
         if (where == Where.Constant && at is Literal known && table.Values is var all) {
             var bits = all[(int)known.Range.Low];
             return new Literal(ty, new[] { bits }) { Range = table.Element.IsFloat ? default : Range.Exactly(Literals.Value(table.Element, bits)) };
@@ -719,6 +723,35 @@ public sealed partial class Checker {
         current.OutsideGpu ??= (s.Span, "a table");
         var read = new TableRead(ty, table.Name, at);
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
+    }
+
+    /// <summary>An element of a table of vectors or structs, from the numbers that it has in the table's columns.</summary>
+    Expr Row(Syntax s, string name, Wide table) {
+        var at = Index(s, table.Count);
+        if (at.Type.IsUnknown) return at;
+        if (where == Where.Shader) {
+            return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, Zero(table.Element)));
+        }
+        Tabled(s.Nodes[0], name, s.Span);
+        if (where == Where.Constant && at is Literal known) {
+            return Rebuilt(table.Element, new(table.At((int)known.Range.Low)));
+        }
+        current.OutsideGpu ??= (s.Span, "a table");
+        return Once(at, i => {
+            var columns = new Queue<Table>(table.Columns);
+            Expr Number(Ty type) {
+                var c = columns.Dequeue();
+                var read = new TableRead(type, c.Name, i);
+                return c.Element.IsFloat || c.Element.Kind == Kind.Bool ? read : read with { Range = c.Values.Select(v => Range.Exactly(Literals.Value(c.Element, v))).Aggregate((a, b) => a.Join(b)) };
+            }
+            Expr Whole(Ty type) => type switch {
+                Ty.Record r => new Build(r, r.Members.Select(m => Whole(m.Type)).ToArray()),
+                Ty.Plain { Type.IsVector: true } v => Enumerable.Range(0, v.Type.Lanes).Select(_ => Number(v.Lane)).ToArray() is var lanes
+                    ? new Build(v, lanes) { Range = v.Type.IsFloat ? default : lanes.Select(l => l.Range).Aggregate((a, b) => a.Join(b)) } : UnknownValue,
+                _ => Number(type),
+            };
+            return Whole(table.Element);
+        });
     }
 
     /// <summary>An element of an array in memory, by an index proved inside it.</summary>
@@ -1106,7 +1139,7 @@ public sealed partial class Checker {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
                 // Below nothing there is nothing, as a timer wants it; what a number does past its other end only its author knows.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
-                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there, or ask first whether it fits", Replace(all, $"sat({Text(all)})"));
+                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there, or {Asks(a)}", Replace(all, $"sat({Text(all)})"));
                 }
                 return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Stand(all, $"wrap({Text(all)})"));
             }
