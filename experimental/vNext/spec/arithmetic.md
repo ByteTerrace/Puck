@@ -48,7 +48,8 @@ Intermediates including rounding must fit 192 bits (`R016`): the greatest
 magnitude that the ranges allow, counted in the finest step that the parts share.
 
 A bare number has the type of what it meets. In `x * (3 - 2 * u)` with a
-`unit64` u the 3 meets a `unit64` and does not fit: name the part as a `fixed64` first.
+`unit64` u the 3 meets a `unit64` and does not fit. Write `3 - 2fixed64 * u`, which is a
+`fixed64` and rounds nowhere, as a product takes both types.
 
 A variable divisor must be nonzero after rounding. The numerator stays
 exact until the quotient rounds. `floor`, `round`, conversions and `sqrt`
