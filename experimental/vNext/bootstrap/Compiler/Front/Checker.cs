@@ -253,7 +253,7 @@ public sealed partial class Checker {
                 var type = asked is not null ? Asked(s.Nodes[^1]) : s.Nodes.Count > 0 ? Stored(s.Nodes[^1]) : Ty.Unknown;
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat) {
-Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gives: a struct without arrays that is zeros at rest, as Pads.Stick, or places for several, [T?; 4]; {type} is none of them", Stand(s.Span, ""));
+Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gives: a struct without arrays that is zeros at rest, or places for several, [T?; 4]; {type} is none of them", Stand(s.Span, ""));
                     type = Ty.Unknown;
                 }
                 if (Declare(s.TextOf(n), "an input", n.Span)) {
@@ -826,13 +826,13 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         if (imports.GetValueOrDefault(s.Text) is not { } face) {
             var near = Nearest.To(s.Text, known.Where(k => k != module.Name));
             if (!broken.Contains(s.Text)) {
-                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a struct that a seat gives, as Pads.Stick, or a module to ask" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "Pads.Stick") : Replace(s.Span, near));
+                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a struct that a seat gives or a module to ask" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "u32") : Replace(s.Span, near));
             }
             return Ty.Unknown;
         }
         Noted(s.Span, s.Text, "", null, Uses.Types);
         if (face.Type("State") is null && !face.Exports.Any(e => e.Parameters.FirstOrDefault() == new Ty.Owner(s.Text))) {
-            Error("T036", s.Span, $"'{s.Text}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "Pads.Stick"));
+            Error("T036", s.Span, $"'{s.Text}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
         return new Ty.Owner(s.Text);
