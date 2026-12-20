@@ -17,7 +17,7 @@ export fn features() -> Features {
   let at = address(known)
   if load(u64, at) == 0 {
     let sha = cpuid(leaf = 0, subleaf = 0).x >= 7 and (cpuid(leaf = 7, subleaf = 0).y >> 29) & 1 == 1
-    store(Features, at + 8, if sha then Features.sha else Features.none)
+    store(Features, at + 8, if sha then .sha else .none)
     store(u64, at, 1)
   }
   return load(Features, at + 8)

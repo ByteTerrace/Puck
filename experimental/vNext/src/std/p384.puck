@@ -5,10 +5,10 @@ module P384
 import Sha384
 
 /// What is wrong with a signature before any arithmetic.
-export enum Signature: u32 {
-  good = 0
-  outside = 2          /// r or s is zero, or not below the order
-  high = 3             /// s is above half the order, where each signature has a twin that is not
+export enum Signature {
+  good
+  outside          /// r or s is zero, or not below the order
+  high             /// s is above half the order, where each signature has a twin that is not
 }
 
 // Numbers are six words, the lowest first. Those of the curve stand in Montgomery form, times 2^384: one, b, G and 2^768 for the prime p of
@@ -295,15 +295,15 @@ export fn check_signature(signature: [u8; 96]) -> Signature {
   read(bytes = signature[0..48], out = r)
   read(bytes = signature[48..96], out = s)
   if zero(a = r) or zero(a = s) or not below(a = r, b = n_words) or not below(a = s, b = n_words) {
-    return Signature.outside
+    return .outside
   }
-  return if below(a = n_half, b = s) then Signature.high else Signature.good
+  return if below(a = n_half, b = s) then .high else .good
 }
 
 /// Whether the owner of `key` signed `message`. It asks `check_signature` and `on_curve` itself.
 export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   let q = stack(Point)
-  if check_signature(signature = signature) != Signature.good or not point(key = key, out = &q) { return false }
+  if check_signature(signature = signature) != .good or not point(key = key, out = &q) { return false }
   let digest = stack([u8; 48])
   Sha384.hash(data = message, out = digest)
   let e = stack([u64; 6])

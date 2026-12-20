@@ -41,7 +41,7 @@ cell state
 struct Trying { stub: [u8; 32] release: [u8; 32] }
 cell trying
 
-enum Stage: u32 { free = 0 kept = 1 checkpoint_goes = 2 snapshot_goes = 3 }
+enum Stage { free kept checkpoint_goes snapshot_goes }
 
 // A save that this process made, to remove once the record no longer names it. What another copy of the game made as well is not its to remove.
 struct Save {
@@ -139,7 +139,7 @@ const tries: u32 = 64
 fn promote() -> bool {
   for attempt in 0..tries {
     let code = promote_once()
-    if code != Records.Replaced.changed { return code == Records.Replaced.kept }
+    if code != .changed { return code == .kept }
   }
   return false
 }
@@ -148,10 +148,10 @@ fn promote_once() -> Records.Replaced {
   let root = State(address(state)).root
   let mine = &Trying(address(trying))
   let r = stack(Records.Record)
-  if not Records.read(root = root, to = &r) { return Records.Replaced.refused }
+  if not Records.read(root = root, to = &r) { return .refused }
   // This stub's trial may be settled, or rolled back and another staged: that one is not this one's to promote.
   if Views.blank(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
-    return Records.Replaced.kept
+    return .kept
   }
   r.previous = r.active
   r.active = r.trial
@@ -164,7 +164,7 @@ fn promote_once() -> Records.Replaced {
     r.tried_sequence = 0
   }
   let code = Records.replace(root = root, r = &r)
-  if code != Records.Replaced.kept { return code }
+  if code != .kept { return code }
   Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n")
   return code
 }
@@ -185,7 +185,7 @@ fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
 export fn checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32]) -> Kept {
   stop_promoter()      // the node checkpoints as it ends
   lock_record()
-  let code = publish(world = world, from = from, name = name, how = Keeping.said)
+  let code = publish(world = world, from = from, name = name, how = .said)
   unlock_record()
   return code
 }
@@ -193,10 +193,10 @@ export fn checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32]) -> Kept {
 fn publish(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   for attempt in 0..tries {
     let code = keep_checkpoint(world = world, from = from, name = name, how = how)
-    if code != Kept.changed { return code }
+    if code != .changed { return code }
   }
-  if how == Keeping.said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
-  return Kept.refused
+  if how == .said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
+  return .refused
 }
 
 /// Keeps a world as it plays: the arena in `snapshot`, and `body`, which gets that one's name and whose own goes to
@@ -207,74 +207,74 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   let s = &State(address(state))
   let part = &Identities.Checkpoint(body)
   if s.saves == null { s.saves = Os.reserve(bytes = 4096) }
-  if s.saves == null { return Kept.refused }
+  if s.saves == null { return .refused }
   let told = s.told != 0
   let new = stack(Save)
   Identities.world(of = &part.identity, out = new.world)
   // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
   var code = if Cas.can_save(root = s.root, id = new.world)
-      then keep_checkpoint(world = new.world, from = from, name = new.world, how = Keeping.asked)
+      then keep_checkpoint(world = new.world, from = from, name = new.world, how = .asked)
       else Kept.refused
-  if code == Kept.kept and not write_pair(root = s.root, body = body, snapshot = snapshot, new = &new) {
-    code = Kept.refused
+  if code == .kept and not write_pair(root = s.root, body = body, snapshot = snapshot, new = &new) {
+    code = .refused
   }
-  if code != Kept.kept {
-    if code == Kept.refused and not told { refused_save() }
+  if code != .kept {
+    if code == .refused and not told { refused_save() }
     s.told = 1
     return code
   }
   name = new.name
   if swap_if(u32, at = wanted, expected = 1, value = 2) != 1 {
     let _ = discard(new = &new)
-    return Kept.unwanted
+    return .unwanted
   }
   lock_record()
-  code = publish(world = new.world, from = from, name = new.name, how = if told then Keeping.quiet else Keeping.said)
+  code = publish(world = new.world, from = from, name = new.name, how = if told then .quiet else .said)
   // A change that the disk does not say it kept can be the record already: then the world goes on from this save, whose next change makes the
   // record durable first or says that it could not. Where nobody can say, the pair stays.
-  if code == Kept.unsure {
-    code = if place_of(new = &new) == Place.newest then Kept.kept else Kept.refused
-  } else if code != Kept.kept {
-    if discard(new = &new) { code = Kept.kept }
+  if code == .unsure {
+    code = if place_of(new = &new) == .newest then .kept else .refused
+  } else if code != .kept {
+    if discard(new = &new) { code = .kept }
   }
-  if code == Kept.kept { remember(new = &new) }
+  if code == .kept { remember(new = &new) }
   unlock_record()
-  s.told = if code == Kept.kept then 0 else 1
+  s.told = if code == .kept then 0 else 1
   return code
 }
 
 // Writes the snapshot, then the checkpoint that names it.
 fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
   let first = Cas.put_own(root = root, bytes = snapshot, name = new.snapshot)
-  if first == Cas.Own.refused { return false }
+  if first == .refused { return false }
   Identities.Checkpoint(body).snapshot = new.snapshot
   let second = Cas.put_own(root = root, bytes = claim([u8], body, size(Identities.Checkpoint)), name = new.name)
-  new.snapshot_own = first == Cas.Own.made
-  new.own = second == Cas.Own.made
-  return second != Cas.Own.refused
+  new.snapshot_own = first == .made
+  new.own = second == .made
+  return second != .refused
 }
 
 // Gives back a cancelled or refused pair, only when the record rules it out. True if it is the current checkpoint.
 fn discard(new: &Save) -> bool {
   let root = State(address(state)).root
   let place = place_of(new = &new)
-  if place == Place.none and new.own and Cas.remove_save(root = root, name = new.name) and new.snapshot_own {
+  if place == .none and new.own and Cas.remove_save(root = root, name = new.name) and new.snapshot_own {
     let _ = Cas.remove_save(root = root, name = new.snapshot)
   }
-  return place == Place.newest
+  return place == .newest
 }
 
 // Where the record has a checkpoint: the world goes on from it, the record cannot be read, it has no such name, or it is the older one or the one
 // aside.
-enum Place: u32 { newest = 0 unread = 1 none = 2 behind = 3 }
+enum Place { newest unread none behind }
 
 fn place_of(new: &Save) -> Place {
   let r = stack(Records.Record)
-  if not Records.read(root = State(address(state)).root, to = &r) { return Place.unread }
-  let i = Records.find(r = &r, id = new.world) else { return Place.none }
-  let now = &r.worlds[i] else { return Place.none }
-  if now.newer == new.name { return Place.newest }
-  return if now.older == new.name or now.aside == new.name then Place.behind else Place.none
+  if not Records.read(root = State(address(state)).root, to = &r) { return .unread }
+  let i = Records.find(r = &r, id = new.world) else { return .none }
+  let now = &r.worlds[i] else { return .none }
+  if now.newer == new.name { return .newest }
+  return if now.older == new.name or now.aside == new.name then .behind else .none
 }
 
 // With no place left it is not noted, and so stays in the store.
@@ -283,9 +283,9 @@ fn remember(new: &Save) {
   let saves = claim(&[Save], State(address(state)).saves, most_saves)
   for i in 0..most_saves {
     let save_at = &saves[i]
-    if save_at.stage != Stage.free { continue }
+    if save_at.stage != .free { continue }
     Bytes.copy(to = address(save_at), from = address(new), count = size(Save))
-    save_at.stage = Stage.kept
+    save_at.stage = .kept
     return
   }
 }
@@ -297,17 +297,17 @@ fn forget(world: [u8; 32], older: [u8; 32], now: &Records.World) {
   let saves = claim(&[Save], s.saves, most_saves)
   for i in 0..most_saves {
     let one = &saves[i]
-    if one.stage == Stage.free or one.world != world { continue }
-    if one.stage == Stage.kept and one.name != older { continue }
+    if one.stage == .free or one.world != world { continue }
+    if one.stage == .kept and one.name != older { continue }
     if one.name == now.newer or one.name == now.older or one.name == now.aside {
       continue
     }
-    if one.stage != Stage.snapshot_goes {
-      one.stage = Stage.checkpoint_goes
+    if one.stage != .snapshot_goes {
+      one.stage = .checkpoint_goes
       if not Cas.remove_save(root = s.root, name = one.name) { continue }
-      one.stage = Stage.snapshot_goes
+      one.stage = .snapshot_goes
     }
-    if not one.snapshot_own or Cas.remove_save(root = s.root, name = one.snapshot) { one.stage = Stage.free }
+    if not one.snapshot_own or Cas.remove_save(root = s.root, name = one.snapshot) { one.stage = .free }
   }
 }
 
@@ -319,23 +319,21 @@ fn refused_save() {
 }
 
 // Replace loudly or quietly, or ask whether the record would take it.
-enum Keeping: u32 { said = 0 quiet = 1 asked = 2 }
+enum Keeping { said quiet asked }
 
 // One try. Rule: a name leaves the world only for one that continues it, but for the place aside, which holds one.
 fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   let root = State(address(state)).root
   let r = stack(Records.Record)
-  if not Records.read(root = root, to = &r) { return Kept.refused }
-  let i = Records.find(r = &r, id = world) else { return Kept.unknown }
-  let now = &r.worlds[i] else { return Kept.unknown }
+  if not Records.read(root = root, to = &r) { return .refused }
+  let i = Records.find(r = &r, id = world) else { return .unknown }
+  let now = &r.worlds[i] else { return .unknown }
   let older = stack([u8; 32])
   older = now.older
   let dropped = stack([u8; 32])
   if now.newer != from {
-    if Views.blank(of = from)
-        or older != from
-        or (how != Keeping.asked and not boot_head(world = world, head = now.newer)) {
-      if how == Keeping.said {
+    if Views.blank(of = from) or older != from or (how != .asked and not boot_head(world = world, head = now.newer)) {
+      if how == .said {
         say_checkpoint(
           before = "refused REL34: the install record keeps a checkpoint that this run did not resume from, and it stays; checkpoint ",
           name = name,
@@ -343,7 +341,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
           after = " is in the store alone\n",
         )
       }
-      return Kept.elsewhere
+      return .elsewhere
     }
     // Coming to the very same checkpoint mends it in place.
     if now.newer != name {
@@ -351,16 +349,16 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
       now.aside = now.newer
     }
   }
-  if how == Keeping.asked { return Kept.kept }
+  if how == .asked { return .kept }
   now.newer = name
   now.older = from
   let set_aside = not Views.blank(of = dropped)
   let whole = set_aside and is_whole(name = dropped, world = world)
   let code = Records.replace(root = root, r = &r)
-  if code == Records.Replaced.changed { return Kept.changed }
-  if code != Records.Replaced.kept {
-    if how == Keeping.said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
-    return if code == Records.Replaced.unsure then Kept.unsure else Kept.refused
+  if code == .changed { return .changed }
+  if code != .kept {
+    if how == .said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
+    return if code == .unsure then .unsure else .refused
   }
   forget(world = world, older = older, now = &now)
   if set_aside {
@@ -373,26 +371,26 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
           else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n",
     )
   }
-  return Kept.kept
+  return .kept
 }
 
 // Whether the store has the checkpoint named, of this world, and its snapshot, each with the bytes its name says.
 fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   let opened = stack(Texts.Cursor)
-  if open(name = name, to = &opened) != Cas.Result.good { return false }
+  if open(name = name, to = &opened) != .good { return false }
   let bytes = address(opened.rest)
   let snapshot = stack([u8; 32])
   let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
   if whole { snapshot = Identities.Checkpoint(bytes).snapshot }
   Cas.drop(view = bytes)
-  if not whole or open(name = snapshot, to = &opened) != Cas.Result.good { return false }
+  if not whole or open(name = snapshot, to = &opened) != .good { return false }
   Cas.drop(view = address(opened.rest))
   return true
 }
 
 /// Reads a save or a recording of this machine's own, until `Cas.drop`. No network is asked for it.
 export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
-  return Cas.open_object(root = State(address(state)).root, folder = Cas.Folder.saves, name = name, to = &to)
+  return Cas.open_object(root = State(address(state)).root, folder = .saves, name = name, to = &to)
 }
 
 // <before><the checkpoint's name> of world <the start of its id><after>, in one write.

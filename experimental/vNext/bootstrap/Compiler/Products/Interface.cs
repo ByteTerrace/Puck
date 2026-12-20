@@ -21,13 +21,13 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 09</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
+/// own: <c>PUCKIFC 0A</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
 /// </summary>
 public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout, string Owner)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x09];
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0A];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
@@ -86,7 +86,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                     break;
                 }
                 case Ty.Enum e:
-                    table.U8(4).Str(e.Home ?? "").Str(e.Name).U8((int)e.Whole.Kind).U8(e.Set ? 1 : 0);
+                    table.U8(4).Str(e.Home ?? "").Str(e.Name).U8((int)e.Whole.Kind).U8(e.Set ? 1 : e.Numbered ? 2 : 0);
                     foreach (var list in new[] { e.Values, e.Retired }) {
                         table.U32(list.Count);
                         foreach (var v in list) {
@@ -150,7 +150,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 9; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 10; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var raw = r.U8("raw");
@@ -240,9 +240,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             }
             case 4: {
                 var (home, name) = (Home(r.Str("enum's module", "PLN99")), r.Str("enum's name", "PLN99"));
-                var (whole, set) = (PType.Of((Kind)r.U8("enum's type")), r.U8("enum's form") == 1);
+                var (whole, form2) = (PType.Of((Kind)r.U8("enum's type")), r.U8("enum's form"));
                 var values = ReadValues(ref r, whole);
-                return new Ty.Enum(name, whole, set, values, ReadValues(ref r, whole), home);
+                return new Ty.Enum(name, whole, form2 == 1, values, ReadValues(ref r, whole), home) { Numbered = form2 == 2 };
             }
             case 5: return new Ty.Array(At(ref r, table), (int)r.U32("array length"));
             case 6: return new Ty.Table(At(ref r, table), (int)r.U32("table length"));

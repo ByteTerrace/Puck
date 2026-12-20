@@ -151,7 +151,7 @@ export fn tell_end(code: u32) {
 /// time. False when the disk is not fit for saves, which is then the refusal.
 export fn enter(root: ptr, create: bool, who: [u8]) -> bool {
   let entered = Cas.enter(root = root, create = create)
-  if entered == Cas.Entered.good {
+  if entered == .good {
     open_log(root = root)
     let w = stack(Texts.Writer)
     w.to = stack([u8; 256])
@@ -164,7 +164,7 @@ export fn enter(root: ptr, create: bool, who: [u8]) -> bool {
     note(text = text)
     return true
   }
-  if entered == Cas.Entered.unsynced {
+  if entered == .unsynced {
     say(text = "refused: this disk does not sync a directory\n")
     explain(
       text = """

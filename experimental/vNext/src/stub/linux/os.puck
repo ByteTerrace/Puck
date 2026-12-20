@@ -71,7 +71,7 @@ foreign sysv "libc.so.6" {
 export enum Platform: u32 { windows = 1 linux = 2 }
 
 /// The system that this module is for.
-export fn platform() -> Platform { return Platform.linux }
+export fn platform() -> Platform { return .linux }
 
 fn fd(of: u64) -> i32 { return i32(wrap(of - 1) & 0x7FFFFFFF) }
 
@@ -492,16 +492,16 @@ export enum Waited: u32 {
 /// Waits while the u32 at an address holds `expected`, for `timeout` nanoseconds at most; 0xFFFFFFFFFFFFFFFF for no
 /// end.
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
-  if load(u32, at) != expected { return Waited.differed }
+  if load(u32, at) != expected { return .differed }
   let time = stack(16)
   store(i64, time, i64(min(timeout / 1000000000, 0x7FFFFFFF)))
   store(i64, time + 8, i64(timeout % 1000000000))
   let limit = if timeout == 18446744073709551615 then null else time
   let r = sys_syscall(202, at, 128, expected, limit, 0, 0)
-  if r == 0 { return Waited.woken }
+  if r == 0 { return .woken }
   let error = load(i32, sys_errno())
-  if error == 11 { return Waited.differed }
-  return if error == 110 then Waited.late else Waited.woken
+  if error == 11 { return .differed }
+  return if error == 110 then .late else .woken
 }
 
 /// Seconds since 1970 by the clock on the wall, for a certificate's end and never for a simulation.
