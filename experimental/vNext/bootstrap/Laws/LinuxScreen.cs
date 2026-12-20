@@ -22,7 +22,7 @@ internal sealed unsafe class LinuxScreen : Screen {
             throw new LawFailure("not run: no X server");
         }
         root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(x)).Data;
-        // Select the first readable DRM display pipe whose vblank counter advances.
+        // Select the first pipe on cards 0..=3 whose two vblank readings differ. An error reads as zero.
         for (pipe = 0, card = -1; ; pipe++) {
             if (pipe == 16) {
                 throw new LawFailure("not run: no display whose refreshes this user may count (/dev/dri/card*)");
@@ -34,7 +34,7 @@ internal sealed unsafe class LinuxScreen : Screen {
                 break;
             }
         }
-        // Prefer Steam Input's virtual pad when present because os.linux opens the first matching device name.
+        // Prefer an existing 28de:11ff event device. The Linux node gives Steam Input pads priority over physical pads.
         var steam = Regex.Match(File.ReadAllText("/proc/bus/input/devices"), @"Vendor=28de Product=11ff(?:.+\n)+?H: Handlers=.*\bevent(\d+)");
         if (steam.Success) {
             pad = Open($"/dev/input/event{steam.Groups[1].Value}", 0x802);
@@ -44,7 +44,7 @@ internal sealed unsafe class LinuxScreen : Screen {
             return;
         }
         (pad, made) = (Open("/dev/uinput", 0x801), true);
-        foreach (var (request, value) in new (uint, int)[] { (0x40045564, 1), (0x40045564, 3), (0x40045565, 0x130), (0x40045565, 0x131), (0x40045565, 0x133), (0x40045565, 0x134) }) {      // UI_SET_EVBIT (EV_KEY, EV_ABS), UI_SET_KEYBIT (BTN_SOUTH..WEST) so udev classifies it as a joystick
+        foreach (var (request, value) in new (uint, int)[] { (0x40045564, 1), (0x40045564, 3), (0x40045565, 0x130), (0x40045565, 0x131), (0x40045565, 0x133), (0x40045565, 0x134) }) {      // EV_KEY, EV_ABS and SOUTH/EAST/NORTH/WEST let udev recognize a joystick and grant seat access
             Asked(pad, request, value);
         }
         var axis = stackalloc int[7];
@@ -70,7 +70,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         }
     }
 
-    /// <summary>Returns the current DRM vblank count via <c>DRM_IOCTL_WAIT_VBLANK</c>, or 0 on error.</summary>
+    /// <summary>Requests zero relative vblanks with <c>DRM_IOCTL_WAIT_VBLANK</c> for the current count. Returns 0 on error.</summary>
     public override uint Refreshes() {
         var b = stackalloc ulong[3];
         (b[0], b[1], b[2]) = (1 | ((pipe % 4) << 1), 0, 0);
@@ -83,7 +83,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         foreach (var (axis, part) in new[] { (0, right), (1, down) }) {
             (*(ushort*)(e + (24 * axis) + 16), *(ushort*)(e + (24 * axis) + 18), *(int*)(e + (24 * axis) + 20)) = (3, (ushort)axis, (int)Math.Round(least + ((most - (double)least) * (part + 1) / 2)));
         }
-        Assert.True(write(pad, (nint)e, 72) == 72, "failed to write full 72-byte input event to pad device");
+        Assert.True(write(pad, (nint)e, 72) == 72, "failed to write all 72 bytes of the two axis events and sync event to pad device");
     }
 
     public override bool Find(Process started) {
@@ -120,11 +120,11 @@ internal sealed unsafe class LinuxScreen : Screen {
     }
 
     /// <summary>
-    /// Captures the window's current pixels into a fresh pixmap with a random sentinel bottom row.
+    /// Copies window pixels into a fresh pixmap with a random sentinel row, omitted from the returned picture.
     /// </summary>
     /// <remarks>
     /// Direct <c>GetImage</c> on the window can return stale frames: on Xwayland 24.1.14 over RADV (Steam Deck, 2026-12-19),
-    /// roughly half of reads 0.4 s apart did. Copying into a new pixmap and filling a row below it verifies freshness.
+    /// roughly half of reads 0.4 s apart did. The sentinel can expose a stale pixmap read even with a stationary shape.
     /// </remarks>
     public override Picture? Look() {
         var geometry = xcb_get_geometry_reply(x, xcb_get_geometry(x, window), 0);
@@ -145,7 +145,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         _ = xcb_free_pixmap(x, copy);
         var pixels = image != 0 && *(uint*)(image + 4) == (uint)width * rows ? new Span<uint>((void*)(image + 32), width * rows).ToArray() : null;
         free(image);
-        Assert.True(pixels is null || pixels.AsSpan(width * height).IndexOfAnyExcept(mark, mark | 0xFF000000) < 0, "X server returned stale pixmap missing the sentinel row");
+        Assert.True(pixels is null || pixels.AsSpan(width * height).IndexOfAnyExcept(mark, mark | 0xFF000000) < 0, "captured pixmap's bottom row differs from the sentinel color");
         return pixels is null ? null : new(width, height, pixels[..(width * height)]);
     }
 

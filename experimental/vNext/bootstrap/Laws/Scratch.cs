@@ -1,13 +1,13 @@
 namespace Puck.Laws;
 
-// Per-run scratch directory under out/laws/<run> (git-ignored, deleted on process exit).
-// Sets TMP/TEMP/TMPDIR so child processes and libraries keep temporary files inside the checkout.
+// Point TMP, TEMP and TMPDIR at this run's ignored out/laws directory for libraries and child processes.
+// Cleanup on process exit is best effort. A later run retries stale directories.
 public static class Scratch {
     static int next;
     public static string Runs { get; } = Path.Combine(Paths.Root, "out", "laws");
     // Short name (OS letter + hex PID) to keep derived store paths brief.
     public static string Run { get; } = Begin();
-    // Creates and returns a unique empty subdirectory for this run.
+    // Create a numbered subdirectory under this run's directory.
     public static string Fresh(string name) => Directory.CreateDirectory(Path.Combine(Run, $"{Interlocked.Increment(ref next):x}", name)).FullName;
 
     static string Begin() {
@@ -31,7 +31,7 @@ public static class Scratch {
             using var p = System.Diagnostics.Process.GetProcessById(id);
             return !p.HasExited;
         } catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) {
-            return e is System.ComponentModel.Win32Exception;  // process exists but access is denied
+            return e is System.ComponentModel.Win32Exception;  // keep the directory if the OS cannot confirm exit
         }
     }
 

@@ -8,8 +8,9 @@ public static unsafe class Sha256Laws {
     // SHA-NI support: CPUID leaf 7, EBX bit 29 (Intel SDM vol. 2, CPUID).
     public static bool Supported => X86Base.IsSupported && X86Base.CpuId(0, 0).Eax >= 7 && (X86Base.CpuId(7, 0).Ebx >> 29 & 1) == 1;
 
-    // Checks src/std SHA-256 (portable and SHA-NI paths) against .NET SHA256 for FIPS 180-4 vectors,
-    // lengths 0..=300, 4096, and 100,000 bytes (whole and chunked), and checks interpreter dispatch.
+    // Compare native SHA-256 with .NET on two standard messages and 0..=300, 4096 and 100,000 bytes, whole
+    // and chunked. For 0..=5 blocks compare compression paths with interpreted by_word. Run native
+    // by_instruction only with SHA-NI. Check two native feature reads against CPUID.
     public static void Paths() {
         var std = StdLaws.StdModules();
         var whole = Compiler.X64.Linker.Merge([std["Sha256"], std["Cpu"], std["Views"]]);
@@ -63,6 +64,6 @@ public static unsafe class Sha256Laws {
             if (Supported) Assert.Equal(want, string.Join(' ', Run("by_instruction")), $"native by_instruction mismatch for {blocks} blocks");
         }
         using var cpu = Native.Enter([std["Cpu"]], ["features"]);
-        Assert.Equal((Supported ? 1L : 0, Supported ? 1L : 0), (cpu.Call("features"), cpu.Call("features")), "Cpu.features detection or caching mismatch");
+        Assert.Equal((Supported ? 1L : 0, Supported ? 1L : 0), (cpu.Call("features"), cpu.Call("features")), "two Cpu.features results against CPUID");
     }
 }

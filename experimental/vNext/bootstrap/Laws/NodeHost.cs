@@ -11,8 +11,7 @@ public static class Enter {
     static readonly Lazy<Native> Trampoline = new(() => Native.Load(
         "module t\n\nfn @call(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64) -> (u64) effect node {\n  %r = callptr puck %f(%a, %b, %c, %d, %e, %g) -> (u64)\n  return %r\n}\n", ["call"]));
 
-    // Validates argument count because indirect calls through a function pointer do not enforce arity,
-    // and reading missing registers/slots yields nondeterministic values.
+    // Check named calls before the trampoline pads missing arguments with zeros. A function pointer carries no arity.
     public static void Fits(string function, int takes, int given) {
         if (takes != given) throw new LawFailure($"{function} takes {takes} arguments, and this call gives {given}; give each one");
     }
@@ -88,7 +87,7 @@ public sealed unsafe class StubCode : IDisposable {
 public sealed class StoreDirectory : IDisposable {
     public string Path { get; } = Directory.CreateTempSubdirectory("node-").FullName;
     string In(string folder, Digest name) => System.IO.Path.Combine(Directory.CreateDirectory(System.IO.Path.Combine(Path, folder)).FullName, name.ToString());
-    // Resolves locally created saves under saves/, and published objects under objects/.
+    // Prefer saves/ when the digest exists there, otherwise look in objects/.
     public string At(Digest name) => In("saves", name) is var own && File.Exists(own) ? own : In("objects", name);
 
     static Digest Into(string file, Digest name, byte[] bytes) {
@@ -107,15 +106,15 @@ public sealed class StoreDirectory : IDisposable {
 
     public bool Has(Digest name) => File.Exists(At(name));
     // Allow reading an object that was renamed into place while the writer still holds it open for flushing.
-    public byte[] Get(Digest name) => InstallRecord.Bytes(At(name)) ?? throw new LawFailure($"{name} is in the store");
+    public byte[] Get(Digest name) => InstallRecord.Bytes(At(name)) ?? throw new LawFailure($"{name} was not found in the store");
     public void Dispose() => Directory.Delete(Path, true);
 }
 
-// Hosts a node plan behind the stub's HostTable with virtual time and controlled wait/wake threads.
-// Virtual clock pauses while any node thread is runnable and advances to the earliest deadline once all wait,
-// making execution deterministic and independent of wall-clock speed.
+// The stub owns storage, mappings and pool pages. NodeHost tracks handles, views and reservations,
+// keeps log lines in enqueue order and replaces thread, clock and wait/wake calls. Time advances
+// while all node threads wait. Runnable threads still race under the OS scheduler.
 public sealed unsafe class NodeHost : IDisposable {
-    // Native callbacks carry no host parameter; bind the host per thread, including on the frame reader.
+    // Bind the host per thread for native callbacks, even on a frame reader that starts before run.
     [ThreadStatic] static NodeHost? current;
     static readonly Lazy<Native> Doors = new(MakeDoors);
 
@@ -146,7 +145,7 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     /// <param name="store">Existing store to reuse across runs (not disposed); creates a temporary store if null.</param>
-    /// <param name="disk">Optional callback invoked before each disk-mutating stub call (see StubLaws.WatchedOs).</param>
+    /// <param name="disk">Optional watcher for disk steps and stdout. Receives the operation, path or output, and rename target.</param>
     public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null) {
         (Store, lent, this.disk) = (store ?? new(), store is not null, disk);
         plan = product.Plan;
@@ -187,7 +186,7 @@ public sealed unsafe class NodeHost : IDisposable {
     // ---- the node's state, by its descriptor
     // Entry instance's state block pointer passed to run.
     public nint Block => arena + (nint)plan.Blocks[(int)plan.EntryBlock].Offset;
-    // Resolves a dotted/indexed state path (e.g. "worlds[0]/chain") to its pointer and layout type.
+    // Resolves a slash-separated, indexed state path (e.g. "worlds[0]/chain") to its pointer and layout type.
     public (nint At, LType Type) Place(string path) => places.GetOrAdd(path, static (p, host) => host.Locate(p), this);
 
     // Block base and layout descriptor are immutable for this host, so cached addresses stay valid across ticks.
@@ -258,14 +257,14 @@ public sealed unsafe class NodeHost : IDisposable {
         main.Start();
     }
 
-    // Joins run and all spawned worker threads, verifies data-cell bounds, and returns run's exit code.
+    // Join run and its workers, check that non-data cells remain zero, then return run's exit code.
     public uint Finish() {
         const int seconds = 60;
         foreach (var t in new[] { main! }.Concat(threads)) {
             Assert.True(t.Join(TimeSpan.FromSeconds(seconds)), $"node thread did not exit within {seconds} s; log:\n{string.Join('\n', Log)}");
         }
         Check();
-        // Mapping reserves 64 bytes per import (rounded up); only DataCell slots may be written (spec/abi.md §7).
+        // The entry image reserves 64 bytes per import, rounding the total up to a page (spec/abi.md §7).
         var code = plan.Code[(int)plan.Blocks[(int)plan.EntryBlock].Code];
         var slots = code.Slots;
         var image = Pkm.Decode(Store.Get(code.Image));
@@ -273,7 +272,7 @@ public sealed unsafe class NodeHost : IDisposable {
         var cells = *(byte**)(Export(plan.RunOrdinal) - (nint)image.Exports[(int)plan.RunOrdinal].Offset + (nint)image.BindingRva + 8 * data) - 64 * data;
         for (var i = 0; i < Measure.Round(slots.Count, 64); i++) {
             if (i >= slots.Count || slots[i] != CodeSlot.DataCell) {
-                Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"node wrote outside DataCell slots at slot {i} of {slots.Count}");
+                Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"expected zero bytes outside DataCell slots, found nonzero data at slot {i} ({slots.Count} imports)");
             }
         }
         return result;
@@ -333,7 +332,7 @@ public sealed unsafe class NodeHost : IDisposable {
         }
     }
 
-    // All threads are waiting: invoke Between, then advance virtual time to the earliest deadline.
+    // After Between, advance to the first finite deadline only if no waiter has woken.
     void Advance() {
         Guard(() => Between?.Invoke());
         if (waiters.Any(w => w.Done)) return;
@@ -375,7 +374,7 @@ public sealed unsafe class NodeHost : IDisposable {
         ["sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnSym,
         ["step"] = (nint)(delegate* unmanaged<nint, nint, nint, ulong, uint>)&OnStep,
     });
-    // Callback invoked by the stub's watched OS module before each disk mutation.
+    // Forward watched disk steps and stdout to the current host. Allow the call when no host is bound.
     [UnmanagedCallersOnly] static uint OnStep(nint what, nint path, nint to, ulong count) => current is null ? 0 : Try(h => {
         static string Text(nint p) => p == 0 ? "" : Marshal.PtrToStringUTF8(p)!;
         return h.disk!(Text(what), count == 0 ? Text(path) : Encoding.UTF8.GetString((byte*)path, (int)count), Text(to));
@@ -468,7 +467,7 @@ public sealed unsafe class NodeHost : IDisposable {
         h.Pages(at, count);
         return h.stub.Host("decommit", at, (long)count);
     }, 0UL);
-    // Always fails symbol lookup so headless law nodes never open a display.
+    // Reject symbol lookups. The headless OS module itself declines to open a display.
     [UnmanagedCallersOnly] static nint OnSym(nint library, nint name) => 0;
 
     [UnmanagedCallersOnly] static uint OnThread(uint ordinal, ulong arg, ulong stack) => Try(h => {

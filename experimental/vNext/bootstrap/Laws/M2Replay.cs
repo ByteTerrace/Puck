@@ -4,10 +4,10 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 // Replays 10,000 recorded stick ticks through the headless stub and node with three hot updates.
-// Uses worlds/slice at 2,520 ticks/s (~4 s real time) so rate limiting finishes quickly.
+// At 2,520 ticks/s the plan allows playback in about 4 s instead of nearly 3 minutes at 60 ticks/s.
 public static class M2Replay {
     public const int Ticks = 10_000;
-    // SHA-256 of (pos, vel, spin) as five raw i64 values per tick (spin = 0 before the spin field is added),
+    // SHA-256 of (pos, vel, spin) as five little-endian i64 values per tick (spin = 0 before the field is added),
     // computed independently in Python integer arithmetic from spec/arithmetic.md and worlds/slice/slice.puck (2026-12-19).
     // Changes only if the stick recording, hot updates, or slice rules change.
     const string Right = "ba32fd13984f1af22cc3e2a46eb9fbcf3e2d116bd7693834e5fbea2d0bd1b4d9";
@@ -32,8 +32,8 @@ public static class M2Replay {
         return [Made(0, first, "0.004", null), Made(2501, constant, "0.006", null), Made(5001, spin, "0.006", 100), Made(7501, last, "0.002", 100)];
     });
 
-    // Generates 10,000 stick inputs using PCG32 (spec/arithmetic.md §4): moves in 6..=30 ticks, holds up to 90,
-    // and releases every fourth gesture. Uses integers only for cross-platform determinism.
+    // PCG32 (spec/arithmetic.md §4) chooses a centered target with probability 1/4. Move in 6..=30 ticks,
+    // hold for 0..=90 and stop at tick 10,000, even mid-gesture. Integer interpolation truncates toward zero.
     static Recording Stick() {
         var g = Pcg32.Seed(0x7075636B, 2);
         var inputs = new List<TickInput>();
@@ -51,8 +51,8 @@ public static class M2Replay {
         return new Recording(Slice.Of, inputs.ToArray());
     }
 
-    // Plays the recording through the stub and headless node with scheduled hot updates and checks every tick's
-    // chain/state hashes against NodeLaws.Model and the precomputed Python digest.
+    // Compare each logged chain and state hash with NodeLaws.Model. Independently compare the digest
+    // of the model's position, velocity and spin over all ticks with the Python reference.
     public static void Replay() {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();

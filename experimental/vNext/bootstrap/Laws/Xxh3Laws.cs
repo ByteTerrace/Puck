@@ -13,7 +13,7 @@ public static unsafe class Xxh3Laws {
         var values = File.ReadAllLines(Path.Combine(Paths.Vectors, "xxh3-128", "values.txt")).Where(l => !l.StartsWith('#')).Select(l => l.Split(' '))
             .Select(w => (int.Parse(w[0], CultureInfo.InvariantCulture), w[1])).ToList();
         int[] turns = [0, 1, 3, 4, 8, 9, 16, 17, 128, 129, 240, 241, 1023, 1024, 1025, 1088, 1089, 4096];
-        Assert.True(turns.All(n => values.Any(v => v.Item1 == n)), "vectors must cover every algorithm boundary length");
+        Assert.True(turns.All(n => values.Any(v => v.Item1 == n)), "missing one or more required XXH3 boundary lengths");
         var bytes = new byte[values.Max(v => v.Item1)];
         var g = 2654435761UL;
         for (var i = 0; i < bytes.Length; i++) {
@@ -33,8 +33,8 @@ public static unsafe class Xxh3Laws {
         }
     }
 
-    // Checks src/std Xxh3 against published vectors and C# reference (whole and chunked), and checks in the
-    // interpreter with exact-sized memory that it never reads past the input buffer.
+    // Check native whole and streamed hashes against published vectors and C# on random messages (lengths
+    // below 3,000 plus 4,095, 8,192, 8,193 and 100,000). In PIR, end memory at selected inputs to catch overreads.
     public static void Language() {
         var module = StdLaws.StdModules()["Xxh3"];
         using var native = Native.Enter([module], ["hash", "begin", "update", "finish"]);
@@ -59,8 +59,8 @@ public static unsafe class Xxh3Laws {
                         Assert.Equal(want, Convert.ToHexStringLower(result.AsSpan(0, 16)), $"{what}: chunked hash mismatch (max chunk {most - 1})");
                     }
                 }
-                Assert.True(context.AsSpan(Context).IndexOfAnyExcept((byte)0xA5) < 0, $"{what}: context overflow past {Context} bytes");
-                Assert.True(result.AsSpan(16).IndexOfAnyExcept((byte)0) < 0, $"{what}: output overflow past 16 bytes");
+                Assert.True(context.AsSpan(Context).IndexOfAnyExcept((byte)0xA5) < 0, $"{what}: sentinel after {Context}-byte context changed");
+                Assert.True(result.AsSpan(16).IndexOfAnyExcept((byte)0) < 0, $"{what}: sentinel after 16-byte output changed");
             }
             var (sequence, values) = Published();
             foreach (var (length, value) in values) Both(sequence[..length], value, $"the sequence's first {length} bytes");

@@ -12,7 +12,7 @@ public static partial class StubLaws {
     internal static void Install(string root, Plan node, Plan world) =>
         LocalPlayer.Install(root, node, world, new InstallRecord { Active = Digest.Of("the active stub"u8) });
 
-    // Runs 'puck run <store> --play slice' until playback completes; returns tick lines and up to 8 other lines.
+    // Collects this world's tick lines and up to 8 other lines. Stops at playback completion, EOF or 20 s without a line.
     internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
         using var p = Start(Linked.Value, ["run", root, "--play", "slice", .. options]);
         List<string> ticks = [], others = [];
@@ -31,7 +31,7 @@ public static partial class StubLaws {
         return (ticks, string.Join(" | ", others.Take(8)));
     }
 
-    // Creates a local store seeded from channel's current head with the stub binary under stubs/.
+    // Seeds the store with the channel's objects, head and server address, and this machine's stub under stubs/.
     static string StoreAt(string name, TestChannel channel, (string Hex, byte[] Bytes) stub) {
         var store = Path.Combine(Fresh(name), "store");
         foreach (var b in channel.Objects) Put(store, b);
@@ -74,8 +74,8 @@ public static partial class StubLaws {
         return text.Replace(from, to, StringComparison.Ordinal);
     }
 
-    // Instruments the OS module to call the watcher cell before each disk mutation or stdout write.
-    // Watcher return codes: 0 proceeds, 1 simulates a disk refusal, 3 performs a half-length write.
+    // Ask the watcher before the listed OS calls and stdout writes. Zero proceeds. Nonzero suppresses stdout
+    // as if written or fails the disk call. On write, 3 first attempts half the bytes (at most 1 MiB on Windows).
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
@@ -106,7 +106,7 @@ public static unsafe partial class NodeLaws {
         return new Boot(BootReason.Fresh, ordinal, 1, Release, Product.Plan.Hash, worlds);
     }
 
-    // Queues a plan update for world index world, as the channel poller does.
+    // Returns whether the scheduler accepted the offer for world index world. The switch can still fail.
     static bool Offer(NodeHost h, int world, Digest plan, ulong at) {
         Span<byte> bytes = stackalloc byte[64];
         plan.Bytes.CopyTo(bytes);
@@ -170,9 +170,9 @@ public static unsafe partial class NodeLaws {
     }
 }
 
-// Compiles worlds/slice and derived edits sequentially through one Session.
+// Each slice edit compiles in a fresh Session seeded with the previous world.
 public static class Slices {
-    /// <summary>Input struct definition from <c>src/std/pads.puck</c> used by <c>worlds/slice</c>.</summary>
+    /// <summary>Source module defining the input struct used by <c>worlds/slice</c>.</summary>
     public static Source Pads { get; } = Files.Read(Paths.Root, Path.Combine("src", "std", "pads.puck"));
     public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
 
@@ -213,7 +213,8 @@ public static class Slice {
     public static Digest World { get; } = Of.World;
 
     // Reference fixed-point step for shape.tick: vel = vel * drag + dir * accel - clamp(vel, -unit, unit)
-    // (where unit is one raw step so velocity settles to 0); pos = clamp(pos + vel, -1, 1).
+    // With no input, one raw step of friction per tick brings velocity to rest.
+    // Round and saturate vel once, then clamp pos + vel to -1..=1.
     public static void Tick(Span<long> pos, Span<long> vel, long right, long down, string accel) {
         var f = Kind.Fixed64;
         var a = Fixed.Literal(f, accel);

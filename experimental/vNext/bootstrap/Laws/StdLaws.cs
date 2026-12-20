@@ -62,8 +62,8 @@ public static class StdLaws {
         }
         """;
 
-    // Checks SHA-384 (FIPS 180-4) against .NET SHA384 for lengths 0..=600 (chunked 1..=129 bytes),
-    // NIST's two-block and million-'a' vectors, and 3 MiB of random bytes.
+    // Compare SHA-384 with .NET for prefixes of 0..=600 bytes (cycle chunks of 1, 3, 64, 127, 128, 129 bytes)
+    // and for 3 MiB in one call. Check the NIST abc, two-block and million-'a' messages against known digests.
     public static void Sha384() {
         var program = StubLaws.LinkProgram("sha384", Sha384Check);
         var dir = Path.GetDirectoryName(program)!;
@@ -129,9 +129,9 @@ public static class StdLaws {
         }
         """;
 
-    // Checks P384.verify against NIST CAVP SigVer (15 cases) and Project Wycheproof ecdsa_secp384r1_sha384_p1363
-    // (280 cases; spec/vectors/ecdsa-p384-sha384/provenance.txt). Signatures accepted upstream with s > floor(n / 2)
-    // must be rejected here (spec/release.md §0).
+    // Compare 15 NIST CAVP and 280 Wycheproof verdicts (spec/vectors/ecdsa-p384-sha384/provenance.txt).
+    // Reject wrong lengths before P384.verify. For upstream-valid high-S signatures count refusals as allowed
+    // differences (spec/release.md §0). Acceptance also matches upstream, so this law cannot enforce low S.
     public static void P384References() {
         var program = StubLaws.LinkProgram("p384-references", P384Check);
         var dir = Path.GetDirectoryName(program)!;
@@ -193,8 +193,8 @@ public static class StdLaws {
             }
             Assert.Equal(c.Valid, verified, $"{c.Name}: verdict mismatch against reference");
         }
-        Console.WriteLine($"std/p384-references: {cases.Count} cases, {cases.Count - byRule.Count} matched reference, {byRule.Count} rejected by low-s rule (s > floor(n/2), spec/release.md §0)");
-        Assert.True(byRule.Count < cases.Count / 2, "unexpectedly many valid cases rejected by low-s rule");
+        Console.WriteLine($"std/p384-references: {cases.Count} cases, {cases.Count - byRule.Count} matched reference, {byRule.Count} upstream-valid high-S cases rejected (s > floor(n/2), spec/release.md §0)");
+        Assert.True(byRule.Count < cases.Count / 2, "expected fewer than half the cases to be upstream-valid high-S rejections");
     }
 
     internal static Dictionary<string, Pir.Module> StdModules() {

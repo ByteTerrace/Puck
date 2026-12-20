@@ -9,8 +9,8 @@ public static class PlayedLaws {
     const string Report = @"^frames: 300 in .*; shown tick \d+ pos (-?\d+) (-?\d+); .*; display (\w+) ", Saved = @": checkpoint [0-9a-f]+ after tick (\d+)";
 
     /// <summary>
-    /// Launches <c>worlds/slice</c> through the stub, moves and releases the stick, checks triangle position and
-    /// 300-frame refresh pacing, closes and restarts the window, and verifies it resumes at the saved tick and position.
+    /// Drive the stick, then check the triangle centroid against the logged position within 1.5 pixels per axis
+    /// after release and restart. Check the resume tick and, on fixed refresh displays, 300-frame pacing.
     /// </summary>
     public static void Played() {
         using var screen = Screen.Here();
@@ -26,7 +26,7 @@ public static class PlayedLaws {
             start = at;
             screen.Stick(0.25, 0);
             run.Until(() => Seen() && at.X > start.X + 40, "the stick moves the shape right");
-            Assert.True(Math.Abs(at.Y - start.Y) < 2, $"right stick input caused vertical drift: from {start} to {at}");
+            Assert.True(Math.Abs(at.Y - start.Y) < 2, $"expected vertical drift under 2 px during rightward input: from {start} to {at}");
             screen.Stick(0, 0.25);
             run.Until(() => Seen() && at.Y > start.Y + 40, "the stick moves the shape down");
             screen.Stick(0, 0);
@@ -35,7 +35,7 @@ public static class PlayedLaws {
             var (from, before) = run.Next(Report);
             (x, y) = (Run.Number(from, 1) / 65536.0, Run.Number(from, 2) / 65536.0);
             Shows(screen.Look(), x, y, "let go");
-            // Allow up to 3 windows in case another desktop client briefly stalls a frame.
+            // Allow desktop stalls. Require 299..=301 refreshes for one of up to three intervals unless refresh is variable.
             var took = new List<uint>();
             do {
                 var (to, now) = run.Next(Report);
@@ -88,12 +88,12 @@ public static class PlayedLaws {
         public void Until(Func<bool> done, string what) {
             for (var since = Stopwatch.StartNew(); !done(); Thread.Sleep(5)) {
                 lock (lines) {
-                    Assert.True(!p.HasExited && since.ElapsedMilliseconds < 20_000, $"timed out after 20 s waiting for: {what}; log: {string.Join(" | ", lines.Select(l => l.Text).TakeLast(8))}");
+                    Assert.True(!p.HasExited && since.ElapsedMilliseconds < 20_000, $"process exited or 20 s elapsed while waiting for: {what}; log: {string.Join(" | ", lines.Select(l => l.Text).TakeLast(8))}");
                 }
             }
         }
 
-        /// <summary>Discards log lines emitted so far from subsequent <see cref="Next"/> searches.</summary>
+        /// <summary>Skips lines already received by the output callback in subsequent <see cref="Next"/> searches.</summary>
         public void Skip() {
             lock (lines) {
                 read = lines.Count;

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-/// <summary>Windows implementation of <see cref="Screen"/> using DWM capture, arrow-key input, and D3DKMT vblank counts.</summary>
+/// <summary>Drives the Windows test window with arrow keys, captures with PrintWindow and counts D3DKMT vblank events.</summary>
 sealed unsafe partial class ScreenWin : Screen {
     readonly Thread counting;
     uint refreshes;
@@ -30,7 +30,7 @@ sealed unsafe partial class ScreenWin : Screen {
         counting.Start();
     }
 
-    /// <summary>Gets a node whose <c>Win</c> module maps arrow keys to the left stick (<c>Win/Driven.puck</c>) for headless-pad testing.</summary>
+    /// <summary>Adds <c>Win/Driven.puck</c> only to the test node. Arrow keys produce left stick values of ±1000 or 0.</summary>
     public override Compiler.Compiled Node => driven.Value;
     static readonly Lazy<Compiler.Compiled> driven = new(() => {
         const string Polled = "  poll_pads(s = &s)\n", After = "  s.ring = null\n";

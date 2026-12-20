@@ -19,7 +19,8 @@ public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
         }
     }
 
-    /// <summary>Returns the expected centroid of the slice triangle (size 0.1, local corners (-0.5, -0.5), (0, 0.5), (0.5, -0.5)) at (<paramref name="atX"/>, <paramref name="atY"/>).</summary>
+    /// <summary>Returns the mean of covered pixel centers in pixels, or null if none are covered.
+    /// In normalized device coordinates the vertices are (atX, atY) plus 0.1 times (-0.5, -0.5), (0, 0.5), (0.5, -0.5).</summary>
     public static (double X, double Y)? Drawn(double atX, double atY, int width, int height) {
         double x = 0, y = 0;
         var n = 0;
@@ -41,7 +42,7 @@ public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
         return n == 0 ? null : (x / n, y / n);
     }
 
-    /// <summary>Captures the client area of <paramref name="window"/> in physical pixels via DWM.</summary>
+    /// <summary>Requests per-monitor DPI awareness, flushes DWM and captures client pixels with PrintWindow. Returns null if sizing or capture fails.</summary>
     public static Picture? OfWindow(nint window) {
         _ = SetThreadDpiAwarenessContext(-4);
         _ = DwmFlush();

@@ -29,7 +29,7 @@ public static partial class StubLaws {
             var replay = Run("run", store, "--play", "slice", name);
             var next = Select(store);
             Assert.True(replay.Output.Contains("REL33", StringComparison.Ordinal) && next.Exit == 0 && InstallRecord.Of(store).Sequence == 1,
-                $"replay should refuse release with REL33 when world table is full:\n{replay.Output}\nnext launch: {next.Output}");
+                $"full world table: expected replay REL33, next exit 0 and release sequence 1:\n{replay.Output}\nnext launch: {next.Output}");
         }
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
@@ -38,8 +38,8 @@ public static partial class StubLaws {
             var files = InstallRecord.Files(store);
             File.AppendAllText(files[1], "x");
             Says(Run("run", store), 0, "release 1\n", "making a world beside an overlong copy");
-            File.Delete(files[0]); // remove copy 0 so only the copy repaired first remains
-            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "first write must repair the overlong copy");
+            File.Delete(files[0]); // discard copy 0 and inspect the previously overlong copy alone
+            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "expected repaired copy 1 to contain the slice world");
         }
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
@@ -52,14 +52,14 @@ public static partial class StubLaws {
             File.WriteAllBytes(file, other.Encode());
             var split = Run("run", store);
             Assert.True(split.Exit == 1 && split.Output.Contains("REL17", StringComparison.Ordinal),
-                $"conflicting records with equal sequence number must fail with REL17, got {split.Exit}: {split.Output}");
+                $"conflicting records with equal record number must fail with REL17, got {split.Exit}: {split.Output}");
             File.WriteAllBytes(file, (other with { Number = old.Number + 1 }).Encode());
             if (OperatingSystem.IsWindows()) {
                 using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
                 held.Lock(16, 1);
                 var ran = Run("run", store);
                 Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read the install record", StringComparison.Ordinal),
-                    $"locked newer copy must not fall back to older checkpoint, got {ran.Exit}: {ran.Output}");
+                    $"locked newer copy must exit 1 and report an unreadable install record, got {ran.Exit}: {ran.Output}");
             }
             Says(Run("run", store), 0, $"11111111 {Hex(theirs.Newer)[..8]}\n", "the readable newer copy wins");
         }
@@ -89,7 +89,7 @@ public static partial class StubLaws {
         }
     }
 
-    // Node module that logs the first 8 hex digits of each boot world's nonce and resume checkpoint, then returns 0.
+    // Log the first 8 hex digits of the nonce and checkpoint for up to 8 boot worlds, then return 0.
     const string Teller = """
           let n = min(load(u32, boot + 88), 8)
           let line = stack(64)
@@ -111,8 +111,8 @@ public static partial class StubLaws {
           }
         """;
 
-    // Mutates install-record bytes (flip, delete, duplicate, or truncate): one corrupted copy must succeed seamlessly;
-    // two corrupted copies must fail with REL17, leave the record untouched, and report the saves directory.
+    // Flip a bit and separately delete, duplicate or truncate at sampled offsets. With one damaged copy,
+    // require the expected boot log. With both, expect exit 1, REL17 and the saves path. Preserve both files.
     public static void RecordEveryByte() => RecordEveryByteAsync().GetAwaiter().GetResult();
 
     static async Task RecordEveryByteAsync() {
@@ -130,8 +130,8 @@ public static partial class StubLaws {
         var whole = File.ReadAllBytes(InstallRecord.Files(stores.First())[0]);
         var right = string.Join('\n', worlds.Select(w => $"{w.Of.Nonce[..8]} {Hex(w.Newer)[..8]}").Order()) + "\n";
         string Told(Ran ran) => string.Join('\n', ran.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order()) + "\n";
-        Assert.Equal(right, Told(Run("run", stores.First())), "valid record must start both worlds from their checkpoints");
-        // Sample the full header and first world, the trailing digest, and every 101st byte in between.
+        Assert.Equal(right, Told(Run("run", stores.First())), "expected nonce and checkpoint prefixes for both boot worlds");
+        // Test the header, first world, trailing digest and intervening byte offsets divisible by 101.
         var places = Enumerable.Range(0, whole.Length).Where(i => i < InstallRecord.HeaderSize + 240 || i >= whole.Length - 32 || i % 101 == 0);
         var cases = places.SelectMany(i => new (string What, byte[] Bytes)[] {
             ($"byte {i} changed", [.. whole[..i], (byte)(whole[i] ^ 1), .. whole[(i + 1)..]]),
@@ -156,9 +156,9 @@ public static partial class StubLaws {
             stores.Add(store);
             return ValueTask.CompletedTask;
         });
-        Console.WriteLine($"stub/record-every-byte: {cases.Length} launches over {whole.Length}-byte record, {wrong.Count} failed");
-        Assert.True(wrong.IsEmpty, $"{wrong.Count} cases failed, first 4: {string.Join("; ", wrong.Take(4))}");
-        // Selector and install must also refuse damaged, missing, or newer-version records without modifying them.
+        Console.WriteLine($"stub/record-every-byte: {cases.Length} launches over {whole.Length}-byte record, {wrong.Count} failures");
+        Assert.True(wrong.IsEmpty, $"{wrong.Count} failures, first 4: {string.Join("; ", wrong.Take(4))}");
+        // With saves present, refuse two damaged copies, no record or even one newer version. Preserve the files.
         var last = stores.First().Replace('\\', '/');
         var newer = whole[..^32];
         newer[14]++;
@@ -172,8 +172,8 @@ public static partial class StubLaws {
                 Assert.True(copies is null ? !InstallRecord.Files(last).Any(File.Exists) : Lies(last, copies), $"{by} must not modify {what} record");
             }
         }
-        // Restoring one valid copy allows both worlds to resume.
+        // Restoring one valid copy must restore the expected boot log for both worlds.
         Damage(last, [whole, []]);
-        Assert.Equal(right, Told(Run("run", last)), "restoring one copy must resume both worlds");
+        Assert.Equal(right, Told(Run("run", last)), "expected both boot entries after restoring one copy");
     }
 }
