@@ -1863,7 +1863,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>The name that a fact about a value is of: its own, or the one for what its place holds.</summary>
-    static Place? Named(Expr e) => e is Read { Place: var p } ? p : e is MemoryRead { Holds: { } held } ? Whole(held) : null;
+    internal static Place? Named(Expr e) => e is Read { Place: var p } ? p : e is MemoryRead { Holds: { } held } ? Whole(held) : null;
 
     void Refine(Expr e, Range r) {
         if (Named(e) is { } p) {
