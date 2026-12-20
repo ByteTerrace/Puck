@@ -4,9 +4,18 @@ module Vectors
 // Round only after summing the products. Saturation at 128 bits on the last add
 // can change only answers already well beyond fixed64.
 fn rounded(product: i128) -> fixed64 {
-  let high = product >> 16
-  let carry = ((product & 65535) + 32767 + (high & 1)) >> 16
-  return from_raw(sat(i64(high + carry)))
+  let high = i64(product >> 64)
+  let low = wrap(i64(product))
+  // A sign extension means the entire sum fits one word. Add the carry after shifting, even at the ends.
+  if high == low >> 63 {
+    let q = low >> 16
+    return from_raw(wrap(q + (((low & 65535) + 32767 + (q & 1)) >> 16)))
+  }
+  // The shifted sum fits i64 exactly when the high word fits i16.
+  if wrap(u64(high) + 32768) > 65535 { return from_raw((high >> 63) ^ 9223372036854775807) }
+  let q = wrap(i64(product >> 16))
+  let carry = ((low & 65535) + 32767 + (q & 1)) >> 16
+  return from_raw(sat(q + carry))
 }
 
 fn pair(a: fixed64x2, b: fixed64x2) -> i128 {
