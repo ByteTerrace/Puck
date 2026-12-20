@@ -33,9 +33,9 @@ public static class Program {
         puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]
                                                   Move declarations from one module with leading comments, examples
                                                   and exclusive helpers. Update imports and uses in place if checks pass.
-        puckc reference [<path>... [--and <path>...]...] [--out <dir>] [--all]
+        puckc reference [<path>... [--and <path>...]...] [--out <dir>]
                                                   Write Markdown pages for modules and interfaces under <dir>, mirroring
-                                                  source directories. --all adds locations to listed references.
+                                                  source directories. Start at index.md.
         puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o.
         puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans
                                                   and update plan digests in <dir>/w/<name>. No saves are migrated here.
@@ -84,7 +84,6 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
-                case "--all" when args[0] == "reference": fix = true; break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] == "prices": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
@@ -130,7 +129,7 @@ public static class Program {
                 return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], Console.WriteLine);
             }
             if (args[0] == "reference") {
-                return Report(ReferencePages.Write(programs, output, fix, p => Console.WriteLine($"wrote {p}")), false);
+                return Report(ReferencePages.Write(programs, output, p => Console.WriteLine($"wrote {p}")), false);
             }
             if (args[0] == "serve") {
                 using var stop = new CancellationTokenSource();

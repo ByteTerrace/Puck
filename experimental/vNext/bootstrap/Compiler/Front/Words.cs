@@ -223,10 +223,10 @@ public sealed partial class Words {
         .Concat(Checker.ImportsOf(p.Module).SelectMany(i => faces.GetValueOrDefault(i.Name) is { } face ? face.Names.Select(n => $"{i.Name}.{n}").Append(i.Name) : [i.Name]));
 
     /// <summary>Returns the doc comment text attached to <paramref name="item"/>, joining wrapped lines per paragraph.</summary>
-    internal static string Said(Syntax item) {
+    internal static string Said(Syntax item, Func<Span, string>? render = null) {
         var (tree, text) = (item.Tree, new StringBuilder());
         var lines = Comments(tree, item.First).Where(c => !c.Beside).TakeLast(1).Concat(Comments(tree, AfterHead(item)).Where(c => c.Beside)).SelectMany(c => c.Lines);
-        foreach (var l in lines.Select(l => tree.Source.Slice(new Span(l.Start + 3, l.End)))) {
+        foreach (var l in lines.Select(l => (render ?? tree.Source.Slice)(new Span(l.Start + 3, l.End)))) {
             text.Append(l.Length == 0 ? "\n\n" : l.StartsWith("    ", StringComparison.Ordinal) ? text.Length > 0 && text[^1] == '\n' ? l : $"\n{l}" : text.Length == 0 || text[^1] == '\n' ? l.Trim() : $" {l.Trim()}");
         }
         return text.ToString();

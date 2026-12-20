@@ -18,7 +18,7 @@ public sealed partial class ReferencePages {
 
     /// <summary>Renames the symbol identified by <paramref name="asked"/> (dotted suffix, parameter, or <c>File.puck:line:column</c>) to <paramref name="now"/>.</summary>
     public static int Rename(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string now, Action<string> say) {
-        var made = new ReferencePages(true);
+        var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             foreach (var d in wrong) say($"{d}");
             return 1;

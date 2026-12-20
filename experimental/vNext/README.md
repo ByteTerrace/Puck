@@ -7,6 +7,8 @@ The stub loads the [node](src/node/README.md), which runs worlds and sends frame
 to the [GPU executor](src/gpu/README.md). The [compiler](bootstrap/Compiler/README.md)
 builds all of them from Puck source and [standard modules](src/std/README.md).
 
+Run `puckc reference` here and open `out/index.md` to browse modules, exported names and functions by input or result type.
+
 Landing messages give the reasons for changes under RIGHT (correctness), SIMPLE (ease of use), FAST (runtime speed) and NIMBLE (time to try an edit).
 
 ## Build and laws

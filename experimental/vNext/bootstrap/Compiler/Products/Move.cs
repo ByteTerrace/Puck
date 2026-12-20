@@ -26,7 +26,7 @@ public sealed partial class ReferencePages {
     /// <summary>Rewrites a function's parameter list to <paramref name="list"/> and updates call sites in place.</summary>
     /// <remarks>Supply a parenthesized list with a colon per parameter and a value for each new argument. Omissions remove parameters. Saves edits even if rechecking finds errors.</remarks>
     public static int Change(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string list, Action<string> say) {
-        var made = new ReferencePages(true);
+        var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             foreach (var d in wrong) say($"{d}");
             return 1;
@@ -117,7 +117,7 @@ public sealed partial class ReferencePages {
 
     /// <summary>Moves declarations with adjacent leading comments, following examples and exclusive helpers. Writes only if affected programs pass rechecking.</summary>
     public static int Move(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string into, Action<string> say) {
-        var made = new ReferencePages(true);
+        var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             foreach (var d in wrong) say($"{d}");
             return 1;
