@@ -12,7 +12,7 @@ They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLM
 | Rule | Puck ABI |
 |---|---|
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9` in order |
-| `float32` arguments | `xmm0`–`xmm7` in order (non-`sim` only) |
+| `float32` arguments | `xmm0`–`xmm7` independently in order (non-`sim` only) |
 | `i128` and `u128` | two integer arguments or results each, low word first; module-internal only (absent from §4 signatures) |
 | [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return address in `rax` and length in `rdx`. |
 | Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, `rdx` holds the presence flag (`bool`). |
@@ -187,8 +187,10 @@ restore foreign state (§2).
 
 The scheduler refuses node takeover (boot reason 3, `NOD09`). The stub
 supports it when `run` returns 1. It closes gates, drains callback pins
-and waits for workers to park or end. Returning 1 parks a worker in the
-stub without a node return address. A worker in `host.wait` still holds one.
+and waits for workers to leave the starting and running states. Returning 1
+parks a worker in the stub without a node return address. A worker in
+`host.wait` still holds one, so the node must park or end workers before
+returning 1.
 
 The stub maps the next plan, checks that its arena fits the first reservation
 and reuses those bytes without migration. It resets gates for registration,
