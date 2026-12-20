@@ -18,7 +18,7 @@ public sealed partial class Lowering {
         Value As(Value a, PType t, ConvertOp op = ConvertOp.Wrap) => a.Type == t ? a :
             Emit(v => new Conversion(v, op, a), "convert", t);
         Value Op(Arith op, Value a, Value b, Mode mode = Mode.Wrap) =>
-            Emit(v => new Binary(v, op, op is Arith.Add or Arith.Sub or Arith.Mul ? mode : Mode.Proved, a, b), "term", a.Type);
+            Emit(v => new Binary(v, op, op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl ? mode : Mode.Proved, a, b), "term", a.Type);
         Value Op(Arith op, Value a, BigInteger b) => Op(op, a, Integer(a.Type, b));
         Value Test(Cmp op, Value a, Value b) => Emit(v => new Compare(v, op, a, b), "test", PType.Bool);
         Value Take(Value condition, Value a, Value b) => Emit(v => new Pir.Select(v, condition, a, b), "choice", a.Type);
@@ -449,9 +449,10 @@ public sealed partial class Lowering {
                 return Op(f.Op == Form.Add ? Arith.Add : Arith.Sub, As(word, type, ConvertOp.Raw), add, wrap ? Mode.Wrap : Mode.Proved);
             }
             // Adding a multiple of whole steps commutes with rounding except at exact half-way ties (D == 2), avoiding runtime division.
-            // An integer is such a multiple too.
+            // An integer is such a multiple too, unless it saturates before the sum does.
             if (t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
-                && f.A is { Op: Form.Read, Leaf.Type.Pir: { } from } && (from == type || f.A.WholeLeaf is not null && from.Lanes == type.Lanes) && f.B.Op == Form.Number) {
+                && f.A is { Op: Form.Read, Leaf.Type.Pir: { } from } && f.B.Op == Form.Number
+                && (from == type || f.A.WholeLeaf is not null && from.Lanes == type.Lanes && Formula.Times(f.A.Bounds, scale).Within(Range.Of(t)))) {
                 var offset = f.B.To(scale);
                 var rounded = offset.Round(f.B.Bounds.Low);
                 if (offset.D != 2 && rounded >= Fixed.Least(t.Kind) && rounded <= Fixed.Max(t.Kind)) {

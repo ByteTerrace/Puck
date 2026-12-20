@@ -44,7 +44,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | Text | Meaning |
 |---|---|
 | `%x = const T lit` | literal value (per lane); `const ptr null` is the only address |
-| `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | [integer and fixed-point arithmetic](arithmetic.md), IEEE floating-point arithmetic. Scalars broadcast. Integer `add sub mul` and `unit64` `add sub` take `.wrap`. Only integers take `.sat`. |
+| `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | [integer and fixed-point arithmetic](arithmetic.md), IEEE floating-point arithmetic. Scalars broadcast. Integer `add sub mul shl` and `unit64` `add sub` take `.wrap`. Only integer `add sub mul` take `.sat`. Without either, the result is proved to fit (§3.3). |
 | `%x = mul.wide %a, %b` / `clmul %a, %b` | exact `u64×u64→u128` or `i64×i64→i128`; carryless `u64×u64→u128` (§3.5) |
 | `%x = crc32 %h, %a` | CRC-32C of a `u32` state and eight bytes more, a `u64` (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `u64` word step with `bool` carry or borrow in and out (§3.5) |
@@ -125,8 +125,15 @@ results for these checks (`PIR13`).
   range or prove the dividend’s lower bound exceeds `MIN`.
 - Require shift counts in `[0, w − 1]` and table indices in `[0, count − 1]`.
 
-The compiler may drop `.sat` or `.wrap` on `add`, `sub` and `mul` when
-the result fits. For fixed-point products check the rounded result.
+An integer `add`, `sub`, `mul` or `shl` without `.wrap` or `.sat` claims that
+the exact result fits its type. For `shl` that is `a × 2^n`, so the shift
+loses neither a bit nor the sign. The back end trusts the claim, the verifier
+does not check it, and the interpreter refuses a result that does not fit
+(`FIX06`). An operation made from another keeps its `.wrap` unless the new one
+is proved by itself.
+
+The compiler may drop `.sat` or `.wrap` on `add`, `sub` and `mul` and
+`.wrap` on `shl` when the result fits. For fixed-point products check the rounded result.
 A single-word product must also fit before scaling, including the
 rounding bias. Prove ranges for `neg`, `abs`, `round` and `floor` and
 the order of integer and fixed-point clamp limits.

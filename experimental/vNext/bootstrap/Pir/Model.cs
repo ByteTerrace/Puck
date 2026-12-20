@@ -76,9 +76,13 @@ public sealed record Const(Value Result, Seq<UInt128> Lanes) : Instr {
 }
 
 public enum Arith { Add, Sub, Mul, Div, Rem, Min, Max, And, Or, Xor, Shl, Shr, Rotl, Rotr }
+/// <summary>
+/// States what becomes of an integer result that does not fit. <c>Proved</c> claims that the exact result fits, so nothing is lost. A left
+/// shift that may lose bits or the sign says <c>Wrap</c>. The interpreter refuses a claim that does not hold.
+/// </summary>
 public enum Mode { Proved, Wrap, Sat }
 
-/// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract and multiply carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
+/// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract, multiply and left shift carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
