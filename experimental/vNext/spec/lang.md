@@ -130,7 +130,7 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `for i in a..b` counts upward in the endpoints' type. Bare whole endpoints
 give `u32`, or `i32` if either is negative. Override with `for i: i8 in -8..8`.
 `while c bound N` tests before each iteration. A counted loop also needs
-`bound N` unless its length is proved small. A bound is a maximum of
+`bound N` unless its length is proved small or it ends at `length(view)`. A bound is a maximum of
 2³² − 1 iterations. Excess work faults before a counted loop starts or
 when a while would continue. A bound can instead have an exit,
 `bound 64 else { return none }`. Its `break` or `continue` targets the

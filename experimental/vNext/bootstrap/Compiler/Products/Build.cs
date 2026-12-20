@@ -34,7 +34,9 @@ public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend 
 /// products (a channel, a vector) composes the same plan.
 /// </summary>
 public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
-    uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports, ulong Time, ulong Stack) {
+    uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports, ulong Stack) {
+    /// <summary>The machine code before it is an image: by it a world's composer reckons its ticks' time.</summary>
+    internal X64.MachineCode? Machine { get; init; }
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     public Module? Pir { get; init; }
@@ -147,8 +149,8 @@ public static class Builder {
             var passes = symbol.Passes.Zip(shaders, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
-                symbol.Imports.ToArray(), symbol.Tick is null ? 0 : Time("tick"), code.Functions.Select(f => f.Stack).DefaultIfEmpty(0UL).Max()) {
-                Bytes = bytes, Pir = pir, Code = image, Symbol = symbol, Implements = implemented?.Name,
+                symbol.Imports.ToArray(), code.Functions.Select(f => f.Stack).DefaultIfEmpty(0UL).Max()) {
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, Symbol = symbol, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });

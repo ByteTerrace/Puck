@@ -11,7 +11,7 @@ public enum Uses {
 }
 
 /// <summary>How long after its inputs an instruction's result is there, where it may run, for how many cycles it holds that place, and how many of the five that start in a cycle it counts for.</summary>
-public readonly record struct Form(int Latency, int Places, Uses Uses, int Holds = 1, int Counts = 1);
+public readonly record struct Timing(int Latency, int Places, Uses Uses, int Holds = 1, int Counts = 1);
 
 /// <summary>An instruction of ours, read back from its bytes (Intel SDM vol. 2, "Instruction Format").</summary>
 public readonly record struct Instruction(int At, int Next, int Map, int Opcode, int Prefix, bool Wide, int Reg, int First, int Rm, bool Memory, int Base, int Index, int Scale, long Disp, long Immediate, int Size) {
@@ -101,7 +101,7 @@ public sealed class Zen2 {
     const Uses Into = Uses.RmIn | Uses.RegOut, Both = Into | Uses.RegIn, Set = Uses.Sets, Packs = Both | Uses.Vectors;
 
     /// <summary>An instruction's form. One that the assembler learns to write needs its row here, or the compiler stops.</summary>
-    public static Form Of(in Instruction i) => (i.Map, i.Opcode) switch {
+    public static Timing Of(in Instruction i) => (i.Map, i.Opcode) switch {
         (0, 0x33) when !i.Memory && i.Reg == i.Rm => new(1, Alu, Uses.RegOut | Set),
         (0, < 0x40) => Whole(i.Opcode >> 3, (i.Opcode & 2) != 0 ? Both : Uses.RegIn | Uses.RmIn | Uses.RmOut),
         (0, 0x80 or 0x81 or 0x83) => Whole(i.Extension, Uses.RmIn | Uses.RmOut),
@@ -122,8 +122,8 @@ public sealed class Zen2 {
         (0, 0xF6 or 0xF7) => i.Extension switch {
             0 => new(1, Alu, Uses.RmIn | Set), 2 => new(1, Alu, Uses.RmIn | Uses.RmOut), 3 => new(1, Alu, Uses.Changes),
             4 or 5 => new(3, One, Uses.RmIn | Uses.AxIn | Uses.AxOut | Uses.DxOut | Uses.Later | Set, 1, 2),
-            // Fourteen cycles and one for each two bits of the quotient: this is for one of 24 bits, or 31 at most in half a register.
-            _ => i.Wide ? new(22, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 22, 2) : new(22, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 22, 2),
+            // Fourteen cycles and one for each two bits of the quotient: this is for one of 16 bits. One of 62 takes 44.
+            _ => new(22, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 22, 2),
         },
         (0, 0xF9) => new(1, Alu, Uses.CarryOut),
         (0, 0xFF) => new(0, Jumps, Uses.RmIn, 1, 2),
@@ -191,8 +191,8 @@ public sealed class Zen2 {
     };
 
     /// <summary>The forms of a stretch. A compare or a test and the jump after it are one to the processor, and run where jumps do.</summary>
-    public static Form[] Of(ReadOnlySpan<Instruction> steps) {
-        var forms = new Form[steps.Length];
+    public static Timing[] Of(ReadOnlySpan<Instruction> steps) {
+        var forms = new Timing[steps.Length];
         for (var k = 0; k < steps.Length; k++) {
             forms[k] = Of(steps[k]);
             if (k > 0 && steps[k].IsConditional && steps[k - 1] is { Map: 0 } c && (c.Opcode < 0x40 ? c.Opcode >> 3 == 7 : c.Opcode is 0x80 or 0x81 or 0x83 && c.Extension == 7 || c.Opcode is 0x84 or 0x85 || c.Opcode is 0xF6 or 0xF7 && c.Extension == 0)) {
@@ -203,7 +203,7 @@ public sealed class Zen2 {
     }
 
     /// <summary>One of the eight that share their encodings: add, or, adc, sbb, and, sub, xor, cmp.</summary>
-    static Form Whole(int op, Uses uses) => new(1, Alu, (op == 7 ? uses & ~(uses.HasFlag(Uses.RegOut) ? Uses.RegOut : Uses.RmOut) : uses) | (op is 2 or 3 ? Uses.CarryIn : 0) | Set);
+    static Timing Whole(int op, Uses uses) => new(1, Alu, (op == 7 ? uses & ~(uses.HasFlag(Uses.RegOut) ? Uses.RegOut : Uses.RmOut) : uses) | (op is 2 or 3 ? Uses.CarryIn : 0) | Set);
 
     static Uses Condition(int opcode) => (opcode & 14) switch { 2 => Uses.CarryIn, 6 => Uses.CarryIn | Uses.FlagsIn, _ => Uses.FlagsIn };
 
@@ -211,7 +211,7 @@ public sealed class Zen2 {
 
     /// <summary>The cycles that a run has been moved on by, beside which all others count.</summary>
     public ulong Past;
-    long now, retired;
+    long now, retired, taken = -1;
     int started, order, writes, stores;
     readonly long[] ready = new long[34], ended = new long[Under], wrote = new long[Written], queue = new long[64], busy = new long[Window];
     /// <summary>What the registers and the stack hold, by which addresses are told apart.</summary>
@@ -316,20 +316,19 @@ public sealed class Zen2 {
     }
 
     /// <summary>Runs one instruction after all before it.</summary>
-    public void Run(in Instruction i, in Form f) {
+    public void Run(in Instruction i, in Timing f) {
         var uses = f.Uses;
         var (reg, rm, first) = (uses.HasFlag(Uses.RegVector) ? 16 + i.Reg : i.Reg, uses.HasFlag(Uses.RmVector) ? 16 + i.Rm : i.Rm, uses.HasFlag(Uses.Vectors) ? 16 + i.First : i.First);
         var stack = i.Map == 0 ? i.Opcode is >= 0x50 and < 0x58 || i.IsCall ? -8 : i.Opcode is >= 0x58 and < 0x60 || i.IsReturn ? 8 : 0 : 0;
-        var counts = f.Counts;
-        Start(counts);
+        Start(f.Counts);
         var (places, spot) = (f.Places, 0);
         if (places is > 0 and <= Alu) {
             (places, spot) = Queue(places);
-            Held(queue[spot], counts);
+            Held(queue[spot], f.Counts);
         }
         var writesWhole = (uses & (Uses.RegOut | Uses.RmOut | Uses.AxOut)) != 0 && !(i.Memory && !uses.HasFlag(Uses.RegOut));
         if (writesWhole) {
-            Held(wrote[writes % Written], counts);
+            Held(wrote[writes % Written], f.Counts);
         }
         var (start, inputs) = (now, 0L);
         void In(Uses use, int r) {
@@ -411,7 +410,6 @@ public sealed class Zen2 {
         }
         taken = now;
     }
-    long taken = -1;
 
     /// <summary>
     /// When a word from memory is there. One that was just stored by the same registers and distance is the stored register itself; by other

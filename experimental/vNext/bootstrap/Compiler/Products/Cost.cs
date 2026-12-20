@@ -12,7 +12,7 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
     /// <summary>The code of what is imported, where it is at hand: a call then runs through it as through one of its own.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>A stretch that only its end leaves, with the stretches that may follow.</summary>
-    sealed record Block(Instruction[] Steps, Form[] Forms, int Jumps, int Falls);
+    sealed record Block(Instruction[] Steps, Timing[] Forms, int Jumps, int Falls);
     sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
     /// <summary>A jump that leaves a loop, or does not, by a compare of what is not known.</summary>
     readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves);
@@ -35,7 +35,7 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
     const int Returned = -1;
     /// <summary>Of a callee that is longer than the processor looks ahead, the time is found once.</summary>
-    const ulong Long = 2000;
+    const ulong Long = 500;
     /// <summary>So many turns or more are no count that anybody gave, but a counter's whole range.</summary>
     const ulong Nobody = uint.MaxValue;
 

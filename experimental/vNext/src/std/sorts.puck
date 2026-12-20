@@ -27,7 +27,7 @@ fn digit(key: u64, place: u64 in 0..8) -> u64 in 0..256 { return (key >> (place 
 // Where each digit's things begin, and then one walk forward, so that what lower digits put in order stays so.
 fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], place: u64 in 0..8) -> bool {
   let starts = stack([u64; 256])
-  for i in 0..length(keys) bound 4294967295 {
+  for i in 0..length(keys) {
     let d = digit(key = keys[i], place = place)
     starts[d] = wrap(starts[d] + 1)
   }
@@ -37,7 +37,7 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], place: u64 in 0.
     starts[d] = sum
     sum = wrap(sum + count)
   }
-  for i in 0..length(keys) bound 4294967295 {
+  for i in 0..length(keys) {
     let d = digit(key = keys[i], place = place)
     let at = starts[d]
     starts[d] = wrap(at + 1)

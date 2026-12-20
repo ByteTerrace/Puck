@@ -37,16 +37,18 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entry's state declares `worlds: [T; N]`,
 `N` equals `max worlds` (`W011`). World plans with node limits or pools are refused (`BUD06`).
 
-**Tick time.** Estimate the longest path in picoseconds using the Deck
-[costs](../bootstrap/Compiler/Products/Cost.cs) per result or stored lane.
-Charge a test plus the dearer arm, `bound × (body + turn)` per loop and
-argument costs plus body time for direct calls. Foreign and indirect calls
-charge only their arguments. Saturate sums and products at `u64.MAX`.
-This estimate assumes hot memory and predicted branches. It cannot refuse a plan.
+**Tick time.** Run the tick's machine code through a [model of the Deck's
+Zen 2](../bootstrap/Compiler/X64/Zen2.cs) in whole cycles of 2/7 ns. Where ways
+meet, the later goes on. A compare whose sides are known takes its one way. A loop
+[runs](../bootstrap/Compiler/Products/Cost.cs) until its turns take alike, then its
+count is multiplied: the length its caller gave, or its bound. Calls run through,
+into other modules as the plan binds them. Foreign and indirect calls charge only
+the call. Saturate at `u64.MAX`. The model assumes memory in the first cache and
+jumps guessed right. It cannot refuse a plan.
 
 **Frame operations.** Count five commands per pass (begin, bind, push, draw, end).
 **Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee. Charge foreign and indirect
-calls 64 KiB. For time and stack, charge an import `2^class`, rounding the cost or
+calls 64 KiB. In an interface's time and in every stack, charge an import `2^class`, rounding the cost or
 declared ceiling up to a power of two (minimum 1).
 
 ## 3. The CPU need
