@@ -319,12 +319,13 @@ public sealed partial class Lowering {
 
         // n / D for a constant D and a pair n, or null where the range leaves no room. An even number of D and the half are added first, so
         // nothing has a sign, the quotient stays as odd as it is, and a tie is what leaves no rest.
-        Number? ByPair(Number n, Range of, BigInteger d, bool floor) {
+        Number? ByPair(Number n, Range of, BigInteger d, bool floor, bool asked) {
             var twice = of.Low < 0 ? (-of.Low + 2 * d - 1) / (2 * d) : 0;
             var add = 2 * twice * d + (floor ? 0 : d / 2);
             if (d > ulong.MaxValue || of.High + add > UInt128.MaxValue) return null;
             var sum = Op(Arith.Add, As(n.Low, U128), add);
-            var u = Emit(v => new Prove(v, sum, 0, of.High + add, false), "above", U128);
+            // A choice without arithmetic is worked out before its condition is asked, and then its range is not proved: what comes is thrown away.
+            var u = asked ? Emit(v => new Prove(v, sum, 0, of.High + add, false), "above", U128) : sum;
             var q = Op(Arith.Div, u, d);
             if (!floor && d.IsEven) {
                 var tie = Test(Cmp.Eq, As(u, U64), Op(Arith.Mul, As(q, U64), d));  // the rest fits a word, so the lower ones tell
@@ -511,7 +512,7 @@ public sealed partial class Lowering {
                 var constant = !root && divisors is null && !step.D.IsPowerOfTwo;
                 var quick = constant ? ByFraction(n, f.Bounds, step, floor) : null;
                 if (quick is null) n = Scale(n, step.N, unsignedPair ? 128 : bits);
-                if (constant && bits == 128) quick ??= ByPair(n, Formula.Times(f.Bounds, step.N), step.D, floor);
+                if (constant && bits == 128) quick ??= ByPair(n, Formula.Times(f.Bounds, step.N), step.D, floor, f.Counts);
                 Number result;
                 if (quick is { } whole) result = whole;
                 else if (root) result = Root(n, step.D, f.Bounds.High * step.N / step.D);
