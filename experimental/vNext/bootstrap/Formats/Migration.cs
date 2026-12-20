@@ -284,7 +284,7 @@ public static class Derive {
             matched.Add(oi);
             var ob = old.Blocks[oi];
             foreach (var alias in ob.Was)
-                Lineage(nb.Was.Contains(alias), nb.Key, alias, $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
+                Lineage(nb.Key == alias || nb.Was.Contains(alias), nb.Key, alias, $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
             if (ob.Layout == nb.Layout) {
                 ops.Add(new MigrationOp.CopyBytes(ob.Offset, nb.Offset, nb.Size));
                 continue;
@@ -316,8 +316,10 @@ public static class Derive {
         public void Struct(StructType o, int oAt, StructType n, int nAt, string path, List<string> dropped) {
             var (_, _, oOff) = Measure.Struct(o, rule);
             var (_, _, nOff) = Measure.Struct(n, rule);
+            // A name that a field has again is that field's, as it is in a save that held it under that name.
+            bool Again(string key) => n.Fields.Any(f => f.Key == key);
             foreach (var r in o.Retired) {
-                Lineage(n.Retired.Contains(r), $"{instance}/{Join(path, r)}", r, $"field '{Join(path, r)}' disappeared but its key is not retired; add '{r}' to the struct's retired keys, or keep the field");
+                Lineage(n.Retired.Contains(r) || Again(r), $"{instance}/{Join(path, r)}", r, $"field '{Join(path, r)}' disappeared but its key is not retired; add '{r}' to the struct's retired keys, or keep the field");
             }
             var used = new HashSet<int>();
             for (var i = 0; i < n.Fields.Count; i++) {
@@ -332,7 +334,7 @@ public static class Derive {
                     continue;  // each tick brings its command, so a seat of another kind begins empty
                 }
                 foreach (var alias in o.Fields[j].Was)
-                    Lineage(f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                    Lineage(f.Key == alias || f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
@@ -341,7 +343,7 @@ public static class Derive {
                 }
                 var key = o.Fields[j].Key;
                 foreach (var k in o.Fields[j].Was.Prepend(key))
-                    Lineage(n.Retired.Contains(k), $"{instance}/{Join(path, k)}", k, $"field '{Join(path, k)}' disappeared but its key is not retired; add '{k}' to the struct's retired keys, or keep the field");
+                    Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"field '{Join(path, k)}' disappeared but its key is not retired; add '{k}' to the struct's retired keys, or keep the field");
                 var removed = $"{instance}/{Join(path, key)}";
                 if (!dropped.Contains(removed)) dropped.Add(removed);
             }
@@ -490,7 +492,7 @@ public static class Derive {
             foreach (var v in o.Values.Concat(o.Retired)) {
                 var heir = n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key));
                 Lineage(heir is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"'{Join(path, v.Key)}' is gone, and the world that runs may hold it; say what it is now, 'from {v.Key}' behind the name that takes its place");
-                foreach (var alias in v.Was.Where(w => !heir!.Was.Contains(w))) {
+                foreach (var alias in v.Was.Where(w => heir!.Key != w && !heir.Was.Contains(w))) {
                     Lineage(false, $"{instance}/{Join(path, heir!.Key)}", alias, $"'{Join(path, heir.Key)}' lost the earlier name '{alias}'; keep it behind 'from'");
                 }
                 var (to, bare) = (heir!, heir!.Bare.Contains(v.Key));
