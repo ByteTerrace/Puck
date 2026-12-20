@@ -395,9 +395,12 @@ public static partial class FrontLaws {
         Assert.True(before.All is [{ Code: "R001" } refused] && refused.Message.Help!.Contains("else", StringComparison.Ordinal), $"a part that leaves its type before an `else` must be refused with R001: {string.Join('\n', before.All)}");
         // Every piece of code in it, which leaves out words such as `else`.
         var offered = System.Text.RegularExpressions.Regex.Matches(before.All[0].Message.Help!, "`([^`]*[(*][^`]*)`").Select(m => m.Groups[1].Value).ToList();
-        Assert.True(offered.Count >= 2, $"the help must write its ways out: {before.All[0].Message.Help}");
+        Assert.True(offered.Count >= 3 && offered.Any(w => w.StartsWith("let ", StringComparison.Ordinal)), $"the help must write its ways out, a `let` of its own among them: {before.All[0].Message.Help}");
         foreach (var way in offered) {
-            var after = Compile(Inside.Replace("max(a * b, c)", $"max({way}, c)", StringComparison.Ordinal));
+            // A `let` of its own stands before, with an `else` that returns, and its name takes the part's place.
+            var after = Compile(way.StartsWith("let ", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.Match(way, @"^let (\w+)") is { Success: true } named
+                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("max(a * b, c)", $"max({named.Groups[1].Value}, c)", StringComparison.Ordinal)
+                : Inside.Replace("max(a * b, c)", $"max({way}, c)", StringComparison.Ordinal));
             Assert.True(after.All is [], $"the help offers `{way}`, which is refused: {string.Join('\n', after.All)}");
         }
         Console.WriteLine($"front/refused: {Cases.Length} cases");

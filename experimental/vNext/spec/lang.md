@@ -594,8 +594,9 @@ Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + fou
 only the final result must fit the operands’ type. In `half * (a + b)`
 with `half: fixed64`, the integer sum must fit `fixed64`.
 Failure takes the `else` branch. Only the whole value may leave its type. A product
-inside a call, as in `min(a * b, 3)`, needs `sat` or `wrap`, or the whole in a wider type. Lanes of a
-vector still require proof, except inside `sum`.
+inside a call, as in `min(a * b, 3)`, needs a `let` of its own with an `else`, as
+`let product: i32 = a * b else { return 7 }`, or `sat` or `wrap`, or the whole in a wider type.
+Lanes of a vector still require proof, except inside `sum`.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,
   vector, view, enum or struct without arrays. Another function returning

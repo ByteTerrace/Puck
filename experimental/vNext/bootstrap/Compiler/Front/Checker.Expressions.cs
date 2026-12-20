@@ -1989,7 +1989,8 @@ public sealed partial class Checker {
             if (mode == Mode.Proved && !exact.Within(full)) {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
                 var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
-                // Before an `else` only the whole value may fail. Offer as code only what compiles in its place: a part in a wider type would clash with its neighbours.
+                // Before an `else` only the whole value may fail. Offer as code only what compiles: the part under a typed `let` of its own with an `else`,
+                // or `sat` or `wrap` in its place. A part in a wider type would clash with its neighbours.
                 var inside = failing is not null && !vector && where != Where.Shader;
                 // Stopping at 0 suits countdown timers; past the upper end only the author knows the intent.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
@@ -2004,7 +2005,7 @@ public sealed partial class Checker {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
                     Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
                         : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
-                        : inside ? $"Only the whole value may leave its type before an `else`. Choose how to handle overflow with `sat({Text(all)})` or `wrap({Text(all)})`, or compute the whole in a wider type."
+                        : inside ? $"Only the whole value may leave its type before an `else`. For overflow to take a branch, give the {word} its own: `let {word}: {t} = {Text(all)} else {{ ... }}`. Or choose `sat({Text(all)})` or `wrap({Text(all)})`, or compute the whole in a wider type."
                         : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word} write `{exactly}`. " : "")}Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
