@@ -40,6 +40,7 @@ static class Joins {
             Accumulate(at);
             Update(at);
             Without(at);
+            Halved(at);
             foreach (var (slot, swap) in Slots(ops[at])) {
                 Take(at, slot, swap);
             }
@@ -170,6 +171,24 @@ static class Joins {
                 gone.Add(op);
                 ops[at] = new Operation(Code.Update, [], [store.Uses[0], other, .. store.Uses[2..]]) { Kind = store.Kind, Arith = op.Arith };
                 return;
+            }
+        }
+
+        // A 32-bit instruction reads the lower half alone, whatever lies above it: no word is cut to a u32 for it first.
+        void Halved(int at) {
+            if (ops[at] is not { Code: Code.Arith, Kind: Kind.U32, Mode: not Mode.Sat, Arith: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor } o) {
+                return;
+            }
+            for (var slot = 0; slot < 2; slot++) {
+                if (Giver(at, ops[at].Uses[slot]) is { } i && ops[i] is { Code: Code.Convert, ConvertOp: ConvertOp.Wrap, Kind: Kind.U32, From: Kind.I32 or Kind.I64 or Kind.U64 } cut && cut.Uses[0].IsRegister
+                    && !ops.Skip(i + 1).Take(at - i - 1).Any(x => x.Defines.Contains(cut.Uses[0].Register))) {
+                    gone.Add(cut);
+                    var uses = ops[at].Uses.ToArray();
+                    uses[slot] = cut.Uses[0];
+                    var number = ops[at].Number;
+                    ops[at] = ops[at].With(uses);
+                    ops[at].Number = number;
+                }
             }
         }
 

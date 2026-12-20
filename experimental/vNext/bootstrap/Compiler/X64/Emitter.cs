@@ -596,9 +596,14 @@ public sealed partial class Emitter {
                     FloatCompare(o);
                     break;
                 }
-                var (c, d) = (Compared(o), Target(o.Defines[0], Rax));
-                a.SetByte(c, Rax);
-                a.Extend(d, Rax, 1, false);
+                var d = Target(o.Defines[0], Rax);
+                if (d != Rax && !o.Uses.Any(u => In(u, d))) {
+                    a.Zero(d);  // and then only its low byte is written
+                    a.SetByte(Compared(o), d);
+                } else {
+                    a.SetByte(Compared(o), Rax);
+                    a.Extend(d, Rax, 1, false);
+                }
                 Write(o.Defines[0], d);
                 break;
             }
