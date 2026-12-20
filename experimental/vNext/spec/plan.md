@@ -120,7 +120,7 @@ At tick `t` the node follows this order.
 1. If `TickInput_t` proposes a switch to plan `B`, run §6's migration in a fresh arena and adopt `B`. On a
    refusal (`PLN20`), keep the running plan, drop `TickInput_t`'s `B`-indexed records for neutral input, and report
    (`spec/input.md` §6).
-2. Save the previous present half from the chosen arena. Copy each `prev` source into its `_world` shadow.
+2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
 4. In schedule order call `tick(self, env)` where present. Schedule writers before readers and break ties by key.
    A same-tick cycle needs a `prev` read (`PLN07`). `puckc` currently binds only seats and sampled inputs, so sorts by key.

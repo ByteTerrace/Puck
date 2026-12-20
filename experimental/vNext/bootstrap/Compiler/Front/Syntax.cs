@@ -10,7 +10,7 @@ public enum SyntaxKind : byte {
     Interface, InterfaceFunction, Cost,
     Example, Block, Let, Var, Bindings, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Discard, Call, Value,
     Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Part, Group, List,
-    NamedType, ArrayType, ViewType, ReferenceType, MaybeType,
+    NamedType, RangedType, ArrayType, ViewType, ReferenceType, MaybeType,
     Missing, Error,
 }
 

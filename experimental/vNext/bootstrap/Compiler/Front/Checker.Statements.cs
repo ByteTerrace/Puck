@@ -72,10 +72,26 @@ public sealed partial class Checker {
         }
         var type = Ty.FromLayout(old.Type);
         var read = $"old.{old.Key}";
-        if (Same(type, f.Variable.Type)) {
+        return Carry(type, f.Variable.Type, read);
+    }
+
+    static string Carry(Ty type, Ty to, string read) {
+        if (to is Ty.Plain p) {
+            if (type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
+            if (p.Limits is not null) return p.Clamp(Carry(type, p.Bare, read));
+        }
+        if (Same(type, to)) {
             return read;
         }
-        if (f.Variable.Type is Ty.Enum now) {
+        if (type is Ty.Record before && to is Ty.Record after) {
+            var parts = after.Members.Select(m => {
+                var old = before.Members.FirstOrDefault(o => m.Name == o.Name || m.Was.Contains(o.Name));
+                var value = old is null ? Zero(m.Type) : Carry(old.Type, m.Type, $"{read}.{old.Name}");
+                return $"{m.Name} = {value}";
+            });
+            return $"{after}({string.Join(", ", parts)})";
+        }
+        if (to is Ty.Enum now) {
             var (number, whole) = (type is Ty.Enum ? $"{type.Held}({read})" : read, type.Held);
             if (whole is not { IsInt: true, IsVector: false }) {
                 return Zero(now);
@@ -85,10 +101,10 @@ public sealed partial class Checker {
             var moved = type is Ty.Enum old2 ? old2.Values.Select(v => (v.Number, Now: now.Successor(v.Name))).Where(v => v.Now is not null && v.Now.Number != v.Number).ToList() : [];
             return string.Concat(moved.Select(v => $"if {number} == {v.Number} then {now}.{v.Now!.Name} else ")) + $"{now}({fits})";
         }
-        if (type is Ty.Enum numbers && f.Variable.Type.Scalar is { IsInt: true } plain) {
+        if (type is Ty.Enum numbers && to.Scalar is { IsInt: true } plain) {
             return Range.Of(numbers.Whole).Within(Range.Of(plain)) ? $"{plain}({read})" : $"sat({plain}({read}))";
         }
-        if (type.Pir is { } a && f.Variable.Type.Pir is { } b && a.Lanes == b.Lanes) {
+        if (type.Pir is { } a && to.Pir is { } b && a.Lanes == b.Lanes) {
             if (a.IsFixed && b.IsInt) {
                 return b.Kind == Kind.I64 ? $"round({read})" : $"sat(round({read}))";
             }
@@ -97,19 +113,34 @@ public sealed partial class Checker {
                 return Range.Of(a).Within(Range.Of(b)) ? cast : $"sat({cast})";
             }
         }
-        return ConvertText(type, f.Variable.Type, read);
+        return ConvertText(type, to, read);
     }
 
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
-        var lines = symbol.Fields.Select(f => {
-            if (!f.Variable.Type.InPlace) return $"  {f.Variable.Name} = {Carried(f, symbol, previous)}";
-            var old = previous.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
-            return f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.InPlace && Same(Ty.FromLayout(b.Element), a.Element)
-                ? $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = old.{old.Key}[i] }}"
-                : $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
-        });
+        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
+            if (Same(from, to)) yield break;
+            if (to is Ty.Array a && from is Ty.Array b) {
+                var i = depth == 0 ? "i" : $"i{depth}";
+                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1))
+                    yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
+            } else if (to is Ty.Record r && from is Ty.Record old && r.InPlace) {
+                foreach (var m in r.Members) {
+                    if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o)
+                        foreach (var line in InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth)) yield return line;
+                }
+            } else if (!to.InPlace) {
+                yield return $"{target} = {Carry(from, to, read)}";
+            }
+        }
+        var lines = new List<string>();
+        foreach (var f in symbol.Fields) {
+            var name = f.Variable.Name;
+            if (!f.Variable.Type.InPlace) lines.Add($"  {name} = {Carried(f, symbol, previous)}");
+            else if (previous.Root.Fields.FirstOrDefault(x => x.Key == name || f.Was.Contains(x.Key)) is { } old)
+                lines.AddRange(InPlace(f.Variable.Type, Ty.FromLayout(old.Type), name, $"old.{old.Key}", 0).Select(line => "  " + line));
+        }
         return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
     }
 
@@ -368,7 +399,7 @@ public sealed partial class Checker {
             if (name.Text is "_" or "") {
                 continue;
             }
-            var local = new Variable(name.Text, part.Type, VariableKind.Local, name.Span) { Mutable = s.Kind == SyntaxKind.Var };
+            var local = new Variable(name.Text, part.Type.Bare, VariableKind.Local, name.Span) { Mutable = s.Kind == SyntaxKind.Var };
             Introduce(local);
             mine.Add(local);
             flow.Assign(local);
@@ -437,7 +468,7 @@ public sealed partial class Checker {
     }
 
     Store Written(Place p, Expr value) {
-        if (p.Type.Scalar is { IsFloat: false }) {
+        if (p.Type.Pir is { IsFloat: false }) {
             Become(p, value);
         } else if (p.Type is Ty.View { Count: null } && p.Count == 2) {
             var (length, whole) = (new Place(p.Root, p.Leaf + 1, 1, -1, Ty.U64), value);
@@ -481,8 +512,9 @@ public sealed partial class Checker {
             Bind(right, null);
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
-        if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref { Target.InPlace: true }) {
-            return Copied(Bind(left, null), left, right);
+        if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref) {
+            var destination = BindPlace(left, null);
+            return destination is MemoryRead place ? Remember(place, left, right) : Copied(destination, left, right);
         }
         var target = Target(left, s);
         var value = Bind(right, target?.Type);
@@ -571,7 +603,6 @@ public sealed partial class Checker {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
-                _ when v.Type is Ty.Ref => $"'{name}' is a reference, which names one struct for good; assign that struct's members",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
             return null;
@@ -586,7 +617,7 @@ public sealed partial class Checker {
                 Noted(m.Span, r, part, Uses.Reads);
                 place = new Place(v, place.Leaf + r.Members.Take(i).Sum(x => x.Type.Leaves.Count()), r.Members[i].Type.Leaves.Count(), -1, r.Members[i].Type);
             } else if (place.Type.Pir is { IsVector: true } vec && part.Length == 1 && "xyzw".IndexOf(part[0]) is >= 0 and var lane && lane < vec.Lanes) {
-                place = new Place(v, place.Leaf, 1, lane, new Ty.Plain(vec.Element));
+                place = new Place(v, place.Leaf, 1, lane, ((Ty.Plain)place.Type).Lane);
             } else {
                 var names = place.Type is Ty.Record q ? q.Members.Select(x => x.Name).ToList() : place.Type.Pir is { IsVector: true } w ? [.. "xyzw"[..w.Lanes].Select(c => c.ToString())] : [];
                 Error("N010", m.Span, $"{place.Type} has no member '{part}'" + (names.Count == 0 ? "" : $"; it has {string.Join(", ", names)}"), names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));
@@ -797,11 +828,12 @@ public sealed partial class Checker {
             }
             return null;
         }
-        var trips = end.Range.High - first.Range.Low;
+        var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
+        var trips = end.Range.High - first.Range.Low + extra;
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
-            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High is var least && least > bound) {
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High + extra is var least && least > bound) {
                 Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
                 return null;
             }
@@ -819,7 +851,7 @@ public sealed partial class Checker {
             var wide = first.Type.Scalar is { IsSigned: true, Width: < 64 };
             Expr As(Expr e) => wide ? new Cast(Ty.I64, ConvertOp.Convert, e) : e;
             asked = [one, other];
-            asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound))), Past(s, nth, result), Seq<Statement>.Empty));
+            asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound - extra))), Past(s, nth, result), Seq<Statement>.Empty));
         } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
             Otherwise(s.Nodes[^2], result);
         }
@@ -832,14 +864,14 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
+        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
-        Learn(new Read(Whole(counter)), 1, new Read(Whole(stop)));
+        Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;
         Retire(counter);
         this.before = asked;
-        return new Count(counter, first, end, bound, statements);
+        return new Count(counter, first, end, bound, statements, extra != 0);
     }
 
     Statement? While(Syntax s, Ty result) {

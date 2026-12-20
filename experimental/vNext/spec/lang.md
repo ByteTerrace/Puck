@@ -132,6 +132,32 @@ tick {
 }
 ```
 
+**Ranges.** Write `speed: fixed64x3 in -300..=300` to bound each lane. A whole or fixed number can have constant ends on a field,
+member, parameter, result, `let`, `var` or array element. In types, loops and slices, `a..b` stops before `b` and `a..=b` includes it.
+
+```puck
+module Ranges
+fn slot_of(n: u32) -> u32 in 0..8 { return n % 8 }
+
+fn fill(cells: &[u8 in 0..20; 8], last: u32 in 0..8) {
+  for i in 0..=last { cells[i] = u8(i) }
+}
+example {
+  let cells = stack([u8 in 0..20; 8])
+  let leader = slot_of(n = 15)
+  fill(cells = cells, last = leader)
+  cells[leader] == 7
+  length(cells[0..=leader]) == 8
+}
+```
+
+A read gives the ordinary number with the promised bounds. The compiler proves each write, including arguments and returns, after rounding. Empty ranges are errors.
+For fixed numbers and vectors, `a + (b - a) * t` stays between `a` and `b` when `t` lies in `0..=1`.
+When a value might fall outside, write `clamp(value, low, high)` or give the assignment an `else` that leaves (§11).
+The fix keeps a whole index inside its range, as in `turn = min(turn + 1, 3)`. For a fixed range missing only its upper end it suggests `..=`.
+A read-only view can take elements with a tighter range. Writable views and references require the same bounds.
+Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` and foreign code must uphold the promises they make.
+
 - **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `unit64`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
   In either order a bare decimal takes the other number’s lane type (`fixed64`, `fixed32`, `unit64` or `float32`, refused beside whole numbers), except that a `unit64` factor takes a `fixed64` partner when the product is required to be `fixed64`.
@@ -160,7 +186,7 @@ tick {
   waits for another thread, is `while c unbounded`; that is node code, which no tick, shader or example has. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
-  inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
+  inside its table. Ranges come from declarations, loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
   low bits (of everything inside it) and `sat(a + b)` saturates the one operation. For the least signed integer, `sat(-x)` and `sat(abs(x))`
   both give the greatest, lane by lane. Both forms require a whole-number result, except that `wrap` also takes `unit64`.
   Fixed arithmetic already saturates. Neither form applies to a float result.
@@ -364,6 +390,8 @@ Arrays of one type, and structs that hold some, copy by `a = b` and compare by `
 length among them (§11): `plan.name = stick`, `own = data[0..32] else { return }`, `row.identity = identity`. What has a view or a stream
 in it is not copied so, and what has a float, a vector, an address or a gap in it is not compared. No array is a value otherwise: none is
 kept in a `let`, passed or returned.
+A bounded number can begin at zero if its range includes zero. Otherwise give the field or member a default before using it in state or an array.
+A reference lets `to = from` replace the whole struct, including its arrays.
 Read and assign elements and members in order. Each read sees earlier writes, including through a view.
 
 ```puck
@@ -389,9 +417,10 @@ The usual arithmetic rules apply, including saturation of fixed numbers and expl
 `for i in 0..length(fish)` costs the same as `0..64`. A tick passes `fish[..]` to `[Fish]` for reading or `&[Fish]` for writing.
 Without a requested type it only reads. `&fish[..]` explicitly requests writing.
 
-On edit the composer keeps unchanged arrays and extends them with zeroes, applying the usual element conversions
+On edit the composer keeps unchanged arrays and extends them with their initial values, applying the usual element conversions
 where possible (`layout.md` §7). Shrinking or changing an element incompatibly requires a `migrate`. It reads only
-the old state. Stores override the derived bytes in order. Parts with no derived value start at zero.
+the old state. Stores override the derived bytes in order. Parts with no derived value start at their defaults.
+Widening a range carries its values over. Narrowing one needs a migration such as `speed = clamp(old.speed, -200, 200)`.
 For example, after reducing the school to 32 and adjusting the tick, this keeps the first half. The unchanged depth grid carries over.
 
 ```puck
@@ -609,7 +638,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
   checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both require a raw module.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
-  including `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
+  including `b`, `v[a..=b]` includes `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
   or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of a view of whole numbers, `[u8]` most often (one that writes, for `store`), at any address:
   a whole number or vector of them, an enum or a set, and nothing that some bytes are not, as a struct, a `bool`, a fraction, an address or a view.
 - **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue`
@@ -622,7 +651,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
-  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter is below the end it began with, and what
+  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter stays within the original bounds, and what
   is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
   nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing.
 - **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
@@ -712,6 +741,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `T034` | an operation on a `u64x4` that no instruction does to all four |
+| `T035` | a range on something other than a whole or fixed number |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; `shown` of what is no state; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
@@ -721,6 +751,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound, or always longer than it; a cost over its interface's bound |
 | `R011` `R012` `R013` | an access not proved to lie in a view; a part that may end before it begins; a call that would take a `u64x4` apart |
 | `R014` | a fixed square root whose argument may be negative |
+| `R015` | an empty range or a write that might exceed the declared bounds |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
 | `A010` `A011` | a `match` that says nothing for a name of its enum; an `else` after a value that goes on |

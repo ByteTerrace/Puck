@@ -270,21 +270,21 @@ fn reclaim() {
 }
 
 fn all_saw(epoch: u64) -> bool {
-  for i in 0..workers() bound 64 {
+  for i in 0..workers() {
     let w = &Worker(worker_at(i = i))
     if add(u32, address(w.phase), 0) < u32(Phase.parked) and add(u64, address(w.seen), 0) < epoch { return false }
   }
   return true
 }
 
-fn workers() -> u32 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
+fn workers() -> u32 in 0..=64 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
 
-fn worker_at(i: u32) -> ptr { return Run(address(run)).workers + u64(i & 63) * size(Worker) }
+fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + u64(i) * size(Worker) }
 
 // The calling stub thread's record, or null for the thread that runs run.
 fn me() -> ptr {
   let id = Os.thread_id()
-  for i in 0..workers() bound 64 {
+  for i in 0..workers() {
     let record = worker_at(i = i)
     if add(u64, address(Worker(record).thread), 0) == id { return record }
   }
@@ -389,7 +389,7 @@ export fn begin(mapping: ptr, code: u32, block: ptr) {
 export fn swap_begin() {
   Gates.close_all()
   while Gates.pinned() != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
-  for i in 0..workers() bound 64 {
+  for i in 0..workers() {
     let w = &Worker(worker_at(i = i))
     while add(u32, address(w.phase), 0) < u32(Phase.parked) unbounded { Os.sleep_ms(milliseconds = 1) }
   }

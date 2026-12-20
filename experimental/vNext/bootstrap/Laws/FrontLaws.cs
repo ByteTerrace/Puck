@@ -118,6 +118,11 @@ public static partial class FrontLaws {
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
+        ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
+        ("R015", View, "BODY", "fn f() { let end: u32 in 0..8 = 8 }"),
+        ("R015", View, "BODY", "fn f(x: fixed64) { var v: fixed64x2 in -1..=1 = (0, 0) v.y = x }"),
+        ("A003", View, "BODY", "fn f() { let a = stack([u8 in 1..8; 4]) }"),
+        ("T001", View, "BODY", "fn put(a: &[u8]) { } fn f(a: &[u8 in 0..8]) { put(a = a) }"),
         ("E012", Desk, "fn raise", "fn read(p: ptr) -> u32 { return load(u32, p) } fn raise"),
         ("E012", Desk, "fn raise", "fn write(p: ptr) { store(u32, p, 1) } fn raise"),
         ("E012", Desk, "fn raise", "fn next(p: ptr) -> ptr { return p + 4 } fn raise"),

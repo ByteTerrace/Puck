@@ -41,13 +41,13 @@ public static class Restore {
     static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, bool defaults) {
         switch (t) {
             case ScalarType s:
-                Value(s.Kind, b, at);
+                Value(s.Kind, s.Limits, b, at);
                 Cover(covered, at, s.Kind.Size);
                 break;
             case VecType v:
                 for (var i = 0; i < v.Count; i++) {
                     var size = v.Element.Size;
-                    Value(v.Element, b, at + i * size);
+                    Value(v.Element, v.Limits, b, at + i * size);
                     Cover(covered, at + i * size, size);
                 }
                 break;
@@ -115,7 +115,11 @@ public static class Restore {
 
     static void Cover(bool[] covered, int at, int n) => covered.AsSpan(at, n).Fill(true);
 
-    static void Value(Kind k, ReadOnlySpan<byte> b, int at) {
+    static void Value(Kind k, Bounds? limits, ReadOnlySpan<byte> b, int at) {
+        if (limits is { } range) {
+            var value = new System.Numerics.BigInteger(b.Slice(at, k.Size), !Int.Signed(k));
+            if (value < range.Low || value > range.High) Fail(at, $"outside {k.Name}{range.Text(k)}");
+        }
         switch (k) {
             case Kind.Bool when b[at] > 1:
                 Fail(at, $"a bool holds {b[at]}");

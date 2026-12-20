@@ -3,9 +3,9 @@ module Bits
 
 const all: u64 = 0xFFFFFFFFFFFFFFFF
 
-/// Selects alternate blocks of 2^k bits from the low end to separate pairs of lanes, with k capped at five.
-export fn fermat(k: u32) -> u64 {
-  return all / max((u64(1) << u64(1 << min(k, 5))) | 1, 1)
+/// Selects alternate blocks of 2^k bits from the low end to separate pairs of lanes, for k from zero through five.
+export fn fermat(k: u32 in 0..=5) -> u64 {
+  return all / max((u64(1) << u64(1 << k)) | 1, 1)
 }
 
 example {
@@ -18,8 +18,8 @@ const thirds: [u64; 6] = [
   0x9249249249249249, 0x30C30C30C30C30C3, 0xF00F00F00F00F00F, 0x00FF0000FF0000FF, 0xFFFF00000000FFFF, 0x00000000FFFFFFFF
 ]
 
-/// Selects every third block of 2^k bits from the low end for three lanes, with k capped at five.
-export fn triad(k: u32) -> u64 { return thirds[min(k, 5)] }
+/// Selects every third block of 2^k bits from the low end for three lanes, for k from zero through five.
+export fn triad(k: u32 in 0..=5) -> u64 { return thirds[k] }
 
 example {
   triad(k = 0) == 0x9249249249249249

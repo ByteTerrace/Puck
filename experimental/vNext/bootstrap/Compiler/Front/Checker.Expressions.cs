@@ -28,12 +28,12 @@ sealed partial class Flow {
     public bool Assigned(Variable v) => assigned.Contains(v);
     public void Assign(Variable v) => assigned.Add(v);
 
-    public Range Of(Place p) => p.Type.Scalar is { } t
-        ? p.Lane < 0 ? ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : p.Count == 1 ? Unproved(p.Root, p.Leaf) : Range.Of(t) : Range.Of(t)
+    public Range Of(Place p) => p.Type.Pir is not null
+        ? ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : p.Count == 1 ? Unproved(p.Root, p.Leaf) : p.Type.Domain
         : default;
 
     public void Know(Place p, Range r) {
-        if (p.Lane < 0 && p.Count == 1 && p.Type.Scalar is not null && !r.IsEmpty) {
+        if (p.Lane < 0 && p.Count == 1 && p.Type.Pir is not null && !r.IsEmpty) {
             ranges[(p.Root, p.Leaf)] = r;
         }
     }
@@ -41,7 +41,8 @@ sealed partial class Flow {
     /// <summary>A number is another now, and lies in this range; what it was is no fact about it.</summary>
     public void Become(Place p, Range r) {
         Drop(p.Root, p.Leaf);
-        Know(p, r);
+        if (p.Lane >= 0) ranges.Remove((p.Root, p.Leaf));
+        else Know(p, r);
     }
 
     /// <summary>Forgets a variable's ranges: a loop may have changed it.</summary>
@@ -80,12 +81,13 @@ public sealed partial class Checker {
 
     /// <summary>A value. Where an else stands after it, what it reads or calls is settled here, in order.</summary>
     Expr Bind(Syntax s, Ty? want) {
-        var e = Quick(BindPlace(s, want), s);
+        var e = Quick(BindPlace(s, want?.Bare), s);
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
         flow.Unsure |= e.Type.IsUnknown;
-        return Settled(e, s.Span);
+        e = Settled(e, s.Span);
+        return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
     }
 
     /// <summary>An operation on a <c>u64x4</c>, where the processor does it to all four at once; of no other is it said as if it did.</summary>
@@ -499,7 +501,7 @@ public sealed partial class Checker {
         var read = new Read(p);
         // A stick's axis is a snorm16 in the record and a number from -1 to 1 in the language (spec/arithmetic.md §2).
         return p.Type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) }
-            : p.Type.Scalar is null ? read : read with { Range = range };
+            : p.Type.Pir is null ? read : read with { Range = range };
     }
 
     /// <summary>State and inputs belong to the tick; each other place has its own way to them.</summary>
@@ -658,8 +660,9 @@ public sealed partial class Checker {
             if (lane < 0 || lane >= v.Lanes) {
                 return Bad("N010", span, $"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}", Replace(span, "x"));
             }
-            return from is MemoryRead vector ? vector.Viewed ? Through(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), span)
-                : Part(from, new Ty.Plain(v.Element), 0, 1, lane);
+            var scalar = ((Ty.Plain)from.Type).Lane;
+            return from is MemoryRead vector ? vector.Viewed ? Through(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), span)
+                : Part(from, scalar, 0, 1, lane);
         }
         if (from.Type == Ty.Host) {
             return Bad("N008", all, "a host entry is called, not read", Insert(all.End, "()"));
@@ -675,6 +678,7 @@ public sealed partial class Checker {
             return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
         }
         var pick = new Pick(type, from, leaf, count, lane);
+        if (lane >= 0) return pick with { Range = from.Range };
         return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
     }
 
@@ -1051,7 +1055,22 @@ public sealed partial class Checker {
                 return op switch { Arith.Add => Formats.Fixed.Add(ft, p, q), Arith.Sub => Formats.Fixed.Sub(ft, p, q), Arith.Mul => mixed ? Formats.Fixed.Mixed(p, q) : Formats.Fixed.Mul(ft, p, q), _ => Formats.Fixed.Div(ft, p, q) };
             }));
         }
-        return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Fixed(op, ft, a.Range, b.Range, mixed) };
+        var range = Range.Fixed(op, ft, a.Range, b.Range, mixed);
+        if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull) range = range.Meet(hull);
+        return new Operate(type, op, Mode.Proved, a, b) { Range = range };
+    }
+
+    // a + (b - a) * t. Saturation can only shorten the step, and rounding cannot take it past b.
+    // Only repeatable reads can stand for a twice. The interval between nonzero ends may include zero.
+    static Range? Between(Expr a, Expr product) {
+        if (!a.Eager || product is not Operate { Op: Arith.Mul } m) return null;
+        return Step(m.A, m.B) ?? Step(m.B, m.A);
+
+        Range? Step(Expr delta, Expr t) {
+            if (delta is not Operate { Op: Arith.Sub, Mode: Mode.Proved } d || d.B != a
+                || !t.Range.Within(new Range(0, Formats.Fixed.Scale(t.Type.Pir!.Kind)))) return null;
+            return a.Range.Join(d.A.Range) with { NotZero = false };
+        }
     }
 
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode) {
@@ -1195,6 +1214,21 @@ public sealed partial class Checker {
     Expr Coerce(Expr e, Ty want, Span span) {
         if (e.Type.IsUnknown || want.IsUnknown) {
             return UnknownValue;
+        }
+        if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
+            if (e.Range.Within(p.Domain)) return e;
+            if (failing is null) {
+                var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(b, out var at)
+                    ? Insert(at, "=") : Replace(span, p.Limit(Text(span), e.Range));
+                return Bad("R015", span, $"this value is not proved to fit {p}", fix);
+            }
+            var lane = p.Lane.Bare;
+            for (var i = 0; i < p.Type.Lanes; i++) {
+                var x = p.Type.IsVector ? Part(e, lane, 0, 1, i) : e;
+                if (e.Range.Low < b.Low) Fail(new Comparison(Cmp.Ge, x, Constant(lane, b.Low)));
+                if (e.Range.High > b.High) Fail(new Comparison(Cmp.Le, x, Constant(lane, b.High)));
+            }
+            return e with { Range = p.Domain };
         }
         if (Same(e.Type, want)) {
             return e;
