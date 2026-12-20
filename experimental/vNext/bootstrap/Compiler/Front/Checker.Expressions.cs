@@ -309,11 +309,22 @@ public sealed partial class Checker {
     /// <summary>The last value that Held refused.</summary>
     Span refused = Span.At(-1);
 
-    static bool Flexible(Syntax s) => s.Kind switch {
-        SyntaxKind.Number => true,
-        SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary => s.Nodes.Count > 0 && s.Nodes.All(Flexible) && !(s.Kind == SyntaxKind.Unary && s.Has("not")),
-        _ => false,
+    // Look through operations whose result and operands share a number type, before folding any operand.
+    enum Bare { Whole, Fraction, Typed }
+
+    static Bare Numbers(Syntax s) => s.Kind switch {
+        SyntaxKind.Number => s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
+        SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
+        SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
+        SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
+        SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Name && s.Nodes[0].Text is "min" or "max" or "abs" or "clamp"
+            => ArgumentsOf(s).Select(a => Numbers(a.Value)).DefaultIfEmpty(Bare.Typed).Max(),
+        _ => Bare.Typed,
     };
+
+    static bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
+    Ty BareType(params Syntax[] terms) => Default(terms.Max(Numbers) == Bare.Whole);
+    static Ty ElementOf(Ty type) => type.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : type;
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
     Expr Tuple(Syntax s, Ty? want) {
@@ -325,7 +336,7 @@ public sealed partial class Checker {
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
         var target = want?.Pir is { IsVector: true } v ? v : null;
-        var element = target is { } t ? new Ty.Plain(t.Element) : null;
+        var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
         if (element is null) {
             // Nothing outside says: the first part that is not a bare number does.
             foreach (var n in s.Nodes.Where(n => !Flexible(n))) {
@@ -829,17 +840,21 @@ public sealed partial class Checker {
 
     /// <summary>Binds two operands, each number taking its type from the other side.</summary>
     (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, bool product = false) {
-        Ty Hint(Ty t, Syntax literal) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64
-            : literal.Kind != SyntaxKind.Group || literal.Nodes.Count == 1 ? t.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : t : t;
-        if (Flexible(l) && !Flexible(r)) {
+        Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
+        var (left, right) = (Numbers(l), Numbers(r));
+        if (left != Bare.Typed && right != Bare.Typed) {
+            var type = want ?? Default(left == Bare.Whole && right == Bare.Whole);
+            return (Bind(l, type), Bind(r, type));
+        }
+        if (left != Bare.Typed) {
             var b = Bind(r, want);
-            return (b.Type.IsUnknown ? UnknownValue : Bind(l, Hint(b.Type, l)), b);
+            return (b.Type.IsUnknown ? UnknownValue : Bind(l, Hint(b.Type)), b);
         }
+        // A mixed product already has two factors. Its result cannot tell either factor what its literals mean.
+        if (product && right == Bare.Typed) want = null;
         var a = Bind(l, want);
-        if (Flexible(r) && !Flexible(l)) {
-            return (a, a.Type.IsUnknown ? UnknownValue : Bind(r, Hint(a.Type, r)));
-        }
-        return (a, Bind(r, want ?? (a.Type.IsUnknown ? null : Entire(a) ?? a.Type)));
+        if (right != Bare.Typed) return (a, a.Type.IsUnknown ? UnknownValue : Bind(r, Hint(a.Type)));
+        return (a, Bind(r, want ?? Entire(a)));
     }
 
     Expr Binary(Syntax s, Ty? want, Mode mode) {
@@ -1101,13 +1116,15 @@ public sealed partial class Checker {
             return value;
         }
         var (l, r) = (s.Nodes[1], s.Nodes[2]);
+        var (left, right) = (Flexible(l), Flexible(r));
+        if (left && right) want ??= BareType(l, r);
         Expr a, b;
-        if ((Flexible(l) || l.Kind == SyntaxKind.Text) && !Flexible(r) && r.Kind != SyntaxKind.Text) {
+        if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
             a = Arm(l, true, b.Type.IsUnknown ? want : b.Type);
         } else {
             a = Arm(l, true, want);
-            b = Arm(r, false, a.Type.IsUnknown ? want : a.Type);
+            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !a.Type.IsUnknown ? a.Type : want);
         }
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;

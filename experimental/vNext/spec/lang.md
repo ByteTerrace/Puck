@@ -130,6 +130,8 @@ tick {
 
 - **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `unit64`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
+  In either order a bare decimal takes the other number’s lane type (`fixed64`, `fixed32`, `unit64` or `float32`, refused beside whole numbers), except that a `unit64` factor takes a `fixed64` partner when the product is required to be `fixed64`.
+  Bare whole numbers follow the same rule and also take whole types. With no type given, a decimal or a vector anywhere among bare operands gives them the fractional default.
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order. A function may reuse state field names for parameters and locals
