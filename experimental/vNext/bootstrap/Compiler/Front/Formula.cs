@@ -101,7 +101,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     /// <summary>Another number of pieces, for a law. One leaves what spec/lang.md §5 promises.</summary>
     internal static readonly AsyncLocal<int?> Asked = new();
 
-    readonly record struct Grid(BigInteger First, int Bits, int Count) {
+    internal readonly record struct Grid(BigInteger First, int Bits, int Count) {
         public static Grid Over(Range whole, int most) {
             var bits = Math.Max(0, (int)((whole.High - whole.Low) / most).GetBitLength() - 1);
             while (true) {
@@ -141,9 +141,17 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         return made;
     }
 
-    // Only where both parts read the name can the pieces say more.
-    Formula Tight() => (Asked.Value ?? PieceCount) is > 1 and var most && !Bounds.IsEmpty && Parts is [{ Op: not Form.Number }, { Op: not Form.Number }] && Name is not null
-        ? this with { Bounds = Pieces(Grid.Over(Reach, most)).Aggregate((a, b) => a.Join(b)), cut = null } : this;
+    // Only where both parts read a name can the pieces or the polynomial say more.
+    Formula Tight() {
+        if ((Asked.Value ?? PieceCount) is not (> 1 and var most) || Bounds.IsEmpty || Parts is not [{ Op: not Form.Number }, { Op: not Form.Number }]) {
+            return this;
+        }
+        var bounds = Name is not null ? Pieces(Grid.Over(Reach, most)).Aggregate((a, b) => a.Join(b)) : Bounds;
+        if (Op is Form.Add or Form.Sub or Form.Product && Polynomial.Bound(this, most) is { } tighter) {
+            bounds = bounds.Meet(tighter);
+        }
+        return this with { Bounds = bounds, cut = null };
+    }
 
     public Formula A => Parts[0];
     public Formula B => Parts[1];
@@ -180,7 +188,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     // A repeated expression made only from names and numbers is a square
     // when multiplied by itself. Calls and reads through addresses can differ.
-    bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
+    internal bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
         Form.Read => Leaf is Read && Leaf == other.Leaf,
         Form.If => false,
         _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
