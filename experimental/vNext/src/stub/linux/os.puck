@@ -517,7 +517,7 @@ export fn wake(at: ptr, count: u32) { sys_syscall(202, at, 129, min(count, 0x7FF
 struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 }
 cell quitting
 
-/// Where the node reads that it is asked to end (`spec/abi.md` §5, entry 28).
+/// Where the node reads that it is asked to end (`spec/abi.md` §5).
 export fn quit_cell() -> ptr { return address(quitting) }
 
 // Sets the word and rings the node's bell, once. It runs in a signal handler, so it only writes memory and makes a

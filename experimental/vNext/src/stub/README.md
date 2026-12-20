@@ -7,7 +7,7 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 | Module | What |
 |---|---|
 | `Stub` | `run` launches the installed release, checks the channel for updates and takes `--record` and `--play`. The selector invokes `first` to accept the first release. |
-| `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready`, `quit` and `checkpoint`. Entries 23 to 25 (`stage_stub`, `spawn`, `install`) are still stand-ins that return failure |
+| `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready`, `quit` and `checkpoint`. `stage_stub`, `spawn` and `install` are still stand-ins that return failure |
 | `Map`, `Pkm`, `Plan`, `Pool` | the two-phase map (`spec/image.md` §5) into the image pool, the image and plan readers |
 | `Gates` | the 64 gates' table (`spec/abi.md` §6); their bodies are in each os module |
 | `Cas`, `Http` | the store and the channel client (`spec/channel.md`) |
@@ -31,7 +31,7 @@ An unsupported operation stops the launch with a message about moving the game f
 
 ## Quit
 
-The stub owns one quit word (HostTable entry 28, in the os module's cell) and listens for it once per process, before an
+The stub owns one quit word (`quit` in the HostTable, in the os module's cell) and listens for it once per process, before an
 update and a launch. On Linux SIGTERM, SIGINT and SIGHUP set it (`sigaction`, a System V handler that writes memory and
 calls `futex`). On Windows the stub is a GUI program with no console, so a launcher or a law sets the manual-reset event
 `Local\puck-quit-<pid>`, which a thread of the stub waits on (the window's `WM_ENDSESSION` does not set it yet); a console's Ctrl+C, close, logoff and
