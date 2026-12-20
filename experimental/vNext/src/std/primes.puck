@@ -57,8 +57,8 @@ fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
 
 // ---- whether a number is a prime
 
-// The first three bases let no composite below 4,759,123,141 pass (Jaeschke, 1993), and the seven after them none below 2^64 (Sinclair, 2011,
-// from Feitsma's list of all that base 2 lets pass).
+// Seven bases are a proof for every u64: Feitsma listed all composites below 2^64 that pass by base 2, and Sinclair (2011) found these seven, by
+// one of which each of them fails. Below 4,759,123,141 the three before them are enough (Jaeschke, 1993).
 const bases: [u64; 10] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
 const three_suffice: u64 = 4759123141
 
@@ -180,38 +180,38 @@ fn common(a: u64, b: u64) -> u64 {
 
 fn apart(a: u64, b: u64) -> u64 { return wrap(max(a, b) - min(a, b)) }
 
-// A divisor of an odd composite n, not 1 and not n: the row x, x * x + c, ... modulo n comes round modulo a divisor long before it does
-// modulo n (Pollard, 1975), and one number waits while the other runs twice as far (Brent, 1980). Of 128 differences the product is asked
-// at once. The least divisor is below 2^32, for which 2^18 steps are four times what chance asks, and another c tries again.
+// The next number of the row: x * x + c modulo n.
+fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
+  let square = times(a = x, b = x, n = n, inverse = inverse)
+  let left = wrap(n - c)
+  return if square >= left then wrap(square - left) else wrap(square + c)
+}
+
+// A divisor of an odd composite n, not 1 and not n: the row comes round modulo a divisor long before it does modulo n (Pollard, 1975), and one
+// number waits while the other runs twice as far (Brent, 1980). Of 128 differences the product is asked at once.
 fn divisor(n: u64) -> u64 {
   let inverse = inverse_of(n = n)
   let one = wrap(0 - n) % max(n, 1)
   for c in u64(1)..9 {
     var (waits, runs, kept) = (u64(2), u64(2), u64(2))
-    var all = one
-    var mark: u64 = 1
-    for i in u64(1)..=262144 {
-      runs = wrap(times(a = runs, b = runs, n = n, inverse = inverse) + c) % max(n, 1)
-      all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
-      if i & 127 == 0 or i == mark {
-        if common(a = all, b = n) != 1 {
-          // It lies among these: ask one by one.
-          for k in 0..128 {
-            kept = wrap(times(a = kept, b = kept, n = n, inverse = inverse) + c) % max(n, 1)
-            let found = common(a = apart(a = waits, b = kept), b = n)
-            if found != 1 {
-              if found != n { return found }
-              break
-            }
-          }
-          break
-        }
-        kept = runs
-        all = one
-        if i == mark {
-          waits = runs
-          mark = wrap(mark * 2)
-        }
+    // The least divisor is below 2^32, for which these 2^18 steps are four times what chance asks, and another c tries again.
+    for i in 0..2048 {
+      kept = runs
+      var all = one
+      for k in 0..128 {
+        runs = next(x = runs, c = c, n = n, inverse = inverse)
+        all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
+      }
+      if common(a = all, b = n) != 1 { break }
+      if popcount(i + 1) == 1 { waits = runs }
+    }
+    // It lies among the last 128: ask one by one.
+    for k in 0..128 {
+      kept = next(x = kept, c = c, n = n, inverse = inverse)
+      let found = common(a = apart(a = waits, b = kept), b = n)
+      if found != 1 {
+        if found != n { return found }
+        break
       }
     }
   }
