@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault, Accumulate,
 }
 
 /// <summary>

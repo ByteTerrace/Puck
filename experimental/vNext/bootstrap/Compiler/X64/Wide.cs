@@ -244,6 +244,19 @@ public sealed partial class Emitter {
         }
     }
 
+    void Accumulate(Operation o) {
+        var (x, y, add) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add);
+        Into(Rax, o.Uses[2]);
+        MultiplyRax(o.Uses[3]);
+        var (lo, hi) = (Target(o.Defines[0], R10), Target(o.Defines[1], R11));
+        if (Is(y, lo)) lo = R10;
+        Into(lo, x);
+        a.Arith(add ? Alu.Add : Alu.Sub, lo, Rax);
+        Into(hi, y);
+        a.Arith(add ? Alu.Adc : Alu.Sbb, hi, Rdx);
+        WritePair(o, lo, hi);
+    }
+
     void MultiplyWide(Operation o) {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         if (Selector.Signed(o.Kind)) {
