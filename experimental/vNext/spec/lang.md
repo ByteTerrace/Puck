@@ -46,18 +46,13 @@ or `if let` follow the same conversions.
 
 ## 2. Migration
 
-`check` accepts a draft. Compose into the previous output directory to
-check `old` against the previous plan and layout. Rename a state field
-with `level: fixed64 = 0 from height` or drop it with `retired total`.
-A field that was renamed retires its earlier names too.
-See [key reuse](layout.md#5-field-identity-and-lineage).
+`puckc check` accepts a draft. Compose into the previous output directory
+to check `old` against the previous plan and layout. Rename a field with
+`level: fixed64 = 0 from height` or drop it with `retired total`.
+See [what happens to earlier names](layout.md#5-field-identity-and-lineage).
 
-Keep `migrate` until every save that matters has crossed the layout change.
-Without it, older saves can silently take [derived values](layout.md#7-zeroing-and-what-migrations-derive).
-Changing units alone leaves the layout unchanged. See [when migration runs](plan.md#6-migration-programs).
-
-Write `migrate` beside `state`. Here a tank that counted whole litres
-counts millilitres from now on.
+Changing units alone leaves the layout unchanged. To convert whole litres
+to millilitres, change the field and put `migrate` beside `state`.
 
 ```puck
 state {
@@ -67,20 +62,19 @@ state {
 migrate { millilitres = u64(old.litres) * 1000 }
 ```
 
-Read previous state through `old`, using old variant names. Supply missing
-values and override derived ones in order. Unassigned state fields keep
-derived values or defaults, even on early return. Assign each state field
-without arrays at most once. Write array elements in place.
+Read previous state through `old`, using old variant names. Assign each
+field without arrays at most once. Write array elements in place.
+Unassigned fields keep [derived values or defaults](layout.md#7-zeroing-and-what-migrations-derive)
+even on early return. Removing [`migrate`](plan.md#6-migration-programs)
+too soon lets older saves take those values silently.
 
-## 3. Ports
+## 3. Seats
 
-All inputs bound to `seat pad` agree on one record type. Use a state
-struct without arrays and with all zeros at rest, or an array of optional
+All inputs bound to `seat pad` share one record type, a state struct
+without arrays that admits all zeros at rest, or an array of optional
 records for several players. See [device mappings](input.md#7-device-events).
 
-`export drive = pad` publishes a seat. Another world binds
-`port link from Pilot.drive` like a seat. Samples take the latest
-completed export, at least one tick late. See [port state and runtime limits](input.md#5-ports).
+The node accepts seats but refuses [ports and world exports](input.md#5-ports).
 
 ## 4. Values and control
 
@@ -109,12 +103,11 @@ form arrays, including `[x]` for one element.
   require explicit syntax. An integer quotient also requires explicit
   conversion. In a fixed-point or floating-point context, bare integer
   division must have no remainder. `8 / 2` gives 4. Use `7.0 / 2` for 3.5.
-- A `const` without a type stands for its expression in parentheses. The
-  place of use supplies the type, and nothing is rounded at the name: one
-  `const wide = 12` sizes `[Cell; wide]`, ends `0..wide` and scales a
-  `fixed64`. Its value is a bare number or `true` or `false`, built from
-  literals, `bits(T)`, other such constants, `+ - * / % << >> & | ^`,
-  `min`, `max`, `abs` and `clamp`.
+
+An untyped `const` stands for its parenthesized expression, typed at each
+use. `const third = 1.0 / 3` stays exact. The expression is a bare number
+or boolean built from literals, `bits(T)`, other untyped constants,
+`+ - * / % << >> & | ^`, `min`, `max`, `abs` and `clamp`.
 
 ### Ranges
 
@@ -129,111 +122,115 @@ as in `fn floor_modulo(a: T, b: T in 1..) -> T in 0..b`. For `u64` it may
 also be a view’s length. A present `u64 in 0..length(items)?` indexes the
 caller’s view.
 
-- Reads carry the declared range. Prove writes, arguments and returns fit
-  after [rounding](arithmetic.md#1-notation) or handle [failure](#failure).
+- The checker proves that writes, arguments and returns fit after
+  [rounding](arithmetic.md#1-notation) unless the code handles [failure](#failure).
 - Read-only views accept narrower element ranges. Writable views and
   references require identical ranges. Atomics, `load` and `store` use
   unrestricted words. Raw and foreign code must preserve declared ranges.
-- Prove fixed-point `sqrt` inputs nonnegative, divisors nonzero, shifts
-  valid and [integer results](arithmetic.md#3-integers) in range.
-  `wrap` covers its expression, `sat` one operation. At the signed minimum
-  `sat(-x)` and `sat(abs(x))` give the maximum, `wrap` the minimum.
-  Only `unit64` allows wrapping fixed-point sums and differences.
+- Fixed-point `sqrt` needs a nonnegative input. Divisors must be nonzero,
+  shifts valid and [integer results](arithmetic.md#3-integers) in range.
+  `wrap` covers its expression, `sat` one operation. Only `unit64` allows
+  wrapping fixed-point sums and differences.
 
 #### What is always proved
 
-Every compiler proves at least what follows, so a range can be worked out by hand.
-It is a lowest and a highest number, and may leave out zero.
+With `state { lit: u32 in 0..=24 }`, the checker refuses `lit = lit - 1`
+in the tick. The difference ranges over `-1..=23`. Guard the subtraction.
+
+```puck
+tick { if lit >= 1 { lit = lit - 1 } }
+```
+
+`lit = sat(lit - 1)` also passes. Stopping silently at zero can hide a wrong count.
+
+In a function taking `own: &State`, `for i in 0..24 { own.lit += 1 }`
+fails even after `own.lit = 0`. The loop tracks a local name or a tick’s
+own field. To recount through a reference, write once at the end.
+
+```puck
+fn recount(own: &State) {
+  var found: u32 in 0..=24 = 0
+  for i in 0..24 { found += 1 }
+  own.lit = found
+}
+```
+
+Every compiler proves at least the following. A range has two inclusive
+ends and may exclude zero. A vector shares one range across lanes.
+[Fixed-point formulas](arithmetic.md#fixed-formulas) stay exact until
+a rounding point, which rounds both ends.
 
 | Code | Its range |
 |---|---|
 | number | itself |
-| name | that of the value it was last given, or its declared one |
-| state field, member, element, result of a call | the declared one, else the type's; a result bounded by a parameter ends where what the call gives for it does |
-| `a + b`, `a - b`, `a * b`, `a << n`, `a >> n`, `a / b` | from the least to the greatest of what the four pairs of ends give |
-| `a / b`, with zero left out between `b`'s ends | for integers no farther from zero than `a`, and from zero where neither is negative; for fixed-point numbers the type's |
-| `a % b` | on `a`'s side of zero, no farther than `a` and nearer than `b`'s farther end |
-| `a & b` | from zero to the highest end of the side that is never negative, the lower one of two |
+| name | last assigned range or declared range |
+| state field, member, element, result of a call | declared range or type range. A parameter bound follows the argument’s range |
+| `a + b`, `a - b`, `a * b`, `a << n`, `a >> n`, `a / b` | minimum to maximum over the four pairs of ends |
+| `a / b` when `b` spans but excludes zero | integer magnitude at most that of `a`, nonnegative for nonnegative operands. Fixed point takes the type range |
+| `a % b` | zero or the sign of `a`, magnitude at most that of `a` and below the largest magnitude of `b` |
+| `a & b` | zero to the upper end of a nonnegative operand, the smaller upper end if both qualify |
 | `a \| b`, `a ^ b`, neither negative | from zero to the least 2ⁿ − 1 that is no less than either |
 | `min`, `max`, `clamp(x, a, b)` | end by end for two or more, `clamp` as `min(max(x, a), b)` |
 | `abs(a)` | how far `a` may lie from zero |
-| `if c then a else b` | from the lower lowest to the higher highest end, each read where `c` says so |
+| `if c then a else b` | outer ends of the branch ranges, each under its own condition |
 | conversion, `floor`, `round`, `raw` | what the two ends become |
-| `wrap`, `sat` | as without it where that fits, else the type's, or the ends held at the type's |
+| `wrap`, `sat` | unchanged if it fits. Otherwise `wrap` gives the type range and `sat` clamps both ends |
 | `x * x` | also never below zero, for a name `x`, or in a fixed-point formula for any `x` of names, numbers, `+ - *`, `abs`, `min`, `max` and `clamp` |
-| `a + (b - a) * t`, fixed-point, with `a` a name and `t` in `0..=1` | from the lower lowest to the higher highest end of `a` and `b` |
+| `a + (b - a) * t`, fixed-point, with `a` a name and `t` in `0..=1` | outer ends of the ranges of `a` and `b` |
 
-Anything else has its type's range. A fixed-point formula is exact until a name takes it,
-which rounds its ends ([arithmetic §2](arithmetic.md)). A vector has one range for all lanes.
+Other expressions take their type’s range.
 
-- Where `a < b` holds, a name `a` lies below the highest end of `b`, and a name `b`
-  above the lowest of `a`. The other comparisons teach likewise, and `==` gives each
-  the range of the other. `!=` takes one number off an end, or leaves out zero.
-  `and` teaches both sides where it holds, `or` where it does not, and `not` the reverse.
-- Where `b <= a` holds of two names of an unsigned type, `a - b` is not below zero, as in
-  `if price <= gold { gold = gold - price }`, and at least 1 where `b < a`.
-- Where `a - b` or `abs(a - b)` of two names is compared, that difference lies there from then
-  on, turned round too: after `if abs(b - a) > r { return false }`, `b - a` is no farther from
-  zero than `r`. Of two vectors this is known once it is for each of their lanes.
-  [§11](#11-views) says what else is known of two names.
-- A condition holds in its branch, in the body of its `while`, and after an `if`
-  whose other way leaves. In `for i in a..b`, `i` lies from the lowest end of `a` to
-  below the highest of `b`.
-- Assigning a name ends what was known of it. So does a loop that assigns it, from its
-  start on, unless it only counts there. Where two ways meet, what both know remains.
-- A whole or fixed-point name only counts in a loop if each assignment to it in the body
-  has the form `n = n + e`, `n = e + n` or `n = n - e`, `e` does not name `n`, and nothing
-  else there can change it. A call that is given `&state` can change every state field. Where a loop
-  has at most N turns and a turn adds at most `s`, `n` lies within `(N - 1) * s` of its start at
-  the top of the body, and within `N * s` after the loop and in the condition of a `while`.
-  Loops in loops multiply. If a turn of a `for` adds at most 1 to a whole number, `n` keeps its
-  distance to the counter too: from `n = 0`, `to[n]` is proved where `to[i]` is, until `n`
-  changes, and `to[0..n]` after the loop.
-- A number in memory is known like a name, as `own.coins` or `v[i]`, where it is
-  written the same way again. That ends where something may write there: a store to the
-  same place or through another reference or view, a call that is given something to write,
-  and a change of `i`. A store to another member ends nothing. In a raw module other
-  threads may write, and nothing is known.
-- Where no number is left, no run comes, and all is proved.
+**Conditions.** A condition holds in its branch, in its `while` body and
+after an `if` whose other branch leaves. Where paths meet, only common
+facts survive. An empty range makes a path unreachable and proves everything there.
 
-A compiler may prove more. It then accepts more or makes faster code, and never refuses
-what a weaker one accepts: a refusal says that something is not proved, or follows from the
-rules above, and never from what else a compiler found. What one has accepted
-every later one accepts; `front/accepted` keeps [a record](accepted.txt).
+- `a < b` puts a name `a` below the upper end of `b` and a name `b` above
+  the lower end of `a`. Other comparisons work likewise. `==` intersects
+  ranges. `!=` trims one value from an end or excludes zero.
+  A true `and` establishes both operands, a false `or` both negations.
+  `not` reverses the condition.
+- For unsigned names, `b <= a` proves `a - b >= 0` and `b < a` proves
+  `a - b >= 1`. See also [relations between names](#proofs-and-lifetimes).
+- Comparing `a - b` or `abs(a - b)` for two names bounds both `a - b`
+  and `b - a`. The bound holds for vectors once proved for each lane.
 
-A fixed-point formula in which a name occurs more than once is also bounded as a polynomial,
-and every compiler keeps to this rule. So `t * t * (3 - t * 2)` and `a * (1 - t) + b * t` stay in
-`0..=1` for names in `0..=1`, where the rules above give a wider range.
+**Writes.** Assignment cancels prior facts about a name. Repeated reads
+of the same place (`own.coins`, `v[i]`) count as one name until a possible
+write there, including through another reference, view or writable argument,
+or a change to `i`. Writing another member preserves the facts. Raw modules
+know nothing about repeated reads because other threads may write.
 
-- Sums, differences, negations, products and division by a constant expand. Any other part,
-  such as `abs`, `min`, `max`, `clamp`, `if`, a call, a conversion or a quotient by something
-  that varies, counts as one name with its own range. Written again without an `if` or a call
-  in it, such a part is the same name.
-- Reads of one place in memory are one name until something may have written there, as in
-  `own.t * (1 - own.t)`. A vector is one name.
-- The range runs from the least to the greatest Bernstein coefficient over the names’ ranges,
-  and is never wider than what the rules above give.
-- The degree is at most 15 in each name. Each name’s degree plus one, multiplied together, is
-  at most 1,024, so ten names fit. A formula past either limit keeps the range from the rules
-  above, with its parts still bounded this way.
+**Loops.** In `for i in a..b`, `i` is at least the lower end of `a`
+and below the upper end of `b`. On entry a loop cancels prior facts about
+each name it assigns, unless the name only counts.
 
-A `let` rounds, and its name is a new one, tied to nothing. With `a`, `b` and `t` in `0..=1`,
-the first result is proved to lie in `0..=1`. The second is refused, for `s` and `t` could
-both be 1:
+- An integer or fixed-point name `n` only counts when each assignment is
+  `n = n + e`, `n = e + n` or `n = n - e`. Here `e` cannot name `n`, and
+  nothing else may change `n`. A call with `&state` may change every state field.
+- For at most `N` iterations adding at most `s` each, `n` can gain at
+  most `(N - 1) * s` at body entry and `N * s` at a `while` test or after
+  the loop. The same holds for decreases. Nested limits multiply.
+- An integer gaining at most one per `for` iteration also keeps its upper
+  bound relative to the counter. Starting at zero, `n` can index `to[n]`
+  wherever `to[i]` is proved until `n` changes, and `to[0..n]` fits after the loop.
 
-```puck
-fn mix(a: fixed64 in 0..=1, b: fixed64 in 0..=1, t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
-  return a * (1 - t) + b * t
-}
-fn loose(a: fixed64 in 0..=1, b: fixed64 in 0..=1, t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
-  let s = 1 - t
-  return a * s + b * t  // R015
-}
-```
+**Polynomials.** For a fixed-point formula with a repeated name, the checker
+intersects the range above with the interval from the least to the greatest
+Bernstein coefficient over the names’ ranges.
 
-Where nothing proves a range, write [`clamp(...)`](#built-ins). A limit that a compiler
-proves idle costs nothing. Our own standard library passes with the rules above the
-polynomial alone.
+- Sums, differences, negations, products and division by constants expand.
+  Each other part counts as one name with its own range. Identical parts
+  share a name unless they contain an `if` or a call. A vector counts as
+  one name. A `let` rounds and gives its value a new, independent name.
+- The degree in each name is at most 15. Multiplying `degree + 1` across
+  names must give at most 1,024. Beyond either limit the ordinary bounds
+  apply, with eligible parts still bounded as polynomials.
+
+A compiler may prove more to accept more programs or make them faster.
+It must accept everything a weaker compiler accepts. A refusal must follow
+from the rules above or a missing proof, never from an extra fact.
+Every later compiler accepts every previously accepted program.
+[`front/accepted`](accepted.txt) keeps a record.
 
 ### Bindings and calls
 
@@ -245,9 +242,8 @@ Ticks, migrations and passes reserve them.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
-- `x += e` assigns `x + (e)`. `-=`, `*=` and `/=` work alike. Each is a
-  statement and gives no value. The place is evaluated once, then its old
-  value is read, then `e`.
+- `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the
+  place once, reads its old value, then evaluates `e`. None yields a value.
 - Name struct members and call arguments in declaration order. `positional fn`
   and variadic foreign functions take unnamed arguments. Built-ins are
   positional except `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.
@@ -586,10 +582,10 @@ through the reference must keep it valid until the store.
 
 ## Form
 
-`puckc format` is idempotent. Preserve open blocks, member grouping,
-single blank lines and four-space-indented documentation. Use two spaces
-per level and 120 columns except for indivisible literals and line
-comments. Break outer constructs first. Format `if` branches alike.
+`puckc format` is idempotent. It preserves open blocks, member grouping,
+single blank lines and four-space-indented documentation. It breaks outer
+constructs first and formats `if` branches alike. Indentation is two spaces
+per level. Only indivisible literals and line comments exceed 120 columns.
 
 ## Documentation
 
