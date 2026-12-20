@@ -55,7 +55,7 @@ static class Direction {
         }
         var (code, fixups, place) = a.Finish();
         return new FunctionCode(name, code, fixups, frame.Unwind(place), 16 + 8 * Saved.Length, []) {
-            Epilogues = [place(ret)],
+            Epilogues = [place(ret)], Hints = a.Hints,
         };
     }
 
@@ -144,6 +144,8 @@ static class Direction {
         a.Arith(Alu.Add, Rax, 8);
         a.Arith(Alu.Cmp, Rax, 16);
         a.Jump(Cc.AboveEqual, sign);
+        // Within 2^-29 of a midpoint is one case in 2^28. Marked, so that the usual estimate takes the jump.
+        a.Bind(a.NewLabel(), seldom: true);
         Midpoint(a, x);
         a.Bind(sign);
         a.Move(x, R11);
