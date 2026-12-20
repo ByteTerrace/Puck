@@ -75,12 +75,15 @@ For the [direction](arithmetic.md#vectors) of a `fixed64` or `unit64` vector,
 `unit_vector(v)` gives a `unit64` vector of the same width. Zero gives zero.
 Use the optional functions in `Vectors` when the origin needs separate handling.
 
-A literal has no suffix. Context supplies the lane type in either operand order.
-A decimal requires a fractional type. When a product must give `fixed64`,
-a literal paired with `unit64` takes `fixed64`. Otherwise untyped whole numbers
-default to `i32`. A decimal or vector among bare operands selects the fractional
-default, `fixed64`, and `float32` in a pass or in a function with floats and no
-fixed numbers in its signature. Who calls a function does not change it.
+A number takes its type from what it meets where it stands: the other operand, the
+declared type of the name, field or constant it goes to, the parameter or the result.
+That goes through `+ - *`, `min`, `max`, `clamp`, the arms of an `if` and the lanes
+of a vector, and no further than the expression. When a product must give `fixed64`,
+a literal paired with `unit64` takes `fixed64`. A whole number that meets nothing is
+`i32`. A decimal or a vector that meets nothing is refused (`T039`): write its type
+behind one number, `0.1fixed64 + 0.2 == 0.3`, and that settles the others it meets.
+Any number may have one, by the type's whole name, `5u8`. It does not round, as
+`fixed64(0.1)` does.
 
 ### Ranges
 
@@ -166,8 +169,8 @@ Shader functions operate lane by lane on floats. `sqrt` gives zero below zero.
 Saturating `floor` and `round` yield `i32` or `u32`. A fixed function can have a
 second body immediately following it with the same name and parameter names,
 substituting floats for fixed types. Shader calls and calls with float arguments
-select this form. Inside a float function, a call with no fixed argument also
-selects it. Shader helpers inline across modules.
+select this form, and ticks, examples and constants the fixed one. In a function the
+arguments that tell the two apart say it, or else what the call goes to. Shader helpers inline across modules.
 
 ## 5. Node and stub code
 
