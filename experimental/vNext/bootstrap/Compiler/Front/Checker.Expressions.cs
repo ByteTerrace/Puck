@@ -1039,6 +1039,12 @@ public sealed partial class Checker {
             var other = of.Type.IsUnknown ? UnknownValue : Bind(name, of.Type);
             return Lengthy(r) ? (of, other) : (other, of);
         }
+        if (left == Bare.Typed && right == Bare.Typed && Open(l) != Open(r)) {
+            var (said, asks) = Open(l) ? (r, l) : (l, r);
+            var of = Bind(said, product ? null : want);
+            var other = of.Type.IsUnknown ? UnknownValue : Bind(asks, Hint(of.Type));
+            return Open(l) ? (other, of) : (of, other);
+        }
         Expr Factor(Syntax s, Ty hint) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];

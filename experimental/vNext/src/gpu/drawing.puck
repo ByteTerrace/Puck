@@ -8,6 +8,7 @@ import Bytes
 import Device
 import Presents
 import Vk
+import Wholes
 
 const most_passes: u32 = 16
 const frames: u64 = 2                // in flight
@@ -274,7 +275,7 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 
 // The bytes of a present slot's two halves, and the room that one frame has for them.
 fn shown_bytes(fields: u32) -> u64 { return wrap(Presents.half(count = fields) + u64(fields)) }
-fn shown_room(fields: u32) -> u64 { return wrap(shown_bytes(fields = fields) + 63) & ~63 }
+fn shown_room(fields: u32) -> u64 { return Wholes.align_up(x = shown_bytes(fields = fields), to = 64) }
 
 // The slot's buffer, for each frame in flight the bytes that a present slot holds, in memory that the processor writes
 // and the card reads where it lies: what a card of its own loses by that is less than the copy saves.
