@@ -1,12 +1,15 @@
 /// Putting things in order by a number. Things of the same number stay in the order they had.
 module Sorts
 
+// Up to this many a walk for each thing is faster than one for each byte.
+const few: u64 = 16
+
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
-  for i in 1..length(keys) bound 16 {
+  for i in 1..length(keys) bound few {
     let key = keys[i]
     let id = ids[i] else { return false }
     var j = i
-    while j > 0 bound 16 {
+    while j > 0 bound few {
       let left = keys[j - 1] else { return false }
       if left <= key { break }
       keys[j] = left else { return false }
@@ -50,7 +53,7 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], place: u64 in 0.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
-  if n <= 16 { return insert(keys = keys, ids = ids) }
+  if n <= few { return insert(keys = keys, ids = ids) }
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
   let first = keys[0]

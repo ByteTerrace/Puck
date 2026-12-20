@@ -3,6 +3,10 @@
 /// known. A count is in bytes, and nobody checks it.
 raw module Bytes
 
+// The most turns that a loop may state, and 1 in each byte of a word.
+const most: u32 = 0xFFFFFFFF
+const ones: u64 = 0xFFFFFFFFFFFFFFFF / 0xFF
+
 /// Copies `count` bytes. Where they overlap, `to` has to lie below `from`.
 export fn copy(to: ptr, from: ptr, count: u64) {
   // Each size in as few steps as it takes, the last of them over part of what the one before it wrote: so it is read first.
@@ -10,7 +14,7 @@ export fn copy(to: ptr, from: ptr, count: u64) {
     let end = count - 16
     let last = load(u32x4, from + end)
     var at: u64 = 0
-    while at < end bound 4294967295 {
+    while at < end bound most {
       store(u32x4, to + at, load(u32x4, from + at))
       at = wrap(at + 16)
     }
@@ -38,16 +42,16 @@ example {
 
 /// Sets `count` bytes to `value`.
 export fn fill(to: ptr, value: u8, count: u64) {
-  let eight = u64(value) * 0x0101010101010101
+  let eight = u64(value) * ones
   let words = count / 8
-  for i in 0..words bound 4294967295 { store(u64, to + i * 8, eight) }
+  for i in 0..words bound most { store(u64, to + i * 8, eight) }
   for i in words * 8..count bound 8 { store(u8, to + i, value) }
 }
 
 /// Whether two runs of `count` bytes are the same.
 export fn equal(a: ptr, b: ptr, count: u64) -> bool {
   let words = count / 8
-  for i in 0..words bound 4294967295 {
+  for i in 0..words bound most {
     if load(u64, a + i * 8) != load(u64, b + i * 8) { return false }
   }
   for i in words * 8..count bound 8 {
@@ -59,7 +63,7 @@ export fn equal(a: ptr, b: ptr, count: u64) -> bool {
 /// Whether `count` bytes are all zero.
 export fn blank(from: ptr, count: u64) -> bool {
   let words = count / 8
-  for i in 0..words bound 4294967295 {
+  for i in 0..words bound most {
     if load(u64, from + i * 8) != 0 { return false }
   }
   for i in words * 8..count bound 8 {
@@ -79,7 +83,7 @@ example {
 /// -1, 0 or 1 as the bytes at `a` come before those at `b`, are the same, or come after them. Of two that begin alike
 /// the shorter comes first.
 export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 {
-  for i in 0..min(a_count, b_count) bound 4294967295 {
+  for i in 0..min(a_count, b_count) bound most {
     let x = load(u8, a + i)
     let y = load(u8, b + i)
     if x != y { return if x < y then -1 else 1 }
@@ -95,7 +99,7 @@ example {
 
 /// The bytes of a text before its zero; `limit` where none of so many is zero.
 export fn length(text: ptr, limit: u64) -> u64 {
-  for i in 0..limit bound 4294967295 {
+  for i in 0..limit bound most {
     if load(u8, text + i) == 0 { return i }
   }
   return limit
@@ -127,7 +131,7 @@ fn nibble(c: u8) -> u32 {
 /// same.
 export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
-  for i in 0..count bound 4294967295 {
+  for i in 0..count bound most {
     let high = nibble(c = load(u8, from + 2 * u64(i)))
     let low = nibble(c = load(u8, from + 2 * u64(i) + 1))
     good = good and high <= 15 and low <= 15

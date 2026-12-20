@@ -41,7 +41,7 @@ const initial: [u64; 8] = [
 fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
   let w = stack([u64; 80])
   var rest = data
-  while length(rest) >= 128 bound 4294967295 {
+  while length(rest) >= 128 bound Views.most {
     let block = rest[0..128]
     for i in 0..16 { w[i] = bswap(load(u64, block[i * 8..])) }
     for i in 16..80 {

@@ -187,8 +187,7 @@ export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
 /// The bytes of a pool that the node may reserve (`Plan.pool_bytes`).
 export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   let mappings = claim(&[Mapping], mapping, 1)
-  let bytes = Plan.pool_bytes(plan = &mappings[0].plan, index = pool) else { return none }
-  return bytes
+  return Plan.pool_bytes(plan = &mappings[0].plan, index = pool)
 }
 
 /// Takes all of a mapping away, with the plan's file that it kept.

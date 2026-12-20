@@ -163,6 +163,7 @@ public sealed partial class Checker {
             case SyntaxKind.Unary: return Unary(s, want);
             case SyntaxKind.Binary: return Binary(s, want, Mode.Proved);
             case SyntaxKind.Conditional: return Conditional(s, want);
+            case SyntaxKind.Instead: return Instead(s, want);
             case SyntaxKind.Select: return Selected(s);
             case SyntaxKind.Element: return Element(s);
             case SyntaxKind.Part: return PartOf(s);
@@ -426,6 +427,9 @@ public sealed partial class Checker {
                 return Constant(Ty.Ptr, 0);
             case "old":
                 return Bad("N007", s.Span, where == Where.Migrate ? "'old' is the previous state; read one of its fields" : "'old' is the previous state, which only a migrate reads", Stand(s.Span, "0"));
+        }
+        if (where == Where.Constant && counting is var (counter, now) && counter == name) {
+            return Constant(Ty.U32, now);
         }
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
@@ -705,6 +709,10 @@ public sealed partial class Checker {
             return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, "0"));
         }
         var ty = Tabled(s.Nodes[0], table, s.Span);
+        if (where == Where.Constant && at is Literal known && table.Values is var all) {
+            var bits = all[(int)known.Range.Low];
+            return new Literal(ty, new[] { bits }) { Range = table.Element.IsFloat ? default : Range.Exactly(Literals.Value(table.Element, bits)) };
+        }
         current.OutsideGpu ??= (s.Span, "a table");
         var read = new TableRead(ty, table.Name, at);
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
@@ -1161,6 +1169,33 @@ public sealed partial class Checker {
         }
         var chosen = new Choose(a.Type, condition, a, b);
         return a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) };
+    }
+
+    /// <summary><c>f() else g()</c>: what f gives, or where that is none what stands after the else, which is worked out only then and may be none itself.</summary>
+    Expr Instead(Syntax s, Ty? want) {
+        if (s.Nodes.Count < 2) {
+            return UnknownValue;
+        }
+        var (l, r) = (s.Nodes[0], s.Nodes[1]);
+        var first = BindPlace(l, want);
+        if (first.Type is not Ty.Maybe maybe) {
+            return first.Type.IsUnknown ? first : Bad("T032", s.Span, "this always has a value, so nothing stands in for it; only a call that may give none has an else", Replace(s.Span, l.Text));
+        }
+        var (store, name) = Keep(first);
+        var (there, value) = Answer(name, maybe);
+        var saved = flow;
+        flow = flow.Clone();
+        var other = Behind(() => BindPlace(r, maybe.Of));
+        flow = saved;
+        if (other.Type is Ty.Maybe && Same(other.Type, maybe)) {
+            return After(store, new Choose(maybe, there, name, other));
+        }
+        other = Coerce(other, maybe.Of, r.Span);
+        if (other.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        var chosen = new Choose(maybe.Of, there, value, other);
+        return After(store, maybe.Of.Pir is null ? chosen : chosen with { Range = value.Range.Join(other.Range) });
     }
 
     // ---- what a condition proves
