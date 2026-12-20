@@ -1460,7 +1460,8 @@ export fn stop(host: Host, node: &State) {
 /// What a frame needs to draw a world, while `watch` says that it does.
 export struct Scene {
   region: ptr          /// where its present region lies (Presents)
-  schema: ptr frame: ptr
+  schema: [u8; 32]     /// the digest of its present fields
+  frame: [u8; 32]      /// its frame program, or zeros
   present: u32         /// its present block's bytes
   rate: u32            /// ticks a second
   origin: u64          /// the host time that tick 0 would have been due at
@@ -1486,8 +1487,8 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   if shown == 0 { return 0 }
   let g = &w.generations[min(shown & 3, 2)]
   out.region = region(g = &g)
-  out.schema = address(g.schema)
-  out.frame = address(g.frame)
+  out.schema = g.schema
+  out.frame = g.frame
   out.present = g.present
   out.rate = g.rate
   out.origin = w.origin
@@ -1910,8 +1911,8 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       a = window_area(),
       number = number,
       region = s.region,
-      scene_schema = s.schema,
-      frame_program = s.frame,
+      schema = s.schema,
+      program = s.frame,
       present = s.present,
       rate = s.rate,
       origin = s.origin,

@@ -13,8 +13,10 @@ ring has capacity 1024 before `events()` exposes it.
 | Module | What it does |
 |---|---|
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
-| `plans` `layouts` `migrations` `inputs`, and `std`'s `boots` | read the spec's formats and run what they describe |
-| `presents` | the present region's slots (`spec/layout.md` §10) |
+| `plans` `layouts` `programs` `inputs`, and `std`'s `boots` | read the spec's formats; `plans` runs a tick too |
+| `migrations` | runs a migration program from one arena into another |
+| `refusals` | why a plan, a layout, a recording or a checkpoint is refused or the game cannot be shown: the codes and their words |
+| `std`'s `presents` | the present region's slots (`spec/layout.md` §10) |
 | `states` | the state hash (`spec/layout.md` §9) |
 | `devices` | the platform's event ring, and seats' commands from it (`spec/input.md` §7) |
 | `frames` | the platform, swapchain and frame threads, through Os and the shared GPU executor |
@@ -39,9 +41,9 @@ commands. Each world has its own list in tick order. The worker puts the next it
 retirement reservation and acknowledgement as a channel offer. It holds the offer slot until the last scheduled
 request is admitted or refused. A request for tick one gets its first preparation attempt during startup.
 
-The tick thread seals a scheduled switch only at its named tick. If preparation runs late or a retiring plan still
-holds the space at that tick, the old plan keeps running, the worker reports the refusal and the next request can
-proceed. A live channel offer instead names the earliest tick at which it can switch.
+The tick thread seals a scheduled switch only at its named tick. A world that plays a recording waits before that
+tick until the plan is ready or refused. One that is played live goes on: if preparation runs late or a retiring plan still
+holds the space at that tick, the old plan keeps running, the worker reports the refusal and the next request can proceed. A live channel offer instead names the earliest tick at which it can switch.
 
 `node/replay-schedule` compares all 600 published lines with the offer path. `stub/play-trace` runs the same replay
 through the stub against the shared model over real plan hashes. `node/golden-trace` uses the stand-in plan hashes

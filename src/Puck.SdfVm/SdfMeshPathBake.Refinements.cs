@@ -15,6 +15,7 @@ public sealed partial class SdfMeshPathBake {
         Action<SdfMeshPathBake, Group, FinalLattice> run) {
         private static int WaitingCount;
         private static int RefiningCount;
+
         // Whether the refinement still waits for the pool to admit it, counted in WaitingCount until it runs or is dropped.
         private bool m_waiting = waiting;
 
@@ -28,26 +29,30 @@ public sealed partial class SdfMeshPathBake {
             if (!group.QueueWork()) { return; }
 
             var admission = default(JobAdmission);
-            var waiting = !group.Memory.TryReserve(peak);
+            var waiting = !bake.TryReserveWork(group: group, peak: peak);
+
+            if (!waiting) { bake.ReleaseClaim(group: group); }
 
             if (waiting) {
                 _ = Interlocked.Increment(location: ref bake.m_accounts.RefinementWaits);
-                SdfMeshBakeReport.RefinementDeferred(account: bake.HostAccount, peak: peak, refining: Refining,
+                SdfMeshBakeReport.RefinementDeferred(account: bake.HostAccount, claim: bake.ClaimFloorOf(group: group), held: group.Memory.Bytes, peak: peak, refining: Refining,
                     residency: bake.Residency, selector: group.Selector, waiting: Interlocked.Increment(location: ref WaitingCount));
                 admission = new JobAdmission(memory: group.Memory, peak: peak) { KeepsReservation = true };
             }
 
-            var next = new Refinement(bake, group, final, waiting, run);
+            var next = new Refinement(bake: bake, final: final, group: group, run: run, waiting: waiting);
 
             bake.EnqueueStage(admission: admission, dropped: next.Dropped, group: group, urgent: true, work: next.Run);
         }
 
-        private bool Current => RefinementIsCurrent(group, final);
+        private bool Current => RefinementIsCurrent(final: final, group: group);
 
         // Runs the continuation once its reservation is held; a group retired or refined again meanwhile runs nothing.
         private void Run() {
             EndWaiting();
             if (!Current) { return; }
+            // The continuation holds its own peak now, the claim's purpose (ClaimFloorOf).
+            bake.ReleaseClaim(group: group);
             group.HoldRefinement();
             _ = Interlocked.Increment(location: ref RefiningCount);
             try {
@@ -66,12 +71,10 @@ public sealed partial class SdfMeshPathBake {
     }
 
     private static bool RefinementIsCurrent(Group group, FinalLattice final) =>
-        !group.Retired && ReferenceEquals(objA: group.Final, objB: final);
-
+        (!group.Retired && ReferenceEquals(objA: group.Final, objB: final));
     // What a final lattice holds while its slabs are sampled, before Prepare builds anything from them: a value and a
     // material a sample its band stores (FinalLattice.Samples), which is what a group's admission promises.
     private static long SampledPeakOf(FinalLattice final) => SdfLatticeSamples.BytesOf(band: final.Band);
-
     // Ends a group's wait for its first stage (SdfMeshBakeBacklog counts the groups still on their way): at the stage's
     // queueing, or its refinement's, so a refinement waiting for room never reads as the pool's.
     private static void EndLead(Group group) => group.EndAwaiting();
