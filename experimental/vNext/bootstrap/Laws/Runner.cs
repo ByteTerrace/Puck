@@ -53,7 +53,7 @@ public static class Runner {
                     var seed = Random.Shared.Next(1_000_000);
                     Console.WriteLine($"{law.Name}-new: seed {seed}, repeat with --again {law.Name} {seed}");
                     sample(seed);
-                }, Alone: law.Alone);
+                }, Alone: law.Alone, Within: law.Within);
             }
         }
     }
