@@ -35,9 +35,11 @@ static partial class LaneLaws {
 
     sealed record Body(string Takes, string Gives, string Does, string Group, Choice[] Choices, (string Name, string Type)[] Parameters);
 
-    sealed class Maker(Random rng, bool own = false) {
+    sealed class Maker(Random rng, bool own = false, int wholes = 1) {
         bool whole;
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
+        /// <summary>Adds lanes, or calls the function of that name which the module declares.</summary>
+        string Sum(string of) => own ? $"sum(x = {of})" : $"sum({of})";
 
         /// <summary>Generates a vector, or a single number where <paramref name="single"/> allows one to stand for each lane.</summary>
         string Vector(int size) {
@@ -53,21 +55,23 @@ static partial class LaneLaws {
         }
 
         string Number(int size) => size <= 0 || rng.Next(3) == 0 ? One("s", "s", "1", "N", whole ? "3" : "0.5") : rng.Next(5) switch {
-            0 => $"(s * {Number(size - 1)})", 1 or 2 when own => $"sum(x = {Vector(size - 1)})", 1 => $"abs(sum({Vector(size - 1)}))", 2 => $"g(a = {One("a", "b", "max(a, b)")})", _ => $"sum({Vector(size - 1)})",
+            0 => $"(s * {Number(size - 1)})", 1 => $"abs({Sum(Vector(size - 1))})", 2 => $"g(a = {One("a", "b", "max(a, b)")})", _ => Sum(Vector(size - 1)),
         };
 
         string Truth(int size) => rng.Next(4) == 0 ? $"s {One("<", ">=")} {Number(size)}" : $"{One("all", "any")}({Vector(size)} {One("<", "<=", ">", ">=")} {(rng.Next(3) == 0 ? One("0", "s", "1") : Vector(size))})";
 
         public Body Make() {
-            whole = rng.Next(3) == 0;
+            whole = rng.Next(3) < wholes;
             var (group, kinds) = whole ? One(("signed", new[] { Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128 }), ("i32, i64", [Kind.I32, Kind.I64])) : One(("fraction", new[] { Kind.Fixed64, Kind.Unit64, Kind.Float32 }), ("fixed64, float32", [Kind.Fixed64, Kind.Float32]));
             var least = rng.Next(1, 4);
             var most = rng.Next(least, 5);
             var parts = new List<(string Name, string Type)> { ("a", "TxN"), ("b", "TxN"), ("s", "T") };
             if (!whole) parts.Add(("o", "unit(T)xN"));
             var (gives, value) = rng.Next(3) switch { 0 => ("TxN", Vector(rng.Next(1, 5))), 1 => ("bool", Truth(rng.Next(1, 4))), _ => ("T", Number(rng.Next(1, 5))) };
-            var does = rng.Next(3) switch {
-                0 => $"{{ let q = {Vector(2)} return {(gives == "TxN" ? $"max(q, {value})" : gives == "T" ? $"sum(q) * {value}" : $"all(q <= a) or {value}")} }}",
+            var does = (own && whole && gives == "T" ? 1 : rng.Next(3)) switch {
+                0 => $"{{ let q = {Vector(2)} return {(gives == "TxN" ? $"max(q, {value})" : gives == "T" ? $"{Sum("q")} * {value}" : $"all(q <= a) or {value}")} }}",
+                // Integers are exact before an `else`, where only the result has to fit.
+                1 when whole && gives == "T" => $"{{ let t: T = {Number(2)} {One("+", "-", "*")} {Number(2)} else {{ return s }} return t }}",
                 1 when gives == "TxN" => $"{{ if {Truth(1)} {{ return {Vector(1)} }} return {value} }}",
                 _ => $"{{ return {value} }}",
             };
@@ -138,7 +142,7 @@ static partial class LaneLaws {
         const string Types = "T in i8, i16, i32, i64, i128, fixed64, unit64, float32";
         for (var n = 0; n < functions; n++) {
             var own = rng.Next(3) == 0;
-            var body = new Maker(rng, own).Make();
+            var body = new Maker(rng, own, 2).Make();
             var group = body.Group[..body.Group.IndexOf(", N in", StringComparison.Ordinal)];
             string Module(bool lanes) {
                 string Text(string text) {
@@ -159,7 +163,12 @@ static partial class LaneLaws {
             string Told(Compiled c) => string.Join(", ", c.All.SelectMany(d => (d.Message.For is { All: false, Parameter: "T" } of ? of.Types : kinds).Select(k => $"{d.Code} for {k}")).Order(StringComparer.Ordinal).Distinct());
             void Same(bool holds, string words) => Assert.True(holds, $"seed {seed}: one lane and a single number part: {words}\n{plain}{laned}");
             Same(Told(one) == Told(two), $"a number is refused with [{Told(one)}], one lane with [{Told(two)}]: {string.Join('\n', one.Diagnostics.Concat(two.Diagnostics).Take(3))}");
-            owned += own ? 1 : 0;
+            if (own) {
+                // The name of a declared function says nothing about what is exact.
+                var renamed = FrontLaws.Compile(laned.Replace("sum(x", "adds(x", StringComparison.Ordinal));
+                Same(Told(renamed) == Told(two), $"a function `sum` is refused with [{Told(two)}], the same one under the name `adds` with [{Told(renamed)}]: {string.Join('\n', two.Diagnostics.Concat(renamed.Diagnostics).Take(3))}");
+                owned++;
+            }
             if (!one.Succeeded) {
                 refused++;
                 continue;

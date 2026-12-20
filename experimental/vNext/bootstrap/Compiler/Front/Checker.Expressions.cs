@@ -100,7 +100,7 @@ public sealed partial class Checker {
             return Perhaps(s, kept);
         }
         var exact = lanesLater;
-        lanesLater &= Exactens(s);
+        lanesLater &= CarriesExact(s);
         var e = Opened(Quick(BindPlace(s, want), s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // Locals are checked at declaration; memory structs are checked per member.
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
@@ -1464,7 +1464,7 @@ public sealed partial class Checker {
                 }
                 return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s), arith == Arith.Mul ? want : null);
             }
-            if (failing is null || wrapping || mode != Mode.Proved || asItIs.ContainsKey(s)) {
+            if (failing is null || wrapping || lanesLater || mode != Mode.Proved || asItIs.ContainsKey(s)) {
                 return Made();
             }
             // Probe types silently first so calling Made twice does not duplicate side effects.
@@ -1562,19 +1562,30 @@ public sealed partial class Checker {
         }, cure);
     }
 
-    /// <summary>Marks arithmetic subexpressions in comparisons and bounds checks for exact-width evaluation.</summary>
+    /// <summary>
+    /// The rule of <c>spec/lang.md §4</c>, "Exact width": whether <paramref name="s"/>, where it is exact itself, takes its operands exactly too.
+    /// The operands of everything else have to fit their types. This is the only place that says so.
+    /// </summary>
+    bool CarriesExact(Syntax s) => s.Kind switch {
+        SyntaxKind.Group => s.Nodes.Count == 1,
+        SyntaxKind.Binary => s is { Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
+            && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
+        _ => CalleeOf(s) == Called.Sum,
+    };
+
+    /// <summary>Marks what is computed at exact width in a comparison, an index, an end of a slice or before an <c>else</c>.</summary>
     Syntax AsItIs(Syntax s) {
-        if (where == Where.Shader) {
-            return s;  // Shaders do not support wider integer widths.
+        // Shaders do not support wider integer widths.
+        if (where == Where.Shader || !CarriesExact(s)) {
+            return s;
         }
-        if (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) {
-            AsItIs(s.Nodes[0]);
-        } else if (s is { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr && !s.Has("and") && !Doubled(s)) {
+        if (s.Kind != SyntaxKind.Group) {
             asItIs.TryAdd(s, null);
+        }
+        // `sum` hands exact width to its argument itself, since only there the lanes are known.
+        if (s.Kind != SyntaxKind.Invoke) {
             AsItIs(s.Nodes[0]);
             AsItIs(s.Nodes[^1]);
-        } else if (IsSum(s)) {
-            asItIs.TryAdd(s, null);
         }
         return s;
     }

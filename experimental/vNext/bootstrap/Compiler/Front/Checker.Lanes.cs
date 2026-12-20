@@ -18,13 +18,6 @@ public sealed partial class Checker {
     /// </summary>
     bool lanesLater;
 
-    /// <summary>Returns whether exact width reaches the operands of <paramref name="s"/>.</summary>
-    bool Exactens(Syntax s) => IsSum(s) || s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } || s is { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or")
-        && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr;
-
-    /// <summary>Returns whether <paramref name="s"/> adds lanes, rather than calling a function of the module that has the name.</summary>
-    bool IsSum(Syntax s) => CalleeOf(s) == Called.Sum;
-
     /// <summary>True in a version for one lane, where a vector is a single number.</summary>
     bool OneLane => chosen is { Lanes: 1 };
 
@@ -257,7 +250,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Rebuilds integer sums, differences and products of a single number at exact width, like <see cref="LaneOf"/> for a vector.</summary>
-    Expr Exacted(Expr e, Syntax s) => e is Operate { Type.Pir.IsInt: true, Op: Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr } o && where != Where.Shader
+    Expr Exacted(Expr e, Syntax s) => e is Operate { Type.Pir.IsInt: true, Op: not (Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr) } o && where != Where.Shader
         ? Arithmetic(o.Op, Exacted(o.A, s), Exacted(o.B, s), s.Span, s.Span, s.Span, o.Mode, true) : e;
 
     /// <summary>Reads one lane of a vector in memory.</summary>

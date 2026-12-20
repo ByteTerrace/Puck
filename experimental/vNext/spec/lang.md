@@ -322,6 +322,17 @@ Comparisons cannot chain. Parenthesize `and` inside `or` and mixtures of
 bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
+**Exact width.** Where an integer is compared, is an index or the end of a
+slice, or stands before an `else`, `+ - * / % & >>` and `sum` are exact up to
+128 bits, in parentheses and inside one another too. Any other operator or
+call needs operands that fit their types. Shaders have no exact width.
+
+- `sat` holds the result of the one operation or `sum` directly inside it at
+  the ends of its type. The operands of that operation must fit.
+- `wrap` keeps the low bits of every `+`, `-`, `*` and `sum` inside it, also
+  through the other operators and `if`, but not through `abs`, `min`, `max`,
+  `clamp`, conversions or calls.
+
 `for i in a..b` counts upward in the endpoints’ type unless the counter
 declares one. Bare integer endpoints give `u32`, or `i32` if either is
 negative. `while c bound N` tests before each iteration. Only node code
@@ -350,8 +361,7 @@ Three functions read all lanes of a vector. A module may still use their
 names for its own functions and variables.
 
 - `sum(v)` adds the lanes. Inside a formula it is part of it, so `sum(a * b)`
-  rounds once, as `a.x * b.x + a.y * b.y` does. For integers, `wrap` and
-  `sat` apply to the whole sum.
+  rounds once, as `a.x * b.x + a.y * b.y` does.
 - `all(a <= b)` holds if the comparison holds in every lane, `any(a <= b)`
   if it holds in at least one. A single number stands for each lane, as in
   `any(v != 0)`. A comparison of vectors is allowed only here.
@@ -567,11 +577,11 @@ skips the assignment and enters the block. Leave by `return`, `break` or `contin
 later statements. Only fallible expressions allow `else`. Call statements, returns, conditions and operands behind
 `and`, `or` or `then` require proof.
 
-Before `else`, evaluate scalar integer sums, differences and products
-[exactly](arithmetic.md#3-integers). In `gold = gold + found - spent else { return }`,
+Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + found - spent else { return }`,
 only the final result must fit the operands’ type. In `half * (a + b)`
 with `half: fixed64`, the integer sum must fit `fixed64`.
-Failure takes the `else` branch. Vector lanes still require proof.
+Failure takes the `else` branch. Lanes of a vector still require proof,
+except inside `sum`.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,
   vector, view, enum or struct without arrays. Another function returning
