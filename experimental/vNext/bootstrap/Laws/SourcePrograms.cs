@@ -463,6 +463,7 @@ public static class SourcePrograms {
     }
 
     // Runs 200 programs (100 tick/raw-struct and 100 array-walking), iteratively repaired with compiler edits.
+    // The interpreter also runs each one after every pass of the back end, which finds a pass that claims an unproved result (Passes).
     public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
 
     // Checks 2 * programs generated two-module cases for the given seed.

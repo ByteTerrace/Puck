@@ -130,8 +130,7 @@ the exact result fits its type. For `shl` that is `a × 2^n`, so the shift
 loses neither a bit nor the sign. The back end trusts the claim, the verifier
 does not check it, and the interpreter refuses a result that does not fit
 (`FIX06`). An operation made from another keeps its `.wrap` unless the new one
-is proved by itself. The law `front/proofs-hold` runs the interpreter after
-each pass of the back end.
+is proved by itself.
 
 The compiler may drop `.sat` or `.wrap` on `add`, `sub` and `mul` and
 `.wrap` on `shl` when the result fits. For fixed-point products check the rounded result.

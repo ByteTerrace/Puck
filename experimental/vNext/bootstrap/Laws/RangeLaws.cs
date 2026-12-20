@@ -4,6 +4,8 @@ using System.Text;
 using Puck.Compiler;
 using Puck.Formats;
 using Arith = Puck.Pir.Arith;
+using Mode = Puck.Pir.Mode;
+using PType = Puck.Pir.PType;
 
 namespace Puck.Laws;
 
@@ -425,11 +427,22 @@ public static class RangeLaws {
         Arith.Shl => b is < 0 or > 7 ? null : a << (int)b, _ => b is < 0 or > 7 ? null : a >> (int)b,
     };
 
+    /// <summary>Returns what the interpreter gives for a left shift, or <see langword="null"/> if it refuses the result (<c>FIX06</c>).</summary>
+    static BigInteger? Shifted(Kind kind, Mode mode, long a, long b) {
+        var (x, n, r) = (new Pir.Value("a", PType.Of(kind)), new Pir.Value("n", PType.Of(kind)), new Pir.Value("r", PType.Of(kind)));
+        try {
+            return Pir.Interpreter.Evaluate(new Pir.Binary(r, Arith.Shl, mode, x, n), v => [v == x ? a : b])[0][0];
+        } catch (Refusal refused) when (refused.Code == "FIX06") {
+            return null;
+        }
+    }
+
     public static void Arithmetic() => Arithmetic(1);
 
     /// <summary>
     /// Puts each operation to every pair of <c>i8</c> and of <c>u8</c> values. The exact result lies in the range that the two values alone
-    /// give, and in the range of wider ends drawn around them.
+    /// give, and in the range of wider ends drawn around them. A left shift is run in both modes. <c>Proved</c> gives the exact result or is
+    /// refused where it does not fit. <c>Wrap</c> gives a result in the range if the whole range fits.
     /// </summary>
     public static void Arithmetic(int seed) {
         var held = 0L;
@@ -451,6 +464,12 @@ public static class RangeLaws {
                             var r = Compiler.Range.Arith(op, p, q);
                             if (r.Low > exact || exact > r.High || exact == 0 && r.ExcludesZero) {
                                 throw new LawFailure($"{op} of {a} and {b} in {kind.Name} is {exact}, outside {Ends(r)} for {Ends(p)} and {Ends(q)}");
+                            }
+                            if (op == Arith.Shl) {
+                                var (fits, proved, kept) = (least <= exact && exact <= most, Shifted(kind, Mode.Proved, a, b), Shifted(kind, Mode.Wrap, a, b)!.Value);
+                                if (proved != (fits ? exact : null) || (r.Within(Compiler.Range.Of(PType.Of(kind))) || fits) && kept != exact) {
+                                    throw new LawFailure($"{a} << {b} in {kind.Name} is {exact} in {Ends(r)}; `shl` gives {(proved is { } v ? $"{v}" : "a refusal")} and `shl.wrap` {kept}");
+                                }
                             }
                             count++;
                         }
