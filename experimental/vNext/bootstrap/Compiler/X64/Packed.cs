@@ -43,12 +43,40 @@ public sealed partial class Selector {
                 shuffled[p.Name] = shuffled.GetValueOrDefault(p.Name) + 1;
             }
         }
+        FindTests(r);
         foreach (var b in Rewrite.All(r).OfType<Binary>().Where(IsHalves)) {
             foreach (var v in b.Uses.Where(v => Low(v) != v)) {
                 var low = Low(v)!;
                 useCounts[low.Name]++;
                 for (var at = v; at.Name != low.Name && --useCounts[at.Name] == 0; at = narrowed[at.Name].A) {
                     unmade.Add(at.Name);
+                }
+            }
+        }
+    }
+
+    /// <summary>The compares that ask whether any bit of a packed value is set, with that value: its four lanes joined by or, against zero.</summary>
+    readonly Dictionary<string, Value> tested = new(StringComparer.Ordinal);
+
+    void FindTests(Region r) {
+        var joined = Rewrite.All(r).OfType<Binary>().Where(b => b is { Op: Arith.Or, Result.Type.IsVector: false }).ToDictionary(b => b.Result.Name, StringComparer.Ordinal);
+        foreach (var c in Rewrite.All(r).OfType<Compare>().Where(c => c.Op is Cmp.Eq or Cmp.Ne && Constant(c.B) == 0)) {
+            var (ors, lanes) = (new List<string>(), new List<string>());
+            void Take(Value v) {
+                if (useCounts[v.Name] == 1 && joined.TryGetValue(v.Name, out var or)) {
+                    ors.Add(v.Name);
+                    Take(or.A);
+                    Take(or.B);
+                } else {
+                    lanes.Add(v.Name);
+                }
+            }
+            Take(c.A);
+            if (lanes.Count == 4 && lanes.All(taken.ContainsKey) && lanes.Select(l => taken[l]).ToArray() is var of && of.All(l => l.Vector == of[0].Vector) && of.Sum(l => 1 << l.Lane) == 15) {
+                tested.Add(c.Result.Name, of[0].Vector);
+                unmade.UnionWith(ors);
+                foreach (var l in lanes) {
+                    shuffled[l] = shuffled.GetValueOrDefault(l) + 1;
                 }
             }
         }
@@ -107,8 +135,22 @@ public sealed partial class Selector {
     /// <summary>A value's registers one scalar each: what a call, a return and an operation without a packed form take.</summary>
     Operand[] Scalars(Value v) => Packed(v.Type) ? [.. Enumerable.Range(0, 4).Select(k => LaneOf(v.Type.Kind, One(v), k))] : Of(v);
 
+    /// <summary>The scalars that are in all four lanes of a register already, on the way to here.</summary>
+    readonly List<(Kind Kind, Operand Scalar, Operand Whole)> spread = [];
+
     /// <summary>A value as four lanes: its own register, or a scalar in each.</summary>
-    Operand Whole(Value v) => Packed(v.Type) ? One(v) : Pack(v.Type.Kind, PackedOp.Broadcast, 0, One(v));
+    Operand Whole(Value v) {
+        if (Packed(v.Type)) {
+            return One(v);
+        }
+        var (kind, scalar) = (v.Type.Kind, One(v));
+        var at = spread.FindLastIndex(s => s.Kind == kind && s.Scalar == scalar);
+        if (at < 0) {
+            at = spread.Count;
+            spread.Add((kind, scalar, Pack(kind, PackedOp.Broadcast, 0, scalar)));
+        }
+        return spread[at].Whole;
+    }
 
     static PackedOp? PackedForm(Kind kind, Arith op) => op switch {
         Arith.Sub or Arith.Mul or Arith.Min or Arith.Max when kind == Kind.U64 => null,
@@ -301,7 +343,7 @@ public sealed partial class Emitter {
             }
         }
         // What reads several operands after its first write is made in the scratch register.
-        var to = o.PackedOp is PackedOp.Broadcast or PackedOp.Build or PackedOp.Rnds2 or PackedOp.CpuId or PackedOp.Select ? X14 : Target(o.Defines[0], X14);
+        var to = o.PackedOp is PackedOp.Rnds2 or PackedOp.CpuId or PackedOp.Select ? X14 : Target(o.Defines[0], X14);
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadAll(to, At(u[0])); break;
             case PackedOp.Shuffle: a.Shuffle(to, Read(u[0], X14), o.Number); break;
@@ -320,12 +362,19 @@ public sealed partial class Emitter {
                 a.Move(to, Read(u[0], Rax));
                 a.Shuffle(to, to, 0);
                 break;
-            case PackedOp.Build:
-                a.Move(to, Read(u[0], Rax));
-                for (var k = 1; k < 4; k++) {
-                    a.Insert(to, Read(u[k], Rax), k);
+            case PackedOp.Build: {
+                // Two values in any order are put in once each and then spread.
+                var first = u.Distinct().ToArray();
+                var lanes = first.Length < 3 ? first : u;
+                a.Move(to, Read(lanes[0], Rax));
+                for (var k = 1; k < lanes.Length; k++) {
+                    a.Insert(to, Read(lanes[k], Rax), k);
+                }
+                if (lanes.Length < 4) {
+                    a.Shuffle(to, to, Enumerable.Range(0, 4).Sum(k => Array.IndexOf(first, u[k]) << 2 * k));
                 }
                 break;
+            }
             case PackedOp.Rnds2:
                 // It reads its words from xmm0, which no value here lives in.
                 Into(Xmm.X0, u[2]);

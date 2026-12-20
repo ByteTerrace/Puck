@@ -119,38 +119,43 @@ example {
   level3(a = 0, b = 0x4000000000000000) == 21
 }
 
-// BIGMIN (Tropf and Herzog, 1981). Follow the key from the top and clip the box one axis at a time. At each zero of the key keep the
-// least corner of the upper half before going into the lower one: a deeper such corner is always nearer.
-fn next(key: u64, low: u64, high: u64, mask: u64, axes: u64 in 2..=3) -> u64? {
-  for i in 0..axes {
-    if low & (mask << i) > high & (mask << i) { return none }
-  }
-  var lo = low
-  var hi = high
-  var best: u64 = 0
-  for i in 0..64 {
-    let shift = u64(63 - i)
-    let bit = u64(1) << shift
-    let below = (mask << (shift % axes)) & wrap(bit - 1)
-    if key & bit == 0 {
-      if lo & bit != 0 { return lo }
-      if hi & bit != 0 {
-        best = (lo & ~below) | bit
-        hi = hi | below
-      }
-    } else {
-      if hi & bit == 0 { break }
-      if lo & bit == 0 { lo = (lo & ~below) | bit }
-    }
-  }
-  if best == 0 { return none }
-  return best
+// The first key after another that lies in a box (Tropf and Herzog's BIGMIN, 1981), without a walk over the bits: it is the key itself down to
+// some bit, where it has a one for the key's zero, and below that the least that the box allows. The lowest such bit gives the nearest key.
+// For one axis, `turned` has the bits that it can turn to one, and `kept` those below which it can be as small or large as the box asks
+// when another axis turns. Both end where the key first differs from the box's ends.
+struct Axis { turned: u64 kept: u64 }
+fn axis(key: u64, low: u64, high: u64, mask: u64) -> Axis {
+  let k = key & mask
+  let l = low & mask
+  let h = high & mask
+  let to_low = all >> (lzcnt(k ^ l) & 63)
+  let to_high = all >> (lzcnt(k ^ h) & 63)
+  let from_low = if k < l then ~(to_low >> 1) else all
+  return Axis(
+    turned = (if k < h then to_high else 0) & from_low & mask & ~key,
+    kept = if k > h then ~to_high else if k < l then ~to_low else all,
+  )
+}
+const all: u64 = 0xFFFFFFFFFFFFFFFF
+
+// The key with the lowest of these bits turned to one and nothing below it.
+fn turn(key: u64, ones: u64 in 1..) -> u64 {
+  let below = ones ^ (ones - 1)
+  return (key & ~below) | (ones & below)
 }
 
 /// The first key after `key` of a cell in a rectangle, which is given by the keys of its least and greatest cell. So a
 /// search through sorted keys leaps over all that lies outside.
 export fn next2(key: u64, low: u64, high: u64) -> u64? {
-  return next(key = key, low = low, high = high, mask = Bits.fermat(k = 0), axes = 2)
+  let x = Bits.fermat(k = 0)
+  let y = ~x
+  if low & x > high & x or low & y > high & y { return none }
+  let a = axis(key = key, low = low, high = high, mask = x)
+  let b = axis(key = key, low = low, high = high, mask = y)
+  let ones = (a.turned & b.kept) | (b.turned & a.kept)
+  if ones == 0 { return none }
+  let next = turn(key = key, ones = ones)
+  return max(next & x, low & x) | max(next & y, low & y)
 }
 
 // Nothing in the rectangle lies between: no cell of it, whichever is asked, has a key after `from` and before the one found.
@@ -174,7 +179,17 @@ example {
 
 /// The same for a box in space.
 export fn next3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 0..=last) -> u64? {
-  return next(key = key, low = low, high = high, mask = Bits.triad(k = 0) & last, axes = 3)
+  let x = Bits.triad(k = 0) & last
+  let y = x << 1
+  let z = x << 2
+  if low & x > high & x or low & y > high & y or low & z > high & z { return none }
+  let a = axis(key = key, low = low, high = high, mask = x)
+  let b = axis(key = key, low = low, high = high, mask = y)
+  let c = axis(key = key, low = low, high = high, mask = z)
+  let ones = (a.turned & b.kept & c.kept) | (b.turned & a.kept & c.kept) | (c.turned & a.kept & b.kept)
+  if ones == 0 { return none }
+  let next = turn(key = key, ones = ones)
+  return max(next & x, low & x) | max(next & y, low & y) | max(next & z, low & z)
 }
 
 example {

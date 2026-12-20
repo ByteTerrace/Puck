@@ -1452,7 +1452,15 @@ public sealed partial class Emitter {
             return PairCompared(o);
         }
         var (x, y, size) = (o.Uses[0], o.Uses[1], k.Size);
-        if (o.Tests) {
+        if (x.IsRegister && f.IsFloat[x.Register]) {
+            // A whole packed value against zero (vptest).
+            var whole = Read(x, Xmm.X14);
+            if (size == 8) {
+                a.Whole(0x3817, whole, Xmm.X0, whole);
+            } else {
+                a.Packed(0x3817, whole, whole);
+            }
+        } else if (o.Tests) {
             Shared(x, y, size);
         } else if (x.IsMemory) {
             var at = At(x);
