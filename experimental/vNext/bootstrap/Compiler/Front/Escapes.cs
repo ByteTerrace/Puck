@@ -116,20 +116,20 @@ sealed class Escapes {
         if (e is not Invoke call) {
             return;
         }
-        var given = Given(call);
         foreach (var a in call.Args.Where(a => a.Type is Ty.Ref { Target.HoldsView: true } or Ty.View { Writes: true, Element.HoldsView: true })) {
-            Put(given, Points(a), call, "this call may keep a view of a buffer of this function in a place that outlives it; give it a place of the function's own, or the buffer by itself");
+            Put(Given(call, OnlyWrites(a.Type is Ty.Ref r ? r.Target : ((Ty.View)a.Type).Element)), Points(a), call, "this call may keep a view of a buffer of this function in a place that outlives it; give it a place of the function's own, or the buffer by itself");
         }
     }
 
     /// <summary>What a call may store or give back: the views it is given, the arrays in the places it is given, and what those places hold.</summary>
-    Origin Given(Invoke call) {
+    /// <param name="writes">Whether it is stored where only views that write stand. One that only reads never becomes such a view.</param>
+    Origin Given(Invoke call, bool writes = false) {
         var all = new Origin();
         foreach (var a in call.Args.Where(a => Views(a.Type))) {
             var origin = Points(a);
             var element = a.Type is Ty.Ref r ? r.Target : (a.Type as Ty.View)?.Element;
             // A view of plain elements is kept as it is. Of a place that holds views, only an array in it gives a view that can be.
-            if (element is null || !element.HoldsView && a.Type is Ty.View || Arrays(element)) {
+            if (!(writes && a.Type is Ty.View { Writes: false }) && (element is null || !element.HoldsView && a.Type is Ty.View || Arrays(element))) {
                 all.Add(origin);
             }
             foreach (var b in origin.Own) {
@@ -139,6 +139,13 @@ sealed class Escapes {
         all.Out = true;
         return all;
     }
+
+    static bool OnlyWrites(Ty type) => type switch {
+        Ty.View v => v.Writes,
+        Ty.Record r => r.Members.All(m => OnlyWrites(m.Type)),
+        Ty.Array a => OnlyWrites(a.Element),
+        _ => !type.HoldsView,
+    };
 
     static bool Arrays(Ty type) => type is Ty.Array || type is Ty.Record r && r.Members.Any(m => Arrays(m.Type));
 
