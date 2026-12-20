@@ -357,7 +357,12 @@ public static class Composer {
                 return;
             }
             var field = symbol.Fields.First(f => f.Variable.Name == path[1]);
-            diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));
+            var (before, now) = (path.Length == 2 ? at.Was : null, field.Variable.Type.ToLayout());
+            var narrower = (before, now) is (ScalarType a, ScalarType b) && a.Kind == b.Kind || (before, now) is (VecType c, VecType d) && (c.Element, c.Count) == (d.Element, d.Count);
+            diagnostics.Add(r.Code, symbol.Source, field.Type, !narrower ? r.Text : new Message($"Range of `{path[1]}` changed from `{before}` to `{now}`") {
+                Note = "Earlier saves can hold a value outside the new range.",
+                Help = $"Write `migrate {{ {Checker.Carries(field, running).Single()} }}` to move such a value to the nearest end.",
+            }, Checker.SuggestMigration(symbol, running));
             return;
         }
         if (at.Item is { } first && r.Key is { } lost && at.Holder.Nodes.Where(x => x.Kind == first.Kind && x != first && Checker.NameOf(x, 0) == lost).Select(x => (Syntax?)x).FirstOrDefault() is { } taken) {
@@ -381,8 +386,25 @@ public static class Composer {
             diagnostics.Add(r.Code, at.Module.Source, kept.Token(TokenKind.Name, kept.Kind == SyntaxKind.Retired ? 1 : 0)!.Value.Span, r.Text, new Edit(Span.At(kept.Span.End), lineage is null ? $" from {name}" : $", {name}"));
             return;
         }
+        var (text, place) = ((Message)r.Text, at.Holder.Kind == SyntaxKind.State ? at.Holder.Token(TokenKind.Name)!.Value.Span : at.Holder.Declared!.Value.Span);
+        if (at.Held is StructType own && own.Fields.FirstOrDefault(f => f.Key == name || f.Was.Contains(name)) is { } removed) {
+            var current = at.Holder.Kind == SyntaxKind.State ? at.Module.State!.Root : (StructType)at.Module.Structs[at.Holder.TextOf(at.Holder.Declared!.Value)].ToLayout();
+            var added = current.Fields.Where(f => f.Type == removed.Type && !own.Fields.Any(o => o.Key == f.Key || f.Was.Contains(o.Key))).ToList();
+            if (removed.Key != name) {
+                text = new($"`{name}`, the earlier name of `{removed.Key}`, is not retired") { Note = $"A save from before the rename holds the field as `{name}`.", Help = $"Write `retired {name}` as well." };
+            } else if (added.Count != 1) {
+                text = new($"Field `{name}` was removed but not retired") { Note = "Earlier saves hold its value. Retiring the field discards it.", Help = $"Write `retired {name}`, or add `from {name}` to the field that replaces it." };
+            } else {
+                var heir = at.Holder.Nodes.First(n => n.Kind is SyntaxKind.Field or SyntaxKind.Member && Checker.NameOf(n, 0) == added[0].Key);
+                diagnostics.Add(r.Code, at.Module.Source, heir.Token(TokenKind.Name)!.Value.Span, new($"Field `{added[0].Key}` is new while `{name}` was removed") {
+                    Note = $"Earlier saves hold `{name}`, which has the same type.",
+                    Help = $"Add `from {name}` if this is a rename; otherwise write `retired {name}`, which discards the value.",
+                }, Earlier(heir, name));
+                return;
+            }
+        }
         var numbered = at.Held is EnumType held && held.Values.Concat(held.Retired).FirstOrDefault(v => v.Key == name) is { } former ? $" = {former.Number}" : "";
-        diagnostics.Add(r.Code, at.Module.Source, at.Holder.Kind == SyntaxKind.State ? at.Holder.Token(TokenKind.Name)!.Value.Span : at.Holder.Declared!.Value.Span, r.Text,
+        diagnostics.Add(r.Code, at.Module.Source, place, text,
             new Edit(Span.At(at.Holder.Span.End - 1), $"  retired {name}{numbered}\n"));
     }
 

@@ -264,7 +264,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             });
         }
         var result = session.Compile(inputs, true, stages);
-        foreach (var d in result.Remarks.Concat(result.Words).Concat(result.Diagnostics)) log(d.ToString());
+        foreach (var d in session.Unsaid(result).Concat(result.Words).Concat(result.Diagnostics)) log(d.ToString());
         if (!result.Succeeded) {
             log($"{names}: {result.Diagnostics.Count} {(result.Diagnostics.Count == 1 ? "error" : "errors")} ({stages}); {(session.Running.Count == 0 ? "no plans accepted yet" : "previous plans unchanged")}");
             return;
