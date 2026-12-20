@@ -1,38 +1,31 @@
 # puckc
 
-Run `puckc` for syntax. Separate complete programs with `--and`.
-Without paths, source queries and refactorings cover
-[the built-in programs](Products/Ask.cs) and each world.
+Separate complete programs with `--and`. Without paths, queries and refactorings cover
+[these programs](Products/Ask.cs) and each world.
 See [diagnostics](../../spec/lang.md#diagnostics) for applying fixes.
 
 ## Playing one world
 
-Give `puckc run <path>` one world and its modules. For worlds with the
-same name, use separate `--out` directories to keep saves apart.
-See [the ferry](../../spec/author.md#change-speed-during-a-crossing)
-for live edits and headless play.
-
-Resume composes against the plan in the checkpoint, even if the last
-edit was published too late for the node to take it.
+For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
+give worlds sharing a name separate `--out` directories. Resume composes
+against the checkpoint’s plan even if a newer edit was published.
 
 ## Changing several files
 
-- Convert related files together.
-- Include a `rename` command in the commit so a merger can rerun it first.
-  It preserves [saved names](../../spec/layout.md#5-field-identity-and-lineage)
-  and checks for unchanged machine code.
-- `change` writes even if bodies still need repairs. Review conversions
-  from addresses to views. `move` writes only a checking program.
-  Neither compares machine code.
+Convert related files together. Include the `rename` command in the commit
+so a merger can rerun it first. It preserves [saved names](../../spec/layout.md#5-field-identity-and-lineage).
+
+`change` can write bodies that still need repair. Review conversions from
+addresses to views. `move` writes only after checking. Neither compares machine code.
 
 ## Building
 
-An OS import alias is local to its module. Matching imports share a slot
-under the [executable rules](../../spec/executables.md).
+OS import aliases are module-local. Identical [imports](../../spec/executables.md)
+share a slot.
 
 `compose` and `serve` start from plans in `<dir>/w` and layouts in `<dir>/o`.
-A refused edit leaves them intact across restarts. Never publish an empty
-snapshot during a save.
+Keep the previous snapshot through refusals and restarts, including a
+momentarily empty file during a save.
 
 ## What the next process finds
 
@@ -51,7 +44,7 @@ Delete the folder at any time.
 
 ## Native code
 
-Keep startup and thunks safe before the CPU check. Guard XGETBV with OSXSAVE.
+Keep startup and thunks safe before the [CPU check](../../spec/abi.md#1-the-puck-abi).
 Windows thunk saves at displacements of 1 MiB or more need `UWOP_SAVE_XMM128_FAR`.
 Reserve xmm0 for SHA steps. In functions using ymm registers use VEX encodings
 and clear upper halves at call boundaries.
@@ -60,10 +53,8 @@ Inline across modules only what [travels](../../spec/plan.md#1-products-and-thei
 can be rebound by a plan. Keep entry frames and unwind data. Charge the code that actually runs.
 Keep stack buffers in the frame whose return ends their lifetime.
 
-For [fixed formulas](../../spec/arithmetic.md#fixed-formulas) keep
-[range proofs](Front/Formula.cs) and [lowering](Lower/Formulas.cs) in
-agreement. Include the rounding bias when sizing intermediates. Even
-when only a wrapped word survives, lower bits can break a midpoint tie.
+Include the rounding bias when sizing [fixed formulas](../../spec/arithmetic.md#fixed-formulas).
+Even when only a wrapped word survives, lower bits can break a midpoint tie.
 
 An unproved loop bound can fault after the last `ret`. Decode `0F B9 05`
 plus a RIP-relative displacement to find `Module.function loop n`.
@@ -81,8 +72,8 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   and addresses before selecting the second.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
-- **Constants.** [A call that is given only constants](Lower/WorkedOut.cs) is run by the interpreter while the module compiles. Only
-  simulation code is: node code may ask the processor. A call that faults or takes 65,536 steps stays a call.
+- **Constants.** Restrict [constant folding](Lower/WorkedOut.cs) to
+  simulation calls. Node code can query the processor.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
   and the width of each read. Only `lookup` proves a read stays in an
@@ -96,9 +87,8 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
 
 ## Laws
 
-See [build and laws](../../README.md#build-and-laws).
-[`front/examples`](../Laws/ExampleLaws.cs) runs examples in engine
-sources in the interpreter and a separate native process. Use
-`puckc check` on other sources. Each example has ten million PIR
+[`front/examples`](../../README.md#build-and-laws) checks engine sources
+in the interpreter and as native code. Use `puckc check` on other sources.
+Each example has ten million PIR
 instructions including terminators. Native execution charges a region
 on entry.

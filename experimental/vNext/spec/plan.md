@@ -77,8 +77,7 @@ off    size  field
 | present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots (`layout.md` §10) and frame program |
 
 Kind, OS, entry block and run ordinal must agree (`PLN03`). A node plan has zero seats, ports and exports.
-Its present section still contains three zero `u32` words. An edit confined to that section changes the plan hash,
-present schema and chain while preserving `sim_plan`.
+Its present section contains three zero `u32` words.
 
 ### The sim section, in order
 
@@ -116,7 +115,7 @@ u32 n   present fields      {u32 from, u32 to, u32 length}, strictly sorted by '
 u32 n   frame programs      {u32 target, D program}, sorted by target (v1: target 1, SPIR-V; empty when headless)
 ```
 
-The budget section follows `spec/budget.md` §2.
+See [budget section](budget.md#2-the-plans-budget-section).
 
 ## 3. Arena, blocks and what an instance sees
 
@@ -124,13 +123,16 @@ The budget section follows `spec/budget.md` §2.
 arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (str key ‖ D layout ‖ u32 offset ‖ u32 size)*n)
 ```
 
-Hash the blocks in plan order. Equal arena digests allow an identity copy. Each block's size must match its layout.
-Read and write tables hold arena offsets in interface order. Each read must land inside `_world` or a block already
-scheduled (`PLN07`, `PLN08`). Seats and complete port states including padding must fit `_world`. Exports must fit
-the arena. `Plan.CheckLayouts` checks that seat lengths fit `u16` and sampled records fit at their aligned offsets and match their descriptors.
-A sampled port has capacity one. Read its record at `offset + round(40, record alignment)` ([input §5](input.md)).
-The composer emits sampled records and exports the commands of seats, each by the layout of its record. Event ports need positive capacity (`PLN16`).
-Their reads and writes point to the inbound and outbound headers respectively.
+Hash blocks in plan order. Equal digests allow an identity copy.
+Block sizes match their layouts. Read and write tables list arena offsets
+in interface order. Reads must land in `_world` or an earlier scheduled
+block (`PLN07`, `PLN08`).
+
+Seats and complete [port states](input.md#5-ports) including padding must
+fit `_world`. Seat lengths fit `u16`. Exports fit the arena. Sampled ports
+have capacity one and read the aligned record matching their descriptor.
+Event ports require positive capacity (`PLN16`). Reads and writes point
+to inbound and outbound headers respectively.
 
 ## 4. One tick, in order
 

@@ -359,12 +359,44 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         if (m.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is not { } value || type.IsBroken) {
             return null;
         }
+        if (type is Ty.Array { HoldsStream: false } array) {
+            if (Elements(value, array, $"the default of '{name}'") is { } elements) {
+                return elements;
+            }
+            Error("A004", value.Span, AsElements(array), Stand(value.Span, Listing(array)));
+            return new(array.Flat.Element.Starts.ToArray());  // it was said, though not so that it counts
+        }
         if (type.InPlace || type.Held is null && type is not (Ty.Record or Ty.Enum)) {
             Error("A004", value.Span, type.InPlace ? $"{type} holds an array or a stream, which begins as its elements do" : $"{type} names memory, which no default has", Stand(new Span(m.Nodes[0].Span.End, value.Span.End), ""));
             return null;
         }
         return ConstantExpression(value, type, $"the default of '{name}'") is { Type.IsUnknown: false } known ? new Seq<Seq<UInt128>>(Constants(known, type)) : null;
     }
+
+    /// <summary>
+    /// What an array begins as, leaf by leaf: each element as a list or a formula says, or all as the one name of their enum. Null where the source
+    /// says it in neither way.
+    /// </summary>
+    Seq<Seq<UInt128>>? Elements(Syntax v, Ty.Array array, string what) {
+        if (v.Kind != SyntaxKind.List) {
+            var each = array.Flat.Element;
+            return each is Ty.Enum { Set: false } ? new(Constants(ConstantExpression(v, each, what), each)) : null;
+        }
+        if (array.Element is not { InPlace: false } element) {
+            return null;
+        }
+        var listed = Listed(v.Nodes, element, array.Count, what);
+        if (!diagnostics.Any && (listed.Length > array.Count || listed.Length < array.Count && !element.Begins)) {
+            Error("T016", v.Span, $"{what} is for {array.Count} elements, and {listed.Length} are written" + (listed.Length > array.Count ? "" : $"; write them all{(element is Ty.Record ? $", or let {element} say what each of its members begins as" : "")}"), Stand(v.Span, Listing(array)));
+        }
+        return new([.. listed.Take(array.Count).SelectMany(e => e), .. Enumerable.Repeat(element.Starts.ToArray(), Math.Max(0, array.Count - listed.Length)).SelectMany(e => e)]);
+    }
+
+    static string AsElements(Ty.Array array) => $"{array} begins as 0, every byte of it zero, or as {Listing(array)} says";
+
+    /// <summary>An array's beginning as the source writes it: what a fix puts where any will do.</summary>
+    static string Listing(Ty.Array array) => array.Flat.Element is Ty.Enum { Set: false } each ? Zero(each)
+        : array.Element.InPlace ? "0" : array.Count > 8 ? $"[for i in 0..{array.Count} {{ {Zero(array.Element)} }}]" : $"[{string.Join(", ", Enumerable.Repeat(Zero(array.Element), array.Count))}]";
 
     /// <summary>The earlier names with empty brackets behind them.</summary>
     Seq<string> BareNames(Syntax item) => item.Child(SyntaxKind.Lineage) is { } l
@@ -396,7 +428,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             var gone = item == SyntaxKind.EnumValue ? new[] { r.Token(TokenKind.Name, 1)?.Span ?? default } : r.All(SyntaxKind.Name).Select(n => n.Span);
             foreach (var span in gone.Where(n => n.Length > 0)) {
                 if (keys.TryGetValue(Text(span), out var other)) {
-                    Error("F002", span, $"'{Text(span)}' is retired and also {other}; a retired name is never used again", Stand(r.Span, ""));
+                    Error("F002", span, $"'{Text(span)}' is retired and also {other}; what takes a retired name again is the same one again, so leave 'retired {Text(span)}' out", Stand(r.Span, ""));
                 } else {
                     keys.Add(Text(span), "a retired name");
                     retired.Add((Text(span), span));
@@ -936,7 +968,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 return Ty.Unknown;
             }
             if (!kept.IsKept) {
-                Error("T032", s.Span, $"what is kept as {kept}? is a number, a vector, a bool, an enum or a struct of them, and only a function's result may be another", Stand(s.Span, s.Nodes[0].Text));
+                Error("T032", s.Span, kept is Ty.Table ? $"{kept} stays in its place and is always there; ask of each element, as in [u8?; 3], or keep a bool beside it" : $"what is kept as {kept}? is a number, a vector, a bool, an enum or a struct of them, and only a function's result may be another", Stand(s.Span, s.Nodes[0].Text));
                 return Ty.Unknown;
             }
             return Ty.Enum.Perhaps(kept);
@@ -1249,16 +1281,20 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         }
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
-        Seq<UInt128>[][]? elements = null;
+        Seq<Seq<UInt128>>? elements = null;
         // An enum has no zero that goes without saying: each says which of its names it begins as.
-        var (within, whole) = type is Ty.Array some ? some.Flat : (type, 1);
+        var within = (type as Ty.Array)?.Flat.Element;
         var filled = type is Ty.Array && within is Ty.Enum { Set: false } each0 && (!each0.Optional || value is not null and not { Kind: SyntaxKind.List });
         if (filled && value is null && (!module.Raw || !type.CanStart)) {
-            Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(within)}"));
-        } else if (type.InPlace && !filled && !module.Raw && Unsaid(type) is var (owner, member, names)) {
-            Error("A003", n.Span, $"'{member}' of {owner} says nothing of what it begins as; give it a default there, '{member}: {names} = {Zero(names)}'", Stand(typeNode.Span, "u32"));
-        } else if (type.InPlace && !filled && !type.CanStart && value is not { Kind: SyntaxKind.List }) {
-            Error("A003", typeNode.Span, $"{type} would start outside its range; include zero or give the member a default", Stand(typeNode.Span, "u32"));
+            Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(within!)}"));
+        } else if (type.InPlace && !filled && Unsaid(type) is var (owner, member)) {
+            var begins = member.Type is Ty.Array all ? Listing(all) : Zero(member.Type);
+            // The default stands in the struct, where this module has it.
+            Error("A003", n.Span, $"'{member.Name}' of {owner} says nothing of what it begins as; give it a default there, '{member.Name}: {member.Type} = {begins}'",
+                owner.Home is "" && module.Declarations.TryGetValue(owner.Name, out var home) && home.All(SyntaxKind.Member).Where(m => NameOf(m, 0) == member.Name).Select(m => (Syntax?)m).FirstOrDefault() is { } said
+                    ? Insert(said.Nodes[0].Span.End, $" = {begins}") : Stand(typeNode.Span, "u32"));
+        } else if (type is Ty.Array outside && !filled && !type.CanStart && value is null or { Text: "0" }) {
+            Error("A003", typeNode.Span, $"{type} would start outside its range; include zero, or say what each begins as", value is { } wrong ? Stand(wrong.Span, Listing(outside)) : Insert(typeNode.Span.End, $" = {Listing(outside)}"));
         }
         if (value is not { } v) {
             if (!type.IsUnknown && !type.InPlace && !type.Begins) {
@@ -1268,15 +1304,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         } else if (type.InPlace) {
             if (type.HoldsStream) {
                 Error("A004", v.Span, "the world seeds streams; omit the default", Stand(new Span(typeNode.Span.End, v.Span.End), ""));
-            } else if (v.Kind == SyntaxKind.List && type is Ty.Array { Element: { InPlace: false } element } array) {
-                elements = Listed(v.Nodes, element, array.Count, $"the default of '{name}'");
-                if (!diagnostics.Any && (elements.Length > array.Count || elements.Length < array.Count && !element.Begins)) {
-                    Error("T016", v.Span, $"'{name}' has {array.Count} elements, and {elements.Length} are written" + (elements.Length > array.Count ? "" : $"; write them all{(element is Ty.Record ? $", or let {element} say what each of its members begins as" : "")}"), Stand(v.Span, "0"));
-                }
-            } else if (filled) {
-                elements = [.. Enumerable.Repeat<Seq<UInt128>[]>(Constants(ConstantExpression(v, within, $"the default of '{name}'"), within), whole)];
+            } else if (type is Ty.Array array && Elements(v, array, $"the default of '{name}'") is { } said) {
+                elements = said;
             } else if (v.Text != "0") {
-                Error("A004", v.Span, $"{type} begins as 0, every byte of it zero, {(type is Ty.Array { Element.InPlace: false } ? "or as [a, b, ...] says" : "or as its struct says where the default is left out")}", Stand(v.Span, "0"));
+                Error("A004", v.Span, type is Ty.Array of ? AsElements(of) : $"{type} begins as 0, every byte of it zero, or as its struct says where the default is left out", Stand(v.Span, type is Ty.Array a ? Listing(a) : "0"));
             } else if (type.BeginsApart) {
                 Error("A004", v.Span, $"{type} does not begin as zeros but as its struct says; leave the default out", Stand(new Span(typeNode.Span.End, v.Span.End), ""));
             }
@@ -1289,10 +1320,11 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         }
     }
 
-    /// <summary>A member of an enum that says nothing of what it begins as, in a struct or in what lies in it.</summary>
-    static (Ty.Record Of, string Name, Ty.Enum Names)? Unsaid(Ty type) => type switch {
+    /// <summary>A member that says nothing of what it begins as and has to, in a struct or in what lies in it: zeros are none of its values, or it is an enum's.</summary>
+    (Ty.Record Of, Ty.Member Member)? Unsaid(Ty type) => type switch {
         Ty.Array a => Unsaid(a.Element),
-        Ty.Record r => r.Members.Where(m => m.Start is null).Select(m => m.Type is Ty.Enum { Set: false, Optional: false } e ? (r, m.Name, e) : Unsaid(m.Type)).FirstOrDefault(x => x is not null),
+        Ty.Record r => r.Members.Where(m => m.Start is null).Select(m => ((m.Type as Ty.Array)?.Flat.Element ?? m.Type) is not Ty.Record and var each
+            && (!each.HasZero || !module.Raw && each is Ty.Enum { Set: false, Optional: false }) ? (r, m) : Unsaid(m.Type)).FirstOrDefault(x => x is not null),
         _ => null,
     };
 
@@ -1310,6 +1342,14 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
+        // The elements of an array lie one behind the other, those of the arrays in it too.
+        void Fill(Ty.Array array, Seq<Seq<UInt128>> begins, int at) {
+            var (element, count) = array.Flat;
+            var ((size, align), leaves, all) = (Measure.Of(element.ToLayout(), LayoutRule.State), element.Leaves.Count(), begins.ToArray());
+            for (var k = 0; k < count; k++) {
+                Ty.Image(element, all.AsSpan(all.Length == leaves ? 0 : k * leaves, leaves).ToArray()).CopyTo(image, at + (k * Measure.Round(size, align)));
+            }
+        }
         // What holds an array lies in place, and each element begins as its struct says.
         void Begin(Ty type, int at) {
             if (type is Ty.Array a && a.BeginsApart) {
@@ -1321,7 +1361,9 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
                 for (var i = 0; i < r.Members.Count; i++) {
                     var (member, from) = (r.Members[i], at + offsets[i]);
-                    if (member.Start is { } start && member.Type is not Ty.Record) {
+                    if (member is { Start: { } each, Type: Ty.Array many }) {
+                        Fill(many, each, from);
+                    } else if (member.Start is { } start && member.Type is not Ty.Record) {
                         Ty.Image(member.Type, start).CopyTo(image, from);
                     } else {
                         Begin(member.Start is { } given ? Said((Ty.Record)member.Type, new(given)) : member.Type, from);
@@ -1339,11 +1381,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 Begin(placed, starts[i]);
             }
             if (module.Fields[i] is { Elements: { } elements, Variable.Type: Ty.Array array }) {
-                var element = array.Flat.Element;
-                var (size, align) = Measure.Of(element.ToLayout(), LayoutRule.State);
-                for (var k = 0; k < elements.Length; k++) {
-                    Ty.Image(element, elements[k]).CopyTo(image, starts[i] + (k * Measure.Round(size, align)));
-                }
+                Fill(array, elements, starts[i]);
             }
             if (module.Fields[i].Variable.Type is { InPlace: false } type) {
                 Ty.Image(type, module.Fields[i].Default).CopyTo(image, starts[i]);
