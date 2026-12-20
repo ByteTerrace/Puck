@@ -21,13 +21,13 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 08</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
+/// own: <c>PUCKIFC 09</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
 /// </summary>
-public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x08];
+public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout, string Owner)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x09];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
@@ -40,7 +40,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
     ModuleInterface? contract;
     internal ModuleInterface ForImplementation(bool usesRaw) => raw == usesRaw ? this
         : new ModuleInterface(module, inputs, exports, types, constants, usesRaw) { contract = this };
-    public Seq<(string Name, Digest Layout)> Inputs => inputs;
+    /// <summary>A device's record by its layout, or the module whose instance is asked.</summary>
+    public Seq<(string Name, Digest Layout, string Owner)> Inputs => inputs;
     public Seq<InterfaceExport> Exports => exports;
     /// <summary>The structs, enums and sets it exports, sorted by name.</summary>
     public Seq<Ty> Types => types;
@@ -98,13 +99,14 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 case Ty.Ref r: With(7, r.Target); break;
                 case Ty.View v: With(8, v.Element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0); break;
                 case Ty.Maybe m: With(9, m.Of); break;
+                case Ty.Owner o: table.U8(12).Str(o.Module); break;
             }
             index.Add(t, index.Count);
             return index.Count - 1;
         }
         var rest = new ByteWriter().U32(inputs.Count);
-        foreach (var (name, layout) in inputs) {
-            rest.Str(name).D(layout);
+        foreach (var (name, layout, owner) in inputs) {
+            rest.Str(name).D(layout).Str(owner);
         }
         rest.U32(exports.Count);
         foreach (var e in exports) {
@@ -140,9 +142,15 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         }
     }
 
+    /// <summary>The module that an interface is of, whichever version it has: its name stands behind the magic number.</summary>
+    public static string NameIn(ReadOnlySpan<byte> bytes) {
+        var r = new ByteReader(bytes, "PLN01", "interface") { Position = Magic.Length };
+        return r.Str("module", "PLN99");
+    }
+
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 8; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 9; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var raw = r.U8("raw");
@@ -151,9 +159,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
         }
-        var inputs = new List<(string, Digest)>();
+        var inputs = new List<(string, Digest, string)>();
         for (var n = r.U32("input count"); n > 0; n--) {
-            inputs.Add((r.Str("input name", "PLN99"), r.D("input layout")));
+            inputs.Add((r.Str("input name", "PLN99"), r.D("input layout"), r.Str("input's module", "PLN99")));
         }
         var exports = new List<InterfaceExport>();
         for (var n = r.U32("export count"); n > 0; n--) {
@@ -240,6 +248,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             case 6: return new Ty.Table(At(ref r, table), (int)r.U32("table length"));
             case 8: return new Ty.View(At(ref r, table), r.U8("whether a view writes") != 0, r.U32("view length") is var many and > 0 ? many : null);
             case 9: return new Ty.Maybe(At(ref r, table));
+            case 12: return new Ty.Owner(r.Str("asked module", "PLN99"));
             case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"the reference before byte {r.Position} is to no struct; compile the module again");
             case var form: throw new Refusal("PLN99", $"type form {form} at byte {r.Position - 1} is none an interface has; compile the module again");
         }

@@ -75,7 +75,7 @@ public sealed partial class ReferencePages {
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
-        var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.All(SyntaxKind.Tick).Select(t => new Named(p, [p.Name, "tick"], t)))).ToList(), asked.Split('.'));
+        var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.Begin or SyntaxKind.Tick).Select(t => new Named(p, [p.Name, t.Kind == SyntaxKind.Tick ? "tick" : "begin"], t)))).ToList(), asked.Split('.'));
         var found = all.Where(n => n.Ends(path)).ToList();
         if (found.Count == 0) {
             say($"nothing is named '{asked}'" + (Nearest.To(asked, all.Select(n => string.Join('.', n.Path[^Math.Min(path.Length, n.Path.Length)..])).Distinct()) is { } near ? $"; did you mean '{near}'?" : ""));
@@ -91,7 +91,7 @@ public sealed partial class ReferencePages {
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
-            if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).FirstOrDefault(f => f?.Name == name) is { } function) {
+            if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).Append(n.Page.Symbol.Begin).FirstOrDefault(f => f?.Name == name) is { } function) {
                 say($"  It {Does(function.Effect)}.");
                 var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
                 if (calls.Count > 0) say($"  It calls {string.Join(", ", calls)}.");

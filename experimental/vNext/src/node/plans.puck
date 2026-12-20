@@ -56,6 +56,8 @@ export struct Block {
 export struct Step {
   block: u32
   call: ptr            /// its `tick`, once the code is mapped; null where it has none
+  start: ptr           /// the same of its `begin`
+  fresh: u32           /// 1 where the switch to this plan adds it, until it has begun
   self: ptr env: ptr
 }
 /// Where a seat's command goes in the world's block.
@@ -260,6 +262,9 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
       if op.act == Programs.Act.call {
         let block = &blocks[op.block] else { return Refusals.Why.migration }
         if block.migrate == none { return Refusals.Why.migration }
+      }
+      if op.act == Programs.Act.begin and (op.block == 0 or u64(op.block) >= length(blocks)) {
+        return Refusals.Why.migration
       }
     }
     if i > 0 and not Views.before(a = last, b = origin) { return Refusals.Why.unsorted }
@@ -607,9 +612,23 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   }
 }
 
-/// Runs tick `t` of every instance, in the plan's order.
+/// The turn of an instance; none where a plan has no such block.
+export fn step_of(p: &Plan, block: u32) -> u64? {
+  let steps = p.steps
+  for i in 0..length(steps) { if steps[i].block == block { return i } }
+  return none
+}
+
+/// Runs tick `t` of every instance, in the plan's order. Before a world's first tick each begins, and at a switch each
+/// that the plan before had not.
 export fn advance(p: &Plan, t: u64) {
   let steps = p.steps
+  for i in 0..length(steps) {
+    if steps[i].start == null or (t != 1 and steps[i].fresh == 0) { continue }
+    steps[i].fresh = 0
+    Env(steps[i].env).tick = t
+    beat(at = steps[i].start, self = steps[i].self, env = steps[i].env)
+  }
   for i in 0..length(steps) {
     Env(steps[i].env).tick = t
     if steps[i].call != null { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }

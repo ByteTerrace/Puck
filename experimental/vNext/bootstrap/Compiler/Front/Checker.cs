@@ -109,7 +109,12 @@ public sealed partial class Checker {
 
     /// <summary>The modules a module's syntax imports, in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
-        syntax.All(SyntaxKind.Import).Select(i => i.Token(TokenKind.Name, 1)).OfType<Token>().Select(t => (syntax.TextOf(t), t.Span));
+        syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
+            .OfType<(string, Span)>().DistinctBy(i => i.Item1);
+
+    /// <summary>The module that an input asks; null where it is a device's record.</summary>
+    static (string Name, Span Span)? OwnerOf(Syntax input) =>
+        input.Nodes.Count > 0 && input.Nodes[^1] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && name != "Stick" && !Language.Contains(name) && !Plains.ContainsKey(name) ? (name, t.Span) : null;
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
@@ -179,9 +184,9 @@ public sealed partial class Checker {
             Constant(name, constants[name].Span);
         }
         State(items);
-        // Keep fields in Find for out-of-reach diagnostics, but reserve their names only where state is in scope.
-        foreach (var field in module.Fields) {
-            declared.Remove(field.Variable.Name);
+        // Keep fields and inputs in Find for out-of-reach diagnostics, but reserve their names only where they are in scope.
+        foreach (var field in module.Fields.Select(f => f.Variable).Concat(module.Inputs)) {
+            declared.Remove(field.Name);
         }
         foreach (var f in module.Functions.ToList()) {
             Function(f);
@@ -193,7 +198,16 @@ public sealed partial class Checker {
         foreach (var field in module.Fields) {
             declared.Add(field.Variable.Name, ("a state field visible", field.Variable.Span));
         }
-        Once(items, SyntaxKind.Tick, "tick", Tick);
+        foreach (var input in module.Inputs) {
+            declared.Add(input.Name, ("an input visible", input.Span));
+        }
+        Once(items, SyntaxKind.Begin, "begin", s => {
+            if (functions.TryGetValue("begin", out var taken)) {
+                Error("N002", taken.Syntax.Declared!.Value.Span, "'begin' names this module's begin block; names are distinct", Replace(taken.Syntax.Declared!.Value.Span, Fresh("begin")));
+            }
+            module.Begin = Simulated(s, "begin");
+        });
+        Once(items, SyntaxKind.Tick, "tick", s => module.Tick = Simulated(s, "tick"));
         Once(items, SyntaxKind.Migrate, "migrate", Migrate);
         foreach (var pass in items.Where(i => i.Kind == SyntaxKind.Pass)) {
             Pass(pass);
@@ -216,6 +230,9 @@ public sealed partial class Checker {
     void Declaration(Syntax s) {
         Token? Name(int nth) => s.Token(TokenKind.Name, nth);
         switch (s.Kind) {
+            case SyntaxKind.Import when Name(1) is { } n && module.Syntax.All(SyntaxKind.Input).Any(i => OwnerOf(i)?.Name == s.TextOf(n)):
+                Error("N002", s.Span, $"an input already brings in '{s.TextOf(n)}'; remove the import", Replace(s.Span, ""));
+                break;
             case SyntaxKind.Import when Name(1) is { } n:
                 if (Declare(s.TextOf(n), "an import", n.Span) && !imports.ContainsKey(s.TextOf(n)) && !broken.Contains(s.TextOf(n))) {
                     var near = Nearest.To(s.TextOf(n), known.Where(k => k != module.Name && !declared.ContainsKey(k)));
@@ -224,9 +241,15 @@ public sealed partial class Checker {
                 module.Imports.Add(s.TextOf(n));
                 break;
             case SyntaxKind.Input when Name(1) is { } n: {
-                var type = s.Nodes.Count > 0 ? Type(s.Nodes[^1]) : Ty.Unknown;
-                if (!type.IsUnknown && type != Ty.Stick) {
-                    Error("T009", s.Nodes[^1].Span, $"an input carries a device's record, and {type} is not one; use Stick", Replace(s.Nodes[^1].Span, "Stick"));
+                var asked = OwnerOf(s);
+                if (asked is { } owner && !declared.ContainsKey(owner.Name)) {
+                    declared.Add(owner.Name, ("an import", owner.Span));
+                    module.Imports.Add(owner.Name);
+                }
+                var type = asked is not null ? Asked(s.Nodes[^1]) : s.Nodes.Count > 0 ? Type(s.Nodes[^1]) : Ty.Unknown;
+                if (type is Ty.Owner) {
+                } else if (!type.IsUnknown && type != Ty.Stick) {
+                    Error("T009", s.Nodes[^1].Span, $"an input is a device's record, Stick, or a module to ask, and {type} is neither", Replace(s.Nodes[^1].Span, "Stick"));
                     type = Ty.Unknown;
                 }
                 if (Declare(s.TextOf(n), "an input", n.Span)) {
@@ -430,6 +453,15 @@ public sealed partial class Checker {
             }
             module.Types[name] = made.Homed(module.Name);
         }
+        if (module.Syntax.Child(SyntaxKind.State) is { Exported: true } block && OwnState() is { IsBroken: false } state) {
+            if (module.Declarations.ContainsKey("State")) {
+                Error("N002", block.Span, "a struct is named State, and so is the state that this module exports", Stand(block.Operator!.Value.Span, ""));
+            }
+            foreach (var f in block.All(SyntaxKind.Field).Where(f => f.Nodes.Count > 0)) {
+                Rests(Quiet().Stored(f.Nodes[0], field: true), f.Nodes[0].Span, "state is exported, and its field");
+            }
+            module.Types["State"] = state.Homed(module.Name);
+        }
         foreach (var (name, s) in constants.Where(c => c.Value.Exported && c.Value.Nodes.Count > 1)) {
             var table = tables.GetValueOrDefault(name);
             var type = Type(s.Nodes[0]);
@@ -496,7 +528,7 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]));
+                var type = Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Stand(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
@@ -573,7 +605,7 @@ public sealed partial class Checker {
     void Touch(Ty type, Span span, FunctionSymbol f) {
         // A view answers for the address in it, so that holding one is no node's work, and so does a reference, but in a raw module:
         // what that reads other threads may write, so it keeps its order (spec/pir.md §3.4).
-        var refers = type is Ty.Ref && !module.Raw;
+        var refers = type is Ty.Ref or Ty.Owner && !module.Raw;
         if (refers || type.HoldsView || type is Ty.Maybe { Of.HoldsView: true }) {
             f.Effect |= Effect.Sim;
         }
@@ -717,6 +749,23 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         return new Ty.Array(element, (int)count.Value);
+    }
+
+    /// <summary>A module's name as the type of an input or a parameter: an instance of it that is asked.</summary>
+    Ty Asked(Syntax s) {
+        if (imports.GetValueOrDefault(s.Text) is not { } face) {
+            var near = Nearest.To(s.Text, known.Where(k => k != module.Name));
+            if (!broken.Contains(s.Text)) {
+                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a Stick or a module to ask" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "Stick"));
+            }
+            return Ty.Unknown;
+        }
+        Noted(s.Span, s.Text, "", null, Uses.Types);
+        if (face.Type("State") is null && !face.Exports.Any(e => e.Parameters.FirstOrDefault() == new Ty.Owner(s.Text))) {
+            Error("T036", s.Span, $"'{s.Text}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "Stick"));
+            return Ty.Unknown;
+        }
+        return new Ty.Owner(s.Text);
     }
 
     /// <summary><c>&amp;World</c>: a parameter that names a struct in memory; <c>&amp;State</c> is this module's own state.</summary>
@@ -1206,7 +1255,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
+        foreach (var f in new[] { module.Begin, module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
                 .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code, which reaches raw memory, the host or foreign code", c.Span)))) {
                 if (effect == Effect.Node) {
@@ -1267,6 +1316,14 @@ public sealed partial class Checker {
     }
 
     void Exportable(FunctionSymbol f) {
+        foreach (var (p, i) in f.Parameters.Select((p, i) => (p, i)).Where(x => !module.Raw && module.IsState(x.p.Type))) {
+            if (i > 0) {
+                Error("T036", p.Span, $"others ask '{f.Name}' through an input, which stands for its &State; that parameter comes first", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            }
+            if (f.Result.HoldsView || f.Result is Ty.Maybe { Of.HoldsView: true }) {
+                Error("T036", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' answers others with {f.Result}, a view that its state may change under; answer with a number or a value", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            }
+        }
         // What only shaders call crosses no boundary: its code goes into theirs.
         if (f.Effect == Effect.Gpu && f.OutsideGpu is null) {
             return;
