@@ -38,6 +38,10 @@ every(per_second: fixed64, hz: u32 in 1..) {
 }
 
 example {
+  let first = step(rate = Rate(), per_second = 3, hz = 2)
+  let second = step(rate = first, per_second = 3, hz = 2)
+  first.step + second.step == 3
+
   let a = step(rate = Rate(), per_second = from_raw(1), hz = 2)
   let b = step(rate = a, per_second = from_raw(1), hz = 2)
   a.step == 0 and a.rest == 1

@@ -113,6 +113,14 @@ export fn put_number(w: &Writer, value: u64) {
   put(w = &w, text = text[first..])
 }
 
+example {
+  let w = stack(Writer)
+  w.to = stack([u8; 20])
+  put_number(w = &w, value = 12345)
+  let text = written(w = &w) else { return }
+  Views.equal(a = text, b = "12345")
+}
+
 /// Appends lowercase hex. On overflow, writes the pairs that fit and sets `w.full` without advancing `w.used`. Does
 /// nothing if `w.used > length(w.to)`.
 export fn put_hex(w: &Writer, bytes: [u8]) {
