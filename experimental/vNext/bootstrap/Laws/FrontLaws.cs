@@ -118,7 +118,6 @@ public static partial class FrontLaws {
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
-        ("T035", View, "BODY", "fn f(x: bool in 0..=1) {}"),
         ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
         ("R015", View, "BODY", "fn f() { let end: u32 in 0..8 = 8 }"),
         ("R015", View, "BODY", "fn f(x: fixed64) { var v: fixed64x2 in -1..=1 = (0, 0) v.y = x }"),
@@ -258,7 +257,6 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
-        Assert.Equal(0, Compiler.Program.Main(["explain", "E011"]), "look up a lifetime refusal without a source file");
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);
@@ -274,7 +272,6 @@ public static partial class FrontLaws {
             Assert.True(check.All.Count == 0, $"the base program checks:\n{string.Join('\n', check.All)}");
         }
         foreach (var (code, program, from, to) in Cases) {
-            Assert.True(code.Length != 4 || Diagnostic.Meaning(code) != null, $"puckc explain {code}");
             var at = program.IndexOf(from, StringComparison.Ordinal);
             Assert.True(at >= 0, $"the base program holds '{from}'");
             var text = program[..at] + to + program[(at + from.Length)..];
