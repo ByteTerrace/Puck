@@ -85,9 +85,10 @@ public sealed partial class Checker {
     /// <param name="broken">The modules these sources have that did not check.</param>
     /// <param name="known">The names of every module and interface these sources have.</param>
     /// <param name="below">The modules below it as they were built: a constant may be worked out by their functions.</param>
+    /// <param name="before">The same module as it was checked last, whose constants need not be worked out again.</param>
     /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, IReadOnlyDictionary<string, ModuleProduct>? below = null) {
-        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples };
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, ModuleSymbol? before = null) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = before?.Answers };
         c.Module();
         c.module.References = c.Owned();
         c.module.Asked = c.doors.Asked;

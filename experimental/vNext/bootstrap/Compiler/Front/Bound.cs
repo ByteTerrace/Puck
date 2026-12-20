@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -276,6 +277,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    /// <summary>What its constants were worked out to, by the hash of the function that was run and what it was given: the next check asks here first.</summary>
+    public Dictionary<(Digest Body, string Given), BigInteger[][]> Answers { get; set; } = [];
     /// <summary>The type that each decimal of its text was given, by where it stands.</summary>
     public Dictionary<Span, Ty> Decimals { get; } = [];
     /// <summary>What its check asked of other modules, each with the answer (<see cref="Doors"/>).</summary>
