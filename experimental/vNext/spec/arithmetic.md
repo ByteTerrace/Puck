@@ -29,13 +29,21 @@ Check each stored lane after rounding and saturation. With `a: fixed64 in 0..10`
 Keep each lane exact through sums, products, negation, `abs`, `min`, `max`,
 `clamp`, either arm of `if` and division by a constant. Regrouping or
 factoring pure expressions preserves the result within a rounding interval
-if the types stay the same and intermediates fit.
+if the types stay the same and intermediates fit. What names nothing is one
+exact number, so `1 / 3 * 3` is 1.
 
 Round at a name (including a constant), field, argument, result, index or
-variable divisor. Apply RNE, then saturate. For `wrap` on `unit64` keep the
+variable divisor. A lane taken out of a formula is a field: `(v * 0.5).x` rounds.
+A root, a conversion, `floor`, `round`, `wrap`, `raw` and a quotient by a
+variable are results and round there. A `const` is a constant divisor. A `let`
+is a variable one, whatever it holds. Apply RNE, then saturate. For `wrap` on `unit64` keep the
 low 64 bits instead. A decimal such as `0.1` is exact until stored (6554
 steps in `fixed64`). Formula literals allow nine fractional digits.
-Intermediates including rounding must fit 192 bits.
+Intermediates including rounding must fit 192 bits (`R016`): the greatest
+magnitude that the ranges allow, counted in the finest step that the parts share.
+
+A bare number has the type of what it meets. In `x * (3 - 2 * u)` with a
+`unit64` u the 3 meets a `unit64` and does not fit: name the part as a `fixed64` first.
 
 A variable divisor must be nonzero after rounding. The numerator stays
 exact until the quotient rounds. `floor`, `round`, conversions and `sqrt`
@@ -47,7 +55,8 @@ stored nonconstant, the other side must provably fall on whole raw steps.
 
 ### Operations on stored values
 
-Use k = 31 for `fixed32`, 63 otherwise. The excluded metre minimum gives
+Only `fixed64` and `unit64` have operators. Convert a `fixed32` first, and the
+divisor of a `fixed64` may not be a `unit64`. Use k = 31 for `fixed32`, 63 otherwise. The excluded metre minimum gives
 `FIX01` or `LAY10`.
 
 | Operation | Exact result, as a raw value |
@@ -73,7 +82,7 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `raw` / `unit_raw` | `unit64` ↔ `i64` unchanged |
-| `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
+| stored `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
 | integer `i` → `unit64` | Clamp `i × 2^62` to signed 64 bits |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
