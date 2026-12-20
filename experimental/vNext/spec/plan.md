@@ -25,7 +25,7 @@ options     = ""   (v1)
   2. `old` with the predecessor's layout hash when compiling against old state.
   3. Each question that its check asked of another module, with the hash of the answer. `Module.name` asks how one name is declared: the answer is
      the interface of that module with this one name in it, a function with its float form. `Module.` asks for the module alone, `Module.*`
-     for all of its interface, and `Module.?` whether the sources have it. What its examples asked is not here, so an example changes no key.
+     for all of its interface, and `Module.?` whether the sources have it. `Module.name()` asks for a function's hash, where a constant was worked out by it. What its examples asked is not here, so an example changes no key.
   4. For each function of another module that it calls, `body <Module.name>` with that function's hash. Where the body does not travel,
      `binds <Module>` stands before it with the interface hash to which its image binds, and the body of a declared interface's function is zero.
 

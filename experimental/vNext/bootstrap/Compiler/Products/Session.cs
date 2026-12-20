@@ -265,10 +265,10 @@ public sealed class Session {
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Symbol!)) {
             return Standing(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, below: below, before: latest.GetValueOrDefault(name)?.Symbol));
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
-            Examples(words, previous);
+            Examples(words, previous, symbol);
         }
         if (rewritten is not null) {
             faces[name] = Builder.FaceOf(symbol, implemented);
@@ -294,7 +294,7 @@ public sealed class Session {
         return Used(Shown(product));
 
         // What was checked is right while all that it asked has the answer that it had.
-        bool Holds(ModuleSymbol of) => of.Asked.All(q => Doors.Holds(q, imports, names));
+        bool Holds(ModuleSymbol of) => of.Asked.All(q => Doors.Holds(q, imports, names, below));
 
         Digest Full(ModuleProduct p) => Builder.Key(compiler, text, from.Concat(p.Symbol!.Asked).Concat(Builder.Below(p.Pir!, imports, below)));
 
@@ -323,7 +323,7 @@ public sealed class Session {
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines. One of its examples may say what
         // name is near, which any module may change.
         ModuleProduct Placed(ModuleProduct p) => Used(p.Symbol!.Source != source
-            ? Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) })
+            ? Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, below: below, before: p.Symbol)) })
             : p.Aside.Count > 0 || p.Examples is { } examples && !Holds(examples) ? Shown(p) : p);
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
@@ -338,12 +338,12 @@ public sealed class Session {
         }
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
-        ModuleSymbol? Examples(Diagnostics wrong, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, layout, platforms, failed, names, true));
+        ModuleSymbol? Examples(Diagnostics wrong, LayoutDescriptor? layout, ModuleSymbol whole) => syntax.Child(SyntaxKind.Example) is null ? null
+            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, layout, platforms, failed, names, true, below, whole));
 
         ModuleProduct Shown(ModuleProduct p) {
             var wrong = new Diagnostics();
-            var examples = Examples(wrong, p.Symbol!.Previous);
+            var examples = Examples(wrong, p.Symbol!.Previous, p.Symbol);
             return p with { Examples = examples, Aside = p.Symbol.Spent is { } spent ? [spent, .. wrong.All] : wrong.All };
         }
     }

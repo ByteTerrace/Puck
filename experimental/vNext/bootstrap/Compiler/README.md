@@ -66,6 +66,8 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   and addresses before selecting the second.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
+- **Constants.** [A call that is given only constants](Lower/WorkedOut.cs) is run by the interpreter while the module compiles. Only
+  simulation code is: node code may ask the processor. A call that faults or takes 65,536 steps stays a call.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
   and the width of each read. Only `lookup` proves a read stays in an

@@ -198,7 +198,7 @@ public sealed partial class Checker {
             case SyntaxKind.Text: return String(s, want);
             case SyntaxKind.Name: return Named(s, want);
             case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, "this is a type where a value is needed", Stand(s.Span, "0"));
-            case SyntaxKind.List: return want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
+            case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
                 : Bad("T011", s.Span, $"an array is a constant's value, and this is a {want}{(want.Pir is { IsVector: true } ? "; parentheses make a vector" : "")}", Stand(s.Span, want.Pir is { IsVector: true } ? $"({s.Text[1..^1]})" : Zero(want)));
             case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
             case SyntaxKind.Unary: return Unary(s, want);
@@ -231,13 +231,14 @@ public sealed partial class Checker {
     /// </summary>
     Ty Alone(params Syntax[] terms) => terms.Max(Numbers) == Bare.Whole ? Ty.I32 : Unsettled(terms);
 
+    /// <summary>The numbers in a bare expression that could say its type, which a condition in it cannot.</summary>
+    static IEnumerable<Syntax> BareNumbers(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(BareNumbers);
+
     /// <summary>Refuses bare numbers whose type nothing says. One that has it written behind it settles the others that it meets.</summary>
     Ty Unsettled(IReadOnlyList<Syntax> terms, Ty? otherwise = null) {
-        // A condition gives the number no type.
-        static IEnumerable<Syntax> Literals(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(Literals);
         var likely = InFloats ? Ty.Float32 : otherwise ?? Ty.Fixed64;
         open = true;
-        var numbers = terms.Where(Flexible).SelectMany(Literals).ToList();
+        var numbers = terms.Where(Flexible).SelectMany(BareNumbers).ToList();
         if (numbers.Count == 0) {
             // None of them is bare, and what has no type lies inside one: it is told there.
             foreach (var term in terms) {
@@ -246,14 +247,19 @@ public sealed partial class Checker {
             return likely;
         }
         var at = numbers.FindIndex(n => n.Text.Contains('.')) is >= 0 and var i ? numbers[i] : numbers[0];
+        if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32)) {
+            Error("T039", at.Span, $"nothing that {at.Text} meets says its type; write that around it, as {c.Name}({at.Text})", Replace(at.Span, $"{c.Name}({at.Text})"));
+            return new Ty.Plain(PType.Of(c.Kind));
+        }
         Error("T039", at.Span, $"nothing that {at.Text} meets says its type; write that behind it, as {at.Text}{likely}", Insert(at.Span.End, $"{likely}"));
         return likely;
     }
 
-    Expr Number(Syntax s, Ty? want, bool negative) {
-        var digitsEnd = Lexer.DigitsOf(s.Text);
-        var (text, said) = (s.Text[..digitsEnd], Plains.GetValueOrDefault(s.Text[digitsEnd..]));
-        if (said is null && digitsEnd < s.Text.Length) {
+    Expr Number(Syntax s, Ty? want, bool negative, string? told = null) {
+        var written = told ?? s.Text;
+        var digitsEnd = Lexer.DigitsOf(written);
+        var (text, said) = (written[..digitsEnd], Plains.GetValueOrDefault(written[digitsEnd..]));
+        if (said is null && digitsEnd < written.Length) {
             // That this is no type was told where it was read.
             return UnknownValue;
         }
@@ -371,7 +377,7 @@ public sealed partial class Checker {
     static Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Dotted => Bare.Whole,
-        SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Dotted => Bare.Whole,
+        SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }) => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
@@ -397,11 +403,14 @@ public sealed partial class Checker {
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
         if (element is null) {
             // Nothing outside says: the first part that is not a bare number does.
-            foreach (var n in s.Nodes.Where(n => !Flexible(n))) {
-                if (Own(n)?.Pir is { } p) {
+            foreach (var n in s.Nodes) {
+                var own = Own(n);
+                if (own?.Pir is { } p) {
                     element = new Ty.Plain(p.Element);
                     break;
                 }
+                // What is refused already says none, and the others are not told of it.
+                if (own is { IsUnknown: true }) want = own;
             }
             element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
         }
@@ -451,11 +460,12 @@ public sealed partial class Checker {
     Expr Quietly(Syntax s, Ty? want) => Quiet().Bind(s, want);
 
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
-    Checker Quiet() {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), doors, module.Previous, null, broken) {
-            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
+    Checker Quiet(Diagnostics? to = null) {
+        var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
+            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
             ahead = failing is null ? null : [], failing = failing,
         };
+        (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }
         foreach (var (k, v) in module.Declarations) { quiet.module.Declarations[k] = v; }
@@ -466,11 +476,13 @@ public sealed partial class Checker {
         foreach (var (k, v) in tableTypes) { quiet.tableTypes[k] = v; }
         foreach (var (k, v) in wide) { quiet.wide[k] = v; }
         foreach (var (k, v) in functions) { quiet.functions[k] = v; }
+        foreach (var (k, v) in generics) { quiet.generics[k] = v; }
         foreach (var (k, v) in externals) { quiet.externals[k] = v; }
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
         foreach (var (k, v) in shownAs) { quiet.shownAs[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
+        quiet.module.Cells.AddRange(module.Cells);
         return quiet;
     }
 
@@ -1333,10 +1345,10 @@ public sealed partial class Checker {
         Expr a, b;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
-            a = Arm(l, true, b.Type.IsUnknown ? want : b.Type);
+            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : b.Type);
         } else {
             a = Arm(l, true, want);
-            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !a.Type.IsUnknown ? a.Type : want);
+            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? a.Type : want);
         }
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;

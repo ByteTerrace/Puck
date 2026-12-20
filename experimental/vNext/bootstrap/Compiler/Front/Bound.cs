@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -195,6 +196,9 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>What a call names its arguments, in their order; null where it gives them by their places.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
+    /// <summary>The function for several types that it is a version of, and what T is in it.</summary>
+    public GenericSymbol? Of { get; init; }
+    public Chosen? Chosen { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
     /// <summary>How many loops of its own have been read, which is the name of the last.</summary>
@@ -276,6 +280,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    /// <summary>What its constants were worked out to, by the hash of the function that was run and what it was given: the next check asks here first.</summary>
+    public Dictionary<(Digest Body, string Given), BigInteger[][]> Answers { get; set; } = [];
     /// <summary>The type that each decimal of its text was given, by where it stands.</summary>
     public Dictionary<Span, Ty> Decimals { get; } = [];
     /// <summary>What its check asked of other modules, each with the answer (<see cref="Doors"/>).</summary>

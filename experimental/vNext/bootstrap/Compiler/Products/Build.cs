@@ -142,7 +142,7 @@ public static class Builder {
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
         var code = before is not null && before.MachineKey == machineKey ? before.Machine! : Machine();
         MachineCode Machine() {
-            var cpu = stages.Run("inline", () => Inliner.Run(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null), roots));
+            var cpu = stages.Run("inline", () => Inliner.Run(WorkedOut.In(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null)), roots));
             Inliner.Refuse(cpu);
             return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
         }

@@ -44,8 +44,11 @@ public sealed partial class Lowering {
     /// <summary>Some functions of a module that is still being checked, for the compiler to run.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
-        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray() };
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
     }
+
+    External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
+        e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect))];
 
     Module Module() {
         var all = new List<Function>();
@@ -75,8 +78,7 @@ public sealed partial class Lowering {
         return new Module(module.Name, pushes.ToArray(), all.ToArray()) {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
-            Externals = module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
-                e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect)).ToArray(),
+            Externals = Externals(),
         };
     }
 
@@ -663,6 +665,9 @@ public sealed partial class Lowering {
                     if (a.Op == UnaryOp.Direction && x.Type.Kind == Kind.Fixed64)
                         x = As(As(x, PType.Vec(Kind.I64, x.Type.Lanes), ConvertOp.Raw), a.Type.Held!, ConvertOp.Raw);
                     if (a.Op == UnaryOp.Sqrt && x.Type.IsFixed) x = Proved(x, a.A, true);
+                    if (a.Op is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt && x.Type.Kind is not (Kind.U32 or Kind.U64) || a.Op == UnaryOp.Isqrt && x.Type.Kind != Kind.U64) {
+                        return [OfAnyWidth(a.Op, x)];
+                    }
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {

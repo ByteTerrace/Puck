@@ -131,7 +131,7 @@ static class Edges {
     }
 
     /// <summary>An input as an author writes it: <c>x = 1, of = Box(least = (0, 0), greatest = (1, 1))</c>.</summary>
-    public static string Said(IEnumerable<Variable> of, BigInteger[][] input) {
+    public static string Said(IEnumerable<Variable> of, BigInteger[][] input, Kind? chosen = null) {
         var at = 0;
         string One(PType t) => Literals.Print(t, Literals.Bits(t, input[at++][0]));
         string Value(Ty t) => t switch {
@@ -143,7 +143,7 @@ static class Edges {
             _ when t.Pir is { IsVector: true } v => $"({string.Join(", ", Enumerable.Range(0, v.Lanes).Select(_ => One(v.Element)))})",
             _ => One(t.Pir!),
         };
-        return string.Join(", ", of.Select(v => $"{v.Name} = {Value(v.Type)}"));
+        return string.Join(", ", of.Select(v => $"{v.Name} = {(v.Type.Scalar is { } t && t.Kind == chosen ? $"{t}({Value(v.Type)})" : Value(v.Type))}"));
     }
 }
 
@@ -229,8 +229,9 @@ public sealed class Trials {
             lets.Add($"{Value(type, ExampleReport.Left)} is not {Value(type, ExampleReport.Right)}");
         }
         var why = found.Stops is { } stops ? $": {stops}" : lets.Count > 0 ? $", where {string.Join(" and ", lets)}" : "";
-        var input = Edges.Said(f.Parameters.SkipLast(1), found.Input);
-        wrong.Add("X004", source, at, input == "" ? $"this does not hold{why}" : $"not for every input: {input}{why}; to keep it, write every({input}) in the example after it");
+        var input = Edges.Said(f.Parameters.SkipLast(1), found.Input, f.Chosen?.Kind);
+        var chose = f.Chosen is { } chosen ? $", with {chosen.Name} as {chosen.Kind.Name}" : "";
+        wrong.Add("X004", source, at, input == "" ? $"this does not hold{why}" : $"not for every input{chose}: {input}{why}; to keep it, write every({input}) in the example after it");
     }
 
     /// <summary>One function in an interpreter of its own, which one thread has.</summary>
