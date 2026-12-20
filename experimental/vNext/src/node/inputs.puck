@@ -30,26 +30,26 @@ export fn finish(w: &Texts.Writer) { Texts.put_low(w = &w, value = 0, count = 6)
 export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = Reader.long(r = &r)
   let flags = Reader.byte(r = &r)
-  if flags > 1 { return Refusals.Why.flags }
+  if flags > 1 { return .flags }
   if flags == 1 { Reader.skip(r = &r, count = 32) }
-  if flags == 1 and alone { return Refusals.Why.not_recorded }
-  if Reader.half(r = &r) != 0 { return Refusals.Why.absent }
+  if flags == 1 and alone { return .not_recorded }
+  if Reader.half(r = &r) != 0 { return .absent }
   var next: u32 = 0
   for i in 0..Reader.half(r = &r) {
     let seat = Reader.half(r = &r)
     let command = Reader.skip(r = &r, count = u64(Reader.half(r = &r)))
-    if r.cut { return Refusals.Why.input_cut }
-    if seat < next { return Refusals.Why.command_order }
-    if Views.blank(of = command) { return Refusals.Why.command_blank }
+    if r.cut { return .input_cut }
+    if seat < next { return .command_order }
+    if Views.blank(of = command) { return .command_blank }
     let why = Plans.accepts(p = &p, seat = seat, command = command)
-    if why != Refusals.Why.none { return why }
+    if why != .none { return why }
     next = wrap(seat + 1)
   }
   for list in 0..3 {
-    if Reader.half(r = &r) != 0 { return Refusals.Why.absent }
+    if Reader.half(r = &r) != 0 { return .absent }
   }
-  if r.cut { return Refusals.Why.input_cut }
-  return if tick != t then Refusals.Why.tick else Refusals.Why.none
+  if r.cut { return .input_cut }
+  return if tick != t then .tick else .none
 }
 
 /// Checks an input that has nothing after it.
@@ -57,7 +57,7 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = input)
   let why = read(r = &r, t = t, p = &p, alone = false)
-  return if why == Refusals.Why.none and length(r.rest) != 0 then Refusals.Why.input_rest else why
+  return if why == .none and length(r.rest) != 0 then .input_rest else why
 }
 
 /// Puts every seat at rest, in the arena of the plan (spec/input.md §5).
@@ -89,18 +89,18 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
 
 /// Checks a recording against the world and the plan its seats play in.
 export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why {
-  if not Identities.is_recording(bytes = tape) { return Refusals.Why.input_cut }
-  if not Identities.is_recording_of(bytes = tape, id = world) { return Refusals.Why.recording }
-  let ticks = tape[first..] else { return Refusals.Why.input_cut }
+  if not Identities.is_recording(bytes = tape) { return .input_cut }
+  if not Identities.is_recording_of(bytes = tape, id = world) { return .recording }
+  let ticks = tape[first..] else { return .input_cut }
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = ticks)
   var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
     t = wrap(t + 1)
     let why = read(r = &r, t = t, p = &p, alone = true)
-    if why != Refusals.Why.none { return why }
+    if why != .none { return why }
   }
-  return Refusals.Why.none
+  return .none
 }
 
 /// The commands of the tick that begins where `tape` does, how many they are first, as they stand in an input.

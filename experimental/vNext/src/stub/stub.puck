@@ -208,20 +208,14 @@ fn launch(root: ptr, asked: &Asked) -> u32 {
   }
   Host.set_channel(server = address(asked.server))
   let accepted = stack(Texts.Cursor)
-  if Http.open(
-    server = server,
-    root = root,
-    name = l.manifest,
-    most = Http.text_most,
-    to = &accepted,
-  ) != Http.Code.got {
+  if Http.open(server = server, root = root, name = l.manifest, most = Http.text_most, to = &accepted) != .got {
     Terminal.say(text = "refused PKM20: the accepted manifest is not in the store, verified\n")
     Terminal.explain(text = Terminal.no_files())
     return u32(Exit.refused)
   }
   let ready = prepare(l = &l, asked = &asked, r = &r, text = accepted.rest)
   Cas.drop(view = address(accepted.rest))
-  if ready != Exit.good { return u32(ready) }
+  if ready != .good { return u32(ready) }
   return run_node(l = &l, plays = &asked.plays)
 }
 
@@ -234,7 +228,7 @@ fn began(root: ptr, selected: [u8; 32]) {
       return
     }
     r.attempts = 2
-    if Records.replace(root = root, r = &r) != Records.Replaced.changed { return }
+    if Records.replace(root = root, r = &r) != .changed { return }
   }
 }
 
@@ -242,14 +236,14 @@ fn began(root: ptr, selected: [u8; 32]) {
 fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
   if not Release.plan_of(text = text, key = "node ", name = Heads.platform(), plan = l.node) {
     Terminal.say(text = "refused: the manifest names no node plan for this platform\n")
-    return Exit.refused
+    return .refused
   }
   // The replays come first: one that is refused leaves the record as it was.
   let played = min(asked.played, 16)
   for i in 0..played {
     if not Replays.world(root = l.root, text = text, play = &asked.plays[i], to = &l.rows[i]) {
       Terminal.explain(text = "That recording cannot be played here.\n")
-      return Exit.refused
+      return .refused
     }
   }
   l.worlds = played
@@ -258,20 +252,20 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
   l.reason = if asked.trial then 2 else 1
   for attempt in 0..64 {
     let had = r.count
-    if not Updates.give_worlds(r = &r, text = text, plays = &plays, after = "\n") { return Exit.refused }
+    if not Updates.give_worlds(r = &r, text = text, plays = &plays, after = "\n") { return .refused }
     if had > 0 { l.reason = 2 }
     if r.count == had { break }
     let replaced = Records.replace(root = l.root, r = &r)
-    if replaced == Records.Replaced.kept { break }
+    if replaced == .kept { break }
     // Another copy of the game replaced the record meanwhile: it may have made these very worlds.
-    if replaced != Records.Replaced.changed or attempt == 63 {
+    if replaced != .changed or attempt == 63 {
       Records.refuse_change(consequence = "the game does not start")
-      return Exit.refused
+      return .refused
     }
     if not Records.read(root = l.root, to = &r) { return give_up(root = l.root) }
   }
   let taken = take_worlds(l = &l, r = &r, text = text, plays = &plays)
-  if taken != Exit.good { return taken }
+  if taken != .good { return taken }
   // Their checkpoints are read only now that the worlds are this process's: another copy that ran one until a moment ago has kept its own.
   if not Records.read(root = l.root, to = &r) { return give_up(root = l.root) }
   let id = stack([u8; 32])
@@ -281,19 +275,19 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
     let found = Records.find(r = &r, id = id) else {
       Terminal.say(text = "refused REL17: the install record was put back while the game started\n")
       Terminal.explain(text = "The game's files changed while it started. Start it again.\n")
-      return Exit.refused
+      return .refused
     }
-    let kept = &r.worlds[found] else { return Exit.refused }
+    let kept = &r.worlds[found] else { return .refused }
     row.newer = kept.newer
     row.older = kept.older
   }
   sort(rows = &l.rows, count = l.worlds)
-  return Exit.good
+  return .good
 }
 
 fn give_up(root: ptr) -> Exit {
   Records.refuse(root = root)
-  return Exit.refused
+  return .refused
 }
 
 // Adds each world of the record that the release has a plan for, that is not played from a recording instead and that no other copy of the game runs.
@@ -323,7 +317,7 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
       full {
         say_world(family = family, id = id, what = ": there is no memory to track its lock\n")
         Terminal.because(plain = Terminal.no_memory(), line = "no memory for a world's lock")
-        return Exit.refused
+        return .refused
       }
       unasked {
         say_world(family = family, id = id, what = "")
@@ -334,7 +328,7 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
     row.identity = of
     l.worlds = wrap(l.worlds + 1)
   }
-  return if elsewhere and l.worlds == 0 then Exit.elsewhere else Exit.good
+  return if elsewhere and l.worlds == 0 then .elsewhere else .good
 }
 
 fn say_world(family: [u8], id: [u8; 32], what: [u8]) {
@@ -487,7 +481,7 @@ fn explain_node(line: [u8]) {
 // Maps the node plan that the launch names, which goes to plan; null once it was said why not.
 fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
   let opened = stack(Texts.Cursor)
-  if Host.open(root = l.root, name = l.node, to = &opened) != Http.Code.got {
+  if Host.open(root = l.root, name = l.node, to = &opened) != .got {
     Terminal.say_name(
       before = "refused PKM20: the node plan ",
       name = l.node,
@@ -497,8 +491,8 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
     return null
   }
   var read = Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &plan)
-  if read == Plan.Read.good and not plan.node { read = Plan.Read.elsewhere }
-  if read != Plan.Read.good {
+  if read == .good and not plan.node { read = .elsewhere }
+  if read != .good {
     Terminal.say_number(
       before = "refused: the node plan is not one this platform runs (",
       number = u64(u32(read)),
@@ -531,8 +525,12 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
         after = " bytes are in use; retire a plan the node no longer uses, or raise the node's code pool\n",
       )
     }
-    unverified, slot, interface, signature, raw {
-      Terminal.say_number(before = "refused PKM", number = u64(u32(refused)), after = "\n")
+    short, magic, header, layout, ordinal, function, kind, cell, unwind, padding, trailing, extent, thunk, unverified, slot, interface, signature, raw {
+      Terminal.say_number(
+        before = if u32(refused) < 10 then "refused PKM0" else "refused PKM",
+        number = u64(u32(refused)),
+        after = "\n",
+      )
     }
   }
   return null

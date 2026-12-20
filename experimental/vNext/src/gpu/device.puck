@@ -6,8 +6,8 @@ import Os
 import Vk
 
 /// How opening ended: `ready`, or the step that failed.
-export enum Opened: u32 {
-  ready = 0 no_loader = 1 no_instance = 2 no_surface = 3 no_device = 4 no_objects = 5 no_swapchain = 6
+export enum Opened {
+  ready no_loader no_instance no_surface no_device no_objects no_swapchain
 }
 
 /// The device and the window's surface; zeroed memory before it opens.
@@ -34,7 +34,7 @@ const most_extensions: u32 = 500
 
 /// Passes a result on, and remembers when it says that the device is lost: it can then only be closed.
 export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
-  if result == Vk.Result.error_device_lost { exchange(Health, address(d.health), Health.lost) }
+  if result == .error_device_lost { exchange(Health, address(d.health), .lost) }
   return result
 }
 
@@ -45,15 +45,15 @@ struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 // Opened.no_device is that none of Vulkan 1.3 has a graphics queue that presents, no_objects that the one found could not be opened.
 export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
-  if d.instance.getInstanceProcAddr == null { return Opened.no_loader }
+  if d.instance.getInstanceProcAddr == null { return .no_loader }
   let found = stack(size(Extensions))
   if not make_instance(d = &d, e = &Extensions(found), a = &InstanceCall(stack(size(InstanceCall)))) {
     d.instance.handle = null
-    return Opened.no_instance
+    return .no_instance
   }
   d.os = address(os)
-  if not new_surface(host = host, d = &d) { return Opened.no_surface }
-  if not choose(host = host, d = &d, a = &Candidates(stack(size(Candidates)))) { return Opened.no_device }
+  if not new_surface(host = host, d = &d) { return .no_surface }
+  if not choose(host = host, d = &d, a = &Candidates(stack(size(Candidates)))) { return .no_device }
   Extensions(found).count = most_extensions
   if i32(Vk.enumerateDeviceExtensionProperties(
     i = &d.instance,
@@ -62,12 +62,12 @@ export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
     pPropertyCount = address(Extensions(found).count),
     pProperties = address(Extensions(found).of),
   )) < 0 {
-    return Opened.no_objects
+    return .no_objects
   }
   find_features(d = &d, e = &Extensions(found))
-  if not make_device(d = &d, a = &DeviceCall(stack(size(DeviceCall)))) { return Opened.no_objects }
-  if not choose_format(d = &d, a = &Formats(stack(size(Formats)))) { return Opened.no_objects }
-  return Opened.ready
+  if not make_device(d = &d, a = &DeviceCall(stack(size(DeviceCall)))) { return .no_objects }
+  if not choose_format(d = &d, a = &Formats(stack(size(Formats)))) { return .no_objects }
+  return .ready
 }
 
 /// The same window on a fresh Vulkan surface, at open or after VK_ERROR_SURFACE_LOST_KHR.
@@ -96,11 +96,11 @@ fn compatible(d: &Block, a: &Formats) -> bool {
     queueFamilyIndex = d.family,
     surface = d.surface,
     pSupported = address(a.presents),
-  ) != Vk.Result.success {
+  ) != .success {
     return false
   }
   if a.presents == 0 or not formats(d = &d, a = &a) { return false }
-  if first_of(a = &a, wanted = d.format, other = Vk.Format.undefined) == Vk.Format.undefined { return false }
+  if first_of(a = &a, wanted = d.format, other = .undefined) == .undefined { return false }
   return not d.waits or surface_waits(d = &d, a = &SurfaceCall(stack(size(SurfaceCall))))
 }
 
@@ -118,7 +118,7 @@ export fn close(d: &Block) {
 
 /// Whether a handle was made; one that was not is zeroed, since Vulkan leaves it undefined.
 export fn created(result: Vk.Result, out: ptr) -> bool {
-  if result == Vk.Result.success { return true }
+  if result == .success { return true }
   store(u64, out, 0)                 // a non-dispatchable handle of any type
   return false
 }
@@ -175,11 +175,7 @@ fn make_instance(d: &Block, e: &Extensions, a: &InstanceCall) -> bool {
   a.app.apiVersion = Vk.API_VERSION_1_3
   a.info.pApplicationInfo = address(a.app)
   a.info.ppEnabledExtensionNames = address(a.names)
-  return Vk.createInstance(
-    i = &d.instance,
-    pCreateInfo = &a.info,
-    pInstance = address(d.instance.handle),
-  ) == Vk.Result.success
+  return Vk.createInstance(i = &d.instance, pCreateInfo = &a.info, pInstance = address(d.instance.handle)) == .success
 }
 
 // ---- the device
@@ -211,7 +207,8 @@ fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
     if a.properties.apiVersion < Vk.API_VERSION_1_3 { continue }
     let family = presenting(d = &d, a = &a, physical = a.of[i]) else { continue }
     fit = wrap(fit + 1)
-    let kind = rank(of = a.properties.deviceType)
+    let of = Vk.PhysicalDeviceType(a.properties.deviceType) else .other
+    let kind = rank(of = of)
     if kind <= best { continue }
     best = kind
     d.physical = a.of[i]
@@ -238,14 +235,14 @@ fn presenting(d: &Block, a: &Candidates, physical: ptr) -> u32? {
   )
   for q in 0..min(a.families, 16) bound 16 {
     a.presents = 0
-    if a.queues[q].queueFlags & Vk.QueueFlags.graphics != Vk.QueueFlags.none
+    if a.queues[q].queueFlags & .graphics != .none
         and Vk.getPhysicalDeviceSurfaceSupportKHR(
           i = &d.instance,
           physicalDevice = physical,
           queueFamilyIndex = q,
           surface = d.surface,
           pSupported = address(a.presents),
-        ) == Vk.Result.success
+        ) == .success
         and a.presents != 0 {
       return q
     }
@@ -265,8 +262,8 @@ fn rank(of: Vk.PhysicalDeviceType) -> u32 {
 }
 
 example {
-  rank(of = Vk.PhysicalDeviceType.discrete_gpu) > rank(of = Vk.PhysicalDeviceType.integrated_gpu)
-  rank(of = Vk.PhysicalDeviceType.other) > 0
+  rank(of = .discrete_gpu) > rank(of = .integrated_gpu)
+  rank(of = .other) > 0
 }
 
 // What the surface can do with each optional extension, one question.
@@ -299,7 +296,7 @@ fn surface_waits(d: &Block, a: &SurfaceCall) -> bool {
     physicalDevice = d.physical,
     pSurfaceInfo = &a.info,
     pSurfaceCapabilities = &a.capabilities,
-  ) != Vk.Result.success {
+  ) != .success {
     return false
   }
   return a.id.presentId2Supported != 0 and a.wait.presentWait2Supported != 0
@@ -339,7 +336,7 @@ fn make_device(d: &Block, a: &DeviceCall) -> bool {
     physicalDevice = d.physical,
     pCreateInfo = &a.info,
     pDevice = address(d.vk.handle),
-  ) != Vk.Result.success {
+  ) != .success {
     d.vk.handle = null
     return false
   }
@@ -393,20 +390,20 @@ fn choose_format(d: &Block, a: &Formats) -> bool {
   if not formats(d = &d, a = &a) { return false }
   d.format = first_of(
     a = &a,
-    wanted = Vk.Format.b8g8r8a8_srgb,
+    wanted = .b8g8r8a8_srgb,
     other = first_of(
       a = &a,
-      wanted = Vk.Format.r8g8b8a8_srgb,
-      other = first_of(a = &a, wanted = Vk.Format.b8g8r8a8_unorm, other = Vk.Format.undefined),
+      wanted = .r8g8b8a8_srgb,
+      other = first_of(a = &a, wanted = .b8g8r8a8_unorm, other = .undefined),
     ),
   )
-  return d.format != Vk.Format.undefined
+  return d.format != .undefined
 }
 
 // A format where the surface has it, else another.
 fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
   for i in 0..min(a.count, 64) bound 64 {
-    if a.of[i].format == wanted and a.of[i].colorSpace == Vk.ColorSpaceKHR.srgb_nonlinear { return wanted }
+    if a.of[i].format == i32(wanted) and a.of[i].colorSpace == i32(Vk.ColorSpaceKHR.srgb_nonlinear) { return wanted }
   }
   return other
 }
@@ -418,7 +415,7 @@ export fn make_view(d: &Block, image: u64, out: ptr) -> bool {
     info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))),
     image = image,
     format = d.format,
-    aspect = Vk.ImageAspectFlags.color,
+    aspect = .color,
     out = out,
   )
 }
@@ -433,7 +430,7 @@ fn view_of(
 ) -> bool {
   Vk.startImageViewCreateInfo(s = &info)
   info.image = image
-  info.viewType = Vk.ImageViewType.type_2d
+  info.viewType = .type_2d
   info.format = format
   info.subresourceRange.aspectMask = aspect
   info.subresourceRange.levelCount = 1
@@ -442,7 +439,7 @@ fn view_of(
 }
 
 /// What a depth image holds: how near the nearest is that was drawn there.
-export const depth_format: Vk.Format = Vk.Format.d32_sfloat
+export const depth_format: Vk.Format = .d32_sfloat
 
 /// A depth image of a window's size; image is 0 where there is none.
 export struct Depth { image: u64 memory: u64 view: u64 }
@@ -457,15 +454,15 @@ export fn make_depth(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
 fn depth_parts(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
   let info = stack(size(Vk.ImageCreateInfo))
   Vk.startImageCreateInfo(s = &Vk.ImageCreateInfo(info))
-  Vk.ImageCreateInfo(info).imageType = Vk.ImageType.type_2d
+  Vk.ImageCreateInfo(info).imageType = .type_2d
   Vk.ImageCreateInfo(info).format = depth_format
   Vk.ImageCreateInfo(info).extent.width = width
   Vk.ImageCreateInfo(info).extent.height = height
   Vk.ImageCreateInfo(info).extent.depth = 1
   Vk.ImageCreateInfo(info).mipLevels = 1
   Vk.ImageCreateInfo(info).arrayLayers = 1
-  Vk.ImageCreateInfo(info).samples = Vk.SampleCountFlags.count_1
-  Vk.ImageCreateInfo(info).usage = Vk.ImageUsageFlags.depth_stencil_attachment
+  Vk.ImageCreateInfo(info).samples = .count_1
+  Vk.ImageCreateInfo(info).usage = .depth_stencil_attachment
   if not created(
     result = Vk.createImage(d = &d.vk, pCreateInfo = &Vk.ImageCreateInfo(info), pImage = address(out.image)),
     out = address(out.image),
@@ -477,17 +474,17 @@ fn depth_parts(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
   return allocate(
     d = &d,
     needs = &Vk.MemoryRequirements(needs),
-    wants = Vk.MemoryPropertyFlags.device_local,
-    rather_not = Vk.MemoryPropertyFlags.none,
+    wants = .device_local,
+    rather_not = .none,
     out = address(out.memory),
   )
-      and Vk.bindImageMemory(d = &d.vk, image = out.image, memory = out.memory, memoryOffset = 0) == Vk.Result.success
+      and Vk.bindImageMemory(d = &d.vk, image = out.image, memory = out.memory, memoryOffset = 0) == .success
       and view_of(
         d = &d,
         info = &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))),
         image = out.image,
         format = depth_format,
-        aspect = Vk.ImageAspectFlags.depth,
+        aspect = .depth,
         out = address(out.view),
       )
 }
@@ -540,7 +537,7 @@ fn memory_type(
   for i in 0..min(m.memoryTypeCount, 32) bound 32 {
     let kind = m.memoryTypes[i].propertyFlags
     if (among >> i) & 1 == 0 or kind & wants != wants { continue }
-    if kind & rather_not == Vk.MemoryPropertyFlags.none { return i }
+    if kind & rather_not == .none { return i }
     if not any { found = i }
     any = true
   }

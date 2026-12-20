@@ -6,7 +6,7 @@ import Bytes
 import Cas
 import Texts
 
-/// What became of a request. A number without a name is the HTTP status that the server gave.
+/// What became of a request. From 100 on it is the HTTP status that the server gave.
 export enum Code: u32 {
   got = 0
   /// The answer ended too soon, or was none that this reader takes (CHN01, CHN02, CHN03, CHN04 and CHN07).
@@ -19,7 +19,10 @@ export enum Code: u32 {
   store = 11
   /// It is more than the caller takes.
   large = 12
-  unchanged = 304 absent = 404
+  unchanged = 304 refused = 400 unauthorized = 401 forbidden = 403 absent = 404 slow = 408 gone = 410 busy = 429
+  failed = 500 bad_gateway = 502 unavailable = 503 gateway_slow = 504
+  /// Any other.
+  other = 999
 }
 
 struct Response { status: u32 length: u64 sized: bool coded: bool }
@@ -118,37 +121,38 @@ fn parse(data: [u8], to: &Response) -> Code {
   let r = stack(Texts.Cursor)
   r.rest = data
   // The status line: HTTP/1.1, a space, three digits, then a space or the line's end.
-  if not Texts.follows(r = &r, start = "HTTP/1.1 ") { return Code.no_status }
+  if not Texts.follows(r = &r, start = "HTTP/1.1 ") { return .no_status }
   let s = r.rest
-  if length(s) < 5 { return Code.no_status }
+  if length(s) < 5 { return .no_status }
   let a = s[0]
   let b = s[1]
   let d = s[2]
-  if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (s[3] != 32 and s[3] != 13) { return Code.no_status }
+  if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (s[3] != 32 and s[3] != 13) { return .no_status }
   to.status = u32(a - 48) * 100 + u32(b - 48) * 10 + u32(d - 48)
-  let reason = Texts.until(r = &r, stop = 10) else { return Code.no_status }
+  let reason = Texts.until(r = &r, stop = 10) else { return .no_status }
   // Header lines up to the blank line.
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
-    field.rest = Texts.until(r = &r, stop = 13) else { return Code.no_header }
-    let name = Texts.until(r = &field, stop = 58) else { return Code.no_header }
-    if length(name) == 0 { return Code.no_header }
+    field.rest = Texts.until(r = &r, stop = 13) else { return .no_header }
+    let name = Texts.until(r = &field, stop = 58) else { return .no_header }
+    if length(name) == 0 { return .no_header }
     let value = trimmed(text = field.rest)
     if named(text = name, name = "content-length") {
       let n = stack(Texts.Cursor)
       n.rest = value
-      let count = digits(r = &n) else { return Code.no_length }
-      if length(n.rest) != 0 { return Code.no_length }
+      let count = digits(r = &n) else { return .no_length }
+      if length(n.rest) != 0 { return .no_length }
       to.length = count
       to.sized = true
     }
     if named(text = name, name = "transfer-encoding") { to.coded = true }
     let rest = r.rest
-    r.rest = rest[1..] else { return Code.no_header }
+    r.rest = rest[1..] else { return .no_header }
   }
   let bodiless = to.status == 204 or to.status == 304 or to.status < 200
-  if not bodiless and (to.coded or not to.sized) { return Code.no_length }
-  return if to.status == 200 then Code.got else Code(to.status)
+  if not bodiless and (to.coded or not to.sized) { return .no_length }
+  if to.status == 200 { return .got }
+  return Code(to.status) else .other
 }
 
 // Reads the response's head. Where it is one, its status is the answer, with got for 200.
@@ -156,15 +160,15 @@ fn response(c: &Connection, to: &Response) -> Code {
   for turn in 0..16384 {
     let come = c.buffer[0..min(c.filled, 16384)]
     let data = whole(data = come) else {
-      if length(come) >= 8192 { return Code.long_head }
-      if not more(c = &c) { return Code.ended }
+      if length(come) >= 8192 { return .long_head }
+      if not more(c = &c) { return .ended }
       continue
     }
-    if length(data) > 8192 { return Code.long_head }
+    if length(data) > 8192 { return .long_head }
     c.at = length(data)
     return parse(data = data, to = &to)
   }
-  return Code.ended
+  return .ended
 }
 
 // The next bytes of the body, at most this many, which the next call may overwrite; none when the connection ends.
@@ -182,26 +186,26 @@ fn next(c: &Connection, most: u64) -> [u8]? {
 
 // Reads the body's count bytes, at most most, into a store's writer.
 fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
-  if count > most { return Code.large }
+  if count > most { return .large }
   var left = count
   while left > 0 bound 4294967295 {
-    let part = next(c = &c, most = left) else { return Code.ended }
-    if not Cas.part(w = &w, bytes = part) { return Code.store }
+    let part = next(c = &c, most = left) else { return .ended }
+    if not Cas.part(w = &w, bytes = part) { return .store }
     left = sat(left - length(part))
   }
-  return Code.got
+  return .got
 }
 
 // Fills to with the body.
 fn read_body(c: &Connection, to: &[u8]) -> Code {
   var rest = &to
   while length(rest) > 0 bound 4294967295 {
-    let part = next(c = &c, most = length(rest)) else { return Code.ended }
-    if length(part) > length(rest) { return Code.ended }
+    let part = next(c = &c, most = length(rest)) else { return .ended }
+    if length(part) > length(rest) { return .ended }
     for i in 0..length(part) bound 16384 { rest[i] = part[i] }
     rest = rest[length(part)..]
   }
-  return Code.got
+  return .got
 }
 
 /// The most bytes of an object whose size nobody says, which is what the store reads.
@@ -213,11 +217,11 @@ export const text_most: u64 = 1048576
 /// Gets an object into the store at `root`, if its bytes hash to `name`. One of more than `most` bytes is refused
 /// before any is written.
 export fn object(server: [u8], root: ptr, name: [u8; 32], most: u64) -> Code {
-  if most > object_most { return Code.large }
+  if most > object_most { return .large }
   let w = stack(Cas.Writer)
-  if not Cas.begin(root = root, w = &w) { return Code.store }
+  if not Cas.begin(root = root, w = &w) { return .store }
   let code = download(server = server, name = name, most = most, w = &w)
-  if code != Code.got {
+  if code != .got {
     Cas.abandon(w = &w)
     return code
   }
@@ -226,10 +230,10 @@ export fn object(server: [u8], root: ptr, name: [u8; 32], most: u64) -> Code {
 
 fn download(server: [u8], name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
   let c = stack(Connection)
-  if not ask(c = &c, server = server, name = name) { return Code.unsent }
+  if not ask(c = &c, server = server, name = name) { return .unsent }
   let info = stack(Response)
   var code = response(c = &c, to = &info)
-  if code == Code.got { code = store_body(c = &c, count = info.length, most = most, w = &w) }
+  if code == .got { code = store_body(c = &c, count = info.length, most = most, w = &w) }
   Os.close_socket(s = c.socket)
   return code
 }
@@ -249,17 +253,17 @@ export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &
     Texts.put(w = &w, text = "\"\r\n")
   }
   let c = stack(Connection)
-  if not request(c = &c, server = server, w = &w) { return Code.unsent }
+  if not request(c = &c, server = server, w = &w) { return .unsent }
   let info = stack(Response)
   var code = response(c = &c, to = &info)
-  if code == Code.got {
+  if code == .got {
     let n = info.length
     if n <= length(room) {
       let body = room[0..n]
       code = read_body(c = &c, to = &body)
       head.rest = body
     } else {
-      code = Code.large
+      code = .large
     }
   }
   Os.close_socket(s = c.socket)
@@ -270,30 +274,29 @@ export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &
 /// that is not empty. `Cas.drop` ends what `to` then has.
 export fn open(server: [u8], root: ptr, name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
   let held = opened(root = root, name = name, to = &to)
-  if held == Code.got {
-    if length(to.rest) <= most { return Code.got }
+  if held == .got {
+    if length(to.rest) <= most { return .got }
     Cas.drop(view = address(to.rest))
-    return Code.large
+    return .large
   }
-  if held == Code.store or length(server) == 0 { return held }
+  if held == .store or length(server) == 0 { return held }
   let code = object(server = server, root = root, name = name, most = most)
-  if code == Code.absent and held == Code.wrong { return Code.wrong }
-  if code != Code.got { return code }
-  return if opened(root = root, name = name, to = &to) == Code.got then Code.got else Code.store
+  if code == .absent and held == .wrong { return .wrong }
+  if code != .got { return code }
+  return if opened(root = root, name = name, to = &to) == .got then .got else .store
 }
 
 fn told(kept: Cas.Result) -> Code {
   match kept {
-    good { return Code.got }
-    absent { return Code.absent }
-    wrong { return Code.wrong }
-    refused, cut { return Code.store }
+    good { return .got }
+    absent { return .absent }
+    wrong { return .wrong }
+    refused, cut { return .store }
   }
-  return Code.store
 }
 
 fn opened(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Code {
-  return told(kept = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, to = &to))
+  return told(kept = Cas.open_object(root = root, folder = .objects, name = name, to = &to))
 }
 
 /// Whether the text names a channel: 1 to 32 of a-z, 0-9 and - (REL05).

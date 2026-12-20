@@ -25,7 +25,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 
 /// <summary>
 /// A compile session: the one path the command line, <c>serve</c> and the laws all take. It keeps each module's products
-/// by the key of its check, so a compile checks the modules whose text changed, or how a name is declared that they use, and of what is
+/// by the key of its text, so a compile checks the modules whose text changed, or the answer to something that they ask of others, and of what is
 /// made from functions it makes again what has one that changed. It keeps the plans that run, which the next ones migrate from.
 /// </summary>
 public sealed class Session {
@@ -38,7 +38,7 @@ public sealed class Session {
     const int MostBuilt = 64;
     int most = MostBuilt;
 
-    /// <summary>The products by the key of their check, those used last at the end.</summary>
+    /// <summary>The products by the key of their text, those used last at the end.</summary>
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
     /// <summary>What each module was last: of it the next one takes what did not change.</summary>
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
@@ -235,19 +235,17 @@ public sealed class Session {
         // An import names a module, or a declared interface, whose hash any implementation shares.
         var imports = Checker.ImportsOf(syntax).Where(i => faces.GetValueOrDefault(i.Name) is not null || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
             .ToDictionary(i => i, i => declared.TryGetValue(i, out var face) ? face.Face : faces[i]!, StringComparer.Ordinal);
-        var ordered = Bodies.Asked(syntax, imports, names).ToList();
+        var from = new List<(string, Digest)>();
         var implemented = syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } it && declared.TryGetValue(syntax.TextOf(it), out var di) ? di : null;
         if (implemented is not null) {
             // Only a platform implementation may reach the OS. The callable interface alone cannot tell us that.
-            ordered.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
+            from.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
         // An image and a shader have the code of what they call, but for a module whose functions stay behind its interface.
         var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         var text = Builder.Source(syntax, name);
-        var aside = Builder.Key(compiler, text, Bodies.Asked(syntax, imports, names, true));
-        var key = Builder.Key(compiler, text, ordered);
         var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
         if (two) {
             var node = syntax.Child(SyntaxKind.Migrate)!.Value;
@@ -256,10 +254,10 @@ public sealed class Session {
         }
         // One that migrates is made for the layout that it comes from.
         if (previous is not null) {
-            ordered.Add(("old", previous.Hash));
+            from.Add(("old", previous.Hash));
         }
-        var full = previous is null ? key : Builder.Key(compiler, text, ordered);
-        if (!unbuilt && built.TryGetValue(full, out var known)) {
+        var key = Builder.Key(compiler, text, from);
+        if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Symbol!)) {
             return Standing(known);
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
@@ -285,18 +283,21 @@ public sealed class Session {
             }
             return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
         }
-        if (Made(symbol, full, latest.GetValueOrDefault(name)) is not { } product) {
+        if (Made(symbol, latest.GetValueOrDefault(name)) is not { } product) {
             return null;
         }
         return Used(Shown(product));
 
-        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, below)));
+        // What was checked is right while all that it asked has the answer that it had.
+        bool Holds(ModuleSymbol of) => of.Asked.All(q => Doors.Holds(q, imports, names));
+
+        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, from.Concat(p.Symbol!.Asked).Concat(Builder.Below(p.Pir!, imports, below)));
 
         // What was made before stands wherever the functions that it was made from do.
-        ModuleProduct? Made(ModuleSymbol of, Digest check, ModuleProduct? before) {
+        ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
                 var made = Builder.Build(of, imports, stages, implemented, below, before);
-                made = made with { CheckKey = check, BuildKey = Full(made) };
+                made = made with { TextKey = key, BuildKey = Full(made) };
                 if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
                     rebuilt.Add(name);
                 }
@@ -311,19 +312,19 @@ public sealed class Session {
         ModuleProduct? Standing(ModuleProduct p) {
             p = Placed(p);
             return p.BuildKey == Full(p) ? p
-                : Made(p.Symbol!, p.CheckKey, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside, AsideKey = p.AsideKey }) : null;
+                : Made(p.Symbol!, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside }) : null;
         }
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines. One of its examples may say what
         // name is near, which any module may change.
         ModuleProduct Placed(ModuleProduct p) => Used(p.Symbol!.Source != source
             ? Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) })
-            : p.Aside.Count > 0 || p.AsideKey != aside ? Shown(p) : p);
+            : p.Aside.Count > 0 || p.Examples is { } examples && !Holds(examples) ? Shown(p) : p);
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
         ModuleProduct Used(ModuleProduct p) {
-            built.Remove(p.CheckKey);
-            built.Add(p.CheckKey, p);
+            built.Remove(p.TextKey);
+            built.Add(p.TextKey, p);
             latest[name] = p;
             while (built.Count > most) {
                 built.RemoveAt(0);
@@ -338,7 +339,7 @@ public sealed class Session {
         ModuleProduct Shown(ModuleProduct p) {
             var wrong = new Diagnostics();
             var examples = Examples(wrong, p.Symbol!.Previous);
-            return p with { Examples = examples, AsideKey = aside, Aside = p.Symbol.Spent is { } spent ? [spent, .. wrong.All] : wrong.All };
+            return p with { Examples = examples, Aside = p.Symbol.Spent is { } spent ? [spent, .. wrong.All] : wrong.All };
         }
     }
 

@@ -12,7 +12,7 @@ import Sha256
 import Views
 
 /// What a plan is for.
-export enum Kind: u32 { world = 1 node = 2 }
+export enum Kind: u32 { none = 0 world = 1 node = 2 }
 
 /// What an index of a code, an entry or a block is where there is none.
 export const none: u32 = 0xffffffff
@@ -138,64 +138,65 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   p.spare_bytes = room(length = length(bytes))
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = bytes)
-  if Reader.long(r = &r) != 0x014e4c504b435550 { return Refusals.Why.plan_magic }
-  p.kind = Kind(Reader.word(r = &r))
+  if Reader.long(r = &r) != 0x014e4c504b435550 { return .plan_magic }
+  p.kind = Kind(Reader.word(r = &r)) else .none
+  if p.kind == .none { return .plan_kind }
   let os = Reader.word(r = &r)
   let simulated = Reader.word(r = &r)
   let presented = Reader.word(r = &r)
   let budgeted = Reader.word(r = &r)
   let zero = Reader.word(r = &r)
-  if r.cut { return Refusals.Why.plan_cut }
-  if not ((p.kind == Kind.world and os == 0) or (p.kind == Kind.node and (os == 1 or os == 2))) {
-    return Refusals.Why.plan_kind
+  if r.cut { return .plan_cut }
+  if not ((p.kind == .world and os == 0) or (p.kind == .node and (os == 1 or os == 2))) {
+    return .plan_kind
   }
   let rest = r.rest
-  p.simulation = rest[0..simulated] else { return Refusals.Why.plan_cut }
-  let after = rest[simulated..] else { return Refusals.Why.plan_cut }
-  p.presentation = after[0..presented] else { return Refusals.Why.plan_cut }
-  if zero != 0 or length(after) != u64(presented) + u64(budgeted) { return Refusals.Why.plan_rest }
+  p.simulation = rest[0..simulated] else { return .plan_cut }
+  let after = rest[simulated..] else { return .plan_cut }
+  p.presentation = after[0..presented] else { return .plan_cut }
+  if zero != 0 or length(after) != u64(presented) + u64(budgeted) { return .plan_rest }
   var why = simulation(p = &p, r = &r)
-  if r.cut { return Refusals.Why.plan_cut }
-  if why != Refusals.Why.none { return why }
-  if length(r.rest) != length(after) { return Refusals.Why.plan_rest }
+  if r.cut { return .plan_cut }
+  if why != .none { return why }
+  if length(r.rest) != length(after) { return .plan_rest }
   p.present = Reader.word(r = &r)
   p.shown = Reader.skip(r = &r, count = u64(Reader.entries(r = &r)) * 12)
   // One frame program for each GPU code target, sorted; v1 has SPIR-V (1) alone.
   let frames = Reader.entries(r = &r)
-  if frames > 1 or (frames == 1 and Reader.word(r = &r) != 1) { return Refusals.Why.unsorted }
+  if frames > 1 or (frames == 1 and Reader.word(r = &r) != 1) { return .unsorted }
   p.frame = Reader.skip(r = &r, count = u64(frames) * 32)
-  if r.cut { return Refusals.Why.plan_cut }
-  if length(r.rest) != u64(budgeted) { return Refusals.Why.plan_rest }
+  if r.cut { return .plan_cut }
+  if length(r.rest) != u64(budgeted) { return .plan_rest }
   why = budget(p = &p, r = &r)
-  if r.cut { return Refusals.Why.plan_cut }
-  if why != Refusals.Why.none { return why }
-  if length(r.rest) != 0 { return Refusals.Why.plan_rest }
+  if r.cut { return .plan_cut }
+  if why != .none { return why }
+  if length(r.rest) != 0 { return .plan_rest }
   return sound(p = &p)
 }
 
 fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   p.family = Reader.string(r = &r)
   p.rate = Reader.word(r = &r)
-  if p.rate == 0 or 50400 % max(p.rate, 1) != 0 { return Refusals.Why.rate }
+  if p.rate == 0 or 50400 % max(p.rate, 1) != 0 { return .rate }
   p.arena = Reader.word(r = &r)
   p.entry = Reader.word(r = &r)
   p.run = Reader.word(r = &r)
 
   let code_count = u64(Reader.entries(r = &r))
-  let code_room = more(p = &p, count = code_count * size(Code)) else { return Refusals.Why.room }
-  let codes = claim(&[Code], code_room, code_count) else { return Refusals.Why.room }
+  let code_room = more(p = &p, count = code_count * size(Code)) else { return .room }
+  let codes = claim(&[Code], code_room, code_count) else { return .room }
   p.codes = codes
   for i in 0..length(codes) {
     // One image for each instruction set, sorted; v1 has x86-64 (1) alone.
-    if Reader.entries(r = &r) != 1 or Reader.word(r = &r) != 1 { return Refusals.Why.code }
+    if Reader.entries(r = &r) != 1 or Reader.word(r = &r) != 1 { return .code }
     codes[i].image = passed(p = &p, r = &r, count = 32)
     codes[i].slot_count = Reader.entries(r = &r)
     codes[i].slots = passed(p = &p, r = &r, count = u64(codes[i].slot_count) * 8)
   }
 
   let block_count = u64(Reader.entries(r = &r))
-  let block_room = more(p = &p, count = block_count * size(Block)) else { return Refusals.Why.room }
-  let blocks = claim(&[Block], block_room, block_count) else { return Refusals.Why.room }
+  let block_room = more(p = &p, count = block_count * size(Block)) else { return .room }
+  let blocks = claim(&[Block], block_room, block_count) else { return .room }
   p.blocks = blocks
   for i in 0..length(blocks) {
     let block = &blocks[i]
@@ -215,15 +216,15 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   }
 
   let step_count = u64(Reader.entries(r = &r))
-  let step_room = more(p = &p, count = step_count * size(Step)) else { return Refusals.Why.room }
-  let steps = claim(&[Step], step_room, step_count) else { return Refusals.Why.room }
+  let step_room = more(p = &p, count = step_count * size(Step)) else { return .room }
+  let steps = claim(&[Step], step_room, step_count) else { return .room }
   p.steps = steps
   for i in 0..length(steps) { steps[i].block = Reader.word(r = &r) }
   p.previous = Reader.skip(r = &r, count = u64(Reader.entries(r = &r)) * 12)
 
   let seat_count = u64(Reader.entries(r = &r))
-  let seat_room = more(p = &p, count = seat_count * size(Seat)) else { return Refusals.Why.room }
-  let seats = claim(&[Seat], seat_room, seat_count) else { return Refusals.Why.room }
+  let seat_room = more(p = &p, count = seat_count * size(Seat)) else { return .room }
+  let seats = claim(&[Seat], seat_room, seat_count) else { return .room }
   p.seats = seats
   for i in 0..length(seats) {
     seats[i].key = passed_text(p = &p, r = &r)
@@ -245,9 +246,9 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     Reader.skip(r = &r, count = 32)
     let offset = Reader.word(r = &r)
     let count = Reader.word(r = &r)
-    if kind < 1 or kind > 2 { return Refusals.Why.plan_rest }
-    if u64(offset) + u64(count) > u64(p.arena) { return Refusals.Why.outside }
-    if i > 0 and not Views.before(a = last, b = key) { return Refusals.Why.unsorted }
+    if kind < 1 or kind > 2 { return .plan_rest }
+    if u64(offset) + u64(count) > u64(p.arena) { return .outside }
+    if i > 0 and not Views.before(a = last, b = key) { return .unsorted }
     last = key
   }
 
@@ -258,19 +259,19 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     let origin = Reader.skip(r = &r, count = 32)
     for k in 0..Reader.entries(r = &r) bound 4294967295 {
       Programs.next(r = &r, op = &op)
-      if not Programs.writes(op = &op, arena = p.arena) { return Refusals.Why.migration }
-      if op.act == Programs.Act.call {
-        let block = &blocks[op.block] else { return Refusals.Why.migration }
-        if block.migrate == none { return Refusals.Why.migration }
+      if not Programs.writes(op = &op, arena = p.arena) { return .migration }
+      if op.act == .call {
+        let block = &blocks[op.block] else { return .migration }
+        if block.migrate == none { return .migration }
       }
-      if op.act == Programs.Act.begin and (op.block == 0 or u64(op.block) >= length(blocks)) {
-        return Refusals.Why.migration
+      if op.act == .begin and (op.block == 0 or u64(op.block) >= length(blocks)) {
+        return .migration
       }
     }
-    if i > 0 and not Views.before(a = last, b = origin) { return Refusals.Why.unsorted }
+    if i > 0 and not Views.before(a = last, b = origin) { return .unsorted }
     last = origin
   }
-  return Refusals.Why.none
+  return .none
 }
 
 struct Port { key: [u8] kind: u32 offset: u32 capacity: u32 most: u32 }
@@ -293,7 +294,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   for i in 0..Reader.entries(r = &r) bound 4294967295 {
     let profile = Reader.string(r = &r)
     Reader.skip(r = &r, count = 16)
-    if i > 0 and not Views.before(a = last, b = profile) { return Refusals.Why.unsorted }
+    if i > 0 and not Views.before(a = last, b = profile) { return .unsorted }
     last = profile
   }
   p.worlds = Reader.word(r = &r)
@@ -303,17 +304,17 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   for i in 0..p.pool_count bound 4294967295 {
     let key = Reader.string(r = &r)
     Reader.long(r = &r)
-    if i > 0 and not Views.before(a = last, b = key) { return Refusals.Why.unsorted }
+    if i > 0 and not Views.before(a = last, b = key) { return .unsorted }
     last = key
   }
-  return Refusals.Why.none
+  return .none
 }
 
 // ---- the rules between its records (spec/plan.md §2 to §4)
 
 fn sound(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
-  let world = &blocks[0] else { return Refusals.Why.block }
+  let world = &blocks[0] else { return .block }
   if p.arena == 0
       or p.arena & 4095 != 0
       or not Views.equal(a = text(p = &p, at = world.key), b = "_world")
@@ -321,33 +322,33 @@ fn sound(p: &Plan) -> Refusals.Why {
       or world.offset != 0
       or world.tick != none
       or world.migrate != none {
-    return Refusals.Why.block
+    return .block
   }
-  if p.kind == Kind.world {
-    if p.entry != none or p.run != none { return Refusals.Why.plan_kind }
+  if p.kind == .world {
+    if p.entry != none or p.run != none { return .plan_kind }
   } else {
-    let entry = &blocks[p.entry] else { return Refusals.Why.plan_kind }
-    if p.run == none or entry.code == none { return Refusals.Why.plan_kind }
+    let entry = &blocks[p.entry] else { return .plan_kind }
+    if p.run == none or entry.code == none { return .plan_kind }
   }
   var end: u64 = 0
   for i in 0..length(blocks) {
     let block = &blocks[i]
-    if repeated(p = &p, i = i) { return Refusals.Why.unsorted }
+    if repeated(p = &p, i = i) { return .unsorted }
     let offset = u64(block.offset)
     let stop = offset + u64(block.bytes)
-    if offset & 63 != 0 or offset < end or stop > u64(p.arena) { return Refusals.Why.block }
+    if offset & 63 != 0 or offset < end or stop > u64(p.arena) { return .block }
     end = stop
-    if block.code != none and u64(block.code) >= length(p.codes) { return Refusals.Why.code }
+    if block.code != none and u64(block.code) >= length(p.codes) { return .code }
     for k in 0..block.read_count bound 4294967295 {
-      if word(p = &p, list = block.reads, i = k) >= p.arena { return Refusals.Why.outside }
+      if word(p = &p, list = block.reads, i = k) >= p.arena { return .outside }
     }
     for k in 0..block.write_count bound 4294967295 {
-      if word(p = &p, list = block.writes, i = k) >= p.arena { return Refusals.Why.outside }
+      if word(p = &p, list = block.writes, i = k) >= p.arena { return .outside }
     }
   }
-  if not sealable(p = &p) { return Refusals.Why.code }
+  if not sealable(p = &p) { return .code }
   let why = ordered(p = &p)
-  return if why != Refusals.Why.none then why else placed(p = &p)
+  return if why != .none then why else placed(p = &p)
 }
 
 // Whether a key of block i, now or before, is one of a block ahead of it, or is there twice.
@@ -409,51 +410,51 @@ fn sealable(p: &Plan) -> bool {
 fn ordered(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
   let steps = p.steps
-  if length(steps) + 1 != length(blocks) { return Refusals.Why.order }
+  if length(steps) + 1 != length(blocks) { return .order }
   for i in 0..length(steps) {
-    let block = &blocks[steps[i].block] else { return Refusals.Why.order }
-    if steps[i].block == 0 or block.pending != 0 { return Refusals.Why.order }
+    let block = &blocks[steps[i].block] else { return .order }
+    if steps[i].block == 0 or block.pending != 0 { return .order }
     block.pending = 1
   }
   for i in 0..length(steps) {
-    let block = &blocks[steps[i].block] else { return Refusals.Why.order }
+    let block = &blocks[steps[i].block] else { return .order }
     for k in 0..block.read_count bound 4294967295 {
       let at = word(p = &p, list = block.reads, i = k)
       var held = false
       for n in 0..length(blocks) {
         if at < blocks[n].offset or u64(at) >= u64(blocks[n].offset) + u64(blocks[n].bytes) { continue }
-        if blocks[n].pending != 0 { return Refusals.Why.order }
+        if blocks[n].pending != 0 { return .order }
         held = true
       }
-      if not held { return Refusals.Why.outside }
+      if not held { return .outside }
     }
     block.pending = 0
   }
-  return Refusals.Why.none
+  return .none
 }
 
 fn placed(p: &Plan) -> Refusals.Why {
-  let first = &p.blocks[0] else { return Refusals.Why.block }
+  let first = &p.blocks[0] else { return .block }
   let world = first.bytes
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = p.previous)
   while length(r.rest) > 0 bound 4294967295 {
-    if not inside(r = &r, source = p.arena, to = world) { return Refusals.Why.outside }
+    if not inside(r = &r, source = p.arena, to = world) { return .outside }
   }
   let seats = p.seats
   for i in 0..length(seats) {
-    if seats[i].offset >= world { return Refusals.Why.outside }
+    if seats[i].offset >= world { return .outside }
     if i > 0 {
       let key = text(p = &p, at = seats[i].key)
-      if not Views.before(a = text(p = &p, at = seats[i - 1].key), b = key) { return Refusals.Why.unsorted }
+      if not Views.before(a = text(p = &p, at = seats[i - 1].key), b = key) { return .unsorted }
     }
   }
   Reader.open(r = &r, from = p.shown)
   var last: u32 = 0
   while length(r.rest) > 0 bound 4294967295 {
     let to = load(u32, r.rest[4..]) else { break }
-    if length(r.rest) != length(p.shown) and to <= last { return Refusals.Why.unsorted }
-    if not inside(r = &r, source = p.arena, to = p.present) { return Refusals.Why.outside }
+    if length(r.rest) != length(p.shown) and to <= last { return .unsorted }
+    if not inside(r = &r, source = p.arena, to = p.present) { return .outside }
     last = to
   }
   Reader.open(r = &r, from = p.ports)
@@ -461,18 +462,18 @@ fn placed(p: &Plan) -> Refusals.Why {
   var key: [u8] = ""
   for i in 0..p.port_count bound 4294967295 {
     next_port(r = &r, port = &port)
-    if port.kind < 1 or port.kind > 3 { return Refusals.Why.plan_rest }
+    if port.kind < 1 or port.kind > 3 { return .plan_rest }
     let sampled = port.kind == 1
-    if port.capacity == 0 or (sampled and port.capacity != 1) { return Refusals.Why.port }
+    if port.capacity == 0 or (sampled and port.capacity != 1) { return .port }
     let entry = (u64(port.most) + (if sampled then 47 else 23)) & ~7
     let begin = u64(port.offset) + (if sampled then 0 else 48)
-    if begin > u64(world) { return Refusals.Why.outside }
-    if u64(port.capacity) > wrap(u64(world) - begin) / max(entry, 1) { return Refusals.Why.outside }
-    if i > 0 and not Views.before(a = key, b = port.key) { return Refusals.Why.unsorted }
+    if begin > u64(world) { return .outside }
+    if u64(port.capacity) > wrap(u64(world) - begin) / max(entry, 1) { return .outside }
+    if i > 0 and not Views.before(a = key, b = port.key) { return .unsorted }
     key = port.key
   }
-  if p.kind == Kind.world and (p.worlds != 0 or p.retiring != 0 or p.pool_count != 0) { return Refusals.Why.budget }
-  return Refusals.Why.none
+  if p.kind == .world and (p.worlds != 0 or p.retiring != 0 or p.pool_count != 0) { return .budget }
+  return .none
 }
 
 // Whether the next copy of a list stays inside what it reads and what it writes.
@@ -512,10 +513,10 @@ export fn dress(p: &Plan, i: u32, view: ptr, bytes: u32) -> bool {
 
 /// Whether a command is one that a seat takes: as many bytes as its type has, and a value of it.
 export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
-  let one = &p.seats[seat] else { return Refusals.Why.absent }
-  if length(command) != u64(one.bytes) { return Refusals.Why.command_size }
+  let one = &p.seats[seat] else { return .absent }
+  if length(command) != u64(one.bytes) { return .command_size }
   let layout = claim(&[Layouts.Layout], one.view, 1)
-  return if Layouts.holds(v = &layout[0], block = command) then Refusals.Why.none else Refusals.Why.command_value
+  return if Layouts.holds(v = &layout[0], block = command) then .none else .command_value
 }
 
 /// The largest TickInput it accepts (spec/budget.md §3), for a plan without ports.

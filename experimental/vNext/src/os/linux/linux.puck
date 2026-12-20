@@ -67,9 +67,9 @@ foreign sysv {
 // What X gives (xproto.h, randr.h), as far as it is read.
 enum Notice: u8 { destroyed = 17 configured = 22 client = 33 }
 struct Configured {
-  notice: Notice detail: u8 sequence: u16 event: u32 window: u32 above: u32 x: i16 y: i16 width: u16 height: u16
+  notice: u8 detail: u8 sequence: u16 event: u32 window: u32 above: u32 x: i16 y: i16 width: u16 height: u16
 }
-struct Message { notice: Notice format: u8 sequence: u16 window: u32 type: u32 data: [u32; 5] }
+struct Message { notice: u8 format: u8 sequence: u16 window: u32 type: u32 data: [u32; 5] }
 struct XScreen {
   root: u32 colormap: u32 white: u32 black: u32 masks: u32 width: u16 height: u16 wide_mm: u16 high_mm: u16
   least_maps: u16 most_maps: u16 visual: u32
@@ -95,7 +95,7 @@ const hears_screen_crtc_output: u16 = 0x7
 
 // What evdev gives (linux/input.h), and the requests it takes.
 enum Input: u16 { syn = 0 key = 1 absolute = 3 }
-struct InputEvent { seconds: i64 micros: i64 type: Input code: u16 value: i32 }
+struct InputEvent { seconds: i64 micros: i64 type: u16 code: u16 value: i32 }
 struct InputId { bus: u16 vendor: u16 product: u16 version: u16 }
 struct Axis { value: i32 low: i32 high: i32 fuzz: i32 flat: i32 resolution: i32 }
 const get_types: u64 = 0x80084520        // EVIOCGBIT(0, 8)
@@ -133,7 +133,7 @@ const type_xcb_surface: u32 = 1000005000
 
 // Why the node is to be told that the window closes, until a ring has room for it; told once the window is gone and
 // the node knows.
-enum Close: u32 { none = 0 asked = 1 destroyed = 2 lost = 3 told = 4 }
+enum Close { none asked destroyed lost told }
 struct Range { low: i32 high: i32 }
 const none: i32 = -1                     // a file that is not open
 
@@ -259,10 +259,10 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
   )
   w.delete_atom = atom(host = host, w = &w, name = "WM_DELETE_WINDOW")
   let protocols = atom(host = host, w = &w, name = "WM_PROTOCOLS")
-  set_number(w = &w, change = change, property = protocols, type = Atom.atom, value = w.delete_atom)
+  set_number(w = &w, change = change, property = protocols, type = .atom, value = w.delete_atom)
   let process = atom(host = host, w = &w, name = "_NET_WM_PID")
   let id = wrap(u32(libc_getpid(at = libc(host = host, symbol = "getpid"))))
-  set_number(w = &w, change = change, property = process, type = Atom.cardinal, value = id)
+  set_number(w = &w, change = change, property = process, type = .cardinal, value = id)
   // gamescope picks the game's window by STEAM_GAME, which Steam's overlay sets by hooking Xlib's window creation, and
   // this window is made with xcb, which it does not see. gamescope (src/steamcompmgr.cpp, get_win_title's caller and the
   // gameAtom PropertyNotify) reads it as a 32-bit app id that overrides the one it derives from the pid
@@ -272,7 +272,7 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
   if text == null { return }
   let id64 = decimal(text = text_at(p = text))
   let game = atom(host = host, w = &w, name = "STEAM_GAME")
-  set_number(w = &w, change = change, property = game, type = Atom.cardinal, value = app_of(game = id64))
+  set_number(w = &w, change = change, property = game, type = .cardinal, value = app_of(game = id64))
 }
 
 fn set_number(w: &Block, change: ptr, property: u32, type: Atom, value: u32) {
@@ -366,12 +366,16 @@ fn pump_window(host: Host, w: &Block) {
     let code = load(u8, e) & 0x7F                // the high bit says that another client sent it
     // The window moved, so it may be on another monitor now; or RandR's screen, CRTC or output changed.
     let screen = u32(code) == w.randr_event or u32(code) == wrap(w.randr_event + 1)
-    if Notice(code) == Notice.configured or (w.randr_event != 0 and screen) { w.display_dirty = true }
-    match Notice(code) {
-      configured { resized(host = host, w = &w, to = &Configured(e)) }
-      client { if Message(e).data[0] == w.delete_atom { w.close = Close.asked } }
-      destroyed { w.close = Close.destroyed }
-      else { }
+    if w.randr_event != 0 and screen { w.display_dirty = true }
+    if let notice = Notice(code) {
+      match notice {
+        configured {
+          w.display_dirty = true
+          resized(host = host, w = &w, to = &Configured(e))
+        }
+        client { if Message(e).data[0] == w.delete_atom { w.close = .asked } }
+        destroyed { w.close = .destroyed }
+      }
     }
     libc_free(at = w.fn_free, p = e)
   }
@@ -384,14 +388,7 @@ fn resized(host: Host, w: &Block, to: &Configured) {
   w.width = width
   w.height = height
   let value = i32(((width & 0x7FFF) << 16) | height)
-  let told = put(
-    host = host,
-    w = &w,
-    kind = Devices.Kind.window,
-    code = u16(Devices.Told.size),
-    device = 0,
-    value = value,
-  )
+  let told = put(host = host, w = &w, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
 // One event into the ring. A full one has no room for it, though the node reads far faster than devices write.
@@ -412,22 +409,22 @@ fn put(host: Host, w: &Block, kind: Devices.Kind, code: u16, device: u32, value:
 // unless asked. That it is gone is told once, with a line that says why. Nothing else here has to ask: a reply waited
 // for on such a connection is null at once, and a request is dropped.
 fn tell_close(host: Host, w: &Block) {
-  let lost = w.close == Close.none and xcb_connection_has_error(at = w.fn_error, c = w.conn) != 0
+  let lost = w.close == .none and xcb_connection_has_error(at = w.fn_error, c = w.conn) != 0
   let why = if lost then Close.lost else w.close
-  if why == Close.none or why == Close.told { return }
-  if not put(host = host, w = &w, kind = Devices.Kind.window, code = u16(Devices.Told.close), device = 0, value = 0) {
+  if why == .none or why == .told { return }
+  if not put(host = host, w = &w, kind = .window, code = u16(Devices.Told.close), device = 0, value = 0) {
     return
   }
-  if why == Close.destroyed {
+  if why == .destroyed {
     host.log(text = "another client destroyed the window; the node ends as if it was closed", length = 70)
   }
-  if why == Close.lost {
+  if why == .lost {
     host.log(
       text = "the X server's connection is gone, and the window with it; the node ends as if the window was closed",
       length = 100,
     )
   }
-  w.close = if why == Close.asked then Close.none else Close.told
+  w.close = if why == .asked then .none else .told
 }
 
 // ---- the pad
@@ -439,13 +436,13 @@ fn pump_pad(host: Host, w: &Block) {
   for i in 0..clamp(got / 24, 0, 32) bound 32 {
     let code = events[i].code
     let value = events[i].value
-    if events[i].type == Input.absolute and code < 5 and code != 2 {
+    if events[i].type == u16(Input.absolute) and code < 5 and code != 2 {
       let slot = u32(if code >= 3 then code - 1 else code)
       let centred = normalize(value = value, low = w.axes[slot].low, high = w.axes[slot].high)
-      let _ = put(host = host, w = &w, kind = Devices.Kind.axis, code = code, device = w.pad_device, value = centred)
+      let _ = put(host = host, w = &w, kind = .axis, code = code, device = w.pad_device, value = centred)
     }
-    if events[i].type == Input.key and u32(code) >= south and u32(code) < south + 16 {
-      let _ = put(host = host, w = &w, kind = Devices.Kind.button, code = code, device = w.pad_device, value = value)
+    if events[i].type == u16(Input.key) and u32(code) >= south and u32(code) < south + 16 {
+      let _ = put(host = host, w = &w, kind = .button, code = code, device = w.pad_device, value = value)
     }
   }
 }

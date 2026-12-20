@@ -58,7 +58,7 @@ fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> 
   if not give_worlds(r = &fresh, text = head.rest, plays = &unplayed[0..0], after = goes_on()) {
     return true
   }
-  if Cas.put(root = root, name = name, bytes = head.rest) != Cas.Result.good {
+  if Cas.put(root = root, name = name, bytes = head.rest) != .good {
     Terminal.say_failure(text = "refused: the store could not keep the head", after = goes_on())
     return true
   }
@@ -78,8 +78,8 @@ fn next_release(
 ) -> bool {
   let channel = Bytes.given(p = address(r.channel))
   let code = get_head(server = server, channel = channel, known = r.manifest, head = &head)
-  if code == Http.Code.unchanged { return false }
-  if code != Http.Code.got {
+  if code == .unchanged { return false }
+  if code != .got {
     Terminal.say_number(
       before = "the channel gave no head (",
       number = u64(u32(code)),
@@ -110,16 +110,16 @@ fn next_release(
     pinned = "",
     m = &m,
   )
-  if verdict != Heads.Verdict.accepted and verdict != Heads.Verdict.known {
+  if verdict != .accepted and verdict != .known {
     say_verdict(verdict = verdict, after = goes_on())
   }
-  return verdict == Heads.Verdict.accepted
+  return verdict == .accepted
 }
 
 // The head stays in memory, for the manifest read from it has views of it.
 fn get_head(server: [u8], channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
   let pages = Os.reserve(bytes = Http.text_most)
-  if pages == null { return Http.Code.store }
+  if pages == null { return .store }
   let room = claim(&[u8], pages, Http.text_most)
   return Http.head_of(server = server, channel = channel, known = known, room = &room, head = &head)
 }
@@ -138,7 +138,7 @@ fn say_verdict(verdict: Heads.Verdict, after: [u8]) {
       refuse(text = "refused: the head's stub for this platform is not the pinned digest", after = after)
     }
     accepted, known { }
-    else {
+    form, ended, hash, number, channel, unsorted, platform, parent, byte, scheme, high, range, key, worlds, other_root, no_signer, expired, unsigned, unfollowed, older, other_channel {
       let code = u32(verdict)
       Terminal.say_number(
         before = if code < 10 then "refused REL0" else "refused REL",
@@ -159,7 +159,7 @@ fn stage(root: ptr, name: [u8; 32]) -> bool {
     return false
   }
   let program = stack(Texts.Cursor)
-  if Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, to = &program) != Cas.Result.good {
+  if Cas.open_object(root = root, folder = .objects, name = name, to = &program) != .good {
     Terminal.say_failure(text = "refused: the stub could not be read", after = goes_on())
     return false
   }
@@ -184,7 +184,7 @@ fn publish(
   var replaced = Records.Replaced.changed
   for attempt in 0..64 {
     if not Records.read(root = root, to = &fresh) {
-      replaced = Records.Replaced.refused
+      replaced = .refused
       break
     }
     if was.active != fresh.active { return false }
@@ -210,9 +210,9 @@ fn publish(
       }
     }
     replaced = Records.replace(root = root, r = &fresh)
-    if replaced != Records.Replaced.changed { break }
+    if replaced != .changed { break }
   }
-  if replaced != Records.Replaced.kept {
+  if replaced != .kept {
     Records.refuse_change(consequence = "running the installed release")
     return true
   }
@@ -263,7 +263,7 @@ export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], af
 export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool {
   let head = stack(Texts.Cursor)
   let code = get_head(server = server, channel = channel, known = "", head = &head)
-  if code != Http.Code.got {
+  if code != .got {
     Terminal.say_number(before = "refused: the channel gave no head (", number = u64(u32(code)), after = ")\n")
     Terminal.explain(text = Terminal.no_files())
     return false
@@ -279,7 +279,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
     pinned = own,
     m = &m,
   )
-  if verdict != Heads.Verdict.accepted {
+  if verdict != .accepted {
     say_verdict(verdict = verdict, after = "\n")
     return false
   }
@@ -289,7 +289,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
   r.active = own
   Sha256.hash(data = head.rest, out = r.manifest)
   r.sequence = m.sequence
-  if Cas.put(root = root, name = r.manifest, bytes = head.rest) != Cas.Result.good {
+  if Cas.put(root = root, name = r.manifest, bytes = head.rest) != .good {
     Terminal.say_failure(text = "refused: the store could not keep the head", after = "\n")
     return false
   }
@@ -300,12 +300,12 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
       return false
     }
     let created = Records.replace(root = root, r = &r)
-    if created == Records.Replaced.kept {
+    if created == .kept {
       Terminal.say_number(before = "installed head ", number = r.sequence, after = " ")
       Terminal.say_name(before = "", name = r.manifest, after = "\n")
       return true
     }
-    if created != Records.Replaced.changed {
+    if created != .changed {
       Records.refuse_change(consequence = "nothing was installed")
       return false
     }

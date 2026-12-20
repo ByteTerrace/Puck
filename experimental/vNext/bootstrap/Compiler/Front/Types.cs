@@ -36,6 +36,7 @@ public abstract record Ty {
         Plain { Limits: not null } => !Domain.ExcludesZero,
         Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart),
         Array a => a.Element.CanStart,
+        Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero),
         _ => true,
     };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
@@ -92,12 +93,16 @@ public abstract record Ty {
     /// numbers. A value of it is any number of that type, so nothing is proved from the names. Its home is as a struct's.
     /// </summary>
     public sealed record Enum(string Name, PType Whole, bool Set, Seq<Value> Values, Seq<Value> Retired, string? Home) : Ty {
+        /// <summary>Whether its source gives the numbers, because something outside has them: only then do they turn into names and back.</summary>
+        public bool Numbered { get; init; }
         public override string ToString() => Spell(Home, Name);
         public Value? Find(string name) => Values.FirstOrDefault(v => v.Name == name);
         public Value? Successor(string key) => Values.FirstOrDefault(v => v.Name == key || v.Was.Contains(key));
         public Ty Number => new Plain(Whole);
         /// <summary>What the source writes for a number: its name, or the conversion that makes one without a name.</summary>
-        public string Spelled(BigInteger number) => Values.FirstOrDefault(v => v.Number == number) is { } v ? $"{this}.{v.Name}" : $"{this}({number})";
+        public string Spelled(BigInteger number) => Values.FirstOrDefault(v => v.Number == number) is { } v ? $".{v.Name}" : $"{this}({number})";
+        /// <summary>What its numbers lie between.</summary>
+        public Range Numbers => new(Values.Min(v => v.Number), Values.Max(v => v.Number));
     }
 
     static string Spell(string? home, string name) => string.IsNullOrEmpty(home) ? name : $"{home}.{name}";
@@ -168,7 +173,7 @@ public abstract record Ty {
 
     /// <summary>Whether every pattern of bits is one of its values, so that bytes may become it.</summary>
     public bool IsTotal => this switch {
-        Plain p => p.Limits is null && p.Type.IsInt, Enum => true, Array a => a.Element.IsTotal, Record r => r.Members.All(m => m.Type.IsTotal), _ => false,
+        Plain p => p.Limits is null && p.Type.IsInt, Enum e => e.Set, Array a => a.Element.IsTotal, Record r => r.Members.All(m => m.Type.IsTotal), _ => false,
     };
 
     /// <summary>Whether some part of it was already refused, so it has no layout.</summary>
@@ -209,7 +214,7 @@ public abstract record Ty {
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
-        EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null),
+        EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null) { Numbered = true },
         StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
         _ => Unknown,
     };

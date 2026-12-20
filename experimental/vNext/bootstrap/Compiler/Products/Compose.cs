@@ -325,6 +325,16 @@ public static class Composer {
             diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));
             return;
         }
+        if (at.Held is EnumType { Set: false } had) {
+            // The one new name is most likely the old one's; of several, or of none, the author says which.
+            static IEnumerable<string> Earlier(Syntax v) => v.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? [];
+            var names = at.Holder.All(SyntaxKind.EnumValue).ToList();
+            var fresh = names.Where(v => !had.Values.Any(o => o.Key == Checker.NameOf(v, 0) || Earlier(v).Contains(o.Key))).ToList();
+            var heir = at.Item ?? (fresh.Count == 1 ? fresh[0] : names[0]);
+            diagnostics.Add(r.Code, at.Module.Source, heir.Token(TokenKind.Name)!.Value.Span, r.Text,
+                new Edit(Span.At(heir.Span.End), $"{(Earlier(heir).Any() ? "," : " from")} {r.Key}", StandIn: at.Item is null && fresh.Count != 1));
+            return;
+        }
         // A name that vanished is retired; a lineage that was cut is given back.
         var name = r.Key ?? path[^1];
         if (at.Item is { } kept && (kept.Kind != SyntaxKind.Retired || at.Held is EnumType)) {

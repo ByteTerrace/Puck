@@ -16,11 +16,11 @@ public sealed partial class Checker {
     readonly Source source;
     bool examples;
     readonly ModuleSymbol module;
-    readonly IReadOnlyDictionary<string, ModuleInterface> imports;
+    /// <summary>The other modules: nothing else here knows any.</summary>
+    readonly Doors doors;
     /// <summary>The modules these sources have that did not check: an import of one is left unsaid, since its own errors are told.</summary>
     readonly IReadOnlyCollection<string> broken;
     /// <summary>Every module and interface these sources have, imported here or not: what a missing import may have meant.</summary>
-    readonly IReadOnlyCollection<string> known;
     const string HostHash = "host_interface_hash";
     static readonly Table HostHashTable = new(HostHash, PType.Of(Kind.U8), HostTable.InterfaceHash.Bytes.ToArray().Select(b => (UInt128)b).ToArray());
     readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal) {
@@ -47,11 +47,10 @@ public sealed partial class Checker {
     /// module (one that implements a platform interface, spec/abi.md §2).</summary>
     bool reachesOs;
 
-    Checker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous, IReadOnlyDictionary<string, bool>? interfaces, IReadOnlyCollection<string>? broken, IReadOnlyCollection<string>? known) {
+    Checker(Syntax syntax, Diagnostics diagnostics, Doors doors, LayoutDescriptor? previous, IReadOnlyDictionary<string, bool>? interfaces, IReadOnlyCollection<string>? broken) {
         this.diagnostics = diagnostics;
-        this.imports = imports;
+        this.doors = doors;
         this.broken = broken ?? [];
-        this.known = known ?? [.. imports.Keys];
         source = syntax.Tree.Source;
         module = new ModuleSymbol(NameOf(syntax, 1) ?? "Main", syntax) { Previous = previous };
         current = new FunctionSymbol("", syntax);
@@ -84,15 +83,16 @@ public sealed partial class Checker {
     /// <param name="known">The names of every module and interface these sources have.</param>
     /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
     public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false) {
-        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples };
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys]), previous, interfaces, broken) { examples = examples };
         c.Module();
         c.module.References = c.Owned();
+        c.module.Asked = c.doors.Asked;
         return c.module;
     }
 
     /// <summary>The functions an interface declares, their heads read as those of a module's exports are.</summary>
     public static IReadOnlyList<FunctionSymbol> Heads(Syntax syntax, Diagnostics diagnostics) {
-        var c = new Checker(syntax, diagnostics, new Dictionary<string, ModuleInterface>(), null, null, null, null);
+        var c = new Checker(syntax, diagnostics, new Doors(new Dictionary<string, ModuleInterface>(), []), null, null, null);
         foreach (var s in syntax.All(SyntaxKind.InterfaceFunction)) {
             if (s.Declared is { } n && c.Declare(s.TextOf(n), "a function", n.Span)) {
                 var f = new FunctionSymbol(s.TextOf(n), s) { Exported = true };
@@ -119,7 +119,7 @@ public sealed partial class Checker {
 
     /// <summary>What does not check. Where a module this one imports did not, nothing is said of a range past the first thing that could not be told.</summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012" or "R014")) {
+        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012" or "R014" or "T037")) {
             diagnostics.Add(code, source, span, problem, fix);
         }
     }
@@ -233,8 +233,8 @@ public sealed partial class Checker {
                 Error("N002", s.Span, $"an input already brings in '{s.TextOf(n)}'; remove the import", Replace(s.Span, ""));
                 break;
             case SyntaxKind.Import when Name(1) is { } n:
-                if (Declare(s.TextOf(n), "an import", n.Span) && !imports.ContainsKey(s.TextOf(n)) && !broken.Contains(s.TextOf(n))) {
-                    var near = Nearest.To(s.TextOf(n), known.Where(k => k != module.Name && !declared.ContainsKey(k)));
+                if (Declare(s.TextOf(n), "an import", n.Span) && doors.To(s.TextOf(n)) is null && !broken.Contains(s.TextOf(n))) {
+                    var near = doors.Near(s.TextOf(n), k => k != module.Name && !declared.ContainsKey(k));
                     Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'", near is null ? Stand(s.Span, "") : Replace(n.Span, near));
                 }
                 module.Imports.Add(s.TextOf(n));
@@ -387,6 +387,10 @@ public sealed partial class Checker {
     Ty.Enum Numbered(Syntax s, string name) {
         var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "set";
         var (word, whole) = (set ? "set" : "enum", PType.U32);
+        var numbered = set || ResultNode(s) is not null;
+        if (!numbered) {
+            return Closed(s, name);
+        }
         if (ResultNode(s) is { } typed) {
             var type = Type(typed);
             if (type is Ty.Plain { Limits: null } && type.Scalar is { IsInt: true, Width: <= 64 } w) {
@@ -410,6 +414,10 @@ public sealed partial class Checker {
                 continue;
             }
             var text = v.TextOf(n);
+            if (retired && !set) {
+                Gone(v, text);
+                continue;
+            }
             if (!retired && values.Any(x => x.Name == text)) {
                 Error("N002", n.Span, $"'{text}' already names a value of '{name}'; names are distinct", Replace(n.Span, text + "2"));
                 continue;
@@ -424,7 +432,7 @@ public sealed partial class Checker {
                     }
                 }
             } else {
-                Error("A003", n.Span, $"'{text}' needs its number, which memory and other modules hold for it", Insert(n.End, $" = {Free()}"));
+                Error("A003", n.Span, set ? $"'{text}' needs its number, which memory and other modules hold for it" : $"'{text}' needs its number, for '{name}' is made of numbers from outside; an enum without a type has none", Insert(n.End, $" = {Free()}"));
             }
             var value = new Ty.Value(text, stated ?? Free(), EarlierNames(v));
             holders.TryAdd(value.Number, text);
@@ -436,8 +444,43 @@ public sealed partial class Checker {
         }
         Lineages(s, SyntaxKind.EnumValue, values.Select(v => v.Name), "a value");
         static Seq<Ty.Value> Sorted(List<Ty.Value> list) => list.OrderBy(v => v.Number).ToArray();
-        return new Ty.Enum(name, whole, set, Sorted(values), Sorted(gone), "");
+        return new Ty.Enum(name, whole, set, Sorted(values), Sorted(gone), "") { Numbered = !set };
     }
+
+    /// <summary><c>enum At { shelf body deck }</c>: names and no numbers. In memory each is its place in the list, in one byte, which an edit of the list carries over.</summary>
+    Ty.Enum Closed(Syntax s, string name) {
+        var values = new List<Ty.Value>();
+        foreach (var v in s.Nodes.Where(v => v.Kind is SyntaxKind.EnumValue or SyntaxKind.Retired)) {
+            if (v.Token(TokenKind.Name, v.Kind == SyntaxKind.Retired ? 1 : 0) is not { } n) {
+                continue;
+            }
+            var text = v.TextOf(n);
+            if (v.Kind == SyntaxKind.Retired) {
+                Gone(v, text);
+                continue;
+            }
+            if (v.Nodes.Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is { } number) {
+                Error("T028", number.Span, $"the names of '{name}' have no numbers; where something outside gives them, say their type, 'enum {name}: u32'", Stand(new Span(n.End, number.Span.End), ""));
+            }
+            if (values.Any(x => x.Name == text)) {
+                Error("N002", n.Span, $"'{text}' already names a value of '{name}'; names are distinct", Replace(n.Span, text + "2"));
+            } else if (values.Count == 256) {
+                Error("T010", n.Span, $"enum '{name}' has more than 256 names", Stand(v.Span, ""));
+                break;
+            } else {
+                values.Add(new Ty.Value(text, values.Count, EarlierNames(v)));
+            }
+        }
+        if (values.Count == 0) {
+            Error("T010", s.Declared!.Value.Span, $"enum '{name}' has no names", Insert(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " none "));
+            values.Add(new Ty.Value("none", 0, Seq<string>.Empty));
+        }
+        Lineages(s, SyntaxKind.EnumValue, values.Select(v => v.Name), "a value");
+        return new Ty.Enum(name, PType.Of(Kind.U8), false, values.ToArray(), Seq<Ty.Value>.Empty, "");
+    }
+
+    /// <summary>A name that an enum no longer has: what holds it has to be something.</summary>
+    void Gone(Syntax v, string text) => Error("F002", v.Span, $"an enum has only the names that stand in it, and what is '{text}' in a running world has to be another one; say which, as in 'other from {text}'", Stand(v.Span, ""));
 
     // ---- what other modules see, and what this one sees of them
 
@@ -494,35 +537,38 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Whether its own text imports a module of this name.</summary>
+    bool IsImport(string name) => module.Imports.Contains(name);
+
     /// <summary>
     /// The interface <paramref name="name"/> imports, or null with the reason told: it is no module, or one this module does
     /// not import. One that did not check says nothing, since its own errors are told.
     /// </summary>
-    ModuleInterface? Imported(string name, Span span, Edit instead) {
-        if (imports.TryGetValue(name, out var face)) {
-            return face;
+    Doors.Door? Imported(string name, Span span, Edit instead) {
+        if (doors.To(name) is { } door) {
+            return door;
         }
         if (broken.Contains(name) && ImportsOf(module.Syntax).Any(i => i.Name == name)) {
             return null;
         }
-        if (known.Contains(name) && name != module.Name && !declared.ContainsKey(name)) {
+        if (doors.Has(name) && name != module.Name && !declared.ContainsKey(name)) {
             var header = module.Syntax.Has("implements") ? module.Syntax.Token(TokenKind.Name, 3) : module.Syntax.Token(TokenKind.Name, 1);
             Error("N001", span, $"'{name}' is a module this one does not import", Insert(header?.End ?? module.Syntax.Span.Start, $"\nimport {name}"));
             return null;
         }
-        var near = Nearest.To(name, imports.Keys);
+        var near = doors.NearImport(name);
         Error("N001", span, $"nothing this module imports is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? instead : Replace(span, near));
         return null;
     }
 
     /// <summary>What a module does not export, with what its exports are near to.</summary>
-    Expr NotExported(ModuleInterface face, string name, Span span, string what, Edit instead) {
-        var near = Nearest.To(name, face.Names.Where(n => n != "tick" && !n.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal)));
+    Expr NotExported(Doors.Door face, string name, Span span, string what, Edit instead) {
+        var near = Nearest.To(name, face.Names);
         return Bad("N010", span, $"module '{face.Module}' exports no {what} '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? instead : Replace(span, near));
     }
 
     static bool Floats(Syntax function) => function.Child(SyntaxKind.Parameters) is { } p
-        && Enumerable.Range(p.First, p.End - p.First).Select(p.Tree.TokenAt).Any(t => t.Kind == TokenKind.Name && p.Tree.Source.Text.AsSpan(t.Start, t.Length).StartsWith("float32"));
+        && Enumerable.Range(p.First, p.End - p.First).Select(p.Tree.TokenAt).Any(t => t.Kind == TokenKind.Name && p.Tree.Source.Text.AsSpan(t.Start, t.Length) is "float32" or "float32x2" or "float32x3" or "float32x4");
 
     /// <summary>Reads a function's parameters and result, and adds it to the module.</summary>
     void Header(FunctionSymbol f) {
@@ -753,15 +799,15 @@ public sealed partial class Checker {
 
     /// <summary>A module's name as the type of an input or a parameter: an instance of it that is asked.</summary>
     Ty Asked(Syntax s) {
-        if (imports.GetValueOrDefault(s.Text) is not { } face) {
-            var near = Nearest.To(s.Text, known.Where(k => k != module.Name));
+        if (doors.To(s.Text) is not { } face) {
+            var near = doors.Near(s.Text, k => k != module.Name);
             if (!broken.Contains(s.Text)) {
                 Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a Stick or a module to ask" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "Stick"));
             }
             return Ty.Unknown;
         }
         Noted(s.Span, s.Text, "", null, Uses.Types);
-        if (face.Type("State") is null && !face.Exports.Any(e => e.Parameters.FirstOrDefault() == new Ty.Owner(s.Text))) {
+        if (!face.IsOwner) {
             Error("T036", s.Span, $"'{s.Text}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "Stick"));
             return Ty.Unknown;
         }
@@ -1000,7 +1046,7 @@ public sealed partial class Checker {
             return;
         }
         var kinds = element.Leaves.SelectMany(l => Enumerable.Repeat(l.Element, l.Lanes));
-        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}.{i}", k, values.Select(v => v[i]).ToArray())).ToArray()));
+        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}{FunctionSymbol.Made}{i}", k, values.Select(v => v[i]).ToArray())).ToArray()));
         foreach (var c in wide[name].Columns) {
             module.Tables.Add(c);
         }
@@ -1071,7 +1117,7 @@ public sealed partial class Checker {
 
     /// <summary>The table of an import that an expression names.</summary>
     (Ty Element, InterfaceConstant Table, string Name)? Others(Syntax s) =>
-        s.Kind == SyntaxKind.Select && s.Nodes is [{ Kind: SyntaxKind.Name } left] && s.Token(TokenKind.Name) is { } n && imports.TryGetValue(left.Text, out var face) && face.Constant(s.TextOf(n)) is { Type: Ty.Table type } c
+        s.Kind == SyntaxKind.Select && s.Nodes is [{ Kind: SyntaxKind.Name } left] && s.Token(TokenKind.Name) is { } n && IsImport(left.Text) && doors.To(left.Text) is { } face && face.Constant(s.TextOf(n)) is { Type: Ty.Table type } c
             ? (type.Element, c, $"{left.Text}.{c.Name}") : null;
 
     /// <summary>The zero of a type as the source writes it: what a fix puts where any value will do.</summary>
@@ -1082,7 +1128,7 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.InPlace => "0",
-        Ty.Enum e => $"{e}.{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
+        Ty.Enum e => $".{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
         Ty.Maybe => "none",
         Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
@@ -1129,7 +1175,13 @@ public sealed partial class Checker {
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
         Seq<UInt128>[][]? elements = null;
-        if (type.InPlace && !type.CanStart && value is not { Kind: SyntaxKind.List }) {
+        // An enum has no zero that goes without saying: each says which of its names it begins as.
+        var filled = type is Ty.Array { Element: Ty.Enum { Set: false } };
+        if (filled && value is null && (!module.Raw || !type.CanStart)) {
+            Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(((Ty.Array)type).Element)}"));
+        } else if (type.InPlace && !filled && !module.Raw && Unsaid(type) is var (owner, member, names)) {
+            Error("A003", n.Span, $"'{member}' of {owner} says nothing of what it begins as; give it a default there, '{member}: {names} = {Zero(names)}'", Stand(typeNode.Span, "u32"));
+        } else if (type.InPlace && !filled && !type.CanStart && value is not { Kind: SyntaxKind.List }) {
             Error("A003", typeNode.Span, $"{type} would start outside its range; include zero or give the member a default", Stand(typeNode.Span, "u32"));
         }
         if (value is not { } v) {
@@ -1145,6 +1197,8 @@ public sealed partial class Checker {
                 if (!diagnostics.Any && (elements.Length > array.Count || elements.Length < array.Count && !element.Begins)) {
                     Error("T016", v.Span, $"'{name}' has {array.Count} elements, and {elements.Length} are written" + (elements.Length > array.Count ? "" : $"; write them all{(element is Ty.Record ? $", or let {element} say what each of its members begins as" : "")}"), Stand(v.Span, "0"));
                 }
+            } else if (filled && type is Ty.Array { Element: var each } all) {
+                elements = [.. Enumerable.Repeat<Seq<UInt128>[]>(Constants(ConstantExpression(v, each, $"the default of '{name}'"), each), all.Count)];
             } else if (v.Text != "0") {
                 Error("A004", v.Span, $"{type} begins as 0, every byte of it zero, {(type is Ty.Array { Element.InPlace: false } ? "or as [a, b, ...] says" : "or as its struct says where the default is left out")}", Stand(v.Span, "0"));
             } else if (type.BeginsApart) {
@@ -1158,6 +1212,13 @@ public sealed partial class Checker {
             module.Fields.Add(new FieldSymbol(new Variable(name, type, VariableKind.State, n.Span, module.Fields.Count) { Mutable = true }, EarlierNames(s), defaults, n.Span, typeNode.Span, s.Span) { Elements = elements });
         }
     }
+
+    /// <summary>A member of an enum that says nothing of what it begins as, in a struct or in what lies in it.</summary>
+    static (Ty.Record Of, string Name, Ty.Enum Names)? Unsaid(Ty type) => type switch {
+        Ty.Array a => Unsaid(a.Element),
+        Ty.Record r => r.Members.Where(m => m.Start is null).Select(m => m.Type is Ty.Enum { Set: false } e ? (r, m.Name, e) : Unsaid(m.Type)).FirstOrDefault(x => x is not null),
+        _ => null,
+    };
 
     static string FixedFor(Ty type) => type is Ty.Plain { Type: { IsVector: true } v } ? $"fixed64x{v.Lanes}" : "fixed64";
 
