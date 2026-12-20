@@ -727,7 +727,9 @@ public sealed partial class Checker {
                 if (a.Type.IsUnknown || b.Type.IsUnknown) {
                     return UnknownValue;
                 }
-                foreach (var (e, other, at) in new[] { (a, b, first), (b, a, args[1].Value) }) {
+                // A bare number has its type from the other operand, so the other one is to blame.
+                var operands = new[] { (a, b, first), (b, a, args[1].Value) };
+                foreach (var (e, other, at) in Flexible(first) ? operands.Reverse() : operands) {
                     if (e.Type != Ty.U64 && e.Type != Ty.I64) {
                         var word = other.Type == Ty.I64 || e.Type.Scalar is { IsSigned: true } ? Ty.I64 : Ty.U64;
                         return Bad("T001", at.Span, $"mul_wide multiplies two u64 or two i64, and this is {e.Type}", Convert(at.Span, e.Type, word, at.Text));
