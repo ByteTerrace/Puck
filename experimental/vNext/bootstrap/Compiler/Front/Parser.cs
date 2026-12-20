@@ -660,7 +660,7 @@ public sealed class Parser {
                     Expect(TokenKind.Arrow, "->");
                     if (kind == SyntaxKind.Vertex && Accept(TokenKind.OpenParen)) {
                         DeclaredName("the vertex's place", "position");
-                        while (Accept(TokenKind.Comma)) {
+                        while (Accept(TokenKind.Comma) && Kind != TokenKind.CloseParen) {
                             var given = Mark();
                             DeclaredName("what the fragment takes", "ink");
                             Expect(TokenKind.Colon, ":");
@@ -1378,7 +1378,7 @@ public sealed class Parser {
                 if (Kind != TokenKind.CloseParen) {
                     do {
                         Expression();
-                    } while (Accept(TokenKind.Comma));
+                    } while (Accept(TokenKind.Comma) && Kind != TokenKind.CloseParen);
                 }
                 Expect(TokenKind.CloseParen, ")");
                 Close(m, SyntaxKind.Group);
