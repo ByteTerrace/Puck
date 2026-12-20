@@ -76,7 +76,7 @@ public sealed class Assembler {
     public bool Bound(Label l) => labels[l.Id] >= 0;
 
     /// <summary>
-    /// A loop begins here, on a line of 16 bytes. One of at most 32 bytes lies in one line of 64 too, for the processor gives what it has decoded by such
+    /// A loop begins here, on a line of 16 bytes. One of at most 40 bytes lies in one line of 64 too, for the processor gives what it has decoded by such
     /// lines, and a turn over two of them takes a cycle more.
     /// </summary>
     public void Align() => branches.Add((code.Count, null, ToLine));
@@ -600,12 +600,13 @@ public sealed class Assembler {
         int Size(int i) => branches[i].Target == ToLine ? ToStart(i, branches[i].At + starts[i]) : longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
         int ToStart(int i, int at) {
             var pad = 15 & -at;
-            return pad + (((at + pad) & 63) + Short(i) > 64 ? 16 : 0);
+            var left = 64 - (at + pad & 63);
+            return pad + (Short(i) > left ? left : 0);
         }
-        // The bytes of a loop of at most 32, or 0.
+        // The bytes of a loop of at most 40, or 0.
         int Short(int i) {
             var size = turns[i] < 0 ? 0 : branches[turns[i]].At - branches[i].At + Enumerable.Range(i + 1, turns[i] - i).Sum(Size);
-            return size <= 32 ? size : 0;
+            return size <= 40 ? size : 0;
         }
         for (var grown = true; grown;) {
             for (var i = 0; i < branches.Count; i++) {
