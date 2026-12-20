@@ -198,7 +198,8 @@ public sealed class Session(Shelf? shelf = null) {
             errors.AddRange(d.All);
         }
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
-        return new Compiled(Placed(errors), products, planned, rebuilt, stages) { Words = Placed(words), Remarks = [.. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
+        var said = Diagnostic.Once(Placed(errors).Concat(Placed(words))).ToLookup(d => errors.All.Contains(d with { Also = [] }));
+        return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false]], Remarks = [.. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {

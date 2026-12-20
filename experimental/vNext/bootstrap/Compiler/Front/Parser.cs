@@ -27,8 +27,8 @@ public sealed class Parser {
     int depth;
     /// <summary>The token that the item or the statement being read begins with.</summary>
     int unit;
-    /// <summary>The token that a syntax error was told at and where what it spoils begins, while the parser is <see cref="Lost"/>.</summary>
-    int lostAt, lostFrom;
+    /// <summary>Where what a syntax error spoils begins, while the parser is <see cref="Lost"/>.</summary>
+    int lostFrom;
     /// <summary>Whether a syntax error was told and nothing has shown yet that what follows is read as it is meant: until then no other is told.</summary>
     bool Lost => lostFrom >= 0;
     /// <summary>The column that the statements of the open block begin at, where they are laid out as the formatter lays them out.</summary>
@@ -47,6 +47,7 @@ public sealed class Parser {
     public static Tree Parse(Source source, Diagnostics diagnostics) {
         var p = new Parser(source, diagnostics);
         p.File();
+        p.Clear();
         p.Regain(true);
         return p.tree;
     }
@@ -57,22 +58,26 @@ public sealed class Parser {
 
     /// <summary>The way is found again where a line begins at the column that it should.</summary>
     void Resume(int column) {
-        unit = at;
-        if (Lost && at > lostAt) {
+        Clear();
+        (unit, this.column) = (at, column);
+        if (Lost && (hushed == 0 || lostUnit != item) && Kind == TokenKind.Name) {
             Regain(BeginsLine(at) && Column(at) == column);
         }
     }
+    /// <summary>The token that the open item begins with, that which the parser was lost in, and how many errors were not told since.</summary>
+    int item, lostUnit, hushed;
 
     void Regain(bool sure) {
         if (Lost && sure) {
-            tree.Lost.Add(new Span(lostFrom, Math.Max(AfterPrevious, tokens[lostAt].End)));
+            tree.Lost.Add(new Span(lostFrom, Math.Max(AfterPrevious, lostFrom)));
             lostFrom = -1;
         }
     }
 
     void Item() {
-        unit = at;
-        if (Lost && at > lostAt) {
+        Clear();
+        unit = item = at;
+        if (Lost) {
             Regain(!BeginsLine(at) || Column(at) == 0);
         }
         (column, skew) = (0, 0);
@@ -150,14 +155,16 @@ public sealed class Parser {
     /// <summary>Tells a syntax error, and no other until the way is found again.</summary>
     void Report(string code, Span span, string problem, params Edit[] fix) {
         if (Lost) {
+            hushed++;
             return;
         }
         diagnostics.Add(code, source, span, problem, fix);
+        // A line that stands further in goes on from the one before it.
         var first = unit;
-        while (first > 0 && !BeginsLine(first)) {
+        while (first > item && !(BeginsLine(first) && Column(first) <= column)) {
             first--;
         }
-        (lostAt, lostFrom) = (at, tokens[first].Start);
+        (lostUnit, hushed, lostFrom) = (unit, 0, tokens[first].Start);
     }
 
     string Found => Kind == TokenKind.End ? "the end of the file" : $"'{source.Slice(tokens[at].Span)}'";
@@ -182,7 +189,7 @@ public sealed class Parser {
         }
         // One stray token before the expected one: delete it.
         if (KindAt(1) == kind && Kind is not (TokenKind.End or TokenKind.CloseBrace or TokenKind.Name or TokenKind.Number)) {
-            Tell("S002", tokens[at].Span, $"{Found} does not belong before '{text}'", new Edit(tokens[at].Span, ""));
+            Report("S002", tokens[at].Span, $"{Found} does not belong before '{text}'", new Edit(tokens[at].Span, ""));
             var m = Mark();
             Take();
             Close(m, SyntaxKind.Error);
@@ -256,7 +263,7 @@ public sealed class Parser {
         var first = tokens[at].Span;
         var found = Found;
         var near = Kind == TokenKind.Name ? Nearest.To(Word, words) : null;
-        var (errorAt, lost) = (at, Lost);
+        var lost = Lost;
         var level = 0;
         do {
             if (Kind == TokenKind.OpenBrace) {
@@ -267,7 +274,7 @@ public sealed class Parser {
             Take();
         } while (Kind != TokenKind.End && !BeginsItem(at) && (level > 0 || !(stop() || Kind == TokenKind.CloseBrace)));
         if (!lost) {
-            (lostAt, lostFrom) = (errorAt, first.Start);
+            (lostUnit, hushed, lostFrom) = (at, 0, first.Start);
             var all = new Span(first.Start, AfterPrevious);
             diagnostics.Add("S004", source, first, $"expected {expected} but found {found}" + (near is null ? "" : $"; did you mean '{near}'?"),
                 near is null ? new Edit(all, "") : new Edit(first, near));
@@ -942,7 +949,7 @@ public sealed class Parser {
                     Take();
                     Close(word, SyntaxKind.Name);
                 } else {
-                    Tell("S005", tokens[at].Span, "a while loop states the most times it runs, with 'bound'; one that runs as long as the program is 'unbounded'", new Edit(Span.At(AfterPrevious), " bound 64"));
+                    Report("S005", tokens[at].Span, "a while loop states the most times it runs, with 'bound'; one that runs as long as the program is 'unbounded'", new Edit(Span.At(AfterPrevious), " bound 64"));
                     Close(Mark(), SyntaxKind.Missing);
                 }
                 Block();
@@ -1197,7 +1204,14 @@ public sealed class Parser {
     /// </summary>
     static bool Unclear(int op, int operand) => operand != 0 && operand != op && (op >> 8) switch { 1 => operand >> 8 == 2, >= 5 and <= 8 => operand >> 8 >= 5, _ => false };
 
-    void Parenthesized(Span operand) =>
+    /// <summary>The operands without parentheses in the statement being read. They are told once it is read, unless it has an error.</summary>
+    readonly List<Span> unclear = [];
+    void Parenthesized(Span operand) => unclear.Add(operand);
+    void Clear() {
+        if (!Lost) unclear.ForEach(Told);
+        unclear.Clear();
+    }
+    void Told(Span operand) =>
         diagnostics.Rewrite("S010", source, operand, "parentheses say which of two operators comes first", new Edit(Span.At(operand.Start), "("), new Edit(Span.At(operand.End), ")"));
 
     /// <summary>Reads operators of at least this precedence, and gives the last one it took, which is at the top: its precedence and its token; 0 for a value without one.</summary>

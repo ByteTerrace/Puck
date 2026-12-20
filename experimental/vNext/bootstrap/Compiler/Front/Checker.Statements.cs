@@ -85,7 +85,7 @@ public sealed partial class Checker {
     /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
         if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
-            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]);
+            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]) { Remark = true };
             return;
         }
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
@@ -301,7 +301,7 @@ public sealed partial class Checker {
                 var kept = mine.Count;
                 var made = Statement(s, result, mine);
                 if (s.Kind is not (SyntaxKind.If or SyntaxKind.For or SyntaxKind.While)) {
-                    Doubt(s);
+                    Doubt(s, asks: false);
                 }
                 statementStart = priorStart;
                 if (before is { } checks) {
@@ -619,6 +619,7 @@ public sealed partial class Checker {
         }
         if (type is null && value is null) {
             Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", StandAt(n.End, " = 0"));
+            LoseLine(Span.At(n.End + 1));
         }
         var variable = new Variable(s.TextOf(n), type ?? value?.Type ?? Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
         if (typed is { } spelled) {
@@ -1343,6 +1344,7 @@ public sealed partial class Checker {
         }
         if (call.Kind != SyntaxKind.Invoke) {
             Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Stand(call.Span, ""));
+            LoseLine(Span.At(call.Span.End + 1));
             return null;
         }
         if (call.Nodes[0] is { Kind: SyntaxKind.Name, Text: "store" }) {
@@ -1377,6 +1379,11 @@ public sealed partial class Checker {
         alone = call.Span;
         var bound = Bind(call, null);
         if (bound is Invoke { Type: var answer } && answer != Ty.None) {
+            if (answer == current.Result && current.Syntax.Child(SyntaxKind.Block)?.Nodes is [.., var end] && end == s) {
+                Error("T022", s.Span, $"{FunctionSymbol.Said(current.Name)} gives its value with 'return'", Insert(s.Span.Start, "return "));
+                flow.Dead = true;
+                return new Do(bound);
+            }
             Error("T022", call.Span, $"'{call.Nodes[0].Text}' gives {answer}, and nothing takes it; use it, or write let _ = to pass over it", new Edit(Span.At(call.Span.Start), "let _ = ", StandIn: false));
         }
         if (bound is Invoke or AtomicUpdate) {

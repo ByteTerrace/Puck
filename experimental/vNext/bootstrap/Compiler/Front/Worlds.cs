@@ -55,7 +55,12 @@ public sealed partial class WorldChecker {
         return c.world;
     }
 
-    void Error(string code, Span span, string problem, params Edit[] fix) => diagnostics.Add(code, syntax.Tree.Source, span, problem, fix);
+    /// <summary>Where the parser was lost nothing is told, and nothing is missed that may be written there.</summary>
+    void Error(string code, Span span, string problem, params Edit[] fix) {
+        if (!syntax.Tree.Lost.Any(l => l.Start <= syntax.Span.End && syntax.Span.Start <= l.End && (code is "W001" or "W003" or "W006" || l.Start <= span.End && span.Start <= l.End))) {
+            diagnostics.Add(code, syntax.Tree.Source, span, problem, fix);
+        }
+    }
     static Edit Replace(Span span, string text) => new(span, text);
     static Edit Stand(Span span, string text) => new(span, text, true);
     static Edit Insert(int at, string text) => new(Span.At(at), text);

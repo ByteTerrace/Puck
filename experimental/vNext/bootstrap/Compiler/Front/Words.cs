@@ -74,13 +74,21 @@ public sealed partial class Words {
         }
     }
 
+    bool Lost(Span of) => tree.Lost.Any(l => l.Start <= of.End && (of.Start <= l.End || !tree.Source.Slice(new Span(l.End, of.Start)).Contains('\n')));
+    IEnumerable<Span> Items => tree.Root.Nodes.SelectMany(n => n.Nodes).Select(n => n.Span);
+
     void Check() {
         for (var i = 0; i < tree.Tokens.Count; i++) {
             if (tree.Tokens[i].Trivia < 3) {
                 continue;
             }
             foreach (var (aside, lines) in Comments(tree, i)) {
-                if ((aside ? beside : above).TryGetValue(aside ? i - 1 : i, out var place)) {
+                var stands = (aside ? beside : above).TryGetValue(aside ? i - 1 : i, out var place);
+                // Where the parser was lost, neither what a comment stands on is known nor what that has.
+                if (tree.Lost.Count > 0 && Lost(stands ? new Span(lines[0].Start, place.Item.Span.End) : Items.Append(lines[0]).First(s => s.Start <= lines[0].Start && lines[0].Start <= s.End))) {
+                    continue;
+                }
+                if (stands) {
                     Read(place, lines);
                 } else {
                     diagnostics.Rewrite("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), "/// tells another module what an export, its module or a member is, and this stands on none of them; // is for who reads the code",

@@ -575,6 +575,10 @@ public sealed partial class Checker {
             Error("N011", left.Span, $"'{left.Text}' only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
+        if (target is not MemoryRead { Type: Ty.Record } && Entire(target) is null) {
+            Error("T011", left.Span, $"'{left.Text}' is {target.Type}, which names a place and is not assigned; assign its parts", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
+        }
         if (Arrays(target, type => Like(Bind(right, type), type, right.Span, Stand(new Span(left.Span.Start, right.Span.End), "")), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {
             return null;
         }

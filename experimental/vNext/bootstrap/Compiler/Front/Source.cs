@@ -67,9 +67,25 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, string Pr
     /// <summary>Whether any part of this fix needs the author's decision.</summary>
     public bool StandIn => Fix.Any(e => e.StandIn);
 
+    /// <summary>The same mistake's other places, each with its own fix: a name that is not there is one mistake, however often it is said.</summary>
+    public IReadOnlyList<Diagnostic> Also { get; init; } = [];
+    /// <summary>Whether nothing is wrong: what it names may go, and stops nothing.</summary>
+    public bool Remark { get; init; }
+    const int Listed = 8;
+    /// <summary>The name that is not there, where that is what it says.</summary>
+    string? Missing => Code is "N001" or "N004" or "N010" or "D002" or "T021" or "T033" && Source.Slice(Span).Split('.')[^1] is var name
+        && (Problem.Contains($"'{name}'", StringComparison.Ordinal) || Problem.Contains($".{name}'", StringComparison.Ordinal)) ? name : null;
+
+    /// <summary>What is wrong once for each mistake. A name that one place misses and another misses too is missed once.</summary>
+    public static IEnumerable<Diagnostic> Once(IEnumerable<Diagnostic> all) => all.GroupBy(d => d.Missing ?? (object)d, (_, same) => (Of: same.First(), Others: same.Skip(1).ToList()))
+        .Select(g => g.Others.Count == 0 ? g.Of : g.Of with { Also = g.Others });
+
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
-        var text = $"{Source.Path}:{line}:{column}: error {Code}: {Problem}";
+        var text = $"{Source.Path}:{line}:{column}: {(Remark ? "remark" : "error")} {Code}: {Problem}";
+        if (Also.Count > 0) {
+            text += "; also at " + string.Join(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")) + (Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
+        }
         return Fix.Count == 0 ? text : text + $"\n  {(StandIn ? "stand-in" : "fix")}: " + string.Join("; ", Fix.Select(Describe));
     }
 
@@ -132,7 +148,7 @@ public sealed class Diagnostics {
     /// </summary>
     public static string Apply(Source source, IEnumerable<Diagnostic> diagnostics, bool standIns = true) {
         var taken = new List<Edit>();
-        foreach (var d in diagnostics.Where(d => d.Source == source && d.Fix.Count > 0 && (standIns || !d.StandIn)).OrderBy(d => d.Span.Start)) {
+        foreach (var d in diagnostics.SelectMany(d => d.Also.Prepend(d)).Where(d => d.Source == source && d.Fix.Count > 0 && (standIns || !d.StandIn)).OrderBy(d => d.Span.Start)) {
             if (d.Fix.All(e => taken.All(t => e.Span.End <= t.Span.Start && e.Span != t.Span || e.Span.Start >= t.Span.End && e.Span != t.Span))) {
                 taken.AddRange(d.Fix);
             }

@@ -55,6 +55,7 @@ public sealed partial class Checker {
         this.interfaces = interfaces;
         this.broken = broken ?? [];
         source = syntax.Tree.Source;
+        lost = [.. syntax.Tree.Lost];
         module = new ModuleSymbol(NameOf(syntax, 1) ?? "Main", syntax) { Previous = previous };
         current = new FunctionSymbol("", syntax);
         var platform = false;
@@ -157,24 +158,39 @@ public sealed partial class Checker {
     /// <summary>
     /// Whether the parser lost its way there, or where a name may be declared that is missing here. What such an item declares has no meaning either.
     /// </summary>
-    bool Lost(string code, Span span) => tree.Lost.Count > 0 && (tree.Lost.Any(l => l.Start <= span.End && span.Start <= l.End || code[0] is 'N' or 'D' && Names(l, source.Slice(span))
+    bool Lost(Span span) => lost.Any(l => l.Start <= span.End && span.Start <= l.End);
+    bool Lost(string code, Span span) => lost.Count > 0 && (Lost(span) || lost.Any(l => code[0] is 'N' or 'D' && Names(l, source.Slice(span))
         || code == "A007" && current.Syntax.Span is var whole && whole.Start <= l.Start && l.Start < whole.End)
-        || (headless ??= [.. Headless()]).Any(n => Names(span, n)));
+        || Headless.Any(n => Names(span, n)));
+    /// <summary>The places that the parser lost, and the ends of lines where a word is missing that the checker misses first.</summary>
+    readonly List<Span> lost;
+    void LoseLine(Span of) {
+        var end = source.Text.IndexOf('\n', of.End);
+        lost.Add(new Span(of.Start, end < 0 ? source.Text.Length : end));
+    }
+    /// <summary>Whether anything here was refused or rests on what was, so that no function is run for a constant.</summary>
+    bool Refused => diagnostics.Any || untold.Count > 0 || lost.Count > 0;
+    /// <summary>The names whose own declaration the parser lost.</summary>
+    HashSet<string> Headless => headless ??= [.. Unread()];
     HashSet<string>? headless;
-    IEnumerable<string> Headless() => module.Syntax.Nodes.Where(n => n.Declared is not null && new Span(n.Span.Start, n.Child(SyntaxKind.Block)?.Span.Start ?? n.Span.End) is var head && tree.Lost.Any(l => l.Start < head.End && head.Start < l.End))
+    IEnumerable<string> Unread() => tree.Lost.Count == 0 ? [] : module.Syntax.Nodes.Concat(module.Syntax.All(SyntaxKind.Foreign).SelectMany(f => f.All(SyntaxKind.ForeignFunction))).Where(n => n.Declared is not null && new Span(n.Span.Start, n.Child(SyntaxKind.Block)?.Span.Start ?? n.Span.End) is var head && tree.Lost.Any(l => l.Start < head.End && head.Start < l.End))
         .Select(n => n.TextOf(n.Declared!.Value));
     Tree tree => module.Syntax.Tree;
 
     bool Doubtful(Span of) => flow.InDoubt.Any(v => Names(of, v.Name));
 
     /// <summary>Where a statement or a condition has something untold in it, what is known of its variables may be less than it would be.</summary>
-    void Doubt(Syntax s) {
+    void Doubt(Syntax s, bool asks = true) {
         if (untold.Count == 0 && broken.Count == 0) {
             return;
         }
         var of = new HashSet<Variable>();
         void Walk(Syntax x) {
-            if (x.Kind == SyntaxKind.Name && Find(x.Text) is { } v) of.Add(v);
+            if (x.Kind == SyntaxKind.Name) {
+                if (Find(x.Text) is { } v) of.Add(v);
+                // A name that is nothing was meant to be one of these.
+                else if (asks && !declared.ContainsKey(x.Text) && Untold(x.Span)) of.UnionWith(Nearest.To(x.Text, locals.Keys) is { } near ? [locals[near]] : locals.Values);
+            }
             foreach (var n in x.Nodes) if (n.Kind != SyntaxKind.Block) Walk(n);
         }
         Walk(s);
@@ -743,6 +759,9 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
         }
+        if (Lost(new Span(f.Syntax.Span.Start, f.Syntax.Child(SyntaxKind.Block)?.Span.Start ?? f.Syntax.Span.End))) {
+            f.Result = Ty.Unknown;
+        }
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
             Touch(type, span, f);
         }
@@ -984,7 +1003,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         return ownState = new Ty.Record("State", members, "");
     }
 
-    Ty Type(Syntax s) => Untold(Typed(s), s.Span);
+    Ty Type(Syntax s) => Untold(Lost(s.Span) ? Ty.Unknown : Typed(s), s.Span);
 
     Ty Typed(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
@@ -1548,6 +1567,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         }
         // What only shaders call, and what is for several types, crosses no boundary: its code goes into its callers'.
         if (f.Effect == Effect.Gpu && f.OutsideGpu is null || f.Of is not null) {
+            return;
+        }
+        // Where its body was refused, what it is for is not known.
+        if (f.Effect != Effect.Sim && Untold(f.Syntax.Span) || f.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal)) {
             return;
         }
         foreach (var p in f.Parameters.Where(p => !p.Type.IsBroken && Crossing(p.Type) is null)) {

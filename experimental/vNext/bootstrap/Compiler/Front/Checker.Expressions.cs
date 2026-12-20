@@ -175,6 +175,10 @@ public sealed partial class Checker {
 
     /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
     Expr BindPlace(Syntax s, Ty? want, bool writable = false) {
+        if (Lost(s.Span)) {
+            untold.Add(s.Span);
+            return UnknownValue;
+        }
         // Only the state root can acquire write access. Indices and other arguments have their own contexts.
         var saved = writing;
         if (where == Where.Tick && (writable || want is Ty.View { Writes: true }) && RootOf(s, slices: true) is { Kind: SyntaxKind.Name } root
@@ -966,6 +970,9 @@ public sealed partial class Checker {
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
     bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name && (declared.ContainsKey(s.Text) || Find(s.Text) is not null) ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
 
+    /// <summary>Whether a place begins with a name that is nothing here, which is told then and not what the place should be.</summary>
+    bool Nothing(Syntax s) => RootOf(s) is { Kind: SyntaxKind.Name } root && Find(root.Text) is null && !declared.ContainsKey(root.Text) && Unwrapped(() => Bind(root, null)).Type.IsUnknown;
+
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
     T WithWrapping<T>(bool wrap, Func<T> bind) {
         var saved = wrapping;
@@ -1149,6 +1156,7 @@ public sealed partial class Checker {
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
         var left = Coerce(Bind(l, Ty.Bool), Ty.Bool, l.Span);
+        Doubt(l);
         var saved = flow;
         flow = flow.Clone();
         Narrow(left, and);
@@ -1400,6 +1408,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var condition = Unwrapped(() => Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span));
+        Doubt(s.Nodes[0]);
         Expr Arm(Syntax arm, bool truth, Ty? type) {
             var saved = flow;
             flow = flow.Clone();

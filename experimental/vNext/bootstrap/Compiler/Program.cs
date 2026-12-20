@@ -256,6 +256,19 @@ public static class Program {
                 w.WriteString("path", d.Source.Path);
                 Where(w, d.Source, d.Span);
                 w.WriteString("problem", d.Problem);
+                if (d.Remark) {
+                    w.WriteBoolean("remark", true);
+                }
+                if (d.Also.Count > 0) {
+                    w.WriteStartArray("also");
+                    foreach (var a in d.Also) {
+                        w.WriteStartObject();
+                        w.WriteString("path", a.Source.Path);
+                        Where(w, a.Source, a.Span);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteBoolean("standIn", d.StandIn);
                 w.WriteStartArray("fix");
                 foreach (var e in d.Fix) {

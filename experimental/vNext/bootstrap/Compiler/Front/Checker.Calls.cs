@@ -55,6 +55,12 @@ public sealed partial class Checker {
                 : Bad("N001", callee.Span, $"no type that converts stands here; {string.Join(", ", Beside.Select(b => $"{b}(T)"))} of a number's type do", Stand(s.Span, "0"));
         }
         var name = callee.Text;
+        if (Headless.Contains(name)) {
+            foreach (var a in ArgumentsOf(s)) {
+                Bind(a.Value, null);
+            }
+            return UnknownValue;
+        }
         if (generics.TryGetValue(name, out var g)) {
             return GenericCall(s, g, want);
         }
@@ -226,7 +232,7 @@ public sealed partial class Checker {
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
         if (where == Where.Constant) {
-            return args is null || f.Result.IsUnknown || diagnostics.Any ? UnknownValue : Known(s, f, args);
+            return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
         return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.End, args);
@@ -276,7 +282,7 @@ public sealed partial class Checker {
             all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
         }
         (wrapping, counting) = outside;
-        if (diagnostics.Any) {
+        if (Refused) {
             return (null, null);
         }
         if (all.FirstOrDefault(g => g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) is { } bad) {
@@ -541,7 +547,7 @@ public sealed partial class Checker {
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
         }
-        if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !diagnostics.Any) {
+        if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !Refused) {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
         }
@@ -626,7 +632,7 @@ public sealed partial class Checker {
                 if (where != Where.Tick) return Bad("E005", s.Span, "only a tick draws from a stream", Stand(s.Span, "0"));
                 if (RootOf(first) is not { Kind: SyntaxKind.Name } root || Find(root.Text) is not { Kind: VariableKind.State }
                     || Bind(first, null) is not MemoryRead read || read.Type != Ty.Stream) {
-                    return Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
+                    return Nothing(first) ? UnknownValue : Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
                 }
                 Turned(first, Uses.Writes);
                 return new Draw(read.At);
@@ -1365,7 +1371,7 @@ public sealed partial class Checker {
         var moment = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
         Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
             ? Sample(s, place, new ShownPlace(field, 0, Seq<(Expr, int)>.Empty, field.Type, moment)) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue
-            : Bad("E007", place.Span, $"{name} takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
+            : Nothing(place) ? UnknownValue : Bad("E007", place.Span, $"{name} takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
         if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
             return One(inner);
         }
