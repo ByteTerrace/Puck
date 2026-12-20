@@ -2191,7 +2191,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the place whose facts are tracked for a local variable or a memory read, or null if there is none.</summary>
-    internal static Place? Named(Expr e) => e is Read { Place: var p } ? p : e is MemoryRead { Holds: { } held } ? Whole(held) : null;
+    internal static Place? Named(Expr e) => Unled(e) is Read { Place: var p } ? p : Unled(e) is MemoryRead { Holds: { } held } ? Whole(held) : null;
 
     void Refine(Expr e, Range r) {
         if (Named(e) is { } p) {

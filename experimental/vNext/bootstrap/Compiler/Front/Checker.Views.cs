@@ -259,9 +259,12 @@ public sealed partial class Checker {
 
     // ---- Range and linear facts
 
+    /// <summary>The value of <paramref name="e"/> without what lowering runs before it: statements never change the value, so a proof reads through them.</summary>
+    internal static Expr Unled(Expr e) => e is Sequence q ? Unled(q.Then) : e;
+
     /// <summary>Returns the solver term for a scalar read or vector lane, or null if untracked.</summary>
-    static Term? TermOf(Expr e, int lane = -1) => e switch {
-        Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } when e.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
+    static Term? TermOf(Expr e, int lane = -1) => Unled(e) switch {
+        Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
         MemoryRead { Holds: { } held } => new(held, 0),
         _ => null,
     };
@@ -286,23 +289,20 @@ public sealed partial class Checker {
     }
 
     /// <summary>Extracts <c>term + constant</c> from a non-wrapping, non-saturating integer expression.</summary>
-    static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : e switch {
+    static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => (default, l.Range.Low),
         Read or MemoryRead => TermOf(e) is { } name ? (name, 0) : null,
-        Sequence q => Linear(q.Then),
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
-        Operate { Mode: Mode.Proved, Op: Arith.Mul, A: Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } }, B: Literal by } when by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
-        Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal by } o when Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
-        Operate { Mode: Mode.Proved, Op: Arith.Add, A: Literal by } o when Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
+        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } } && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
+        Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Unled(o.B) is Literal by && Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
+        Operate { Mode: Mode.Proved, Op: Arith.Add } o when Unled(o.A) is Literal by && Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
         _ => null,
     };
 
     /// <summary>Enumerates <c>(expr, delta)</c> pairs where <paramref name="e"/> is at most <c>expr - delta</c>.</summary>
     static IEnumerable<(Expr At, BigInteger Less)> Over(Expr e) {
         IEnumerable<(Expr, BigInteger)> Less(Expr of, BigInteger by) => Over(of).Select(o => (o.At, o.Less + by));
-        if (e is Sequence q) {
-            return Over(q.Then);
-        }
+        e = Unled(e);
         IEnumerable<(Expr, BigInteger)> all = [(e, 0)];
         if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             return Over(c.A);
@@ -318,14 +318,14 @@ public sealed partial class Checker {
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
-            Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || o.B is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || o.A is Literal ? Less(o.B, -a.High) : []],
+            Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || Unled(o.B) is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || Unled(o.A) is Literal ? Less(o.B, -a.High) : []],
             _ => all,
         };
     }
 
     /// <summary>For nonnegative factors with <c>x &lt; 2^n</c>, bounds <c>(x * y) &gt;&gt; n</c> strictly below positive y, or at zero for y = 0.</summary>
     static IEnumerable<(Expr, BigInteger)> Scaled(Operate shift) {
-        if (shift is not { A: Operate { Op: Arith.Mul, Mode: Mode.Proved } of, B: Literal by } || of.A.Range.Low < 0 || of.B.Range.Low < 0) {
+        if (Unled(shift.A) is not Operate { Op: Arith.Mul, Mode: Mode.Proved } of || Unled(shift.B) is not Literal by || of.A.Range.Low < 0 || of.B.Range.Low < 0) {
             return [];
         }
         var whole = BigInteger.One << (int)by.Range.Low;
@@ -334,9 +334,8 @@ public sealed partial class Checker {
     }
 
     /// <summary>Enumerates <c>(expr, delta)</c> pairs where <paramref name="e"/> is at least <c>expr + delta</c>.</summary>
-    static IEnumerable<(Expr At, BigInteger More)> Under(Expr e) => e switch {
-        Sequence q => Under(q.Then),
-        Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add } o => [(e, 0), (o.A, o.B.Range.Low), (o.B, o.A.Range.Low)],
+    static IEnumerable<(Expr At, BigInteger More)> Under(Expr e) => Unled(e) switch {
+        Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add } o => [(o, 0), (o.A, o.B.Range.Low), (o.B, o.A.Range.Low)],
         _ => [(e, 0)],
     };
 
@@ -346,7 +345,7 @@ public sealed partial class Checker {
             return true;
         }
         // max(x, y) <= b holds only if both operands are <= b.
-        if (a is Operate { Op: Arith.Max } m) {
+        if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
         }
         return Under(b).Any(u => (Linear(u.At) ?? (default, u.At.Range.Low)) is var (y, q)
@@ -384,10 +383,10 @@ public sealed partial class Checker {
         var e = Unwrapped(() => Bind(s, Ty.U64));
         // Under an active `else`, unwrap the temporary store just emitted.
         var value = e is Read { Place.Root: var root } && ahead is [.., Store { Place.Root: var last, Value: var given }] && last == root ? given : e;
-        while (value is Cast c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
+        while (Unled(value) is Cast c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             value = c.A;
         }
-        sum = value is Operate { Mode: Mode.Proved, Op: Arith.Add } o ? o : null;
+        sum = Unled(value) is Operate { Mode: Mode.Proved, Op: Arith.Add } o ? o : null;
         if (e.Type.IsUnknown) {
             return null;
         }
