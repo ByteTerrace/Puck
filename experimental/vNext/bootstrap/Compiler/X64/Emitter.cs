@@ -561,6 +561,9 @@ public sealed partial class Emitter {
             case Code.Packed:
                 Packed(o);
                 break;
+            case Code.Divide:
+                Quotient(o);
+                break;
             case Code.MultiplyWide:
                 MultiplyWide(o);
                 break;
@@ -745,8 +748,8 @@ public sealed partial class Emitter {
             Saturate(o);
             return;
         }
-        if (o.Arith is Arith.Div or Arith.Rem) {
-            Divide(o);
+        if (o.Arith == Arith.Div) {
+            DivideConstant(o, y.Constant, Selector.Signed(k));
             return;
         }
         if (o.Arith is Arith.Rotl or Arith.Rotr) {
@@ -871,28 +874,6 @@ public sealed partial class Emitter {
             a.Move(Gpr.Rcx, R11);
         }
         Write(o.Defines[0], Rax);
-    }
-
-    /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
-    void Divide(Operation o) {
-        var (signed, wide) = (Selector.Signed(o.Kind), o.Kind.Size == 8);
-        if (o.Arith == Arith.Div && o.Uses[1] is { IsConstant: true, Constant: > 0 } c) {
-            DivideConstant(o, c.Constant, signed);
-            return;
-        }
-        var by = Read(o.Uses[1], R10);
-        Into(Rax, o.Uses[0]);
-        if (signed) {
-            a.SignIntoRdx(wide);
-        } else {
-            a.Zero(Rdx);
-        }
-        a.Divide(by, signed, wide);
-        var from = o.Arith == Arith.Div ? Rax : Rdx;
-        if (signed && !wide) {
-            a.Extend(from, from, 4, true);
-        }
-        Write(o.Defines[0], from);
     }
 
     /// <summary>Granlund and Montgomery (1994), on 64 bits whatever the kind: each word is held extended to them. Scale the reciprocal up until the error in x/d is below 1/d.</summary>
