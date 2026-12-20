@@ -574,8 +574,11 @@ public sealed partial class Lowering {
         /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
         bool Early(Expr e) => e.Eager && owner.beliefs is null;
 
-        /// <summary>Whether what is evaluated stands behind a condition that may not hold: then nothing is said of its ranges, which may rest on that.</summary>
+        /// <summary>Whether what is evaluated stands behind a condition that may not hold: then nothing is said or made of its ranges, which may rest on that.</summary>
         bool sooner;
+
+        /// <summary>A formula to make code of. Each way of working one out goes by its ranges, so one that runs sooner has only those that hold without its condition.</summary>
+        Formula FormulaOf(Expr e) => sooner ? Formula.Of(e).Unasked() : Formula.Of(e);
 
         Value[] Sooner(Expr e) {
             var was = sooner;
@@ -616,19 +619,19 @@ public sealed partial class Lowering {
 
         Value[] Made(Expr e) {
             // A single operation on stored values already has exactly these semantics in PIR.
-            if (e.Exact is { } formula && e is not (Literal or Build or Operate { Op: not Arith.Div, A.Exact: null, B.Exact: null }
+            if (e.Exact is not null && e is not (Literal or Build or Operate { Op: not Arith.Div, A.Exact: null, B.Exact: null }
                 or Apply { A.Exact: null } or Choose)) {
-                return [End(formula, e.Type.Held!)];
+                return [End(FormulaOf(e), e.Type.Held!)];
             }
             switch (e) {
                 case Comparison c when c.A.Exact is not null || c.B.Exact is not null:
                     return [ExactComparison(c)];
-                case Cast { A.Exact: { } f } c when c.Op is not ConvertOp.Raw && c.Type.Held is { IsFloat: false } t0:
-                    return [End(f, t0, c.Op, mode: c.ResultMode)];
-                case Apply { Op: UnaryOp.Sqrt, A.Exact: { } f } a:
-                    return [End(f, a.Type.Held!, root: true)];
-                case Operate { Op: Arith.Div, A.Exact: { } f, Exact: null } o:
-                    return [End(f, o.Type.Held!, divisor: o.B)];
+                case Cast { A.Exact: not null } c when c.Op is not ConvertOp.Raw && c.Type.Held is { IsFloat: false } t0:
+                    return [End(FormulaOf(c.A), t0, c.Op, mode: c.ResultMode)];
+                case Apply { Op: UnaryOp.Sqrt, A.Exact: not null } a:
+                    return [End(FormulaOf(a.A), a.Type.Held!, root: true)];
+                case Operate { Op: Arith.Div, A.Exact: not null, Exact: null } o:
+                    return [End(FormulaOf(o.A), o.Type.Held!, divisor: o.B)];
                 case Literal { Type.IsUnknown: true }:
                     throw new InvalidOperationException("the checker passed a value that it gave no type");
                 case Literal l when l.Type == Ty.Ptr:
