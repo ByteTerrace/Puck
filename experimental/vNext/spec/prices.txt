@@ -1,47 +1,47 @@
 Angles.cos                   14.3
-Angles.of                    41.4
+Angles.of                    41.1
 Angles.sin                   14.3
 Angles.sincos                14.3
 Angles.sincos_half           14.6
 Bits.above                   1.4
-Bits.between                 3.7
+Bits.between                 3.1
 Bits.bit_length for u64      1.1
 Bits.ceil_power for u64      1.7
-Bits.fermat                  7.4
+Bits.fermat                  1.7
 Bits.gather2                 4.6
 Bits.gather3                 4.6
 Bits.low_mask for u64        1.4
 Bits.lowest_bit for u64      1.1
 Bits.reverse                 3.4
-Bits.spread2                 3.4
+Bits.spread2                 2.9
 Bits.spread3                 4.6
 Bits.triad                   1.7
 Boots.entries                2.0
-Boots.follow                 2.0
-Boots.good                   0.0 + 1994.9 each
-Boots.record                 2.0
+Boots.follow                 1.7
+Boots.good                   0.0 + 615.9 each
+Boots.record                 1.7
 Boots.switches               4.3
 Boots.switches_of            4.6
 Boxes.around                 4.0
 Boxes.around3                6.0
-Boxes.crossed                49.4
-Boxes.crossed3               48.3
+Boxes.crossed                46.6
+Boxes.crossed3               45.4
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
 Boxes.grown                  4.0
 Boxes.grown3                 5.7
-Boxes.holds                  2.3
-Boxes.holds3                 4.3
-Boxes.holds_box              2.6
-Boxes.holds_box3             4.6
-Boxes.is_empty               1.4
+Boxes.holds                  2.0
+Boxes.holds3                 3.7
+Boxes.holds_box              2.9
+Boxes.holds_box3             4.3
+Boxes.is_empty               1.7
 Boxes.is_empty3              1.7
 Boxes.joined                 2.6
 Boxes.joined3                4.3
-Boxes.overlap                4.9
+Boxes.overlap                4.3
 Boxes.overlap3               5.1
 Bytes.append                 18731.1 + 0.3 each
-Bytes.blank                  6.0 + 0.3 each
+Bytes.blank                  5.7 + 0.3 each
 Bytes.copy                   2.0 + 0.4 each
 Bytes.decimal                35.4
 Bytes.equal                  6.3 + 0.3 each
@@ -49,83 +49,83 @@ Bytes.fill                   3.4 + 0.3 each
 Bytes.given                  37450.0
 Bytes.length                 1.7 + 0.3 each
 Bytes.order                  3.4 + 0.3 each
-Bytes.unhex                  1.7 + 2.0 each
+Bytes.unhex                  8.9 + 1.7 each
 Chance.below                 1.1
-Chance.between               2.9
-Chance.chance                2.0
+Chance.between               2.3
+Chance.chance                1.4
 Chance.hash2                 6.9
 Chance.hash2_four            17.1
 Chance.hash3                 7.4
 Chance.hash3_four            19.7
-Cpu.features                 76.9
+Cpu.features                 76.6
 Cpu.lacks                    114.3
-Headings.about               23.7
+Headings.about               14.3
 Headings.between             74.3
 Headings.inverse             1.4
 Headings.join                6.6
 Headings.turn                7.4
-Identities.before            14.9
+Identities.before            14.6
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
 Identities.family            20.0
-Identities.is_checkpoint     1215.7 + 728.6 each
-Identities.is_recording      4.6
-Identities.is_recording_of   1215.7 + 728.6 each
-Identities.is_world          2416.6 + 1457.1 each
-Identities.world             2409.1 + 1457.1 each
+Identities.is_checkpoint     1119.4 + 714.4 each
+Identities.is_recording      4.3
+Identities.is_recording_of   1119.4 + 714.4 each
+Identities.is_world          2224.9 + 1428.8 each
+Identities.world             2217.7 + 1428.8 each
 Noise.slope                  25.1
-Noise.slope3                 68.0
-Noise.value                  27.4
-Noise.value3                 70.3
+Noise.slope3                 67.7
+Noise.value                  27.1
+Noise.value3                 70.0
 P384.check_signature         16.6
-P384.on_curve                289.4
-P384.verify                  630287.1 + 618.4 each
-Places.inverse               28.0
-Places.join                  46.6
-Places.point_in              30.3
-Places.point_out             28.6
+P384.on_curve                289.7
+P384.verify                  629887.4 + 607.4 each
+Places.inverse               27.7
+Places.join                  45.7
+Places.point_in              29.4
+Places.point_out             28.3
 Places.way_in                22.3
 Places.way_out               18.9
-Presents.after               3.1
+Presents.after               2.6
 Presents.before              1.1
-Presents.half                2.6
-Presents.halves              4.0
-Presents.hold                18.6
-Presents.open                19.4
-Presents.pin                 40.3
-Presents.publish             14.9
-Presents.room                6.6
+Presents.half                2.0
+Presents.halves              3.4
+Presents.hold                17.4
+Presents.open                18.9
+Presents.pin                 39.1
+Presents.publish             13.4
+Presents.room                5.4
 Presents.unpin               6.0
-Primes.factor                65942135.7
-Primes.is_prime              3483.1
-Primes.next_prime            2723541.1
-Primes.nth                   14259999.1
+Primes.factor                65942243.4
+Primes.is_prime              3486.6
+Primes.next_prime            2647714.9
+Primes.nth                   14297430.0
 Rates.step                   10.9
 Rates.step2                  17.1
 Rates.step3                  24.0
 Rates.turn                   17.1
-Rotations.about              112.6
-Rotations.between            276.0
+Rotations.about              115.1
+Rotations.between            273.7
 Rotations.inverse            2.0
-Rotations.join               25.7
-Rotations.turn               24.9
+Rotations.join               25.1
+Rotations.turn               24.0
 Sha256.begin                 2.9
 Sha256.by_instruction        11.4 + 36.9 each
-Sha256.by_word               22.3 + 241.7 each
-Sha256.compress              45.7 + 241.7 each
-Sha256.finish                404.9 + 242.9 each
-Sha256.hash                  806.0 + 485.7 each
-Sha256.update                400.9 + 242.9 each
+Sha256.by_word               19.4 + 236.6 each
+Sha256.compress              3.4 + 239.7 each
+Sha256.finish                372.3 + 238.1 each
+Sha256.hash                  740.9 + 476.3 each
+Sha256.update                368.3 + 238.1 each
 Sha384.begin                 2.9
-Sha384.finish                376.6 + 309.2 each
-Sha384.hash                  788.3 + 616.7 each
-Sha384.update                367.7 + 309.2 each
-Sorts.by_key                 5554.6 + 1.3 each
-Springs.follow               157.4
-Springs.follow2              162.3
+Sha384.finish                277.4 + 308.0 each
+Sha384.hash                  610.6 + 607.5 each
+Sha384.update                344.6 + 303.7 each
+Sorts.by_key                 3534.0 + 1.3 each
+Springs.follow               151.4
+Springs.follow2              164.0
 Springs.follow3              176.0
-Texts.follows                6.0 + 0.9 each
-Texts.number                 35.7
+Texts.follows                5.4 + 0.9 each
+Texts.number                 36.0
 Texts.put                    3.1 + 0.6 each
 Texts.put_hex                2.3 + 1.3 each
 Texts.put_low                7.1
@@ -143,44 +143,44 @@ Vectors.dot3                 6.3
 Vectors.dot4                 7.4
 Vectors.magnitude            22.9
 Vectors.magnitude3           23.1
-Vectors.mix                  8.3
-Vectors.mix3                 10.6
+Vectors.mix                  7.1
+Vectors.mix3                 10.0
 Vectors.unit                 38.6
 Vectors.unit3                42.9
 Vectors.unit4                52.3
 Vectors.within               6.6
 Vectors.within3              8.0
-Views.before                 13.7 + 1.0 each
-Views.blank                  9.4 + 0.6 each
-Views.clear                  5.1 + 0.6 each
+Views.before                 14.0 + 1.0 each
+Views.blank                  4.6 + 0.6 each
+Views.clear                  1.1 + 0.6 each
 Views.copy                   1.7 + 0.6 each
-Views.equal                  5.4 + 0.9 each
+Views.equal                  5.1 + 0.9 each
 Wholes.align_down for u64    6.9
-Wholes.align_up for u64      8.9
+Wholes.align_up for u64      8.3
 Wholes.ceil_divide for i64   7.4
 Wholes.floor_divide for i64  7.4
 Wholes.floor_modulo for i64  6.9
-Wholes.gcd for u64           155.7
-Wholes.inverse for u64       9.7
-Wholes.lcm for u64           169.7
+Wholes.gcd for u64           105.1
+Wholes.inverse for u64       5.7
+Wholes.lcm for u64           113.1
 Xxh3.begin                   4.0
 Xxh3.finish                  16.3 + 3.5 each
 Xxh3.hash                    19.1 + 3.5 each
 Xxh3.update                  289.7 + 7.1 each
-Zorder.before2               2.6
-Zorder.before3               3.7
+Zorder.before2               2.0
+Zorder.before3               3.4
 Zorder.cell2                 7.4
 Zorder.cell3                 10.6
-Zorder.key2                  4.6
-Zorder.key3                  11.1
+Zorder.key2                  4.3
+Zorder.key3                  10.9
 Zorder.level2                1.4
 Zorder.level3                2.3
-Zorder.next2                 10.9
+Zorder.next2                 9.7
 Zorder.next3                 15.1
-world cells                  5952.6
-world court                  188.0
-world marks                  6.9
+world cells                  5492.0
+world court                  179.1
+world marks                  6.3
 world moon                   13.7
-world shoal                  89.4
-world slice                  13.4
-world stroll                 47.7
+world shoal                  90.3
+world slice                  12.3
+world stroll                 46.3

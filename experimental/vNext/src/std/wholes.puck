@@ -70,12 +70,14 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
   if a == 0 { return b }
   if b == 0 { return a }
   // The difference of two odd numbers is even and can lose a 2, so each round at least halves the sum of both (Stein, 1967).
+  // The twos are the same in y - x and in x - y, so they are counted while the two are compared (Lemire, 2013).
   var x = odd(x = a)
   var y = odd(x = b)
   while x != y bound bits(T) {
-    let apart = wrap(max(x, y) - min(x, y))
+    let (above, below) = (wrap(y - x), wrap(x - y))
+    let more = y > x
     x = min(x, y)
-    y = odd(x = apart)
+    y = (if more then above else below) >> T(tzcnt(above) & (bits(T) - 1))
   }
   return x << T(tzcnt(a | b) & (bits(T) - 1))
 }
@@ -109,9 +111,14 @@ every(a: T in 1.., b: T in 1..) {
 
 /// The number that gives 1 with an odd `n`, where a product wraps. What `n` divides is divided by one product with it.
 export fn inverse(n: T) -> T where T in unsigned {
-  // This much is right in 5 bits, and each round has twice as many (Newton; Montgomery for the first).
+  // This much is right in 5 bits (Montgomery), and each round has twice as many: what is wrong is squared beside the
+  // product that takes it off (Hurchalla, 2022).
   var x: T = wrap(3 * n) ^ 2
-  for i in 0..tzcnt(bits(T)) - 2 { x = wrap(x * (2 - n * x)) }
+  var wrong: T = wrap(1 - n * x)
+  for i in 0..tzcnt(bits(T)) - 2 {
+    x = wrap(x * (wrong + 1))
+    wrong = wrap(wrong * wrong)
+  }
   return x
 }
 
