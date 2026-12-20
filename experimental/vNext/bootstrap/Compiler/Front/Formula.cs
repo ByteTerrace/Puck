@@ -116,9 +116,12 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     (Grid Grid, Range[] Pieces)? cut;
 
+    /// <summary>The name that a formula reads and is, or the one for what a place in memory holds. A choice has its condition for a leaf, and is none.</summary>
+    internal static Place? Reads(Formula f) => f.Op == Form.Read ? Checker.Named(f.Leaf!) : null;
+
     // The one name it reads, where it reads no other and nothing but names and numbers, and all that its reads may be.
     Place? Name => Op switch {
-        Form.Read => (Leaf as Read)?.Place,
+        Form.Read => Reads(this),
         Form.Number or Form.Vector => null,
         _ => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
     };
@@ -187,9 +190,9 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     public Formula Reciprocal() => Pack([.. Numbers.Select(p => Number(p.Bounds.Low * p.Unit.D, p.Unit.N))]);
 
     // A repeated expression made only from names and numbers is a square
-    // when multiplied by itself. Calls and reads through addresses can differ.
+    // when multiplied by itself. Calls can differ, and so can reads of memory that nothing says are of one value.
     internal bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
-        Form.Read => Leaf is Read && Leaf == other.Leaf,
+        Form.Read => Reads(this) is { } name && name == Reads(other),
         Form.If => false,
         _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
     };
