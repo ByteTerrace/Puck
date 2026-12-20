@@ -14,13 +14,13 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 | `Records` | the install record (`spec/release.md` §4): read, replaced and refused here for the stub and the selector |
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
 | `Heads` | whether a channel's head is taken (`spec/release.md` §3): its signer, its parents, and all it needs fetched |
+| `Replays`, `Saves`, `Updates`, `Terminal` | recording playback and schedule checks, periodic/quit saves, channel update loop, path bounds and locked log writes |
 | `Root` | the compiled-in root: for a release `root.puck`, the owner's public key as `puck-channel root` prints it, which the owner generates and the repository does not hold; for the laws `test-root/root.puck` |
 
 ## Processor check
 
 The selector and stub call `Cpu.lacks` before reading arguments. On failure they report the missing feature to standard
 output and exit 1. If the write fails, a Windows GUI launch shows a message box and Linux tries standard error.
-Laws `std/processor-probe`, `x86/processor-baseline` and `stub/processor-refusal` exercise the checks and the report.
 
 ## Disk check
 
@@ -40,15 +40,11 @@ system shuts down, and is asked to close by `taskkill`. As a session ends it hol
 seconds at most, as the console's handler does. Setting the
 word rings the bell the node gave, so the node finishes the tick in hand, checkpoints its worlds and exits 0.
 
-On Linux it also hears a loop that has more to do than its bound allows, in its own code and in the node's: it writes
-`fault: ...: Plans.advance loop 1` to the error output, and the process ends by SIGILL all the same.
-
-`stub/quit-switch` replays across the cut and quits again with nothing due. `stub/quit-trial-win` checks that only a
-trial that reached `ready` stays active.
+On Linux and Windows it also hears a loop that has more to do than its bound allows, in its own code and in the node's: it writes
+`fault: a loop has more to do than its bound allows: ...` to standard error, and the process ends (SIGILL on Linux; illegal instruction on Windows).
 
 A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the
-install record decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`, `stub/kill-restart`
-and `stub/kill-write-win` cover these launches.
+install record decides which checkpoint the next launch sees.
 
 `stub/record-every-byte` changes, takes out and doubles the bytes of every field of the record: in one copy, and a launch goes on from the
 other; in both, and nothing starts and nothing is written.
@@ -79,13 +75,12 @@ tries a last time. On the Surface
 
 ## What it reads, and what bounds it
 
-Every length the stub and the selector take from outside, and the memory it goes to. Neither reads the environment. A law in brackets fails without
-the bound; a row without one rests on the code named.
+Every length the stub and the selector take from outside, and the memory it goes to. Neither reads the environment.
 
 | From | What | Into | Bound |
 |---|---|---|---|
 | the command line | each argument | 1,024 bytes | `Os.argument` refuses more than 1,023 bytes plus a zero. Windows also refuses unpaired surrogates and uses the Microsoft C quoting rules |
-| | the store's root | the first 512 of each path's 1,024 | `Terminal.fits`, before anything else (`stub/store-path-bounds`) |
+| | the store's root | the first 512 of each path's 1,024 | `Terminal.fits`, before anything else |
 | | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
 | | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` takes each family once and reads the entire schedule, up to 16 switches for each of 16 plays |
 | | a server | a request's `Host`, 4,096 bytes with the rest | `Http.is_server` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and before a request |
@@ -98,7 +93,7 @@ the bound; a row without one rests on the code named.
 | | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes. On update `give_worlds` checks room even for replayed families (`stub/copies-record`). |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
 | | a plan | the object's bytes | `Plan.read` walks the code, the blocks, the targets and the pools as views, so each access is proved inside the plan, and refuses a block outside the arena |
-| | a plan's arena and entry block | the arena's pages | `Plan.read` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
+| | a plan's arena and entry block | the arena's pages | `Plan.read` refuses a block outside it, and a swapped plan's arena is no larger than the first's |
 | | an image | its extent in the code pool | `Pkm.read` takes it apart into views before any is used; `Map` refuses slots that do not pair with its imports |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; `Identities.is_checkpoint` takes 288 bytes exactly |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `Terminal.fits` refuses what is left |
@@ -107,13 +102,12 @@ the bound; a row without one rests on the code named.
 
 Cut or unasked, and no memory is at risk:
 
-- A `bound` ends a loop without a word. The ones that a long input reaches: `commands_only` passes ticks past 1,048,576 unread, and the node reads them all again.
+- A `bound` faults when reached (see Quit above), unless proved or given `else`. `commands_only` bounds its outer loop at 4,294,967,295 ticks.
 - Most `Os.reserve` results are used without asking for null, so a machine with no memory left ends the stub by a fault at address 0.
 
 ## Measurement (M3)
 
-A long run's whole-process committed bytes stay inside the plan's declared pools plus the stub's fixed overhead (law
-`stub/committed`; private commit on Windows, private resident bytes on Linux). On the 2060 (2026-12-18):
+Whole-process committed bytes (private commit on Windows, private resident bytes on Linux) stay inside the plan's declared pools plus the stub's fixed overhead. On the 2060 (2026-12-18):
 
 | Run | Committed |
 |---|---|
