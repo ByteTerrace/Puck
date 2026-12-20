@@ -376,6 +376,11 @@ vectors, enums or sets.
   call directly from another function with an optional result.
   In a binding, assignment or return, `find(k = a) else find(k = b) else 0`
   tries each alternative only if the previous one gave no value.
+- A `T?` is also kept, in state, a struct, an array, a parameter or a `var`, over
+  what a name of an enum may hold (§10): `brick: [Brick?; 6]`. It begins as `none`
+  where no default stands. `brick[i] = none` and `brick[i] = Brick(...)` assign it.
+  Read it as an optional result: `if let b = brick[i] { ... }`, or with `else`.
+  `brick[i] == none` and `at == .shelf` ask it whole. `T??` is refused.
 - `if let x = v[i] { total = wrap(total + x) }` binds `x` only in the
   success block. An optional call works the same way. Add an `else` block
   for a missing value.

@@ -97,7 +97,9 @@ public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was) {
 public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<EnumValue> Retired) : LType {
     /// <summary>Whether a name of it holds something, or did: then its number is followed by room for the largest, and the descriptor says what each holds.</summary>
     public bool Holds => Values.Any(v => v.Of is not null || v.Bare.Count > 0);
-    public override string ToString() => Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "set" : "enum")} over {Whole.Name}";
+    /// <summary>Whether it is <c>T?</c>: its names are none and some, which hold nothing and a T.</summary>
+    public bool Optional { get; init; }
+    public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "set" : "enum")} over {Whole.Name}";
 }
 
 public sealed record PoolType(LType Element, int Capacity) : LType {
@@ -441,7 +443,7 @@ static class LayoutCodec {
                     break;
                 case PoolType p: w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity); break;
                 case EnumType e:
-                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : e.Holds ? 2 : 0);
+                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : e.Optional ? 3 : e.Holds ? 2 : 0);
                     foreach (var list in new[] { e.Values, e.Retired }) {
                         w.U32(list.Count);
                         foreach (var v in list) {
@@ -609,7 +611,7 @@ static class LayoutCodec {
         Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
-        Require.That(form <= 2, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (names), 1 (a set) or 2 (names that hold values); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        Require.That(form <= 3, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (names), 1 (1 (a set), 2 (names that hold values) or 3 (a value or none); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         // A signed whole type's number is sign-extended to 64 bits.
         static Int128 Number(Kind kind, ulong bits) => kind.IsSigned ? unchecked((long)bits) : bits;
         var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());
@@ -621,7 +623,7 @@ static class LayoutCodec {
                     was.Add(r.Str("was key", "LAY11"));
                 }
                 var one = new EnumValue(key, number, was.ToArray());
-                if (form == 2) {
+                if (form >= 2) {
                     if (r.U32("what a name holds") is var type && type != Nothing) {
                         var of = refer(type, "what a name holds");
                         var (size, begins, length) = (Measure.Of(of, rule).Size, r.U32("whether it begins") != 0, (int)r.U32("length of what it begins as"));
@@ -638,7 +640,8 @@ static class LayoutCodec {
             }
             Require.That(list.Zip(list.Skip(1)).All(p => p.First.Number <= p.Second.Number), "LAY99", $"an enum's values before byte {r.Position} are not in the order of their numbers; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         }
-        return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray());
+        Require.That(form != 3 || values is [{ Key: "none", Of: null }, { Key: "some", Of: not null }] && retired.Count == 0, "LAY99", $"an enum before byte {r.Position} is a value or none, and its names are others; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray()) { Optional = form == 3 };
     }
 
     static StructType ReadStruct(ref ByteReader r, LayoutRule rule, Refer refer) {

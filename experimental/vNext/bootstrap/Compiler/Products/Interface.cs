@@ -87,7 +87,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 }
                 case Ty.Enum e:
                     var holds = e.Holds || e.Values.Any(v => v.Bare.Count > 0) ? e.Values.Select(v => v.Of is null ? 0 : Of(v.Of) + 1).ToArray() : null;
-                    table.U8(4).Str(e.Home ?? "").Str(e.Name).U8((int)e.Whole.Kind).U8(e.Set ? 1 : e.Numbered ? 2 : holds is not null ? 3 : 0);
+                    table.U8(4).Str(e.Home ?? "").Str(e.Name).U8((int)e.Whole.Kind).U8(e.Set ? 1 : e.Numbered ? 2 : e.Optional ? 4 : holds is not null ? 3 : 0);
                     foreach (var list in new[] { e.Values, e.Retired }) {
                         table.U32(list.Count);
                         foreach (var (v, at) in list.Select((v, i) => (v, i))) {
@@ -240,8 +240,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             case 4: {
                 var (home, name) = (Home(r.Str("enum's module", "PLN99")), r.Str("enum's name", "PLN99"));
                 var (whole, form2) = (PType.Of((Kind)r.U8("enum's type")), r.U8("enum's form"));
-                var values = ReadValues(ref r, whole, form2 == 3 ? table : null);
-                return new Ty.Enum(name, whole, form2 == 1, values, ReadValues(ref r, whole), home) { Numbered = form2 == 2 };
+                var values = ReadValues(ref r, whole, form2 >= 3 ? table : null);
+                return new Ty.Enum(name, whole, form2 == 1, values, ReadValues(ref r, whole), home) { Numbered = form2 == 2, Optional = form2 == 4 };
             }
             case 5: return new Ty.Array(At(ref r, table), (int)r.U32("array length"));
             case 6: return new Ty.Table(At(ref r, table), (int)r.U32("table length"));
