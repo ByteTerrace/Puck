@@ -37,13 +37,13 @@ operand in a fixed-point formula contributes its exact value. Its range
 must fit within ±(2^47 − 1). Integer subexpressions follow [§3](#3-integers).
 See [implicit conversions](lang.md#types-and-literals).
 
-Names (except [untyped constants](lang.md#types-and-literals)), state
-fields, members, extracted lanes, arguments, results and indices round
+Round at names (except [untyped constants](lang.md#types-and-literals)),
+state fields, members, extracted lanes, arguments, results and indices
 with RNE, then saturate. A `unit64` `wrap` keeps the low 64 bits instead.
 
 - A divisor made of constants stays constant through `raw` and conversions.
   A `let` divisor is variable even when initialized with a literal.
-  A variable divisor must remain nonzero after rounding. The numerator
+  A variable divisor rounds first and must remain nonzero. The numerator
   stays exact until the quotient rounds.
 - Conversions, `floor`, `round` and `sqrt` take exact inputs. Their
   results, like those of `wrap` and `raw`, end the formula. For a root
