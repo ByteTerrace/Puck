@@ -137,7 +137,11 @@ public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int
 public sealed record ShownStruct(ShownPlace Place) : Expr(new Ty.Record(((Ty.Record)Place.Type).Name, [], ((Ty.Record)Place.Type).Home)) { public override bool Eager => false; }
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
-public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
+public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) {
+    /// <summary>The type of a place that the callee writes and that is passed as a bare address, so that no argument's type tells it.</summary>
+    public Ty? Writes { get; init; }
+    public override bool Eager => false;
+}
 
 /// <summary>What a call reaches.</summary>
 public abstract record Callee(Ty Result) {
