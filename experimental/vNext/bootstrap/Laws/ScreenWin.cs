@@ -33,10 +33,10 @@ sealed unsafe partial class ScreenWin : Screen {
     /// <summary>The node whose Win turns the arrow keys into a pad's left stick (Win/Driven.puck), for a machine with no pad. Keys reach no seat in a player's node.</summary>
     public override Compiler.Compiled Node => driven.Value;
     static readonly Lazy<Compiler.Compiled> driven = new(() => {
-        const string Polled = "  poll_pads(os = os)\n", After = "  store(ptr, os + events, null)\n";
+        const string Polled = "  poll_pads(s = &s)\n", After = "  s.ring = null\n";
         var added = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Win", "Driven.puck")).ReplaceLineEndings("\n");
         var sources = MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu").Select(s => !s.Path.EndsWith("win.puck", StringComparison.Ordinal) ? s
-            : new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  driven(os = os, from = before)\n" + After, StringComparison.Ordinal) + "\n" + added));
+            : new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  driven(s = &s, from = before)\n" + After, StringComparison.Ordinal) + "\n" + added));
         var node = new Compiler.Session().Compile([.. sources], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image, "the stick is in the law's Win");

@@ -158,7 +158,7 @@ public static class Builder {
         implemented?.Face.ForImplementation(symbol.Raw) ?? new ModuleInterface(symbol.Name,
             symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
-                ? new InterfaceExport(e, Signature.Of([.. f.Parameters.SelectMany(p => Checker.Crossing(symbol.Outward(p.Type)) ?? [Kind.I32])], f.Result == Ty.None ? [] : Checker.Crossing(symbol.Outward(f.Result)) ?? [Kind.I32]),
+                ? new InterfaceExport(e, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)),
                     f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect, 0, 0) { Names = f.Names }
                 : new InterfaceExport(e, Signature.Of([.. Enumerable.Repeat(Kind.Ptr, 1 + symbol.Inputs.Count)], []),
                     Enumerable.Repeat((Ty)Ty.Ptr, 1 + symbol.Inputs.Count).ToArray(), Ty.None, Effect.Sim, 0, 0)).ToArray(),
