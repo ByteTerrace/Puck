@@ -82,6 +82,11 @@ public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override
     /// <summary>Whether a view answers for the memory: reading it is no node's work then.</summary>
     public bool Viewed { get; init; }
 }
+/// <summary>
+/// A whole number that its type may not hold, worked out as it is in a wider one; <see cref="Expr.Range"/> is its own. Only a comparison, an index and an end of a part
+/// ask for one, and they take <see cref="Wide"/>, so it goes no further than the checker.
+/// </summary>
+public sealed record Beyond(Ty Type, Expr Wide) : Expr(Type) { public override bool Eager => Wide.Eager; }
 /// <summary>An address with what was proved so that it is reached: <c>A + Plus &lt;= B</c> for each. It makes no code; the law that doubts proofs asks each (<see cref="Lowering.Believed"/>).</summary>
 public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Plus, Expr B)> Facts) : Expr(At.Type) { public override bool Eager => At.Eager; }
 /// <summary>A value that some statements come before: what it reads twice is kept once, at its place in the order.</summary>
@@ -122,8 +127,15 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     public Moment At { get; init; }
     public override bool Eager => false;
 }
-/// <summary>A place in a state field as a shader reaches it, by its type: a part of a field, or what a name of an enum holds there.</summary>
-public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At);
+/// <summary>
+/// A place as a shader reaches it, by its type: a part of a state field, or what a name of an enum holds there; or a part of a constant, which has no field.
+/// </summary>
+public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At) {
+    /// <summary>For a constant, all of its numbers in order, and for a table those of each element; the offset counts them.</summary>
+    public UInt128[][]? Rows { get; init; }
+}
+/// <summary>A struct that is shown: it is no value but stands for its place, whose members are read where they are used.</summary>
+public sealed record ShownStruct(ShownPlace Place) : Expr(new Ty.Record(((Ty.Record)Place.Type).Name, [], ((Ty.Record)Place.Type).Home)) { public override bool Eager => false; }
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }

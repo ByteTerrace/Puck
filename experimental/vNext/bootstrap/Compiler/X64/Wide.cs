@@ -44,7 +44,7 @@ sealed class WideSelector(MachineFunction made) {
     /// <summary>The upper words that are only the sign of the lower.</summary>
     readonly HashSet<(Operand Low, Operand High)> signs = [];
 
-    Operand[] Extended(Operand word) {
+    public Operand[] Extended(Operand word) {
         var sign = Sign(word);
         signs.Add((word, sign));
         return [word, sign];
@@ -491,8 +491,7 @@ public sealed partial class Emitter {
         if (o.Cmp is Cmp.Gt or Cmp.Le) {
             (xl, xh, yl, yh) = (yl, yh, xl, xh);
         }
-        Into(Rax, xl);
-        With(Alu.Cmp, Rax, yl);
+        With(Alu.Cmp, Read(xl, Rax), yl);
         Into(Rax, xh);
         With(Alu.Sbb, Rax, yh);
         var less = Selector.Signed(o.Compares) ? Cc.Less : Cc.Below;

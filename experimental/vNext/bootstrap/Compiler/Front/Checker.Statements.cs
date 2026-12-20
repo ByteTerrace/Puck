@@ -585,6 +585,9 @@ public sealed partial class Checker {
                 value = Coerce(value, type, v.Span);
             }
         }
+        if (value is ShownStruct { Place: var struct_ }) {
+            return NameShown(s, valueNode!.Value, null, struct_, mine);
+        }
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, $"{whole} lives in state or memory; use next on a stream or index an array in place", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
@@ -628,9 +631,12 @@ public sealed partial class Checker {
     }
 
     /// <summary><c>let at = shown(key.at)</c>, and <c>if let b = shown(brick[i])</c>: a name for a place, of what is there where that may be none.</summary>
-    Statement? NameShown(Syntax s, Syntax value, Sampled name, ShownPlace place, List<Variable> mine) {
-        if (s.Kind == SyntaxKind.Var || s.Token(TokenKind.Name, 1) is not { } n) {
-            Error("E007", value.Span, "an enum that is shown has one name, by let, and is asked by match", s.Kind == SyntaxKind.Var ? Replace(new Span(s.Span.Start, s.Span.Start + 3), "let") : Stand(value.Span, "0"));
+    Statement? NameShown(Syntax s, Syntax value, Sampled? name, ShownPlace place, List<Variable> mine) {
+        var n = s.Token(TokenKind.Name, 1);
+        if (s.Kind == SyntaxKind.Var || n is null) {
+            Error("E007", value.Span, name is null ? "a struct that is shown has one name, by let, and its members are read by it" : "an enum that is shown has one name, by let, and is asked by match", s.Kind == SyntaxKind.Var ? Replace(new Span(s.Span.Start, s.Span.Start + 3), "let") : Stand(value.Span, "0"));
+        }
+        if (n is not { } known) {
             return null;
         }
         var steps = new List<Statement>();
@@ -640,18 +646,19 @@ public sealed partial class Checker {
                 Error("T032", value.Span, "this may be none; ask with 'if let', or put an else that leaves behind the let", StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
                 return null;
             }
-            Fail(Present(name with { Indices = place.Indices }));
+            Fail(Present(name! with { Indices = place.Indices }));
             place = Inside(place, perhaps.Some);
         }
-        mine.Add(NameFor(s.TextOf(n), n.Span, place));
+        mine.Add(NameFor(s.TextOf(known), known.Span, place));
         // What is kept first goes before what is kept last, in one statement.
         return steps.Count == 0 ? null : steps is [.. var before, Store last] && before.Count > 0 ? last with { Value = new Sequence(before.ToArray(), last.Value) } : steps[0];
     }
 
-    /// <summary>A number has this value now, and is at most what that is.</summary>
+    /// <summary>A number has this value now: it is at most what that is, and at least.</summary>
     void Become(Place p, Expr value) {
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
+        Learn(value, 0, new Read(p));
     }
 
     Store Written(Place p, Expr value) {
