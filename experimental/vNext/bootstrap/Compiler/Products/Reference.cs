@@ -29,7 +29,7 @@ public sealed partial class ReferencePages {
     List<List<Source>> loaded = [];
     readonly List<Syntax> tops = [];
 
-    /// <summary>Writes reference pages into <paramref name="directory"/>, or returns diagnostics on failure. Includes file/line locations when <paramref name="places"/> is true.</summary>
+    /// <summary>Writes module and interface pages after checking all programs. Returns the first failing program’s errors. Write failures can leave partial output.</summary>
     public static IReadOnlyList<Diagnostic> Write(IReadOnlyList<IReadOnlyList<string>> programs, string directory, bool places, Action<string> wrote) {
         var made = new ReferencePages(places);
         if (made.Load(programs, out _) is { Count: > 0 } wrong) {
@@ -115,8 +115,8 @@ public sealed partial class ReferencePages {
 
     static string First(string words) => words.Split('\n')[0] is var line && line.IndexOf(". ", StringComparison.Ordinal) is >= 0 and var end ? line[..(end + 1)] : line;
 
-    static string Does(Effect effect) => effect.HasFlag(Effect.Node) ? "is node code (cannot be called from ticks or shaders)" : effect.HasFlag(Effect.Floats) ? "uses floating-point arithmetic (cannot be called from ticks)"
-        : effect.HasFlag(Effect.Sim) ? "uses views or local memory (callable from ticks)" : "is pure (callable from ticks)";
+    static string Does(Effect effect) => effect.HasFlag(Effect.Node) ? "is node code (cannot be called from ticks or shaders)" : effect.HasFlag(Effect.Floats) ? "has a floating-point effect (cannot be called from ticks)"
+        : effect.HasFlag(Effect.Sim) ? "has a simulation effect (callable from ticks)" : "is pure (callable from ticks)";
 
     string Text(Page p) {
         var (text, items) = (new StringBuilder($"# {p.Name}\n"), Words.Seen(p.Syntax).ToList());
@@ -128,7 +128,7 @@ public sealed partial class ReferencePages {
             effects[g.Name] = does is [var one] ? one.Key : string.Join("; ", does.Select(d => $"for {string.Join(" and ", d)} {d.Key}"));
         }
         var alike = effects.Values.Distinct().Count() == 1 && effects.Count > 1;
-        Say(alike ? $"Every function here {effects.Values.First()}." : "");
+        Say(alike ? $"Every listed export with effect information {effects.Values.First()}." : "");
         if (p.Syntax.Child(SyntaxKind.Entry) is not null) {
             Say($"A program. Its entry calls {Counted(p.Out.Where(o => o.Name.Owner == "entry" && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name)))}.");
         }
@@ -170,16 +170,16 @@ public sealed partial class ReferencePages {
     IEnumerable<string> Links(Page p, Syntax item, string name) {
         var function = item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction;
         string[] takes = [.. item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(x => x.Nodes[^1].Text) ?? []];
-        // Exclude example references (empty owner) and self-references.
+        // Exclude ownerless references such as examples, and references from the item itself.
         var mine = p.In.Where(u => u.Name.Name == name && (u.From != p || u.Name.Owner != name) && u.Name.Owner != "").ToList();
-        var entered = p.Entered.Contains(name) ? "Node entry point invoked by the launcher." : mine.Count == 0 && takes is ["Host", "ptr" or "&State", "u64"] ? "Thread entry point (`host.thread`)." : "";
+        var entered = p.Entered.Contains(name) ? "Node entry point invoked by the launcher." : mine.Count == 0 && takes is ["Host", "ptr" or "&State", "u64"] ? "Possible thread entry point based on parameters (`host.thread`)." : "";
         yield return entered;
         yield return Line("Calls", p.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name, o.Name, p)), function);
         yield return Line(function ? "Called by" : "Used by", mine.Where(u => function ? u.Name.Use == Uses.Calls : u.Name.Use != Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
         yield return Line("Address taken by", mine.Where(u => function && u.Name.Use == Uses.Addresses).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), function);
         yield return Line("Mentioned by", mine.Where(u => u.Name.Use == Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
         if (mine.Count == 0 && entered.Length == 0) {
-            yield return "No other references in these programs.";
+            yield return "No references from other named items were recorded.";
         }
     }
 

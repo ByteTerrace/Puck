@@ -6,9 +6,8 @@ namespace Puck.Compiler;
 
 /// <summary>Computes content-addressed function hashes over PIR (<c>spec/plan.md §1</c>).</summary>
 /// <remarks>
-/// Each referenced function and table is represented by its own hash rather than its name (Unison's approach), so
-/// dependents rebuild when any transitive callee changes. Because recursion (<c>E004</c>) and import cycles (<c>N013</c>)
-/// are forbidden, every callee is hashed before its callers.
+/// Hash the printed PIR, including names, with each dependency name and available digest (inspired by Unison).
+/// Recursion (<c>E004</c>) and import cycles (<c>N013</c>) are forbidden, so callees can be hashed first.
 /// </remarks>
 public static class Bodies {
     internal static Digest Hash(string text) => Digest.Of(Encoding.UTF8.GetBytes(text));
@@ -48,7 +47,7 @@ public static class Bodies {
         return bodies;
     }
 
-    /// <summary>Returns a module containing only items reachable from <paramref name="roots"/>, ordered by first reach so output does not depend on source order.</summary>
+    /// <summary>Filters functions, tables, cells and externals by reachability, in breadth-first order from <paramref name="roots"/>. Leaves push blocks intact.</summary>
     public static Module Ordered(Module m, IEnumerable<string> roots) {
         var places = new Dictionary<string, int>(StringComparer.Ordinal);
         var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);

@@ -9,14 +9,14 @@ public readonly record struct Span(int Start, int End) {
 
 /// <summary>A source file identified by its relative, <c>/</c>-separated path, standard-library flag, and text.</summary>
 public sealed class Source : IEquatable<Source> {
-    /// <summary>The maximum source length in UTF-16 characters; bounds memory usage across compiler stages.</summary>
+    /// <summary>Maximum source length in UTF-16 code units.</summary>
     public const int MostCharacters = 1 << 20;
 
     readonly int[] lines;
 
     internal static void CheckLength(string path, int length) {
         if (length > MostCharacters) {
-            throw new Formats.Refusal("S009", $"Source file `{path}` exceeds the {MostCharacters}-character limit; split it into separate module files");
+            throw new Formats.Refusal("S009", $"Source file `{path}` exceeds the {MostCharacters} UTF-16 code unit limit");
         }
     }
 
@@ -60,11 +60,11 @@ public sealed class Source : IEquatable<Source> {
 
 /// <summary>Specifies how strongly a diagnostic vouches for an edit.</summary>
 public enum Trust {
-    /// <summary>Satisfies the checker with an arbitrary value; never displayed to users.</summary>
+    /// <summary>A tentative edit shown only in JSON, never applied by <c>--fix</c>.</summary>
     Placeholder,
-    /// <summary>Likely matches the author's intent, but changes program behavior.</summary>
+    /// <summary>Likely intent. The edit may change behavior.</summary>
     Suggestion,
-    /// <summary>Preserves program meaning and is applied by <c>--fix</c>.</summary>
+    /// <summary>Meaning-preserving edit eligible for <c>--fix</c>.</summary>
     Fix,
 }
 
@@ -101,11 +101,11 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
     public bool Remark { get; init; }
     const int Listed = 8;
 
-    /// <summary>Groups diagnostics that share <see cref="Message.Name"/> under the first occurrence.</summary>
+    /// <summary>Groups diagnostics by <see cref="Message.Name"/>, keeping <c>N002</c> separate.</summary>
     public static IEnumerable<Diagnostic> Once(IEnumerable<Diagnostic> all) => all.GroupBy(d => d.Message.Name is { } name ? (d.Code == "N002", name) : (object)d, (_, same) => (Of: same.First(), Others: same.Skip(1).ToList()))
         .Select(g => g.Others.Count == 0 ? g.Of : g.Of with { Also = g.Others });
 
-    /// <summary>Formats the diagnostic for terminal output, starting with <c>path:line:column: error CODE: problem</c>.</summary>
+    /// <summary>Formats terminal output starting with <c>path:line:column: error CODE: problem</c> or its <c>info</c> equivalent.</summary>
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
         var text = new System.Text.StringBuilder($"{Source.Path}:{line}:{column}: {(Remark ? "info" : "error")} {Code}: {Problem}");
@@ -148,7 +148,7 @@ static class Excerpt {
         to.Append($"\n{line,5} | {Cut(text, from)}\n      | {new string(' ', column - 1 - from + (from > 0 ? 1 : 0))}{new string('^', Math.Min(length, Columns))}");
     }
 
-    /// <summary>Appends the lines affected by <paramref name="edits"/> as they appear after applying them.</summary>
+    /// <summary>Previews up to six nonblank lines after editing, or lists edits spanning more than six source lines.</summary>
     public static void Show(System.Text.StringBuilder to, Source source, IReadOnlyList<Edit> edits) {
         var (first, last) = (source.Position(edits.Min(e => e.Span.Start)).Line, source.Position(edits.Max(e => e.Span.End)).Line);
         if (last - first >= MostLines) {
@@ -174,7 +174,7 @@ static class Excerpt {
     static string Cut(string line, int from) => ((from > 0 ? "…" : "") + (line.Length - from > Columns ? line.Substring(from, Columns) + "…" : line[from..])).Replace('\t', ' ').TrimEnd();
 }
 
-/// <summary>Collects up to <see cref="Most"/> diagnostics, deduplicated by code, source, and start offset.</summary>
+/// <summary>Deduplicates by code, source and start offset. Caps reports at <see cref="Most"/> because each can quote source text.</summary>
 public sealed class Diagnostics {
     public const int Most = 200;
     readonly List<Diagnostic> all = [];
@@ -228,7 +228,7 @@ public sealed class Diagnostics {
         }
     }
 
-    /// <summary>Applies non-overlapping diagnostic edits for <paramref name="source"/> in start-offset order.</summary>
+    /// <summary>Selects whole edit sets by diagnostic start, skips conflicts with earlier sets and applies edits from right to left.</summary>
     /// <remarks>Overlapping edits are skipped for a later pass. When <paramref name="standIns"/> is false, only <see cref="Trust.Fix"/> edits apply.</remarks>
     public static string Apply(Source source, IEnumerable<Diagnostic> diagnostics, bool standIns = true) {
         var taken = new List<Edit>();
@@ -245,9 +245,9 @@ public sealed class Diagnostics {
     }
 }
 
-/// <summary>Suggests the closest identifier using Damerau-Levenshtein distance (Damerau 1964), counting transpositions as one edit.</summary>
+/// <summary>Suggests a known equivalent first, then a close spelling by restricted Damerau-Levenshtein distance (adjacent swaps cost one).</summary>
 public static class Nearest {
-    /// <summary>Maps common names from other languages to their Puck equivalents when edit distance alone would miss them.</summary>
+    /// <summary>Maps familiar type names to preferred suggestions when the candidate exists.</summary>
     static readonly Dictionary<string, string> Habits = new(StringComparer.Ordinal) {
         ["int"] = "i32", ["uint"] = "u32", ["byte"] = "u8", ["float"] = "fixed64", ["fixed"] = "fixed64", ["f32"] = "float32", ["wide"] = "fixed64", ["narrow"] = "fixed32",
         ["vec2"] = "fixed64x2", ["vec3"] = "fixed64x3", ["vec4"] = "fixed64x4", ["f32x2"] = "float32x2", ["f32x3"] = "float32x3", ["f32x4"] = "float32x4",

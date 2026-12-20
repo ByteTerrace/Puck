@@ -30,18 +30,18 @@ public static class CompilerIdentity {
         try {
             return Of(AppContext.BaseDirectory, typeof(CompilerIdentity).Assembly.GetName().Name!, loaded.Value) ?? Running;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException) {
-            return Running;  // Assemblies on disk are being replaced concurrently.
+            return Running;  // A concurrent build may have replaced a file.
         }
     });
 
     /// <summary>Gets a digest of the running compiler assemblies and runtime version; may differ across builds of the same source.</summary>
     public static Digest Running => running.Value;
 
-    /// <summary>Gets the deterministic compiler digest, or <see cref="Running"/> if on-disk assemblies no longer match loaded MVids.</summary>
+    /// <summary>Gets the normalized compiler digest, falling back to <see cref="Running"/> on assembly mismatch, read failure or invalid image.</summary>
     public static Digest Own => own.Value;
 
     /// <summary>Computes the identity digest of <paramref name="program"/> and its Puck dependencies in <paramref name="directory"/>, returning null on MVid mismatch.</summary>
-    /// <remarks>Non-semantic bytes (see <see cref="Code"/>) are zeroed so comments and timestamps do not invalidate cached products.</remarks>
+    /// <remarks>Hashes libraries by name in ordinal order after clearing build-specific bytes (see <see cref="Code"/>).</remarks>
     static Digest? Of(string directory, string program, SortedDictionary<string, Guid> ids) {
         var libraries = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
         var next = new Stack<string>([program]);
@@ -51,7 +51,7 @@ public static class CompilerIdentity {
             }
             var path = Path.Combine(directory, name + ".dll");
             if (!File.Exists(path)) {
-                throw new FileNotFoundException($"Compiler library '{name}.dll' is missing from '{directory}', so compiler identity cannot be computed; reinstall puckc.", path);
+                throw new FileNotFoundException($"Compiler library '{name}.dll' was not found in '{directory}' while computing compiler identity.", path);
             }
             var image = File.ReadAllBytes(path);
             using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));
@@ -73,7 +73,7 @@ public static class CompilerIdentity {
         return Hash.Tagged("puck.compiler.v1", w.ToArray());
     }
 
-    /// <summary>Returns a copy of <paramref name="image"/> with non-semantic metadata zeroed (COFF timestamp, debug directory, and MVid).</summary>
+    /// <summary>Copies the image and clears debug entries and their data, the COFF timestamp and the MVID. All can reflect PDB changes from comments alone.</summary>
     static byte[] Code(byte[] image, PEReader pe, MetadataReader metadata) {
         var code = (byte[])image.Clone();
         var headers = pe.PEHeaders;

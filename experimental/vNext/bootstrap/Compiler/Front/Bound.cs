@@ -20,7 +20,7 @@ public sealed class Variable(string name, Ty type, VariableKind kind, Span span,
     public int Index { get; } = index;
     /// <summary>Gets whether statements after the declaration may reassign this variable.</summary>
     public bool Mutable { get; init; }
-    /// <summary>Owning input for another module's state field, or the underlying value for a sampled constant.</summary>
+    /// <summary>Owner input for another instance’s state field, or the original number input when sampled by a shader.</summary>
     public Variable? Of { get; init; }
     public override string ToString() => Name;
 }
@@ -38,9 +38,8 @@ public abstract record Expr(Ty Type) {
     /// Gets whether this expression can be evaluated speculatively before its control-flow point.
     /// </summary>
     /// <remarks>
-    /// False if it reads memory, has side effects, or relies on a guard condition (for example, unguarded integer
-    /// addition past type limits has undefined behavior in <c>spec/arithmetic.md §3</c>, and operand bounds apply only
-    /// under the guard per <c>spec/pir.md §3.3</c>).
+    /// Avoid speculating loads, effects and operations that depend on a guard. Even saturating operations can carry operand
+/// bounds valid only under the guard (<c>spec/pir.md §3.3</c>). Plain integer overflow is undefined (<c>spec/arithmetic.md §3</c>).
     /// </remarks>
     public virtual bool Eager => true;
 }
@@ -61,11 +60,11 @@ public sealed record Draw(Expr At) : Expr(Ty.U32) { public override bool Eager =
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
         && !(Type.Pir is { IsFixed: true } && Op is Arith.Add or Arith.Sub or Arith.Mul)
-        && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && (Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl || Op == Arith.Shr && B is not Literal));  // Right shift by a literal constant is always defined.
+        && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && (Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl || Op == Arith.Shr && B is not Literal));  // A checked literal shift count stays in range even outside a guard.
 }
 public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op != UnaryOp.Sqrt && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
 public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
-/// <summary>Short-circuiting <c>and</c> or <c>or</c>; <paramref name="B"/> executes only when <paramref name="A"/> does not decide the result.</summary>
+/// <summary>Short-circuit <c>and</c> or <c>or</c>. Lowering may evaluate a safe right operand eagerly.</summary>
 public sealed record Logic(bool And, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
 public sealed record Choose(Ty Type, Expr Condition, Expr A, Expr B) : Expr(Type) { public override bool Eager => Condition.Eager && A.Eager && B.Eager; }
 public sealed record Limit(Ty Type, Expr X, Expr Low, Expr High) : Expr(Type) { public override bool Eager => X.Eager && Low is Literal && High is Literal; }
@@ -88,12 +87,12 @@ public sealed record TableRead(Ty Type, string Table, Expr At) : Expr(Type) { pu
 public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false;
     /// <summary>Gets whether the access path is read-only and cannot be assigned.</summary>
     public bool Only { get; init; }
-    /// <summary>Gets whether the memory is bounds-checked via a view rather than raw node code.</summary>
+    /// <summary>Gets whether the access goes through a view and therefore needs no raw memory effect.</summary>
     public bool Viewed { get; init; }
     /// <summary>Value-numbering symbol for this location when no external code can mutate it; matching symbols share values.</summary>
     public Variable? Holds { get; init; }
 }
-/// <summary>Wraps an address with proved bounds facts (<c>A + Plus &lt;= B</c>) checked by range laws (<see cref="Lowering.Believed"/>); emits no code.</summary>
+/// <summary>Attaches proofs of <c>A + Plus &lt;= B</c> to an address. Only proof checking (<see cref="Lowering.Believed"/>) emits tests.</summary>
 public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Plus, Expr B)> Facts) : Expr(At.Type) { public override bool Eager => At.Eager; }
 /// <summary>Executes <paramref name="First"/> before evaluating <paramref name="Then"/> so repeated subexpressions run once.</summary>
 public sealed record Sequence(Seq<Statement> First, Expr Then) : Expr(Then.Type) { public override bool Eager => false; }
@@ -116,7 +115,7 @@ public sealed record ProcessorQuery(Expr Leaf, Expr Subleaf) : Expr(Ty.Words) { 
 public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => false; }
 /// <summary>64-bit add-with-carry (<c>a + b + in</c>) or subtract-with-borrow (<c>a - b - in</c>), returning the result and flag struct.</summary>
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
-/// <summary>Vertex built-in returning <c>((i - 1) / 2, 0.5)</c> for index 1 and <c>y = -0.5</c> otherwise.</summary>
+/// <summary>Returns <c>x = (i - 1) / 2</c> and <c>y = 0.5</c> at index 1 or <c>-0.5</c> otherwise.</summary>
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
 /// <summary>Returns the target render size in pixels as <c>(width, height)</c>.</summary>
 public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
@@ -127,10 +126,10 @@ public enum Moment { Between, Now, Before }
 /// </summary>
 /// <remarks>
 /// <paramref name="Stored"/> is the state representation; <paramref name="Type"/> is the extracted shader type.
-/// Fixed-point fields interpolate between the last two ticks unless <c>Now</c> or <c>Before</c> is requested.
+/// By default, fixed-point fields interpolate between ticks and other fields use the latest tick. <c>Now</c> and <c>Before</c> select a single tick.
 /// </remarks>
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
-    /// <summary>Location descriptor for enum values, allowing <c>match</c> to read the variant payload.</summary>
+    /// <summary>Location of a sampled enum whose tag is read first and whose payload a match arm can access.</summary>
     public ShownPlace? Place { get; init; }
     /// <summary>Subtracted sampled value computed in exact integers before float conversion, or null.</summary>
     public Sampled? Less { get; init; }
@@ -139,7 +138,7 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
 }
 /// <summary>Describes a state field, enum payload, or constant accessed by a shader.</summary>
 public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At) {
-    /// <summary>Constant data rows (or table elements); <see cref="Offset"/> indexes into them.</summary>
+    /// <summary>One row per table element or one for a constant. <c>Offset</c> counts values within a row.</summary>
     public UInt128[][]? Rows { get; init; }
     /// <summary>World-supplied constant parameter, if applicable.</summary>
     public Variable? Number { get; init; }
@@ -174,9 +173,9 @@ public abstract record Statement {
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement;
-/// <summary>Counted loop from <paramref name="First"/> up to <paramref name="Last"/> (exclusive unless <paramref name="Inclusive"/>), limited to <paramref name="Bound"/> iterations.</summary>
+/// <summary>Counts from <c>First</c> to <c>Last</c> (exclusive unless <c>Inclusive</c>). The iteration limit is proved or checked before entry.</summary>
 public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body, bool Inclusive = false) : Statement;
-/// <summary>Conditional loop bounded by <paramref name="Bound"/> iterations, or 0 when unbounded.</summary>
+/// <summary>Conditional loop. A source <c>while</c> reserves one extra iteration in <c>Bound</c> to detect exceeding its limit. Zero means unbounded.</summary>
 public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement;
 public sealed record Leave(Expr? Value) : Statement {
     /// <summary>Gets whether a fragment shader exits via <c>discard</c> without writing color.</summary>
@@ -198,14 +197,14 @@ public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement {
 
 // ---- module symbols
 
-/// <summary>Byte offsets inside the report buffer supplied by the example runner (stores line number and failed operands up to 128 bits).</summary>
+/// <summary>Byte offsets in the example runner’s buffer. Each line records its 1-based relative number before execution, and failed equalities can record two 128-bit operands.</summary>
 public static class ExampleReport {
     public const int Line = 0, Type = 4, Left = 16, Right = 32, Lets = 64;
-    /// <summary>Slot size and capacity for captured <c>let</c> bindings inside an <c>every</c> property test.</summary>
+    /// <summary>Slot size in bytes, slot count for captured bindings and loop counters, and total report size in bytes.</summary>
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
 
-/// <summary>Symbolic upper bound on an integer return value relative to a parameter (or view length when <paramref name="Length"/> is true).</summary>
+/// <summary>Proves <c>result + More &lt;= limit</c>, where the limit is the indexed parameter or its view length. <c>More</c> is 1 for an exclusive end and 0 for inclusive.</summary>
 public readonly record struct ResultEnd(byte Parameter, bool Length, byte More);
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
@@ -231,11 +230,11 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public int Loops { get; set; }
     /// <summary>Reason this function requires the node effect, or null.</summary>
     public string? Node { get; set; }
-    /// <summary>Source span and reason if this function depends on the host, hardware, or another module and cannot run in examples.</summary>
+    /// <summary>Source span and reason for an operation that cannot run in examples, such as an unbounded loop or host call.</summary>
     public (Span At, string Why)? Beyond { get; set; }
     /// <summary>Source span and name of a shader-only intrinsic used by this function, preventing non-shader calls.</summary>
     public (Span Span, string Name)? Shades { get; set; }
-    /// <summary>Source span and name of a type outside the GPU subset used by this function, if any.</summary>
+    /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
     public const string Every = Made + "every", Example = Made + "example";
@@ -269,7 +268,7 @@ public sealed class PassSymbol(string name) {
     public bool Depth { get; set; }
     public Puck.Formats.Blend Blend { get; set; }
     public List<Sampled> Samples { get; } = [];
-    /// <summary>Gets whether the fragment shader reads its screen-space position.</summary>
+    /// <summary>Gets whether the fragment shader outputs a position to determine depth.</summary>
     public bool Placed { get; set; }
     /// <summary>Gets whether either shader stage reads the target screen size.</summary>
     public bool Sized { get; set; }
@@ -332,7 +331,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public SortedDictionary<string, Ty> Types { get; } = new(StringComparer.Ordinal);
     public SortedDictionary<string, InterfaceConstant> Constants { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Qualifies <paramref name="type"/> for export. References to unexported structs erase to <c>ptr</c> so editing them does not rebuild importers.</summary>
+    /// <summary>Qualifies exported types. Private struct references become <c>ptr</c> to hide layout changes, except non-raw <c>&amp;State</c> becomes an owner.</summary>
     public Ty Outward(Ty type) => type is not Ty.Ref { Target: { Home: "" } own } ? type.Homed(Name) : !Raw && IsState(type) ? new Ty.Owner(Name) : Types.ContainsKey(own.Name) ? type.Homed(Name) : Ty.Ptr;
     /// <summary>Returns whether <paramref name="type"/> is a reference to this module's implicit <c>State</c>.</summary>
     public bool IsState(Ty type) => type is Ty.Ref { Target: { Home: "", Name: "State" } } && !Declarations.ContainsKey("State");

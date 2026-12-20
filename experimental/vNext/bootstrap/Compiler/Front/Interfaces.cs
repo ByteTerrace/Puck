@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 /// <summary>Represents a declared interface (<c>spec/lang.md §9</c>, <c>spec/plan.md §1</c>).</summary>
 /// <remarks>
 /// Its interface hash is derived solely from the declaration, so importers bind identically to any implementing module.
-/// Modules implementing a <c>platform</c> interface are OS modules and may declare fixed calling conventions and call <c>host.sym</c>.
+/// Platform implementations must be raw. Like entry modules, they may declare fixed calling conventions and call <c>host.sym</c>.
 /// </remarks>
 public sealed record DeclaredInterface(string Name, bool Platform, ModuleInterface Face, Syntax Syntax);
 
@@ -21,7 +21,7 @@ public static class InterfaceChecker {
         var exports = new List<InterfaceExport>();
         foreach (var f in Checker.Heads(s, d)) {
             var parameters = f.Parameters.Select(p => p.Type).ToArray();
-            // Pure functions cannot perform node operations; they gain the Present effect when their signature uses float32.
+            // A pure signature allows the Present effect only for a float32 parameter or result, otherwise Sim.
             var effect = !f.Syntax.Has("pure") ? Effect.Node : parameters.Append(f.Result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
             exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names, OutsideGpu = "what each implementation brings" });
         }
@@ -43,7 +43,7 @@ public static class InterfaceChecker {
             Require.That(w.Signature.Text == h.Signature.Text && w.Parameters.SequenceEqual(h.Parameters) && w.Result == h.Result, "T025",
                 $"Function `{own.Module}.{h.Name}` has signature `{Spelled(h)}`, but interface `{declared.Name}` declares `{Spelled(w)}`");
             Require.That(w.Effect.HasFlag(h.Effect), "E010",
-                $"Function `{own.Module}.{h.Name}` {(h.Effect == Effect.Node ? "requires node effect" : "uses floating-point arithmetic")}, but interface `{declared.Name}` declares it `pure`");
+                $"Function `{own.Module}.{h.Name}` has effect `{h.Effect}` outside `{declared.Name}`’s allowed effect `{w.Effect}`");
         }
         return declared.Face.ForImplementation(own.Raw, own.Inputs, own.Numbers);
 

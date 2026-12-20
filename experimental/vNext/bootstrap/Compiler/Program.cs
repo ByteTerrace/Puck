@@ -7,43 +7,47 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--fresh] [--ticks n] [--dice d] [--frames]
-                                                  Play one world watching edits (writes to <dir>/run/<world>), or run n
-                                                  headless ticks and print final state. --fresh starts a new world; --dice
-                                                  replays a seed reported by run. Prints frame summaries when degraded, or
-                                                  every 300 frames with --frames.
-        puckc check <path>... [--fix] [--json]    Check sources, run examples, and test every properties. --fix applies
-                                                  meaning-preserving edits in place; --json emits JSON Lines.
-        puckc convert <path>...                   Rewrite deprecated syntax in place.
-        puckc format <path>... [--check]          Format .puck files in place, or list unformatted files with --check
-                                                  without changing them.
+        puckc run <path>... [--out <dir>] [--fresh] [--ticks n] [--dice d] [--frames]
+                                                  Play one world and watch edits. With --ticks n, advance n more
+                                                  ticks headlessly (n > 0), save and print state. Resume from <dir>/run/<world>.
+                                                  --fresh replaces that save. Use --fresh --dice d to repeat a seed
+                                                  (1 to 32 hex digits). --frames includes healthy 300-frame reports.
+        puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
+                                                  meaning-preserving edits in place, even if errors remain.
+                                                  --json prints diagnostics as JSON Lines and omits file update notices.
+        puckc convert <path>...                   Rewrite recognized old syntax in place and report remaining errors.
+        puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
+                                                  and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
-                                                  Describe a symbol, its doc comment, calls, and references (reads src and
-                                                  worlds when no paths are given; modifies no files).
-        puckc prices [--keep]                     Report estimated worst-case times on Steam Deck compared with
-                                                  spec/prices.txt. --keep replaces spec/prices.txt.
+                                                  Look up a name such as Bytes.copy or copy, its docs, calls and uses.
+        puckc prices [--keep]                     Compare estimated Steam Deck times for standard functions and world
+                                                  ticks with spec/prices.txt. --keep replaces that file.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
-                                                  Rename a module, declaration, parameter (Bytes.copy.count), or local
-                                                  (File.puck:12:7) in place. Writes nothing if machine code would change.
+                                                  Rename a declaration, parameter (Bytes.copy.count) or local
+                                                  (File.puck:12:7) in place. A module rename can rename its file.
+                                                  Detected code or shader changes stop the rename before writing.
         puckc change <function> <parameters> [<path>... [--and <path>...]...]
-                                                  Change a function's parameters (for example "(to: &[u8], count: u64 = 4)")
-                                                  and update call sites in place. New parameters require values; omitted
-                                                  parameters are removed.
+                                                  Update the parameter list and calls in place, even if errors remain.
+                                                  Quote the whole list, e.g. "(to: &[u8], count: u64 = 4)". Give each
+                                                  new parameter a value for calls. Omitted parameters are removed.
         puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]
-                                                  Move declarations, doc comments, examples, and exclusive helpers to
-                                                  another module and update imports and references in place.
-        puckc reference <path>... [--and <path>...]... [--out <dir>] [--all]
-                                                  Write Markdown reference pages into <dir>. --all includes file and line
-                                                  for every reference.
-        puckc build <path>... [--out <dir>]       Compile modules to <dir>/o/ (images, interfaces, layouts, and shaders).
-        puckc compose <path>... [--out <dir>]     Build modules and compose world/node plans into <dir>/o/ and <dir>/w/,
-                                                  migrating from existing plans in <dir>.
-        puckc serve <path>... [--out <dir>]       Watch sources and recompose into <dir> on every save.
-        puckc link <path>... --platform <p> [--out <file>] [--subsystem gui|console]
+                                                  Move declarations from one module with leading comments, examples
+                                                  and exclusive helpers. Update imports and uses in place if checks pass.
+        puckc reference [<path>... [--and <path>...]...] [--out <dir>] [--all]
+                                                  Write Markdown pages for modules and interfaces under <dir>, mirroring
+                                                  source directories. --all adds locations to listed references.
+        puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o.
+        puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans
+                                                  and update plan digests in <dir>/w/<name>. No saves are migrated here.
+        puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>.
+        puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]
                    [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]
-                                                  Link an entry module and its imports into a Windows or Linux executable.
-                                                  --subsystem and identity flags apply only to --platform windows.
-        A path is a .puck file or a directory of them; <dir> defaults to 'out'.
+                                                  Link one entry module and its imports. Output defaults to the module
+                                                  name (.exe on Windows). Only Windows accepts --subsystem (default
+                                                  console) and the optional product identity flags.
+        A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
+        For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
+        the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
         """;
 
     public static int Main(string[] args) {
@@ -81,7 +85,7 @@ public static class Program {
                 case "--keep" when args[0] == "prices": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
-                    Console.Error.WriteLine($"puckc: unknown option '{option}' for '{args[0]}'\n{Usage}");
+                    Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
                     return 2;
                 default: paths.Add(args[i]); break;
             }
@@ -157,7 +161,7 @@ public static class Program {
                 wrong.AddRange(d.All);
                 if (!d.Any && Formatter.Format(tree) is var now && now != s.Text) {
                     other = true;
-                    Console.WriteLine($"{(fix ? "formatted" : "needs formatting:")} {s.Path}");
+                    Console.WriteLine($"{(fix ? "formatting" : "needs formatting:")} {Path.Combine(root, s.Path)}");
                     if (fix) {
                         File.WriteAllText(Path.Combine(root, s.Path), now, new UTF8Encoding(false));
                     }
@@ -169,7 +173,7 @@ public static class Program {
             var (converted, left) = Session.Convert(sources);
             foreach (var (was, now) in sources.Zip(converted).Where(p => p.First.Text != p.Second.Text)) {
                 File.WriteAllText(Path.Combine(root, was.Path), now.Text, new UTF8Encoding(false));
-                Console.WriteLine($"converted {now.Path}");
+                Console.WriteLine($"converted {Path.Combine(root, now.Path)}");
             }
             return left.Count == 0 ? 0 : Report(left, false);
         }
@@ -184,19 +188,19 @@ public static class Program {
         }
         Files.Write(output, result);
         foreach (var m in result.Modules.Values) {
-            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (imports OS libraries; link as an executable)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
+            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (non-Puck imports require executable linking)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
         foreach (var w in result.Worlds) {
-            Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes}, pools {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
-                : $"world {w.World} plan {w.Plan.Hash} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared}, tick {w.Plan.Budget.TickTime / 1000} ns, stack {w.Plan.Budget.StackBytes}");
+            Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} in {Path.Combine(output, "w", w.World)} os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes} bytes, pools (bytes) {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
+                : $"world {w.World} plan {w.Plan.Hash} in {Path.Combine(output, "w", w.World)} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared} bytes, estimated tick {w.Plan.Budget.TickTime / 1000} ns, stack {w.Plan.Budget.StackBytes} bytes");
             foreach (var (key, module, time) in w.Ticks) {
-                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: tick {time / 1000.0:0.0} ns");
+                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: estimated tick {time / 1000.0:0.0} ns");
             }
             foreach (var d in w.Dropped) {
-                Console.WriteLine($"  switching to this plan will drop {d}");
+                Console.WriteLine($"  switching to this plan may drop {d}");
             }
         }
-        Console.WriteLine($"{result.Stages} ms");
+        Console.WriteLine($"object directory {Path.Combine(output, "o")}\n{result.Stages} ms");
         return 0;
     }
 
@@ -252,7 +256,7 @@ public static class Program {
             foreach (var (now, _) in next.Zip(sources).Where(p => p.First.Text != p.Second.Text)) {
                 File.WriteAllText(Path.Combine(root, now.Path), now.Text, new UTF8Encoding(false));
                 if (!json) {
-                    Console.WriteLine($"fixed {now.Path}");
+                    Console.WriteLine($"applied fixes to {Path.Combine(root, now.Path)}");
                 }
             }
             sources = next;

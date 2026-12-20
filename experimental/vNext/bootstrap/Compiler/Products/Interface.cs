@@ -4,7 +4,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>Exported function signature (ABI and language types) and effect metadata.</summary>
+/// <summary>Exported function with effect, ABI signature for image binding and language types that distinguish values with the same representation.</summary>
 public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect) {
     /// <summary>Parameter names in declaration order for named calls, or null for positional functions.</summary>
     public Seq<string>? Names { get; init; }
@@ -15,16 +15,16 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
 }
 
 /// <summary>Exported generic function and its concrete specializations (<c>spec/lang.md §4</c>).</summary>
-/// <remarks>Specializations are inlined into callers and have no ABI signature or export ordinal in the owning image.</remarks>
+/// <remarks>Callers compile the specializations. They have no ABI entry or ordinal in the defining image.</remarks>
 public sealed record InterfaceGeneric(string Name, string Type, Seq<(Kind Kind, InterfaceExport As)> Versions);
 
-/// <summary>Exported constant or table stored as one <see cref="UInt128"/> entry per lane or element.</summary>
+/// <summary>Exported constant or table flattened into <c>UInt128</c> lanes in element order.</summary>
 public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values);
 
 /// <summary>Serialized module interface (<c>spec/plan.md §1</c>, magic <c>PUCKIFC 0D</c>).</summary>
 /// <remarks>
-/// Records module name, flags, topologically sorted type table, inputs, numeric parameters, exports, generics, exported
-/// types, and constants. Function bodies are excluded so body edits do not change the interface hash.
+/// Writes name and flags, types with dependencies first, inputs, exports in ordinal order, generics, exported types,
+/// constants and finally number inputs. Bodies are omitted, but inferred effects can change the interface hash.
 /// </remarks>
 public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
     static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0D];
@@ -44,7 +44,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8;
     /// <summary>Seat or owner inputs declared by this module.</summary>
     public Seq<(string Name, Ty Type)> Inputs => inputs;
-    /// <summary>Numeric parameters supplied per instance, with optional defaults.</summary>
+    /// <summary>Number inputs per instance. An empty value list means the instance must supply the value.</summary>
     public Seq<InterfaceConstant> Numbers { get; init; } = Seq<InterfaceConstant>.Empty;
     public Seq<InterfaceExport> Exports => exports;
     /// <summary>Exported generic functions in source order.</summary>
@@ -185,7 +185,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         }
     }
 
-    /// <summary>Reads the module name immediately following the magic bytes in an encoded interface.</summary>
+    /// <summary>Reads the module name after skipping the header without checking its version.</summary>
     public static string NameIn(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface") { Position = Magic.Length };
         return r.Str("module", "PLN99");
@@ -256,7 +256,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     static Ty At(ref ByteReader r, List<Ty> table) {
         var i = r.U32("type");
-        Require.That(i < table.Count, "PLN99", $"Type index {i} at byte {r.Position - 4} exceeds table size {table.Count}; recompile the module");
+        Require.That(i < table.Count, "PLN99", $"Type index {i} at byte {r.Position - 4} is outside a table of {table.Count} entries. Recompile the module");
         return table[(int)i];
     }
 
@@ -328,7 +328,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             if (holds is not null) {
                 value = value with { Bare = ReadNames(ref r) };
                 var (type, begins) = (r.U32("variant payload type"), r.U8("payload default flag") != 0);
-                Require.That(type <= holds.Count, "PLN99", $"Payload type index {type} for variant `{name}` exceeds table size {holds.Count}; recompile the module");
+                Require.That(type <= holds.Count, "PLN99", $"Payload type index {type} for variant `{name}` is outside a table of {holds.Count} entries. Recompile the module");
                 if (type > 0) {
                     value = value with { Of = holds[(int)type - 1], Begins = begins, Start = ReadLeaves(ref r, holds[(int)type - 1]) };
                 }

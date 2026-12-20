@@ -9,15 +9,15 @@ namespace Puck.Compiler;
 /// <summary>On-disk content-addressed cache of compiled artifacts and passing example results.</summary>
 /// <remarks>Missing, unreadable, or corrupted entries are silently recomputed from source.</remarks>
 public sealed class Shelf(string directory) {
-    /// <summary>Maximum cache size in bytes (256 MiB); evicts least-recently-used files down to half when exceeded.</summary>
+    /// <summary>Trim threshold in bytes. Above 256 MiB, try to evict by oldest write time down to 128 MiB.</summary>
     const long Most = 256L << 20;
 
     readonly List<(string File, Func<byte[]> Bytes)> waiting = [];
 
-    /// <summary>Returns the shelf under <c>out/kept</c> in the repository checkout, or <paramref name="output"/> otherwise.</summary>
+    /// <summary>Returns a cache under <c>out/kept</c> in the working or compiler checkout, otherwise under <c>kept</c> in <paramref name="output"/>.</summary>
     public static Shelf Of(string output) => new(Path.Combine((Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output, "kept"));
 
-    // Include CompilerIdentity.Running in the filename so different compiler builds never collide.
+    // Include the running compiler and runtime identity in filenames so cache keys need not include them.
     string FileOf(string kind, Digest key) => Path.Combine(directory, Hash.Tagged("puck.kept.v1", new ByteWriter().D(CompilerIdentity.Running).D(key).Str(kind).ToArray()).ToString());
 
     // Bind the filename into the checksum so swapped cache files fail verification.
@@ -40,10 +40,10 @@ public sealed class Shelf(string directory) {
         }
     }
 
-    /// <summary>Queues <paramref name="bytes"/> to be persisted when <see cref="Write"/> is called.</summary>
+    /// <summary>Queues a byte producer for deferred execution by <see cref="Write"/>.</summary>
     public void Keep(string kind, Digest key, Func<byte[]> bytes) => waiting.Add((FileOf(kind, key), bytes));
 
-    /// <summary>Flushes all queued cache entries to disk and trims if over <see cref="Most"/>.</summary>
+    /// <summary>Materializes queued entries, attempts to write them and trims after a nonempty batch. Producer failures propagate.</summary>
     public void Write() {
         foreach (var (file, make) in waiting) {
             var bytes = make();
@@ -84,7 +84,7 @@ public sealed class Shelf(string directory) {
         return CompilerIdentity.Own;
     }
 
-    /// <summary>Computes a combined key for <paramref name="sources"/>, including standard-library module names.</summary>
+    /// <summary>Keys sources by path, standard flag and text, plus the standard module names visible without explicit imports.</summary>
     public static Digest Of(IReadOnlyList<Source> sources) {
         var all = new ByteWriter().Each(Programs.StandardNames, static (w, name) => w.Str(name));
         foreach (var s in sources) all.Str(s.Path).U8(s.Standard ? 1 : 0).D(Digest.Of(MemoryMarshal.AsBytes(s.Text.AsSpan())));
@@ -135,7 +135,7 @@ static class Records {
     static ByteWriter Type(this ByteWriter w, PType t) => w.U8((int)t.Kind).U8(t.Lanes);
     static PType Type(this ref ByteReader r) => new((Kind)r.U8("kind"), r.U8("lanes"));
 
-    /// <summary>Serializes a <see cref="ModuleProduct"/> with its recorded dependency queries; machine code and symbols are stored or rebuilt separately.</summary>
+    /// <summary>Serializes queries, artifacts and PIR text for lazy parsing. Machine code has its own key and checked symbols require a fresh check.</summary>
     public static byte[] Of(ModuleProduct p) => new ByteWriter().Questions(p.Asked).Questions(p.Calls)
         .Text(p.Name).Part(p.Interface.Encode()).D(p.Image).Part(p.State.Encode()).U32(p.Tick).U32(p.Migrate).U32(p.Begin)
         .Each(p.Passes, static (w, x) => w.Text(x.Name).U8(x.Clear is null ? 0 : 1).Each(x.Clear ?? [], static (w, c) => w.F32(c)).U8(x.Depth ? 1 : 0).U32((uint)x.Blend)

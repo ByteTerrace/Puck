@@ -32,7 +32,7 @@ public sealed partial class WorldChecker {
         PoolSizes(node);
     }
 
-    /// <summary>Returns the single item of <paramref name="kind"/> (matching <paramref name="word"/> for limits), reporting missing or duplicate entries.</summary>
+    /// <summary>Returns the first matching declaration or null, reporting duplicates or absence.</summary>
     Syntax? Once(string code, SyntaxKind kind, string word, string missing, string text) {
         var all = syntax.All(kind).Where(s => kind != SyntaxKind.Limit || Checker.NameOf(s, 0) == word).ToList();
         foreach (var extra in all.Skip(1)) {
@@ -63,7 +63,7 @@ public sealed partial class WorldChecker {
         if (uint.TryParse(s.TextOf(n), NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count is >= 1 and <= 65536) {
             return count;
         }
-        Error("W011", n.Span, new($"Invalid `{word}` limit ({what})") { Note = "Must be an integer in `1..=65536`." }, Stand(n.Span, some));
+        Error("W011", n.Span, new($"Invalid `{word}` limit ({what})") { Note = "The limit must be an integer in `1..=65536`." }, Stand(n.Span, some));
         return 0;
     }
 
@@ -94,7 +94,7 @@ public sealed partial class WorldChecker {
     static readonly string RunSignature = Signature.Puck(Kind.U32, Kind.Ptr, Kind.Ptr, Kind.Ptr).Text;
     static int Runs(ModuleInterface? face) => face is null ? -1 : Enumerable.Range(0, face.Exports.Count).FirstOrDefault(k => face.Exports[k].Name == "run" && face.Exports[k].Signature.Text == RunSignature, -1);
 
-    /// <summary>Checks an instance inside a node, rejecting modules that declare inputs or a <c>tick</c> block.</summary>
+    /// <summary>Checks a node instance. Its state lives in the node arena, but inputs and ticks require a world.</summary>
     void Within(Syntax i) {
         var aliased = i.Token(TokenKind.Colon) is not null;
         if (Checker.NameOf(i, aliased ? 1 : 0) is { } module && modules.GetValueOrDefault(module) is { } face) {
@@ -120,11 +120,11 @@ public sealed partial class WorldChecker {
             var name = b.TextOf(n);
             var absent = Pools.Select(p => p.Name).Where(p => budget.All(SyntaxKind.BudgetItem).All(x => Checker.NameOf(x, 0) != p));
             if (Pools.All(p => p.Name != name) && Nearest.To(name, absent) is { } near) {
-                Error("W007", n.Span, new($"Unknown pool `{name}` in node budget") { Help = $"Did you mean `{near}`?" }, Replace(n.Span, near));
+                Error("W007", n.Span, new($"Node budget declares `{name}` but lacks required pool `{near}`") { Help = $"Rename `{name}` if misspelled, or add `{near}` separately." }, Replace(n.Span, near));
                 continue;
             }
             if (Bytes(b, amount) is not { } bytes) {
-                Error("W007", b.Span, new($"Invalid `{name}` pool size") { Help = "Use an integer followed by `B`, `KiB`, `MiB`, or `GiB`." }, Stand(b.Span, $"{name} {Pools.FirstOrDefault(p => p.Name == name).Size ?? "1 MiB"}"));
+                Error("W007", b.Span, new($"Invalid `{name}` pool size") { Help = "Use `0` or an integer in `B`, `KiB`, `MiB`, or `GiB` that fits in `u64` bytes." }, Stand(b.Span, $"{name} {Pools.FirstOrDefault(p => p.Name == name).Size ?? "1 MiB"}"));
                 continue;
             }
             if (node.Pools.Any(p => p.Name == name)) {
@@ -141,7 +141,7 @@ public sealed partial class WorldChecker {
         node.Pools.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
     }
 
-    /// <summary>Parses a memory size literal in <c>B</c>, <c>KiB</c>, <c>MiB</c>, or <c>GiB</c>, or returns null if invalid.</summary>
+    /// <summary>Returns the size in bytes or null on invalid input or overflow. Only <c>0</c> may omit the unit.</summary>
     static ulong? Bytes(Syntax b, Token amount) {
         ulong scale = (b.Token(TokenKind.Name, 1) is { } u ? b.TextOf(u) : "") switch {
             "B" => 1, "KiB" => 1 << 10, "MiB" => 1 << 20, "GiB" => 1 << 30, "" when b.TextOf(amount) == "0" => 1, _ => 0,

@@ -51,12 +51,12 @@ public abstract record Ty {
     /// <summary>Borrowed reference to a struct in memory, passed as a pointer in PIR and the ABI.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
 
-    /// <summary>Owner input representing another module instance's state (<c>spec/lang.md §8</c>).</summary>
+    /// <summary>Address of another module instance’s state for owner calls and reads of exported state (<c>spec/lang.md §8</c>).</summary>
     public sealed record Owner(string Module) : Ty { public override string ToString() => Module; }
 
     /// <summary>Read-only (<c>[T]</c>) or writable (<c>&amp;[T]</c>) view over contiguous elements (<c>spec/lang.md §11</c>). When <paramref name="Count"/> is set, the length is static and only the address is passed.</summary>
     public sealed record View(Ty Element, bool Writes, uint? Count = null) : Ty {
-        /// <summary>Maximum byte size of any view (<c>2^32 - 1</c>), so lengths fit in <c>u32</c> and sums of two lengths cannot overflow <c>u64</c>.</summary>
+        /// <summary>Maximum view size in bytes. Length fits the <c>2^32 - 1</c> iteration limit for <c>length(view)</c>, and adding two lengths fits <c>u64</c>.</summary>
         public const long Most = uint.MaxValue;
         public override string ToString() => $"{(Writes ? "&" : "")}[{Element}{(Count is { } n ? $"; {n}" : "")}]";
         public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
@@ -66,13 +66,13 @@ public abstract record Ty {
     /// <summary>Optional value type <c>T?</c>.</summary>
     public sealed record Maybe(Ty Of) : Ty { public override string ToString() => $"{Of}?"; }
 
-    /// <summary>Struct member; its name persists as its saved identity across edits (<c>spec/layout.md §5</c>).</summary>
+    /// <summary>Struct member identified in saves by its name and earlier names (<c>spec/layout.md §5</c>).</summary>
     public sealed record Member(string Name, Ty Type, Seq<string> Was) {
         /// <summary>Explicit default value leaf by leaf; for arrays, either one repeated element or all elements in order.</summary>
         public Seq<Seq<UInt128>>? Start { get; init; }
     }
 
-    /// <summary>Struct declaration. <paramref name="Home"/> is the owning module (empty inside that module, null for built-ins).</summary>
+    /// <summary>Struct identity includes module, name and shape. <c>Home</c> is empty in the declaring module and null for built-ins.</summary>
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
@@ -80,7 +80,7 @@ public abstract record Ty {
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
     }
 
-    /// <summary>Named variant of an enum or flag set.</summary>
+    /// <summary>An enum variant or a flag in a flag set.</summary>
     public sealed record Value(string Name, BigInteger Number, Seq<string> Was) {
         /// <summary>Optional payload type, default payload leaves, and whether payload defaults may be omitted.</summary>
         public Ty? Of { get; init; }
@@ -160,9 +160,9 @@ public abstract record Ty {
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
     public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
-    /// <summary>Gets whether this type is valid for a world seat: a zero-at-rest struct without arrays, or <c>[T?; N]</c>.</summary>
+    /// <summary>Gets whether a seat can supply this zero-initialized struct or an array of optional structs, one per place.</summary>
     public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
-    /// <summary>Gets the state layout descriptor used to identify a seat's command in a plan.</summary>
+    /// <summary>Gets the seat command layout for plan identity. Wraps an array in a struct with one <c>places</c> field.</summary>
     public LayoutDescriptor SeatLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field("places", ToLayout())));
 
     /// <summary>Result structs for <c>add_carry</c> and <c>sub_borrow</c> (<c>spec/lang.md §4</c>).</summary>
@@ -172,7 +172,7 @@ public abstract record Ty {
     /// <summary>Gets the PIR type for primitives, vectors, and addresses, or null for enums and aggregates.</summary>
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;
     public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
-    /// <summary>Gets the single PIR type carrying this value across calls and ABIs (including enum tags).</summary>
+    /// <summary>Gets the single PIR type for this value, including a packed enum of at most eight bytes, or null if none.</summary>
     public PType? Held => this is Enum e ? !e.Holds ? e.Whole : e.Placed.Size <= 8 ? e.WordTypes.First() : null : Pir;
     public bool IsUnknown => this == Unknown;
 
@@ -184,7 +184,7 @@ public abstract record Ty {
         _ when this == Host || this is Ref or Owner => [PType.Ptr],
         View { Count: not null } => [PType.Ptr],
         View => [PType.Ptr, PType.Of(Kind.U64)],
-        // Views use sentinel length uint.MaxValue (or all ones) for none; other optionals carry a bool tag.
+        // An optional view uses ulong.MaxValue for none, beyond every valid length. Other transient optionals add a bool.
         Maybe { Of: View } m => m.Of.Leaves,
         Maybe m => [.. m.Of.Leaves, PType.Bool],
         _ => [],
@@ -212,7 +212,7 @@ public abstract record Ty {
         Plain p => p.Limits is null && p.Type.IsInt, Enum e => e.Set, Array a => a.Element.IsTotal, Record r => r.Members.All(m => m.Type.IsTotal), _ => false,
     };
 
-    /// <summary>Gets whether this type or any nested type is <see cref="Unknown"/>.</summary>
+    /// <summary>Checks for <c>Unknown</c> directly or through arrays, views, optional results and struct members.</summary>
     public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is View v && v.Element.IsBroken) || (this is Maybe m && m.Of.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
 
     /// <summary>Gets all scalar and vector types nested within this type, descending through arrays.</summary>
@@ -271,10 +271,10 @@ public abstract record Ty {
 /// </remarks>
 public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZero = false) {
     public static Range Exactly(BigInteger v) => new(v, v, v != 0);
-    /// <summary>Unconstrained range exceeding the exact result of every operation on both ends.</summary>
+    /// <summary>Fallback interval from -2^256 to 2^256, wide enough for a product of two <c>u128</c> values.</summary>
     public static readonly Range Any = new(-(BigInteger.One << 256), BigInteger.One << 256);
 
-    /// <summary>Returns the full representable range of scalar type <paramref name="t"/>.</summary>
+    /// <summary>Returns the scalar range for <paramref name="t"/> or <see cref="Any"/> for unhandled kinds.</summary>
     public static Range Of(PType t) => t.Kind switch {
         Kind.Bool => new(0, 1),
         _ when t.IsFixed => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
@@ -286,7 +286,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
 
     public static Kind IntOf(PType t) => t.Kind;
 
-    /// <summary>Empty interval representing unreachable code; absorbs operations and satisfies every range check.</summary>
+    /// <summary>Empty interval for unreachable code. Fits any range and contributes nothing to a union.</summary>
     public static readonly Range Nothing = new(1, 0);
     static Range Some(Range r) => r.Low > r.High ? Nothing : r;
 
@@ -305,7 +305,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         BigInteger.Clamp(High, limits.Low, limits.High),
         NotZero && (Low >= 0 || limits.Low < 0) && (High <= 0 || limits.High > 0));
 
-    /// <summary>Returns the range of a carryless product; zero is excluded only when both operands exclude zero.</summary>
+    /// <summary>Bounds an unsigned carryless product. The highest set bit positions add, so two nonzero operands cannot give zero.</summary>
     public static Range Carryless(Range a, Range b) {
         static BigInteger Over(BigInteger x, BigInteger y) => x.IsZero || y.IsZero ? 0 : BigInteger.One << (int)(x.GetBitLength() + y.GetBitLength() - 2);
         return a.IsEmpty || b.IsEmpty ? Nothing : new(Over(a.Low, b.Low), BigInteger.Max(0, (2 * Over(a.High, b.High)) - 1), a.ExcludesZero && b.ExcludesZero);
@@ -319,7 +319,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         return new(BigInteger.Min(BigInteger.Min(w, x), BigInteger.Min(y, z)), BigInteger.Max(BigInteger.Max(w, x), BigInteger.Max(y, z)));
     }
 
-    /// <summary>Returns the exact interval of an integer operation before wrapping or saturation.</summary>
+    /// <summary>Bounds an integer result before wrapping or saturation. Returns <see cref="Any"/> for unsupported cases.</summary>
     public static Range Arith(Arith op, Range a, Range b) => a.IsEmpty || b.IsEmpty ? Nothing : op switch {
         Pir.Arith.Add => new(a.Low + b.Low, a.High + b.High),
         Pir.Arith.Sub => new(a.Low - b.High, a.High - b.Low),
@@ -329,7 +329,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Pir.Arith.Div => Quotients(a, b),
         Pir.Arith.Rem => Remainders(a, b),
         Pir.Arith.And when a.Low >= 0 || b.Low >= 0 => new(0, a.Low >= 0 && b.Low >= 0 ? BigInteger.Min(a.High, b.High) : a.Low >= 0 ? a.High : b.High),
-        // Set bits remain set under OR, preserving negative lower bounds and nonzero status.
+        // OR keeps all set bits, so either operand can guarantee a negative or nonzero result.
         Pir.Arith.Or => new(a.Low >= 0 && b.Low >= 0 ? BigInteger.Max(a.Low, b.Low) : BigInteger.Min(a.Low, b.Low),
             a.High < 0 || b.High < 0 ? -1 : Ones(BigInteger.Max(a.High, b.High)), a.ExcludesZero || b.ExcludesZero),
         Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(BigInteger.Max(a.High, b.High))),
@@ -338,7 +338,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         _ => Any,
     };
 
-    /// <summary>Returns the smallest all-ones bitmask greater than or equal to <paramref name="v"/>.</summary>
+    /// <summary>Returns the smallest all-ones mask covering nonnegative <paramref name="v"/>, or zero for zero.</summary>
     static BigInteger Ones(BigInteger v) => (BigInteger.One << (int)v.GetBitLength()) - 1;
 
     static Range Quotients(Range a, Range b) {

@@ -3,11 +3,11 @@ using System.Text;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Lossless source-text formatter implementing <c>spec/lang.md</c>, "Form".
+/// Formats Puck syntax according to <c>spec/lang.md</c>, "Form".
 /// </summary>
 /// <remarks>
-/// Preserves tokens and wraps lines at the outermost break point (Wadler, "A prettier printer", 1998).
-/// Author choices for open blocks, shared member lines, and single blank lines are kept, so formatting is idempotent.
+/// Adjusts whitespace and trailing commas, reflows doc comments and reindents multiline strings.
+/// Breaks outer groups first (Wadler, "A prettier printer", 1998), keeping open blocks and shared member lines where possible.
 /// </remarks>
 public sealed class Formatter {
     const int Width = 120;
@@ -28,7 +28,7 @@ public sealed class Formatter {
     sealed record Group(Doc Of, bool Open, bool Shared = false) : Doc;
     sealed record Break(string Flat) : Doc;
     sealed record Line(bool Blank) : Doc;
-    /// <summary>End-of-line comment with its preceding spacing and optional start token index of the owning item.</summary>
+    /// <summary>End-of-line comment with a gap of at least two spaces and the start index of any item ending here.</summary>
     sealed record Note(string Text, int Gap, int? First) : Doc;
     /// <summary>Marks the start token index of a member, statement, or function.</summary>
     sealed record Item(int First) : Doc;
@@ -106,7 +106,7 @@ public sealed class Formatter {
         return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.TryGetValue(token, out var first) ? first : null) : null;
     }
 
-    /// <summary>Preserves a trailing comment attached to a dropped final comma.</summary>
+    /// <summary>Keeps a dropped comma’s trailing comment inline unless comments above the comma move it above the closing delimiter.</summary>
     Doc[] Dropped(int comma) => After(comma) is { } note && Over(comma) is null ? [note] : [];
 
     /// <summary>Collects standalone comments above a closing delimiter, including comments attached to a dropped final comma.</summary>
@@ -174,12 +174,12 @@ public sealed class Formatter {
             case SyntaxKind.Conditional: return new Group(Join(Of(parts[0]), Space, Of(parts[1]), new Inner(4, Choice(parts))), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Instead: return new Group(Join(Of(parts[0]), new Inner(4, Join(Between, Of(parts[1]), Space, Of(parts[2])))), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
-                return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // Keep single-argument calls such as `wrap(x)` flat.
+                return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // Avoid breaks just inside parentheses around one positional argument, as in `wrap(x)`.
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
             // Keep trailing comma on a singleton list so it is not parsed as a view type in `claim`.
             case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
                 return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
-            case SyntaxKind.List: return Several(parts, false, !s.Nodes.Any(n => n.Kind == SyntaxKind.Invoke));  // Pack numeric literals; put structs one per line.
+            case SyntaxKind.List: return Several(parts, false, !s.Nodes.Any(n => n.Kind == SyntaxKind.Invoke));  // Pack broken lists unless an element is an invocation, such as a struct constructor.
             case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
         }
         if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {
@@ -291,7 +291,7 @@ public sealed class Formatter {
         /// <summary>Pending trailing comment for the current line.</summary>
         Note? note;
         int line, column;
-        // Track each item's start line separately so a trailing /// on the last statement moves above the item, not the statement.
+        // A trailing /// after a function's closing brace belongs above the function if it overflows, not above its last statement.
         readonly Dictionary<int, (int Line, int Indent)> starts = [];
         int? begins;
         bool written;
@@ -428,7 +428,7 @@ public sealed class Formatter {
                     case Word w: left -= w.Text.Length; break;
                     case BlockText: return false;
                     case Note n when shared && n.Text.StartsWith("///", StringComparison.Ordinal): return left >= n.Gap + n.Text.Length;
-                    case Note: ended = true; break;  // Only a comma may precede a trailing comment.
+                    case Note: ended = true; break;  // Only a comma can still fit before the pending comment.
                     case LastComma when !flat: left--; break;
                     case Run r:
                         for (var k = r.Parts.Count - 1; k >= 0; k--) { next.Push((flat, r.Parts[k])); }

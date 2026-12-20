@@ -9,10 +9,10 @@ namespace Puck.Compiler;
 
 /// <summary>Discovers, reads, and writes source files and content-addressed build artifacts.</summary>
 public static class Files {
-    /// <summary>Returns all <c>.puck</c> files under <paramref name="paths"/>, sorted and deduplicated.</summary>
+    /// <summary>Returns explicit files and recursive <c>.puck</c> matches from directories, sorted and deduplicated by full path.</summary>
     public static List<string> Given(IEnumerable<string> paths) => [.. paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.puck", SearchOption.AllDirectories) : [p]).Select(Path.GetFullPath).Distinct().Order(StringComparer.Ordinal)];
 
-    /// <summary>Returns the given source files plus transitively imported standard-library modules not overridden locally.</summary>
+    /// <summary>Adds missing standard imports. Imports of newly loaded standard modules still resolve to standard files so the session can detect local name conflicts.</summary>
     public static List<string> Find(IEnumerable<string> paths) {
         var files = Given(paths);
         if (Programs.Standard is not { } standard) return files;
@@ -37,7 +37,7 @@ public static class Files {
         return files;
     }
 
-    /// <summary>Returns the deepest directory containing all paths in <paramref name="files"/>.</summary>
+    /// <summary>Returns a common directory for files on one volume, or the working directory for an empty list.</summary>
     public static string Root(IReadOnlyList<string> files) {
         var root = files.Count == 0 ? Environment.CurrentDirectory : Path.GetDirectoryName(files[0])!;
         while (files.Any(f => !f.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal)) && Path.GetDirectoryName(root) is { } up) {
@@ -46,7 +46,7 @@ public static class Files {
         return root;
     }
 
-    /// <summary>Reads <paramref name="file"/> with shared read/write/delete access so editor saves are never blocked.</summary>
+    /// <summary>Reads UTF-8 with shared read, write and delete access. Rejects invalid encoding or an oversized source.</summary>
     public static Source Read(string root, string file) {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var path = Path.GetRelativePath(root, file).Replace('\\', '/');
@@ -71,7 +71,7 @@ public static class Files {
         }
     }
 
-    /// <summary>Writes artifacts atomically to <c>o/&lt;hash&gt;</c> and world plan hashes to <c>w/&lt;world&gt;</c> (<c>spec/channel.md §4</c>).</summary>
+    /// <summary>Writes missing objects by digest (default <c>o/</c>, <c>spec/channel.md §4</c>), then optionally publishes plan hashes under <c>w/</c>. Each rename is atomic separately.</summary>
     public static void Write(string directory, Compiled c, string folder = "o", bool publish = true) {
         foreach (var (hash, bytes) in c.Products) Put(Path.Combine(directory, folder), bytes, hash);
         if (publish && c.Worlds.Count > 0) {
@@ -124,7 +124,7 @@ public static class Files {
         return session;
     }
 
-    /// <summary>Loads the latest plan and referenced layouts written for <paramref name="world"/> in <paramref name="directory"/>, or null if absent.</summary>
+    /// <summary>Loads the plan and layouts for <paramref name="world"/>, returning null only for a missing head. Object reads and decoding can fail.</summary>
     public static WorldProduct? Load(string directory, string world) {
         var head = Path.Combine(directory, "w", world);
         if (!File.Exists(head)) {
@@ -141,7 +141,7 @@ public static class Files {
         var plan = Plan.Decode(Object(name));
         var layouts = plan.Blocks.Select(b => b.Layout).Concat(plan.Seats.Select(s => s.Layout)).Concat(plan.Ports.Select(p => p.Layout)).Concat(plan.Exports.Select(e => e.Layout)).Distinct()
             .ToDictionary(d => d, d => LayoutDescriptor.Decode(Object(d.ToString())));
-        // Recover each instance's module name from its image's interface header.
+        // Try to recover a name from the binding interface. An implementation can bind by its contract name.
         string? Module(Block b) {
             try {
                 return ModuleInterface.NameIn(Object(Pkm.Decode(Object(plan.Code[(int)b.Code].Image.ToString())).Interface.ToString()));
@@ -154,7 +154,7 @@ public static class Files {
     }
 }
 
-/// <summary>Resident file watcher that recompiles and composes plans on each save, keeping the previous running plan on failure.</summary>
+/// <summary>Coalesces file changes and recomposes in one session. Compile errors prevent publication, but documentation and example diagnostics do not.</summary>
 public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Func<Compiled, bool>? publish = null) {
     readonly Session session = active ?? Files.Resume(output, shelf);
     readonly Trials trials = new();
@@ -173,7 +173,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         try {
             Rebuild(0);
             var count = Math.Max(sources.Count, Files.Given(paths).Count);
-            log($"Watching {count} {(count == 1 ? "file" : "files")} under {root}");
+            log($"Watching source changes ({count} {(count == 1 ? "file" : "files")}, paths relative to {root})");
             if (publish is not null) new Thread(Warm) { IsBackground = true }.Start(sources.Values.ToList());
             // Mounted trees (notably WSL Windows drives) can drop change notifications; poll every 500 ms on Linux.
             while (!stop.IsCancellationRequested) {
@@ -189,9 +189,9 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         }
     }
 
-    /// <summary>Pre-warms the compiler JIT at low priority alongside a playing world when initial artifacts came from the shelf.</summary>
+    /// <summary>Warms the JIT during play with up to three low-priority compiles without the shelf. A nonempty edit requests cancellation.</summary>
     void Warm(object? inputs) {
-        if (OperatingSystem.IsLinux()) _ = setpriority(0, 0, 10);   // Applies to this thread only; .NET ignores ThreadPriority on Linux.
+        if (OperatingSystem.IsLinux()) _ = setpriority(0, 0, 10);   // Request lower priority for this Linux thread only.
         else Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
         try {
             for (var i = 0; i < 3; i++) new Session().Compile((List<Source>)inputs!, true, new Stages(warming.Token));
@@ -240,13 +240,13 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
                 return 0;
             });
         } catch (FileNotFoundException) {
-            return;  // File was replaced or deleted; the next event triggers a rescan.
+            return;  // A missing file may reappear on a later scan.
         } catch (IOException) {
             Thread.Sleep(5);
-            changes.TryAdd(Stopwatch.GetTimestamp());  // File is still being written; retry shortly.
+            changes.TryAdd(Stopwatch.GetTimestamp());  // Retry a possibly transient I/O error.
             return;
         } catch (Refusal r) {
-            log($"Error: {r.Message}; {(session.Running.Count == 0 ? "nothing is running yet" : "the running version is unchanged")}");
+            log($"Error: {r.Message}; {(session.Running.Count == 0 ? "no plans accepted yet" : "previous plans unchanged")}");
             return;
         }
         // Ignore empty snapshots caused by observing an in-place save between truncation and write.
@@ -266,7 +266,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         var result = session.Compile(inputs, true, stages);
         foreach (var d in result.Remarks.Concat(result.Words).Concat(result.Diagnostics)) log(d.ToString());
         if (!result.Succeeded) {
-            log($"{names}: {result.Diagnostics.Count} {(result.Diagnostics.Count == 1 ? "error" : "errors")} ({stages}); {(session.Running.Count == 0 ? "nothing is running yet" : "the running version is unchanged")}");
+            log($"{names}: {result.Diagnostics.Count} {(result.Diagnostics.Count == 1 ? "error" : "errors")} ({stages}); {(session.Running.Count == 0 ? "no plans accepted yet" : "previous plans unchanged")}");
             return;
         }
         if (publish != null) {
@@ -283,9 +283,9 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var elapsed = DateTime.UtcNow - saved;
         var sinceSave = seen == 0 || saved == DateTime.MinValue || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
-        log($"{names}: rebuilt {(result.Rebuilt.Count == 0 ? "nothing" : string.Join(", ", result.Rebuilt))} in {Ms(total)} ms{sinceSave} ({stages})");
+        log($"{names}: published in {output}, changed products: {(result.Rebuilt.Count == 0 ? "none" : string.Join(", ", result.Rebuilt))}, {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
-            log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $" (switch will drop {string.Join(", ", w.Dropped)})")}");
+            log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $" (switch may drop {string.Join(", ", w.Dropped)})")}");
         }
         // Run examples after publishing so they do not delay the running world.
         var tried = Stopwatch.GetTimestamp();

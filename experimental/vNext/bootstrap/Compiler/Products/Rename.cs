@@ -7,7 +7,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>Renames symbols across all loaded programs using checker-resolved references, aborting if machine code changes.</summary>
+/// <summary>Renames symbols using resolved references and text matches in comments. Rejects detected changes to code or shader bytes.</summary>
 public sealed partial class ReferencePages {
     readonly Dictionary<string, (Source Source, HashSet<(Span At, string Text)> Edits)> changed = new(StringComparer.Ordinal);
 
@@ -42,7 +42,7 @@ public sealed partial class ReferencePages {
             say($"'{now}' is not a valid identifier; use 'puckc move' to move declarations between modules");
             return 1;
         }
-        // Keep interface declarations and all implementing modules renamed together.
+        // Rename matching module items in the interface and its implementations together.
         var also = of.Path.Length < 2 ? [] : made.pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
         if (of.Path.Length == 3 && made.Saved(of) && of.Page.In.Any(u => Is(of, u.Name) && u.From.Syntax.Child(SyntaxKind.Migrate) is { } m && m.Span.Start <= u.Name.At.Start && u.Name.At.End <= m.Span.End)) {
             say($"Rename canceled: changing '{of.Text}' would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.");
@@ -53,7 +53,7 @@ public sealed partial class ReferencePages {
             foreach (var n in made.Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) made.Renamed(n, now);
         }
         if (!made.Written(root, $"{of.Text} -> {now}", of, now, say)) return 1;
-        say($"Run: puckc rename {(made.Placed(asked) is null ? of.Text : asked)} {now}");
+        say($"Refactoring (paths omitted): puckc rename {(made.Placed(asked) is null ? of.Text : asked)} {now}");
         return 0;
     }
 
@@ -167,7 +167,7 @@ public sealed partial class ReferencePages {
         }
     }
 
-    /// <summary>Renames the trailing segment of backticked paths matching <paramref name="paths"/> inside comments under <paramref name="item"/>.</summary>
+    /// <summary>Renames matching backticked paths in single-line comments preceding or inside <paramref name="item"/>.</summary>
     void Commented(Page p, Syntax item, string[] paths, string now) {
         var tree = p.Syntax.Tree;
         for (var i = item.First; i < item.End; i++) {
@@ -186,7 +186,7 @@ public sealed partial class ReferencePages {
         }
     }
 
-    /// <summary>Returns whether <paramref name="n"/> is persisted in world state, where names serve as saved identity (<c>spec/layout.md §5</c>).</summary>
+    /// <summary>Estimates whether a field, member or variant belongs to state in a loaded world (<c>spec/layout.md §5</c>).</summary>
     bool Saved(Named n) {
         var played = tops.Where(t => t.Kind == SyntaxKind.World).SelectMany(w => w.All(SyntaxKind.Instance)).Select(i => Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)).ToHashSet();
         bool Holds(Ty t) => t switch { Ty.Record r => (r.Home is "" or null ? null : r.Home, r.Name) is var (home, name) && name == n.Path[1] && (home ?? n.Page.Name) == n.Page.Name || r.Members.Any(m => Holds(m.Type)), Ty.Enum e => e.Name == n.Path[1], Ty.Array a => Holds(a.Element), _ => false };
@@ -206,7 +206,7 @@ public sealed partial class ReferencePages {
         foreach (var (file, source) in next) File.WriteAllText(Path.Combine(root, file), source.Text, new UTF8Encoding(false));
     }
 
-    /// <summary>Recompiles affected programs, verifies identical machine code, and writes modified files (or aborts without writing).</summary>
+    /// <summary>Checks affected programs and compares available code digests before writing. A later I/O failure can leave partial changes.</summary>
     bool Written(string root, string what, Named of, string now, Action<string> say) {
         var next = Edited();
         var touched = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).ToList();
@@ -214,7 +214,7 @@ public sealed partial class ReferencePages {
         Checker.Nameless.Value = true;
         Parallel.For(0, touched.Count, i => {
             var now = new Session().Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
-            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"machine code changed for '{name}'" : null;
+            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"compiled bytes changed for '{name}'" : null;
         });
         if (why.FirstOrDefault(w => w is not null) is { } no) {
             say($"Refused (no files written): {what}\n{no}");
@@ -234,7 +234,7 @@ public sealed partial class ReferencePages {
             say($"  renamed {file} to {moved}");
         }
         Save(root, next);
-        say($"{what}: updated {changed.Values.Sum(c => c.Edits.Count)} {(changed.Values.Sum(c => c.Edits.Count) == 1 ? "place" : "places")} in {changed.Count} {(changed.Count == 1 ? "file" : "files")}; machine code unchanged across {touched.Count} {(touched.Count == 1 ? "program" : "programs")}");
+        say($"{what}: updated {changed.Values.Sum(c => c.Edits.Count)} {(changed.Values.Sum(c => c.Edits.Count) == 1 ? "place" : "places")} in {changed.Count} {(changed.Count == 1 ? "file" : "files")} under {root}: {string.Join(", ", next.Keys)}. No difference in compared code or shader bytes across {touched.Count} {(touched.Count == 1 ? "program" : "programs")}");
         // Report textual occurrences in docs and laws for manual review.
         var old = of.Path.Length is 2 or 1 ? of.Path[^1] : null;
         foreach (var page in old is null ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
@@ -247,7 +247,7 @@ public sealed partial class ReferencePages {
         return true;
     }
 
-    /// <summary>Computes per-module SHA-256 hashes over emitted machine code and shaders.</summary>
+    /// <summary>Hashes image text and constants or available executable bytes, plus shaders, in source order. An entryless program can use standalone code and tables.</summary>
     static IEnumerable<(string Name, string Code)> Codes(Compiled c) => c.Modules.Values.OrderBy(m => m.Symbol!.Source.Path, StringComparer.Ordinal).ThenBy(m => m.Symbol!.Syntax.Span.Start).Select(m => {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         if (m.Code is { } image) {
@@ -258,7 +258,7 @@ public sealed partial class ReferencePages {
                 try {
                     var program = Builder.Executable(m, c.Modules, platform);
                     hash.AppendData(platform == ExecutablePlatform.Windows ? PeWriter.Write(program) : ElfWriter.Write(program));
-                } catch (Refusal) { }  // Target platform does not match these OS-specific sources.
+                } catch (Refusal) { }  // Skip refused links, including incompatible OS targets.
             }
         } else if (c.Modules.Values.All(x => x.Symbol!.Entry is null)) {
             var code = X64.Linker.Compile(m.Pir!, [.. m.Pir!.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f.Name)], true, m.Pir.Externals.FirstOrDefault(e => e.Convention != Convention.Puck)?.Convention);

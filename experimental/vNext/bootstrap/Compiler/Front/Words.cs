@@ -16,9 +16,9 @@ public sealed partial class Words {
     /// <summary>Documentable targets keyed by first token index and by last token index.</summary>
     readonly Dictionary<int, Place> above = [], beside = [];
 
-    /// <summary>Checks all <c>///</c> doc comments in <paramref name="tree"/>.</summary>
+    /// <summary>Checks <c>///</c> blocks outside regions affected by parser recovery in <paramref name="tree"/>.</summary>
     /// <param name="faces">Module interfaces by name, with null entries for modules that failed to check.</param>
-    /// <param name="mention">Optional callback receiving each resolved non-local doc reference and its owning module.</param>
+    /// <param name="mention">Receives the containing module and each recorded reference to a local or imported declaration.</param>
     public static void Check(Tree tree, IReadOnlyDictionary<string, ModuleInterface?> faces, Diagnostics diagnostics, Action<string, Reference>? mention = null) {
         if (tree.Source.Text.Contains("///", StringComparison.Ordinal)) {
             new Words(tree, faces, diagnostics, mention).Check();
@@ -101,7 +101,7 @@ public sealed partial class Words {
     [GeneratedRegex(@"""(?:[^""\\]|\\.)*""|(?<![\w.])(?<name>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?!\s*=[^=]|\w)")] private static partial Regex Name();
     [GeneratedRegex(@"(?<![\w/:.`-])(?<name>(?:[A-Za-z_]\w*\.)*[A-Za-z]\w*_\w+)(?![\w/`])")] private static partial Regex Underscored();
 
-    /// <summary>Checks identifiers inside backticks and flags unquoted underscored identifiers in one doc comment block.</summary>
+    /// <summary>Checks names inside backtick spans, which can cross lines, and flags unquoted words containing underscores.</summary>
     void Read(Place place, List<Span> lines) {
         var code = false;
         foreach (var line in lines) {
@@ -113,7 +113,7 @@ public sealed partial class Words {
                 if (!code) {
                     foreach (var g in Underscored().Matches(part).Select(m => m.Groups["name"]).Where(g => !Free(g.Value))) {
                         var known = Known(place, g.Value.Split('.'));
-                        diagnostics.Add("D003", tree.Source, new Span(from + g.Index, from + g.Index + g.Length), new($"Code identifier `{g.Value}` is missing backticks in doc comment") { Help = known ? $"Wrap `{g.Value}` in backticks." : $"Wrap `{g.Value}` in backticks if it is code, or write it in plain words." },
+                        diagnostics.Add("D003", tree.Source, new Span(from + g.Index, from + g.Index + g.Length), new($"Possible code identifier `{g.Value}` lacks backticks in doc comment") { Help = known ? $"Wrap `{g.Value}` in backticks." : $"Wrap `{g.Value}` in backticks if it is code, or write it in plain words." },
                             new Edit(new Span(from + g.Index, from + g.Index + g.Length), known ? $"`{g.Value}`" : g.Value.Replace('_', ' '), known ? Trust.Fix : Trust.Suggestion));
                     }
                 } else if (part.Contains(' ') || !part.Contains('/')) {  // Skip file paths such as a/b.
@@ -124,14 +124,14 @@ public sealed partial class Words {
                         }
                         var near = Nearest.To(g.Value, Near(place));
                         diagnostics.Add("D002", tree.Source, new Span(from + g.Index, from + g.Index + g.Length),
-                            new($"Unknown name `{g.Value}` in doc comment") { Name = g.Value.Split('.')[^1], Note = "Doc comments may reference parameters, local declarations, imported names, or language items.", Help = near is null ? "Check the spelling or remove the backticks if this is prose." : $"Did you mean `{near}`?" },
+                            new($"Unknown name `{g.Value}` in doc comment") { Name = g.Value.Split('.')[^1], Note = "Doc comments may reference parameters, members, module declarations, imports or language items.", Help = near is null ? "Check the spelling or remove the backticks if this is prose." : $"Did you mean `{near}`?" },
                             near is not null ? new Edit(new Span(from + g.Index, from + g.Index + g.Length), near) : new Edit(new Span(from - 1, from + part.Length + 1), part.Replace('_', ' '), Trust.Placeholder));
                     }
                 }
                 from += part.Length + 1;
                 code = !code;
             }
-            code = !code;  // Backtick spans do not cross line breaks.
+            code = !code;  // Undo the toggle after the last part. A line break does not close a backtick span.
         }
     }
 

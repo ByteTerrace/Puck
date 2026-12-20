@@ -27,13 +27,13 @@ public sealed class Tree(Source source, Token[] tokens) {
     internal readonly List<int> Children = [];
 
     public Source Source { get; } = source;
-    /// <summary>Spans where the parser lost synchronization, from the failing item or statement to the next valid boundary.</summary>
+    /// <summary>Spans affected by parser recovery, including individual malformed numeric tokens.</summary>
     internal readonly List<Span> Lost = [];
     /// <summary>Corrected keywords substituted for misspelled tokens, keyed by token start offset.</summary>
     internal readonly Dictionary<int, string> Meant = [];
     /// <summary>Spans of malformed code where only the first diagnostic is reported.</summary>
     internal readonly List<Span> Muddled = [];
-    /// <summary>Token indices for duplicate tokens that remain in the text but are skipped semantically.</summary>
+    /// <summary>Token indices skipped by <see cref="Syntax.Token"/> and <see cref="Syntax.Operator"/> but retained in the source.</summary>
     internal readonly HashSet<int> Doubled = [];
     public IReadOnlyList<Token> Tokens => tokens;
     internal Token TokenAt(int i) => tokens[i];
@@ -133,7 +133,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     /// <summary>Gets whether this function is declared <c>positional</c>.</summary>
     public bool Positional => Token(TokenKind.Name, Exported ? 1 : 0) is { } t && TextOf(t) == "positional";
 
-    /// <summary>Returns whether a direct token child equals <paramref name="word"/>.</summary>
+    /// <summary>Returns whether a direct name token spells <paramref name="word"/> after keyword correction.</summary>
     public bool Has(string word) {
         foreach (var c in ChildIds) {
             if (c >= 0 && Tree.TokenAt(c) is { Kind: TokenKind.Name } t && TextOf(t) == word) {

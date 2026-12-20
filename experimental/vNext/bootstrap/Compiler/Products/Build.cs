@@ -50,18 +50,18 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public IReadOnlyDictionary<string, Digest> Bodies { get; init; } = new Dictionary<string, Digest>();
     /// <summary>Full build key covering all inputs that produced this module (<c>spec/plan.md §1</c>).</summary>
     public Digest BuildKey { get; init; }
-    /// <summary>Text-only key used for session lookups before revalidating cross-module queries (<see cref="Doors"/>).</summary>
+    /// <summary>Session lookup key before revalidating queries. Includes source and applicable contract and migration inputs.</summary>
     internal Digest TextKey { get; init; }
     /// <summary>Encoded artifacts (image, interface, layouts, shaders) keyed by content digest.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>Lowered PIR module. Source spans may be stale in long-lived sessions after comment-only edits; <c>ask</c> compiles fresh.</summary>
     public Module? Pir { get => field ??= LatePir?.Invoke(); init; }
-    /// <summary>Loadable module image, or null when the module imports OS libraries directly (<c>spec/image.md §1</c>).</summary>
+    /// <summary>Loadable image, or null for a module with non-Puck externals, which must be linked into an executable (<c>spec/image.md §1</c>).</summary>
     public Pkm? Code { get => field ??= LateCode?.Invoke(); init; }
     /// <summary>Type-checked module symbol used to locate composer errors in source.</summary>
     public ModuleSymbol? Symbol { get => symbol ??= LateSymbol?.Invoke(); init => symbol = value; }
     ModuleSymbol? symbol;
-    /// <summary>Returns whether this product was compiled from <paramref name="of"/>.</summary>
+    /// <summary>Returns whether the currently materialized symbol is <paramref name="of"/> without invoking the lazy checker.</summary>
     internal bool Was(ModuleSymbol of) => symbol == of;
     /// <summary>Source file this product was built from.</summary>
     internal Source? Source { get; init; }
@@ -71,11 +71,11 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     internal IReadOnlyList<(string Question, Digest Answer)> Calls { get; init; } = [];
     /// <summary>Cached constant-evaluation results.</summary>
     internal IReadOnlyDictionary<(Digest Body, string Given), System.Numerics.BigInteger[][]>? Answers { get; init; }
-    /// <summary>Checked module containing synthesized example functions, or null if none exist.</summary>
+    /// <summary>Checked module with test functions, or null when absent or already covered by cached results.</summary>
     public ModuleSymbol? Examples { get; init; }
     /// <summary>Cross-module queries recorded while checking examples.</summary>
     internal IReadOnlyList<(string Question, Digest Answer)> ExamplesAsked { get; init; } = [];
-    /// <summary>Normalized token string of the <c>migrate</c> block, recorded by plans so each migration runs once (<c>spec/plan.md §6</c>).</summary>
+    /// <summary>Normalized <c>migrate</c> tokens used to derive a per-instance completion marker in the plan (<c>spec/plan.md §6</c>).</summary>
     internal string? Migrated { get; init; }
     /// <summary>Informational diagnostic explaining why a <c>migrate</c> block does not run.</summary>
     internal Diagnostic? Remark { get; init; }
@@ -91,7 +91,7 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public IReadOnlySet<string> Takes { get; init; } = new HashSet<string>();
     public bool Allows(ModuleProduct m) => !m.Interface.Raw || m.Name == Name || Takes.Contains(m.Name);
 
-    /// <summary>Gets whether this module's functions may be inlined into callers (false for raw modules, interface implementations, and modules declaring cells).</summary>
+    /// <summary>Whether callers may include these bodies. Raw modules, interface implementations, shared cells and dependencies that must stay separate prevent this.</summary>
     internal bool Travels { get; init; }
 
     /// <summary>Returns reachable modules once each in DFS import order.</summary>
@@ -154,7 +154,7 @@ public static class Builder {
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
-        // Place `begin` and `migrate` after public exports because only the composer invokes them.
+        // Keep `begin` and `migrate` after public exports so only plan operations refer to those ordinals.
         string[] hidden = [.. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         string[] roots = [.. exported, .. hidden];
         var hollow = Hollowed(pir);
@@ -169,7 +169,7 @@ public static class Builder {
         var code = before is not null && before.MachineKey == machineKey ? before.Machine! : shelf?.Take("machine", machineKey) is { } kept ? Records.Machine(kept) : Compiled();
         // The declaration fixes the binding hash. The module still reports its own raw status.
         var face = implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented);
-        // Compile one SPIR-V module per shader stage with all calls inlined (plans do not bind shaders).
+        // Link each shader stage with its callees, including imports. Plans cannot bind shader calls at runtime.
         var shaders = new Dictionary<Digest, byte[]>();
         byte[] Shader(string stage) {
             if (!shaders.TryGetValue(bodies[stage], out var made)) {
@@ -224,7 +224,7 @@ public static class Builder {
         p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages) };
 
     static bool Travels(External e, IReadOnlyDictionary<string, ModuleProduct> below) => e.Convention == Convention.Puck && below.GetValueOrDefault(e.Library) is { Travels: true };
-    /// <summary>Returns the callee body digest from <paramref name="below"/>, or null for declared-interface imports.</summary>
+    /// <summary>Returns the callee body digest if available, or null for an unknown library or symbol.</summary>
     internal static Digest? BodyOf(External e, IReadOnlyDictionary<string, ModuleProduct> below) =>
         below.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
 
@@ -263,7 +263,7 @@ public static class Builder {
     public static ExecutableImage Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
         var reached = ModuleProduct.Reach([program.Name], name => name == program.Name ? program : all[name]);
         foreach (var m in reached) {
-            Require.That(program.Allows(m), "W013", $"Program `{program.Name}` does not allow raw module `{m.Name}`; add `{m.Name}` to its `takes` list or use views instead");
+            Require.That(program.Allows(m), "W013", $"Program `{program.Name}` does not allow raw module `{m.Name}`. Review its raw operations or use a module that requires no raw access");
         }
         var modules = reached.Select(m => m.Pir!).ToList();
         var windows = platform == ExecutablePlatform.Windows;
@@ -276,7 +276,7 @@ public static class Builder {
         foreach (var e in modules.SelectMany(m => m.Externals).Where(e => e.Convention is not (Convention.Puck or Convention.C) && e.Convention != convention)) {
             throw new Refusal("ABI03", $"Function `{e.Name}` uses calling convention `{e.Convention.ToString().ToLowerInvariant()}`, but {platform} requires `{convention.ToString().ToLowerInvariant()}`");
         }
-        // All bindings in a standalone executable are static, so cross-module calls inline directly.
+        // The executable fixes bindings between Puck modules, so the inliner can consider cross-module calls.
         var whole = Linker.Merge([main, .. modules.Skip(1)]);
         whole = Inliner.Run(whole, ["entry", .. whole.Externals.Where(e => e.Symbol == symbol).Select(e => e.Name)]);
         return Linker.Executable(Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention), platform);

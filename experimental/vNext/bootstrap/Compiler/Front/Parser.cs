@@ -4,8 +4,7 @@ namespace Puck.Compiler;
 /// Recursive-descent parser for Puck (<c>spec/lang.md</c>) using precedence climbing for expressions (Clarke 1986).
 /// </summary>
 /// <remarks>
-/// Recovers by single-token insertion/deletion or skipping to the next item. Every loop advances or exits, so parsing
-/// always terminates without throwing.
+/// Recovers by inserting or deleting one token or skipping to the next item. Recovery loops must consume a token or exit.
 /// </remarks>
 public sealed class Parser {
     /// <summary>Keywords forbidden as declaration names because expressions or statements begin or continue with them.</summary>
@@ -35,7 +34,7 @@ public sealed class Parser {
     bool Lost => lostFrom >= 0;
     /// <summary>Expected indentation column for statements in the current block.</summary>
     int column;
-    /// <summary>Unmatched open brace count for the current item; used to infer missing closing braces from indentation.</summary>
+    /// <summary>Opening minus closing braces for the item, adjusted during recovery. Positive values enable indentation checks.</summary>
     int skew;
 
     Parser(Source source, Diagnostics diagnostics) {
@@ -61,7 +60,7 @@ public sealed class Parser {
 
     int Column(int token) => tokens[token].Start - (source.Text.LastIndexOf('\n', Math.Max(0, tokens[token].Start - 1), Math.Max(0, tokens[token].Start)) + 1);
 
-    /// <summary>Resynchronizes when a line starts at the expected indentation <paramref name="column"/>.</summary>
+    /// <summary>Tries to resume at a name starting a line at the expected indentation.</summary>
     void Resume(int column) {
         Clear();
         (unit, this.column) = (at, column);
@@ -104,7 +103,7 @@ public sealed class Parser {
     TokenKind KindAt(int ahead) => at + ahead < tokens.Length ? tokens[at + ahead].Kind : TokenKind.End;
     string Word => tokens[at].Kind != TokenKind.Name ? "" : tree.Meant.Count > 0 && tree.Meant.TryGetValue(tokens[at].Start, out var meant) ? meant : source.Slice(tokens[at].Span);
     bool Is(string word) => Word == word;
-    /// <summary>Gets whether a <c>module</c>, <c>interface</c>, <c>world</c>, or <c>node</c> begins here.</summary>
+    /// <summary>Gets whether <c>raw module</c> begins here.</summary>
     bool StartsRaw => Is("raw") && KindAt(1) == TokenKind.Name && source.Slice(tokens[at + 1].Span) == "module";
     bool StartsTop => StartsRaw || Tops.Contains(Word);
 
@@ -115,7 +114,7 @@ public sealed class Parser {
 
     /// <summary>Returns the start token of the statement or line potentially tainted by a syntax error.</summary>
     int Questioned() {
-        // An indented line continues the previous one; inside a line, only tokens in the open block are tainted.
+        // Walk back over more deeply indented lines, stopping at the current item's start or an inline block opener.
         var first = unit;
         while (first > item && !(BeginsLine(first) && Column(first) <= column) && (BeginsLine(unit) || tokens[first - 1].Kind != TokenKind.OpenBrace)) {
             first--;
@@ -123,7 +122,7 @@ public sealed class Parser {
         return first;
     }
 
-    /// <summary>Returns whether a lexer error occurred on or after <paramref name="first"/> within the current line.</summary>
+    /// <summary>Checks for a lexer error from token <paramref name="first"/> through the end of the current line.</summary>
     bool Wrong(int first) {
         if (wrong.Count == 0) {
             return false;
@@ -148,7 +147,7 @@ public sealed class Parser {
         Take();
     }
 
-    /// <summary>Skips the first token when a keyword or identifier is duplicated on the same line.</summary>
+    /// <summary>Skips the first of two identical names on a line if reserved or followed by likely declaration or statement syntax.</summary>
     void Once() {
         if (Kind == TokenKind.Name && Again(at + 1) && Reserved.Contains(Word)) {
             Drop();
@@ -165,7 +164,7 @@ public sealed class Parser {
             return false;
         }
         if (near != Word) {
-            Tell("S004", tokens[at].Span, $"Expected {expected}, found `{source.Slice(tokens[at].Span)}`; did you mean `{near}`?", new Edit(tokens[at].Span, near));
+            Tell("S004", tokens[at].Span, $"Expected {expected}, found `{source.Slice(tokens[at].Span)}`. Did you mean `{near}`?", new Edit(tokens[at].Span, near));
             tree.Meant[tokens[at].Start] = near;
         }
         return true;
@@ -250,7 +249,7 @@ public sealed class Parser {
 
     bool Expect(TokenKind kind, string text) {
         if (Kind == kind) {
-            // Non-expression integers (rate, bound, budget sizes) forbid type suffixes.
+            // Numbers read directly by Expect (rates, node limits and budgets) forbid type suffixes.
             if (kind == TokenKind.Number && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
                 var behind = new Span(tokens[at].Span.Start + digits, tokens[at].Span.End);
                 Tell("L002", behind, $"Type suffix `{number[digits..]}` is not allowed on this integer", new Edit(behind, ""));
@@ -348,7 +347,7 @@ public sealed class Parser {
         tree.Nodes.Add(new Tree.Node(SyntaxKind.File, start, pending.Count, 0, tokens.Length));
     }
 
-    /// <summary>Skips unexpected tokens until <paramref name="stop"/> holds at brace depth 0, suggesting the nearest keyword or deleting the span.</summary>
+    /// <summary>Skips to an item, EOF, or a stop token or closing brace at depth zero. Suggests a keyword or marks the span for deletion.</summary>
     void Skip(string expected, string[] words, Func<bool> stop) {
         var m = Mark();
         var first = tokens[at].Span;
@@ -429,7 +428,7 @@ public sealed class Parser {
             if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["every"]) is not null) && !BeginsLine(at + 1)) {
                 // Disambiguate misspelled `export` vs `import` from the following keyword.
                 var exports = source.Slice(tokens[at + 1].Span) is "const" or "struct" or "enum" or "set" or "state" or "fn" or "positional";
-                Slip("a module item (`input`, `state`, `const`, `tick`, `pass`, `fn`, ...)", [.. Items.Where(i => i != (exports ? "import" : "export")), .. Tops]);
+                Slip("a module item", [.. Items.Where(i => i != (exports ? "import" : "export")), .. Tops]);
                 if (StartsTop) {
                     break;
                 }
@@ -490,7 +489,7 @@ public sealed class Parser {
                 default:
                     // Tokens remaining on the line of an item without braces likely belonged to it.
                     var goes = !Lost && at > 0 && !BeginsLine(at) && tokens[at - 1].Kind != TokenKind.CloseBrace;
-                    Skip("a module item (`input`, `state`, `const`, `tick`, `pass`, `fn`, ...)", [.. Items, .. Tops], () => Items.Contains(Word) || StartsTop);
+                    Skip("a module item", [.. Items, .. Tops], () => Items.Contains(Word) || StartsTop);
                     if (goes) {
                         lostFrom = Math.Min(lostFrom, tokens[item].Start);
                     }
@@ -542,7 +541,7 @@ public sealed class Parser {
         }
     }
 
-    /// <summary><c>where</c> is contextual, recognized only after a function return type and before a type parameter name.</summary>
+    /// <summary>Recognize contextual <c>where</c> before a name, including after a parameter list with no result type.</summary>
     bool StartsWhere => Is("where") && KindAt(1) == TokenKind.Name;
 
     /// <summary>Parses a generic constraint clause such as <c>where T in whole</c> or <c>where T in u32, u64</c>.</summary>
@@ -564,7 +563,7 @@ public sealed class Parser {
         DeclaredName(what, example);
     }
 
-    /// <summary>Parses a <c>retired</c> declaration listing removed field or member names.</summary>
+    /// <summary>Parses a <c>retired</c> declaration reserving former field or member names against reuse.</summary>
     bool Retired(string what) {
         if (!Is("retired") || KindAt(1) != TokenKind.Name) {
             return false;
@@ -611,7 +610,7 @@ public sealed class Parser {
         Close(m, SyntaxKind.Error);
     }
 
-    /// <summary>Returns whether a module item keyword starts here, indicating a missing closing brace.</summary>
+    /// <summary>Detects a possible module item or top-level declaration where a closing brace may be missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
         && (KindAt(1) == TokenKind.Name && Word is not ("example" or "every") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "begin" or "tick" or "migrate" or "example") || BeginsItem(at);
 
@@ -724,7 +723,7 @@ public sealed class Parser {
     void Foreign() {
         var m = Mark();
         Take();
-        DeclaredName("the calling convention (`win64`, `sysv`, or `puck`)", "win64");
+        DeclaredName("the calling convention (`c`, `win64`, `sysv`, or `puck`)", "win64");
         Accept(TokenKind.String);
         Expect(TokenKind.OpenBrace, "{");
         while (Kind != TokenKind.End && (Kind != TokenKind.CloseBrace || Lost && Column(at) > 0)) {
@@ -1056,7 +1055,7 @@ public sealed class Parser {
     void Extra() {
         if (Kind == TokenKind.CloseBrace && skew < 0 && column > 0 && KindAt(1) is not (TokenKind.End or TokenKind.CloseBrace) && BeginsLine(at + 1) && Column(at + 1) >= column && !BeginsItem(at + 1)) {
             skew++;
-            Report("S002", tokens[at].Span, "Unexpected `}` closes an active block", new Edit(tokens[at].Span, ""));
+            Report("S002", tokens[at].Span, "Unexpected `}` before the next indented line", new Edit(tokens[at].Span, ""));
             var m = Mark();
             Take();
             Close(m, SyntaxKind.Error);
@@ -1105,7 +1104,7 @@ public sealed class Parser {
         }
     }
 
-    /// <summary>Returns whether recovery is active on the current line, invalidating remaining tokens on it. <paramref name="line"/> is true for single-line blocks.</summary>
+    /// <summary>Checks for recovery mid-line unless the block body started on the opening line (<paramref name="line"/>).</summary>
     bool Astray(bool line) => Lost && !line && !BeginsLine(at);
 
     /// <summary>Skips the remainder of an erroneous line while still parsing any trailing block so errors inside it are reported.</summary>
@@ -1214,7 +1213,7 @@ public sealed class Parser {
                 var twice = Again(at) && tokens[at].Kind == TokenKind.Name;
                 Expression();
                 EndStatement(m);
-                // Trailing tokens after a non-call expression indicate malformed syntax on this line.
+                // Group errors on a line with a repeated name or extra tokens after a non-call expression.
                 if (twice || Valued(pending[^1]) && !(BeginsLine(at) || Kind is TokenKind.CloseBrace or TokenKind.End)) {
                     Muddle(began);
                 }
@@ -1344,7 +1343,7 @@ public sealed class Parser {
         Close(m, SyntaxKind.If);
     }
 
-    /// <summary>Parses a <c>match</c> expression and its arms, such as <c>match x { a, b { ... } c(v) { ... } }</c>.</summary>
+    /// <summary>Parses a <c>match</c> statement with unqualified variants, as in <c>match x { a, b { ... } c(v) { ... } }</c>.</summary>
     /// <remarks>The parser accepts an <c>else</c> arm so the checker can report <c>A012</c>.</remarks>
     void Match(int m) {
         Take();
@@ -1397,7 +1396,7 @@ public sealed class Parser {
     /// <summary>Start token index of the outermost expression currently being parsed, or -1 outside an expression.</summary>
     int expressionStart = -1;
 
-    /// <summary>Reports excessive nesting depth and replaces the enclosing expression or statement in its edit.</summary>
+    /// <summary>Reports excessive nesting and proposes skipping to a delimiter, starting at the outer expression if known.</summary>
     void TooDeep() {
         var m = Mark();
         var from = expressionStart < 0 ? at : expressionStart;
@@ -1410,14 +1409,14 @@ public sealed class Parser {
             return i;
         }
         var span = new Span(tokens[from].Start, tokens[End(from) - 1].End);
-        Report("S006", tokens[at].Span, $"Expression or statement nesting exceeds {MaxDepth} levels; bind a subexpression with `let`", new Edit(span, expressionStart < 0 ? "" : "0"));
+        Report("S006", tokens[at].Span, $"Type, expression or statement nesting exceeds the limit of `{MaxDepth}` levels", new Edit(span, expressionStart < 0 ? "" : "0"));
         for (var end = End(at); at < end;) {
             Take();
         }
         Close(m, SyntaxKind.Error);
     }
 
-    /// <summary>Skips a duplicated prefix operator token.</summary>
+    /// <summary>Skips a repeated token before an operand unless it can start an expression or delimit a block or list.</summary>
     void Twice() {
         if (Again(at) && !StartsExpression && Kind is not (TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
             Drop();
@@ -1470,10 +1469,10 @@ public sealed class Parser {
     };
 
     /// <summary>Returns whether mixing <paramref name="op"/> and unparenthesized <paramref name="operand"/> requires explicit parentheses.</summary>
-    /// <remarks>Flags <c>and</c> inside <c>or</c>, and arithmetic, bitwise, or shift operators mixed with bitwise or shift operators.</remarks>
+    /// <remarks>Precedence varies across languages. Flag <c>and</c> inside <c>or</c> and mixed operands of bitwise operators or shifts.</remarks>
     static bool Unclear(int op, int operand) => operand != 0 && operand != op && (op >> 8) switch { 1 => operand >> 8 == 2, >= 5 and <= 8 => operand >> 8 >= 5, _ => false };
 
-    /// <summary>Spans needing parentheses in the current statement; emitted once the statement finishes without errors.</summary>
+    /// <summary>Spans needing parentheses, reported at a line boundary or EOF and discarded during recovery.</summary>
     readonly List<Span> unclear = [];
     void Parenthesized(Span operand) => unclear.Add(operand);
     void Clear() {
@@ -1575,7 +1574,7 @@ public sealed class Parser {
         }
     }
 
-    /// <summary>Parses a primary expression and its postfix chains; calls require <c>(</c> on the same line.</summary>
+    /// <summary>Parses a primary expression and its postfixes. A new line before <c>(</c> can start a value such as a vertex result.</summary>
     void Postfix() {
         var m = Mark();
         var callable = Kind == TokenKind.Name;

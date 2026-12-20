@@ -89,12 +89,12 @@ public static class Lexer {
         if (i < s.Length && s[i] == '"') {
             i++;
         } else {
-            // If the opening quote is missing, tokens earlier on this line were actually inside string text.
+            // A missing opening quote could make earlier L001 or L002 errors on this line spurious.
             var line = s.LastIndexOf('\n', start) + 1;
             foreach (var d in diagnostics.All.Where(d => d.Source == source && d.Span.Start >= line && d.Code is "L001" or "L002").ToList()) {
                 diagnostics.Retract(d.Code, source, d.Span);
             }
-            diagnostics.Add("L003", source, new Span(start, i), new("Unterminated string literal") { Help = "Add a closing `\"` on this line." }, new Edit(Span.At(i), "\"", Trust.Suggestion));
+            diagnostics.Add("L003", source, new Span(start, i), new("Unterminated string literal") { Help = "Check both `\"` delimiters on this line." }, new Edit(Span.At(i), "\"", Trust.Suggestion));
         }
         return text.ToString();
     }
@@ -118,7 +118,7 @@ public static class Lexer {
                     if (part.EndsWith('\r')) { part = part[..^1]; }
                     var left = part[..Math.Min(margin, part.Length)];
                     if (left.IndexOfAnyExcept(' ') is >= 0 and var bad) {
-                        diagnostics.Add("L006", source, new Span(from + bad, from + bad + 1), new($"Multiline string line is less indented than closing `{Quotes}`") { Help = $"Indent this line by at least {margin} {(margin == 1 ? "space" : "spaces")}, or leave it blank." });
+                        diagnostics.Add("L006", source, new Span(from + bad, from + bad + 1), new($"Expected a space in the indentation of this multiline string") { Help = $"Use {margin} leading {(margin == 1 ? "space" : "spaces")} to match the closing `{Quotes}`, or leave body lines empty." });
                     }
                     if (from == line) { break; }
                     if (from != first) { text.Append('\n'); }
@@ -129,7 +129,7 @@ public static class Lexer {
                 return text.ToString();
             }
         }
-        diagnostics.Add("L003", source, new Span(i - 3, i), new("Unterminated multiline string literal") { Help = $"End the opening line with `{Quotes}` and place `{Quotes}` on a closing line." });
+        diagnostics.Add("L003", source, new Span(i - 3, i), new("Invalid multiline string delimiters") { Help = $"End the opening line with `{Quotes}` and place `{Quotes}` on a closing line." });
         return "";
     }
 
@@ -197,7 +197,7 @@ public static class Lexer {
         return TokenKind.Unknown;
     }
 
-    /// <summary>Returns whether a value ends just before offset <paramref name="at"/>, indicating a binary operator position.</summary>
+    /// <summary>Estimates whether <c>!</c> at <paramref name="at"/> follows a value and might mean <c>!=</c>.</summary>
     static bool Between(string s, int at) {
         while (at > 0 && s[at - 1] is ' ') { at--; }
         var from = at;
@@ -208,7 +208,7 @@ public static class Lexer {
     /// <summary>Full numeric type suffixes accepted on literals, such as <c>0.1fixed64</c> or <c>5u8</c>.</summary>
     static readonly HashSet<string> Suffixes = ["u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "fixed32", "fixed64", "unit64", "float32"];
 
-    /// <summary>Returns the length of a numeric literal's digits before any type suffix.</summary>
+    /// <summary>Returns the numeric prefix length, including any <c>0x</c> or decimal point but excluding the type suffix.</summary>
     public static int DigitsOf(ReadOnlySpan<char> number) {
         // Check suffixes first because 'f' in 'float32'/'fixed*' is also a hex digit.
         foreach (var type in Suffixes) {

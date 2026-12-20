@@ -7,10 +7,9 @@ namespace Puck.Compiler;
 /// Represents an exact fixed-point formula as a multivariate polynomial to compute tighter range bounds than interval arithmetic.
 /// </summary>
 /// <remarks>
-/// Interval arithmetic treats repeated reads of one variable as independent (for example, <c>t * (1 - t)</c>).
-/// Converting to Bernstein form over each variable's range yields guaranteed bounds from the minimum and maximum coefficients.
-/// Those bounds are exact for multilinear polynomials and monotone with respect to narrower variable ranges.
-/// Because formulas are exact until stored, no rounding error term is needed.
+/// Repeated reads share a variable. Polynomial values are convex combinations of Bernstein coefficients, as are
+/// the coefficients on any smaller box. Their bounds therefore cannot widen and are exact for multilinear polynomials
+/// on the box (extrema occur at corners). Exact steps need no rounding error term.
 /// </remarks>
 sealed class Polynomial {
     const int MostNames = 16, MostDegree = 15, MostCoefficients = 1024;
@@ -20,7 +19,7 @@ sealed class Polynomial {
     // Monomial coefficients keyed by packed 4-bit exponents (one nibble per variable).
     Dictionary<ulong, BigInteger> terms = [];
 
-    /// <summary>Returns the Bernstein bounds of <paramref name="f"/> in exact steps, or null if no variable repeats or expansion exceeds limits.</summary>
+    /// <summary>Returns Bernstein bounds in exact steps, or null for no repeated variable, an empty range or an expansion beyond limits.</summary>
     public static Range? Bound(Formula f, int pieces) {
         var p = new Polynomial();
         if (p.Expand(f) is not { } terms || !p.repeated) {
@@ -44,7 +43,7 @@ sealed class Polynomial {
 
     bool repeated;
 
-    /// <summary>Returns the variable index for <paramref name="of"/>, treating non-polynomial subexpressions (such as <c>min</c>) as opaque variables.</summary>
+    /// <summary>Returns the index for <paramref name="of"/> or null past the variable limit. Non-polynomial parts count as variables.</summary>
     int? Find(Formula of) {
         var at = names.FindIndex(n => n.Of.Unit == of.Unit && (Formula.Reads(of) is { } one && Formula.Reads(n.Of) is { } other ? one == other : n.Of.SameValue(of)));
         if (at >= 0) {

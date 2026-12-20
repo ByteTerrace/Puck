@@ -6,14 +6,14 @@ namespace Puck.Compiler;
 
 /// <summary>Generates boundary and randomized test inputs for <c>every</c> property tests (<c>spec/lang.md</c>, "Documentation").</summary>
 static class Edges {
-    /// <summary>Number of randomized cases generated in addition to exhaustive known boundary values for single scalars.</summary>
+    /// <summary>Seeded cases per test with inputs. For one scalar, add these only if known values do not exhaust the domain.</summary>
     const int Cases = 400;
-    /// <summary>Maximum generated view length in elements.</summary>
+    /// <summary>Exclusive upper bound on generated view lengths, in elements.</summary>
     const int Longest = 40;
 
     /// <summary>Input slot descriptor for one scalar or view element type, with domain bounds and boundary constants.</summary>
     public sealed record Part(PType Type, Range Domain, bool Many, IReadOnlyList<BigInteger> Known) {
-        /// <summary>Gets whether <see cref="Known"/> exhausts every possible value in <see cref="Domain"/>.</summary>
+        /// <summary>Gets whether known values suffice, including sparse enums whose unnamed numbers are invalid.</summary>
         public bool Whole => Closed || Known.Count == Domain.High - Domain.Low + 1;
         /// <summary>Gets whether sampling is restricted strictly to <see cref="Known"/> (such as enum variants).</summary>
         public bool Closed { get; init; }
@@ -30,7 +30,7 @@ static class Edges {
 
     static BigInteger One(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
-    /// <summary>Returns boundary values for <paramref name="domain"/> (endpoints, 0, ±1, ±2, 3, halves, quarters), or every value if smaller than <see cref="Cases"/>.</summary>
+    /// <summary>Returns all values for up to 400 steps inclusive, else candidates near both ends, zero, ±1 step, ±1 unit, 2, 3, a half and a quarter.</summary>
     static IEnumerable<BigInteger> Of(PType t, Range domain) {
         var (low, high, one) = (domain.Low, domain.High, One(t));
         return high - low < Cases ? Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n)
@@ -62,7 +62,7 @@ static class Edges {
 
     public static int Count(List<Part> parts) => parts is [{ Many: false } only] ? only.Known.Count + (only.Whole ? 0 : Cases) : Cases;
 
-    /// <summary>Generates deterministic test case <paramref name="nth"/>; single-scalar properties test <see cref="Part.Known"/> values first.</summary>
+    /// <summary>Generates case <paramref name="nth"/> deterministically. A lone scalar starts with known values. Other draws may cluster within one step of earlier values.</summary>
     public static BigInteger[][] Input(List<Part> parts, int nth) {
         if (parts is [{ Many: false } only] && nth < only.Known.Count) {
             return [[only.Known[nth]]];
@@ -91,7 +91,7 @@ static class Edges {
             return n;
         }
 
-        // Bias view lengths near code constants and half of element draws between adjacent constant values.
+        // Choose zero or a known length below Longest. Half the views draw from a span of at most three gaps between sorted values.
         BigInteger[] Elements(Part p) {
             var lengths = p.Known.Where(n => n >= 0 && n < Longest).Append(0).Order().ToList();
             var length = (int)lengths[Next(lengths.Count)];
@@ -127,7 +127,7 @@ static class Edges {
         return now;
     }
 
-    /// <summary>Formats <paramref name="input"/> as Puck source syntax, such as <c>x = 1, of = Box(least = (0, 0), greatest = (1, 1))</c>.</summary>
+    /// <summary>Formats inputs for diagnostics. Byte views may contain display-only <c>\xNN</c> escapes.</summary>
     public static string Said(IEnumerable<Variable> of, BigInteger[][] input, Kind? chosen = null) {
         var at = 0;
         string One(PType t) => Literals.Print(t, Literals.Bits(t, input[at++][0]));
@@ -144,9 +144,9 @@ static class Edges {
     }
 }
 
-/// <summary>Executes <c>example</c> and <c>every</c> tests in the reference interpreter, caching results by body hash (<see cref="Bodies"/>).</summary>
+/// <summary>Runs examples and <c>every</c> tests in the interpreter, caching by body and parameter types. Parallel trials shrink the lowest failing case index.</summary>
 public sealed class Trials {
-    /// <summary>Recorded failure with minimized input, 1-based line within the block, optional fault message, and raw report buffer.</summary>
+    /// <summary>Failure with input, 1-based line relative to the test declaration (0 if unknown), optional fault and a copy of interpreter memory.</summary>
     sealed record Found(BigInteger[][] Input, int Line, string? Stops, byte[] Report);
 
     readonly Dictionary<Digest, Found?> known = [];
@@ -223,7 +223,7 @@ public sealed class Trials {
         UInt128 Bits(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt128LittleEndian(found.Report.AsSpan(offset));
         string Value(PType t, int offset) => t.IsVector ? $"({string.Join(", ", Enumerable.Range(0, t.Lanes).Select(k => Value(t.Element, offset + k * t.Width / 8)))})"
             : Literals.Print(t, Bits(offset) & (UInt128.MaxValue >> (128 - t.Width)));
-        // Include only `let` bindings evaluated before the failing line and still in scope.
+        // Show preceding captured bindings and counters only while their enclosing loops still contain the failure.
         var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && lines.All(x => x.Kind != SyntaxKind.For || !Holds(x.Span, l.v.Span) || Holds(x.Span, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
         if (found.Report[ExampleReport.Type] is not (0 or (byte)Kind.Bool)) {
             var type = PType.Of((Kind)found.Report[ExampleReport.Type]);
@@ -233,8 +233,8 @@ public sealed class Trials {
         var input = Edges.Said(f.Parameters.SkipLast(1), found.Input, f.Chosen?.Kind);
         var chose = f.Chosen is { } chosen ? $" (with `{chosen.Name} = {chosen.Kind.Name}`)" : "";
         wrong.Add("X004", source, at, input == ""
-            ? new("Example assertion failed") { Note = why.Length > 0 ? why : null }
-            : new($"Property failed for `{input}`{chose}") { Note = why.Length > 0 ? why : null, Help = $"Add `every({input})` to the following `example` block to keep this regression case." });
+            ? new("Example failed") { Note = why.Length > 0 ? why : null }
+            : new($"`every` test failed{chose}") { Note = $"Failing input: `{input}`. {why}", Help = "Add this case to an `example` after `every`. Convert any `\\xNN` display escapes to byte values." });
     }
 
     /// <summary>Per-thread interpreter runner for a single example or property function.</summary>
@@ -249,7 +249,7 @@ public sealed class Trials {
             interpreter = new Interpreter(code, new byte[ExampleReport.Size + Room * parts.Count(p => p.Many)]) { MemoryBase = Base };
         }
 
-        /// <summary>Executes the function on <paramref name="input"/> and returns failure details, or null if it passes.</summary>
+        /// <summary>Clears memory, allows ten million interpreter steps and returns failure details or null on success.</summary>
         public Found? Fails(BigInteger[][] input) {
             Array.Clear(interpreter.Memory);
             var (args, at) = (new List<BigInteger[]>(), ExampleReport.Size);
