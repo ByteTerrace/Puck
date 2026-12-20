@@ -4,16 +4,16 @@ module Rates
 
 export struct Rate {
   /// How far it went in the last tick.
-  step: fixed64
+  step: fixed64 = 0
   /// What is too little for a whole step yet.
-  rest: i64
+  rest: i64 = 0
 }
 /// A rate in the plane, with the members of `Rate`.
-export struct Rate2 { step: fixed64x2 rest: i64x2 }
+export struct Rate2 { step: fixed64x2 = (0, 0) rest: i64x2 = (0, 0) }
 /// A rate in space, with the members of `Rate`.
-export struct Rate3 { step: fixed64x3 rest: i64x3 }
+export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 = (0, 0, 0) }
 /// A rate in turns, with the members of `Rate`.
-export struct Turn { step: unit64 rest: i64 }
+export struct Turn { step: unit64 = 0 rest: i64 = 0 }
 
 struct Share { whole: i64 rest: i64 }
 
@@ -31,7 +31,7 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32) -> Rate {
 }
 
 example {
-  let a = step(rate = Rate(step = 0, rest = 0), per_second = from_raw(1), hz = 2)
+  let a = step(rate = Rate(), per_second = from_raw(1), hz = 2)
   let b = step(rate = a, per_second = from_raw(1), hz = 2)
   a.step == 0 and a.rest == 1
   b.step == from_raw(1) and b.rest == 0
@@ -45,7 +45,7 @@ export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32) -> Rate2 {
 }
 
 example {
-  let a = step2(rate = Rate2(step = (0, 0), rest = (0, 0)), per_second = (1, -1), hz = 60)
+  let a = step2(rate = Rate2(), per_second = (1, -1), hz = 60)
   raw(a.step.x) == 1092 and raw(a.step.y) == -1092
   a.rest.x == 16 and a.rest.y == -16
 }
@@ -59,7 +59,7 @@ export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32) -> Rate3 {
 }
 
 example {
-  let a = step3(rate = Rate3(step = (0, 0, 0), rest = (0, 0, 0)), per_second = (2, 0, -1), hz = 3)
+  let a = step3(rate = Rate3(), per_second = (2, 0, -1), hz = 3)
   raw(a.step.x) == 43690 and a.step.y == 0 and raw(a.step.z) == -21845
   a.rest.x == 2 and a.rest.y == 0 and a.rest.z == -1
 }
@@ -72,6 +72,6 @@ export fn turn(rate: Turn, per_second: unit64, hz: u32) -> Turn {
 
 example {
   // One turn in a day at 60 ticks per second.
-  let a = turn(rate = Turn(step = 0, rest = 0), per_second = 1, hz = 5184000)
+  let a = turn(rate = Turn(), per_second = 1, hz = 5184000)
   raw(a.step) == 889599926394 and a.rest == 891904
 }

@@ -3,9 +3,9 @@ import Springs
 input steer: Stick
 // The walker's speed is on a spring, so it starts and stops softly, and so is the eye that follows the walker.
 state {
-  pace: Springs.Spring2 = Springs.Spring2(place = (0, 0), target = (0, 0), drift = (0, 0), rest = (0, 0))
+  pace: Springs.Spring2
   pos: fixed64x2 = (0, 0)
-  eye: Springs.Spring2 = Springs.Spring2(place = (0, 0), target = (0, 0), drift = (0, 0), rest = (0, 0))
+  eye: Springs.Spring2
 }
 tick {
   pace = Springs.follow2(s = pace, target = steer.dir * 0.03, speed = 3, bounce = 0, eager = 0, hz = 60)

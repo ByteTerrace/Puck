@@ -5,20 +5,24 @@ module Springs
 /// A number on a spring.
 export struct Spring {
   /// Where it is.
-  place: fixed64
+  place: fixed64 = 0
   /// What it followed last.
-  target: fixed64
+  target: fixed64 = 0
   /// How far its motion would still carry it, in 65,536ths.
-  drift: fixed64
+  drift: fixed64 = 0
   /// What `place` is too coarse to hold, in 65,536ths.
-  rest: fixed64
+  rest: fixed64 = 0
 }
 
 /// A place in the plane on a spring, with the members of `Spring`.
-export struct Spring2 { place: fixed64x2 target: fixed64x2 drift: fixed64x2 rest: fixed64x2 }
+export struct Spring2 {
+  place: fixed64x2 = (0, 0) target: fixed64x2 = (0, 0) drift: fixed64x2 = (0, 0) rest: fixed64x2 = (0, 0)
+}
 
 /// A place in space on a spring, with the members of `Spring`.
-export struct Spring3 { place: fixed64x3 target: fixed64x3 drift: fixed64x3 rest: fixed64x3 }
+export struct Spring3 {
+  place: fixed64x3 = (0, 0, 0) target: fixed64x3 = (0, 0, 0) drift: fixed64x3 = (0, 0, 0) rest: fixed64x3 = (0, 0, 0)
+}
 
 // What is left after a tick of the way to the target and of the motion, and what each makes of the other. A target that
 // moves gives both a share.
@@ -76,7 +80,7 @@ export fn follow(s: Spring, target: fixed64, speed: fixed64, bounce: unit64, eag
 }
 
 example {
-  let s = Spring(place = 0, target = 0, drift = 0, rest = 0)
+  let s = Spring()
   let a = follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   let b = follow(s = a, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   let c = follow(s = b, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
@@ -100,7 +104,7 @@ export fn follow2(s: Spring2, target: fixed64x2, speed: fixed64, bounce: unit64,
 }
 
 example {
-  let s = Spring2(place = (0, 0), target = (0, 0), drift = (0, 0), rest = (0, 0))
+  let s = Spring2()
   let a = follow2(s = s, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
   let b = follow2(s = a, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
   // Half a second later it is past.
@@ -123,7 +127,7 @@ export fn follow3(s: Spring3, target: fixed64x3, speed: fixed64, bounce: unit64,
 }
 
 example {
-  let s = Spring3(place = (0, 0, 0), target = (0, 0, 0), drift = (0, 0, 0), rest = (0, 0, 0))
+  let s = Spring3()
   let a = follow3(s = s, target = (1, 0, -1), speed = 1, bounce = 0, eager = -1, hz = 60)
   a.place.x < 0 and a.place.y == 0 and a.place.z > 0
 }
