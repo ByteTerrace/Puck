@@ -115,6 +115,10 @@ public sealed partial class Checker {
             switch (x) {
                 case Literal or Read:
                     return x;
+                // A `sum` in a lane: what it kept goes first, and its formula stays whole. A name for it would round.
+                case Sequence q when q.First.All(s => s is Store or Branch):
+                    to.AddRange(q.First);
+                    return Go(q.Then, to);
                 case MemoryRead m when !keeps && Still(m.At):
                     return x;
                 case Operate { Op: not (Arith.Rotl or Arith.Rotr) } o:

@@ -61,19 +61,65 @@ public sealed partial class ReferencePages {
 
     readonly Dictionary<(Page, string, ulong?), Cost> priced = [];
 
+    readonly Dictionary<(Cost, string, bool), ulong> times = [];
+    readonly Dictionary<(Page, string), X64.MachineCode> separate = [];
+
+    ulong Time(Cost cost, string name, bool longest) {
+        var key = (cost, name, longest);
+        if (!times.TryGetValue(key, out var time)) times.Add(key, time = cost.Time(name, longest));
+        return time;
+    }
+
     /// <summary>Returns a cached estimator that selects the slowest implementation of each imported interface function by usual time.</summary>
     /// <param name="elements">Iterations for unknown loops, or null to keep their limits.</param>
     Cost Priced(Page page, string function, ulong? elements = null) {
         if (!priced.TryGetValue((page, function, elements), out var cost)) {
             // Compile separately if the image omits this function, e.g. after inlining.
-            priced.Add((page, function, elements), cost = new(page.Machine is { } image && image.Functions.Any(f => f.Name == function) ? image : X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false)) {
-                Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol, false)),
+            var image = page.Machine;
+            if (image is null || !image.Functions.Any(f => f.Name == function)) {
+                if (!separate.TryGetValue((page, function), out image)) {
+                    image = X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false);
+                    separate.Add((page, function), image);
+                }
+            }
+            priced.Add((page, function, elements), cost = new(image) {
+                Elements = elements, Others = e => page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => Time(c, e.Symbol, false)),
             });
         }
         return cost;
     }
 
-    static string Told(ulong usual, ulong longest) => $"{Told(usual)}, longest {Told(Math.Max(usual, longest))}";
+    (Cost Cost, string Time) Estimate(Page page, string name) {
+        var cost = Priced(page, name);
+        ulong At(bool longest) => Time(cost, name, longest);
+        var usual = At(false);
+        if (!cost.IsUnknown) {
+            var longest = At(true);
+            if (!cost.IsUnknown) return (cost, Told(usual, longest));
+        }
+        (cost, var more) = (Priced(page, name, 100), Priced(page, name, 200));
+        ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / 100;
+        ulong Call(bool longest) => At(longest) - Math.Min(100 * Each(longest), At(longest));
+        return (cost, Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(At(false), At(true)));
+    }
+
+    IEnumerable<(FunctionSymbol Function, bool Called)> Versions(string name, ModuleSymbol several) {
+        var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
+            .Concat(pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
+        return several.Functions.Where(f => f.Of?.Name == name).Select(f => (f, called.Contains(f.Name)));
+    }
+
+    string Version(Page page, FunctionSymbol f) {
+        var kind = f.Chosen!.Value.Kind.Name;
+        return f.Effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, f.Name).Time})";
+    }
+
+    static string Told(ulong usual, ulong longest) {
+        var first = Told(usual);
+        var last = Told(Math.Max(usual, longest));
+        return first == last ? first : $"{first}, longest {last}";
+    }
+
     static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "unbounded time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
 
     /// <summary>Most standard names described by a word that <see cref="Ask"/> tells.</summary>
@@ -113,7 +159,7 @@ public sealed partial class ReferencePages {
 
     /// <summary>Lists locations matching the name suffix <paramref name="asked"/>. Above 12 matches, omits docs, uses, call and timing details.</summary>
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
-        var made = new ReferencePages(true);
+        var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
         var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.Begin or SyntaxKind.Tick).Select(t => new Named(p, [p.Name, t.Kind == SyntaxKind.Tick ? "tick" : "begin"], t)))).ToList(), asked.Split('.'));
         // What worlds can import comes before the node, the stub and other worlds.
@@ -130,7 +176,7 @@ public sealed partial class ReferencePages {
         if (found.Count == 0 && told.Count == 0) {
             say($"No symbol named `{asked}`" + (Nearest.To(asked, all.Select(n => string.Join('.', n.Path[^Math.Min(path.Length, n.Path.Length)..])).Distinct()) is { } near ? $"; did you mean `{near}`?" : ""));
         }
-        string Where(Page p, int at) => $"{Path.GetRelativePath(Environment.CurrentDirectory, Path.Combine(root, p.File)).Replace('\\', '/')}:{p.Syntax.Tree.Source.Position(at).Line}";
+        string Where(Page p, int at) => $"{Relative(Environment.CurrentDirectory, Path.Combine(root, p.File))}:{p.Line(at)}";
         foreach (var forms in found.GroupBy(n => (n.Page, n.Text))) {
             var n = forms.First();
             var head = n.Item.Child(SyntaxKind.Block) is { } body ? n.Item.Tree.Source.Slice(new Span(n.Item.Span.Start, body.Span.Start)) : n.Path.Length == 1 ? $"module {n.Text}" : n.Item.Text;
@@ -142,28 +188,16 @@ public sealed partial class ReferencePages {
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
             if (n.Path.Length == 2 && n.Item.Child(SyntaxKind.Where) is not null && n.Page.Symbol is { } several) {
-                // Exported generics compile every allowed type; list only called ones.
-                var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
-                    .Concat(made.pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
-                var versions = several.Functions.Where(f => f.Of?.Name == name && called.Contains(f.Name)).ToList();
-                say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(f => f.Effect.HasFlag(Pir.Effect.Gpu) || made.Priced(n.Page, f.Name) is not { IsUnknown: false } cost ? f.Chosen!.Value.Kind.Name
-                    : $"{f.Chosen!.Value.Kind.Name} ({Told(cost.Time(f.Name, false), cost.Time(f.Name, true))})"))}.");
+                var versions = made.Versions(name!, several).Where(v => v.Called).ToList();
+                say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(v => made.Version(n.Page, v.Function)))}.");
             }
             if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).Append(n.Page.Symbol.Begin).FirstOrDefault(f => f?.Name == name) is { } function) {
                 say($"  This function {Does(function.Effect)}.");
                 var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
                 if (calls.Count > 0) say($"  Calls: {string.Join(", ", calls)}.");
                 if (!function.Effect.HasFlag(Pir.Effect.Gpu)) {
-                    var cost = made.Priced(n.Page, name!);
+                    var (cost, time) = made.Estimate(n.Page, name!);
                     var of = n.Page.Syntax.Tree.Source;
-                    ulong Time(bool longest) => cost.Time(name!, longest);
-                    var time = Told(Time(false), Time(true));
-                    if (cost.IsUnknown) {
-                        (cost, var more) = (made.Priced(n.Page, name!, 100), made.Priced(n.Page, name!, 200));
-                        ulong Each(bool longest) => (more.Time(name!, longest) - Time(longest)) / 100;
-                        ulong Call(bool longest) => Time(longest) - Math.Min(100 * Each(longest), Time(longest));
-                        time = Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(Time(false), Time(true));
-                    }
                     if (n.Page.Symbol.Numbers.Count > 0 && name is "tick" or "begin") time += " (using default module numbers; run `puckc compose` for per-instance estimates)";
                     say($"  Estimated Steam Deck time (spec/budget.md §2): {time}. Top lines by estimated time:");
                     var lines = cost.Lines(name!);

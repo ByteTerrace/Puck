@@ -71,7 +71,15 @@ export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float3
   return slope(seed = seed, cell = cell, at = at).x
 }
 
-every(seed: u32, cell: i32x2, at: fixed64x2) { abs(value(seed = seed, cell = cell, at = at)) <= 1 }
+every(seed: u32, cell: i32x2, at: fixed64x2) {
+  abs(value(seed = seed, cell = cell, at = at)) <= 1
+  let corner = Chance.hash2(seed = seed, x = cell.x, y = cell.y) >> 16
+  value(seed = seed, cell = cell, at = (0, 0)) == fixed64(corner) / 32768 - 1
+  // The last step before a corner comes close to it.
+  let end = from_raw(0xFFFF)
+  abs(value(seed = seed, cell = cell, at = (end, 0)) - value(seed = seed, cell = cell, at = (1, 0))) < 0.001
+  abs(value(seed = seed, cell = cell, at = (0, end)) - value(seed = seed, cell = cell, at = (0, 1))) < 0.001
+}
 
 example {
   value(seed = 0, cell = (0, 0), at = (-3.25, 7.5)) == value(seed = 0, cell = (-4, 7), at = (0.75, 0.5))
