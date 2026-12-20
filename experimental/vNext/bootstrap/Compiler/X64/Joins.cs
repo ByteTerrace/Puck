@@ -41,6 +41,7 @@ static class Joins {
             Update(at);
             Without(at);
             Halved(at);
+            Counted(at);
             foreach (var (slot, swap) in Slots(ops[at])) {
                 Take(at, slot, swap);
             }
@@ -189,6 +190,16 @@ static class Joins {
                     ops[at] = ops[at].With(uses);
                     ops[at].Number = number;
                 }
+            }
+        }
+
+        // A shift counts by the low bits of its count alone, so no mask has to leave them.
+        void Counted(int at) {
+            if (ops[at] is { Code: Code.Arith, Arith: Arith.Shl or Arith.Shr } o && (o.Kind.Size == 8 || o.Kind == Kind.U32) && Giver(at, o.Uses[1]) is { } i
+                && ops[i] is { Code: Code.Arith, Arith: Arith.And, Number: 0, Uses: [{ IsRegister: true } count, { IsConstant: true, Constant: var mask }] } && mask == (o.Kind.Size == 8 ? 63UL : 31)
+                && !ops.Skip(i + 1).Take(at - i - 1).Any(x => x.Defines.Contains(count.Register))) {
+                gone.Add(ops[i]);
+                ops[at] = o.With([o.Uses[0], count]);
             }
         }
 

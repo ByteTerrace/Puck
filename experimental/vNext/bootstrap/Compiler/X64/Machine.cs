@@ -364,10 +364,11 @@ public sealed partial class Selector {
     /// <summary>Whether a choice is one move by the flags of its condition.</summary>
     static bool IsMove(Select s) => !Packed(s.Result.Type) && s.Result.Type.Lanes * Parts(s.Result.Type.Kind) == 1;
 
-    /// <summary>What is used once, by a jump or a choice; and what joins such conditions, with each that only it uses.</summary>
+    /// <summary>What is used once, by a jump, or by choices alone; and what joins such conditions, with each that only it uses.</summary>
     void FindConditions(Region body) {
         var made = new Dictionary<string, Instr>(StringComparer.Ordinal);
         var jumps = new Stack<string>();
+        var moves = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var i in Rewrite.All(body)) {
             switch (i) {
                 case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u when useCounts.GetValueOrDefault(u.Result.Name) == 1:
@@ -381,8 +382,12 @@ public sealed partial class Selector {
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
                 case If x: jumps.Push(x.Cond.Name); break;
-                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not Kind.Float32 } && useCounts[s.Cond.Name] == 1:
-                    conditions.Add(s.Cond.Name);
+                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not Kind.Float32 and var kind }:
+                    // To compare a word again costs what asking a bool does, and the bool is never made.
+                    moves[s.Cond.Name] = moves.GetValueOrDefault(s.Cond.Name) + 1;
+                    if (moves[s.Cond.Name] == useCounts[s.Cond.Name] && (useCounts[s.Cond.Name] == 1 || !Wide(kind))) {
+                        conditions.Add(s.Cond.Name);
+                    }
                     break;
                 case Loop l when ((Next)l.Body.Body[^1]).While is { } w:
                     jumps.Push(w.Name);
