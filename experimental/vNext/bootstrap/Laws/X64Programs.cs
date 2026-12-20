@@ -407,7 +407,8 @@ public static class X64Programs {
             scope.Add((result, "u64"));
         }
 
-        // What a mask leaves of a number, what it takes away, and its sum with a constant that may pass the type's end; each is compared near an end.
+        // What a mask leaves of a number, what it takes away, and its sum with a constant and its shift, which may pass the type's end; each is compared
+        // near an end.
         void Few() {
             var t = Pick("u8", "u16", "u32", "u64", "i16", "i32", "i64");
             var it = Kinds.Named(t)!.Value;
@@ -415,7 +416,8 @@ public static class X64Programs {
             var (mask, edge) = (Def(t, $"const {t} {most}"), Int.MaxOf(it) - (rng.Next(3) == 0 ? most / 2 : most) + rng.Next(-1, 2));
             var low = Def(t, $"and %{x}, %{mask}");
             if (rng.Next(2) == 0) low = Def(t, $"prove %{low}, 0, {most}");
-            string[] all = [low, Def(t, $"{Pick("sub", "sub.wrap")} %{x}, %{low}"), Def(t, $"add.wrap %{low}, %{Def(t, $"const {t} {BigInteger.Min(edge, Int.MaxOf(it))}")}")];
+            string[] all = [low, Def(t, $"{Pick("sub", "sub.wrap")} %{x}, %{low}"), Def(t, $"add.wrap %{low}, %{Def(t, $"const {t} {BigInteger.Min(edge, Int.MaxOf(it))}")}"),
+                Def(t, $"shl %{low}, %{Def(t, $"const {t} {rng.Next(1, Int.Width(it))}")}")];
             for (var n = rng.Next(1, 4); n > 0; n--) {
                 var near = BigInteger.Clamp((rng.Next(3) switch { 0 => 0, 1 => most, _ => edge }) + rng.Next(-1, 2), Int.MinOf(it), Int.MaxOf(it));
                 var (a, b) = (Pick(all), Def(t, $"const {t} {near}"));
