@@ -763,9 +763,11 @@ public static class X64Programs {
             var inits = types.Select(Value).ToArray();
             var (names, inner) = (types.Select(_ => Fresh()).ToArray(), types.Select(_ => Fresh()).ToArray());
             var (index, bound) = (rng.Next(2) == 0 ? Fresh() : null, Turns(1, 7));
+            // An index whose own comparison ends the loop, under a limit that does not fit in 32 bits, or none.
+            var limit = index is null || rng.Next(4) != 0 ? null : node && rng.Next(2) == 0 ? "unbounded" : "bound 4294967296 ends";
             var head = names.Length == 0 ? "" : string.Join(", ", names.Select(n => "%" + n)) + " = ";
             var carry = names.Length == 0 ? "" : $" carry({string.Join(", ", inner.Select((n, i) => $"%{n}: {types[i]} = %{inits[i]}"))}) -> ({string.Join(", ", types)})";
-            Line($"{head}loop {(index is null ? "" : $"%{index} ")}bound {bound}{carry} {{");
+            Line($"{head}loop {(index is null ? "" : $"%{index} ")}{limit ?? $"bound {bound}"}{carry} {{");
             Nested(() => {
                 scope.AddRange(inner.Zip(types));
                 if (index is not null) {
@@ -774,7 +776,7 @@ public static class X64Programs {
                 }
                 Block(rng.Next(1, 8));
                 var next = End("next", types);
-                Line(next + (rng.Next(2) == 0 ? $" while %{(rng.Next(3) == 0 ? Asked() : Value("bool"))}" : ""));
+                Line(next + (limit is not null ? $" while %{Def("bool", $"lt %{index}, %{Def("u32", $"const u32 {bound - 1}")}")}" : rng.Next(2) == 0 ? $" while %{(rng.Next(3) == 0 ? Asked() : Value("bool"))}" : ""));
             });
             Line("}");
             scope.AddRange(names.Zip(types));
