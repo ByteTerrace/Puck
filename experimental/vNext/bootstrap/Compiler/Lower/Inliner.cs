@@ -93,7 +93,7 @@ public sealed class Inliner {
         return f;
     }
 
-    /// <summary>The operations a region holds, counted as the budget counts them but each once, however often it runs.</summary>
+    /// <summary>The operations a region holds (<see cref="Cost.Own"/>), each once, however often it runs.</summary>
     static int Size(Region r) => Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? 1 : (int)Cost.Own(i));
 
     /// <summary>Whether a call of a function in a caller of this size goes in, by the model the README states.</summary>
@@ -121,6 +121,8 @@ public sealed class Inliner {
         /// <summary>It goes into every caller itself, and would take there what it is given here: so it is given no more than the smallest.</summary>
         readonly bool thin = Size(f.Body) <= Always && !owner.kept.Contains(f.Name);
         int copies;
+        /// <summary>The call whose body goes in now: what that is made of stands where the call did.</summary>
+        Mark? within;
         bool innermost;
 
         public Function Run() => Optimizer.Clean(f with { Body = Region(f.Body) });
@@ -165,6 +167,7 @@ public sealed class Inliner {
                 innermost = !Rewrite.All(loop.Body).Any(x => x is Loop);
             }
             var next = Rewrite.Map(i, Of, v => v, Region);
+            next = within is { } call ? next with { Mark = call } : next;
             innermost = outside;
             if (Exits.Folded(next, Known) is { } values) {
                 foreach (var (result, value) in next.Defines.Zip(values)) {
@@ -195,7 +198,10 @@ public sealed class Inliner {
                 suffix = $".i{++copies}";
             } while (names.Any(n => n.EndsWith(suffix, StringComparison.Ordinal)));
             var given = callee.Function.Params.Zip(c.Args).ToDictionary(p => p.First.Name, p => Of(p.Second), StringComparer.Ordinal);
+            var outside = within;
+            within ??= c.Mark;
             Splice(callee.Function.Body.Body.Select(i => Rewrite.Renamed(i, given, suffix)).ToArray(), c.Results);
+            within = outside;
         }
 
         /// <summary>A region's instructions here, where its terminator's values stand for the results.</summary>

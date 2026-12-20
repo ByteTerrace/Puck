@@ -166,7 +166,7 @@ public static class Composer {
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, stick, (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)StickLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
-                world.Instances.Aggregate(0UL, (sum, i) => sum + modules[i.Module].Operations), 5UL * (ulong)(frame?.Passes.Count ?? 0),
+                world.Instances.Aggregate(0UL, (sum, i) => sum + modules[i.Module].Time), 5UL * (ulong)(frame?.Passes.Count ?? 0),
                 world.Instances.Select(i => modules[i.Module].Stack).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });

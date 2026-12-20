@@ -9,7 +9,7 @@ namespace Puck.Compiler;
 /// does, which tell a <c>fixed64</c> from the <c>i64</c> that carries it and a struct from another at the same kind of
 /// address; its effect, by which each caller asks what matters to it; and its cost classes (the power of two each cost stays under).
 /// </summary>
-public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect, byte Operations, byte Stack) {
+public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect, byte Time, byte Stack) {
     /// <summary>What an importer's call names its arguments, in their order; null where it gives them by their places.</summary>
     public Seq<string>? Names { get; init; }
 }
@@ -110,7 +110,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             foreach (var p in e.Parameters) {
                 rest.U32(Of(p));
             }
-            rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Operations).U8(e.Stack).U8(e.Names is null ? 1 : 0);
+            rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Time).U8(e.Stack).U8(e.Names is null ? 1 : 0);
             WriteNames(rest, e.Names ?? Seq<string>.Empty);
         }
         rest.U32(types.Count);
@@ -156,7 +156,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             for (var k = r.U32("parameter count"); k > 0; k--) {
                 parameters.Add(At(ref r, table));
             }
-            var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"), r.U8("operations"), r.U8("stack"));
+            var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"), r.U8("time"), r.U8("stack"));
             var positional = r.U8("whether it takes its arguments by their places") == 1;
             exports.Add(export with { Names = ReadNames(ref r) is var names && positional ? null : names });
         }

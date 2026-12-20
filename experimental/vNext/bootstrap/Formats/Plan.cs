@@ -48,7 +48,7 @@ public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program);
 public sealed record TimeTarget(string Profile, ulong TickNs, ulong FrameNs);
 
 /// <summary>The budget section (spec/budget.md §2): declared bounds and the composer's proved needs.</summary>
-public sealed record Budget(ulong CpuDeclared, ulong CpuNeed, ulong GpuDeclared, ulong GpuNeed, ulong TickOps, ulong FrameOps, ulong StackBytes, ulong BakeDeclared, Seq<TimeTarget> Targets) {
+public sealed record Budget(ulong CpuDeclared, ulong CpuNeed, ulong GpuDeclared, ulong GpuNeed, ulong TickTime, ulong FrameOps, ulong StackBytes, ulong BakeDeclared, Seq<TimeTarget> Targets) {
     public uint MaxWorlds { get; init; }
     public uint MaxRetiring { get; init; }
     public Seq<NodePool> Pools { get; init; } = Seq<NodePool>.Empty;
@@ -186,7 +186,7 @@ public sealed record Plan(
     byte[] BudgetSection() {
         var b = Budget;
         var w = new ByteWriter().U64(b.CpuDeclared).U64(b.CpuNeed).U64(b.GpuDeclared).U64(b.GpuNeed)
-            .U64(b.TickOps).U64(b.FrameOps).U64(b.StackBytes).U64(b.BakeDeclared).U32(b.Targets.Count);
+            .U64(b.TickTime).U64(b.FrameOps).U64(b.StackBytes).U64(b.BakeDeclared).U32(b.Targets.Count);
         foreach (var t in b.Targets) {
             w.Str(t.Profile).U64(t.TickNs).U64(t.FrameNs);
         }
