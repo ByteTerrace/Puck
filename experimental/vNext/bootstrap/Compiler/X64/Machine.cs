@@ -102,6 +102,8 @@ public readonly record struct Place(PlaceKind Kind, int Number);
 public static class Places {
     static readonly string[] Names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
 
+    static readonly Gpr[] Given = [Gpr.Rax, Gpr.Rdx, Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9];
+
     public static Place[] Arguments(Convention c, IReadOnlyList<Kind> args) => [.. Abi.Locate(c, args, null).Args.Select(Parse)];
 
     static Place Parse(string s) => s[0] switch {
@@ -111,15 +113,15 @@ public static class Places {
     };
 
     /// <summary>
-    /// Results: two integers in rax and rdx, two floats in xmm0 and xmm1 (spec/abi.md §1). Puck functions may give more: the rest lie above its stack arguments, in slots its caller made.
+    /// Results: as many as there are registers that a call need not keep (spec/abi.md §1). The rest lie above the stack arguments, in slots that the caller made.
     /// </summary>
     public static Place[] Results(IReadOnlyList<Kind> results, int stackArguments) {
         var places = new Place[results.Count];
         var (ints, floats, stack) = (0, 0, stackArguments);
         for (var i = 0; i < places.Length; i++) {
             places[i] = results[i] == Kind.Float32
-                ? floats < 2 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
-                : ints < 2 ? new(PlaceKind.Gpr, ints++ == 0 ? (int)Gpr.Rax : (int)Gpr.Rdx) : new(PlaceKind.Stack, stack++);
+                ? floats < 8 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
+                : ints < Given.Length ? new(PlaceKind.Gpr, (int)Given[ints++]) : new(PlaceKind.Stack, stack++);
         }
         return places;
     }
