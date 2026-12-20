@@ -3,9 +3,10 @@ module Angles
 
 // ---- the series, worked out once by the compiler
 
-// Their numbers are whole here, in parts of 2^80. That is 18 bits finer than unit64, so each is rounded once, at its end.
-const fine: i128 = 1 << 80
-const half: i128 = 40
+// Their numbers are whole here, in parts of 2^80. That is finer than unit64's 2^62, so each is rounded once, at its end.
+const half: i128 = pi_bits / 2
+const spare: i128 = pi_bits - 62
+const fine: i128 = 1 << pi_bits
 
 // a * b and a / b of such parts, in two halves, since 128 bits do not hold the whole product.
 fn times(a: i128, b: i128) -> i128 {
@@ -16,7 +17,7 @@ fn over(a: i128, b: i128 in 1..=8 * fine) -> i128 {
   let shifted = wrap(a * (1 << half))
   return wrap((shifted / b) * (1 << half) + ((shifted % b) * (1 << half)) / b)
 }
-fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64((x + (1 << 17)) >> 18))) }
+fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64((x + (1 << (spare - 1))) >> spare))) }
 
 // The angle in radians whose tangent is 1/n: 1/n - 1/3n^3 + 1/5n^5 - ... (Gregory). At 1/2 forty terms leave less than 2^-80.
 fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
@@ -29,8 +30,11 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   }
   return sum
 }
-// A quarter of pi is 4 arctan(1/5) - arctan(1/239) (Machin, 1706).
-const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
+/// Pi in parts of 2^`pi_bits`: a quarter of it is 4 arctan(1/5) - arctan(1/239) (Machin, 1706).
+export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
+
+/// How many bits `pi` has behind the point.
+export const pi_bits: i128 = 80
 
 const terms: u32 = 12
 
@@ -43,20 +47,14 @@ fn sine_term(k: u32 in 0..terms) -> unit64 {
   }
   return rounded(x = term)
 }
-const sine: [unit64; terms] = [
-  sine_term(k = 0), sine_term(k = 1), sine_term(k = 2), sine_term(k = 3), sine_term(k = 4), sine_term(k = 5),
-  sine_term(k = 6), sine_term(k = 7), sine_term(k = 8), sine_term(k = 9), sine_term(k = 10), sine_term(k = 11)
-]
+const sine: [unit64; terms] = [for k in 0..terms { sine_term(k = k) }]
 
 // arctan(t) = t - t^3/3 + t^5/5 - ..., in turns, so over 2 pi.
 fn turns_term(k: u32 in 0..terms) -> unit64 {
   let term = over(a = fine, b = 2 * pi) / (2 * i128(k) + 1)
   return rounded(x = if k % 2 == 0 then term else wrap(-term))
 }
-const arctan: [unit64; terms] = [
-  turns_term(k = 0), turns_term(k = 1), turns_term(k = 2), turns_term(k = 3), turns_term(k = 4), turns_term(k = 5),
-  turns_term(k = 6), turns_term(k = 7), turns_term(k = 8), turns_term(k = 9), turns_term(k = 10), turns_term(k = 11)
-]
+const arctan: [unit64; terms] = [for k in 0..terms { turns_term(k = k) }]
 // The angles of the slopes 1/2 and 1, in turns.
 const slope_half: unit64 = rounded(x = over(a = arctan_of_one_over(n = 2), b = 2 * pi))
 const slope_one: unit64 = 0.125

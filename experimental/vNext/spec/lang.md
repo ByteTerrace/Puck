@@ -226,7 +226,7 @@ Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` a
   the bytes in the other order: `bswap(load(u32, p))` reads a big-endian word and `store(u32, p, bswap(x))` writes one.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
 - **A constant may be worked out:** `const half_slope: unit64 = turns_of(slope = 0.5)` calls a function of its own module, which the compiler runs. So a table holds what a formula says, and the
-  formula stands beside it: `const sine: [unit64; 2] = [sine_term(k = 0), sine_term(k = 1)]` ([Angles](../src/std/angles.puck)). Such a function uses no floats, no other module and at most 4,194,304 steps.
+  formula stands beside it: `const sine: [unit64; 12] = [for k in 0..12 { sine_term(k = k) }]` ([Angles](../src/std/angles.puck)). Such a function uses no floats, no other module and at most 4,194,304 steps.
 - A field removed from state leaves its name behind: `retired total`. A struct's members take `from` and `retired` too, since state
   holds them. State holds no pools or handles yet.
 - **Streams:** Give each generator its own field, as in `state { sea: stream wave: u32 = 0 }`.

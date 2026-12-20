@@ -428,6 +428,9 @@ public sealed partial class Checker {
             case "old":
                 return Bad("N007", s.Span, where == Where.Migrate ? "'old' is the previous state; read one of its fields" : "'old' is the previous state, which only a migrate reads", Stand(s.Span, "0"));
         }
+        if (where == Where.Constant && counting is var (counter, now) && counter == name) {
+            return Constant(Ty.U32, now);
+        }
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
         }
@@ -706,6 +709,10 @@ public sealed partial class Checker {
             return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, "0"));
         }
         var ty = Tabled(s.Nodes[0], table, s.Span);
+        if (where == Where.Constant && at is Literal known && table.Values is var all) {
+            var bits = all[(int)known.Range.Low];
+            return new Literal(ty, new[] { bits }) { Range = table.Element.IsFloat ? default : Range.Exactly(Literals.Value(table.Element, bits)) };
+        }
         current.OutsideGpu ??= (s.Span, "a table");
         var read = new TableRead(ty, table.Name, at);
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };

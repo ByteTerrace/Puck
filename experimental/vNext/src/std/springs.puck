@@ -1,6 +1,7 @@
 /// Places, views and speeds that follow a target as if on a spring, and come to rest on it exactly. The world keeps the
 /// spring, which stands still from wherever its place and its target are set to the same.
 module Springs
+import Angles
 
 /// A number on a spring.
 export struct Spring {
@@ -28,14 +29,21 @@ export struct Spring3 {
 // moves gives both a share.
 struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
 
+// Any count of ticks a second but none.
+const often: u32 = 0xFFFFFFFF
+// What is over is kept in parts of the least step of a place.
+const finer: fixed64 = 65536  // 2^16
+// 2 pi * 2^46: a raw place has 16 bits behind the point, and an angle 62.
+const radians: i64 = i64((2 * Angles.pi) >> i128(Angles.pi_bits - 46))
+
 // With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
 // tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
 // method 1): nothing grows, whatever the arguments.
-fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..=4294967295) -> Tick {
+fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..=often) -> Tick {
   let calm = 1 - bounce
   let drag = calm + calm
-  // 2 pi * speed / hz, and 2 at most: the number is 2 pi * 2^46.
-  let angle = sat(raw(max(speed, 0.01)) * (442139859501778 / i64(hz)))
+  // 2 pi * speed / hz, and 2 at most.
+  let angle = sat(raw(max(speed, 0.01)) * (radians / i64(hz)))
   var x: unit64 = 1
   var y: unit64 = 0
   for i in 0..19 {
@@ -70,18 +78,18 @@ export fn follow(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=4294967295,
+  hz: u32 in 1..=often,
 ) -> Spring {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s.place - target) * 65536 + s.rest
-  let moved = (target - s.target) * 65536
+  let way = (s.place - target) * finer + s.rest
+  let moved = (target - s.target) * finer
   let left = way * t.way + s.drift * t.cross + moved * t.way_share
-  let near = left / 65536
+  let near = left / finer
   return Spring(
     place = target + near,
     target = target,
     drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
-    rest = left - near * 65536,
+    rest = left - near * finer,
   )
 }
 
@@ -101,18 +109,18 @@ export fn follow2(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=4294967295,
+  hz: u32 in 1..=often,
 ) -> Spring2 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s.place - target) * 65536 + s.rest
-  let moved = (target - s.target) * 65536
+  let way = (s.place - target) * finer + s.rest
+  let moved = (target - s.target) * finer
   let left = way * t.way + s.drift * t.cross + moved * t.way_share
-  let near = left / 65536
+  let near = left / finer
   return Spring2(
     place = target + near,
     target = target,
     drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
-    rest = left - near * 65536,
+    rest = left - near * finer,
   )
 }
 
@@ -131,18 +139,18 @@ export fn follow3(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=4294967295,
+  hz: u32 in 1..=often,
 ) -> Spring3 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s.place - target) * 65536 + s.rest
-  let moved = (target - s.target) * 65536
+  let way = (s.place - target) * finer + s.rest
+  let moved = (target - s.target) * finer
   let left = way * t.way + s.drift * t.cross + moved * t.way_share
-  let near = left / 65536
+  let near = left / finer
   return Spring3(
     place = target + near,
     target = target,
     drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
-    rest = left - near * 65536,
+    rest = left - near * finer,
   )
 }
 

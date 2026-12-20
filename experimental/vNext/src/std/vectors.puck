@@ -1,6 +1,12 @@
 /// Vector operations in the plane, in space with a trailing 3 and in four dimensions with a trailing 4.
 module Vectors
 
+const one: i64 = raw(fixed64(1))
+const greatest: i64 = 0x7FFFFFFFFFFFFFFF
+
+// The last step of rounding to the nearest, ties to even: what a whole q gains by the part of one that was cut off.
+fn carry(low: i64, q: i64) -> i64 { return ((low & (one - 1)) + one / 2 - 1 + (q & 1)) >> 16 }
+
 // Round only after summing the products. Saturation at 128 bits on the last add
 // can change only answers already well beyond fixed64.
 fn rounded(product: i128) -> fixed64 {
@@ -9,13 +15,12 @@ fn rounded(product: i128) -> fixed64 {
   // A sign extension means the entire sum fits one word. Add the carry after shifting, even at the ends.
   if high == low >> 63 {
     let q = low >> 16
-    return from_raw(wrap(q + (((low & 65535) + 32767 + (q & 1)) >> 16)))
+    return from_raw(wrap(q + carry(low = low, q = q)))
   }
   // The shifted sum fits i64 exactly when the high word fits i16.
-  if wrap(u64(high) + 32768) > 65535 { return from_raw((high >> 63) ^ 9223372036854775807) }
+  if high < -one / 2 or high >= one / 2 { return from_raw((high >> 63) ^ greatest) }
   let q = wrap(i64(product >> 16))
-  let carry = ((low & 65535) + 32767 + (q & 1)) >> 16
-  return from_raw(sat(q + carry))
+  return from_raw(sat(q + carry(low = low, q = q)))
 }
 
 fn pair(a: fixed64x2, b: fixed64x2) -> i128 {
@@ -229,7 +234,7 @@ fn component(x: i64, n: u128, shift: u128, divisor: u128) -> unit64 {
   let a = wrap(u64(if x < 0 then -x else x))
   let q = wrap(u64((u128(a) << (shift & 127)) / max(divisor, 1)))
   let odd = wrap(2 * q + 1)
-  let up = q < 4611686018427387904 and mul_wide(a, a) > edge(n = n, m = mul_wide(odd, odd))
+  let up = q < u64(raw(unit64(1))) and mul_wide(a, a) > edge(n = n, m = mul_wide(odd, odd))
   let value = unit_raw(wrap(i64(if up then q + 1 else q)))
   return if x < 0 then -value else value
 }

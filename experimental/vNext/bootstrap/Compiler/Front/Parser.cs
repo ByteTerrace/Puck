@@ -799,15 +799,7 @@ public sealed class Parser {
                 If(m);
                 break;
             case "for":
-                Take();
-                DeclaredName("the loop's counter", "i");
-                if (Accept(TokenKind.Colon)) {
-                    Type(counter: true);
-                }
-                Keyword("in");
-                Expression();
-                if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
-                Expression();
+                Counted();
                 if (Is("bound")) {
                     Bound();
                 }
@@ -898,6 +890,19 @@ public sealed class Parser {
             Expression();
             Close(m, SyntaxKind.Instead);
         }
+    }
+
+    /// <summary><c>for i in a..b</c>.</summary>
+    void Counted() {
+        Take();
+        DeclaredName("the loop's counter", "i");
+        if (Accept(TokenKind.Colon)) {
+            Type(counter: true);
+        }
+        Keyword("in");
+        Expression();
+        if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
+        Expression();
     }
 
     /// <summary>After an expression at a statement's start: an assignment, a block's value, or a call.</summary>
@@ -1179,6 +1184,12 @@ public sealed class Parser {
                 break;
             case TokenKind.OpenBracket:
                 Take();
+                if (Is("for")) {
+                    var each = Mark();
+                    Counted();
+                    Block();
+                    Close(each, SyntaxKind.For);
+                }
                 while (Kind is not (TokenKind.CloseBracket or TokenKind.End)) {
                     Expression();
                     if (!Accept(TokenKind.Comma)) {
