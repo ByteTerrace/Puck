@@ -44,10 +44,7 @@ export fn gather2(x: u64) -> u32 {
   return wrap(u32(v))
 }
 
-example {
-  gather2(x = 31) == 7
-  gather2(x = spread2(x = 42)) == 42
-}
+every(x: u64) { spread2(x = gather2(x = x)) == x & fermat(k = 0) }
 
 /// Places the low 21 bits of a coordinate in every third bit of a three-axis key.
 export fn spread3(x: u32) -> u64 {
@@ -71,25 +68,19 @@ export fn gather3(x: u64) -> u32 {
   return wrap(u32(v))
 }
 
-example {
-  gather3(x = 127) == 7
-  gather3(x = spread3(x = 42)) == 42
-}
+every(x: u64) { spread3(x = gather3(x = x)) == x & (triad(k = 0) >> 3) }
 
 /// Tests whether y has a higher leading one than x to choose which axis decides the order.
 export fn above(x: u64, y: u64) -> bool { return (y & ~x) > x }
 
-example {
-  above(x = 7, y = 8)
-  not above(x = 4, y = 7)
-}
+every(x: u64, y: u64) { above(x = x, y = y) == (lzcnt(y) < lzcnt(x)) }
 
 /// Fills spans from each opening mark up to its closing mark, continuing to the end for an unmatched opening.
 export fn between(marks: u64) -> u64 { return wrap(u64(clmul(marks, all))) }
 
-example {
-  between(marks = 18) == 14
-  between(marks = 1) == all
+every(marks: u64) {
+  let spans = between(marks = marks)
+  spans ^ (spans << 1) == marks
 }
 
 /// Rounds a capacity up to a power of two, giving zero for zero or overflow.
@@ -98,9 +89,10 @@ export fn ceil_power(x: u64) -> u64 {
   return 1 << ((64 - lzcnt(x - 1)) & 63)
 }
 
-example {
-  ceil_power(x = 17) == 32
-  ceil_power(x = all) == 0
+every(x: u64) {
+  let p = ceil_power(x = x)
+  (p == 0) == (x == 0 or x > 0x8000000000000000)
+  p == 0 or (popcount(p) == 1 and p >= x and p / 2 < x)
 }
 
 /// Turns a word end for end: the lowest bit becomes the highest.

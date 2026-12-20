@@ -148,7 +148,9 @@ public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement;
 
 /// <summary>The example runner supplies this buffer. A line is marked before it runs, and a failed equality gives both operands, up to 128 bits each.</summary>
 public static class ExampleReport {
-    public const int Line = 0, Type = 4, Left = 16, Right = 32, Size = 48;
+    public const int Line = 0, Type = 4, Left = 16, Right = 32, Lets = 64;
+    /// <summary>Room for the first lets of an <c>every</c>, each a vector at most.</summary>
+    public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
@@ -173,6 +175,10 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Span Span, string Name)? Shades { get; set; }
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
+    /// <summary>What follows the name of a function's sentence for every input, and of its example.</summary>
+    public const string Every = ".every", Example = ".example";
+    /// <summary>What the lets of an <c>every</c> are, in the order in which its report has them.</summary>
+    public List<Variable> Lets { get; } = [];
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
     public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
     /// <summary>What its signature, its body and what it calls do.</summary>

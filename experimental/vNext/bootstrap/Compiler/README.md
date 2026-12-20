@@ -173,6 +173,10 @@ For array state, `front/proofs-hold` compares generated indexed ticks with nativ
 In a checked shader, `PassSymbol.Samples` lists the `Sampled` expressions. The composer copies each distinct `Field` once in state layout
 (`PassSymbol.Shown`). `Lowering.ShownAs` adds `Offset` and each `Index * Stride` to its base, reads `Stored` from the words and makes `Type` of it.
 
-`front/examples` links pure module calls from the supplied sources and runs each example in the interpreter and in a separate native process. Each has ten million PIR
+`Products/Trials.cs` runs the examples and tries each `every` for `check` and `serve`, in the interpreter, since a mistake may loop or trap. The edges of each type stand there, in `Edges`,
+and nowhere else. What was tried is known by the PIR of all that it reaches, so a save tries what it changed. On an i5-8400 a save in std and all that it brings to be tried take 25 to 50 ms with the
+compile; `Rotations` takes 79, `Vectors` 91 and `Angles`, on which three others stand, 106.
+
+`front/examples` links module calls from the supplied sources and runs each example in the interpreter and in a separate native process. Each has ten million PIR
 instructions, including terminators. The native run charges each region when it enters it. The report gives the current
 line even on a trap, and records both values of a failed equality without evaluating the expressions again.

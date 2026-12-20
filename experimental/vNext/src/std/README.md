@@ -29,7 +29,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | [P384](p384.puck) | ECDSA P-384 + SHA-384 verification (FIPS 186-5 §6.4.2). |
 
 Function signatures and docstrings come from `puckc reference experimental/vNext/src/std`.
-In a shader, the same names in `Angles`, `Vectors`, `Rotations`, `Headings` and `Noise` take and give `float32` (except `raw_dot4`), rounded by each device.
+In a shader, the same names in `Angles`, `Vectors`, `Rotations`, `Headings` and `Noise` take and give `float32`, rounded by each device.
 
 [Marks](../../worlds/marks/marks.puck) calls `Chance` and `Bits` from a tick:
 `puckc compose experimental/vNext/worlds/marks experimental/vNext/src/std/bits.puck experimental/vNext/src/std/chance.puck --out out/marks`.

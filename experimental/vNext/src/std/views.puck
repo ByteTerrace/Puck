@@ -21,11 +21,13 @@ export fn copy(to: &[u8], from: [u8]) {
   for i in 0..min(length(rest), length(out)) bound 16 { out[i] = rest[i] }
 }
 
-example {
-  let to = stack([u8; 32])
-  copy(to = to, from = "twenty-seven bytes of words")
-  equal(a = to[0..27], b = "twenty-seven bytes of words")
-  blank(of = to[27..])
+every(from: [u8]) {
+  let to = stack([u8; 40])
+  copy(to = to, from = from)
+  let same = to[0..length(from)] else { return false }
+  let rest = to[length(from)..] else { return false }
+  equal(a = same, b = from)
+  blank(of = rest)
 }
 
 /// Writes zeros.
@@ -68,10 +70,16 @@ export fn before(a: [u8], b: [u8]) -> bool {
   return length(a) < length(b)
 }
 
+every(a: [u8], b: [u8]) {
+  let less = before(a = a, b = b)
+  let more = before(a = b, b = a)
+  equal(a = a, b = b) == (not less and not more)
+  not (less and more)
+}
+
 example {
   before(a = "ab", b = "b")
   before(a = "a", b = "ab")
-  not before(a = "a", b = "a")
 }
 
 /// Whether every byte is zero: a name that names nothing.

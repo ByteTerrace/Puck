@@ -13,10 +13,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     /// <summary>Every product's bytes by hash.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 
-    /// <summary>Link the examples to the pure functions they call, without a plan or host.</summary>
-    public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots) {
+    /// <summary>Link the examples to the pure functions they call, without a plan or host; with the sentences for every input where they are wanted too.</summary>
+    public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots, bool every = false) {
         var pir = Lowering.Lower(examples);
-        roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(".example", StringComparison.Ordinal))];
+        roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal) || every && n.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal))];
         pir = Inliner.Reached(pir, roots);
         if (pir.Externals.Count == 0) return pir;
         var imports = new Dictionary<string, Pir.Module>();
