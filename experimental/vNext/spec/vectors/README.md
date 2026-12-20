@@ -1,11 +1,11 @@
 # Reference tables
 
-Run these groups with the [law runner](../../README.md#build-and-laws).
+Select these [laws](../../README.md#build-and-laws) by the answers you need.
 
-| Files | What the laws compare |
+| Answers | Laws |
 |---|---|
-| [fixed/](fixed/) | `fixed/` reads conversions, literals and refusals; `front/formulas` compares arithmetic with big integers. Each row gives an operation and its expected value or refusal code after `=`. |
-| [XXH3-128](xxh3-128/values.txt) | `xxh3/reference` and `std/xxh3` check the bootstrap and language implementations against 377 [xxHash answers](xxh3-128/provenance.txt). |
-| [ECDSA P-384 with SHA-384](ecdsa-p384-sha384/provenance.txt) | `std/p384-references` reads 15 NIST CAVP and 280 Wycheproof cases. It accounts separately for [the low-s rule](../release.md). |
-
-`std/sha256-paths` and `std/sha384` take their answers directly from .NET for the same input bytes. SHA-384 also checks three NIST examples.
+| [Fixed-point conversions, literals and refusals](fixed/) | `fixed/` |
+| [Fixed formulas](../arithmetic.md#fixed-formulas) evaluated with big integers | `front/formulas` |
+| [XXH3-128](xxh3-128/values.txt) from [xxHash](xxh3-128/provenance.txt) | `xxh3/reference`, `std/xxh3` |
+| [P-384 with SHA-384](ecdsa-p384-sha384/provenance.txt), subject to [low S](../release.md#0-signatures-and-names) | `std/p384-references` |
+| .NET SHA-256 and SHA-384 | `std/sha256-paths`, `std/sha384` |
