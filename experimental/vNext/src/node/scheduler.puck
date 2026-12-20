@@ -320,7 +320,7 @@ fn report_tick(host: Host, w: &World, plan: [u8; 32], good: bool, t: u64) {
     if count == 0 { Texts.put(w = &outcome, text = "?") }
     for i in 0..count {
       let c = w.candidate.reason[i]
-      Texts.put_low(w = &outcome, value = if c >= 32 and c <= 126 then u64(c) else 63, count = 1)
+      Texts.put_low(w = &outcome, value = if c >= ' ' and c <= '~' then u64(c) else '?', count = 1)
     }
   }
   write_report(host = host, w = &w, plan = plan, outcome = text_of(w = &outcome))
@@ -331,7 +331,7 @@ fn log_notes(host: Host, w: &World) {
   let r = stack(Texts.Cursor)
   r.rest = w.candidate.reason[0..min(w.candidate.reason_length, 256)]
   while length(r.rest) > 0 bound 257 else { return } {
-    let line = Texts.until(r = &r, stop = 10) else {
+    let line = Texts.until(r = &r, stop = '\n') else {
       log_world(host = host, w = &w, text = r.rest)
       return
     }
@@ -1918,7 +1918,7 @@ fn follow(host: Host, node: &State) {
   Views.copy(to = path, from = "w/")
   Views.copy(to = &path[2..66], from = w.identity.family)
   let text = stack([u8; 65])
-  if not Os.read_file(host = host, path = address(path), to = text) or text[64] != 10 { return }
+  if not Os.read_file(host = host, path = address(path), to = text) or text[64] != '\n' { return }
   let plan = stack([u8; 32])
   if Bytes.unhex(to = address(plan), from = address(text), count = 32) and plan != w.offer.plan {
     let sent = offer(host = host, node = &node, i = 0, plan = plan, from_release = plan, at = 0)

@@ -473,7 +473,7 @@ fn explain_node(line: [u8]) {
   Texts.put(w = &w, text = ".\n")
   let plain = &w.to[0..w.used] else { return }
   let c = plain[0] else { return }
-  if c >= 97 and c <= 122 { plain[0] = c - 32 else { return } }
+  if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') else { return } }
   Terminal.because(plain = plain, line = code)
 }
 

@@ -557,17 +557,19 @@ public sealed partial class Checker {
         if (diagnostics.All.Count > told) {
             return null;
         }
-        // Prefer a common type that accepts the literals. The last candidate is a fallback even if none fit.
-        var usual = new[] { Kind.U32, Kind.I32, Kind.U64, Kind.I64, Kind.Fixed64 }.SelectMany(k => left.Where(c => c.Kind == k)).Concat(left).First(k =>
-            args.Select((a, i) => (a.Value, Type: heads[k].Parameters[i])).All(x => !Flexible(x.Value) || Quiet() is var q && q.Coerce(q.Bind(x.Value, x.Type), x.Type, default) is { Type.IsUnknown: false } && !q.diagnostics.Any || k == left[^1]));
-        // A literal in an argument typed directly as T can carry a suffix to resolve the call.
+        // A literal in an argument typed directly as T can carry a suffix to resolve the call. Prefer a byte for a letter if all arguments fit.
         var bare = !several ? [] : args.Where((a, i) => Flexible(a.Value) && heads.All(h => h.Value.Parameters[i] is Ty.Plain p && p.Type.Kind == h.Key.Kind)).SelectMany(a => BareNumbers(a.Value)).ToList();
+        Kind[] preferred = [Kind.U32, Kind.I32, Kind.U64, Kind.I64, Kind.Fixed64];
+        if (bare is [{ Letter: not null }, ..]) preferred = [Kind.U8, .. preferred];
+        // Prefer a common type that accepts the literals. The last candidate is a fallback even if none fit.
+        var usual = preferred.SelectMany(k => left.Where(c => c.Kind == k)).Concat(left).First(k =>
+            args.Select((a, i) => (a.Value, Type: heads[k].Parameters[i])).All(x => !Flexible(x.Value) || Quiet() is var q && q.Coerce(q.Bind(x.Value, x.Type), x.Type, default) is { Type.IsUnknown: false } && !q.diagnostics.Any || k == left[^1]));
         var missed = want is { IsUnknown: false } && left.All(k => !Takes(want, heads[k].Result));
         var candidates = several ? $"Candidate types are {string.Join(", ", left.Select(k => k.Kind).Distinct().Select(k => $"`{k.Name}`"))}." : $"`{of.Span}` can be {string.Join(", ", left.Select(k => $"`{k.Lanes}`"))}.";
         Error("T041", s.Span, missed ? new($"No remaining choice of `{open}` makes `{name}` return `{want}`") { Note = candidates }
             : new($"Cannot infer `{open}` in call to `{name}`") {
                 Note = candidates,
-                Help = bare.Count > 0 ? bare[0].Kind == SyntaxKind.Number ? "Give a literal of the generic type a matching suffix." : $"Give the constant a type here, for example `{usual.Kind.Name}({bare[0].Text})`." : "Specify the result type if it depends on the parameter, or type an argument that does.",
+                Help = bare.Count > 0 ? bare[0].TakesSuffix ? "Give a literal of the generic type a matching suffix." : $"Give the argument a type here, for example `{usual.Kind.Name}({bare[0].Text})`." : "Specify the result type if it depends on the parameter, or type an argument that does.",
             },
             bare.Count > 0 ? WithType(bare[0], usual.Kind.Name) : several && heads[usual].Result.Scalar is { } scalar ? Stand(s.Span, $"{scalar}({s.Text})") : Stand(s.Span, Zero(heads[usual].Result)));
         return null;

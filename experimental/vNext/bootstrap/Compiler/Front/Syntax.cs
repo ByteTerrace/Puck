@@ -77,6 +77,8 @@ public readonly record struct Syntax(Tree Tree, int Id) {
         : new Span(Tree.TokenAt(Node.First).Start, Tree.TokenAt(Node.End - 1).End);
 
     public string Text => Tree.Source.Slice(Span);
+    internal string? Letter => Kind == SyntaxKind.Number ? Tree.TokenAt(First).Value : null;
+    internal bool TakesSuffix => Kind == SyntaxKind.Number && Letter is null;
 
     /// <summary>Gets the direct child nodes in source order. A compound assignment has the nodes of its long form: for <c>x += e</c>, <c>x</c> and <c>x + e</c>.</summary>
     public List<Syntax> Nodes {

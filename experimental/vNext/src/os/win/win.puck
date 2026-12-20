@@ -116,7 +116,7 @@ struct Callbacks {
   windows: u32           // active window count for this class
   atom: u16
 }
-const name: [u16; 5] = [80, 117, 99, 107, 0]
+const name: [u16; 5] = ['P', 'u', 'c', 'k', '\0']
 
 // Per-window state stored in the caller's 4,096-byte buffer.
 struct Block {
@@ -655,7 +655,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
 fn same(a: [u16; 32], b: [u16; 32]) -> bool {
   for i in 0..32 {
     if a[i] != b[i] { return false }
-    if a[i] == 0 { return true }
+    if a[i] == '\0' { return true }
   }
   return true
 }

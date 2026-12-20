@@ -56,6 +56,7 @@ public sealed partial class Checker {
             case SyntaxKind.Name or SyntaxKind.Select:
                 return Known(s);
             case SyntaxKind.Number when Numbers(s) == Bare.Whole:
+                if (s.Letter is { } letter) return int.TryParse(letter, out var code) ? Of(code, 1, true) : null;
                 return s.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? UInt128.TryParse(s.Text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? Of(h, 1, true) : null
                     : s.Text.Length <= 40 && BigInteger.TryParse(s.Text, CultureInfo.InvariantCulture, out var n) ? Of(n, 1, true) : null;
             case SyntaxKind.Number when Numbers(s) == Bare.Fraction: {
@@ -106,7 +107,7 @@ public sealed partial class Checker {
         return null;
     }
 
-    static bool IsDecimal(Syntax x) => x.Kind == SyntaxKind.Number && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+    static bool IsDecimal(Syntax x) => x.TakesSuffix && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Returns the declaration that keeps the fraction if a division in <paramref name="of"/> drops a remainder, or an empty text.</summary>
     string Cured(string name, Syntax of) {

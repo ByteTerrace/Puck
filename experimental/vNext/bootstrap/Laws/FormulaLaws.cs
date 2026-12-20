@@ -92,6 +92,7 @@ public static class FormulaLaws {
                 0 => One("0", "1", "2", "-1"), 1 => One("0.5", "0.25", "-0.5", "1.5"), 2 => One("0.1", "0.3", "-0.7", "0.01"),
                 3 => $"{rng.Next(2)}.{rng.Next(1, 1_000_000_000):D9}".TrimEnd('0'), 4 => $"{rng.Next(1, 1000)}", _ => $"{(rng.Next(2) == 0 ? "-" : "")}{rng.Next(2)}.{rng.Next(1, 100):D2}".TrimEnd('0'),
             };
+            if (k != Kind.Unit64 && int.TryParse(text, out var n) && n is >= 48 and <= 57) return Number(k, text) with { Text = $"'{(char)n}'" };
             return k != Kind.Unit64 ? Number(k, text) : !expected ? One(Units) : Number(k, text).Worth.Abs.Compare(2) >= 0 ? Number(k, "0.75") : Number(k, text);
         }
 

@@ -334,13 +334,13 @@ public sealed partial class Checker {
             return new Ty.Plain(PType.Of(c.Kind));
         }
         Error("T039", at.Span, new($"Cannot infer type for {what} `{at.Text}`") {
-            Help = what == "literal" ? $"Add a type suffix, for example `{at.Text}{likely}`." : $"Give it a type here, for example `{likely}({at.Text})`.",
+            Help = at.TakesSuffix ? $"Add a type suffix, for example `{at.Text}{likely}`." : $"Give it a type here, for example `{likely}({at.Text})`.",
         }, WithType(at, $"{likely}"));
         return likely;
     }
 
-    /// <summary>Proposes a type for a literal (as a suffix) or for an untyped constant (as a conversion).</summary>
-    Edit WithType(Syntax number, string type) => number.Kind == SyntaxKind.Number ? StandAt(number.Span.End, type) : Stand(number.Span, $"{type}({number.Text})");
+    /// <summary>Proposes a type using a suffix where allowed, otherwise a conversion.</summary>
+    Edit WithType(Syntax number, string type) => number.TakesSuffix ? StandAt(number.Span.End, type) : Stand(number.Span, $"{type}({number.Text})");
 
     /// <summary>Peer expression providing contextual type for an untyped literal.</summary>
     Syntax? met;
@@ -349,7 +349,7 @@ public sealed partial class Checker {
 
     /// <summary>Proposes widening a unit64 expression. A fixed64 factor preserves the exact product until storage.</summary>
     Edit Wider(Syntax s) => Factors(s).Where(f => f.Kind == SyntaxKind.Number && Flexible(f)).ToList() is [var bare, ..]
-        ? StandAt(bare.Span.End, "fixed64") : Stand(s.Span, $"fixed64({s.Text})");
+        ? WithType(bare, "fixed64") : Stand(s.Span, $"fixed64({s.Text})");
 
     static IEnumerable<Syntax> Factors(Syntax s) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } or { Kind: SyntaxKind.Binary, Operator: { Kind: TokenKind.Star } } or { Kind: SyntaxKind.Unary, Operator: { Kind: TokenKind.Minus } }
         ? s.Nodes.SelectMany(Factors) : [s];
@@ -361,7 +361,7 @@ public sealed partial class Checker {
             }
             want = null;
         }
-        var written = told ?? s.Text;
+        var written = told ?? s.Letter ?? s.Text;
         var digitsEnd = Lexer.DigitsOf(written);
         var (text, said) = (written[..digitsEnd], Plains.GetValueOrDefault(written[digitsEnd..]));
         if (said is null && digitsEnd < written.Length) {
@@ -510,6 +510,7 @@ public sealed partial class Checker {
     enum Bare { Whole, Fraction, Typed }
 
     Bare Numbers(Syntax s) => s.Kind switch {
+        SyntaxKind.Number when s.Letter is not null => Bare.Whole,
         SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Name or SyntaxKind.Select => Known(s) is { } k ? k.Whole ? Bare.Whole : Bare.Fraction : Bare.Typed,
         SyntaxKind.Dotted => Bare.Whole,
@@ -1546,10 +1547,10 @@ public sealed partial class Checker {
         if (Numbers(s) != Bare.Whole || Dots(s)) {
             return null;
         }
-        var type = want?.Pir is { IsInt: true } t ? t.Element.ToString() : "u64";
         var number = BareNumbers(s).First();
+        var type = want?.Pir is { IsInt: true } t ? t.Element.ToString() : number.Letter is not null ? "u8" : "u64";
         return Bad("T039", s.Span, new($"`{what}` requires a concrete integer type") {
-            Help = number.Kind == SyntaxKind.Number ? $"Add a type suffix to an operand, for example `{number.Text}{type}`." : $"Give an operand a type, for example `{type}({number.Text})`.",
+            Help = number.TakesSuffix ? $"Add a type suffix to an operand, for example `{number.Text}{type}`." : $"Give an operand a type, for example `{type}({number.Text})`.",
         }, WithType(number, type));
     }
 
@@ -1744,6 +1745,15 @@ public sealed partial class Checker {
 
     /// <summary>Reports a mismatch, preferring a conversion of the non-enum or lower-ranked operand.</summary>
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
+        // Text of one letter beside a number is a letter in the wrong quotes.
+        foreach (var (text, other) in new[] { (l, b), (r, a) }) {
+            if (text.Kind == SyntaxKind.Text && text.Tree.TokenAt(text.First).Value is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
+                var letter = $"'{text.Text[1..^1] switch { "'" => "\\'", "\\\"" => "\"", var inside => inside }}'";
+                return Bad("T001", text.Span, new($"Expected a number, but `{text.Text}` is text") {
+                    Help = $"Write a letter in single quotes: `{letter}`.",
+                }, Replace(text.Span, letter));
+            }
+        }
         // Convert a raw number to an enum variant name rather than casting the enum away.
         if (a is Ty.Enum || b is Ty.Enum ? a is not Ty.Enum : Narrower(a, b)) {
             return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, Mismatched(a, l.Text, b, r.Text), Convert(l.Span, a, b, l.Text));

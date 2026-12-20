@@ -151,7 +151,7 @@ fn log(bytes: ptr, count: u64) {
   let short = stack(4096)
   if count < 4096 {
     Bytes.copy(to = short, from = bytes, count = count)
-    store(u8, short + count, 10)
+    store(u8, short + count, '\n')
     Terminal.write(text = claim([u8], short, count + 1), newline = false)
   } else {
     Terminal.write(text = claim([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)

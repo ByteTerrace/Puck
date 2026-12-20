@@ -79,15 +79,14 @@ fn more(c: &Connection) -> bool {
   return true
 }
 
-// Returns the response header slice ending at "\r\n\r\n", or none if incomplete.
 fn whole(data: [u8]) -> [u8]? {
   for i in 3..length(data) bound 16384 {
-    if data[i - 3] == 13 and data[i - 2] == 10 and data[i - 1] == 13 and data[i] == 10 { return data[0..i + 1] }
+    if data[i - 3] == '\r' and data[i - 2] == '\n' and data[i - 1] == '\r' and data[i] == '\n' { return data[0..i + 1] }
   }
   return none
 }
 
-fn lower(c: u8) -> u8 { return if c >= 65 and c <= 90 then c + 32 else c }
+fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
 
 // Case-insensitive ASCII comparison for HTTP header names.
 fn named(text: [u8], name: [u8]) -> bool {
@@ -102,7 +101,7 @@ fn named(text: [u8], name: [u8]) -> bool {
 fn digits(r: &Texts.Cursor) -> u64? {
   let text = r.rest
   var n: u64 = 0
-  while n < min(length(text), 19) and text[n] >= 48 and text[n] <= 57 bound 19 { n += 1 }
+  while n < min(length(text), 19) and text[n] >= '0' and text[n] <= '9' bound 19 { n += 1 }
   let value = Texts.number(text = text[0..n]) else { return none }
   r.rest = text[n..]
   return value
@@ -110,8 +109,8 @@ fn digits(r: &Texts.Cursor) -> u64? {
 
 fn trimmed(text: [u8]) -> [u8] {
   var rest = text
-  while length(rest) > 0 and rest[0] == 32 bound 16384 { rest = rest[1..] }
-  while length(rest) > 0 and rest[length(rest) - 1] == 32 bound 16384 { rest = rest[0..length(rest) - 1] }
+  while length(rest) > 0 and rest[0] == ' ' bound 16384 { rest = rest[1..] }
+  while length(rest) > 0 and rest[length(rest) - 1] == ' ' bound 16384 { rest = rest[0..length(rest) - 1] }
   return rest
 }
 
@@ -126,14 +125,16 @@ fn parse(data: [u8], to: &Response) -> Code {
   let a = s[0]
   let b = s[1]
   let d = s[2]
-  if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (s[3] != 32 and s[3] != 13) { return .no_status }
-  to.status = u32(a - 48) * 100 + u32(b - 48) * 10 + u32(d - 48)
-  let reason = Texts.until(r = &r, stop = 10) else { return .no_status }
+  if a < '1' or a > '5' or b < '0' or b > '9' or d < '0' or d > '9' or (s[3] != ' ' and s[3] != '\r') {
+    return .no_status
+  }
+  to.status = u32(a - '0') * 100 + u32(b - '0') * 10 + u32(d - '0')
+  let reason = Texts.until(r = &r, stop = '\n') else { return .no_status }
   // Header lines terminated by the empty line.
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
-    field.rest = Texts.until(r = &r, stop = 13) else { return .no_header }
-    let name = Texts.until(r = &field, stop = 58) else { return .no_header }
+    field.rest = Texts.until(r = &r, stop = '\r') else { return .no_header }
+    let name = Texts.until(r = &field, stop = ':') else { return .no_header }
     if length(name) == 0 { return .no_header }
     let value = trimmed(text = field.rest)
     if named(text = name, name = "content-length") {
@@ -303,7 +304,7 @@ export fn is_channel(text: [u8]) -> bool {
   if length(text) == 0 or length(text) > 32 { return false }
   for i in 0..length(text) bound 32 {
     let c = text[i]
-    if not ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) { return false }
+    if not ((c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-') { return false }
   }
   return true
 }
@@ -316,7 +317,7 @@ fn endpoint(server: [u8], to: &Endpoint) -> bool {
   r.rest = server
   var ip: u32 = 0
   for i in 0..4 {
-    let octet = Texts.until(r = &r, stop = if i < 3 then 46 else 58) else { return false }
+    let octet = Texts.until(r = &r, stop = if i < 3 then '.' else ':') else { return false }
     let n = Texts.number(text = octet) else { return false }
     if n > 255 { return false }
     ip = (ip << 8) | u32(n)

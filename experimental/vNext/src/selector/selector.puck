@@ -189,8 +189,8 @@ fn own_directory(to: &[u8; 1024]) -> bool {
     let at = wrap(length(own) - back)
     if at >= 1024 { return false }
     let c = to[at]
-    if c == 47 or c == 92 {
-      to[at] = 0
+    if c == '/' or c == '\\' {
+      to[at] = '\0'
       return true
     }
   }

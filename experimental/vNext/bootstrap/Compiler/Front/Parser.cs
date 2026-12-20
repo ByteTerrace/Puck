@@ -172,10 +172,10 @@ public sealed class Parser {
 
     void Take() {
         // Lexer failures invalidate nearby syntax recovery.
-        if (wrong.Count > 0 && !Lost && (Kind == TokenKind.Unknown || Kind == TokenKind.String) && wrong.Contains(tokens[at].Start)) {
+        if (wrong.Count > 0 && !Lost && (Kind is TokenKind.Unknown or TokenKind.String || tokens[at].Value == "") && wrong.Contains(tokens[at].Start)) {
             Lose(Questioned());
         }
-        if (wrong.Count > 0 && Kind == TokenKind.Number && wrong.Contains(tokens[at].Start)) {
+        if (Kind == TokenKind.Number && (tokens[at].Value == "" || wrong.Contains(tokens[at].Start))) {
             tree.Lost.Add(tokens[at].Span);
         }
         if (Kind != TokenKind.End) {
@@ -256,7 +256,7 @@ public sealed class Parser {
     bool Expect(TokenKind kind, string text) {
         if (Kind == kind) {
             // Numbers read directly by Expect (rates, node limits and budgets) forbid type suffixes.
-            if (kind == TokenKind.Number && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
+            if (kind == TokenKind.Number && tokens[at].Value is null && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
                 var behind = new Span(tokens[at].Span.Start + digits, tokens[at].Span.End);
                 Tell("L002", behind, $"Type suffix `{number[digits..]}` is not allowed on this integer", new Edit(behind, ""));
             }
@@ -336,7 +336,7 @@ public sealed class Parser {
             Take();
         }
         var minus = KindAt(1) == TokenKind.Minus;
-        var value = at + (minus ? 2 : 1) is var i && i < tokens.Length ? source.Slice(tokens[i].Span) : "";
+        var value = at + (minus ? 2 : 1) is var i && i < tokens.Length ? tokens[i].Value ?? source.Slice(tokens[i].Span) : "";
         var type = KindAt(minus ? 2 : 1) == TokenKind.Number ? (value.Contains('.') ? "fixed64" : minus ? "i32" : "u32") : value is "true" or "false" ? "bool" : null;
         Tell("S001", tokens[at].Span, new($"Expected a type for {what} `{name}`, found `=`") {
             Help = $"Write the type between the name and the value, as in `{name}: {type ?? "type"} = ...`.",
