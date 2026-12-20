@@ -482,9 +482,9 @@ fn event_number(name: [u8]) -> u32? {
   var n: u32 = 0
   for i in 5..9 {
     let c = name[i] else { return none }
-    if c == 0 and i > 5 { return n }
-    if c < 48 or c > 57 { return none }
-    n = wrap(n * 10 + u32(c - 48))
+    if c == '\0' and i > 5 { return n }
+    if c < '0' or c > '9' { return none }
+    n = wrap(n * 10 + u32(c - '0'))
   }
   return none
 }
@@ -760,7 +760,7 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
     let named = stack(Property)
     named.id = ids[i]
     if libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_property, arg = address(named)) != 0 { continue }
-    if named.name[11] == 0 and Views.equal(a = named.name[0..11], b = "VRR_ENABLED") { return values[i] }
+    if named.name[11] == '\0' and Views.equal(a = named.name[0..11], b = "VRR_ENABLED") { return values[i] }
   }
   return 0
 }
@@ -857,7 +857,7 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
 // Returns a slice over the NUL-terminated string at `p`, capped at 31 bytes.
 fn text_at(p: ptr) -> [u8] {
   var count: u64 = 0
-  while count < 31 and load(u8, p + count) != 0 bound 32 { count += 1 }
+  while count < 31 and load(u8, p + count) != '\0' bound 32 { count += 1 }
   return claim([u8], p, min(count, 31))
 }
 
@@ -865,8 +865,8 @@ fn text_at(p: ptr) -> [u8] {
 fn decimal(text: [u8]) -> u64 {
   var v: u64 = 0
   for i in 0..min(length(text), 20) bound 20 {
-    if text[i] < 48 or text[i] > 57 { break }
-    v = wrap(v * 10 + u64(text[i] - 48))
+    if text[i] < '0' or text[i] > '9' { break }
+    v = wrap(v * 10 + u64(text[i] - '0'))
   }
   return v
 }

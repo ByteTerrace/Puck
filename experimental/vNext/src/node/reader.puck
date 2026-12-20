@@ -7,8 +7,7 @@ export struct Cursor {
   cut: bool            /// true after any read attempted past the end of input
 }
 
-// Fixture for the example below: a 2-byte string "ab" followed by byte 99.
-const shown_bytes: [u8; 5] = [2, 0, 97, 98, 99]
+const shown_bytes: [u8; 5] = [2, 0, 'a', 'b', 99]
 
 /// Initializes `r` at the start of `from` with `r.cut` cleared.
 export fn open(r: &Cursor, from: [u8]) {
