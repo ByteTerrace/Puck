@@ -15,7 +15,7 @@ public static class Literals {
         Kind.Float32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
         Kind.Float16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
         _ when t.IsInt || t.Kind == Kind.Snorm16 => Value(t, bits).ToString(CultureInfo.InvariantCulture),
-        _ => throw new ArgumentException($"no literal of type {t}"),
+        _ => throw new ArgumentException($"Cannot print a PIR literal of type `{t}`"),
     };
 
     /// <summary>Decodes integer, fixed-point (raw), <c>snorm16</c>, or <c>bool</c> bits into a signed or unsigned <see cref="BigInteger"/> value.</summary>
@@ -33,7 +33,7 @@ public static class Literals {
     static string Float(float f) => float.IsPositiveInfinity(f) ? "inf" : float.IsNegativeInfinity(f) ? "-inf"
         : f.ToString("R", CultureInfo.InvariantCulture).Replace("E", "e", StringComparison.Ordinal);
 
-    /// <summary>Parses a literal of type <paramref name="t"/> into its bit representation, or returns <see langword="null"/> if invalid.</summary>
+    /// <summary>Parses a literal of type <paramref name="t"/> into its bit representation, or returns <see langword="null"/> for invalid syntax. An out-of-range fixed-point literal throws <c>FIX03</c>.</summary>
     public static UInt128? Parse(PType t, string text) {
         var inv = CultureInfo.InvariantCulture;
         switch (t.Kind) {

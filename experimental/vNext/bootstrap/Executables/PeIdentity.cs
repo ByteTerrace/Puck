@@ -50,9 +50,9 @@ public static class PeIdentity {
     /// <summary>Returns the embedded <see cref="ProgramIdentity"/>, or <see langword="null"/> if absent or unrecognized.</summary>
     public static ProgramIdentity? Read(ReadOnlySpan<byte> file) => Open(file)?.Identity;
 
-    /// <summary>Returns a copy of <paramref name="file"/> with its <see cref="ProgramIdentity"/> replaced and any signature removed.</summary>
+    /// <summary>Returns a copy of <paramref name="file"/> with its <see cref="ProgramIdentity"/> replaced and any signature removed. Requires a file that <see cref="Read"/> recognizes.</summary>
     public static byte[] Stamp(byte[] file, ProgramIdentity identity) {
-        var p = Open(file) ?? throw new ArgumentException("the program has no identity to replace");
+        var p = Open(file) ?? throw new ArgumentException("Cannot stamp the program because its PE identity is missing or unrecognized");
         PeResources.Check(identity);
         return PeWriter.File(p.Subsystem, p.Entry, p.Directories, [.. p.Sections.SkipLast(1), PeWriter.Resources(identity)], identity);
     }

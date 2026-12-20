@@ -5,7 +5,7 @@ namespace Puck.Formats;
 /// <summary>
 /// Implements reference SHA-256 vector steps (<c>SHA256RNDS2</c>, <c>SHA256MSG1</c>, <c>SHA256MSG2</c>) on four <c>u32</c> lanes, lowest lane first.
 /// </summary>
-/// <remarks>Follows Intel SDM Volume 2 instruction definitions and FIPS 180-4 §4.1.2 message schedule functions.</remarks>
+/// <remarks>The interpreter and code tests use Intel SDM Volume 2 instruction definitions and FIPS 180-4 §4.1.2 message schedule functions.</remarks>
 public static class Sha256Words {
     static uint Turn(uint x, int n) => BitOperations.RotateRight(x, n);
     static uint Small0(uint x) => Turn(x, 7) ^ Turn(x, 18) ^ (x >> 3);
@@ -26,7 +26,7 @@ public static class Sha256Words {
     /// <summary>Computes the first half of four message-schedule words: <c>x[i] + σ0(x[i+1])</c> (wrapping into <c>y[0]</c>).</summary>
     public static uint[] Message1(IReadOnlyList<uint> x, IReadOnlyList<uint> y) => unchecked([x[0] + Small0(x[1]), x[1] + Small0(x[2]), x[2] + Small0(x[3]), x[3] + Small0(y[0])]);
 
-    /// <summary>Computes the second half of four message-schedule words using <c>σ1</c> from <c>y[2..3]</c> and the first two outputs.</summary>
+    /// <summary>Computes the second half of four message-schedule words using <c>σ1</c> from <c>y[2..=3]</c> and the first two outputs.</summary>
     public static uint[] Message2(IReadOnlyList<uint> x, IReadOnlyList<uint> y) {
         unchecked {
             var (a, b) = (x[0] + Small1(y[2]), x[1] + Small1(y[3]));

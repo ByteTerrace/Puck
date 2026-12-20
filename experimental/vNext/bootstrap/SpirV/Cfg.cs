@@ -2,7 +2,7 @@ using Puck.Pir;
 
 namespace Puck.SpirV;
 
-/// <summary>Thrown when the SPIR-V back end violates an internal control-flow or SSA invariant on already-verified PIR.</summary>
+/// <summary>Thrown when the SPIR-V back end violates an internal invariant during lowering, graph checks or emission.</summary>
 public sealed class BackEndDefect(string message) : Exception(message);
 
 /// <summary>Represents an SSA value or constant (one bit pattern per lane) in the structured CFG.</summary>
@@ -97,7 +97,7 @@ public sealed class Block(int number) {
 /// Holds the structured control-flow graph produced by lowering and verifies structural and SSA invariants before emission.
 /// </summary>
 /// <remarks>
-/// Dominators use Cooper, Harvey, and Kennedy's iterative algorithm (2001) over reverse postorder.
+/// Dominators use Cooper, Harvey, and Kennedy's iterative algorithm (&quot;A Simple, Fast Dominance Algorithm&quot;, 2001) over reverse postorder.
 /// </remarks>
 public sealed class Cfg {
     readonly List<Block> blocks = [];
@@ -179,11 +179,11 @@ public sealed class Cfg {
     /// <summary>Verifies reachability, SSA dominance, phi arity, structured merges, and loop back-edges; throws <see cref="BackEndDefect"/> on violation.</summary>
     public void Check() {
         foreach (var b in blocks.Where(b => b.Exit is null)) {
-            throw new BackEndDefect($"{b} has no exit; every block ends in a jump, a branch or a return");
+            throw new BackEndDefect($"Block `{b}` has no terminator");
         }
         var order = ReversePostorder();
         foreach (var b in blocks.Except(order)) {
-            throw new BackEndDefect($"{b} is unreachable from the entry; lowering creates only blocks it branches to");
+            throw new BackEndDefect($"Block `{b}` is unreachable from the entry");
         }
         var preds = Predecessors();
         var idom = Dominators(order, preds);
@@ -201,10 +201,10 @@ public sealed class Cfg {
         var defs = new Dictionary<Val, (Block Block, int At)>();
         void Define(Val v, Block b, int at) {
             if (v.IsConstant) {
-                throw new BackEndDefect($"{v} is a constant but {b} defines it; constants are module-level");
+                throw new BackEndDefect($"Module constant `{v}` has a local definition in `{b}`");
             }
             if (!defs.TryAdd(v, (b, at))) {
-                throw new BackEndDefect($"{v} is defined twice ({defs[v].Block} and {b}); SSA defines each value once");
+                throw new BackEndDefect($"SSA value `{v}` has definitions in both `{defs[v].Block}` and `{b}`");
             }
         }
         foreach (var b in order) {
@@ -222,11 +222,11 @@ public sealed class Cfg {
                 return;
             }
             if (!defs.TryGetValue(v, out var d)) {
-                throw new BackEndDefect($"{v} is used by {where} in {b} but defined nowhere");
+                throw new BackEndDefect($"Undefined value `{v}` used by {where} in `{b}`");
             }
             var ok = d.Block == b ? d.At < at : Dominates(d.Block, b);
             if (!ok) {
-                throw new BackEndDefect($"{v} is used by {where} in {b} but its definition in {d.Block} does not dominate the use");
+                throw new BackEndDefect($"Use of `{v}` by {where} in `{b}` is not dominated by the definition in `{d.Block}`");
             }
         }
         foreach (var b in order) {
@@ -234,7 +234,7 @@ public sealed class Cfg {
             foreach (var p in b.Phis) {
                 var from = p.Incoming.Select(x => x.From.Number).Order().ToList();
                 if (!from.SequenceEqual(incoming)) {
-                    throw new BackEndDefect($"the φ {p.Result} of {b} has incoming edges from [{string.Join(", ", from)}] but the block's predecessors are [{string.Join(", ", incoming)}]; a φ has exactly one value per predecessor");
+                    throw new BackEndDefect($"Phi `{p.Result}` in `{b}` needs one input per predecessor. Found [{string.Join(", ", from)}], expected [{string.Join(", ", incoming)}]");
                 }
                 foreach (var (value, pred) in p.Incoming) {
                     Used(value, pred, int.MaxValue, $"the φ {p.Result}'s edge from {pred}");
@@ -248,30 +248,30 @@ public sealed class Cfg {
             if (b.Exit is Branch br) {
                 Used(br.Condition, b, int.MaxValue, "the branch");
                 if (br.True == br.False) {
-                    throw new BackEndDefect($"{b} branches to {br.True} on both edges; give each arm its own block so a φ can tell them apart");
+                    throw new BackEndDefect($"Both branches of `{b}` target `{br.True}`. Give each arm its own block for phi inputs.");
                 }
             }
             switch (b.Merge) {
                 case SelectionMerge s:
                     if (b.Exit is not Branch) {
-                        throw new BackEndDefect($"{b} declares a selection merge but does not end in a conditional branch");
+                        throw new BackEndDefect($"Selection header `{b}` lacks a conditional branch");
                     }
                     if (s.Block == b || !Dominates(b, s.Block)) {
-                        throw new BackEndDefect($"{b}'s selection merge {s.Block} is not dominated by its header");
+                        throw new BackEndDefect($"Selection header `{b}` must strictly dominate merge block `{s.Block}`");
                     }
                     break;
                 case LoopMerge l:
                     if (!Dominates(b, l.Block) || !Dominates(b, l.Continue) || l.Block == b) {
-                        throw new BackEndDefect($"{b}'s loop merge {l.Block} or continue target {l.Continue} is not dominated by its header");
+                        throw new BackEndDefect($"Loop header `{b}` must strictly dominate merge `{l.Block}` and dominate continue target `{l.Continue}`");
                     }
                     if (!l.Continue.Successors.Contains(b)) {
-                        throw new BackEndDefect($"{b}'s continue target {l.Continue} does not branch back to the header");
+                        throw new BackEndDefect($"Loop header `{b}` lacks a back edge from continue target `{l.Continue}`");
                     }
                     break;
             }
             foreach (var s in b.Successors.Where(s => Dominates(s, b))) {
                 if (s.Merge is not LoopMerge lm || lm.Continue != b) {
-                    throw new BackEndDefect($"{b} branches back to {s}, which is not a loop header whose continue target is {b}; structured control flow has back edges only from a loop's continue target");
+                    throw new BackEndDefect($"Invalid back edge from `{b}` to `{s}`. Expected a loop header whose continue target is `{b}`.");
                 }
             }
         }

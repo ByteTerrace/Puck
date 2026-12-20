@@ -20,9 +20,9 @@ public static class SpirvVal {
         return dirs.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
     }
 
-    /// <summary>Validates <paramref name="blob"/> with <c>spirv-val</c>; throws <c>FRM08</c> with the validator output on failure.</summary>
+    /// <summary>Validates <paramref name="blob"/> with <c>spirv-val</c>; throws <c>FRM08</c> with the validator output on nonzero exit.</summary>
     public static void Check(ReadOnlySpan<byte> blob) {
-        var tool = Tool ?? throw new InvalidOperationException("spirv-val is not on PATH or under VULKAN_SDK; install SPIRV-Tools (the Vulkan SDK, or spirv-tools on Arch and SteamOS)");
+        var tool = Tool ?? throw new InvalidOperationException("Cannot find `spirv-val`. Install SPIRV-Tools and check `PATH` or `VULKAN_SDK`.");
         var file = Path.Combine(Path.GetTempPath(), $"puck-{Guid.NewGuid():N}.spv");
         File.WriteAllBytes(file, blob.ToArray());
         try {
@@ -36,7 +36,7 @@ public static class SpirvVal {
             p.WaitForExit();
             if (p.ExitCode != 0) {
                 var message = (stderr + stdout.Result).Replace(file, "<blob>", StringComparison.Ordinal).Trim();
-                throw new Refusal("FRM08", $"Internal compiler error: shader module {Digest.Of(blob)} failed SPIR-V validation. Include the validator output below when reporting this failure:\n{message}");
+                throw new Refusal("FRM08", $"`spirv-val` failed for shader `{Digest.Of(blob)}`\nInclude the validator output in the compiler report.\n{message}");
             }
         } finally {
             File.Delete(file);

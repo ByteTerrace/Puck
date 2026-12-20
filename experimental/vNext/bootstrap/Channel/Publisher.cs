@@ -15,7 +15,7 @@ public sealed record Release(
 /// Publishes releases to a channel by signing manifests, uploading missing objects, and advancing the head via compare-and-swap.
 /// </summary>
 /// <remarks>
-/// Uses <c>If-Match</c> on the parent digest (or <c>If-None-Match: *</c> for sequence 1) and retries up to 8 times on HTTP 412/409 conflicts.
+/// Uses <c>If-Match</c> on the parent digest (or <c>If-None-Match: *</c> for sequence 1) with up to eight attempts. Rebuilds on HTTP 409 or 412 unless a 412 names the proposed head.
 /// </remarks>
 public sealed class Publisher(ChannelClient client, string channel, Certificate certificate, byte[] secret) {
     public Task<Manifest> PublishAsync(Release release, CancellationToken cancel = default) => PublishAsync(_ => Task.FromResult(release), cancel);
@@ -27,7 +27,7 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
             Manifest? parent = head.Status switch {
                 200 => Manifest.Parse(head.Text),
                 404 => null,
-                _ => throw new InvalidOperationException($"GET /c/{channel}/head answered {head.Head.StartLine}: {head.Text}"),
+                _ => throw new InvalidOperationException($"`GET /c/{channel}/head` failed with `{head.Head.StartLine}`\n{head.Text}"),
             };
             var release = await make(parent);
             var manifest = Signatures.Sign(Compose(release, parent), certificate, secret);
@@ -35,7 +35,7 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
                 var name = Digest.Of(bytes);
                 if ((await client.SendAsync("HEAD", $"/o/{name}", cancel: cancel)).Status == 404) {
                     var put = await client.SendAsync("PUT", $"/o/{name}", [("Content-Type", "application/octet-stream")], bytes, cancel);
-                    Check(put.Status is 200 or 201, $"PUT /o/{name} answered {put.Head.StartLine}: {put.Text}");
+                    Check(put.Status is 200 or 201, $"`PUT /o/{name}` failed with `{put.Head.StartLine}`\n{put.Text}");
                 }
             }
             var condition = parent is null ? ("If-None-Match", "*") : ("If-Match", $"\"{parent.Name}\"");
@@ -43,9 +43,9 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
             if (swap.Status is 200 or 201 || (swap.Status == 412 && swap.ETag == $"\"{manifest.Name}\"")) {
                 return manifest;
             }
-            Check(swap.Status is 412 or 409, $"PUT /c/{channel}/head answered {swap.Head.StartLine}: {swap.Text}");
+            Check(swap.Status is 412 or 409, $"`PUT /c/{channel}/head` failed with `{swap.Head.StartLine}`\n{swap.Text}");
         }
-        throw new InvalidOperationException($"channel {channel}'s head kept moving; eight compare-and-swaps lost");
+        throw new InvalidOperationException($"Cannot publish to `{channel}` after eight head updates returned HTTP `409` or `412`");
     }
 
     /// <summary>Builds an unsigned canonical manifest for <paramref name="release"/> following <paramref name="parent"/> and re-parses it to enforce canonical form.</summary>

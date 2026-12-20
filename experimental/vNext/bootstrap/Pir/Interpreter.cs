@@ -6,11 +6,11 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>
-/// Reference interpreter for PIR's CPU subset (<c>pure</c>, <c>sim</c>, and <c>node</c>) used as the oracle for x86-64 code generation.
+/// Interprets CPU PIR as a reference for x86-64 code generation.
 /// </summary>
 /// <remarks>
-/// Address spaces partition a single byte array (<c>Memory</c>), frame buffers (from <see cref="Frames"/>), tables/cells (from <see cref="Statics"/>),
-/// and function handles (from <see cref="Entries"/>). Values store one exact <see cref="BigInteger"/> per lane.
+/// The caller supplies Memory. Separate arrays hold frame buffers from Frames and tables and cells from Statics.
+/// Function handles start at Entries. Each BigInteger lane holds an integer, raw fixed-point value, boolean 0 or 1, or float32 bits.
 /// <c>float32</c> follows .NET IEEE-754 round-to-nearest; <c>min</c>/<c>max</c> return the second operand on unordered inputs (matching <c>minss</c>/<c>maxss</c>).
 /// </remarks>
 public sealed class Interpreter(Module module, byte[] memory) {
@@ -18,7 +18,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public byte[] Memory { get; } = memory;
     /// <summary>Gets the lowest address backed by <see cref="Memory"/> (allows leaving null unmapped).</summary>
     public int MemoryBase { get; init; }
-    /// <summary>Gets an optional callback invoked with each <see cref="Prove"/> instruction and its runtime lane values.</summary>
+    /// <summary>Gets an optional callback invoked before checking each <see cref="Prove"/> instruction and its live lane array.</summary>
     public Action<Prove, BigInteger[]>? Tried { get; init; }
 
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
@@ -35,14 +35,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, int> symbols = new(StringComparer.Ordinal);
     byte[] frames = [];
     int top;
-    /// <summary>Maps each active <c>stack</c> instruction name to its frame byte offset.</summary>
+    /// <summary>Maps each active <c>stack</c> instruction name to its frame byte offset, reused on each loop iteration.</summary>
     Dictionary<string, int> buffers = new(StringComparer.Ordinal);
 
     public BigInteger[][] Call(string name, params BigInteger[][] args) {
         var caller = (buffers, top);
         buffers = new(StringComparer.Ordinal);
         // Declared interface methods have no body until a plan binds the implementing module.
-        var results = Enter(functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"it calls '{string.Join('.', name.Split('.').TakeLast(2))}', and no plan says here which module that is"), args);
+        var results = Enter(functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"No function body for `{string.Join('.', name.Split('.').TakeLast(2))}` in the interpreted module"), args);
         (buffers, top) = caller;
         return results;
     }
@@ -73,7 +73,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         foreach (var i in body) {
             // Count terminators as well, so even a loop containing only next consumes its budget.
             if (--Steps < 0) {
-                throw new InvalidOperationException("it takes more steps than it was given");
+                throw new InvalidOperationException("PIR execution exceeded the instruction limit");
             }
             switch (i) {
                 case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
@@ -88,7 +88,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     break;
             }
         }
-        throw new InvalidOperationException("a region ended without its terminator; verify the module first");
+        throw new InvalidOperationException("PIR region ended without a terminator. Verify the module before execution.");
     }
 
     /// <summary>Fast path for common single-lane instructions matching <see cref="Step"/> without multi-lane allocation.</summary>
@@ -123,7 +123,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
-        // Addresses are 64-bit and wrap modulo 2^64.
+        // Wrap address arithmetic to 64 bits before converting to the interpreter's int index.
         int At(Value address, int offset) => (int)((V(address)[0] + offset) & ulong.MaxValue);
         switch (instr) {
             case Const c:
@@ -248,7 +248,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case Atomic a: {
-                // Interpreter is single-threaded, so read-modify-write executes atomically.
+                // The interpreter models one thread. No instruction interleaves with this read and write.
                 var at = At(a.Address, a.Offset);
                 var (t, x) = (a.Result.Type, V(a.Operand)[0]);
                 var was = Read(t, at);
@@ -267,7 +267,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case CpuId c:
-                // Report no features beyond the ISA baseline so callers take the portable path.
+                // Return zero for every CPUID leaf so feature tests take the portable path.
                 Set(c.Result, [0, 0, 0, 0]);
                 break;
             case Xcr0 c:
@@ -344,7 +344,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                         break;
                     }
                     if (l.Ends && iteration + 1 == l.Bound) {
-                        throw new Refusal("PIR07", $"Loop continued after iteration limit {l.Bound} despite `ends`.");
+                        throw new Refusal("PIR07", $"Loop with `ends` requested another iteration at its limit of `{l.Bound}`");
                     }
                 }
                 for (var k = 0; k < l.Results.Count; k++) {
@@ -353,7 +353,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             default:
-                throw new NotSupportedException($"the reference interpreter runs CPU code; {instr.GetType().Name} is outside it");
+                throw new NotSupportedException($"PIR interpreter does not support this `{instr.GetType().Name}` instruction");
         }
     }
 
@@ -375,7 +375,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     static BigInteger Arith(PType t, Arith op, Mode mode, BigInteger a, BigInteger b) {
         if (t.IsFloat) {
             var (x, y) = (Real(a), Real(b));
-            return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y, _ => throw new NotSupportedException($"{op} on float32") });
+            return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y, _ => throw new NotSupportedException($"PIR interpreter does not support `{op}` on `float32`") });
         }
         if (t.IsFixed) {
             if (mode == Mode.Wrap) return Int.Wrap(Kind.I64, op == Pir.Arith.Add ? a + b : a - b);
@@ -387,7 +387,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Pir.Arith.Div => Fixed.Div(f, (long)a, (long)b),
                 Pir.Arith.Min => Fixed.Min(f, (long)a, (long)b),
                 Pir.Arith.Max => Fixed.MaxOf(f, (long)a, (long)b),
-                _ => throw new NotSupportedException($"{op} on fixed64"),
+                _ => throw new NotSupportedException($"PIR interpreter does not support `{op}` on fixed-point numbers"),
             };
         }
         if (t.Kind == Kind.Bool) {
@@ -427,10 +427,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
         (ConvertOp.Narrow, Kind.Fixed64, Kind.Fixed32) => Fixed.ToFixed32((long)a),
         (ConvertOp.Narrow, _, _) => Int.Sat(IT(to), a),
         (ConvertOp.Wrap, _, _) => Int.Wrap(IT(to), a),
-        _ => throw new NotSupportedException($"{op} {from} → {to} is outside the reference interpreter"),
+        _ => throw new NotSupportedException($"PIR interpreter does not support `{op}` from `{from}` to `{to}`"),
     };
 
-    static BigInteger FromBits(PType t, UInt128 bits) => t.Kind == Kind.Float16 ? throw new NotSupportedException("the reference interpreter has no float16") : Literals.Value(t, bits);
+    static BigInteger FromBits(PType t, UInt128 bits) => t.Kind == Kind.Float16 ? throw new NotSupportedException("PIR interpreter does not support `float16`") : Literals.Value(t, bits);
 
     static int Size(PType t) => t.Width / 8;
 
@@ -443,7 +443,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         }
         var table = module.Tables.FirstOrDefault(t => t.Name == symbol);
         if (table is null && !module.Cells.Contains(symbol)) {
-            throw new NotSupportedException($"the reference interpreter gives addresses to tables and cells; @{symbol} is neither");
+            throw new NotSupportedException($"No table or cell named `@{symbol}` in the interpreted module");
         }
         symbols.Add(symbol, at = (statics.Length + 63) / 64 * 64);
         var size = table is null ? 64 : table.Values.Count * Size(table.Element);

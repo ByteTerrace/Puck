@@ -9,17 +9,17 @@ public static class Signatures {
     public static Digest NodeId(ReadOnlySpan<byte> publicKey) => Digest.Of(publicKey);
 
     public static Certificate Sign(Certificate certificate, ReadOnlySpan<byte> rootSecret) {
-        Check(certificate.Root == PublicKey(rootSecret), "the root secret's public key is not the certificate's root");
+        Check(certificate.Root == PublicKey(rootSecret), "Root signing key does not match the certificate root");
         return certificate with { Signature = SignText(certificate.SigningInput, rootSecret) };
     }
 
     public static Manifest Sign(Manifest manifest, Certificate signer, ReadOnlySpan<byte> secret) {
-        Check(manifest.Signer == signer.Name && signer.Key == PublicKey(secret), "the manifest must name this signing key's certificate");
+        Check(manifest.Signer == signer.Name && signer.Key == PublicKey(secret), "Manifest signer, certificate and signing key do not agree");
         return manifest with { Signature = SignText(manifest.SigningInput, secret) };
     }
 
     public static BuildAssociation Sign(BuildAssociation build, Certificate signer, ReadOnlySpan<byte> secret) {
-        Check(build.Signer == signer.Name && signer.Key == PublicKey(secret), "the build must name this signing key's certificate");
+        Check(build.Signer == signer.Name && signer.Key == PublicKey(secret), "Build association signer, certificate and signing key do not agree");
         return build with { Signature = SignText(build.SigningInput, secret) };
     }
 
@@ -27,13 +27,13 @@ public static class Signatures {
         Convert.ToHexStringLower(EcdsaP384.Sign(secret, Encoding.ASCII.GetBytes(text)));
 
     public static void Verify(Manifest manifest, Certificate signer, string root, ulong now) {
-        Check(manifest.Signer == signer.Name, "pass the certificate the manifest's signer line names");
+        Check(manifest.Signer == signer.Name, "Certificate digest differs from the manifest signer");
         Verify(signer, root, manifest.Channel, now);
         Signed("manifest", signer.Key, manifest.SigningInput, manifest.Signature);
     }
 
     public static void Verify(BuildAssociation build, Certificate signer, string root, ulong now) {
-        Check(build.Signer == signer.Name, "pass the certificate the build association's signer line names");
+        Check(build.Signer == signer.Name, "Certificate digest differs from the build association signer");
         Verify(signer, root, build.Channel, now);
         Signed("build association", signer.Key, build.SigningInput, build.Signature);
     }
@@ -64,7 +64,7 @@ public static class Signatures {
 
     static void VerifyInput(ReadOnlySpan<byte> body, ReadOnlySpan<byte> signature, Digest signer, ReadOnlySpan<byte> publicKey) =>
         Require.That(NodeId(publicKey) == signer && EcdsaP384.Verify(publicKey, body, signature, inputRecord: true),
-            "INP18", "Record signature failed verification against the declared signer key. Check the signer and fetch the record again.");
+            "INP18", "Record signer ID or signature does not match the supplied public key");
 
     static void Check(bool ok, string what) {
         if (!ok) {

@@ -39,7 +39,7 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
         var codeTarget = r.U32("gpu code target");
         Require.That(codeTarget == TargetProgram.SpirV, "FRM06", $"Unsupported GPU code target {codeTarget}; version 4 expects target {TargetProgram.SpirV} (SPIR-V 1.6 for Vulkan 1.3). Compose the plan again.");
         var np = r.U32("pass count");
-        Require.That(np <= (uint)r.Remaining, "FRM04", $"Frame program ends inside pass list: {np} {(np == 1 ? "pass cannot" : "passes cannot")} fit in {r.Remaining} remaining {(r.Remaining == 1 ? "byte" : "bytes")}. Fetch the frame program again by content digest.");
+        Require.That(np <= (uint)r.Remaining, "FRM04", $"Invalid frame program pass count. {np} {(np == 1 ? "pass cannot" : "passes cannot")} fit in {r.Remaining} remaining {(r.Remaining == 1 ? "byte" : "bytes")}. Fetch the frame program again by content digest.");
         var clear = new[] { r.F32("clear"), r.F32("clear"), r.F32("clear"), r.F32("clear") };
         var passes = new List<FramePass>();
         for (var i = 0; i < np; i++) {
@@ -60,11 +60,11 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
             var p = Passes[i];
             void Field(bool ok, string field, object value, string why) =>
                 Require.That(ok, "FRM06", $"Pass {i} field `{field}` value {value} is invalid: {why}. Compose the plan again.");
-            Field(!p.Vertex.IsZero && !p.Fragment.IsZero, "stages", "zero", "a pass has a vertex and a fragment shader");
-            Field(p.Vertices > 0, "vertices", p.Vertices, "a draw has at least one vertex");
-            Field(p.Instances > 0, "instances", p.Instances, "a draw has at least one instance");
-            Field(p.Shown == FramePass.Nothing || (p.Shown % 16 == 0 && p.Shown < (presentSize ?? uint.MaxValue)), "shown", p.Shown, "what it shows begins at a multiple of 16 in the present block");
-            Field(p.Blend <= Blend.Add, "blend", (uint)p.Blend, "a pass blends not at all, over or by adding, 0 to 2");
+            Field(!p.Vertex.IsZero && !p.Fragment.IsZero, "stages", "zero", "both shader digests must be nonzero");
+            Field(p.Vertices > 0, "vertices", p.Vertices, "expected at least one vertex");
+            Field(p.Instances > 0, "instances", p.Instances, "expected at least one instance");
+            Field(p.Shown == FramePass.Nothing || (p.Shown % 16 == 0 && p.Shown < (presentSize ?? uint.MaxValue)), "shown", p.Shown, "expected `0xffffffff` or a 16-byte aligned offset in the present block");
+            Field(p.Blend <= Blend.Add, "blend", (uint)p.Blend, "expected `0` (replace), `1` (over) or `2` (add)");
         }
     }
 }

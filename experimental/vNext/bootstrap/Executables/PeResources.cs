@@ -5,14 +5,14 @@ using Puck.Formats;
 namespace Puck.Executables;
 
 /// <summary>
-/// Encodes and reads the PE <c>.rsrc</c> section holding <c>RT_VERSION</c> (1) and <c>RT_MANIFEST</c> (1) in a three-level type/name/language tree.
+/// Encodes and reads the PE <c>.rsrc</c> section holding <c>RT_VERSION</c> (type 16, ID 1) and <c>RT_MANIFEST</c> (type 24, ID 1) in a three-level type/name/language tree.
 /// </summary>
 static class PeResources {
     const int English = 0x0409, Unicode = 0x04B0, VersionType = 16, ManifestType = 24;
 
     public static void Check(ExecutableImage image) {
         if (image.Identity is { } id) {
-            Require.That(image.Subsystem != PeSubsystem.EfiApplication, "EXE51", "EFI applications cannot include a Windows manifest or version resource. Omit the program identity.");
+            Require.That(image.Subsystem != PeSubsystem.EfiApplication, "EXE51", "This EFI writer does not support a Windows manifest or version resource. Omit the program identity.");
             Check(id);
         }
     }
@@ -20,9 +20,9 @@ static class PeResources {
     public static void Check(ProgramIdentity id) {
         foreach (var (what, text) in new[] { ("product", id.Product), ("company", id.Company), ("description", id.Description), ("file name", id.FileName), ("version text", id.VersionText ?? id.Version) }) {
             Require.That(text.Length is > 0 and <= 128 && text.Trim() == text && !text.Any(c => char.IsControl(c) || char.IsSurrogate(c)), "EXE50",
-                $"Program {what} '{text}' must be 1..=128 characters with no control characters, surrogates, or leading/trailing spaces.");
+                $"Program {what} '{text}' must be 1..=128 characters with no control characters, surrogates, or leading or trailing whitespace.");
         }
-        Require.That(Numbers(id.Version) is not null, "EXE50", $"Program version '{id.Version}' must have four dot-separated integers in 0..=65535 (for example `1.2.3.0`).");
+        Require.That(Numbers(id.Version) is not null, "EXE50", $"Program version '{id.Version}' must have four dot-separated integers in `0..=65535` without leading zeros (for example `1.2.3.0`).");
     }
 
     /// <summary>Builds the <c>.rsrc</c> section placed at <paramref name="rva"/>. Total size does not depend on <paramref name="rva"/>.</summary>
@@ -68,7 +68,7 @@ static class PeResources {
     /// </summary>
     /// <remarks>
     /// <c>windowsSettings</c> stays in <c>asm.v3</c> and each setting declares its own namespace; putting that namespace on
-    /// <c>windowsSettings</c> causes Windows to silently ignore all settings. See Microsoft Learn "Application manifests".
+    /// <c>windowsSettings</c> causes Windows to silently ignore all settings. See https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests.
     /// </remarks>
     static string Manifest(ProgramIdentity id) {
         static string Plain(string s) => string.Concat(s.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-'));
@@ -99,7 +99,7 @@ static class PeResources {
             """.ReplaceLineEndings("\n");
     }
 
-    /// <summary>Encodes <c>VS_VERSIONINFO</c> with <c>VS_FIXEDFILEINFO</c> and US-English Unicode string tables (Microsoft Learn "VS_VERSIONINFO").</summary>
+    /// <summary>Encodes <c>VS_VERSIONINFO</c> with <c>VS_FIXEDFILEINFO</c> and US-English Unicode string tables (https://learn.microsoft.com/en-us/windows/win32/menurc/vs-versioninfo).</summary>
     static byte[] Version(ProgramIdentity id) {
         var v = Numbers(id.Version)!;
         var (high, low) = ((uint)(v[0] << 16 | v[1]), (uint)(v[2] << 16 | v[3]));

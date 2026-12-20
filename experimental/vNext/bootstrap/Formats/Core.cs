@@ -8,7 +8,7 @@ namespace Puck.Formats;
 /// Represents a refusal of bytes or a request that fails a format or specification rule.
 /// </summary>
 /// <remarks>
-/// <see cref="Code"/> identifies the violated rule; <see cref="Text"/> states the failure and next action.
+/// <see cref="Code"/> identifies the violated rule; <see cref="Text"/> states the failure and may suggest a next action.
 /// </remarks>
 public sealed class Refusal(string code, string message) : Exception($"{code}: {message}") {
     public string Code { get; } = code;
@@ -26,7 +26,7 @@ public readonly struct Digest : IEquatable<Digest>, IComparable<Digest> {
 
     public Digest(ReadOnlySpan<byte> value) {
         if (value.Length != Size) {
-            throw new ArgumentException($"a digest is {Size} bytes, not {value.Length}");
+            throw new ArgumentException($"Expected a {Size}-byte content digest, found byte count `{value.Length}`");
         }
         bytes = value.ToArray();
     }
@@ -66,7 +66,7 @@ public readonly record struct Fingerprint(ulong High, ulong Low) {
     public const int Size = 16;
 
     public static Fingerprint Read(ReadOnlySpan<byte> value) => value.Length == Size ? new(BinaryPrimitives.ReadUInt64BigEndian(value), BinaryPrimitives.ReadUInt64BigEndian(value[8..]))
-        : throw new ArgumentException($"a fingerprint is {Size} bytes, not {value.Length}");
+        : throw new ArgumentException($"Expected a {Size}-byte fingerprint, found byte count `{value.Length}`");
 
     public byte[] Bytes {
         get {
@@ -150,7 +150,7 @@ public sealed class ByteWriter {
 }
 
 /// <summary>
-/// Reads binary format fields in little-endian byte order and throws <see cref="Refusal"/> on truncation or invalid bytes.
+/// Reads little-endian fields. A short read throws <see cref="Refusal"/> with the format's truncation code. Other checks use their own codes.
 /// </summary>
 public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, string format) {
     readonly ReadOnlySpan<byte> data = data;
@@ -161,7 +161,7 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
 
     ReadOnlySpan<byte> Take(int n, string what) {
         if (n < 0 || n > data.Length - Position) {
-            throw new Refusal(truncatedCode, $"Cannot read {what} in {format} at byte {Position} of {data.Length}: byte count {n} is negative or exceeds the remaining bytes. Rewrite the data with the format writer.");
+            throw new Refusal(truncatedCode, $"Cannot read `{what}` in {format} at offset {Position} of {data.Length}. Byte count `{n}` is negative or exceeds the remaining size.");
         }
         var s = data.Slice(Position, n);
         Position += n;
@@ -202,7 +202,7 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
 
     public readonly void End(string code) {
         if (Position != data.Length) {
-            throw new Refusal(code, $"Unexpected trailing data in {format}: {data.Length - Position} {(data.Length - Position == 1 ? "byte remains" : "bytes remain")} after byte {Position}. Remove the trailing {(data.Length - Position == 1 ? "byte" : "bytes")}.");
+            throw new Refusal(code, $"Unexpected trailing data in {format}: {data.Length - Position} {(data.Length - Position == 1 ? "byte remains" : "bytes remain")} at offset {Position}. Remove the trailing {(data.Length - Position == 1 ? "byte" : "bytes")}.");
         }
     }
 }

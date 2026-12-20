@@ -9,10 +9,11 @@ namespace Puck.Executables;
 /// </summary>
 /// <remarks>
 /// Emits <c>ET_DYN</c> with <c>PT_INTERP</c> <c>/lib64/ld-linux-x86-64.so.2</c>, <c>DT_NEEDED</c>, <c>R_X86_64_GLOB_DAT</c> GOT slots,
-/// symbol versioning (<c>DT_VERNEED</c>/<c>DT_VERSYM</c>), immediate binding (<c>DT_BIND_NOW</c>, <c>DF_1_NOW | DF_1_PIE</c>),
-/// separate R/RX/RW loads, <c>PT_GNU_RELRO</c>, non-executable <c>PT_GNU_STACK</c>, <c>.symtab</c>, and <c>.eh_frame</c>/<c>.eh_frame_hdr</c>.
+/// symbol versioning (<c>DT_VERNEED</c>/<c>DT_VERSYM</c>), immediate binding (<c>DT_BIND_NOW, DF_BIND_NOW</c>, <c>DF_1_NOW | DF_1_PIE</c>),
+/// separate R/RX/RW loads, <c>PT_GNU_RELRO</c>, non-executable <c>PT_GNU_STACK</c>, <c>.symtab</c>, and <c>.eh_frame</c>/<c>.eh_frame_hdr</c> (PT_GNU_EH_FRAME).
 /// Follows System V gABI (ELF-64 1.5), AMD64 psABI 1.0 (§3.7 DWARF regs rsp 7, rbp 6, rip 16; §4.4 relocations),
-/// DWARF 5 §6.4, LSB Core 5.0 (§10.6–10.7), and glibc's <c>_dl_protect_relro</c> page rounding rule. File offsets equal virtual addresses.
+/// DWARF 5 §6.4, LSB Core 5.0 (§10.6–10.7), and glibc's loader rules. Loaded bytes have equal file offsets and virtual addresses.
+/// <c>_dl_protect_relro</c> rounds the end down to a page. End RELRO after the GOT's page and start writable data on the next.
 /// </remarks>
 public static class ElfWriter {
     public const string Interpreter = "/lib64/ld-linux-x86-64.so.2";
@@ -91,7 +92,7 @@ public static class ElfWriter {
         var relroEnd = Up(got + 8 * imports.Count);
         var data = relroEnd;
         var loadedEnd = image.Data.Length > 0 ? data + image.Data.Length : got + 8 * imports.Count;
-        Require.That(Math.Max(loadedEnd, relroEnd) < int.MaxValue - Page, "EXE09", $"Executable size {Math.Max(loadedEnd, relroEnd)} bytes exceeds the 2 GiB RIP-relative limit. Split the stub code and data.");
+        Require.That(Math.Max(loadedEnd, relroEnd) < int.MaxValue - Page, "EXE09", $"ELF load extent {Math.Max(loadedEnd, relroEnd)} bytes must be below 2147479551 bytes for RIP-relative addressing");
 
         // what is not loaded: the symbol table and the section names, then the section headers
         var symstr = new Strings();
@@ -272,7 +273,7 @@ public static class ElfWriter {
         Dyn(0x6FFFFFFB, 0x08000001);                // DT_FLAGS_1: DF_1_NOW | DF_1_PIE
         Dyn(0, 0);                                  // DT_NULL
         if (d != dynamic + 16 * dynamicCount) {
-            throw new InvalidOperationException($"the dynamic table holds {(d - dynamic) / 16} entries, not the {dynamicCount} its layout reserved");
+            throw new InvalidOperationException($"ELF dynamic table entry count `{(d - dynamic) / 16}` differs from reserved count `{dynamicCount}`");
         }
 
         foreach (var x in image.Fixups) {
@@ -318,7 +319,8 @@ public static class ElfWriter {
     /// </summary>
     /// <remarks>
     /// Emits one CIE (augmentation <c>zR</c>, PC-relative <c>sdata4</c>, code align 1, data align -8, return reg <c>r16</c>)
-    /// and one FDE per symbol describing <see cref="FrameKind.Rbp"/> prologues/epilogues, <see cref="FrameKind.Entry"/>, or <see cref="FrameKind.Leaf"/>.
+    /// and one FDE per symbol describing <see cref="FrameKind.Rbp"/> prologues/epilogues, <see cref="FrameKind.Entry"/>, or <see cref="FrameKind.Leaf"/>, then a zero terminator.
+    /// Leaves keep the initial CFA = rsp + 8 and return address at CFA - 8. At each rbp epilogue's ret, CFA is rsp-based again. Entry marks rip undefined.
     /// </remarks>
     static (byte[] Bytes, List<(long Pc, long Fde)> Fdes) EhFrame(List<ExecutableSymbol> symbols, long at, long text) {
         var b = new List<byte>();
@@ -411,8 +413,8 @@ public static class ElfWriter {
         Require.That(image.Platform == ExecutablePlatform.Linux, "EXE01", $"ELF writer requires Linux target, found {image.Platform}. Use the PE writer for Windows.");
         Require.That(image.Text.Length > 0 && image.EntryOffset < image.Text.Length, "EXE02", $"Entry offset {image.EntryOffset} is outside the {image.Text.Length}-byte `.text` section.");
         foreach (var i in image.Imports) {
-            Require.That(Printable(i.Library) && Printable(i.Symbol), "EXE03", $"Import '{i.Library}' '{i.Symbol}' must use non-empty printable ASCII names.");
-            Require.That(i.Version is null || Printable(i.Version), "EXE05", $"Import '{i.Symbol}' version '{i.Version}' must be non-empty printable ASCII (for example `GLIBC_2.34`) or omitted.");
+            Require.That(Printable(i.Library) && Printable(i.Symbol), "EXE03", $"Import '{i.Library}' '{i.Symbol}' must use non-empty printable ASCII names without spaces.");
+            Require.That(i.Version is null || Printable(i.Version), "EXE05", $"Import '{i.Symbol}' version '{i.Version}' must be non-empty printable ASCII without spaces (for example `GLIBC_2.34`) or omitted.");
         }
         var dup = image.Imports.GroupBy(i => i.Symbol, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
         Require.That(dup is null, "EXE04", $"Duplicate import symbol '{dup?.Key}' ({dup?.Count()} occurrences). Share a single GOT slot.");
@@ -435,14 +437,14 @@ public static class ElfWriter {
         var symbols = (image.Symbols ?? []).OrderBy(s => s.Offset).ToList();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var s in symbols) {
-            Require.That(Printable(s.Name) && names.Add(s.Name), "EXE10", $"Symbol '{s.Name}' is empty, contains non-ASCII/control characters, or duplicates another symbol.");
+            Require.That(Printable(s.Name) && names.Add(s.Name), "EXE10", $"Symbol '{s.Name}' is empty, contains spaces, non-ASCII or control characters, or duplicates another symbol.");
             Require.That(s.Size > 0 && s.Offset + (long)s.Size <= image.Text.Length, "EXE11", $"Symbol '{s.Name}' range [{s.Offset}, {s.Offset + (long)s.Size}) is empty or exceeds the {image.Text.Length}-byte `.text` section.");
             var epilogues = s.Epilogues ?? [];
             var ok = s.Frame == FrameKind.Rbp
                 ? s.Size >= 4 && epilogues.All(e => e >= 4 && e < s.Size) && epilogues.Zip(epilogues.Skip(1)).All(p => p.First < p.Second)
                 : epilogues.Count == 0;
             Require.That(ok, "EXE13", s.Frame == FrameKind.Rbp
-                ? $"Symbol '{s.Name}' (`rbp` frame) is shorter than 4 bytes or has epilogues [{string.Join(", ", epilogues)}] unsorted or outside [4, {s.Size})."
+                ? $"Symbol '{s.Name}' (`rbp` frame) is shorter than 4 bytes or has epilogues [{string.Join(", ", epilogues)}] not strictly increasing or outside [4, {s.Size})."
                 : $"Symbol '{s.Name}' (`{s.Frame.ToString().ToLowerInvariant()}` frame) cannot list epilogues.");
         }
         for (var k = 1; k < symbols.Count; k++) {

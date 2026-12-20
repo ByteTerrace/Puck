@@ -12,7 +12,7 @@ public sealed record EntryInterface(Stage Stage, IReadOnlyList<(Binding Binding,
 /// </summary>
 /// <remarks>
 /// Regions become basic blocks, parameters become phi nodes, <c>if</c> becomes a selection construct, and <c>loop</c>
-/// checks both iteration limit and <c>while</c> condition in its continue block. Rejects saturating integer arithmetic
+/// checks the iteration limit capped at 2^32 - 1 and any <c>while</c> condition in its continue block. Rejects saturating integer arithmetic
 /// and <c>float16</c> with <c>PIR11</c>.
 /// </remarks>
 sealed class Lowering {
@@ -74,7 +74,7 @@ sealed class Lowering {
                     break;
             }
         }
-        throw new BackEndDefect($"@{f.Name}: a region ended without its terminator; the verifier should have refused it");
+        throw new BackEndDefect($"Internal error in `@{f.Name}`. A verified region has no terminator");
     }
 
     Val Emit(PType type, ushort op, params Val[] args) {
@@ -156,7 +156,7 @@ sealed class Lowering {
                     Arith.Shl => Emit(t, Ops.ShiftLeftLogical, x, y),
                     Arith.Rotl or Arith.Rotr => Rotate(x, y, b.Op == Arith.Rotr),
                     Arith.Shr => Emit(t, e.IsSigned ? Ops.ShiftRightArithmetic : Ops.ShiftRightLogical, x, y),
-                    _ => throw new BackEndDefect($"{where}: no lowering for {b.Op}"),
+                    _ => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{b.Op}`"),
                 };
                 break;
             }
@@ -170,10 +170,10 @@ sealed class Lowering {
                     UnaryOp.Not => Emit(u.Result.Type, e.Kind == Kind.Bool ? Ops.LogicalNot : Ops.Not, a),
                     UnaryOp.Bswap => SwapBytes(a),
                     UnaryOp.Popcount => Emit(u.Result.Type, Ops.BitCount, a),
-                    // FindUMsb/FindILsb return -1 (0xFFFFFFFF) for 0; 31 - (-1) and min(-1, 32) both yield 32.
+                    // The zero sentinel -1 is UINT_MAX. Both 31 - UINT_MAX (wrapping) and unsigned min(UINT_MAX, 32) give 32.
                     UnaryOp.Lzcnt => Emit(u.Result.Type, Ops.ISub, U32(31), Ext(u.Result.Type, Glsl450.FindUMsb, a)),
                     UnaryOp.Tzcnt => Min(Ext(u.Result.Type, Glsl450.FindILsb, a), U32(32)),
-                    _ => throw new BackEndDefect($"{where}: no lowering for {u.Op}"),
+                    _ => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{u.Op}`"),
                 };
                 break;
             }
@@ -194,7 +194,7 @@ sealed class Lowering {
                 env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
                 break;
             case Shade { Op: ShadeOp.Floor or ShadeOp.Nearest } s: {
-                // Clamp float values into the target integer range before conversion (OpConvertFTo* is undefined out of range).
+                // OpConvertFTo* needs an in-range operand. NClamp maps NaN to the lower end and caps at the last float32 that fits.
                 var (type, to) = (s.Args[0].Type, s.Result.Type);
                 Val Every(float v) => cfg.Constant(type, [.. Enumerable.Repeat((ulong)BitConverter.SingleToUInt32Bits(v), type.Lanes)]);
                 var whole = Ext(type, s.Op == ShadeOp.Floor ? Glsl450.Floor : Glsl450.RoundEven, Get(s.Args[0]));
@@ -267,7 +267,7 @@ sealed class Lowering {
                 LowerLoop(l, env, f);
                 break;
             default:
-                throw new Refusal("PIR11", $"Function @{f.Name}: `{instr.GetType().Name.ToLowerInvariant()}` has no GPU lowering (GPU code cannot access CPU memory).");
+                throw new Refusal("PIR11", $"Function @{f.Name}: `{instr.GetType().Name.ToLowerInvariant()}` has no GPU lowering.");
         }
     }
 
@@ -346,7 +346,7 @@ sealed class Lowering {
         pre.Exit = new Jump(header);
         header.Merge = new LoopMerge(merge, cont);
         header.Exit = new Jump(body);
-        // Always maintain the loop index to enforce the static iteration limit.
+        // Even loops without a named index use the counter in the continue block.
         var index = new Phi(cfg.NewVal(PType.U32));
         header.Phis.Add(index);
         var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
@@ -364,7 +364,7 @@ sealed class Lowering {
         bodyEnd.Exit = new Jump(cont);
         var values = next.Take(carried.Count).ToList();
         var more = next.Count > carried.Count ? next[^1] : null;
-        // Continue target: advance if i + 1 < bound (and while condition holds, when present).
+        // The u32 cap cuts a 2^32-iteration loop short by one even if its while condition still holds.
         current = cont;
         var one = cfg.Constant(PType.U32, [1]);
         var bound = cfg.Constant(PType.U32, [(ulong)Math.Min(l.Bound, uint.MaxValue)]);

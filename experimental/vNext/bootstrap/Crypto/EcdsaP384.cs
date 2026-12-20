@@ -44,7 +44,7 @@ public static class EcdsaP384 {
 
     static ECDsa Import(ReadOnlySpan<byte> secret) {
         if (secret.Length != P384Signature.ScalarSize) {
-            throw new ArgumentException("a P-384 secret is 48 bytes");
+            throw new ArgumentException("Expected a 48-byte P-384 private key");
         }
         return ECDsa.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP384, D = secret.ToArray() });
     }

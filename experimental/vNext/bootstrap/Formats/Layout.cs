@@ -86,7 +86,7 @@ public sealed record Field(string Key, string Name, LType Type, Seq<string> Was)
 public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was) {
     /// <summary>Gets the variant payload type, or <see langword="null"/> if the variant carries no payload.</summary>
     public LType? Of { get; init; }
-    /// <summary>Gets the initial payload bytes (zeroes if unspecified), and whether <see cref="Begins"/> marks an explicit default.</summary>
+    /// <summary>Gets the initial payload bytes. <see cref="Begins"/> says whether migration can use them without an authored value.</summary>
     public Seq<byte> Start { get; init; } = Seq<byte>.Empty;
     public bool Begins { get; init; }
     /// <summary>Gets prior keys migrated into this variant without keeping their former payload.</summary>
@@ -97,7 +97,7 @@ public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was) {
 /// Represents a numbered enum, flag set, enum with payloads, or optional value stored over an integer backing type.
 /// </summary>
 /// <remarks>
-/// For a flag set, variants name individual bits. Variants are ordered by numeric value so declaration order does not alter layout.
+/// Flag names denote bits. Numbered enums can retain retired values in memory. Sorting by number keeps the layout independent of declaration order.
 /// </remarks>
 public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<EnumValue> Retired) : LType {
     /// <summary>Gets whether any variant currently holds a payload or migrated from a key that held one (<see cref="EnumValue.Bare"/>).</summary>
@@ -132,7 +132,7 @@ public static class Measure {
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (8, 4),
         StreamType => (16, 8),
-        _ => throw new ArgumentException($"unknown type {t}"),
+        _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
     /// <summary>
@@ -198,7 +198,7 @@ public static class Measure {
     }
 }
 
-/// <summary>Represents a non-zero default-image byte run, optionally repeated <see cref="Count"/> times at <see cref="Stride"/>-byte intervals (0 means once).</summary>
+/// <summary>Represents a non-zero default-image byte run, optionally repeated <see cref="Count"/> times at <see cref="Stride"/>-byte intervals (stride 0 for a single occurrence).</summary>
 public readonly record struct DefaultRun(int At, byte[] Bytes, int Count, int Stride);
 
 /// <summary>
@@ -210,7 +210,7 @@ public sealed class LayoutDescriptor {
     public StructType Root { get; }
     public int Size { get; }
     public int Align { get; }
-    /// <summary>Gets the block's default image (<see cref="Size"/> bytes).</summary>
+    /// <summary>Gets the shared default byte array, retained by reference when supplied (<see cref="Size"/> bytes).</summary>
     public byte[] Defaults { get; }
 
     public LayoutDescriptor(LayoutRule rule, StructType root, byte[]? defaults = null) {
@@ -219,7 +219,7 @@ public sealed class LayoutDescriptor {
         (Size, Align, _) = Measure.Struct(root, rule);
         Defaults = defaults ?? new byte[Size];
         if (Defaults.Length != Size) {
-            throw new ArgumentException($"a default image of {Defaults.Length} bytes for a block of {Size}");
+            throw new ArgumentException($"Default image size `{Defaults.Length}` differs from block size `{Size}` in bytes");
         }
         LayoutCheck.Types(rule, root);
         Handles(root);
@@ -265,12 +265,12 @@ public sealed class LayoutDescriptor {
         LType t = Root;
         foreach (var key in path.Split('/')) {
             if (t is not StructType st) {
-                throw new ArgumentException($"'{path}' passes through {t}, which has no fields");
+                throw new ArgumentException($"Field path `{path}` crosses a type without fields, `{t}`");
             }
             var (_, _, offsets) = Measure.Struct(st, Rule);
             var i = Enumerable.Range(0, st.Fields.Count).FirstOrDefault(k => st.Fields[k].Key == key, -1);
             if (i < 0) {
-                throw new ArgumentException($"no field '{key}' in '{path}'");
+                throw new ArgumentException($"Unknown field key `{key}` in path `{path}`");
             }
             at += offsets[i];
             t = st.Fields[i].Type;
@@ -320,7 +320,7 @@ static partial class LayoutCheck {
                     if (v.Of is { } of) {
                         NoStream(of, "an enum");
                         Types(rule, of);
-                        Require.That(!e.Set && e.Whole == Kind.U8 && v.Start.Count == Measure.Of(of, rule).Size, "LAY05", $"Variant '{v.Key}' payload {of} has {v.Start.Count} default {(v.Start.Count == 1 ? "byte" : "bytes")} or invalid backing type (requires non-flag-set `u8` enum with exact payload size). Rebuild the layout descriptor.");
+                        Require.That(!e.Set && e.Whole == Kind.U8 && v.Start.Count == Measure.Of(of, rule).Size, "LAY05", $"Invalid payload layout for variant `{v.Key}`. A `{of}` payload requires a `u8` tag, no flag set and exactly its size in default bytes. Found {v.Start.Count} default {(v.Start.Count == 1 ? "byte" : "bytes")}.");
                     }
                 }
                 break;
@@ -346,7 +346,7 @@ static partial class LayoutCheck {
         Require.That(seen.Add(key), "LAY06", $"Duplicate key '{key}' in struct or enum (including prior and retired keys). Choose a distinct key.");
     }
 
-    /// <summary>Ensures enum keys and numeric values (including retired variants) are unique and within the backing integer's range.</summary>
+    /// <summary>Checks distinct keys and distinct in-range numbers. Live state can still hold retired values, so those count too.</summary>
     static void Named(EnumType e) {
         var (low, high) = e.Whole switch {
             Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
@@ -366,7 +366,7 @@ static partial class LayoutCheck {
     static void NoStream(LType t, string where) {
         switch (t) {
             case StreamType:
-                throw new Refusal("LAY14", $"A `stream` cannot appear inside {where} because elements would share the same seed path. Give each stream its own field.");
+                throw new Refusal("LAY14", $"A `stream` cannot appear inside {where}. Give each stream its own state field for seeding.");
             case StructType st:
                 foreach (var f in st.Fields) {
                     NoStream(f.Type, where);
@@ -386,7 +386,7 @@ static partial class LayoutCheck {
 
     static void Allowed(LayoutRule rule, Kind k, LType t) {
         var ok = rule == LayoutRule.State ? !k.IsFloat : k is Kind.I32 or Kind.U32 || k.IsFloat;
-        Require.That(ok, "LAY04", $"Type {t} is not allowed under layout rule `{rule.ToString().ToLowerInvariant()}`. State blocks forbid floating-point types; GPU blocks allow only `i32`, `u32`, `float32`, and `float16`.");
+        Require.That(ok, "LAY04", $"Type {t} is not allowed under layout rule `{rule.ToString().ToLowerInvariant()}`. State blocks forbid floating-point types; GPU scalar types are `i32`, `u32`, `float32`, and `float16`.");
     }
 }
 
@@ -418,7 +418,7 @@ static class LayoutCodec {
                     }
                     break;
             }
-            // Child visits cannot add t itself because immutable records cannot form cycles.
+            // In an acyclic type graph no child can add its parent during this visit.
             index[t] = table.Count;
             table.Add(t);
             return table.Count - 1;
@@ -488,10 +488,10 @@ static class LayoutCodec {
     }
 
     /// <summary>
-    /// Encodes the non-zero bytes of <paramref name="image"/> as maximal runs.
+    /// Encodes the non-zero bytes of <paramref name="image"/> as maximal runs within each plain or repeated region.
     /// </summary>
     /// <remarks>
-    /// Arrays with identical non-zero elements emit the first element's runs with a repeat count and stride. Nested arrays flatten into one repeat.
+    /// Arrays with identical non-zero elements emit the first element's runs with a repeat count and stride. Direct arrays of arrays flatten. Arrays inside an element's fields stay literal.
     /// </remarks>
     public static List<DefaultRun> Runs(StructType root, LayoutRule rule, byte[] image) {
         var repeats = new Queue<(int At, int Stride, int Count)>();
@@ -579,7 +579,7 @@ static class LayoutCodec {
         Require.That(size == wantSize, "LAY05", $"Block size is {size} {(size == 1 ? "byte" : "bytes")}, expected {wantSize} {(wantSize == 1 ? "byte" : "bytes")}. Recompute the layout.");
         Require.That(align == wantAlign, "LAY05", $"Block alignment is {align} {(align == 1 ? "byte" : "bytes")}, expected {wantAlign} {(wantAlign == 1 ? "byte" : "bytes")}. Recompute the layout.");
         var image = new byte[size];
-        var end = -1;  // Exclusive end of the previous run.
+        var end = -1;  // Exclusive end of the previous run's first occurrence.
         for (var k = 0; k < runCount; k++) {
             var at = (int)r.U32("default run offset");
             var len = (int)r.U32("default run length");
@@ -609,7 +609,7 @@ static class LayoutCodec {
     }
 
     static VecType Vector(LType element, int count) {
-        Require.That(element is ScalarType, "LAY03", "Vector element type must be a scalar record. Order child types before parents.");
+        Require.That(element is ScalarType, "LAY03", "Vector element type must reference a scalar record");
         var lane = (ScalarType)element;
         return new VecType(lane.Kind, count, lane.Limits);
     }
@@ -617,11 +617,11 @@ static class LayoutCodec {
     delegate LType Refer(uint index, string what);
 
     static EnumType ReadEnum(ref ByteReader r, LayoutRule rule, LType whole, Refer refer) {
-        Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"Enum backing type {whole} is invalid; expected an unbounded 8- to 64-bit integer type.");
+        Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"Enum backing type {whole} is invalid; expected an 8- to 64-bit integer without a declared range.");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
         Require.That(form <= 3, "LAY99", $"Invalid enum form {form} at byte {r.Position - 4}; expected 0 (numbered enum), 1 (flag set), 2 (enum with payloads), or 3 (optional value). Rewrite the layout descriptor.");
-        // Sign-extend signed backing values to 64 bits.
+        // The wire already sign-extends signed values to 64 bits. Interpret the same bits as a signed word.
         static Int128 Number(Kind kind, ulong bits) => kind.IsSigned ? unchecked((long)bits) : bits;
         var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());
         foreach (var list in new[] { values, retired }) {

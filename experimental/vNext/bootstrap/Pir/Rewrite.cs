@@ -46,7 +46,7 @@ public static class Rewrite {
             Yield x => x with { Values = Uses(x.Values) },
             Next x => x with { Values = Uses(x.Values), While = x.While is null ? null : use(x.While) },
             Return x => x with { Values = Uses(x.Values) },
-            _ => throw new InvalidOperationException($"{i.GetType().Name} has no rewrite; give it one beside its record"),
+            _ => throw new InvalidOperationException($"No PIR rewrite for instruction `{i.GetType().Name}`"),
         };
     }
 

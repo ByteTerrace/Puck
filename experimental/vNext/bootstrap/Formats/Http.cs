@@ -8,7 +8,7 @@ namespace Puck.Formats;
 public sealed partial record HttpMessage(string StartLine, Seq<(string Name, string Value)> Headers, byte[] Body) {
     public const int MaxHeaderBlock = 8192;
 
-    const string LengthError = "the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length";
+    const string LengthError = "Invalid HTTP body framing. Omit `Transfer-Encoding`. Use a decimal `Content-Length` in `0..=9223372036854775807` for bodies and all `PUT` and `POST` requests.";
 
     public long? ContentLength {
         get {
@@ -51,14 +51,14 @@ public sealed partial record HttpMessage(string StartLine, Seq<(string Name, str
         return [.. Encoding.ASCII.GetBytes(sb.ToString()), .. Body];
     }
 
-    /// <summary>Decodes one complete HTTP/1.1 message. Set <paramref name="headResponse"/> for responses to <c>HEAD</c> requests, which carry no body.</summary>
+    /// <summary>Decodes one complete HTTP/1.1 message. Set <paramref name="headResponse"/> for responses to <c>HEAD</c> requests, whose Content-Length describes the omitted body.</summary>
     public static HttpMessage Decode(ReadOnlySpan<byte> bytes, bool headResponse = false) {
         var msg = DecodeHead(bytes, out var consumed);
         var rest = bytes[consumed..];
         Require.That(rest.IsEmpty || msg.ContentLength.HasValue, "CHN04", LengthError);
         var length = headResponse && !msg.IsRequest ? 0 : msg.ContentLength ?? 0;
         Require.That(rest.Length >= length, "CHN01", $"HTTP body ended after {rest.Length} {(rest.Length == 1 ? "byte" : "bytes")}, before Content-Length of {length} {(length == 1 ? "byte" : "bytes")}.");
-        Require.That(rest.Length == length, "CHN01", $"Unexpected trailing data in HTTP message: {rest.Length - length} {(rest.Length - length == 1 ? "byte follows" : "bytes follow")} Content-Length of {length} {(length == 1 ? "byte" : "bytes")}.");
+        Require.That(rest.Length == length, "CHN01", $"Unexpected trailing data in HTTP message: {rest.Length - length} {(rest.Length - length == 1 ? "byte follows" : "bytes follow")} the expected body of {length} {(length == 1 ? "byte" : "bytes")}.");
         return msg with { Body = rest.ToArray() };
     }
 
@@ -75,7 +75,7 @@ public sealed partial record HttpMessage(string StartLine, Seq<(string Name, str
         var start = lines[0];
         var request = RequestLine().IsMatch(start);
         var response = StatusLine().IsMatch(start);
-        Require.That(request || response, "CHN02", $"Invalid HTTP/1.1 {(start.StartsWith("HTTP", StringComparison.Ordinal) ? "status" : "request")} line '{start}'. Expected format like '{(start.StartsWith("HTTP", StringComparison.Ordinal) ? "HTTP/1.1 200 OK" : "GET /c/test/head HTTP/1.1")}'.");
+        Require.That(request || response, "CHN02", $"Invalid HTTP/1.1 start line (possible {(start.StartsWith("HTTP", StringComparison.Ordinal) ? "status" : "request")} line), `{start}`. Example `{(start.StartsWith("HTTP", StringComparison.Ordinal) ? "HTTP/1.1 200 OK" : "GET /c/test/head HTTP/1.1")}`.");
         var headers = new List<(string, string)>();
         foreach (var line in lines.Skip(1)) {
             var colon = line.IndexOf(':');
@@ -116,11 +116,11 @@ public static partial class ChannelRoute {
         foreach (var (name, pattern, allow) in routes) {
             var m = pattern.Match(t);
             if (m.Success) {
-                Require.That(allow.Contains(request.Method), "CHN06", $"Method '{request.Method}' is not allowed on '{t}'; use {string.Join(", ", allow)}");
+                Require.That(allow.Contains(request.Method), "CHN06", $"Method `{request.Method}` is not allowed on `{t}` (`POST` requires the bare `/r/<channel>` path); use {string.Join(", ", allow)}");
                 return new Route(name, m.Groups[1].Value);
             }
         }
-        throw new Refusal("CHN05", $"Unknown channel path '{t}'. Expected /c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>, or /r/<channel>/<n>.");
+        throw new Refusal("CHN05", $"Unknown channel path '{t}'. Expected /c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel> optionally with ?after=<n>, or /r/<channel>/<n>.");
     }
 }
 

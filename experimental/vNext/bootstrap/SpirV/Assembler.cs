@@ -19,7 +19,7 @@ public sealed class Assembler {
     public uint Id() => next++;
 
     void Put(Section s, ushort op, ReadOnlySpan<uint> operands) {
-        var info = Ops.Find(op) ?? throw new InvalidOperationException($"opcode {op} has no row in the opcode table; add its row before writing it");
+        var info = Ops.Find(op) ?? throw new InvalidOperationException($"Cannot assemble opcode `{op}` without an entry in `Ops.Table`");
         Ops.Operands(info, operands);
         var list = sections[(int)s];
         list.Add(((uint)(operands.Length + 1) << 16) | op);
@@ -81,7 +81,7 @@ public sealed class Assembler {
         return id;
     }
 
-    /// <summary>Appends an instruction to the code section using the exact operand words provided.</summary>
+    /// <summary>Appends an instruction to the code section using the exact operand words provided, including result type and ID when required.</summary>
     public void Code(ushort op, params uint[] operands) => Put(Section.Code, op, operands);
 
     /// <summary>Appends an instruction with a fresh result ID and returns that ID.</summary>

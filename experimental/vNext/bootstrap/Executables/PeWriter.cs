@@ -10,10 +10,10 @@ namespace Puck.Executables;
 /// <remarks>
 /// Emits <c>.text</c> (RX), <c>.rdata</c> (R: read-only data and import tables with IAT first), <c>.data</c> (RW),
 /// <c>.pdata</c>/<c>.xdata</c> (R: x64 unwind tables), and optional <c>.rsrc</c> (R: manifest/version). Empty sections are omitted.
-/// Sets high-entropy ASLR and NX flags without base relocations (code is RIP-relative only). Zero timestamp/checksum.
+/// RIP-relative code needs no base relocations. Sets DYNAMIC_BASE, HIGH_ENTROPY_VA, LARGE_ADDRESS_AWARE and NX_COMPAT. Leaves timestamp and checksum zero.
 /// </remarks>
 public static class PeWriter {
-    /// <summary>Preferred 64-bit image base address (relocated by the loader under ASLR).</summary>
+    /// <summary>Preferred 64-bit image base address (the loader may relocate it under ASLR).</summary>
     public const ulong ImageBase = 0x1_4000_0000;
     public const uint SectionAlignment = 0x1000;
     public const uint FileAlignment = 0x200;
@@ -159,7 +159,7 @@ public static class PeWriter {
     /// <summary>Creates the trailing <c>.rsrc</c> section for <paramref name="identity"/> (contents finalized once placed).</summary>
     internal static Section Resources(ProgramIdentity identity) => new(".rsrc", PeResources.Write(identity, 0), CntData | MemRead);
 
-    /// <summary>Assigns section RVAs and file offsets, returning header size and total virtual image size.</summary>
+    /// <summary>Aligns section RVAs to pages and file offsets to <see cref="FileAlignment"/>, returning header size and total virtual image size.</summary>
     static (uint Headers, uint Image) Place(List<Section> sections) {
         var headers = Align((uint)(0x40 + 4 + 20 + OptionalHeaderSize + 40 * sections.Count), FileAlignment);
         uint rva = SectionAlignment, offset = headers;
@@ -172,7 +172,7 @@ public static class PeWriter {
         return (headers, rva);
     }
 
-    /// <summary>Serializes headers and sections into a PE32+ file (shared by <see cref="Write"/> and <see cref="PeIdentity.Stamp"/>).</summary>
+    /// <summary>Serializes headers and sections into a PE32+ file (shared by <see cref="Write"/> and <see cref="PeIdentity.Stamp"/>). Code comes first and any identity section comes last (directory 2).</summary>
     internal static byte[] File(PeSubsystem subsystem, uint entry, ReadOnlySpan<(uint Rva, uint Size)> directories, List<Section> sections, ProgramIdentity? identity) {
         var (headersSize, sizeOfImage) = Place(sections);
         var resources = identity is null ? null : sections[^1];
@@ -228,7 +228,7 @@ public static class PeWriter {
         for (var k = 0; k < ordered.Count; k++) {
             var (f, i) = ordered[k];
             Require.That((ulong)f.At + 4 <= (ulong)text && f.NextInstruction >= f.At + 4 && f.NextInstruction <= text, "EXE44",
-                $"Fixup {i} at offset {f.At} (next instruction {f.NextInstruction}) does not fit a 4-byte displacement inside the {text}-byte `.text` section.");
+                $"Fixup {i} at offset {f.At} (next instruction {f.NextInstruction}) requires 4 bytes followed by a next-instruction offset at or before the end of the {text}-byte `.text` section.");
             Require.That(k == 0 || ordered[k - 1].f.At + 4 <= f.At, "EXE44",
                 $"Fixup {i} at offset {f.At} overlaps fixup {ordered[Math.Max(k - 1, 0)].i} at {ordered[Math.Max(k - 1, 0)].f.At}.");
             var (size, what) = f.Target switch {
@@ -246,17 +246,17 @@ public static class PeWriter {
         for (var i = 0; i < image.Imports.Count; i++) {
             var (library, symbol) = (image.Imports[i].Library, image.Imports[i].Symbol);
             static bool Name(string s) => s.Length is > 0 and <= 255 && s.All(c => c is > ' ' and <= '~');
-            Require.That(Name(library) && Name(symbol), "EXE46", $"Import {i} '{library}!{symbol}' must use 1..=255 printable ASCII characters for both library and symbol.");
+            Require.That(Name(library) && Name(symbol), "EXE46", $"Import {i} '{library}!{symbol}' must use 1..=255 printable ASCII characters excluding spaces for both library and symbol.");
             Require.That(seen.Add((library.ToLowerInvariant(), symbol)), "EXE46", $"Duplicate import {i} '{library}!{symbol}'. Share the existing import slot.");
         }
         for (var i = 0; i < image.Unwind.Count; i++) {
             var u = image.Unwind[i];
             Require.That(u.Begin < u.End && u.End <= text && (i == 0 || image.Unwind[i - 1].End <= u.Begin), "EXE47",
-                $"Unwind entry {i} range [{u.Begin}, {u.End}) is empty, overlaps the prior entry, or exceeds the {text}-byte `.text` section.");
+                $"Unwind entry {i} range [{u.Begin}, {u.End}) must be nonempty, follow any prior entry and fit in the {text}-byte `.text` section.");
             var info = u.UnwindInfo.Span;
             var codes = info.Length >= 4 ? info[2] : 0;
             Require.That(info.Length >= 4 && (info[0] & 7) == 1 && info[0] >> 3 == 0 && info.Length == 4 + 2 * (codes + (codes & 1)), "EXE48",
-                $"Unwind entry {i} `UNWIND_INFO` ({info.Length} bytes) must be version 1 with no handler/chaining and {codes} padded unwind codes.");
+                $"Unwind entry {i} `UNWIND_INFO` (size `{info.Length}`) requires a 4-byte version 1 header, zero flags and `{codes}` code slots padded to an even count.");
         }
         Require.That(image.Subsystem != PeSubsystem.EfiApplication || image.Imports.Count == 0, "EXE49",
             $"EFI applications cannot declare PE imports ({image.Imports.Count} found). Use the UEFI system table instead.");

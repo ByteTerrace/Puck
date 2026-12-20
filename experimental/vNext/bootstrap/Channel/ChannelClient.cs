@@ -11,14 +11,14 @@ public sealed record Response(HttpMessage Head, byte[] Body) {
     public string? ETag => Head.Header("ETag");
 }
 
-/// <summary>Reports the outcome of fetching an object (matching <c>host.fetch</c> return codes).</summary>
+/// <summary>Reports the outcome of fetching an object (matching <c>host.fetch</c> return codes). Network failures can throw.</summary>
 public enum FetchResult { Present = 0, Absent = 1, Mismatch = 2 }
 
 /// <summary>
-/// Connects to one channel server over a persistent HTTP/1.1 connection, reconnecting after errors.
+/// Connects to one channel server over a persistent HTTP/1.1 connection, opening a new connection on the next request after a failed exchange.
 /// </summary>
 /// <remarks>
-/// Treats the server as untrusted: objects are persisted only when their SHA-256 matches the requested digest.
+/// Checks downloaded objects against their content digests. Callers must verify signed records independently.
 /// </remarks>
 public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
     TcpClient? tcp;
@@ -34,7 +34,7 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
         // A response with Connection: close may arrive before the request body finishes sending (RFC 9112 §9.5); read it instead of failing the write.
         var sending = c.WriteAsync(request, cancel);
         try {
-            var head = await c.ReadHeadAsync(cancel) ?? throw new IOException($"{Authority} closed the connection");
+            var head = await c.ReadHeadAsync(cancel) ?? throw new IOException($"Server `{Authority}` closed the connection before sending a response");
             var body = await c.ReadBodyAsync(BodyLength(request, head), cancel);
             if (string.Equals(head.Header("Connection"), "close", StringComparison.OrdinalIgnoreCase)) {
                 await Drop();
@@ -53,7 +53,7 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
     public Task<Response> SendAsync(string method, string target, IEnumerable<(string, string)>? headers = null, byte[]? body = null, CancellationToken cancel = default) =>
         SendAsync(Request(method, target, headers, body), cancel);
 
-    /// <summary>Streams object <paramref name="name"/> into <paramref name="store"/>, storing it only if its SHA-256 matches <paramref name="name"/>.</summary>
+    /// <summary>Returns Present for an existing file without rechecking it. For a download, checks the digest before installing and returns Absent for any non-200 status.</summary>
     public async Task<FetchResult> FetchAsync(Digest name, Store store, CancellationToken cancel = default) {
         if (store.Has(name)) {
             return FetchResult.Present;
@@ -62,7 +62,7 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
         try {
             var request = Request("GET", $"/o/{name}");
             await c.WriteAsync(request, cancel);
-            var head = await c.ReadHeadAsync(cancel) ?? throw new IOException($"{Authority} closed the connection");
+            var head = await c.ReadHeadAsync(cancel) ?? throw new IOException($"Server `{Authority}` closed the connection before sending an object response");
             var length = BodyLength(request, head);
             if (head.Status != 200) {
                 await c.ReadBodyAsync(length, cancel);

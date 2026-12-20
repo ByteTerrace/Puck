@@ -31,11 +31,11 @@ public sealed record InstallRecord {
         return w.D(Digest.Of(w.ToArray())).ToArray();
     }
 
-    /// <summary>Decodes an install record from <paramref name="bytes"/>, returning <see langword="null"/> if size or trailing digest is invalid.</summary>
+    /// <summary>Decodes an install record from <paramref name="bytes"/>, returning <see langword="null"/> for missing bytes, wrong size or digest mismatch. Malformed fields can throw <c>REL17</c>.</summary>
     public static InstallRecord? Read(byte[]? bytes) {
         if (bytes?.Length != Size || Digest.Of(bytes.AsSpan(..^32)) != new Digest(bytes.AsSpan(^32..))) return null;
         var r = new ByteReader(bytes, "REL17", "install record");
-        Require.That(r.Bytes(16, "tag").SequenceEqual(Hash.Tag("puck.install.v2")), "REL17", "Unsupported install record format tag (expected `puck.install.v2`). Update the launcher.");
+        Require.That(r.Bytes(16, "tag").SequenceEqual(Hash.Tag("puck.install.v2")), "REL17", "Invalid install record tag, expected `puck.install.v2`");
         var (number, sequence, tried, attempts, count) = (r.U64("number"), r.U64("sequence"), r.U64("tried"), r.U32("attempts"), r.U32("count"));
         string Text(ref ByteReader from, int room) => System.Text.Encoding.ASCII.GetString(from.Bytes(room, "text")).TrimEnd('\0');
         Require.That(count <= Most, "REL17", $"Install record lists {count} worlds, exceeding the limit of {Most}.");
@@ -44,20 +44,20 @@ public sealed record InstallRecord {
         var (active, previous, trial, manifest, triedName) = (r.D("active"), r.D("previous"), r.D("trial"), r.D("manifest"), r.D("tried"));
         var worlds = new World[count];
         for (var i = 0; i < count; i++) worlds[i] = new(Identity.Read(ref r), r.D("newer"), r.D("older"), r.D("aside"));
-        r.Zeros((Most - (int)count) * WorldSize, "the worlds it has not", "REL17");
+        r.Zeros((Most - (int)count) * WorldSize, "unused world entries", "REL17");
         return new() {
             Number = number, Sequence = sequence, TriedSequence = tried, Attempts = attempts, Channel = channel, Server = server,
             Active = active, Previous = previous, Trial = trial, Manifest = manifest, Tried = triedName, Worlds = worlds,
         };
     }
 
-    /// <summary>Returns the newer valid copy from <paramref name="a"/> and <paramref name="b"/>, refusing conflicting records with the same sequence number.</summary>
+    /// <summary>Returns the copy with the highest record number, or null if neither passes size and digest checks. Conflicting ties throw <c>REL17</c>.</summary>
     public static InstallRecord? Newest(byte[]? a, byte[]? b) {
         var x = Read(a);
         var y = Read(b);
         if (x == null) return y;
         if (y == null) return x;
-        Require.That(x.Number != y.Number || a.AsSpan().SequenceEqual(b), "REL17", $"Install record copies disagree at record number {x.Number}. Remove or restore the corrupted copy.");
+        Require.That(x.Number != y.Number || a.AsSpan().SequenceEqual(b), "REL17", $"Install record copies disagree at record number {x.Number}. Check both against a trusted backup.");
         return x.Number >= y.Number ? x : y;
     }
 

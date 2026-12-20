@@ -9,8 +9,8 @@ public enum ImportKind : uint { Function = 1, DataCell = 2, Platform = 3 }
 /// Describes an import slot in a PKM image.
 /// </summary>
 /// <remarks>
-/// A <see cref="ImportKind.Platform"/> entry holds offsets to both System V (<see cref="Ordinal"/>) and Win64 (<see cref="Win64Thunk"/>)
-/// thunks so one image works across platforms.
+/// An <see cref="ImportKind.Platform"/> entry holds offsets to both System V (<see cref="Ordinal"/>) and Win64 (<see cref="Win64Thunk"/>)
+/// outbound thunks in the image text. The stub seals the slot with the host platform's thunk.
 /// </remarks>
 public sealed record PkmImport(ImportKind Kind, Digest Interface, Digest Signature, uint Ordinal, uint Win64Thunk = 0) {
     /// <summary>Gets the System V thunk offset (stored in <see cref="Ordinal"/>) for a platform import.</summary>
@@ -24,7 +24,7 @@ public sealed record PkmImport(ImportKind Kind, Digest Interface, Digest Signatu
     public uint ThunkFor(Convention platform) => platform switch {
         Convention.SysV => SysVThunk,
         Convention.Win64 => Win64Thunk,
-        _ => throw new ArgumentException($"{platform} is no platform's convention"),
+        _ => throw new ArgumentException($"Expected `SysV` or `Win64` for the platform thunk, found `{platform}`"),
     };
 }
 
@@ -91,7 +91,7 @@ public sealed record Pkm(
         var extent = bindRva + Pages(8UL * importCount);
         Require.That(extent < (1UL << 31) - Page, "PKM12", $"Mapped image size {extent} bytes exceeds the RIP-relative limit ({(1UL << 31) - Page - 1} bytes). Split the module.");
         Require.That((ulong)importCount * ImportSize + (ulong)exportCount * ExportSize <= (ulong)r.Remaining,
-            "PKM01", $"Image ends inside import/export tables: {importCount} imports and {exportCount} exports do not fit in {r.Remaining} remaining {(r.Remaining == 1 ? "byte" : "bytes")}. Fetch the image again by content digest.");
+            "PKM01", $"Image table counts (imports `{importCount}`, exports `{exportCount}`) do not fit in {r.Remaining} remaining {(r.Remaining == 1 ? "byte" : "bytes")}. Fetch the image again by content digest.");
         var imports = new List<PkmImport>();
         for (var i = 0; i < importCount; i++) {
             var ii = r.D("import interface");
@@ -139,14 +139,14 @@ public sealed record Pkm(
 
     void CheckUnwind() {
         Require.That(UnwindCount == 0 ? UnwindRva == 0 : UnwindRva >= ConstRva && UnwindRva % 4 == 0 && UnwindRva - ConstRva + 12UL * UnwindCount <= (ulong)Const.Length,
-            "PKM09", $"Unwind table at RVA {UnwindRva} ({UnwindCount} {(UnwindCount == 1 ? "row" : "rows")}) is unaligned or outside the const section (or non-zero when empty). Rebuild the image.");
+            "PKM09", $"Unwind table at RVA {UnwindRva} ({UnwindCount} {(UnwindCount == 1 ? "row" : "rows")}) requires a 4-byte aligned table in `const` or a zero RVA when empty. Rebuild the image.");
         uint prevEnd = 0;
         for (var i = 0; i < UnwindCount; i++) {
             var at = (int)(UnwindRva - ConstRva) + 12 * i;
             var row = new UnwindRow(BinaryPrimitives.ReadUInt32LittleEndian(Const.AsSpan(at)), BinaryPrimitives.ReadUInt32LittleEndian(Const.AsSpan(at + 4)), BinaryPrimitives.ReadUInt32LittleEndian(Const.AsSpan(at + 8)));
             var ok = row.Begin < row.End && row.End <= Text.Length && row.Begin >= prevEnd
                 && row.Info >= ConstRva && row.Info % 4 == 0 && row.Info + 4UL <= ConstRva + (ulong)Const.Length;
-            Require.That(ok, "PKM09", $"Unwind row {i} ({row.Begin}..{row.End}, info RVA {row.Info}) is out of order, overlaps the prior row, exceeds text, or references invalid unwind info in const. Rebuild the image.");
+            Require.That(ok, "PKM09", $"Invalid unwind row `{i}` (text `{row.Begin}..{row.End}`, info RVA `{row.Info}`). Expect a nonempty text range after prior ranges and four bytes aligned to 4 in `const`.");
             prevEnd = row.End;
         }
     }
@@ -171,7 +171,7 @@ public static class Binding {
         for (var e = 0; e < plan.Code.Count; e++) {
             var entry = plan.Code[e];
             var image = images(entry.Image);
-            Require.That(plan.Kind != PlanKind.World || !image.Raw, "PKM24", $"World code entry {e} uses a `raw module`. Replace raw pointers with views and compose the plan again.");
+            Require.That(plan.Kind != PlanKind.World || !image.Raw, "PKM24", $"World code entry {e} uses a `raw module`. Use a module without `raw`.");
             Require.That(entry.Slots.Count == image.Imports.Count, "PKM21", $"Code entry {e} has {entry.Slots.Count} binding {(entry.Slots.Count == 1 ? "slot" : "slots")}, but its image declares {image.Imports.Count} {(image.Imports.Count == 1 ? "import" : "imports")}. Compose the plan again.");
             for (var s = 0; s < entry.Slots.Count; s++) {
                 var slot = entry.Slots[s];

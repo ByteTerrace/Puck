@@ -31,7 +31,7 @@ static partial class Lines {
 
     public static ulong Number(string text) {
         var ok = text.Length > 0 && text.All(char.IsAsciiDigit) && (text == "0" || text[0] != '0') && ulong.TryParse(text, CultureInfo.InvariantCulture, out _);
-        Require.That(ok, "REL04", $"Invalid decimal integer '{text}': expected digits with no leading zeros.");
+        Require.That(ok, "REL04", $"Invalid decimal `u64` value `{text}`. Use digits without leading zeros.");
         return ulong.Parse(text, CultureInfo.InvariantCulture);
     }
 
@@ -70,7 +70,7 @@ static partial class Lines {
         }
 
         public void Exact(string line) {
-            Require.That(at < lines.Count && lines[at] == line, "REL01", $"Line {at + 1} of {kind} is '{(at < lines.Count ? lines[at] : "")}'; expected '{line}'.");
+            Require.That(at < lines.Count && lines[at] == line, "REL01", $"Line {at + 1} of {kind} is missing or incorrect (found `{(at < lines.Count ? lines[at] : "")}`); expected '{line}'.");
             at++;
         }
 
@@ -116,7 +116,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         Require.That(Lines.Channel().IsMatch(channel), "REL05", $"Invalid channel name '{channel}': must be 1..=32 characters of `a-z`, `0-9`, or `-`.");
         var sequence = Lines.Number(c.Take("sequence", 1)[0]);
         var parent = Lines.Hash(c.Take("parent", 1)[0]);
-        Require.That(sequence >= 1 && (sequence == 1) == parent.IsZero, "REL08", $"Invalid sequence {sequence} and parent digest {parent}: sequence 1 requires 64 zeros; later sequences require a non-zero parent.");
+        Require.That(sequence >= 1 && (sequence == 1) == parent.IsZero, "REL08", $"Invalid sequence {sequence} and parent digest {parent}: sequences start at 1 with 64 zeros; later sequences require a non-zero parent.");
         List<Role> RoleLines(string key, bool platform) {
             var list = new List<Role>();
             while (c.PeekKey == key) {
@@ -162,12 +162,12 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
     /// Compares this manifest against the last verified manifest: returns <see cref="Outcome.Resume"/> if identical,
     /// <see cref="Outcome.Accept"/> if it is the direct successor, or <see cref="Outcome.Walk"/> if ahead by more than one sequence.
     /// </summary>
-    /// <remarks>Throws <c>REL16</c> on sequence rollback or <c>REL15</c> on a broken parent chain (fork).</remarks>
+    /// <remarks>Throws <c>REL16</c> if a different manifest has the same or a lower sequence or <c>REL15</c> on a broken parent chain (fork).</remarks>
     public Outcome Follows(Digest lastName, ulong lastSequence) {
         if (Name == lastName) {
             return Outcome.Resume;
         }
-        Require.That(Sequence > lastSequence, "REL16", $"Manifest sequence {Sequence} does not follow last verified sequence {lastSequence}. Refuse the rollback.");
+        Require.That(Sequence > lastSequence, "REL16", $"Manifest sequence {Sequence} must exceed {lastSequence} for a different manifest.");
         if (Sequence == lastSequence + 1) {
             Require.That(Parent == lastName, "REL15", $"Manifest sequence {Sequence} parent {Parent} does not match last verified manifest {lastName}. Refuse the fork and report it.");
             return Outcome.Accept;
@@ -202,8 +202,8 @@ public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfte
 
     /// <summary>Validates root match, channel authorization, and expiration without verifying the cryptographic signature.</summary>
     public void Allows(string stubRoot, string channel, ulong now) {
-        Require.That(Root == stubRoot, "REL11", $"Certificate {Name} root {Root[..16]}... does not match the stub's root key. Sign the certificate with the owner's root.");
-        Require.That(Channels.Contains(channel), "REL12", $"Certificate {Name} authorizes channels [{string.Join(", ", Channels)}], not '{channel}'. Issue a certificate for '{channel}'.");
+        Require.That(Root == stubRoot, "REL11", $"Certificate {Name} root {Root[..16]}... does not match the stub's root key. Check the certificate and stub pairing.");
+        Require.That(Channels.Contains(channel), "REL12", $"Certificate {Name} authorizes channels [{string.Join(", ", Channels)}], not '{channel}'. Check whether `{channel}` is the intended channel.");
         Require.That(now <= NotAfter, "REL13", $"Certificate {Name} expired at {NotAfter}. Issue a new certificate.");
     }
 }

@@ -24,18 +24,18 @@ public static class Budgets {
 
     public static ulong CpuNeed(Plan next, IEnumerable<Plan> predecessors, Func<Digest, LayoutDescriptor> layouts) {
         var running = Running(next, layouts);
-        // The predecessor ticks until the switch completes; reserve only the excess runtime memory not reused by the next plan.
+        // Reuse the old ring if the next plan fits. Otherwise both rings must fit until the switch (spec/budget.md §3).
         ulong Beside(Plan a) => Running(a, layouts) is var r && r < running ? r : r - running;
         var old = predecessors.Select(a => a.ArenaSize + Slots(a) + Beside(a)).DefaultIfEmpty(0UL).Max();
         return old + next.ArenaSize + Slots(next) + running;
     }
 
-    /// <summary>Returns required GPU memory in bytes: two halves per frame in flight across both the active and replacement programs.</summary>
+    /// <summary>Returns GPU bytes for two frames each of two programs. Round each pair of halves together to 64 bytes, excluding the slot header.</summary>
     public static ulong GpuNeed(Plan p) => p.PresentSize == 0 ? 0 : 4 * Round((ulong)PresentSlot.Size((int)p.PresentSize) - 64, 64);
 
     /// <summary>Validates that <paramref name="next"/> fits within its declared GPU memory budget, throwing <c>BUD02</c> otherwise.</summary>
     public static void CheckGpu(string world, Plan next) => Require.That(GpuNeed(next) <= next.Budget.GpuDeclared, "BUD02",
-        $"World '{world}' requires {GpuNeed(next)} bytes of GPU memory, exceeding declared budget of {next.Budget.GpuDeclared} bytes (4 rounded present-slot halves for a {next.PresentSize}-byte present block). Reduce present data or raise `budget gpu`.");
+        $"World `{world}` needs {GpuNeed(next)} GPU bytes but declares {next.Budget.GpuDeclared}. Four copies each hold two {next.PresentSize}-byte blocks with padding. Reduce present data or raise `budget gpu`.");
 
     /// <summary>Validates that <paramref name="next"/> and its predecessors fit within the declared CPU memory budget, throwing <c>BUD01</c> otherwise.</summary>
     public static void CheckCpu(string world, Plan next, IEnumerable<Plan> predecessors, Func<Digest, LayoutDescriptor> layouts) {
@@ -46,7 +46,7 @@ public static class Budgets {
                 ("the arena", next.ArenaSize), ("the predecessor", need - (next.ArenaSize + Slots(next) + Envs(next) + next.Rate * MaxTickInput(next, layouts))),
                 ("retained inputs", next.Rate * MaxTickInput(next, layouts)), ("present slots", Slots(next)),
             }.OrderByDescending(t => t.Bytes).Take(2);
-            throw new Refusal("BUD01", $"World '{world}' requires {need} bytes of CPU memory, exceeding declared budget of {next.Budget.CpuDeclared} bytes (largest: {string.Join(", ", terms.Select(t => $"{t.Name} {t.Bytes} bytes"))}). Lower a capacity or raise `budget cpu`.");
+            throw new Refusal("BUD01", $"World `{world}` needs {need} CPU bytes but declares {next.Budget.CpuDeclared} (including {string.Join(", ", terms.Select(t => $"{t.Name} {t.Bytes} bytes"))}). Lower a capacity or raise `budget cpu`.");
         }
     }
 }

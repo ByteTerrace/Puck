@@ -12,8 +12,8 @@ public enum PutResult { Stored, Present, Mismatch }
 /// Stores content-addressed objects (by SHA-256) and atomically updated named records on disk.
 /// </summary>
 /// <remarks>
-/// Incoming streams write to <c>tmp/</c>, verify SHA-256, flush to disk (<c>FlushFileBuffers</c> on Windows, <c>fsync</c> on Linux),
-/// and rename into <c>objects/&lt;digest&gt;</c> so readers never observe partial or mismatched files.
+/// Objects stream to <c>tmp/</c> while hashing, flush to disk (<c>FlushFileBuffers</c> on Windows, <c>fsync</c> on Linux),
+/// and move into <c>objects/&lt;digest&gt;</c> only on a digest match. A directory flush can fail after the move.
 /// </remarks>
 public sealed class Store {
     readonly string objects;
@@ -35,7 +35,7 @@ public sealed class Store {
     public FileStream? Open(Digest name) => Has(name) ? new FileStream(PathOf(name), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous) : null;
     public byte[]? Read(Digest name) => Has(name) ? File.ReadAllBytes(PathOf(name)) : null;
 
-    /// <summary>Reads exactly <paramref name="length"/> bytes from <paramref name="source"/> and stores them under <paramref name="name"/> only if their SHA-256 matches.</summary>
+    /// <summary>Reads a nonnegative count of <paramref name="length"/> bytes from <paramref name="source"/> and stores them under <paramref name="name"/> only if their SHA-256 matches. Early EOF throws.</summary>
     public async Task<PutResult> PutAsync(Digest name, Stream source, long length, CancellationToken cancel = default) {
         var temporary = Path.Combine(tmp, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
         try {
@@ -46,7 +46,7 @@ public sealed class Store {
                 for (var left = length; left > 0;) {
                     var n = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)), cancel);
                     if (n == 0) {
-                        throw new EndOfStreamException($"the object {name} ended after {length - left} of its {length} bytes");
+                        throw new EndOfStreamException($"Object `{name}` ended early (bytes read `{length - left}`, expected `{length}`)");
                     }
                     hash.AppendData(buffer, 0, n);
                     await file.WriteAsync(buffer.AsMemory(0, n), cancel);
@@ -69,7 +69,7 @@ public sealed class Store {
         return PutAsync(Digest.Of(bytes.Span), stream, bytes.Length, cancel);
     }
 
-    /// <summary>Atomically writes a named record relative to <see cref="Root"/> via temp file, flush, and rename. When <paramref name="replace"/> is <see langword="false"/>, preserves any existing file and returns <see langword="false"/>.</summary>
+    /// <summary>Atomically writes a named record relative to <see cref="Root"/> via temp file, flush, and rename. Returns false if a record already exists and replacement is disabled.</summary>
     public bool WriteRecord(string relative, ReadOnlySpan<byte> bytes, bool replace) {
         var path = Path.Combine(Root, relative);
         CreateDirectory(Path.GetDirectoryName(path)!);
@@ -133,7 +133,7 @@ public sealed class Store {
 
         static IOException Error(string call, string path) {
             var cause = new Win32Exception(Marshal.GetLastPInvokeError());
-            return new IOException($"{call} of directory '{path}' failed: {cause.Message}", cause);
+            return new IOException($"Directory `{call}` failed for `{path}`. {cause.Message}", cause);
         }
     }
 

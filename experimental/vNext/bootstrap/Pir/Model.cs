@@ -34,7 +34,7 @@ public sealed record Binding(string Builtin, int Location = -1) {
 }
 
 /// <summary>
-/// Bitmask of capabilities permitted in a function. A caller may invoke any callee whose effect flags are a subset of its own.
+/// Bitmask of capabilities permitted in a function. A caller must include every effect of each callee.
 /// </summary>
 /// <remarks>
 /// <see cref="Sim"/> accesses memory through parameters; <see cref="Floats"/> permits floating-point arithmetic;
@@ -69,7 +69,7 @@ public abstract record Instr {
 /// Defines a scalar or vector constant, with one <see cref="UInt128"/> bit pattern per lane.
 /// </summary>
 /// <remarks>
-/// Stores two's-complement raw bits for integers and fixed-point numbers, IEEE-754 bits for floats, and <c>0</c>/<c>1</c> for <c>bool</c>.
+/// Uses the low bits of each lane. Stores two's-complement raw bits for integers and fixed-point numbers, IEEE-754 bits for floats, and <c>0</c>/<c>1</c> for <c>bool</c>.
 /// </remarks>
 public sealed record Const(Value Result, Seq<UInt128> Lanes) : Instr {
     public override IEnumerable<Value> Defines => [Result];
@@ -78,13 +78,13 @@ public sealed record Const(Value Result, Seq<UInt128> Lanes) : Instr {
 public enum Arith { Add, Sub, Mul, Div, Rem, Min, Max, And, Or, Xor, Shl, Shr, Rotl, Rotr }
 public enum Mode { Proved, Wrap, Sat }
 
-/// <summary>Performs a binary arithmetic or bitwise operation; scalar operands broadcast when paired with a vector.</summary>
+/// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract and multiply carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
 }
 
-/// <summary>Computes the full 128-bit product (or carry-less GF(2) product when <see cref="Carryless"/> is set) of two 64-bit integers.</summary>
+/// <summary>Multiplies matching u64 or i64 operands into u128 or i128 respectively. Carry-less multiplication uses u64 inputs and returns u128.</summary>
 public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -107,7 +107,7 @@ public sealed record Carry(Value Result, Value Out, bool Borrow, Value A, Value 
 /// <summary>Identifies a unary operation. The last four bit operations (<c>Bswap</c>, <c>Popcount</c>, <c>Lzcnt</c>, <c>Tzcnt</c>) treat operands as unsigned bit patterns.</summary>
 public enum UnaryOp { Neg, Abs, Sqrt, Isqrt, Not, Bswap, Popcount, Lzcnt, Tzcnt, Direction }
 
-/// <summary>Identifies GPU-only floating-point math operations whose rounding may vary by device.</summary>
+/// <summary>Identifies GPU-only floating-point math operations whose rounding may vary by device. Floor and Nearest clamp to the last representable float32 inside the target integer range.</summary>
 public enum ShadeOp { Sqrt, Sin, Cos, Atan2, Pow, Exp, Fract, SmoothStep, Floor, Nearest }
 
 public sealed record Shade(Value Result, ShadeOp Op, Seq<Value> Args) : Instr {
@@ -139,7 +139,7 @@ public sealed record Clamp(Value Result, Value X, Value Lo, Value Hi) : Instr {
 
 /// <summary>
 /// Identifies a numeric conversion: <c>Convert</c> (exact/defined), <c>Round</c>/<c>Floor</c> (fixed-point to integer),
-/// <c>Narrow</c> (saturating), <c>Wrap</c> (low bits), or <c>Raw</c> (bit reinterpretation).
+/// <c>Narrow</c> (saturating), <c>Wrap</c> (low bits), or <c>Raw</c> (bit transfer with the excluded fixed64 minimum clamped).
 /// </summary>
 public enum ConvertOp { Convert, Round, Floor, Narrow, Wrap, Raw }
 
@@ -153,7 +153,7 @@ public sealed record Conversion(Value Result, ConvertOp Op, Value A) : Instr {
 /// </summary>
 /// <remarks>
 /// <see cref="Low"/> and <see cref="High"/> are inclusive integer or raw fixed-point bounds; <see cref="NotZero"/> excludes zero.
-/// The fact holds wherever <see cref="Result"/> dominates.
+/// The result aliases the input unchanged. The fact holds wherever <see cref="Result"/> dominates.
 /// </remarks>
 public sealed record Prove(Value Result, Value A, BigInteger Low, BigInteger High, bool NotZero) : Instr {
     public override IEnumerable<Value> Defines => [Result];
@@ -185,7 +185,7 @@ public sealed record Store(Value Stored, Value Address, int Offset) : Instr {
     public override IEnumerable<Value> Uses => [Stored, Address];
 }
 
-/// <summary>Identifies the atomic memory operation performed on a <c>u32</c> or <c>u64</c> word.</summary>
+/// <summary>Selects a replacement, a wrapping sum, or a replacement conditional on the expected word matching.</summary>
 public enum AtomicOp { Exchange, Add, SwapIf }
 
 /// <summary>
@@ -231,7 +231,7 @@ public sealed record PushLoad(Value Result, string Block, string Member) : Instr
     public override IEnumerable<Value> Defines => [Result];
 }
 
-/// <summary>Discards the current fragment without emitting a color (fragment shader only).</summary>
+/// <summary>Discards the current fragment without emitting a color (alone before yield in a fragment entry's result-free if without else).</summary>
 public sealed record Discard : Instr;
 
 /// <summary>Reads the <see cref="Index"/>-th <c>u32</c> word from the frame's shown-data buffer.</summary>
@@ -262,7 +262,7 @@ public sealed record Fault(Value At) : Instr {
 /// </summary>
 /// <remarks>
 /// Region parameters start with the optional <c>u32</c> iteration index (when <see cref="Index"/> is set) followed by carried values.
-/// <see cref="Results"/> receive the carried values from the final <see cref="Next"/>.
+/// <see cref="Results"/> receive the carried values from the final <see cref="Next"/>. For a finite limit, Ends promises the while condition is false by the last iteration.
 /// </remarks>
 public sealed record Loop(Seq<Value> Results, bool Index, long Bound, Seq<Value> Inits, Region Body, bool Ends = false) : Instr {
     public override IEnumerable<Value> Defines => Results;
@@ -274,7 +274,7 @@ public sealed record Yield(Seq<Value> Values) : Instr {
     public override IEnumerable<Value> Uses => Values;
 }
 
-/// <summary>Terminates a loop body iteration, continuing while <see cref="While"/> holds and the iteration limit allows.</summary>
+/// <summary>Continues a loop if the iteration limit permits and the optional While condition is absent or true.</summary>
 public sealed record Next(Seq<Value> Values, Value? While) : Instr {
     public override IEnumerable<Value> Uses => While is null ? Values : [.. Values, While];
 }
@@ -292,12 +292,12 @@ public sealed record Lookup(Value Result, string Table, Value Index) : Instr {
     public override IEnumerable<Value> Uses => [Index];
 }
 
-/// <summary>Returns the address of a table, data cell, or CPU function in its declared convention (node code only).</summary>
+/// <summary>Returns the address of a table (sim, present or node), or of a data cell or CPU function (node only).</summary>
 public sealed record AddressOf(Value Result, string Symbol) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
 
-/// <summary>Allocates <see cref="Bytes"/> zero-initialized, 16-byte-aligned bytes in the function frame (node code only).</summary>
+/// <summary>Allocates <see cref="Bytes"/> zero-initialized, 16-byte-aligned bytes in the function frame (sim, present or node).</summary>
 public sealed record Stack(Value Result, int Bytes) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
@@ -334,11 +334,11 @@ public sealed record Function(
     public Convention Inbound { get; init; } = Convention.Puck;
 }
 
-/// <summary>Defines a read-only constant table placed in the image's <c>const</c> section.</summary>
+/// <summary>Defines a read-only table of bit patterns, one per element, placed in the image's <c>const</c> section.</summary>
 public sealed record Table(string Name, PType Element, Seq<UInt128> Values);
 
 /// <summary>
-/// Declares an external function imported by this module (either another module's export or an OS library symbol in an executable).
+/// Declares an external function imported by this module (either another module's export named by Library and Symbol or an OS library symbol in an executable).
 /// </summary>
 public sealed record External(string Name, Convention Convention, string Library, string Symbol, string? Version, Seq<PType> Params, Seq<PType> Results, bool Variadic, Effect Effect);
 

@@ -8,7 +8,7 @@ namespace Puck.SpirV;
 /// </summary>
 /// <remarks>
 /// Emits a single <c>main</c> entry point listing all referenced globals. Push constants use a <c>Block</c>-decorated struct
-/// in <c>PushConstant</c> storage; shown frame data uses a read-only <c>StorageBuffer</c> at descriptor set 0, binding 0.
+/// with explicit member offsets in <c>PushConstant</c> storage; shown frame data uses a read-only <c>StorageBuffer</c> at descriptor set 0, binding 0.
 /// </remarks>
 sealed class Emitter {
     // SPIR-V enumerants (SPIR-V 1.6 §3): storage classes, decorations, built-ins, execution models and modes.
@@ -28,7 +28,7 @@ sealed class Emitter {
             Kind.I32 => asm.TypeInt(32, true),
             Kind.U32 => asm.TypeInt(32, false),
             Kind.Float32 => asm.TypeFloat(32),
-            _ => throw new BackEndDefect($"{t} reached emission; lowering refuses types outside the subset"),
+            _ => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
         };
         return t.IsVector ? asm.TypeVector(scalar, (uint)t.Lanes) : scalar;
     }
@@ -58,7 +58,7 @@ sealed class Emitter {
         Stage.Vertex => (0, "vertex"),
         Stage.Fragment => (4, "fragment"),
         Stage.Compute => (5, "compute"),
-        _ => throw new BackEndDefect("only stage entries are emitted"),
+        _ => throw new BackEndDefect("SPIR-V emission requires a supported shader stage"),
     };
 
     static uint BuiltInOf(string name) => name switch {
@@ -70,7 +70,7 @@ sealed class Emitter {
         "global_id" => 28,
         "local_id" => 27,
         "group_id" => 26,
-        _ => throw new BackEndDefect($"no SPIR-V built-in for @{name}"),
+        _ => throw new BackEndDefect($"No SPIR-V built-in for `@{name}`"),
     };
 
     uint Interface(Binding b, PType t, uint storage, bool flat) {
@@ -120,7 +120,7 @@ sealed class Emitter {
             asm.ExecutionMode(main, 7);         // OriginUpperLeft
             if (iface.Outputs.Any(x => x.Binding.Builtin == "frag_depth")) {
                 asm.ExecutionMode(main, 12);    // DepthReplacing
-                asm.ExecutionMode(main, 15);    // DepthLess: replacement depth never exceeds rasterized depth.
+                asm.ExecutionMode(main, 15);    // DepthLess: the shader promises depth no greater than rasterized depth.
             }
         } else if (iface.Stage == Stage.Compute) {
             asm.ExecutionMode(main, 17, [.. iface.LocalSize.Select(n => (uint)n)]);   // LocalSize
@@ -161,7 +161,7 @@ sealed class Emitter {
                         asm.Code(Ops.Store, outputs[s.Output], Ref(s.Value));
                         break;
                     default:
-                        throw new BackEndDefect($"no emission for {n.GetType().Name}");
+                        throw new BackEndDefect($"Missing SPIR-V emission for `{n.GetType().Name}`");
                 }
             }
             switch (b.Merge) {

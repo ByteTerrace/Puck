@@ -15,17 +15,17 @@ namespace Puck.Channel;
 /// </remarks>
 public sealed record SigningSettings(string Tool, string? Library, string? Metadata, string? Thumbprint, string? CertificateFile, string? Timestamp) {
     public static SigningSettings Read(string path) {
-        static void Good(bool ok, string path, string why) => Require.That(ok, "REL29", $"Invalid signing settings file '{path}': {why}.");
-        Good(File.Exists(path), path, "there is no such file");
+        static void Good(bool ok, string path, string why) => Require.That(ok, "REL29", $"Signing settings `{path}` — {why}");
+        Good(File.Exists(path), path, "file missing or inaccessible");
         var lines = File.ReadAllLines(path).Where(l => l.Length > 0 && l[0] != '#').ToArray();
-        Good(lines.Length > 0 && lines[0] == "puck-signing 1", path, "the first line must be 'puck-signing 1'");
+        Good(lines.Length > 0 && lines[0] == "puck-signing 1", path, "first nonempty, non-comment line must be `puck-signing 1`");
         var given = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var line in lines.Skip(1)) {
             var space = line.IndexOf(' ', StringComparison.Ordinal);
-            Good(space > 0 && line[..space] is "tool" or "library" or "metadata" or "thumbprint" or "certificate" or "timestamp", path, $"'{line}' is not tool, library, metadata, thumbprint, certificate or timestamp and its value");
+            Good(space > 0 && line[..space] is "tool" or "library" or "metadata" or "thumbprint" or "certificate" or "timestamp", path, $"invalid line `{line}`. Expected `tool`, `library`, `metadata`, `thumbprint`, `certificate` or `timestamp` followed by a space and a value.");
             var value = Environment.ExpandEnvironmentVariables(line[(space + 1)..]);
-            Good(!value.Contains('%', StringComparison.Ordinal), path, $"'{line}' names an environment variable that is not set");
-            Good(given.TryAdd(line[..space], value), path, $"two {line[..space]} lines");
+            Good(!value.Contains('%', StringComparison.Ordinal), path, $"`%` remains after expanding `{line}`. Check the value and environment variables.");
+            Good(given.TryAdd(line[..space], value), path, $"duplicate `{line[..space]}` entry");
         }
         string? Value(string key) => given.GetValueOrDefault(key);
         string? Existing(string key) {
@@ -33,15 +33,15 @@ public sealed record SigningSettings(string Tool, string? Library, string? Metad
                 return null;
             }
             var full = Path.GetFullPath(named, Path.GetDirectoryName(Path.GetFullPath(path))!);
-            Good(File.Exists(full), path, $"its {key}, {full}, is not there");
+            Good(File.Exists(full), path, $"`{key}` file `{full}` missing or inaccessible");
             return full;
         }
-        Good(given.ContainsKey("tool"), path, "it names no tool, the path of signtool.exe");
-        Good(given.ContainsKey("library") == given.ContainsKey("metadata"), path, "library and metadata go together");
-        Good(new[] { "library", "thumbprint", "certificate" }.Count(given.ContainsKey) == 1, path, "it must name one signer: library and metadata, or thumbprint, or certificate");
-        Good(Value("thumbprint") is not { } t || t.Length == 40 && t.All(char.IsAsciiHexDigit), path, "a thumbprint is 40 hex digits");
-        // Artifact Signing certificates expire after three days; timestamping keeps signatures valid past expiration.
-        Good(given.ContainsKey("timestamp") || given.ContainsKey("certificate"), path, "it names no timestamp server; without one the signature ends with its certificate");
+        Good(given.ContainsKey("tool"), path, "missing `tool` entry for `signtool.exe`");
+        Good(given.ContainsKey("library") == given.ContainsKey("metadata"), path, "`library` and `metadata` must appear together");
+        Good(new[] { "library", "thumbprint", "certificate" }.Count(given.ContainsKey) == 1, path, "expected one signer (`library` with `metadata`, `thumbprint` or `certificate`)");
+        Good(Value("thumbprint") is not { } t || t.Length == 40 && t.All(char.IsAsciiHexDigit), path, "`thumbprint` must contain 40 hex digits");
+        // Artifact Signing certificates expire after three days; a timestamp permits verification after expiry.
+        Good(given.ContainsKey("timestamp") || given.ContainsKey("certificate"), path, "missing `timestamp` server for the selected signer");
         return new(Existing("tool")!, Existing("library"), Existing("metadata"), Value("thumbprint"), Existing("certificate"), Value("timestamp"));
     }
 
@@ -74,11 +74,11 @@ public static class Authenticode {
             var said = p.StandardOutput.ReadToEnd();
             said += errors.GetAwaiter().GetResult();
             p.WaitForExit();
-            Require.That(p.ExitCode == 0, "REL28", $"SignTool returned {p.ExitCode}{(p.ExitCode == 2 ? " (warning, such as a failed time stamp)" : "")} for '{name}'. Publication stopped. Review the SignTool output below:\n{said.Trim()}");
+            Require.That(p.ExitCode == 0, "REL28", $"SignTool returned {p.ExitCode}{(p.ExitCode == 2 ? " (warning, such as a failed time stamp)" : "")} for '{name}'. Review the SignTool output\n{said.Trim()}");
             var signed = File.ReadAllBytes(path);
-            Require.That(PeSignature.Has(signed) && PeSignature.Remove(signed) is { } body && body.AsSpan().SequenceEqual(program), "REL28", $"SignTool exited with 0 for '{name}', but the output file does not match the input program plus an Authenticode signature. Publication stopped.");
+            Require.That(PeSignature.Has(signed) && PeSignature.Remove(signed) is { } body && body.AsSpan().SequenceEqual(program), "REL28", $"SignTool exited with 0 for '{name}', but the output file does not match the input program plus an Authenticode signature.");
             var status = Trust(path);
-            Require.That(status == 0, "REL27", $"Windows does not trust the signature on '{name}' (0x{status:x8}: {Marshal.GetPInvokeErrorMessage(unchecked((int)status))}). Sign it with a certificate trusted by Windows.");
+            Require.That(status == 0, "REL27", $"Windows does not trust the signature on '{name}' (0x{status:x8}: {Marshal.GetPInvokeErrorMessage(unchecked((int)status))}). Check the Windows trust status and certificate chain.");
             return signed;
         } finally {
             Directory.Delete(dir, recursive: true);
@@ -102,7 +102,7 @@ public static class Authenticode {
     /// </summary>
     public static uint Trust(string path) {
         if (!OperatingSystem.IsWindows()) {
-            throw new PlatformNotSupportedException("only Windows can sign a Windows program or check its signature; release from Windows");
+            throw new PlatformNotSupportedException("Authenticode verification requires Windows");
         }
         var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
         var name = Marshal.StringToHGlobalUni(path);

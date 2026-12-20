@@ -44,7 +44,7 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
     public Signature On(Convention platform) => Convention == Convention.C ? this with { Convention = platform } : this;
 
     public static Signature Parse(string text) {
-        Refusal Bad() => new("ABI02", $"signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, float32, ptr); write it as spec/abi.md §4 does");
+        Refusal Bad() => new("ABI02", $"Invalid ABI signature `{text}`. Use the canonical form in `spec/abi.md` §4, for example `fn(ptr)->u32`.");
         var conv = Convention.Puck;
         var rest = text;
         if (rest.StartsWith("win64 ", StringComparison.Ordinal)) {
@@ -104,7 +104,7 @@ public static class Abi {
     /// </summary>
     public static (string[] Args, string Result) Locate(Convention c, IReadOnlyList<Kind> args, Kind? result) {
         if (c == Convention.C) {
-            throw new ArgumentException("c names the platform's convention, which has no locations of its own; locate On(platform)");
+            throw new ArgumentException("Resolve `c` to `win64` or `sysv` with `On(platform)` before locating arguments");
         }
         var locs = new string[args.Count];
         if (c == Convention.Win64) {
@@ -136,7 +136,7 @@ public static class Abi {
     public static uint GateClass(int args, bool result) {
         var gate = (uint)args | (result ? 0x100u : 0);
         if (args is < 0 or > 6) {
-            throw new Refusal("ABI04", $"Gate class 0x{gate:x} specifies {args} arguments, exceeding the maximum of 6 integer or pointer arguments. Pass arguments through a pointer instead.");
+            throw new Refusal("ABI04", $"Gate class `0x{gate:x}` has argument count `{args}` outside `0..=6`");
         }
         return gate;
     }
@@ -150,7 +150,7 @@ public static class HostTable {
     /// <summary>Capability flag indicating that <c>map</c> can make code executable at run time.</summary>
     public const uint MapsCode = 1;
 
-    /// <summary>Gets each HostTable entry with its signature and parameter names. Names are excluded from the table and its digest.</summary>
+    /// <summary>Gets each HostTable entry with its signature and parameter names. Only parameter names are excluded from the table and its digest.</summary>
     public static IReadOnlyList<(string Name, string Signature, string Names)> Entries { get; } = [
         ("log", "fn(ptr,u64)->()", "text length"),
         ("now_ns", "fn()->u64", ""),

@@ -141,20 +141,20 @@ public static class Ops {
                         ended = (w & 0xFF000000) == 0 || (w & 0xFF0000) == 0 || (w & 0xFF00) == 0 || (w & 0xFF) == 0;
                     }
                     if (!ended) {
-                        throw new FormatException($"{info.Name}'s string operand is not terminated");
+                        throw new FormatException($"Unterminated string operand in `{info.Name}`");
                     }
                     break;
                 }
                 default:
                     if (at >= words.Length) {
-                        throw new FormatException($"{info.Name} has {words.Length} operand words, fewer than its shape needs");
+                        throw new FormatException($"Too few operand words for `{info.Name}` (count `{words.Length}`)");
                     }
                     result.Add((kind, words[at++]));
                     break;
             }
         }
         if (at != words.Length) {
-            throw new FormatException($"{info.Name} has {words.Length - at} words past its shape");
+            throw new FormatException($"Unexpected trailing operand words for `{info.Name}` (count `{words.Length - at}`)");
         }
         return result;
     }

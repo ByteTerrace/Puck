@@ -23,7 +23,7 @@ public static class Fixed {
     public static long Check(Kind t, long raw) {
         var max = Max(t);
         if (raw < Least(t) || raw > max) {
-            throw new Refusal("FIX01", $"Raw value {raw} is outside {t.Name}'s valid range {Least(t)}..={max}. Saturate the value into range before storing it.");
+            throw new Refusal("FIX01", $"Raw value `{raw}` for `{t.Name}` is outside `{Least(t)}..={max}`");
         }
         return raw;
     }
@@ -37,7 +37,7 @@ public static class Fixed {
     /// <summary>Returns <paramref name="n"/> divided by positive <paramref name="d"/>, rounded to the nearest integer with ties to even.</summary>
     public static Int128 RoundDiv(Int128 n, Int128 d) {
         if (d <= 0) {
-            throw new ArgumentOutOfRangeException(nameof(d), "RNE takes a positive divisor");
+            throw new ArgumentOutOfRangeException(nameof(d), "Rounding a quotient requires a positive divisor");
         }
         // Compute the floor quotient; power-of-two divisors use an arithmetic right shift.
         var q = Int128.IsPow2(d) ? n >> (int)Int128.TrailingZeroCount(d) : Int128.DivRem(n, d) is var (tq, tr) && tr < 0 ? tq - 1 : tq;
@@ -54,7 +54,7 @@ public static class Fixed {
     public static long Neg(Kind t, long a) => Saturate(t, -(Int128)Check(t, a));
     public static long Abs(Kind t, long a) => Saturate(t, Int128.Abs(Check(t, a)));
     public static long Sqrt(Kind t, long raw) {
-        if (Check(t, raw) < 0) throw new Refusal("FIX05", $"Cannot compute square root of negative {t.Name} raw value {raw}. Clamp the input with max(x, 0).");
+        if (Check(t, raw) < 0) throw new Refusal("FIX05", $"Cannot take the square root of a negative `{t.Name}` value (raw `{raw}`)");
         var n = (UInt128)raw << Bits(t);
         var r = Int.Isqrt(n);
         return (long)(n > (UInt128)r * (r + 1) ? r + 1 : r);
@@ -72,7 +72,7 @@ public static class Fixed {
     public static long Rescale(Kind from, Kind to, long a) =>
         Saturate(to, RoundDiv((Int128)Check(from, a) * Scale(to), Scale(from)));
 
-    internal static Refusal ByZero(string op) => new("FIX02", $"division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant");
+    internal static Refusal ByZero(string op) => new("FIX02", $"The divisor of `{op}` is zero. Check for zero before computing the result and handle it separately.");
 
     public static long Div(Kind t, long a, long b) {
         Check(t, a);
@@ -94,7 +94,7 @@ public static class Fixed {
         Check(t, lo);
         Check(t, hi);
         if (lo > hi) {
-            throw new Refusal("FIX04", $"Lower clamp bound {lo} exceeds upper bound {hi}. Swap the bounds.");
+            throw new Refusal("FIX04", $"Lower `clamp` bound `{lo}` exceeds upper bound `{hi}`");
         }
         return Math.Min(Math.Max(x, lo), hi);
     }
@@ -109,11 +109,11 @@ public static class Fixed {
     /// Converts a <c>snorm16</c> value to a fixed-point raw value using Vulkan's SNORM rule (<c>max(v / 32767, -1)</c>).
     /// </summary>
     /// <remarks>
-    /// Computes <c>RNE(v * 65536 / 32767)</c>, mapping both <c>-32767</c> and <c>-32768</c> to <c>-1</c> and <c>32767</c> to <c>+1</c>.
+    /// Clamps -32768 to -32767 before <c>RNE(v * 65536 / 32767)</c>, mapping both <c>-32767</c> and <c>-32768</c> to <c>-1</c> and <c>32767</c> to <c>+1</c>.
     /// </remarks>
     public static long FromSnorm16(int v) {
         if (v < short.MinValue || v > short.MaxValue) {
-            throw new ArgumentOutOfRangeException(nameof(v), "a snorm16 is 16 bits");
+            throw new ArgumentOutOfRangeException(nameof(v), "Expected a signed 16-bit input in `-32768..=32767`");
         }
         if (v == short.MinValue) {
             v = -short.MaxValue;
@@ -125,7 +125,7 @@ public static class Fixed {
     /// <summary>Parses a decimal literal (<c>-?[0-9]+(\.[0-9]+)?</c>) to the nearest raw value (ties to even), throwing <c>FIX03</c> if out of range.</summary>
     public static long Literal(Kind t, string text) {
         if (!IsLiteral(text)) {
-            throw new FormatException($"'{text}' is not a fixed literal: write -?digits[.digits]");
+            throw new FormatException($"Invalid fixed-point literal `{text}`. Expected `-?digits[.digits]`.");
         }
         var negative = text.StartsWith('-');
         var body = negative ? text[1..] : text;
@@ -143,8 +143,8 @@ public static class Fixed {
             q = -q;
         }
         if (q < Least(t) || q > Max(t)) {
-            var range = t == Kind.Unit64 ? "[-2, 2)" : $"±{Max(t)}";
-            throw new Refusal("FIX03", $"Literal {text} is outside {t.Name}'s range ({range}). Use a value within range or a wider fixed-point type.");
+            var range = t == Kind.Unit64 ? "[-2, 2)" : $"±{Max(t)} raw units (1/65536 each)";
+            throw new Refusal("FIX03", $"Literal `{text}` rounds outside the `{t.Name}` range of {range}");
         }
         return (long)q;
     }
@@ -176,7 +176,7 @@ public static class Fixed {
         Check(t, raw);
         for (var digits = 0; digits <= (t == Kind.Unit64 ? 19 : 5); digits++) {
             var scale = BigInteger.Pow(10, digits);
-            // Round raw / scale to nearest 10^-digits (ties away from zero); Maps verifies round-trip equality.
+            // Round raw / Scale(t) to nearest 10^-digits (ties away from zero); Maps verifies round-trip equality.
             var n = (BigInteger)raw * scale;
             var q = BigInteger.DivRem(BigInteger.Abs(n), Scale(t), out var r);
             if (2 * r >= Scale(t)) {
@@ -190,7 +190,7 @@ public static class Fixed {
                 return text;
             }
         }
-        throw new InvalidOperationException($"no decimal reaches raw {raw}");
+        throw new InvalidOperationException($"Cannot print raw value `{raw}` as a decimal that rounds back to it");
     }
 
     static bool Maps(Kind t, string text, long raw) {
@@ -231,7 +231,7 @@ public static class Int {
 
     static BigInteger In(Kind t, BigInteger v) {
         if (v < MinOf(t) || v > MaxOf(t)) {
-            throw new ArgumentOutOfRangeException(nameof(v), $"{v} is not an {t.Name}");
+            throw new ArgumentOutOfRangeException(nameof(v), $"Integer `{v}` is outside the range of `{t.Name}`");
         }
         return v;
     }
@@ -251,7 +251,7 @@ public static class Int {
     /// <summary>Validates that exact integer result <paramref name="n"/> fits in <paramref name="t"/>, throwing <c>FIX06</c> on overflow.</summary>
     public static BigInteger Proved(Kind t, string op, BigInteger n) {
         if (n < MinOf(t) || n > MaxOf(t)) {
-            throw new Refusal("FIX06", $"Operation '{op}' on {t.Name} overflows: result {n} is outside {MinOf(t)}..={MaxOf(t)}. Prove the range or use '{op}.wrap' or '{op}.sat'.");
+            throw new Refusal("FIX06", $"Result of `{op}` overflows `{t.Name}`. Value `{n}` is outside `{MinOf(t)}..={MaxOf(t)}`.");
         }
         return n;
     }
@@ -267,13 +267,13 @@ public static class Int {
             "add" => a + b,
             "sub" => a - b,
             "mul" => a * b,
-            _ => throw new ArgumentException($"unknown integer operation {op}"),
+            _ => throw new ArgumentException($"Unknown integer operation `{op}`"),
         };
         return form switch {
             "" => Proved(t, basic, exact),
             "wrap" => Wrap(t, exact),
             "sat" => Sat(t, exact),
-            _ => throw new ArgumentException($"unknown form {form}"),
+            _ => throw new ArgumentException($"Unknown integer overflow rule `{form}`"),
         };
     }
 
@@ -313,12 +313,12 @@ public static class Int {
     }
 
     /// <summary>Validates <paramref name="a"/> as a 16-, 32-, or 64-bit unsigned word and returns it as <see cref="ulong"/>.</summary>
-    static ulong Word(Kind t, BigInteger a) => t is Kind.U16 or Kind.U32 or Kind.U64 ? (ulong)In(t, a) : throw new ArgumentException($"{t.Name} is no word whose bits are turned");
+    static ulong Word(Kind t, BigInteger a) => t is Kind.U16 or Kind.U32 or Kind.U64 ? (ulong)In(t, a) : throw new ArgumentException($"Expected `u16`, `u32` or `u64` for a word operation, found `{t.Name}`");
 
     /// <summary>Validates <paramref name="a"/> as an unsigned integer and returns it as <see cref="UInt128"/>.</summary>
-    static UInt128 Unsigned(Kind t, BigInteger a) => Signed(t) ? throw new ArgumentException($"{t.Name} has a sign, and its bits are not counted") : (UInt128)In(t, a);
+    static UInt128 Unsigned(Kind t, BigInteger a) => Signed(t) ? throw new ArgumentException($"Counting bits requires an unsigned integer, found `{t.Name}`") : (UInt128)In(t, a);
 
-    /// <summary>Rotates <paramref name="a"/> by <paramref name="n"/> bits modulo the width of <paramref name="t"/> (right if <paramref name="right"/> is <see langword="true"/>, otherwise left).</summary>
+    /// <summary>Rotates <paramref name="a"/> by a nonnegative count <paramref name="n"/> bits modulo the width of <paramref name="t"/> (right if <paramref name="right"/> is <see langword="true"/>, otherwise left).</summary>
     public static BigInteger Rotate(Kind t, BigInteger a, BigInteger n, bool right) {
         var (x, w) = (Word(t, a), Width(t));
         var up = (int)((right ? w - (n % w) : n) % w);
@@ -375,7 +375,7 @@ public static class Int {
 
     static void Count(Kind t, int n) {
         if (n < 0 || n >= Width(t)) {
-            throw new Refusal("FIX08", $"Shift count {n} is outside 0..={Width(t) - 1} for {t.Name}. Mask or prove the shift count.");
+            throw new Refusal("FIX08", $"Shift count `{n}` is outside `0..={Width(t) - 1}` for `{t.Name}`");
         }
     }
 }

@@ -9,12 +9,13 @@ using Puck.Formats;
 namespace Puck.Channel;
 
 /// <summary>
-/// Serves a content-addressed <see cref="Store"/> over HTTP/1.1 for local development and publishing.
+/// Serves a content-addressed <see cref="Store"/> over HTTP/1.1 on developer machines.
 /// </summary>
 /// <remarks>
 /// Supports objects (<c>GET</c> with byte ranges, <c>HEAD</c>, re-hashed <c>PUT</c>), channel heads (long-polling via
 /// <c>If-None-Match</c>/<c>Prefer: wait</c>, RFC 9110 §13 and RFC 7240 §4.3; CAS via <c>If-Match</c>, RFC 9110 §13.1.1),
-/// immutable build associations, and reports. Verifies manifests against <paramref name="root"/> before advancing a head.
+/// immutable build associations, and reports. Checks the successor, products and signature under <paramref name="root"/>. Nodes still verify releases.
+/// The store atomically installs records in heads/&lt;channel&gt;, builds/&lt;key&gt; and reports/&lt;channel&gt;/&lt;n&gt;.
 /// </remarks>
 public sealed partial class ChannelServer(Store store, string root, Func<ulong> now, long maxObject = 1L << 32) : IAsyncDisposable {
     /// <summary>Gets the maximum text payload size in bytes accepted for manifests, build associations, and reports.</summary>
@@ -22,7 +23,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     /// <summary>Gets the maximum long-poll wait duration, in seconds.</summary>
     public const int MaxWait = 25;
 
-    /// <summary>Grace period for draining unread client bytes after shutdown so the final response is delivered.</summary>
+    /// <summary>Grace period for draining unread client bytes after shutdown to reduce the risk of losing the reply.</summary>
     static readonly TimeSpan Linger = TimeSpan.FromSeconds(5);
 
     static readonly (string, string) Closing = ("Connection", "close");
@@ -89,13 +90,13 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             };
             await Quietly(Text(c, status, r.Message, Closing));
         } catch (Exception) {
-            return;  // Peer disconnected or server stopped.
+            return;  // End this connection on any other failure.
         }
         await Quietly(End(client));
     }
 
     /// <summary>
-    /// Performs a graceful half-close (RFC 9112 §9.6): shuts down the send side and drains incoming bytes so closing does not reset the final response.
+    /// Performs a graceful half-close (RFC 9112 §9.6): shuts down the send side and drains incoming bytes to avoid a reset that could discard the reply.
     /// </summary>
     async Task End(TcpClient client) {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
@@ -112,11 +113,11 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         }
     }
 
-    /// <summary>Handles one request; returns <see langword="false"/> if the connection must close (unread body remaining).</summary>
+    /// <summary>Handles one request; returns <see langword="false"/> to close the connection, including when the client requested closure.</summary>
     async Task<bool> Handle(HttpConnection c, HttpMessage request) {
         var length = request.ContentLength ?? 0;
         if (!request.IsRequest) {
-            await Text(c, 400, "the channel takes requests, not responses", Closing);
+            await Text(c, 400, "Expected an HTTP request, received a response", Closing);
             return false;
         }
         ChannelRoute.Route route;
@@ -152,7 +153,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             var next = signal.Next;
             var head = HeadOf(channel);
             if (head is null) {
-                await Text(c, 404, $"channel {channel} has no head; publish its first manifest with If-None-Match: *");
+                await Text(c, 404, $"No head found for channel `{channel}`. For a first publication use `If-None-Match: *`.");
                 return true;
             }
             if (tag != Tag(head.Name)) {
@@ -177,7 +178,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         try {
             var m = Manifest.Parse(Encoding.Latin1.GetString(body));
             if (m.Channel != channel) {
-                await Text(c, 422, $"the manifest is for channel {m.Channel}, not {channel}; PUT it to /c/{m.Channel}/head");
+                await Text(c, 422, $"Manifest channel `{m.Channel}` differs from request channel `{channel}`. Check the path `/c/{m.Channel}/head`.");
                 return true;
             }
             var current = HeadOf(channel);
@@ -193,13 +194,13 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
                     return true;
                 }
             } else {
-                await Text(c, 428, "publish a head with If-Match: \"<the parent's name>\", or If-None-Match: * for the channel's first manifest");
+                await Text(c, 428, "Missing head publication condition. Use `If-Match: \"<parent digest>\"` or `If-None-Match: *` for the first manifest.");
                 return true;
             }
             if (current is null ? m.Sequence != 1 : m.Follows(current.Name, current.Sequence) != Manifest.Outcome.Accept) {
                 await Text(c, 422, current is null
-                    ? $"the channel's first manifest is sequence 1, not {m.Sequence}; publish sequence 1 with a zero parent"
-                    : $"head {m.Sequence} is not the successor of the current head {current.Sequence} ({current.Name}); publish sequence {current.Sequence + 1} with that parent");
+                    ? $"First manifest has sequence `{m.Sequence}`. Expected `1` with a zero parent digest."
+                    : $"Sequence `{m.Sequence}` does not advance head `{current.Sequence}`. Expected parent `{current.Name}` and sequence `{current.Sequence + 1}`.");
                 return true;
             }
             var products = m.Stubs.Concat(m.Nodes).Concat(m.Worlds).Select(r => (r.Hash, r.Size)).Concat(m.Objects.Select(o => (o.Hash, o.Size))).ToList();
@@ -209,7 +210,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             }
             foreach (var (hash, size) in products) {
                 if (store.Length(hash) != (long)size) {
-                    await Text(c, 422, $"object {hash} is {store.Length(hash)} bytes, but the manifest says {size}; list each product with its size");
+                    await Text(c, 422, $"Object `{hash}` has a different size in bytes (store `{store.Length(hash)}`, manifest `{size}`)");
                     return true;
                 }
             }
@@ -232,12 +233,12 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     async Task<bool> Object(HttpConnection c, HttpMessage request, Digest name, long length) {
         if (request.Method == "PUT") {
             if (length > maxObject) {
-                await Text(c, 413, $"the object is {length} bytes, over this channel's {maxObject}-byte limit", Closing);
+                await Text(c, 413, $"Object size `{length}` exceeds the server limit of {maxObject} bytes", Closing);
                 return false;
             }
             var result = await store.PutAsync(name, c.Body(length), length, stop.Token);
             await (result switch {
-                PutResult.Mismatch => Text(c, 422, "the bytes hash to another name; push the bytes that hash to the name in the path"),
+                PutResult.Mismatch => Text(c, 422, "Object content digest differs from the digest in the request path"),
                 PutResult.Stored => Reply(c, 201, []),
                 _ => Reply(c, 200, []),
             });
@@ -246,7 +247,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         await Discard(c, length);
         await using var file = store.Open(name);
         if (file is null) {
-            await (request.Method == "HEAD" ? Reply(c, 404, []) : Text(c, 404, $"object {name} is not in this channel's store"));
+            await (request.Method == "HEAD" ? Reply(c, 404, []) : Text(c, 404, $"Object `{name}` is missing from the channel store"));
             return true;
         }
         var size = file.Length;
@@ -273,14 +274,14 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         var record = $"builds/{key}";
         if (request.Method == "GET") {
             await Discard(c, length);
-            await (store.ReadRecord(record) is { } text ? Reply(c, 200, [Plain], text) : Text(c, 404, $"no build association for {key}"));
+            await (store.ReadRecord(record) is { } text ? Reply(c, 200, [Plain], text) : Text(c, 404, $"No build association found for key `{key}`"));
             return true;
         }
         if (await TextBody(c, length) is not { } body) {
             return false;
         }
         if (request.Header("If-None-Match") != "*") {
-            await Text(c, 428, "publish a build association with If-None-Match: *; associations are immutable");
+            await Text(c, 428, "Immutable build associations require `If-None-Match: *`");
             return true;
         }
         BuildAssociation b;
@@ -291,7 +292,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             return true;
         }
         if (b.Key != key) {
-            await Text(c, 422, $"the association is for build_key {b.Key}, not {key}; PUT it to /d/{b.Key}");
+            await Text(c, 422, $"Build key `{b.Key}` differs from request key `{key}`. Check the path `/d/{b.Key}`.");
             return true;
         }
         if (store.ReadRecord(record) is not null) {
@@ -312,13 +313,13 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         return true;
     }
 
-    // Arrival-ordered release reports.
+    // Number reports under the publication lock after parsing, independently of connection order.
     async Task<bool> Reports(HttpConnection c, HttpMessage request, string channel, long length) {
         var rest = request.Target[(3 + channel.Length)..];
         if (request.Method == "POST") {
             if (rest.Length > 0) {
                 await Discard(c, length);
-                await Text(c, 405, $"POST is not allowed on {request.Target}; use GET", ("Allow", "GET"));
+                await Text(c, 405, $"`POST` requires the channel report collection. Use `GET` to read `{request.Target}`.", ("Allow", "GET"));
                 return true;
             }
             if (await TextBody(c, length) is not { } body) {
@@ -344,7 +345,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         }
         await Discard(c, length);
         if (rest.StartsWith('/')) {
-            await (store.ReadRecord($"reports/{channel}/{rest[1..]}") is { } one ? Reply(c, 200, [Plain], one) : Text(c, 404, $"channel {channel} has no report {rest[1..]}"));
+            await (store.ReadRecord($"reports/{channel}/{rest[1..]}") is { } one ? Reply(c, 200, [Plain], one) : Text(c, 404, $"Channel `{channel}` has no report `{rest[1..]}`"));
             return true;
         }
         var after = rest.Length == 0 ? 0 : int.Parse(rest["?after=".Length..], CultureInfo.InvariantCulture);
@@ -407,7 +408,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
 
     async Task<byte[]?> TextBody(HttpConnection c, long length) {
         if (length > MaxText) {
-            await Text(c, 413, $"the body is {length} bytes, over the channel's {MaxText}-byte limit for texts", Closing);
+            await Text(c, 413, $"Text body size `{length}` exceeds the channel limit of {MaxText} bytes", Closing);
             return null;
         }
         return await c.ReadBodyAsync(length, stop.Token);

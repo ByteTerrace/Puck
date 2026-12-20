@@ -3,7 +3,7 @@ namespace Puck.Formats;
 /// <summary>Identifies why the stub invoked the node's <c>run</c> entry point.</summary>
 public enum BootReason : uint { Fresh = 1, Restart = 2, Switch = 3 }
 
-/// <summary>Specifies a scheduled plan switch at a given tick during boot or replay.</summary>
+/// <summary>Schedules a plan switch at boot for the specified simulation tick.</summary>
 public sealed record BootSwitch(ulong Tick, Digest Plan) {
     public const int Size = 8 + 32;
 }
@@ -28,7 +28,7 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
     public const int HeaderSize = 104;
     /// <summary>Gets whether device-driven worlds record seat inputs and store a recording on exit.</summary>
     public bool Record { get; init; }
-    /// <summary>Gets whether the first world automatically adopts new plans written by a composer.</summary>
+    /// <summary>Gets whether the first world checks for new plans from the composer.</summary>
     public bool Follow { get; init; }
     /// <summary>Gets how many unthrottled ticks the first world runs before exiting (<c>0</c> runs until quit).</summary>
     public ulong Ticks { get; init; }

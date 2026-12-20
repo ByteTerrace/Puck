@@ -74,7 +74,7 @@ public sealed class Parser {
     }
 
     static Refusal Bad(int line, int col, string expected, string found) =>
-        new("PIR01", $"line {line}, column {col}: expected {expected} but found '{found}'; write it as spec/pir.md §3 shows");
+        new("PIR01", $"Line {line}, column {col} in PIR expected {expected}, found `{found}`");
 
     Token Peek => tokens[at];
     Refusal Expected(string what) => Bad(Peek.Line, Peek.Column, what, Peek.Text);
@@ -159,7 +159,7 @@ public sealed class Parser {
             } else if (Accept("extern")) {
                 externals.Add(External());
             } else {
-                throw Expected("'push', 'table', 'cell', 'extern' or 'fn'");
+                throw Expected("`push`, `table`, `cell`, `extern` or `fn`");
             }
         }
         return new Module(name, pushes.ToArray(), functions.ToArray()) { Tables = tables.ToArray(), Cells = cells.ToArray(), Externals = externals.ToArray() };
@@ -182,12 +182,12 @@ public sealed class Parser {
 
     Convention Convention() {
         var t = Take(T.Word, "a convention (puck, win64, sysv, c)");
-        return t.Text switch { "puck" => Formats.Convention.Puck, "win64" => Formats.Convention.Win64, "sysv" => Formats.Convention.SysV, "c" => Formats.Convention.C, _ => throw Bad(t.Line, t.Column, "a convention (puck, win64, sysv, c)", t.Text) };
+        return t.Text switch { "puck" => Formats.Convention.Puck, "win64" => Formats.Convention.Win64, "sysv" => Formats.Convention.SysV, "c" => Formats.Convention.C, _ => throw Bad(t.Line, t.Column, "a calling convention (`puck`, `win64`, `sysv` or `c`)", t.Text) };
     }
 
     Effect EffectName() {
         var et = Take(T.Word, "an effect (pure, sim, floats, present, gpu, node)");
-        return Enum.TryParse<Effect>(et.Text, true, out var e) && e.ToString().ToLowerInvariant() == et.Text ? e : throw Bad(et.Line, et.Column, "an effect (pure, sim, floats, present, gpu, node)", et.Text);
+        return Enum.TryParse<Effect>(et.Text, true, out var e) && e.ToString().ToLowerInvariant() == et.Text ? e : throw Bad(et.Line, et.Column, "an effect (`pure`, `sim`, `floats`, `present`, `gpu` or `node`)", et.Text);
     }
 
     External External() {
@@ -251,7 +251,7 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
-        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a type ({string.Join(", ", Enum.GetValues<Kind>().Select(k => k.Name))}) or a non-pointer type followed by x2, x3 or x4", t.Text);
+        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
     }
 
     PushBlock Push() {
@@ -370,13 +370,13 @@ public sealed class Parser {
         var r = results.Count > 0 ? results[0] : default;
         Value One(PType type) {
             if (results.Count != 1) {
-                throw Bad(op.Line, op.Column, $"one result for '{op.Text}'", $"{results.Count} results");
+                throw Bad(op.Line, op.Column, $"one result for `{op.Text}`", $"result count `{results.Count}`");
             }
             return Define(r, type);
         }
         void None() {
             if (results.Count != 0) {
-                throw Bad(op.Line, op.Column, $"no result for '{op.Text}'", $"{results.Count} results");
+                throw Bad(op.Line, op.Column, $"no result for `{op.Text}`", $"result count `{results.Count}`");
             }
         }
         switch (op.Text) {
@@ -419,7 +419,7 @@ public sealed class Parser {
                             Expect(",");
                             var into = Use();
                             if (results.Count != 2) {
-                                throw Bad(op.Line, op.Column, $"two results for '{op.Text}.{m.Text}', the word and what it carries", $"{results.Count} results");
+                                throw Bad(op.Line, op.Column, $"a word and carry or borrow flag for `{op.Text}.{m.Text}`", $"result count `{results.Count}`");
                             }
                             return new Carry(Define(results[0], PType.Of(Kind.U64)), Define(results[1], PType.Bool), op.Text == "sub", x, y, into);
                         }
@@ -497,7 +497,7 @@ public sealed class Parser {
             case "prove": {
                 var a = Use();
                 if (!a.Type.IsInt && !a.Type.IsFixed) {
-                    throw Bad(op.Line, op.Column, "an integer or fixed value to prove a range of", a.Type.ToString());
+                    throw Bad(op.Line, op.Column, "an integer or fixed-point number for `prove`", a.Type.ToString());
                 }
                 Expect(",");
                 var low = Literals.Value(a.Type.Element, Literal(a.Type.Element));
@@ -654,9 +654,9 @@ public sealed class Parser {
                 var bound = 0L;
                 if (!ends) {
                     Expect("bound");
-                    var boundTok = Take(T.Number, "the loop's bound");
+                    var boundTok = Take(T.Number, "an iteration limit");
                     if (!long.TryParse(boundTok.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out bound)) {
-                        throw Bad(boundTok.Line, boundTok.Column, "the loop's bound, an integer", boundTok.Text);
+                        throw Bad(boundTok.Line, boundTok.Column, "an integer iteration limit that fits `i64`", boundTok.Text);
                     }
                     ends = Accept("ends");
                 }
@@ -739,7 +739,7 @@ public sealed class Parser {
 
 /// <summary>Type helpers shared by the PIR parser and verifier.</summary>
 public static class Types {
-    /// <summary>Returns whether a multiplication mixes <c>unit64</c> and <c>fixed64</c>.</summary>
+    /// <summary>Returns whether the operands pair unit64 with fixed64 in either order.</summary>
     public static bool Mixed(PType a, PType b) => (a.Kind, b.Kind) is (Kind.Unit64, Kind.Fixed64) or (Kind.Fixed64, Kind.Unit64);
     public static PType Broadcast(PType a, PType b) => Mixed(a, b) ? new(Kind.Fixed64, Math.Max(a.Lanes, b.Lanes)) : a.IsVector ? a : b;
 }

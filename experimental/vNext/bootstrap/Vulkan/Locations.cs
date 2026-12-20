@@ -11,11 +11,11 @@ public static class Locations {
                 return d.FullName;
             }
         }
-        throw new BindingFailure($"no vNext.slnx above {AppContext.BaseDirectory}; run it from a checkout");
+        throw new BindingFailure($"Cannot find `vNext.slnx` in or above `{AppContext.BaseDirectory}`. Run the tool built in the checkout.");
     }
 
     /// <summary>
-    /// Searches <c>VULKAN_SDK</c>, <c>C:\VulkanSDK</c> (Windows), and <c>/usr</c> for a <c>vk.xml</c> matching <paramref name="version"/>.
+    /// Searches the supplied SDK or <c>VULKAN_SDK</c>, <c>C:\VulkanSDK</c> (Windows), and <c>/usr</c> for a <c>vk.xml</c> matching <paramref name="version"/>.
     /// </summary>
     public static string? Find(string version, string? sdk = null) {
         var roots = new List<string>();
@@ -33,7 +33,7 @@ public static class Locations {
                     return path;
                 }
             } catch (Exception e) when (e is BindingFailure or System.Xml.XmlException) {
-                // Unreadable or malformed SDK registry; continue searching remaining candidates.
+                // Malformed XML or unrecognized header version; continue searching remaining candidates.
             }
         }
         return null;

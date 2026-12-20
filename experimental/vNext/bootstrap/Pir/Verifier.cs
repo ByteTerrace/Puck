@@ -30,7 +30,7 @@ public static class Verifier {
         }
         var tables = m.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
         foreach (var c in m.Cells) {
-            Require.That(symbols.TryAdd(c, null), "PIR12", $"Cell @{c} is declared more than once. Give each cell a unique name.");
+            Require.That(symbols.TryAdd(c, null), "PIR12", $"Cell `@{c}` shares its name with a table or another cell");
         }
         foreach (var f in m.Functions) {
             Require.That(f.Inbound == Convention.Puck || (f.Effect == Effect.Node && f.Stage == Stage.None), "PIR08", $"Callback @{f.Name} uses foreign inbound convention with effect `{f.Effect.ToString().ToLowerInvariant()}`; expected non-stage function with effect `node`.");
@@ -149,7 +149,7 @@ public static class Verifier {
             if (f.Push is { } push) {
                 Require.That(pushes.ContainsKey(push), "PIR10", $"Function @{f.Name}: push block '{push}' is not declared in this module.");
             }
-            Require.That(f.Stage == Stage.Compute ? f.LocalSize.Count == 3 && f.LocalSize.All(n => n >= 1) : f.LocalSize.Count == 0, "PIR10", $"Function @{f.Name}: only compute entries declare `local(x, y, z)`, with each dimension at least 1.");
+            Require.That(f.Stage == Stage.Compute ? f.LocalSize.Count == 3 && f.LocalSize.All(n => n >= 1) : f.LocalSize.Count == 0, "PIR10", $"Function `@{f.Name}` has invalid local size. Compute entries require `local(x, y, z)` with three positive dimensions. Other stages omit it.");
             var locations = new HashSet<int>();
             var builtins = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < f.Params.Count; i++) {
@@ -164,7 +164,7 @@ public static class Verifier {
                     (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
                     _ => false,
                 };
-                Require.That(ok, "PIR10", $"Function @{f.Name}: parameter {f.Params[i]} binding {b} with type {t} is invalid for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
+                Require.That(ok, "PIR10", $"Function @{f.Name}: parameter {f.Params[i]} binding {b} with type {t} is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
             }
             locations.Clear();
             var positions = 0;
@@ -177,7 +177,7 @@ public static class Verifier {
                     (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
                     _ => false,
                 };
-                Require.That(ok, "PIR10", $"Function @{f.Name}: result {i} binding {b} with type {t} is invalid for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
+                Require.That(ok, "PIR10", $"Function @{f.Name}: result {i} binding {b} with type {t} is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
             }
             if (f.Stage == Stage.Vertex) {
                 Require.That(positions == 1, "PIR10", $"Function @{f.Name}: vertex entry must return exactly one `float32x4` `@position` result.");
@@ -186,7 +186,7 @@ public static class Verifier {
         }
 
         void TypeAllowed(PType t, string what) {
-            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function @{f.Name}: {what} has floating-point type {t}, disallowed under effect `{Named(f.Effect)}`. Use `fixed64` or add a float effect.");
+            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function @{f.Name}: {what} has floating-point type {t}, disallowed under effect `{Named(f.Effect)}`. Use a type allowed by the effect.");
             Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function @{f.Name}: {what} has type {t}, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
         }
 
@@ -228,7 +228,7 @@ public static class Verifier {
             Facts(instr);
             switch (instr) {
                 case Discard:
-                    Require.That(discards, "PIR05", $"Function @{f.Name}: `discard` must be the sole body instruction in the `then` branch of a result-free `if` without `else` in a fragment entry.");
+                    Require.That(discards, "PIR05", $"Function @{f.Name}: `discard` must appear alone before `yield` in the `then` branch of a result-free `if` without `else` in a fragment entry.");
                     break;
                 case If i: {
                     discards = f.Stage == Stage.Fragment && i.Results.Count == 0 && i.Else is null && i.Then.Body is [Discard, Yield];
@@ -282,7 +282,7 @@ public static class Verifier {
                     Require.That(p.Low <= p.High, "PIR04", $"Function @{f.Name}: `prove` range {p.Low}..={p.High} for {p.A} is empty. Put the lower bound first.");
                     var (low0, high0, _) = Known(p.A);
                     var (least0, most0) = p.A.Type.IsFixed ? (-(BigInteger)Fixed.Max(p.A.Type.Kind) - 1, (BigInteger)Fixed.Max(p.A.Type.Kind)) : (Int.MinOf(p.A.Type.Kind), Int.MaxOf(p.A.Type.Kind));
-                    Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"Function @{f.Name}: `prove` range {p.Low}..={p.High} for {p.A} exceeds {p.A.Type.Element} bounds {least0}..={most0}.");
+                    Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"Function @{f.Name}: `prove` range {p.Low}..={p.High} for {p.A} exceeds the raw storage range for {p.A.Type.Element} {least0}..={most0}.");
                     Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"Function @{f.Name}: `prove` asserts {p.A} in {p.Low}..={p.High}{(p.NotZero ? " (nonzero)" : "")}, contradicting known range {low0}..={high0}.");
                     facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
                     break;
@@ -292,8 +292,8 @@ public static class Verifier {
                 case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
                     var (low, high, notZero) = Known(b.B);
                     Require.That(f.Effect != Effect.Gpu || b.Op != Arith.Rem || !b.A.Type.IsSigned || low > 0 && Known(b.A).Low >= 0, "PIR11",
-                        $"Function @{f.Name}: signed `rem` on GPU requires proved non-negative dividend {b.A} and positive divisor {b.B} (NVIDIA miscompiles negative signed remainder).");
-                    Require.That(notZero, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} divides by {b.B}, which is not proved non-zero. Use a non-zero constant or `prove {b.B}, low, high, nonzero`.");
+                        $"Function @{f.Name}: signed `rem` on GPU requires proved non-negative dividend {b.A} and positive divisor {b.B} (negative remainder operands have produced wrong results on NVIDIA Vulkan drivers).");
+                    Require.That(notZero, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} divides by {b.B}, which is not proved non-zero. Prove `{b.B}` nonzero on this path.");
                     if (b.A.Type.IsSigned) {
                         var least = Int.MinOf(b.A.Type.Kind);
                         Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} may overflow via {b.A.Type.Element} MIN / -1. Prove divisor != -1 or dividend > {least}.");
@@ -303,13 +303,13 @@ public static class Verifier {
                 case Binary { Op: Arith.Shl or Arith.Shr } b: {
                     var (low, high, _) = Known(b.B);
                     var width = b.Result.Type.Width;
-                    Require.That(low >= 0 && high < width, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} shift count {b.B} is not proved within 0..={width - 1}. Use a constant or `prove {b.B}, 0, {width - 1}`.");
+                    Require.That(low >= 0 && high < width, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} shift count {b.B} is not proved within 0..={width - 1}. Establish that `{b.B}` lies between zero and `{width - 1}` inclusive.");
                     break;
                 }
                 case Lookup l: {
                     var (low, high, _) = Known(l.Index);
                     var count = tables[l.Table].Values.Count;
-                    Require.That(low >= 0 && high < count, "PIR13", $"Function @{f.Name}: `lookup` {l.Result} index {l.Index} into @{l.Table} is not proved within 0..={count - 1}. Use a constant or `prove {l.Index}, 0, {count - 1}`.");
+                    Require.That(low >= 0 && high < count, "PIR13", $"Function @{f.Name}: `lookup` {l.Result} index {l.Index} into @{l.Table} is not proved within 0..={count - 1}. Check that `{l.Index}` lies between zero and `{count - 1}` inclusive.");
                     break;
                 }
             }
@@ -326,14 +326,14 @@ public static class Verifier {
 
         void Effects(Instr instr) {
             var memory = instr is Load or Store or Offset or Indexed or Atomic or Fault or Stack;
-            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"Function @{f.Name}: `{Name(instr)}` requires effect `node` (or `sim` for table `address`).");
+            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"Function @{f.Name}: `{Name(instr)}` requires effect `node` (table `address` also allows `sim` or `present`).");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"Function @{f.Name}: `lookup` reads CPU memory and is disallowed in `gpu` code. Pass values via parameters or push block.");
             switch (f.Effect) {
                 case Effect.Gpu:
-                    Require.That(!memory, "PIR08", $"Function @{f.Name}: `{Name(instr)}` accesses CPU memory and is disallowed in `gpu` code. Pass values via parameters or push block.");
+                    Require.That(!memory, "PIR08", $"Function @{f.Name}: `{Name(instr)}` is a CPU memory operation disallowed in `gpu` code. Pass values via parameters or push block.");
                     break;
                 case Effect.Pure or Effect.Floats:
-                    Require.That(!memory && instr is not (PushLoad or ShownLoad), "PIR08", $"Function @{f.Name}: `{Name(instr)}` accesses memory and is disallowed under effect `{Named(f.Effect)}`.");
+                    Require.That(!memory && instr is not (PushLoad or ShownLoad), "PIR08", $"Function @{f.Name}: `{Name(instr)}` is a memory operation disallowed under effect `{Named(f.Effect)}`.");
                     break;
                 default:
                     Require.That(instr is not (PushLoad or ShownLoad), "PIR08", $"Function @{f.Name}: `push` and `shown` loads are allowed only in GPU stage entries.");
@@ -355,7 +355,7 @@ public static class Verifier {
             } else if (instr is Call c) {
                 Require.That(functions.TryGetValue(c.Callee, out var g), "PIR09", $"Function @{f.Name}: callee @{c.Callee} is not defined in this module.");
                 Require.That(g!.Stage == Stage.None, "PIR09", $"Function @{f.Name}: cannot call shader stage entry @{g.Name} directly.");
-                Require.That(g.Inbound == Convention.Puck, "PIR09", $"Function @{f.Name}: cannot call foreign-inbound function @{g.Name} directly. Take its address or call a Puck function.");
+                Require.That(g.Inbound == Convention.Puck, "PIR09", $"Function @{f.Name}: cannot call foreign-inbound function @{g.Name} directly. Call a Puck function or use an indirect call in `node` code.");
                 Require.That(f.Effect.HasFlag(g.Effect), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call @{g.Name} (`{Named(g.Effect)}`).");
                 Matches(c.Args, g.Params.Select(p => p.Type), $"@{g.Name}'s arguments");
                 Matches(c.Results, g.Results, $"@{g.Name}'s results");
@@ -368,130 +368,130 @@ public static class Verifier {
             void Is(bool ok, string why) => Require.That(ok, "PIR04", $"Function @{f.Name}: `{Name(instr)}` {why}");
             switch (instr) {
                 case Const c:
-                    Is(c.Lanes.Count == c.Result.Type.Lanes && (c.Result.Type.Kind != Kind.Ptr || c.Result.Type.Lanes == 1 && c.Lanes[0] == 0), $"gives {c.Lanes.Count} lanes for {c.Result.Type}; give one literal per lane, and no address but null");
+                    Is(c.Lanes.Count == c.Result.Type.Lanes && (c.Result.Type.Kind != Kind.Ptr || c.Result.Type.Lanes == 1 && c.Lanes[0] == 0), $"has invalid literal data (lane count `{c.Lanes.Count}`, type `{c.Result.Type}`). Supply one literal per lane. Only scalar `null` is valid for `ptr`.");
                     break;
                 case Binary b: {
                     var a = b.A.Type;
                     var t = b.B.Type;
                     var shapes = (a.Kind == t.Kind || b.Op == Arith.Mul && Types.Mixed(a, t)) && (a.Lanes == t.Lanes || !a.IsVector || !t.IsVector);
-                    Is(shapes, $"takes {a} and {t}; both operands have one type, or one is a vector and the other its scalar");
-                    Is(b.Result.Type == Types.Broadcast(a, t), $"gives {b.Result.Type} but its operands give {Types.Broadcast(a, t)}");
+                    Is(shapes, $"has incompatible operands `{a}` and `{t}`. Match vector lengths or broadcast a scalar. Only multiplication can mix `unit64` with `fixed64`.");
+                    Is(b.Result.Type == Types.Broadcast(a, t), $"returns `{b.Result.Type}`, expected `{Types.Broadcast(a, t)}`");
                     var e = a.Element;
                     var bits = b.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr;
-                    Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"is not defined on {e}");
-                    Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"turns a u32 or a u64 by a count of its own type, not {a} by {t}");
-                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which takes integer add, sub and mul or wrapping unit64 add and sub");
-                    Is(b.Op != Arith.Rem || e.IsInt, "takes integers only (spec/arithmetic.md §3)");
+                    Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"does not support `{e}`");
+                    Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"cannot rotate `{a}` by `{t}`. Use two `u32` or two `u64` scalars.");
+                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"cannot use `.{b.Mode.ToString().ToLowerInvariant()}` here. Only integer `add`, `sub`, `mul` and wrapping `unit64` addition or subtraction take a mode.");
+                    Is(b.Op != Arith.Rem || e.IsInt, "requires integer operands for `rem`");
                     break;
                 }
                 case MultiplyWide m:
-                    Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "takes two u64 to a u128");
-                    Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"takes two u64 to a u128, or two i64 to an i128, not {m.A.Type} and {m.B.Type} to {m.Result.Type}");
+                    Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "requires two `u64` operands for carry-less multiplication");
+                    Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"has invalid product types `{m.A.Type}`, `{m.B.Type}` to `{m.Result.Type}`. Multiply two `u64` into `u128` or two `i64` into `i128`.");
                     break;
                 case Checksum c:
-                    Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"takes a u32 and a u64 and gives a u32, not {c.State.Type} and {c.Word.Type} to {c.Result.Type}");
+                    Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"expects `(u32, u64) -> u32`, found `({c.State.Type}, {c.Word.Type}) -> {c.Result.Type}`");
                     break;
                 case Carry c:
-                    Is(c.A.Type == PType.Of(Kind.U64) && c.B.Type == c.A.Type && c.In.Type == PType.Bool && c.Result.Type == c.A.Type && c.Out.Type == PType.Bool, $"takes two u64 and a bool and gives a u64 and a bool, not {c.A.Type}, {c.B.Type} and {c.In.Type}");
+                    Is(c.A.Type == PType.Of(Kind.U64) && c.B.Type == c.A.Type && c.In.Type == PType.Bool && c.Result.Type == c.A.Type && c.Out.Type == PType.Bool, $"expects `(u64, u64, bool) -> (u64, bool)`. Input types are `{c.A.Type}`, `{c.B.Type}` and `{c.In.Type}`.");
                     break;
                 case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u:
-                    Is(!u.A.Type.IsVector && u.Result.Type == PType.Of(Kind.I64), $"sqrt of a u128 gives an i64, not {u.A.Type} to {u.Result.Type}");
+                    Is(!u.A.Type.IsVector && u.Result.Type == PType.Of(Kind.I64), $"requires scalar `u128` to `i64` for this square root, found `{u.A.Type}` to `{u.Result.Type}`");
                     break;
                 case Unary u:
-                    Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
+                    Is(u.Result.Type == u.A.Type, $"must return its operand type `{u.A.Type}`");
                     if (u.Op == UnaryOp.Direction) {
-                        Is(u.A.Type is { Kind: Kind.Unit64, IsVector: true }, $"direction takes a unit64 vector, not {u.A.Type}");
+                        Is(u.A.Type is { Kind: Kind.Unit64, IsVector: true }, $"requires a `unit64` vector for `direction`, found `{u.A.Type}`");
                         break;
                     }
                     if (u.Op is UnaryOp.Sqrt or UnaryOp.Isqrt) {
-                        Is(u.Op == UnaryOp.Sqrt ? u.A.Type.IsFixed || u.A.Type.Kind == Kind.Float32 : u.A.Type == PType.Of(Kind.U64), $"is not defined on {u.A.Type}");
+                        Is(u.Op == UnaryOp.Sqrt ? u.A.Type.IsFixed || u.A.Type.Kind == Kind.Float32 : u.A.Type == PType.Of(Kind.U64), $"does not support `{u.A.Type}`");
                         break;
                     }
                     if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
-                        Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16, or a CPU u32x4" : "")}, not {u.A.Type}");
+                        Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"requires `u32` or `u64`{(u.Op == UnaryOp.Bswap ? ", or `u16` or CPU `u32x4`" : "")}, found `{u.A.Type}`");
                         break;
                     }
-                    Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");
+                    Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"does not support `{u.A.Type}`");
                     break;
                 case Sha256Step h:
-                    Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"takes {Sha256Step.Takes(h.Op)} u32x4 and gives one");
+                    Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"requires `{Sha256Step.Takes(h.Op)}` operands and one result, all `u32x4`");
                     break;
                 case Xcr0 x:
-                    Is(x.Result.Type == PType.Of(Kind.U64), "gives a u64");
+                    Is(x.Result.Type == PType.Of(Kind.U64), "must return `u64`");
                     break;
                 case CpuId c:
-                    Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "takes a leaf and a subleaf, each a u32, and gives a u32x4");
+                    Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result");
                     break;
                 case Compare c:
-                    Is(c.Result.Type == PType.Bool, "must return bool");
-                    Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"compares {c.A.Type} with {c.B.Type}; compare two scalars of one type");
+                    Is(c.Result.Type == PType.Bool, "must return `bool`");
+                    Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"cannot compare `{c.A.Type}` with `{c.B.Type}`. Use matching non-pointer scalars.");
                     break;
                 case Select s:
-                    Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"needs a bool and two values of one type, not {s.Cond.Type}, {s.A.Type}, {s.B.Type}");
+                    Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"requires a `bool` condition and matching branch and result types. Inputs are `{s.Cond.Type}`, `{s.A.Type}`, `{s.B.Type}`.");
                     break;
                 case Shade s: {
-                    Require.That(f.Effect == Effect.Gpu, "PIR08", $"{Where}: shade {s.Op.ToString().ToLowerInvariant()} is a shader's, and each device rounds it its own way; give the function effect gpu");
+                    Require.That(f.Effect == Effect.Gpu, "PIR08", $"Instruction {Where} using `shade {s.Op.ToString().ToLowerInvariant()}` requires the `gpu` effect");
                     var (t, whole) = (s.Args[0].Type, s.Op is ShadeOp.Floor or ShadeOp.Nearest);
                     var many = s.Op switch { ShadeOp.SmoothStep => 3, ShadeOp.Atan2 or ShadeOp.Pow => 2, _ => 1 };
                     Is(t.Kind == Kind.Float32 && s.Args.Count == many && s.Args.All(a => a.Type == t) && (whole ? s.Result.Type.Lanes == t.Lanes && s.Result.Type.Kind is Kind.I32 or Kind.U32 : s.Result.Type == t),
-                        $"takes {many} of one float32 type and gives {(whole ? "as many i32 or u32" : "the same")}");
+                        $"requires argument count `{many}`, one common `float32` scalar or vector type and {(whole ? "an `i32` or `u32` result with the same lane count" : "a result of that type")}");
                     break;
                 }
                 case Clamp c:
-                    Is(c.Result.Type == c.X.Type, $"must return the clamped type {c.X.Type}");
-                    Is(c.X.Type == c.Lo.Type && c.X.Type == c.Hi.Type && c.X.Type.IsNumeric, $"needs three values of one numeric type, not {c.X.Type}, {c.Lo.Type}, {c.Hi.Type}");
+                    Is(c.Result.Type == c.X.Type, $"must return the clamped type `{c.X.Type}`");
+                    Is(c.X.Type == c.Lo.Type && c.X.Type == c.Hi.Type && c.X.Type.IsNumeric, $"requires matching numeric types, found `{c.X.Type}`, `{c.Lo.Type}`, `{c.Hi.Type}`");
                     break;
                 case Conversion c:
-                    Is(Converts(c.Op, c.A.Type, c.Result.Type), $"cannot take {c.A.Type} to {c.Result.Type}; spec/pir.md §3 lists each conversion's pairs");
+                    Is(Converts(c.Op, c.A.Type, c.Result.Type), $"cannot convert `{c.A.Type}` to `{c.Result.Type}`. See `spec/pir.md` §3 for supported conversions.");
                     break;
                 case Prove p:
-                    Is(p.Result.Type == p.A.Type && (p.A.Type.IsInt || p.A.Type.IsFixed), $"proves a range of an integer or fixed value and gives it back, not {p.A.Type} to {p.Result.Type}");
+                    Is(p.Result.Type == p.A.Type && (p.A.Type.IsInt || p.A.Type.IsFixed), $"needs matching integer or fixed-point input and result types, found `{p.A.Type}` and `{p.Result.Type}`");
                     break;
                 case Construct c:
-                    Is(c.Result.Type.IsVector && c.Parts.Count == c.Result.Type.Lanes && c.Parts.All(p => p.Type == c.Result.Type.Element), $"builds {c.Result.Type} from {c.Parts.Count} parts of types {string.Join(", ", c.Parts.Select(p => p.Type))}; give one {c.Result.Type.Element} per lane");
+                    Is(c.Result.Type.IsVector && c.Parts.Count == c.Result.Type.Lanes && c.Parts.All(p => p.Type == c.Result.Type.Element), $"has invalid vector result or operands. Found `{c.Result.Type}` and `{c.Parts.Count}` operands ({string.Join(", ", c.Parts.Select(p => p.Type))}). Supply one `{c.Result.Type.Element}` per lane.");
                     break;
                 case Extract e:
-                    Is(e.Result.Type == e.Vector.Type.Element, $"must return one {e.Vector.Type.Element} lane");
-                    Is(e.Vector.Type.IsVector && e.Lane >= 0 && e.Lane < e.Vector.Type.Lanes, $"lane {e.Lane} of {e.Vector.Type}");
+                    Is(e.Result.Type == e.Vector.Type.Element, $"must return one `{e.Vector.Type.Element}` lane");
+                    Is(e.Vector.Type.IsVector && e.Lane >= 0 && e.Lane < e.Vector.Type.Lanes, $"cannot extract lane `{e.Lane}` from `{e.Vector.Type}`");
                     break;
                 case Insert x:
-                    Is(x.Result.Type == x.Vector.Type, $"must return the vector type {x.Vector.Type}");
-                    Is(x.Vector.Type.IsVector && x.Lane >= 0 && x.Lane < x.Vector.Type.Lanes && x.Part.Type == x.Vector.Type.Element, $"lane {x.Lane} of {x.Vector.Type} with a {x.Part.Type}");
+                    Is(x.Result.Type == x.Vector.Type, $"must return the vector type `{x.Vector.Type}`");
+                    Is(x.Vector.Type.IsVector && x.Lane >= 0 && x.Lane < x.Vector.Type.Lanes && x.Part.Type == x.Vector.Type.Element, $"cannot fill lane `{x.Lane}` of `{x.Vector.Type}` with `{x.Part.Type}`");
                     break;
                 case Load l:
-                    Is(l.Address.Type == PType.Ptr && l.Offset >= 0, "needs a ptr and a non-negative offset");
+                    Is(l.Address.Type == PType.Ptr && l.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
                     break;
                 case Fault x:
-                    Is(x.At.Type == PType.Ptr, "needs the address of a text");
+                    Is(x.At.Type == PType.Ptr, "requires a `ptr` to a zero-terminated message");
                     break;
                 case Store s:
-                    Is(s.Address.Type == PType.Ptr && s.Offset >= 0, "needs a ptr and a non-negative offset");
+                    Is(s.Address.Type == PType.Ptr && s.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
                     break;
                 case Atomic a:
-                    Is(a.Result.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"works on a u32 or u64 word, not {a.Result.Type}");
-                    Is(a.Address.Type == PType.Ptr && a.Offset >= 0, "needs a ptr and a non-negative offset");
-                    Is(a.Operand.Type == a.Result.Type && (a.Expected is null || a.Expected.Type == a.Result.Type), $"takes words of the one type it gives, {a.Result.Type}");
-                    Is((a.Expected is not null) == (a.Op == AtomicOp.SwapIf), "names an expected word for swap_if, and only for it");
+                    Is(a.Result.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"requires a scalar `u32` or `u64` result, found `{a.Result.Type}`");
+                    Is(a.Address.Type == PType.Ptr && a.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
+                    Is(a.Operand.Type == a.Result.Type && (a.Expected is null || a.Expected.Type == a.Result.Type), $"requires operands matching its result type `{a.Result.Type}`");
+                    Is((a.Expected is not null) == (a.Op == AtomicOp.SwapIf), "requires an expected word exactly when the operation is `swap_if`");
                     break;
                 case Offset o:
-                    Is(o.Result.Type == PType.Ptr, "must return ptr");
-                    Is(o.Address.Type == PType.Ptr, "needs a ptr");
+                    Is(o.Result.Type == PType.Ptr, "must return `ptr`");
+                    Is(o.Address.Type == PType.Ptr, "requires a `ptr` address");
                     break;
                 case Lookup l:
-                    Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"reads @{l.Table} as {l.Result.Type} by a {l.Index.Type}; name a table of this module, its element type and an integer index");
+                    Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"cannot read `@{l.Table}` as `{l.Result.Type}` with index type `{l.Index.Type}`. Check the table name, element type and scalar integer index.");
                     break;
                 case AddressOf a:
-                    Is(symbols.ContainsKey(a.Symbol), $"names @{a.Symbol}, which is not a table, a cell or a CPU function of this module");
+                    Is(symbols.ContainsKey(a.Symbol), $"cannot find `@{a.Symbol}` among this module's tables, cells or CPU functions");
                     break;
                 case Stack s:
-                    Is(s.Bytes >= 1, "needs at least one byte");
+                    Is(s.Bytes >= 1, "requires a buffer of at least one byte");
                     break;
                 case Indexed x:
-                    Is(x.Address.Type == PType.Ptr && x.Count.Type is { IsInt: true, IsVector: false } && x.Stride >= 1, "needs a ptr, an integer and a stride of at least 1");
+                    Is(x.Address.Type == PType.Ptr && x.Count.Type is { IsInt: true, IsVector: false } && x.Stride >= 1, "requires a `ptr`, a scalar integer index and a positive byte stride");
                     break;
                 case CallPointer c:
-                    Is(c.Target.Type == PType.Ptr && c.Args.Concat(c.Results).All(v => !v.Type.IsVector) && c.Results.Count <= 1, "needs a ptr, scalar arguments and at most one scalar result");
-                    Is(c.Convention != Convention.Puck || !c.Variadic, "is variadic, which the Puck ABI has not; name a foreign convention");
+                    Is(c.Target.Type == PType.Ptr && c.Args.Concat(c.Results).All(v => !v.Type.IsVector) && c.Results.Count <= 1, "requires a `ptr` target, scalar arguments and at most one scalar result");
+                    Is(c.Convention != Convention.Puck || !c.Variadic, "cannot use variadic arguments with the Puck calling convention");
                     break;
                 case Yield or Next or Return or Call or If or Loop or PushLoad or ShownLoad:
                     break;
@@ -504,7 +504,7 @@ public static class Verifier {
             }
             var (a, b) = (from.Element, to.Element);
             return op switch {
-                // Widening integers, fixed32 -> fixed64, mixed unit64/fixed64, snorm16 -> fixed, int -> fixed, ptr <-> u64, numeric -> float, float -> float.
+                // Widening integers, fixed32 -> fixed64, mixed unit64/fixed64, snorm16 -> fixed32/fixed64, int -> fixed, ptr <-> u64, numeric -> float, float -> float.
                 ConvertOp.Convert => a.Kind != b.Kind && (
                     (a.IsInt && b.IsInt && a.Width <= b.Width && (a.IsSigned == b.IsSigned || (!a.IsSigned && a.Width < b.Width)))
                     || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed64)

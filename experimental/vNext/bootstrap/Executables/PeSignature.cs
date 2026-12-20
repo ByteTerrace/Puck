@@ -3,20 +3,20 @@ using System.Buffers.Binary;
 namespace Puck.Executables;
 
 /// <summary>
-/// Inspects and strips the Authenticode certificate table (data directory 4) and header checksum of a PE file written by <see cref="PeWriter"/>.
+/// Inspects and strips the Authenticode certificate table (directory 4 uses a file offset instead of an RVA) and header checksum of a PE file written by <see cref="PeWriter"/>.
 /// </summary>
 public static class PeSignature {
     const int Optional = 0x40 + 24, CheckSum = Optional + 64, Entry = Optional + 112 + 8 * 4;
 
     static uint U32(ReadOnlySpan<byte> file, int at) => BinaryPrimitives.ReadUInt32LittleEndian(file[at..]);
 
-    /// <summary>Returns whether the PE header references a non-empty certificate table.</summary>
+    /// <summary>Tests for a nonzero certificate table offset or size in the expected PE header. Does not validate the table.</summary>
     public static bool Has(ReadOnlySpan<byte> file) => file.Length >= PeWriter.FileAlignment && U32(file, 0x3C) == 0x40 && (U32(file, Entry) | U32(file, Entry + 4)) != 0;
 
     /// <summary>
     /// Removes the trailing Authenticode certificate table and zeroes its directory entry and header checksum.
     /// </summary>
-    /// <remarks>Returns an unsigned copy unchanged, or <see langword="null"/> if the certificate table is malformed or not at EOF.</remarks>
+    /// <remarks>Copies unsigned input unchanged. Returns null for invalid table bounds or record headers. Does not verify signatures.</remarks>
     public static byte[]? Remove(ReadOnlySpan<byte> file) {
         if (!Has(file)) {
             return file.ToArray();

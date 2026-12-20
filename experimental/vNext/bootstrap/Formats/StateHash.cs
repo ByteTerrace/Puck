@@ -9,7 +9,7 @@ public static class StateHash {
     /// <summary>Computes the state fingerprint over <paramref name="arena"/>, whose size must be a positive multiple of 4096 bytes.</summary>
     public static Fingerprint Compute(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
         if (arena.Length % BlockSize != 0 || arena.Length == 0) {
-            throw new ArgumentException($"an arena of {arena.Length} bytes is not a positive multiple of {BlockSize}");
+            throw new ArgumentException($"Invalid arena size `{arena.Length}`. Expected a positive multiple of {BlockSize} bytes.");
         }
         var n = arena.Length / BlockSize;
         var w = new ByteWriter().Bytes(Hash.Tag("puck.state.v2")).D(world).U64(tick).D(simPlan).U32(n);
@@ -24,19 +24,19 @@ public static class StateHash {
 public static class Restore {
     public static void Check(LayoutDescriptor d, ReadOnlySpan<byte> block, bool defaults = false) {
         if (block.Length != d.Size) {
-            Fail(0, $"the block is {block.Length} bytes, its layout {d.Size}");
+            Fail(0, $"block size `{block.Length}` differs from layout size `{d.Size}` in bytes");
         }
         var covered = new bool[block.Length];
         Walk(d.Rule, d.Root, block, 0, covered, defaults);
         for (var i = 0; i < block.Length; i++) {
             if (!covered[i] && block[i] != 0) {
-                Fail(i, "a padding byte is not zero");
+                Fail(i, "nonzero padding byte");
             }
         }
     }
 
     static void Fail(int at, string reason) =>
-        throw new Refusal("LAY10", $"Restored bytes violate the layout at offset {at}: {reason}. Fetch the snapshot again by content digest.");
+        throw new Refusal("LAY10", $"Layout mismatch at byte {at}, {reason}. Check the bytes against the layout.");
 
     static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, bool defaults) {
         switch (t) {
@@ -66,7 +66,7 @@ public static class Restore {
                     try {
                         Walk(rule, field.Type, b, at + offsets[i], covered, defaults);
                     } catch (Refusal r) when (r.Code == "LAY10") {
-                        throw new Refusal(r.Code, $"Field '{field.Name}': {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}" };
+                        throw new Refusal(r.Code, $"Field `{field.Name}`: {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}" };
                     }
                 }
                 break;
@@ -80,17 +80,17 @@ public static class Restore {
                     var slot = at + slots + i * stride;
                     if ((word >> (i % 64) & 1) != 0) {
                         var generation = at + gens + 4 * i;
-                        if (BinaryPrimitives.ReadUInt32LittleEndian(b[generation..]) == 0) Fail(generation, $"occupied pool slot {i} has generation zero");
+                        if (BinaryPrimitives.ReadUInt32LittleEndian(b[generation..]) == 0) Fail(generation, $"occupied pool slot `{i}` has generation zero");
                         Walk(rule, p.Element, b, slot, covered, defaults);
                     } else if (b.Slice(slot, stride).IndexOfAnyExcept((byte)0) >= 0) {
-                        Fail(slot, $"free pool slot {i} is not zeroed");
+                        Fail(slot, $"free pool slot `{i}` contains nonzero bytes");
                     }
                     // Leave live slot padding uncovered for the final zero check.
                 }
                 for (var bit = p.Capacity; bit < 64 * words; bit++) {
                     var word = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8 * (bit / 64))..]);
                     if ((word >> (bit % 64) & 1) != 0) {
-                        Fail(at + 8 * (bit / 64), $"pool occupancy bit {bit} is set past the capacity {p.Capacity}");
+                        Fail(at + 8 * (bit / 64), $"pool occupancy bit `{bit}` is set beyond capacity `{p.Capacity}`");
                     }
                 }
                 break;
@@ -101,7 +101,7 @@ public static class Restore {
                 if (e.Holds) {
                     var present = b[at];
                     if (e.Values.FirstOrDefault(v => v.Number == present) is not { } name) {
-                        Fail(at, $"{present} is no name of {e}");
+                        Fail(at, $"unknown variant tag `{present}` for `{e}`");
                     } else if (name.Of is { } of) {
                         Walk(rule, of, b, at + Measure.Named(e, rule).Room, covered, defaults);
                     }
@@ -110,7 +110,7 @@ public static class Restore {
                 // Any bit pattern is valid in a flag set; numbered enums allow active and retired variant values.
                 if (!e.Set) {
                     var number = new System.Numerics.BigInteger(b.Slice(at, e.Whole.Size), !Int.Signed(e.Whole));
-                    if (!e.Values.Concat(e.Retired).Any(v => v.Number == (Int128)number)) Fail(at, $"{number} is no name of {e}");
+                    if (!e.Values.Concat(e.Retired).Any(v => v.Number == (Int128)number)) Fail(at, $"unknown variant value `{number}` for `{e}`");
                 }
                 break;
             case HandleType:
@@ -120,7 +120,7 @@ public static class Restore {
                 var state = BinaryPrimitives.ReadUInt64LittleEndian(b[at..]);
                 var inc = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8)..]);
                 if (defaults ? state != 0 || inc != 0 : (inc & 1) == 0) {
-                    Fail(at + 8, defaults ? "a stream default must be zero" : "a stream's inc is even");
+                    Fail(at + 8, defaults ? "stream default has a nonzero state or increment" : "stream increment is even");
                 }
                 Cover(covered, at, 16);
                 break;
@@ -133,26 +133,26 @@ public static class Restore {
     static void Value(Kind k, Bounds? limits, ReadOnlySpan<byte> b, int at) {
         if (limits is { } range) {
             var value = new System.Numerics.BigInteger(b.Slice(at, k.Size), !Int.Signed(k));
-            if (value < range.Low || value > range.High) Fail(at, $"outside {k.Name}{range.Text(k)}");
+            if (value < range.Low || value > range.High) Fail(at, $"value outside the declared range of `{k.Name}{range.Text(k)}`");
         }
         switch (k) {
             case Kind.Bool when b[at] > 1:
-                Fail(at, $"a bool holds {b[at]}");
+                Fail(at, $"`bool` holds `{b[at]}`, expected `0` or `1`");
                 break;
             case Kind.Fixed64 when BinaryPrimitives.ReadInt64LittleEndian(b[at..]) == long.MinValue:
-                Fail(at, "a fixed64 holds MIN, which is not a value");
+                Fail(at, "`fixed64` holds the excluded minimum `i64`");
                 break;
             case Kind.Fixed32 when BinaryPrimitives.ReadInt32LittleEndian(b[at..]) == int.MinValue:
-                Fail(at, "a fixed32 holds MIN, which is not a value");
+                Fail(at, "`fixed32` holds the excluded minimum `i32`");
                 break;
             case Kind.Snorm16 when BinaryPrimitives.ReadInt16LittleEndian(b[at..]) == short.MinValue:
-                Fail(at, "a snorm16 holds -32768, which is not a value");
+                Fail(at, "`snorm16` holds the excluded value `-32768`");
                 break;
         }
     }
 }
 
-/// <summary>Represents a present slot: a 64-byte header followed by previous and current state halves.</summary>
+/// <summary>Represents a present slot: a 64-byte header followed by the previous state, padding to 8 bytes and the current state.</summary>
 public sealed record PresentSlot(ulong Publication, ulong Tick, Digest Schema, uint Pins, uint Flags, byte[] Previous, byte[] Current) {
     public const uint PreviousValid = 1;
     public static int Size(int presentSize) => 64 + (presentSize + 7) / 8 * 8 + presentSize;
@@ -165,7 +165,7 @@ public sealed record PresentSlot(ulong Publication, ulong Tick, Digest Schema, u
 
     public byte[] Encode() {
         if (Previous.Length != Current.Length) {
-            throw new ArgumentException("both halves have the present block's size");
+            throw new ArgumentException("Previous and current present blocks differ in size");
         }
         var w = new ByteWriter().U64(Publication).U64(Tick).D(Schema).U32(Pins).U32(Flags).U64(0).Bytes(Previous);
         w.AlignTo(8);

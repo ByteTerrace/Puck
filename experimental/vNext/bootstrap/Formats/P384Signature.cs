@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace Puck.Formats;
 
-/// <summary>Validates and normalizes SEC1 uncompressed P-384 public keys and IEEE P1363 signatures.</summary>
+/// <summary>Imports uncompressed SEC1 P-384 keys and checks or normalizes IEEE P1363 signatures.</summary>
 public static class P384Signature {
     public const string Scheme = "ecdsa-p384-sha384";
     public const int ScalarSize = 48, Size = 2 * ScalarSize, PublicKeySize = 1 + 2 * ScalarSize;
@@ -48,7 +48,7 @@ public static class P384Signature {
         Require.That(s <= HalfOrder, high, "P-384 signature uses high-S form (`s > n / 2`). Fetch the canonical low-S signed bytes.");
     }
 
-    /// <summary>Opens an uncompressed SEC1 P-384 public key point, returning <see langword="null"/> if malformed or off-curve.</summary>
+    /// <summary>Imports an uncompressed SEC1 point. The provider checks curve membership. Returns null on bad encoding or import failure.</summary>
     public static ECDsa? OpenKey(ReadOnlySpan<byte> point) {
         if (point.Length != PublicKeySize || point[0] != 4) {
             return null;
@@ -66,6 +66,6 @@ public static class P384Signature {
 
     public static void CheckPoint(ReadOnlySpan<byte> point) {
         using var key = OpenKey(point);
-        Require.That(key != null, "REL21", "Expected an uncompressed SEC1 point (97 bytes starting with 0x04) on curve P-384. Provide a valid uncompressed P-384 public key.");
+        Require.That(key != null, "REL21", "Cannot import the P-384 key. Check provider support and the uncompressed SEC1 point (97 bytes starting with `0x04`).");
     }
 }

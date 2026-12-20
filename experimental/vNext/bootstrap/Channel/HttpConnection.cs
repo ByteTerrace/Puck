@@ -4,7 +4,7 @@ using Puck.Formats;
 namespace Puck.Channel;
 
 /// <summary>
-/// Manages one persistent HTTP/1.1 connection shared by channel client and server (RFC 9112).
+/// Manages one persistent HTTP/1.1 connection for either a client or a server (RFC 9112).
 /// </summary>
 /// <remarks>
 /// Parses headers with <see cref="HttpMessage.DecodeHead"/> and reads bodies strictly by <c>Content-Length</c> (in memory or streamed).
@@ -14,7 +14,7 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
     int start;
     int end;
 
-    /// <summary>Gets the raw ASCII text of the most recent header block read (accepted or rejected).</summary>
+    /// <summary>Gets the ASCII decoding of the most recent header block read (accepted or rejected).</summary>
     public string LastHead { get; private set; } = "";
 
     /// <summary>Reads the next HTTP header block, returning <see langword="null"/> on a clean EOF between messages.</summary>
@@ -70,7 +70,7 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
         return body;
     }
 
-    /// <summary>Returns a stream that reads exactly the next <paramref name="length"/> bytes from the connection.</summary>
+    /// <summary>Returns a stream limited to the next <paramref name="length"/> bytes. Early EOF returns zero, so the caller must check for truncation.</summary>
     public Stream Body(long length) => new BodyStream(this, length);
 
     public async Task WriteAsync(HttpMessage message, CancellationToken cancel) {
@@ -78,14 +78,14 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
         await stream.FlushAsync(cancel);
     }
 
-    /// <summary>Writes <paramref name="head"/> followed by exactly <paramref name="length"/> bytes streamed from <paramref name="source"/>.</summary>
+    /// <summary>Writes <paramref name="head"/> followed by up to <paramref name="length"/> bytes streamed from <paramref name="source"/>. Early EOF throws after any preceding bytes have been sent.</summary>
     public async Task WriteAsync(HttpMessage head, Stream source, long length, CancellationToken cancel) {
         await stream.WriteAsync(head.Encode(), cancel);
         var chunk = new byte[1 << 16];
         for (var left = length; left > 0;) {
             var n = await source.ReadAsync(chunk.AsMemory(0, (int)Math.Min(chunk.Length, left)), cancel);
             if (n == 0) {
-                throw new EndOfStreamException("the object ended before its length");
+                throw new EndOfStreamException("Object stream ended before the declared byte count");
             }
             await stream.WriteAsync(chunk.AsMemory(0, n), cancel);
             left -= n;
