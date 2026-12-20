@@ -64,6 +64,7 @@ sealed class Emitter {
     static uint BuiltInOf(string name) => name switch {
         "position" => 0,
         "frag_coord" => 15,
+        "frag_depth" => 22,
         "vertex_index" => 42,
         "instance_index" => 43,
         "global_id" => 28,
@@ -117,6 +118,10 @@ sealed class Emitter {
         asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. new[] { pushVar, words }.Where(v => v != 0)]);
         if (iface.Stage == Stage.Fragment) {
             asm.ExecutionMode(main, 7);         // OriginUpperLeft
+            if (iface.Outputs.Any(x => x.Binding.Builtin == "frag_depth")) {
+                asm.ExecutionMode(main, 12);    // DepthReplacing
+                asm.ExecutionMode(main, 15);    // DepthLess: at most what the triangle has, as lowering holds it
+            }
         } else if (iface.Stage == Stage.Compute) {
             asm.ExecutionMode(main, 17, [.. iface.LocalSize.Select(n => (uint)n)]);   // LocalSize
         }
