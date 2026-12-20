@@ -159,7 +159,8 @@ public sealed partial class Checker {
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
-        Error("T018", s.Span, $"'{name}' takes {need} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
+        var count = name == "clamp" ? "one or three" : need.ToString();
+        Error("T018", s.Span, $"'{name}' takes {count} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
 
@@ -842,7 +843,9 @@ public sealed partial class Checker {
         });
     }
 
-    static bool ShortClamp(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "clamp" } && ArgumentsOf(s).Count == 1;
+    static bool ShortClamp(Syntax s) => s is {
+        Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: "clamp" }, { Kind: SyntaxKind.Arguments, Nodes.Count: 1 }],
+    };
 
     static Syntax Ungroup(Syntax s) {
         while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
@@ -851,7 +854,7 @@ public sealed partial class Checker {
 
     Expr ClampTo(Syntax s, Syntax x, Ty? want) {
         if (want is not Ty.Plain p || p.Limits is null && !p.Type.IsInt)
-            return Bad("R018", s.Span, "clamp needs bounds from a declared range or a whole-number type, or write clamp(value, low, high)", Stand(s.Span, x.Text));
+            return Bad("R018", s.Span, "nothing here gives clamp its bounds — declare a range or a whole-number type, or write clamp(value, low, high)", Stand(s.Span, $"({x.Text})"));
 
         // A whole literal may be wider than the place that is to receive it.
         x = Ungroup(x);

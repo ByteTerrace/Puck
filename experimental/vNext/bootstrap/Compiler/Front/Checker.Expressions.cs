@@ -126,7 +126,7 @@ public sealed partial class Checker {
     Ty.Enum? KeptIn(Syntax s) => s.Kind == SyntaxKind.Group && s.Nodes.Count == 1 ? KeptIn(s.Nodes[0])
         : s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && !IsNone(s) ? Quiet().BindPlace(s, null).Type is Ty.Enum { Optional: true } kept ? kept : null : null;
 
-    /// <summary>An operation on a <c>u64x4</c>, where the processor does it to all four at once; of no other is it said as if it did.</summary>
+    /// <summary>Check the CPU operations available on a <c>u64x4</c>. Clamps and integer conversions also have lane implementations.</summary>
     Expr Quick(Expr e, Syntax s) {
         static bool Four(Expr e) => e.Type.Pir is { Kind: Kind.U64, Lanes: 4 };
         static bool Half(Expr e) => e.Range.High <= uint.MaxValue;
@@ -179,7 +179,8 @@ public sealed partial class Checker {
         }
         // Pass a declared range through parentheses, lanes and alternatives, never
         // to an operand of a formula whose result has that range.
-        var value = Expression(s, s.Kind is SyntaxKind.Group or SyntaxKind.Conditional || ShortClamp(s) ? want : want?.Bare);
+        if (want is Ty.Plain { Limits: not null } && s.Kind is not (SyntaxKind.Group or SyntaxKind.Conditional) && !ShortClamp(s)) want = want.Bare;
+        var value = Expression(s, want);
         if (writing != saved) Turned(s, Uses.Writes);
         writing = saved;
         if (value.Type == Ty.Ptr) {
@@ -1459,7 +1460,7 @@ public sealed partial class Checker {
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
                 string Show(Range r) => $"{Bounds.Spell(p.Type.Kind, r.Low)} to {Bounds.Spell(p.Type.Kind, r.High)}";
-                return Bad("R015", span, $"this value is not proved to fit {p.Type} (proved: {Show(e.Range)}, promised: {Show(p.Domain)}), use clamp(...) or give a let or assignment an else that leaves",
+                return Bad("R015", span, $"this value is not proved to fit {p.Type} (proved: {Show(e.Range)}, promised: {Show(p.Domain)}) — use clamp(...) or handle failure with else on a let or assignment",
                     Stand(span, $"clamp({Text(span)})"));
             }
             // An assignment's else tests what will actually be stored. Keep it once,
