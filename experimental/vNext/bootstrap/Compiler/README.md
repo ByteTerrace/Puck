@@ -9,6 +9,16 @@ Without paths, `ask`, `rename`, `change`, `move` and `reference` read
 [the built-in programs](Products/Ask.cs) and each world. Ask for a function
 or tick to see its [estimated time](../../spec/budget.md) and five costliest lines.
 
+## Playing one world
+
+`puckc run <path>` includes [std](../../src/std/README.md) automatically.
+Give it one world and its other modules. The default store is
+`out/run/<world>`. Use `--out <dir>` to keep independent saves for worlds
+with the same name. See [the ferry](../../spec/author.md#change-speed-during-a-crossing)
+for live edits, starting over and playing a fixed number of ticks.
+Resume composes against the plan in the checkpoint, even if the last
+edit was published too late for the node to take it.
+
 ## Changing several files
 
 - Give `convert` all related sources together. Review the remaining diagnostics.
