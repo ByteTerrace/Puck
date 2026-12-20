@@ -566,6 +566,10 @@ foreign win64 {
   fn thread_start(block: ptr) -> u32 { return body(at = load(ptr, block), argument = load(ptr, block + 8)) }
 }
 
+// `stack` is what CreateThread reserves, and memory is taken as the thread comes to it: STACK_SIZE_PARAM_IS_A_RESERVATION. Without it
+// all of the stack would be committed at once.
+const reserved_only: u32 = 0x10000
+
 /// Starts a thread that runs `start`, a function from a pointer to a u32, with `given`, on a stack of as many bytes.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   let block = reserve(bytes = 16)
@@ -577,7 +581,7 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
     stack = stack,
     start = address(thread_start),
     parameter = block,
-    flags = 0,
+    flags = reserved_only,
     id = null,
   )
   if created == null { return false }

@@ -97,7 +97,7 @@ public sealed partial class Checker {
         var product = e is Operate { Op: Arith.Mul, Mode: not Mode.Sat };
         var quick = e switch {
             Operate o => !Four(o) || o.Mode != Mode.Sat && o.Op switch {
-                Arith.Add or Arith.And or Arith.Xor => true,
+                Arith.Add or Arith.And or Arith.Or or Arith.Xor => true,
                 Arith.Shl or Arith.Shr => o.B is Literal { Type.Pir.IsVector: false },
                 Arith.Mul => Half(o.A) && Half(o.B),
                 _ => false,

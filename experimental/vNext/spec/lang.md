@@ -188,7 +188,7 @@ Only the entry's list counts. A world admits none, even if a module writes its o
   [PIR §3.4](pir.md#34-words-that-threads-share).
 - `u32x4` loads and stores transfer 16 bytes, low lane first, at any address.
   Operators and `bswap` run by lane. Tuples can rearrange lanes.
-- CPU `u64x4` permits loads, stores, addition, XOR, AND, constant shifts,
+- CPU `u64x4` permits loads, stores, addition, XOR, AND, OR, constant shifts,
   lane permutations, scalar broadcast and multiplication with both inputs
   proved below 2³² per lane. Calls passing or returning it must inline.
 - In node code `cpuid(leaf = ..., subleaf = ...)` yields EAX, EBX, ECX, EDX.
@@ -261,11 +261,10 @@ See [plan §4](plan.md#4-one-tick-in-order) for scheduling.
 
 Import a declared interface by name. A module names it after `implements`.
 See [Os](../src/os/os.puck) for a platform contract and
-[plan §1](plan.md#1-products-and-their-keys) for binding and cost checks.
+[plan §1](plan.md#1-products-and-their-keys) for binding.
 Neither side exports types or constants. Interface signatures exclude structs
 and enums. Functions default to node effect. A `pure` implementation may use
-scratch. Floats require a float in the signature. The `cost` block bounds
-picoseconds and stack per function ([budget §2](budget.md)).
+scratch. Floats require a float in the signature.
 
 ## 10. Exports, enums and sets
 
