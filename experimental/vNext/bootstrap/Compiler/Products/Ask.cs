@@ -130,6 +130,7 @@ public sealed partial class ReferencePages {
         if (found.Count == 0 && told.Count == 0) {
             say($"No symbol named `{asked}`" + (Nearest.To(asked, all.Select(n => string.Join('.', n.Path[^Math.Min(path.Length, n.Path.Length)..])).Distinct()) is { } near ? $"; did you mean `{near}`?" : ""));
         }
+        static string Version(FunctionSymbol f) => f.Chosen is { Name.Length: > 0 } c ? new Choice(c.Kind, c.Lanes).Name : $"{f.Chosen!.Value.Lanes} lanes";
         string Where(Page p, int at) => $"{Path.GetRelativePath(Environment.CurrentDirectory, Path.Combine(root, p.File)).Replace('\\', '/')}:{p.Syntax.Tree.Source.Position(at).Line}";
         foreach (var forms in found.GroupBy(n => (n.Page, n.Text))) {
             var n = forms.First();
@@ -146,8 +147,8 @@ public sealed partial class ReferencePages {
                 var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
                     .Concat(made.pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
                 var versions = several.Functions.Where(f => f.Of?.Name == name && called.Contains(f.Name)).ToList();
-                say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(f => f.Effect.HasFlag(Pir.Effect.Gpu) || made.Priced(n.Page, f.Name) is not { IsUnknown: false } cost ? f.Chosen!.Value.Kind.Name
-                    : $"{f.Chosen!.Value.Kind.Name} ({Told(cost.Time(f.Name, false), cost.Time(f.Name, true))})"))}.");
+                say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(f => f.Effect.HasFlag(Pir.Effect.Gpu) || made.Priced(n.Page, f.Name) is not { IsUnknown: false } cost ? Version(f)
+                    : $"{Version(f)} ({Told(cost.Time(f.Name, false), cost.Time(f.Name, true))})"))}.");
             }
             if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).Append(n.Page.Symbol.Begin).FirstOrDefault(f => f?.Name == name) is { } function) {
                 say($"  This function {Does(function.Effect)}.");

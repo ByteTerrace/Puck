@@ -99,11 +99,14 @@ public sealed partial class Checker {
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }
+        var exact = lanesLater;
+        lanesLater &= Exactens(s);
         var e = Opened(Quick(BindPlace(s, want), s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // Locals are checked at declaration; memory structs are checked per member.
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
         e = Settled(e, s.Span);
+        lanesLater = exact;
         return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
     }
 
@@ -324,7 +327,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var what = at.Kind == SyntaxKind.Number ? "literal" : "constant";
-        if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32) && (otherwise is null || otherwise.Pir?.Kind == c.Kind)) {
+        if (chosen is { Name.Length: > 0 } c && (c.Kind.IsFixed || c.Kind == Kind.Float32) && (otherwise is null || otherwise.Pir?.Kind == c.Kind)) {
             Error("T039", at.Span, new($"Cannot infer type for {what} `{at.Text}`") {
                 Help = $"Wrap it in `{c.Name}(...)`, for example `{c.Name}({at.Text})`.",
             }, Stand(at.Span, $"{c.Name}({at.Text})"));
@@ -710,6 +713,9 @@ public sealed partial class Checker {
         }
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
+        }
+        if (chosen is { Span.Length: > 0 } version && version.Span == name) {
+            return want is { IsBroken: true } ? UnknownValue : Used(s, Known(s)!, want);
         }
         if (name == PictureSize) {
             if (where != Where.Shader) {
@@ -1232,10 +1238,10 @@ public sealed partial class Checker {
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
     T WithWrapping<T>(bool wrap, Func<T> bind) {
-        var saved = wrapping;
-        wrapping = wrap;
+        var saved = (wrapping, lanesLater);
+        (wrapping, lanesLater) = (wrap, false);
         var value = bind();
-        wrapping = saved;
+        (wrapping, lanesLater) = saved;
         return value;
     }
 
@@ -1567,6 +1573,8 @@ public sealed partial class Checker {
             asItIs.TryAdd(s, null);
             AsItIs(s.Nodes[0]);
             AsItIs(s.Nodes[^1]);
+        } else if (IsSum(s)) {
+            asItIs.TryAdd(s, null);
         }
         return s;
     }
@@ -1798,7 +1806,7 @@ public sealed partial class Checker {
             }
             if (p.Kind == Kind.Fixed32 && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
                 return Bad("T005", span, new("`fixed32` does not support `+`, `-`, `*` or `/` directly") {
-                    Help = chosen is { } parameter ? $"Use `{parameter.Name}` for both operands if they should share the generic type." : "Widen `fixed32` operands with `fixed64(...)` and use a compatible result type.",
+                    Help = chosen is { Name.Length: > 0 } parameter ? $"Use `{parameter.Name}` for both operands if they should share the generic type." : "Widen `fixed32` operands with `fixed64(...)` and use a compatible result type.",
                 }, Stand(span, $"fixed64({Text(span)})"));
             }
         }
@@ -1856,6 +1864,9 @@ public sealed partial class Checker {
                 Note = $"The inferred shift count is {Bounds.Show(b.Type.Pir!.Kind, b.Range.Low, b.Range.High)}.",
                 Help = $"Use a count in range, or mask it with `& {most}` if wrapping is intended.",
             }, Stand(right, $"({Text(right)} & {most})"));
+        }
+        if (lanesLater && mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul && Range.Arith(op, a.Range, b.Range) is var later && !later.Within(full)) {
+            return new Operate(type, op, Mode.Proved, a, b) { Range = later };
         }
         asItIs &= !wrapping && !type.Type.IsVector && mode == Mode.Proved;
         var flips = op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1;

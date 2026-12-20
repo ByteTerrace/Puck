@@ -448,16 +448,17 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Checks an <c>every</c> block for each valid non-<c>float32</c> type of a generic function (floats differ across drivers).</summary>
+    /// <summary>Checks an <c>every</c> block for each valid non-<c>float32</c> version of a generic function (floats differ across drivers).</summary>
     void Everies(Syntax s, GenericSymbol g, Syntax block) {
-        var kinds = g.Kinds.Where(k => g.Fit.Contains(k) && k != Kind.Float32).ToList();
-        var all = kinds.Select(k => (Kind: k, By: Apart(new Diagnostics { Rewritten = diagnostics.Rewritten }), Version: (FunctionSymbol)null!)).ToList();
-        diagnostics.AddRange(Together(s, g.Group, all, f => f.By.Sentences(s, g.NameOf(f.Kind), true, block, new Chosen(g.Type, f.Kind)), out var fit));
-        everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, new Chosen(g.Type, k)));
+        var form = g.Forms[0];
+        var choices = form.Choices.Where(k => g.Fit.Contains(k) && k.Kind != Kind.Float32).ToList();
+        var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics { Rewritten = diagnostics.Rewritten }), Version: (FunctionSymbol)null!)).ToList();
+        diagnostics.AddRange(Together(s, form, all, f => f.By.Sentences(s, g.NameOf(f.Choice), true, block, form.Of(f.Choice)), out var fit));
+        everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, form.Of(k)));
     }
 
-    /// <summary>Maps each generic function name to its checked <c>every</c> blocks by concrete kind.</summary>
-    readonly Dictionary<string, Dictionary<Kind, FunctionSymbol>> everies = new(StringComparer.Ordinal);
+    /// <summary>Maps each generic function name to its checked <c>every</c> blocks by choice.</summary>
+    readonly Dictionary<string, Dictionary<Choice, FunctionSymbol>> everies = new(StringComparer.Ordinal);
 
     FunctionSymbol Sentences(Syntax s, string name, bool every, Syntax block, Chosen? type = null) {
         var saved = chosen;
@@ -527,7 +528,7 @@ public sealed partial class Checker {
         if (everies.TryGetValue(name, out var several)) {
             static (Ty[], Ty) Head(FunctionSymbol f) => ([.. f.Parameters.SkipLast(1).Select(p => p.Type)], f.Result);
             if (several.Count == 0 || !Counted(call, "every", several.First().Value.Parameters.Count - 1)
-                || Found(call, "every", generics[name].Type, several.ToDictionary(e => e.Key, e => Head(e.Value)), null) is not { } kind) {
+                || Found(call, "every", (generics[name].Type, generics[name].Span), several.ToDictionary(e => e.Key, e => Head(e.Value)), null) is not { } kind) {
                 return null;
             }
             f = several[kind];

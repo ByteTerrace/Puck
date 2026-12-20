@@ -77,7 +77,7 @@ public sealed partial class Checker {
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
             return type is Ty.Plain ? Bad("T001", callee.Span, new($"Unknown conversion `{name}`") {
                 Note = "Use a scalar element type name to convert every lane of a vector.",
-            }, Stand(callee.Span, chosen?.Name ?? name)) : TypeCall(s, type);
+            }, Stand(callee.Span, chosen is { Name.Length: > 0 } c ? c.Name : name)) : TypeCall(s, type);
         }
         if (BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
@@ -652,11 +652,11 @@ public sealed partial class Checker {
         }
         if (several is not null) {
             Seq<Ty> Own(InterfaceExport e) => asks ? e.Parameters.Skip(1).ToArray() : e.Parameters;
-            if (Found(s, callee.Text, several.Type, several.Versions.ToDictionary(v => v.Kind, v => (Own(v.As).ToArray(), v.As.Result)), want) is not { } k) {
+            if (Found(s, callee.Text, (several.Type, several.Span), several.Versions.ToDictionary(v => v.Choice, v => (Own(v.As).ToArray(), v.As.Result)), want) is not { } k) {
                 Noted(member.Span, from, name, null, Uses.Calls);
                 return UnknownValue;
             }
-            export = several.Versions.First(v => v.Kind == k).As;
+            export = several.Versions.First(v => v.Choice == k).As;
             types = Own(export).ToList();
         }
         var args = Arguments(s, types);
@@ -751,10 +751,10 @@ public sealed partial class Checker {
         // Names the vector function when `length` is asked for a distance.
         Message Uncounted(Syntax of) {
             var message = new Message("`length` expects a view, array, table, or string literal");
-            if (Quietly(of, null).Type is not Ty.Plain { Type: { IsVector: true, Lanes: 2 or 3 } vector } type || vector.Element.Kind is not (Kind.Fixed64 or Kind.Float32)) {
+            if (Quietly(of, null).Type is not Ty.Plain { Type: { IsVector: true } vector } type || vector.Element.Kind is not (Kind.Fixed64 or Kind.Float32)) {
                 return message;
             }
-            var call = $"`Vectors.magnitude{(vector.Lanes == 3 ? "3" : "")}(v = {(Quoted(of.Text, "") is "" ? "..." : of.Text)})`";
+            var call = $"`Vectors.magnitude(v = {(Quoted(of.Text, "") is "" ? "..." : of.Text)})`";
             return message with { Note = $"`length` counts elements, and this value is `{type}`.", Help = $"{(IsImport("Vectors") ? "Use" : "Import `Vectors` and use")} {call} for the length of a vector." };
         }
         var args = ArgumentsOf(s);

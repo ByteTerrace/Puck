@@ -573,15 +573,26 @@ public sealed class Parser {
     /// <summary>Recognize contextual <c>where</c> before a name, including after a parameter list with no result type.</summary>
     bool StartsWhere => Is("where") && KindAt(1) == TokenKind.Name;
 
-    /// <summary>Parses a generic constraint clause such as <c>where T in whole</c> or <c>where T in u32, u64</c>.</summary>
+    /// <summary>Parses the constraints of a generic function, such as <c>where T in whole</c>, <c>where T in u32, u64</c> or <c>where T in fraction, N in 1..=4</c>.</summary>
     void Where() {
-        var m = Mark();
-        Take();
-        DeclaredName("the type parameter", "T");
-        Keyword("in");
-        NameList("a type or type group");
-        Close(m, SyntaxKind.Where);
+        do {
+            var m = Mark();
+            Take();  // `where`, or the comma before another parameter.
+            DeclaredName("the type parameter", "T");
+            Keyword("in");
+            if (Kind is TokenKind.Number) {
+                Expression();
+                if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..=");
+                Expression();
+            } else {
+                NameList("a type or type group", ends: () => Constrains);
+            }
+            Close(m, SyntaxKind.Where);
+        } while (Constrains);
     }
+
+    /// <summary>Recognizes a comma that begins the constraint of another parameter.</summary>
+    bool Constrains => Kind == TokenKind.Comma && KindAt(1) == TokenKind.Name && KindAt(2) == TokenKind.Name && source.Slice(tokens[at + 2].Span) == "in";
 
     /// <summary>Parses a function header, optionally preceded by <c>positional</c>.</summary>
     void Fn(string what, string example) {
@@ -616,7 +627,7 @@ public sealed class Parser {
     }
 
     /// <summary>Parses a comma-separated list of names; allows trailing <c>()</c> for discarded enum variant payloads.</summary>
-    void NameList(string what, bool brackets = false) {
+    void NameList(string what, bool brackets = false, Func<bool>? ends = null) {
         do {
             var n = Mark();
             OneName(what, "name");
@@ -628,7 +639,7 @@ public sealed class Parser {
                 Take();
                 Expect(TokenKind.CloseParen, ")");
             }
-        } while (Accept(TokenKind.Comma));
+        } while (ends?.Invoke() != true && Accept(TokenKind.Comma));
     }
 
     /// <summary>Reports and wraps a single unexpected token in an error node.</summary>
@@ -1004,7 +1015,7 @@ public sealed class Parser {
                 // Type-level operator such as `unit(T)x2` (vector of companion type).
                 Type();
                 Expect(TokenKind.CloseParen, ")");
-                if (Kind == TokenKind.Name && Word is "x2" or "x3" or "x4") {
+                if (Kind == TokenKind.Name && Word is ['x', _, ..] && tokens[at].Start == tokens[at - 1].End) {
                     Take();
                 }
             } else if (Accept(TokenKind.Dot)) {

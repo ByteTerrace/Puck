@@ -62,7 +62,7 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
     public int Size => 1 + Of.Sum(f => f.Size);
 
     /// <summary>Returns whether <paramref name="lane"/> contains no variable references.</summary>
-    public bool Constant(int lane) => Shape == Shape.Lanes ? Of[lane].Constant(0) : Shape != Shape.Name && Of.All(f => f.Constant(f.Lanes == 1 ? 0 : lane));
+    public bool Constant(int lane) => Shape == Shape.Lanes ? Of[lane].Constant(0) : Shape is Shape.Sum or Shape.All or Shape.Any ? Of.All(f => Enumerable.Range(0, f.Lanes).All(f.Constant)) : Shape != Shape.Name && Of.All(f => f.Constant(f.Lanes == 1 ? 0 : lane));
 
     public string Print(int within = 0) {
         string In(int i, int at) => Of[i].Print(at);

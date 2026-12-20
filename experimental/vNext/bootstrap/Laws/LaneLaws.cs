@@ -1,0 +1,131 @@
+using System.Text.RegularExpressions;
+using Puck.Compiler;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Checks generic functions over a number of lanes against the same function written out for each type and number of lanes.
+/// </summary>
+/// <remarks>
+/// Generator: random bodies over <c>TxN</c> with <c>sum</c>, <c>all</c> and <c>any</c>, for <c>fraction</c>, <c>signed</c> or listed types and
+/// random limits of <c>N</c>. For one lane the written function leaves out <c>sum</c>, <c>all</c> and <c>any</c>, which ask for a vector there.
+/// Compare refused versions, the PIR of a call in the same module and the image of a caller in another module.
+/// </remarks>
+static partial class LaneLaws {
+    [GeneratedRegex(@"\bunit\(T\)xN\b")]
+    private static partial Regex Units();
+    [GeneratedRegex(@"\b(T|fixed64|i32)xN\b")]
+    private static partial Regex Vectors();
+    [GeneratedRegex(@"\b(sum|all|any)\(")]
+    private static partial Regex OverLanes();
+
+    static string Lanes(string kind, int n) => n == 1 ? kind : $"{kind}x{n}";
+
+    /// <summary>Writes <paramref name="text"/> out for one type and number of lanes.</summary>
+    static string By(Choice k, string text) {
+        text = Units().Replace(text, Lanes(k.Kind.IsFixed ? "unit64" : k.Kind.Name, k.Lanes));
+        text = Vectors().Replace(text, m => Lanes(m.Groups[1].Value == "T" ? k.Kind.Name : m.Groups[1].Value, k.Lanes));
+        text = Regex.Replace(Regex.Replace(text, @"\bT\b", k.Kind.Name), @"\bN\b", $"{k.Lanes}");
+        return k.Lanes == 1 ? OverLanes().Replace(text, "(") : text;
+    }
+
+    sealed record Body(string Takes, string Gives, string Does, string Group, Choice[] Choices, (string Name, string Type)[] Parameters);
+
+    sealed class Maker(Random rng) {
+        bool whole;
+        T One<T>(params T[] of) => of[rng.Next(of.Length)];
+
+        /// <summary>Generates a vector, or a single number where <paramref name="single"/> allows one to stand for each lane.</summary>
+        string Vector(int size) {
+            if (size <= 0) {
+                return One("a", "a", "b", "b", whole ? "a" : "o");
+            }
+            string X() => Vector(rng.Next(size));
+            string Y() => rng.Next(3) == 0 ? Number(size - 1) : X();
+            return rng.Next(10) switch {
+                0 or 1 => $"({X()} + {Y()})", 2 => $"({X()} - {Y()})", 3 or 4 => $"({X()} * {Y()})", 5 => $"{One("min", "max")}({X()}, {X()})",
+                6 => $"abs({X()})", 7 => $"clamp({X()}, {One("-1", "0")}, 1)", 8 => $"(if {Truth(size - 1)} then {X()} else {X()})", _ => whole ? $"wrap({X()} * {X()})" : $"({X()} / {One("3", "N", "2")})",
+            };
+        }
+
+        string Number(int size) => size <= 0 || rng.Next(3) == 0 ? One("s", "s", "1", "N", whole ? "3" : "0.5") : rng.Next(5) switch {
+            0 => $"(s * {Number(size - 1)})", 1 => $"abs(sum({Vector(size - 1)}))", 2 => $"g(a = {One("a", "b", "max(a, b)")})", _ => $"sum({Vector(size - 1)})",
+        };
+
+        string Truth(int size) => rng.Next(4) == 0 ? $"s {One("<", ">=")} {Number(size)}" : $"{One("all", "any")}({Vector(size)} {One("<", "<=", ">", ">=")} {(rng.Next(3) == 0 ? One("0", "s", "1") : Vector(size))})";
+
+        public Body Make() {
+            whole = rng.Next(3) == 0;
+            var (group, kinds) = whole ? One(("signed", new[] { Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128 }), ("i32, i64", [Kind.I32, Kind.I64])) : One(("fraction", new[] { Kind.Fixed64, Kind.Unit64, Kind.Float32 }), ("fixed64, float32", [Kind.Fixed64, Kind.Float32]));
+            var least = rng.Next(1, 4);
+            var most = rng.Next(least, 5);
+            var parts = new List<(string Name, string Type)> { ("a", "TxN"), ("b", "TxN"), ("s", "T") };
+            if (!whole) parts.Add(("o", "unit(T)xN"));
+            var (gives, value) = rng.Next(3) switch { 0 => ("TxN", Vector(rng.Next(1, 5))), 1 => ("bool", Truth(rng.Next(1, 4))), _ => ("T", Number(rng.Next(1, 5))) };
+            var does = rng.Next(3) switch {
+                0 => $"{{ let q = {Vector(2)} return {(gives == "TxN" ? $"max(q, {value})" : gives == "T" ? $"sum(q) * {value}" : $"all(q <= a) or {value}")} }}",
+                1 when gives == "TxN" => $"{{ if {Truth(1)} {{ return {Vector(1)} }} return {value} }}",
+                _ => $"{{ return {value} }}",
+            };
+            return new(string.Join(", ", parts.Select(p => $"{p.Name}: {p.Type}")), gives, does, $"T in {group}, N in {(least == most || rng.Next(2) == 0 ? $"{least}..={most}" : $"{least}..{most + 1}")}", [.. kinds.SelectMany(k => Enumerable.Range(least, most - least + 1).Select(n => new Choice(k, n)))], [.. parts]);
+        }
+    }
+
+    static string Code(Compiled c) => string.Concat(c.Modules.Values.Single().Pir!.Functions.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
+
+    /// <summary>Returns the versions that the diagnostics name.</summary>
+    static HashSet<Choice> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => d.Message.For switch {
+        null or { All: true } => body.Choices,
+        { Parameter: "T" } of => body.Choices.Where(k => of.Types.Contains(k.Kind.Name)),
+        { Parameter: "N" } of => body.Choices.Where(k => of.Types.Contains($"{k.Lanes}")),
+        { } of => body.Choices.Where(k => of.Types.Contains(Lanes(k.Kind.Name, k.Lanes))),
+    })];
+
+    public static void Check(Random rng, int seed, int functions) {
+        var (same, refused, crossed) = (0, 0, 0);
+        const string G = "fn g(a: TxN) -> T where T in i8, i16, i32, i64, i128, fixed64, unit64, float32, N in 1..=4 { return sum(max(min(a, 1), 0) / 4) }";  // The processor has no `min` for `u64x4`.
+        for (var n = 0; n < functions; n++) {
+            var body = new Maker(rng).Make();
+            var f = $"fn f({body.Takes}) -> {body.Gives}";
+            var written = $"{G}\n{f} where {body.Group} {body.Does}\n";
+            void Same(bool holds, string words) => Assert.True(holds, $"seed {seed}: {words}\n{written}");
+            string ByHand(Choice k) => $"{By(k, G[..G.IndexOf(" where", StringComparison.Ordinal)] + G[G.IndexOf(" {", StringComparison.Ordinal)..])}\n{By(k, $"{f} {body.Does}")}";
+            string Called(Choice k, string name) => By(k, $"fn c({body.Takes}) -> {body.Gives} {{ return {name}({string.Join(", ", body.Parameters.Select(p => $"{p.Name} = {p.Name}"))}) }}");
+            var hand = body.Choices.ToDictionary(k => k, k => FrontLaws.Compile($"raw module M\n{ByHand(k)}\n{Called(k, "f")}\n"));
+            var right = body.Choices.Where(k => hand[k].Succeeded).ToList();
+            var all = FrontLaws.Compile($"raw module M\n{written}");
+            var told = all.Succeeded ? [] : Refused(all, body);
+            Same(told.SetEquals(body.Choices.Except(right)), $"by hand it is wrong for {Names(body.Choices.Except(right))}, and with lanes for {Names(told)}: {string.Join('\n', all.Diagnostics)}\n{string.Join('\n', hand.Values.SelectMany(h => h.Diagnostics).Take(2))}");
+            refused += body.Choices.Length - right.Count;
+            if (right.Count < body.Choices.Length) {
+                continue;
+            }
+            foreach (var k in right) {
+                var called = FrontLaws.Compile($"raw module M\n{written}{Called(k, "f")}\n");
+                Same(called.Succeeded, $"called for {k.Name}: {string.Join('\n', called.Diagnostics)}");
+                var (a, b) = (Code(called).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal), Code(hand[k]));
+                if (!a.Contains("@g(", StringComparison.Ordinal)) {
+                    b = string.Concat(hand[k].Modules.Values.Single().Pir!.Functions.Where(x => x.Name != "g").OrderBy(x => x.Name, StringComparer.Ordinal).Select(x => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { x }))));
+                }
+                Same(a == b, $"for {k.Name} it comes to other code than by hand:\n{a}\n{b}");
+                same++;
+                if (PType.Of(k.Kind).Width < 128) {
+                    Digest Image(string one, string two) {
+                        var c = FrontLaws.Compile($"module K\nexport {one}\nexport {two}\nmodule M\nimport K\nexport {Called(k, "K.f")}\n");
+                        Same(c.Succeeded, $"called for {k.Name} from another module: {string.Join('\n', c.Diagnostics)}");
+                        return c.Modules["M"].Image;
+                    }
+                    var (one, two) = (written.Split('\n'), ByHand(k).Split('\n'));
+                    Same(Image(one[0], one[1]) == Image(two[0], two[1]), $"for {k.Name} another module that calls it has another image than by hand");
+                    crossed++;
+                }
+            }
+        }
+        Assert.True(same > functions, $"seed {seed}: only {same} versions of {functions} functions were accepted");
+        Console.WriteLine($"front/formulas: {functions} functions over lanes matched {same} written out ({crossed} cross-module) and {refused} rejected versions");
+
+        static string Names(IEnumerable<Choice> of) => string.Join(", ", of.Select(k => k.Name).Order(StringComparer.Ordinal).DefaultIfEmpty("none"));
+    }
+}

@@ -124,8 +124,8 @@ public sealed partial class ReferencePages {
         Say(Words.Said(p.Syntax));
         var effects = p.Face?.Exports.ToDictionary(e => e.Name, e => Does(e.Effect), StringComparer.Ordinal) ?? [];
         foreach (var g in p.Face?.Generics ?? Seq<InterfaceGeneric>.Empty) {
-            var does = g.Versions.GroupBy(v => Does(v.As.Effect), v => v.Kind.Name).ToList();
-            effects[g.Name] = does is [var one] ? one.Key : string.Join("; ", does.Select(d => $"for {string.Join(" and ", d)} {d.Key}"));
+            var does = g.Versions.GroupBy(v => Does(v.As.Effect), v => v.Choice.Kind.Name).Select(d => (d.Key, Types: d.Distinct().ToList())).ToList();
+            effects[g.Name] = does is [var one] ? one.Key : string.Join("; ", does.Select(d => $"for {string.Join(" and ", d.Types)} {d.Key}"));
         }
         var alike = effects.Values.Distinct().Count() == 1 && effects.Count > 1;
         Say(alike ? $"Every listed export with effect information {effects.Values.First()}." : "");
