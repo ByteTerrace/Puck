@@ -40,7 +40,7 @@ world Hall {
 }
 ```
 
-The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
+The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. A function gets a value and gives a value back, and the tick assigns it: `eye = Springs.follow2(s = eye, ...)`. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Where nothing around it does, a whole number is an `i32` and a decimal a `fixed64`; in a pass, in a function that only passes call and in one that takes or gives `float32` and no fixed number, a decimal is a `float32`. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
@@ -130,6 +130,8 @@ tick {
 
 - **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `unit64`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
+  In either order a bare decimal takes the other number’s lane type (`fixed64`, `fixed32`, `unit64` or `float32`, refused beside whole numbers), except that a `unit64` factor takes a `fixed64` partner when the product is required to be `fixed64`.
+  Bare whole numbers follow the same rule and also take whole types. With no type given, a decimal or a vector anywhere among bare operands gives them the fractional default.
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order. A function may reuse state field names for parameters and locals
@@ -183,9 +185,9 @@ tick {
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
 - At `|x| ≥ 11,863,283.203033447265625`, `fixed64` holds `x * x` at its maximum, while `Vectors.within` compares and `Vectors.distance` takes the root using full-width squares.
-- **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
-  exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
-  Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
+- **Rates.** For `fall: Rates.Rate` in state, `fall = Rates.step(rate = fall, per_second = speed, hz = 60)` gives steps `fall.step` that
+  add up to exactly `speed` in 60 ticks from zero; `step2`, `step3` and `turn` do so in the plane, in space and in turns.
+  Give the same positive tick count each time (zero acts as one). Start again from zeros when resetting the quantity or changing the time base.
 - `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
@@ -351,7 +353,9 @@ entry(args: ptr) -> u32 {
 ### 6 · Arrays in state and references in node code
 
 `[T; N]` holds N elements in state layout. T may be a number, vector, bool, enum, set, struct or another array.
-An array, or a struct containing one, stays in place. Its only default is all bytes zero, written `= 0` or omitted.
+An array, or a struct containing one, stays in place. Its only default is what its elements and members begin as, all bytes zero where they say nothing: omit it, or write `= 0` for the zeros.
+A struct says what a member begins as where zero is wrong for it: `struct Place { at: fixed64x3 = (0, 0, 0) turn: unit64x4 = (0, 0, 0, 1) }`. Then `Place(at = p)` may leave the
+other out, a state field whose members all have one needs no default, and every element of an array begins so, as does one that an edit adds. `stack` gives zeros, so it refuses such a struct.
 Arrays of one type, and structs that hold some, copy by `a = b` and compare by `==` and `!=` wherever they lie, views whose types say that
 length among them (§11): `plan.name = stick`, `own = data[0..32] else { return }`, `row.identity = identity`. What has a view or a stream
 in it is not copied so, and what has a float, a vector, an address or a gap in it is not compared. No array is a value otherwise: none is

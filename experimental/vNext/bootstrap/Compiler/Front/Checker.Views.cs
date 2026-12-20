@@ -429,6 +429,9 @@ public sealed partial class Checker {
         if (element.IsBroken) {
             return UnknownValue;
         }
+        if (element.BeginsApart) {
+            return Bad("A003", first.Span, $"a buffer is zeros, and {element} begins otherwise; keep it in state, or as a value", Stand(s.Span, "0"));
+        }
         // As in state, check every member, even inside nested arrays.
         if (named is null && where != Where.Shader && element.Parts.All(p => !p.IsFloat && p.Kind != Kind.Ptr)) {
             current.Effect |= Effect.Sim;

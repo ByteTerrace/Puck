@@ -62,7 +62,12 @@ public static class Restore {
             case StructType st: {
                 var (_, _, offsets) = Measure.Struct(st, rule);
                 for (var i = 0; i < st.Fields.Count; i++) {
-                    Walk(rule, st.Fields[i].Type, b, at + offsets[i], covered, defaults);
+                    var field = st.Fields[i];
+                    try {
+                        Walk(rule, field.Type, b, at + offsets[i], covered, defaults);
+                    } catch (Refusal r) when (r.Code == "LAY10") {
+                        throw new Refusal(r.Code, $"field '{field.Name}': {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}" };
+                    }
                 }
                 break;
             }

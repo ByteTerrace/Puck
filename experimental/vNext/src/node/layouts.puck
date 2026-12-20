@@ -70,17 +70,38 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   v.image = r.rest
   var end: u64 = 0
   for i in 0..v.runs bound 4294967295 {
-    let offset = u64(Reader.word(r = &r))
-    let bytes = u64(Reader.word(r = &r))
-    Reader.skip(r = &r, count = bytes)
+    let run = default_run(r = &r)
     if r.cut { return Refusals.Why.layout_cut }
-    if bytes == 0 or offset + bytes > u64(v.bytes) or (i > 0 and offset <= end) { return Refusals.Why.default_run }
-    end = offset + bytes
+    let first = u64(run.offset) + length(run.text)
+    if length(run.text) == 0
+        or run.count == 0
+        or first + u64(run.count - 1) * u64(run.stride) > u64(v.bytes)
+        or (i > 0 and u64(run.offset) <= end) {
+      return Refusals.Why.default_run
+    }
+    end = first
   }
   return if length(r.rest) != 0 then Refusals.Why.layout_rest else Refusals.Why.none
 }
 
 struct Field { key: [u8] type: u32 offset: u32 }
+
+// Bytes of the default image that are not zero, and how often they stand: an array of what does not begin as zeros says its first element.
+struct Run { offset: u32 count: u32 stride: u32 text: [u8] }
+
+fn default_run(r: &Reader.Cursor) -> Run {
+  let offset = Reader.word(r = &r)
+  let bytes = Reader.word(r = &r)
+  let often = bytes >> 31 != 0
+  let count = if often then Reader.word(r = &r) else 1
+  let stride = if often then Reader.word(r = &r) else 0
+  return Run(
+    offset = offset,
+    count = count,
+    stride = stride,
+    text = Reader.skip(r = &r, count = u64(bytes & 0x7FFFFFFF)),
+  )
+}
 
 fn field(r: &Reader.Cursor) -> Field {
   let key = Reader.string(r = &r)
@@ -233,8 +254,11 @@ export fn defaults(v: &Layout, block: &[u8], world: [u8], instance: [u8]) -> boo
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = v.image)
   for i in 0..v.runs bound 4294967295 {
-    let to = block[Reader.word(r = &r)..] else { return false }
-    Views.copy(to = to, from = Reader.skip(r = &r, count = u64(Reader.word(r = &r))))
+    let run = default_run(r = &r)
+    for k in 0..run.count bound 4294967295 {
+      let to = block[u64(run.offset) + u64(k) * u64(run.stride)..] else { return false }
+      Views.copy(to = to, from = run.text)
+    }
   }
   let types = v.types
   let w = stack(Walk)

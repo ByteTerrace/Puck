@@ -43,7 +43,10 @@ public abstract record Ty {
     public sealed record Maybe(Ty Of) : Ty { public override string ToString() => $"{Of}?"; }
 
     /// <summary>A struct's member. Its name is its identity in state that outlives an edit (spec/layout.md §5).</summary>
-    public sealed record Member(string Name, Ty Type, Seq<string> Was);
+    public sealed record Member(string Name, Ty Type, Seq<string> Was) {
+        /// <summary>What it begins as, leaf by leaf, where the struct says so.</summary>
+        public Seq<Seq<UInt128>>? Start { get; init; }
+    }
 
     /// <summary>
     /// A struct. <see cref="Home"/> is the module that declares it: empty in that module itself, null for one of the
@@ -117,6 +120,13 @@ public abstract record Ty {
     };
 
     /// <summary>Arrays and streams live in memory and cannot be copied as values.</summary>
+    /// <summary>Whether a value of it may be left out, since each part says what it begins as.</summary>
+    public bool Begins => this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
+    /// <summary>Whether it begins as anything but zeros.</summary>
+    public bool BeginsApart => this is Record r ? r.Members.Any(m => m.Start is { } s ? s.Any(l => l.Any(x => x != 0)) : m.Type.BeginsApart) : this is Array a && a.Element.BeginsApart;
+    /// <summary>What a value of it begins as, leaf by leaf: what its members say, and zero where nothing does.</summary>
+    public IEnumerable<Seq<UInt128>> Starts => this is Record r ? r.Members.SelectMany(m => m.Start ?? m.Type.Starts) : Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
+
     public bool InPlace => this == Stream || this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
 
     public bool HoldsStream => this == Stream || (this is Record r && r.Members.Any(m => m.Type.HoldsStream));

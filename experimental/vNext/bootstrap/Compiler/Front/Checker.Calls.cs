@@ -288,18 +288,27 @@ public sealed partial class Checker {
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
             bad |= parts[i]!.Type.IsUnknown;
         }
+        for (var i = 0; i < parts.Length; i++) {
+            if (parts[i] is null && (r.Members[i].Start is not null || r.Members[i].Type.Begins)) {
+                parts[i] = Began(r.Members[i].Type, new(r.Members[i].Start ?? r.Members[i].Type.Starts));
+            }
+        }
         var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null).Select(i => r.Members[i]).ToList();
         if (missing.Count > 0) {
             var list = s.Child(SyntaxKind.Arguments)!.Value;
             return Bad("T021", s.Span, $"{r} needs a value for {string.Join(", ", missing.Select(m => $"'{m.Name}'"))}",
                 Insert(list.Span.End - 1, (args.Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}"))));
         }
-        if (args.Zip(r.Members).FirstOrDefault(p => p.First.Name != p.Second.Name) is { First.Name: not null } wrong) {
+        if (args.Zip(r.Members.Where(m => args.Any(a => a.Name == m.Name))).FirstOrDefault(p => p.First.Name != p.Second.Name) is { First.Name: not null } wrong) {
             return Bad("T033", wrong.First.Node.Span, $"{r} takes '{wrong.Second.Name}' here and '{wrong.First.Name}' elsewhere; its members stand in the order it declares: {string.Join(", ", r.Members.Select(m => m.Name))}",
                 Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
         }
         return bad ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
     }
+
+    /// <summary>The constant that a type begins as.</summary>
+    static Expr Began(Ty type, Queue<Seq<UInt128>> leaves) => type is Ty.Record r ? new Build(r, r.Members.Select(m => Began(m.Type, leaves)).ToArray())
+        : leaves.Dequeue() is var lanes ? new Literal(type, lanes) { Range = lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)) } : null!;
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
         var need = BuiltIns.GetValueOrDefault(name, 1);
@@ -606,6 +615,10 @@ public sealed partial class Checker {
 
     Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
+        if (Flexible(x)) {
+            Syntax? typed = !Flexible(lo) ? lo : !Flexible(hi) ? hi : null;
+            want = typed is null ? want ?? BareType(x, lo, hi) : ElementOf(Probe(typed.Value));
+        }
         var value = Bind(x, want);
         if (value.Type.IsUnknown) {
             return value;
@@ -614,8 +627,7 @@ public sealed partial class Checker {
             return Bad("T006", x.Span, $"clamp takes numbers, and this is {value.Type}", Replace(s.Span, x.Text));
         }
         Expr Edge(Syntax e) {
-            var single = e.Kind != SyntaxKind.Group || e.Nodes.Count == 1;
-            var edge = Bind(e, single ? new Ty.Plain(t.Element) : value.Type);
+            var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
             return edge.Type.Pir == t.Element && t.IsVector ? Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range }) : Coerce(edge, value.Type, e.Span);
         }
         var (low, high) = (Edge(lo), Edge(hi));
