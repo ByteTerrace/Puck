@@ -183,7 +183,8 @@ public sealed class Zen2 {
         (3, 0x00) => new(6, F12, Into | Uses.Vectors, 2, 2),
         (3, 0x0F) => new(1, F12, Packs),
         (3, 0x16) => new(4, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector, 2, 2),
-        (3, 0x22) => new(6, F12, Both | Uses.RegVector, 2, 2),
+        // pinsrd: 4 from the general register (3 the move, 1 the insert), as the Deck measured in chains (deck-clock d748610689); uops.info gives only "at most 6".
+        (3, 0x22) => new(4, F12, Both | Uses.RegVector, 2, 2),
         (3, 0x38) => new(1, F2, Packs),
         (3, 0x39) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.Vectors),
         (3, 0x44) => new(4, F01, Packs, 6, 4),
