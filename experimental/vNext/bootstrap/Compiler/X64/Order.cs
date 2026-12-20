@@ -3,13 +3,14 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Puts operations in another order where a function has more values alive than there are registers: each result is made whole, with all that only it
-/// needs, before the next one begins. A vector's step is one operation for each lane, so its lanes come out side by side, and a long formula
-/// holds what it works on for all of them at once; lane after lane it holds one lane's (the depth first order of Sethi and Ullman, 1970, over
-/// the graph that a stretch without jumps is). The processor runs what is ready in either order.
+/// Reorders pure straight-line stretches depth-first (Sethi and Ullman, 1970) to reduce live-register pressure when spills occur.
 /// </summary>
+/// <remarks>
+/// Vector operations emit one lane after another and interleave their intermediates, keeping all lanes live across long formulas;
+/// depth-first scheduling completes one result and its private operands before starting the next. Out-of-order CPUs execute either order.
+/// </remarks>
 static class Order {
-    /// <summary>The operations in that order, or null where it is the one they have.</summary>
+    /// <summary>Returns a reordered copy of <paramref name="f"/>'s operations, or <see langword="null"/> if the order is unchanged.</summary>
     public static List<Operation>? Run(MachineFunction f) {
         var made = new List<Operation>(f.Operations.Count);
         var moved = false;
@@ -31,13 +32,13 @@ static class Order {
         return moved ? made : null;
     }
 
-    /// <summary>Whether an operation only gives registers from registers and from what memory holds: no jump, no write, and no flag that another one waits for.</summary>
+    /// <summary>Returns whether <paramref name="o"/> is pure and flag-independent enough to reorder within a basic-block stretch.</summary>
     static bool Moves(Operation o) => !o.KeepCarry && o.Defines.Length > 0
         && o.Code is Code.Arith or Code.Unary or Code.Compare or Code.Select or Code.Convert or Code.Load or Code.Address or Code.AddressOf or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum or Code.Packed;
 
     static bool Stretch(MachineFunction f, int from, int to, List<Operation> made) {
         var ops = f.Operations;
-        // Choices by one condition stay together, for only the first of them compares. Each piece of the stretch begins here.
+        // Keep adjacent Select ops sharing a comparison grouped so only the first emits cmp/test.
         var starts = new List<int>();
         for (var i = from; i < to; i++) {
             if (i == from || !Together(ops[i - 1], ops[i])) {
@@ -64,7 +65,7 @@ static class Order {
                         readers.Add(n);
                     }
                 }
-                // In node code other threads can see in which order memory is read (spec/pir.md §3.4).
+                // Preserve memory-read order in node code where other threads may observe it (spec/pir.md §3.4).
                 if (f.Ordered && (ops[i].Code == Code.Load || ops[i].Uses.Any(u => u.IsMemory))) {
                     if (looked is { } before && before != n) {
                         mine.Add(before);
@@ -72,7 +73,7 @@ static class Order {
                     looked = n;
                 }
                 foreach (var d in ops[i].Defines) {
-                    // What it overwrites was made and read before.
+                    // Preserve WAW and WAR register dependencies against prior writers and readers.
                     if (gave.TryGetValue(d, out var by) && by != n) {
                         mine.Add(by);
                     }
@@ -86,7 +87,7 @@ static class Order {
         }
         var (done, moved, open) = (new bool[count], false, new Stack<(int Piece, IEnumerator<int> Needs)>());
         var next = 0;
-        // First what nothing here reads, each with all it needs; then what is left, which only gives way to what came later.
+        // Schedule roots (unused within the stretch) depth-first, then any remaining pieces ordered only by WAW/WAR edges.
         foreach (var root in Enumerable.Range(0, count).Where(n => !wanted[n]).Concat(Enumerable.Range(0, count)).ToArray()) {
             if (!done[root]) {
                 done[root] = true;

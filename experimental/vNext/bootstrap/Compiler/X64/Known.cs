@@ -2,16 +2,16 @@ using System.Collections.Immutable;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>A value as far as it is known: so far past something that nobody knows, or a number, which is past <see cref="Number"/>.</summary>
+/// <summary>Symbolic value representing <c>Of + By</c> relative to an unknown base ID, or an immediate constant when <see cref="Of"/> is <see cref="Number"/>.</summary>
 public readonly record struct Past(long Of, long By) {
     public const long Number = 0;
     public bool IsNumber => Of == Number;
     public static implicit operator Past(long number) => new(Number, number);
 }
 
-/// <summary>A compare that stands in the flags, and where a jump asks for it.</summary>
+/// <summary>Pending flag comparison operands and operand width for resolving conditional jumps.</summary>
 public readonly record struct Compared(Past Left, Past Right, bool Wide) {
-    /// <summary>Whether the condition of an opcode holds; null where that is not known.</summary>
+    /// <summary>Evaluates the conditional jump condition code in <paramref name="opcode"/>, or returns <see langword="null"/> if indeterminate.</summary>
     public bool? Holds(int opcode) {
         if (Left.Of != Right.Of) {
             return null;
@@ -26,15 +26,15 @@ public readonly record struct Compared(Past Left, Past Right, bool Wide) {
 }
 
 /// <summary>
-/// What the registers and the words of the stack hold on the way through machine code, as far as constants, copies and steps tell it: so one
-/// address is told from another, and a loop's turns are counted by the length that a caller gave.
+/// Tracks symbolic values of registers, stack-frame words, and CPU flags through decoded machine code to alias-separate
+/// addresses and bound loop trip counts from caller-supplied constants.
 /// </summary>
 public sealed class Known {
     const int Rsp = (int)Gpr.Rsp;
     const long Stack = 1 + Rsp, Words = 1L << 40;
     readonly Past[] registers;
     ImmutableDictionary<long, Past> words;
-    /// <summary>Shared by all ways, so that none names two things alike.</summary>
+    /// <summary>Shared fresh-ID counter across forked states so merged paths never collide on symbolic identities.</summary>
     readonly long[] names;
     public Compared? Flags { get; private set; }
 
@@ -44,7 +44,7 @@ public sealed class Known {
     public Past this[int register] => registers[register];
     Past Nobody() => new(names[0]++, 0);
 
-    /// <summary>Keeps only what both ways know alike.</summary>
+    /// <summary>Joins this state with <paramref name="o"/>, replacing disagreeing registers, stack words, and flags with unknown values.</summary>
     public void Meet(Known o) {
         for (var r = 0; r < 16; r++) {
             registers[r] = registers[r] == o.registers[r] ? registers[r] : Nobody();
@@ -55,7 +55,7 @@ public sealed class Known {
         Flags = Flags == o.Flags ? Flags : null;
     }
 
-    /// <summary>What a call of something that nobody sees leaves: the registers that it may not change.</summary>
+    /// <summary>Applies the caller-visible clobbers and return-address pop of an opaque function call.</summary>
     public void Return() {
         foreach (var r in (ReadOnlySpan<Gpr>)[Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11]) {
             registers[(int)r] = Nobody();
@@ -63,7 +63,7 @@ public sealed class Known {
         (registers[Rsp], Flags) = (registers[Rsp] with { By = registers[Rsp].By + 8 }, null);
     }
 
-    /// <summary>The numbers that a callee takes in registers, by which its time is known again.</summary>
+    /// <summary>Returns the six integer argument registers (<c>rdi</c>, <c>rsi</c>, <c>rdx</c>, <c>rcx</c>, <c>r8</c>, <c>r9</c>) as known constants or unknown markers.</summary>
     public (Past, Past, Past, Past, Past, Past) Arguments {
         get {
             Past Of(Gpr r) => registers[(int)r] is { IsNumber: true } n ? n : new(-1, 0);
@@ -72,8 +72,8 @@ public sealed class Known {
     }
 
     /// <summary>
-    /// What a loop's turn changed since its start is from now on a name of its own, so that the turns to come are gone through as any other
-    /// would be. Gives each name with what it stood for.
+    /// Replaces every register and stack word modified relative to <paramref name="start"/> with a fresh symbolic ID and clears flags,
+    /// returning a map from each new ID to its cell key and pre-widening value.
     /// </summary>
     public Dictionary<long, (long Cell, Past First)> Loosen(Known start) {
         var changed = new Dictionary<long, (long, Past)>();
@@ -96,17 +96,17 @@ public sealed class Known {
         return changed;
     }
 
-    /// <summary>What a register or a word of the stack holds, by the cell that <see cref="Loosen"/> gave.</summary>
+    /// <summary>Returns the current symbolic value for a cell key returned by <see cref="Loosen"/>, or <see langword="null"/> if absent.</summary>
     public Past? Cell(long cell) => cell < 16 ? registers[cell] : words.TryGetValue(cell - Words, out var v) ? v : null;
 
-    /// <summary>Where an instruction's memory lies: past what, by which unknown index, and how far.</summary>
+    /// <summary>Returns the symbolic base ID, packed unknown index/scale key, and constant displacement of <paramref name="i"/>'s memory operand.</summary>
     public (long Of, long Index, long At) Address(in Instruction i) {
         var from = i.Base < 0 ? new(-1, 0) : registers[i.Base];
         var by = i.Index < 0 ? 0 : registers[i.Index];
         return (from.Of, by.IsNumber ? -1 : by.Of << 4 | (uint)i.Scale, from.By + i.Disp + by.By * i.Scale);
     }
 
-    /// <summary>Takes one instruction's effect. <paramref name="f"/> says what it writes.</summary>
+    /// <summary>Updates registers, stack words, and flags for instruction <paramref name="i"/> using its read/write mask <paramref name="uses"/>.</summary>
     public void Run(Instruction i, Uses uses) {
         var (wide, map, opcode) = (i.Wide, i.Map, i.Opcode);
         var general = !uses.HasFlag(Uses.RmVector);

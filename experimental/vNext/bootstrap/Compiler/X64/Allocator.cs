@@ -1,31 +1,36 @@
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Where a virtual register lives for its whole life: a register, or an 8-byte slot of the frame. A packed vector takes
-/// two or four, and the number is the lowest one's in memory, so it is the last.
+/// Final assignment of a virtual register: a physical register, or an 8-byte stack slot.
 /// </summary>
+/// <remarks>
+/// For spilled packed vectors (2 or 4 contiguous 8-byte slots), <see cref="Number"/> is the highest slot index,
+/// corresponding to the lowest memory address below <c>rbp</c>.
+/// </remarks>
 public readonly record struct Home(bool InRegister, int Number);
 
 /// <summary>
-/// Linear-scan register allocation (Poletto and Sarkar, TOPLAS 1999) over live ranges that have holes (Wimmer and Franz, <i>Linear Scan
-/// Register Allocation on SSA Form</i>, CGO 2010), without splitting: a register lives in one place all its life. First the registers a
-/// move joins become one where they are never alive together, the most often run move first (the coalescing of Chaitin, 1982, on ranges),
-/// so what a loop carries, its next value and what it leaves are one register and no move. One that lives across a call takes only a
-/// register calls preserve. When none is free, what is used least for its length goes to the frame, where the emitter reaches it through
-/// x86's memory operands and the scratch registers nothing is given (rax, r10, r11; xmm14 and xmm15). rdx is given where no operation
-/// in the range takes it (<see cref="Emitter.TakesRdx"/>), as the fixed ranges of that paper's section 4 are.
+/// Performs linear-scan register allocation with live-range holes and copy coalescing, without live-range splitting.
 /// </summary>
+/// <remarks>
+/// Combines linear scan (Poletto and Sarkar, TOPLAS 1999) with hole-aware SSA intervals (Wimmer and Franz,
+/// <i>Linear Scan Register Allocation on SSA Form</i>, CGO 2010). Before allocation, moves are coalesced highest-weight first
+/// when intervals do not overlap (Chaitin, 1982), keeping loop-carried values and their updates in one register.
+/// Values live across calls use callee-saved registers. Under pressure, the lowest-weight interval spills to a stack slot
+/// accessed via memory operands or reserved scratch registers (<c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, <c>xmm15</c>).
+/// <c>rdx</c> is modeled as a fixed interval around operations where <see cref="Emitter.TakesRdx"/> is true (Wimmer and Franz, §4).
+/// </remarks>
 public static class Allocator {
     static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx];
-    /// <summary>The registers a call preserves (spec/abi.md §1), but rbp, which is the frame's.</summary>
+    /// <summary>Callee-saved integer registers (spec/abi.md §1), excluding frame pointer <c>rbp</c>.</summary>
     static readonly Gpr[] Preserved = [Gpr.Rbx, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
     const int FloatRegisters = 14;
-    /// <summary>Longer functions are not asked whether another order suits them better: it takes a second allocation.</summary>
+    /// <summary>Operation count above which speculative <see cref="Order.Run"/> rescheduling is skipped to avoid a second allocation.</summary>
     const int Reordered = 8192;
 
     /// <summary>
-    /// When a register, or several that became one, holds a value: ranges in order, each from a time to the one before another. The
-    /// operation n reads at 2n and writes at 2n + 1, so a result may take the register of an operand that ends there.
+    /// Live range for a virtual register (or coalesced group) as sorted half-open intervals <c>[From, To)</c>.
+    /// Operation <c>n</c> reads at <c>2n</c> and defines at <c>2n + 1</c>, allowing a definition to reuse a dying operand's register.
     /// </summary>
     sealed class Interval(int register) {
         public int Register { get; } = register;
@@ -34,12 +39,12 @@ public static class Allocator {
         public int End => Ranges[^1].To;
         public double Uses { get; set; }
         public bool CrossesCall { get; set; }
-        /// <summary>Registers it would save a move by taking: an argument's place, or the one it is copied from.</summary>
+        /// <summary>Preferred physical registers that avoid moves (ABI parameter/argument locations).</summary>
         public List<int> Hints { get; } = [];
         public List<int> Copies { get; } = [];
         public double Weight => Uses / (End - Start);
 
-        /// <summary>Adds a range before all the others, or that runs into the first. Until <see cref="Finish"/> they are last first.</summary>
+        /// <summary>Prepends or merges <c>[from, to)</c>. Ranges remain in descending order until <see cref="Finish"/> reverses them.</summary>
         public void Open(int from, int to) {
             if (Ranges.Count > 0 && Ranges[^1].From <= to) {
                 Ranges[^1] = (Math.Min(from, Ranges[^1].From), Math.Max(to, Ranges[^1].To));
@@ -48,7 +53,7 @@ public static class Allocator {
             }
         }
 
-        /// <summary>The first range begins here, where its value is made; a value nothing reads still needs its place.</summary>
+        /// <summary>Starts the interval at definition point <paramref name="at"/> so unused definitions still receive an assignment.</summary>
         public void Begin(int at) {
             if (Ranges.Count > 0 && Ranges[^1].From <= at && at < Ranges[^1].To) {
                 Ranges[^1] = (at, Ranges[^1].To);
@@ -75,7 +80,7 @@ public static class Allocator {
             return false;
         }
 
-        /// <summary>Takes in one that is never alive with it.</summary>
+        /// <summary>Merges non-overlapping interval <paramref name="other"/> into this coalesced group.</summary>
         public void Join(Interval other) {
             var all = new List<(int From, int To)>();
             foreach (var r in Ranges.Concat(other.Ranges).OrderBy(r => r.From)) {
@@ -93,11 +98,16 @@ public static class Allocator {
         }
     }
 
-    /// <summary>Where everything lives, and how often a run reaches what lies in the frame.</summary>
+    /// <summary>Register assignments, total spill slot count, saved callee-saved registers, and weighted spill-access cost.</summary>
     public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached);
 
-    /// <summary>Gives each register its place. Where there are too few the operations go into another order (<see cref="Order"/>), if
-    /// at most half as many reaches into the frame are left: the last lane then begins later, and measured on Zen 2 a smaller gain does not make up for that.</summary>
+    /// <summary>
+    /// Assigns physical homes for all virtual registers in <paramref name="f"/>.
+    /// </summary>
+    /// <remarks>
+    /// If spilling occurs and the function is within <see cref="Reordered"/> operations, tries <see cref="Order.Run"/> and keeps it
+    /// only if weighted spill accesses drop by at least half; measured on Zen 2, smaller reductions do not offset delayed lane scheduling.
+    /// </remarks>
     public static Result Allocate(MachineFunction f) {
         var made = Allocated(f);
         if (made.Slots == 0 || f.Operations.Count > Reordered || Order.Run(f) is not { } order) {
@@ -124,9 +134,9 @@ public static class Allocator {
         var homes = new Home[f.IsFloat.Count];
         var slots = 0;
         var saved = new SortedSet<Gpr>();
-        // A SHA round reads xmm0 whatever its operands are, so a function that packs leaves it to the emitter.
+        // Reserve xmm0 for SHA round instructions whenever the function uses packed vectors.
         var floats = f.Slots.Exists(s => s > 1) ? Enumerable.Range(1, FloatRegisters - 1).ToArray() : [.. Enumerable.Range(0, FloatRegisters)];
-        // What the operations hold of rdx for themselves is worth more than any value.
+        // Fixed interval marking instructions that implicitly clobber rdx.
         var taken = new Interval(-1) { Uses = double.PositiveInfinity };
         for (var i = f.Operations.Count - 1; i >= 0; i--) {
             if (Emitter.TakesRdx(f.Operations[i])) {
@@ -137,7 +147,7 @@ public static class Allocator {
         int[] preserved = [.. Preserved.Select(r => (int)r)], all = [.. Volatile.Select(r => (int)r), .. preserved];
         Home Spilled(int register) => new(false, (slots += f.Slots[register]) - 1);
         foreach (var isFloat in new[] { false, true }) {
-            // What each register holds now or will hold again, after a hole.
+            // Intervals currently occupying or later re-occupying each physical register (for hole checks).
             var held = new List<Interval>[16];
             foreach (var r in isFloat ? floats : all) {
                 held[r] = [];
@@ -156,7 +166,7 @@ public static class Allocator {
                     Take(wanted.Where(free.Contains).Append(free[0]).First());
                     continue;
                 }
-                // The register whose holders are worth least, all that stand in the way of this one together.
+                // Pick the register whose overlapping occupants have the smallest combined spill weight.
                 var (least, register) = (i.Weight, -1);
                 foreach (var r in allowed) {
                     var worth = held[r].Where(i.Meets).Sum(h => h.Weight);
@@ -189,7 +199,7 @@ public static class Allocator {
         return new Result(homes, slots, [.. saved], intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && !homes[i.Register].InRegister).Sum(i => i.Uses));
     }
 
-    /// <summary>Which register each one became: itself, or the one it was joined to.</summary>
+    /// <summary>Coalesces non-overlapping copy pairs in descending weight order, returning each register's union-find representative.</summary>
     static int[] Joined(MachineFunction f, Interval[] intervals, List<(int To, int From, double Weight)> moves) {
         var one = Enumerable.Range(0, intervals.Length).ToArray();
         int Of(int r) {
@@ -213,12 +223,12 @@ public static class Allocator {
 
     // ---- liveness
 
-    /// <summary>Each register's interval, and every move from one to another with how often it runs.</summary>
+    /// <summary>Computes liveness intervals for all virtual registers and weighted copy-move pairs for coalescing.</summary>
     static (Interval[] Intervals, List<(int To, int From, double Weight)> Moves) Intervals(MachineFunction f) {
         var ops = f.Operations;
         var count = f.IsFloat.Count;
         var intervals = Enumerable.Range(0, count).Select(i => new Interval(i)).ToArray();
-        // Blocks: each starts at a label or after a jump.
+        // Partition operations into basic blocks starting at labels or after terminators.
         var starts = new List<int> { 0 };
         for (var i = 0; i < ops.Count; i++) {
             if (i > 0 && (ops[i].Code == Code.Label || ops[i - 1].Code is Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Fault) && starts[^1] != i) {
@@ -242,7 +252,7 @@ public static class Allocator {
                 yield return b + 1;
             }
         }
-        // Backward dataflow to a fixed point (Aho et al. §9.2.5), over bit sets.
+        // Backward iterative liveness dataflow (Aho et al. §9.2.5) over 64-bit word bitsets.
         var words = (count + 63) / 64;
         var (gen, kill) = (Sets(blocks, words), Sets(blocks, words));
         var (liveIn, liveOut) = (Sets(blocks, words), Sets(blocks, words));
@@ -272,7 +282,7 @@ public static class Allocator {
                 }
             }
         }
-        // A block inside n loops counts its uses 8^n times: loops are the jumps that go back.
+        // Approximate loop nesting via back edges; weight uses by 8^depth (clamped at 8^6).
         var depth = new int[blocks];
         for (var b = 0; b < blocks; b++) {
             foreach (var n in Next(b).Where(n => n <= b)) {
@@ -351,7 +361,7 @@ public static class Allocator {
                 }
                 break;
             case Code.Arith or Code.Accumulate or Code.Unary or Code.Convert or Code.Packed:
-                // Each word of a result where that word of the first operand was: two operands of one word have one, and two pairs two.
+                // Hint each output word to reuse the same register as the corresponding input word (1 word for scalars, 2 for pairs).
                 for (var i = 0; i < op.Defines.Length && (i == 0 || op.Uses.Length == 4); i++) {
                     if (i < op.Uses.Length && op.Uses[i].IsRegister) {
                         intervals[op.Defines[i]].Copies.Add(op.Uses[i].Register);
