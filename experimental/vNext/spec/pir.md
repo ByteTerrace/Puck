@@ -68,7 +68,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = push block.member : T` | load member of the entry's push block |
 | `%x = shown %i` | word `%i` (`u32`) of the [snapshot](frame.md#3-what-a-shader-reads) in a stage entry |
 | `%r = call @f(%a) -> (T)` | function call ([GPU restrictions](frame.md#2-the-gpu-subset)) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen branch yields the results. Only a resultless `if` can omit `else`. |
+| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen branch yields the results. Only a resultless `if` can omit `else`. `if guessed %c` says that the data may choose either branch, `if mostly %c` that the first nearly always runs. Both count only for the [estimated time](budget.md#2-the-plans-budget-section). |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | bounded loop (§3.1) |
 | `discard` | ends a fragment without a colour: alone before the `yield` of an `if` in a fragment entry that has no results and no `else` (`PIR05`) |
 

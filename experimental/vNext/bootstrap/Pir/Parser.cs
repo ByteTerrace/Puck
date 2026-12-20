@@ -632,6 +632,7 @@ public sealed class Parser {
                 return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray());
             }
             case "if": {
+                var answers = Accept("guessed") ? Answers.Guessed : Accept("mostly") ? Answers.Mostly : Answers.Learnt;
                 var c = Use();
                 var types = Peek.Text == "->" ? Arrow() : [];
                 var then = Region([], out _);
@@ -643,7 +644,7 @@ public sealed class Parser {
                     throw Bad(op.Line, op.Column, $"{results.Count} result types after the if", $"{types.Count}");
                 }
                 var defs = results.Select((t, i) => Define(t, types[i])).ToArray();
-                return new If(defs, c, new Region(Seq<Value>.Empty, then), els is null ? null : new Region(Seq<Value>.Empty, els));
+                return new If(defs, c, new Region(Seq<Value>.Empty, then), els is null ? null : new Region(Seq<Value>.Empty, els)) { Answers = answers };
             }
             case "loop": {
                 Token? index = null;

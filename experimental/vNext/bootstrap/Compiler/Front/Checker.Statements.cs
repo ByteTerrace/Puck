@@ -996,7 +996,7 @@ public sealed partial class Checker {
             otherwise = Else(s.Nodes[2], result);
         }
         flow = Flow.Join(afterThen, flow);
-        return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise);
+        return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise) { Guessed = Branch.ByData(condition) };
     }
 
     /// <summary>Checks an <c>else</c> branch (either a block or a chained <c>if</c> with its prerequisite statements).</summary>
@@ -1200,7 +1200,7 @@ public sealed partial class Checker {
             // The final arm is guaranteed to match one of the remaining exhaustive variants.
             var rest = arms[^1].Body;
             for (var i = arms.Count - 2; i >= 0; i--) {
-                rest = new Statement[] { new Branch(arms[i].Numbers.Select(n => (Expr)Is(n)).Aggregate((a, b) => new Logic(false, a, b)), arms[i].Body, rest) };
+                rest = new Statement[] { new Branch(arms[i].Numbers.Select(n => (Expr)Is(n)).Aggregate((a, b) => new Logic(false, a, b)), arms[i].Body, rest) { Guessed = true } };
             }
             return rest;
         }
@@ -1213,7 +1213,7 @@ public sealed partial class Checker {
                 return one(from);
             }
             var half = (from + to) / 2;
-            return new Statement[] { new Branch(below(half), Halved(from, half, below, one), Halved(half, to, below, one)) };
+            return new Statement[] { new Branch(below(half), Halved(from, half, below, one), Halved(half, to, below, one)) { Guessed = true } };
         }
         var find = Halved(0, all.Count, i => new Comparison(Cmp.Lt, number, Constant(of.Number, all[i].Number)),
             i => new Statement[] { new Branch(Is(all[i].Number), new Statement[] { At(all[i].Arm) }, Seq<Statement>.Empty) });
