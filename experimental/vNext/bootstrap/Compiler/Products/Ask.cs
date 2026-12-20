@@ -55,8 +55,8 @@ public sealed partial class ReferencePages {
     /// <summary>What a function costs where it runs, with the functions it imports: of an interface's, the dearest that implements it.</summary>
     Cost Priced(Page page, string function) {
         if (!priced.TryGetValue((page, function), out var cost)) {
-            priced.Add((page, function), cost = new(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), function,
-                e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Max(p => Priced(p, e.Symbol).Time)));
+            priced.Add((page, function), cost = new(X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false),
+                e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Max(p => Priced(p, e.Symbol).Time(e.Symbol))));
         }
         return cost;
     }
@@ -90,9 +90,10 @@ public sealed partial class ReferencePages {
                 if (!function.Effect.HasFlag(Pir.Effect.Gpu)) {
                     var cost = made.Priced(n.Page, name!);
                     var of = n.Page.Syntax.Tree.Source;
-                    say($"  At its longest it takes {Told(cost.Time)} on the Steam Deck, by the steps it is made of (spec/budget.md §2). Its dearest lines:");
-                    foreach (var line in cost.Lines().GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => (double)a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
-                        say($"    {line.Time / cost.Time,4:P0}  {Where(n.Page, line.At)}  {of.Text[line.At..].Split('\n')[0].TrimEnd()}");
+                    say($"  At its longest it takes {Told(cost.Time(name!))} on the Steam Deck, by its machine code (spec/budget.md §2). Its dearest lines:");
+                    var lines = cost.Lines(name!);
+                    foreach (var line in lines.GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
+                        say($"    {line.Time / lines.Values.Sum(),4:P0}  {Where(n.Page, line.At)}  {of.Text[line.At..].Split('\n')[0].TrimEnd()}");
                     }
                 }
             }

@@ -73,6 +73,10 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool KeepCarry { get; set; }
     /// <summary>A label that a loop with no other inside it jumps back to.</summary>
     public bool Loops { get; init; }
+    /// <summary>How often a loop runs what follows its label, at most.</summary>
+    public ulong Turns { get; init; }
+    /// <summary>Where in the source the statement starts that this is part of; 0 where that is not known.</summary>
+    public int At { get; set; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>
     public bool Swapped { get; init; }
     /// <summary>A label's number, a buffer's, or an instruction's immediate. The emitter sends a jump on to where the jump it would come to goes.</summary>
@@ -253,7 +257,12 @@ public sealed partial class Selector {
 
     // ---- helpers
 
-    void Add(Operation o) => made.Operations.Add(o);
+    /// <summary>Where the statement starts that is being made into operations.</summary>
+    int statement;
+    void Add(Operation o) {
+        o.At = statement;
+        made.Operations.Add(o);
+    }
     Operand[] Of(Value v) => values[v.Name];
     Operand One(Value v) => values[v.Name][0];
 
@@ -469,6 +478,7 @@ public sealed partial class Selector {
     static Operand Lane(Operand[] v, int k) => v[v.Length == 1 ? 0 : k];
 
     void Instruction(Instr instr) {
+        statement = instr.Mark.At > 0 ? instr.Mark.At : statement;
         if (instr is Compare or Binary or Unary && conditions.Contains(instr.Defines.First().Name)) {
             deferred[instr.Defines.First().Name] = instr;
             return;
@@ -784,7 +794,7 @@ public sealed partial class Selector {
         var leaving = new Queue<Action>();
         var turns = new List<(int At, List<Operand> Given)>();
         if (!once) {
-            Add(new Operation(Code.Label, [], []) { Number = head, Loops = !Rewrite.All(l.Body).Any(i => i is Loop) });
+            Add(new Operation(Code.Label, [], []) { Number = head, Loops = !Rewrite.All(l.Body).Any(i => i is Loop), Turns = l.Bound == 0 ? ulong.MaxValue : (ulong)l.Bound });
         }
         var goesOn = ((Next)l.Body.Body[^1]).While;
         Ending(l.Body, goesOn, Deciding(goesOn), leaving, last => {

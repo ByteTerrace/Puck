@@ -5,95 +5,235 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// The picoseconds of a function's longest path on the Steam Deck (spec/budget.md §2): each step as <see cref="Of(Instr)"/> has it, an if
-/// its dearer arm, a loop its turns, a call the callee.
+/// How long the longest way through a function's machine code takes on the Steam Deck (spec/budget.md §2): <see cref="Zen2"/> runs it, both
+/// ways at each branch, a loop until its turns take alike and then all of them, and a call with what it calls. What it imports takes what its interface says.
 /// </summary>
-public sealed class Cost {
-    readonly Module module;
-    readonly Function function;
-    readonly Func<External, ulong> imports;
-    readonly Dictionary<string, Compiler.Range> ranges = new(StringComparer.Ordinal);
-    readonly HashSet<string> constants = new(StringComparer.Ordinal);
+public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
+    /// <summary>A stretch that only its end leaves, with the stretches that may follow.</summary>
+    sealed record Block(Instruction[] Steps, Form[] Forms, int Jumps, int Falls);
+    sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = []; }
+    sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops);
 
-    public Cost(Module module, string function, Func<External, ulong> imports) {
-        (this.module, this.function, this.imports) = (module, module.Functions.First(f => f.Name == function), imports);
-        foreach (var i in Rewrite.All(this.function.Body)) {
-            if (i is Prove p) {
-                ranges[p.Result.Name] = new(p.Low, p.High);
-            } else if (i is Const { Result.Type.IsFloat: false } c) {
-                var lanes = c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l)).ToList();
-                ranges[c.Result.Name] = new(lanes.Min(), lanes.Max());
-                constants.Add(c.Result.Name);
-            }
+    /// <summary>A way so far: the processor as it stands, and which lines its time went to.</summary>
+    sealed record Way(Zen2 At, Spent? Spent) {
+        public Way Copy() => new(At.Copy(), Spent);
+        public static Way Join(Way? a, Way b) {
+            if (a is null) return b;
+            var later = b.At.Cycles > a.At.Cycles ? b : a;
+            return new(Zen2.Join(a.At, b.At), later.Spent);
         }
     }
+    /// <summary>Cycles that went to a line; or the ones since <see cref="Since"/>, so many times more.</summary>
+    sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
-    public ulong Time => Of(function.Body);
+    readonly Dictionary<int, Graph> graphs = [];
+    readonly Dictionary<int, ulong> known = [];
+    readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
+    const int Returned = -1;
+    /// <summary>Of a callee that is longer than the processor looks ahead, the time is found once.</summary>
+    const ulong Long = 2000;
 
-    /// <summary>The same by the place of each line, where its statement starts.</summary>
-    public Dictionary<int, ulong> Lines() {
-        var lines = new Dictionary<int, ulong>();
-        void Walk(Region r, ulong times, int at) {
-            foreach (var i in r.Body) {
-                at = i.Mark.At > 0 ? i.Mark.At : at;
-                lines[at] = Add(lines.GetValueOrDefault(at), Times(times, i is Loop l ? Times(Turns(l), Turn) : i is If ? Test : Of(i)));
-                if (i is Loop { Body: var body } loop) {
-                    Walk(body, Times(times, Turns(loop)), at);
-                } else if (i is If x) {
-                    Walk(x.Else is { } other && Of(other) > Of(x.Then) ? other : x.Then, times, at);
+    /// <summary>In picoseconds, at the Deck's 3.5 GHz.</summary>
+    public ulong Time(string function) => Picoseconds(Run(function).At.Cycles);
+    static ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / 2000 ? ulong.MaxValue : cycles * 2000 / 7;
+
+    Way Run(string function) => Run(GraphOf(code.Function(function).Offset), new(new(), null), null);
+
+    /// <summary>The same by line, where its statement starts in the source.</summary>
+    public Dictionary<int, double> Lines(string function) {
+        var lines = new Dictionary<int, double>();
+        void Sum(Spent? s, Spent? until, double times) {
+            for (; s is not null && s != until; s = s.Before) {
+                if (s.Again > 0) {
+                    Sum(s.Before, s.Since, times * s.Again);
+                } else {
+                    lines[s.Line] = lines.GetValueOrDefault(s.Line) + times * s.Cycles;
                 }
             }
         }
-        Walk(function.Body, 1, 0);
+        Sum(Run(function).Spent, null, 1);
         return lines;
     }
 
-    ulong Of(Region r) => r.Body.Aggregate(0UL, (sum, i) => Add(sum, Of(i)));
-    static ulong Turns(Loop l) => l.Bound == 0 ? ulong.MaxValue : (ulong)l.Bound;
+    Graph GraphOf(int offset) {
+        if (graphs.TryGetValue(offset, out var known)) return known;
+        var f = code.Functions.First(f => f.Offset == offset);
+        var steps = new List<Instruction>();
+        for (var at = offset; at < offset + f.Size; at = steps[^1].Next) {
+            steps.Add(Instruction.Read(code.Text, at));
+        }
+        var starts = steps.Where(s => s.IsJump).SelectMany(s => new[] { s.Target, s.Next }).Append(offset).ToHashSet();
+        var blocks = new Dictionary<int, Block>();
+        for (var i = 0; i < steps.Count;) {
+            var from = i;
+            while (++i < steps.Count && !starts.Contains(steps[i].At) && !(steps[i - 1].IsReturn || steps[i - 1].IsFault)) { }
+            var last = steps[i - 1];
+            blocks.Add(steps[from].At, new([.. steps[from..i]], Zen2.Of([.. steps[from..i]]), last.IsJump ? last.Target : Returned,
+                last.IsReturn || last.IsFault || last.IsJump && !last.IsConditional || i == steps.Count ? Returned : last.Next));
+        }
+        // Depth first: an edge back to what is still open is a loop's, for our code has no other.
+        var (order, open, done, loops, before) = (new List<int>(), new HashSet<int>(), new HashSet<int>(), new Dictionary<int, Loop>(), new Dictionary<int, List<int>>());
+        var ends = new List<(int Head, int Latch)>();
+        var waiting = new Stack<(int At, bool Left)>([(offset, false)]);
+        while (waiting.TryPop(out var next)) {
+            if (next.Left) {
+                open.Remove(next.At);
+                order.Add(next.At);
+            } else if (done.Add(next.At)) {
+                open.Add(next.At);
+                waiting.Push((next.At, true));
+                foreach (var to in new[] { blocks[next.At].Jumps, blocks[next.At].Falls }.Where(to => to != Returned)) {
+                    (before.TryGetValue(to, out var all) ? all : before[to] = []).Add(next.At);
+                    if (open.Contains(to)) {
+                        ends.Add((to, next.At));
+                    } else {
+                        waiting.Push((to, false));
+                    }
+                }
+            }
+        }
+        order.Reverse();
+        foreach (var (head, latch) in ends) {
+            if (!loops.TryGetValue(head, out var loop)) {
+                var turns = f.Loops.FirstOrDefault(l => offset + l.At == head).Turns;
+                loops.Add(head, loop = new() { Head = head, Blocks = [head], Turns = turns == 0 ? throw new InvalidOperationException($"nobody has said how often {f.Name} turns at {head - offset:x}; give the label its turns") : turns });
+            }
+            var inside = new Stack<int>([latch]);
+            while (inside.TryPop(out var at)) {
+                if (loop.Blocks.Add(at)) {
+                    before[at].ForEach(inside.Push);
+                }
+            }
+        }
+        foreach (var l in loops.Values) {
+            l.Steps = l.Blocks.Sum(b => blocks[b].Steps.Length);
+        }
+        return graphs[offset] = new(f, blocks, order, loops);
+    }
 
-    // Measured on the Deck's processor (Zen 2 at 3.5 GHz) in code this compiler made: a loop of twelve such steps in four chains side by
-    // side, less an empty loop's turn; median of 25 runs of 100,000 turns, at 017c471343. One chain alone takes two to four times as long,
-    // and a tick lies nearer to the four. All memory is taken as near: a load from L2 takes 3,400, from L3 10,000 and from past it 127,000.
-    const ulong Turn = 145, Test = 110, Passed = 287, Load = 108, Store = 288, Simple = 73;
+    Way Run(Graph g, Way way, int? line) {
+        var left = new Dictionary<int, Way>();
+        Walk(g, null, g.Function.Offset, way, left, line);
+        return left.GetValueOrDefault(Returned) ?? way;      // what never returns ends the program
+    }
 
-    ulong Of(Instr i) => i switch {
-        Const or Prove or Construct or Extract or Insert or Yield or Next or Return or Offset => 0,
-        If x => Add(Test, Math.Max(Of(x.Then), x.Else is null ? 0 : Of(x.Else))),
-        Loop l => Times(Add(Turn, Of(l.Body)), Turns(l)),
-        Call c => Add(Passed * (ulong)(1 + c.Args.Concat(c.Results).Sum(v => v.Type.Lanes)), module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { } e
-            ? e.Convention == Convention.Puck ? imports(e) : 0 : new Cost(module, c.Callee, imports).Time),
-        CallPointer c => Passed * (ulong)(1 + c.Args.Count + c.Results.Count),
-        Pir.Load or Lookup => Load * Lanes(i.Defines.First().Type),
-        Pir.Store s => Store * Lanes(s.Stored.Type),
-        _ => i.Defines.Take(1).Aggregate(0UL, (_, v) => Lanes(v.Type) * (v.Type.IsFloat ? Float(i) : Whole(i, v.Type.Kind))),
-    };
+    /// <summary>Goes from one block on, once through a loop or through the whole function, and gives the way that is back at the start; the ways out go to <paramref name="left"/>.</summary>
+    Way? Walk(Graph g, Loop? within, int from, Way way, Dictionary<int, Way> left, int? line) {
+        var at = new Dictionary<int, Way> { [from] = way };
+        Way? back = null;
+        void Go(int to, Way w) {
+            if (within?.Head == to) {
+                back = Way.Join(back, w);
+            } else if (to != Returned && (within is null || within.Blocks.Contains(to))) {
+                at[to] = Way.Join(at.GetValueOrDefault(to), w);
+            } else {
+                left[to] = Way.Join(left.GetValueOrDefault(to), w);
+            }
+        }
+        foreach (var b in g.Order) {
+            if (!at.Remove(b, out var here)) {
+                continue;
+            }
+            if (g.Loops.TryGetValue(b, out var loop) && loop != within) {
+                var after = new Dictionary<int, Way>();
+                Turn(g, loop, here, after, line);
+                foreach (var (to, w) in after) {
+                    Go(to, w);
+                }
+                continue;
+            }
+            var block = g.Blocks[b];
+            here = Through(g, block, here, line);
+            if (block.Steps[^1].IsReturn) {
+                Go(Returned, here);
+            }
+            if (block.Falls != Returned) {
+                Go(block.Falls, block.Jumps == Returned ? here : here.Copy());
+            }
+            if (block.Jumps != Returned) {
+                if (block.Steps[^1].IsConditional) {
+                    here.At.Taken();
+                }
+                Go(block.Jumps, here);
+            }
+        }
+        return back;
+    }
 
-    ulong Whole(Instr i, Kind kind) => i switch {
-        Binary { Op: Arith.Mul } b when kind.IsFixed => Selector.Fits(b, RangeOf) != Operation.FixedFit.Check ? 714UL : kind == Kind.Unit64 ? 1_077UL : 1_125,
-        Binary { Op: Arith.Div } when kind.IsFixed => 8_900,
-        Binary { Op: Arith.Div or Arith.Rem } b => kind.Size == 16 ? 8_000UL : !constants.Contains(b.B.Name) ? 12_000UL : b.Op == Arith.Div ? 455UL : 695,
-        Binary { Op: Arith.Mul } b => b.Mode == Mode.Sat ? 489UL : 262,
-        MultiplyWide => 262,
-        Binary { Op: Arith.Add or Arith.Sub } b => kind.IsFixed ? 274UL : b.Mode == Mode.Sat ? 365UL : Simple,
-        Binary { Op: Arith.Min or Arith.Max } => 217,
-        Unary { Op: UnaryOp.Sqrt or UnaryOp.Isqrt } => kind == Kind.Unit64 ? 13_000UL : 3_400,
-        Unary { Op: UnaryOp.Abs } => 173,
-        Clamp => 420,
-        Select => 110,
-        Conversion { Op: ConvertOp.Floor } => 440,
-        Conversion { Op: ConvertOp.Round } => 1_090,
-        Conversion { Op: ConvertOp.Convert, A.Type: var from } when kind.IsFixed && !from.IsInt => 508,
-        _ => Simple,
-    };
+    /// <summary>A loop's turns: each, until as many as the processor looks ahead over have taken alike, one by one or in twos, threes or fours; then the rest at once, but for the last.</summary>
+    void Turn(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line) {
+        var ends = new List<(ulong Cycles, Spent? Spent)>();
+        for (ulong turn = 1; ; turn++) {
+            left.Clear();
+            if (Walk(g, loop, loop.Head, way, left, line) is not { } back || turn == loop.Turns) {
+                return;
+            }
+            way = back;
+            if (ends.Count > 40) {
+                continue;
+            }
+            ends.Add((way.At.Cycles, way.Spent));
+            var n = ends.Count;
+            if (n * loop.Steps < 448 && n < 32) {
+                continue;
+            }
+            bool Alike(int p) => n > 3 * p && ends[^1].Cycles - ends[^(1 + p)].Cycles is var took && ends[^(1 + p)].Cycles - ends[^(1 + 2 * p)].Cycles == took && ends[^(1 + 2 * p)].Cycles - ends[^(1 + 3 * p)].Cycles == took;
+            var period = Enumerable.Range(1, 4).FirstOrDefault(Alike, n >= 32 ? 16 : 0);
+            if (period > 0 && (loop.Turns - turn - 1) / (ulong)period is > 0 and var more) {
+                var took = ends[^1].Cycles - ends[^(1 + period)].Cycles;
+                way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Zen2.Saturated(way.At.Past, more * took);
+                way = way with { Spent = new(way.Spent, 0, 0, ends[^(1 + period)].Spent, more) };
+                turn += more * (ulong)period;
+                ends.AddRange(Enumerable.Repeat(ends[^1], 41));
+            }
+        }
+    }
 
-    static ulong Float(Instr i) => i switch {
-        Binary { Op: Arith.Div } => 980,
-        Unary { Op: UnaryOp.Sqrt } => 4_000,
-        _ => 191,
-    };
+    Way Through(Graph g, Block b, Way way, int? line) {
+        for (var i = 0; i < b.Steps.Length; i++) {
+            ref var step = ref b.Steps[i];
+            var before = way.At.Cycles;
+            way.At.Run(step, b.Forms[i]);
+            var place = line ?? LineOf(g, step.At);
+            if (step.IsCall) {
+                way = Call(step, way, place);
+            }
+            if (way.At.Cycles != before) {
+                way = way with { Spent = new(way.Spent, place, way.At.Cycles - before) };
+            }
+        }
+        return way;
+    }
 
-    Compiler.Range RangeOf(Value v) => ranges.TryGetValue(v.Name, out var r) ? r : Compiler.Range.Of(v.Type);
-    static ulong Lanes(PType t) => Selector.Packed(t) ? 1UL : (ulong)t.Lanes;
+    Way Call(in Instruction step, Way way, int line) {
+        if (step.Opcode == 0xE8) {
+            var callee = GraphOf(step.Target);
+            if (known.TryGetValue(step.Target, out var time)) {
+                way.At.Wait(time);
+                return way;
+            }
+            var before = way.At.Cycles;
+            way = Run(callee, way with { Spent = null }, line) with { Spent = way.Spent };
+            if (way.At.Cycles - before > Long) {
+                known[step.Target] = way.At.Cycles - before;
+            }
+            return way;
+        }
+        // Through a slot: another module's function, or the platform's, whose time nobody knows.
+        var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
+        way.At.Wait(import is { Convention: Convention.Puck } && imports(import) is var picoseconds ? picoseconds == ulong.MaxValue ? picoseconds : picoseconds / 2000 * 7 + picoseconds % 2000 * 7 / 2000 : 0);
+        return way;
+    }
+
+    static int LineOf(Graph g, int at) {
+        var lines = g.Function.Lines;
+        var (low, high) = (0, lines.Count);
+        while (low < high) {
+            var middle = (low + high) / 2;
+            (low, high) = lines[middle].At <= at - g.Function.Offset ? (middle + 1, high) : (low, middle);
+        }
+        return low == 0 ? 0 : lines[low - 1].Statement;
+    }
 
     /// <summary>The steps of one instruction, by which the passes tell a body's size: one for each lane of its result, or of what it stores.</summary>
     public static ulong Own(Instr i) => i switch {
@@ -103,6 +243,4 @@ public sealed class Cost {
         _ => (ulong)i.Defines.Sum(d => d.Type.Lanes),
     };
 
-    static ulong Add(ulong a, ulong b) => a + b < a ? ulong.MaxValue : a + b;
-    static ulong Times(ulong a, ulong b) => a != 0 && b > ulong.MaxValue / a ? ulong.MaxValue : a * b;
 }
