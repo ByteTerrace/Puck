@@ -655,10 +655,11 @@ public sealed partial class Checker {
         return steps.Count == 0 ? null : steps is [.. var before, Store last] && before.Count > 0 ? last with { Value = new Sequence(before.ToArray(), last.Value) } : steps[0];
     }
 
-    /// <summary>A number has this value now, and is at most what that is.</summary>
+    /// <summary>A number has this value now: it is at most what that is, and at least.</summary>
     void Become(Place p, Expr value) {
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
+        Learn(value, 0, new Read(p));
     }
 
     Store Written(Place p, Expr value) {
