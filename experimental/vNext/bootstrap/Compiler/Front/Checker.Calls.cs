@@ -308,7 +308,7 @@ public sealed partial class Checker {
         }
         static IEnumerable<BigInteger[]> Lanes(Expr e) => e switch {
             Literal l => [[.. l.Lanes.Select(x => Literals.Value(e.Type.Held!.Element, x))]],
-            Build { Type: Ty.Record } b => b.Parts.SelectMany(Lanes),
+            Build { Type: Ty.Record or Ty.Enum } b => b.Parts.SelectMany(Lanes),
             Build b => [[.. b.Parts.SelectMany(Lanes).SelectMany(x => x)]],
             _ => throw new InvalidOperationException($"{e.GetType().Name} is no constant"),
         };
@@ -378,7 +378,7 @@ public sealed partial class Checker {
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i]) : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
 
@@ -386,17 +386,31 @@ public sealed partial class Checker {
     bool IsOwnState(Syntax s) => s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] } && where == Where.Tick && Find("state") is null;
 
     /// <summary>The tick's own state for a function that takes it: what was proved of its fields is of their last values, for the function may write them.</summary>
-    Expr StateGiven(Syntax s, Ty want) {
+    Expr StateGiven(Syntax s, Ty want, Syntax call) {
         if (OwnState() is not { IsBroken: false } state || want != new Ty.Ref(state)) {
             return want.IsUnknown ? UnknownValue : Bad("T036", s.Span, OwnState() is null ? "this module has no state" : $"this parameter is {want}, and &state goes to one that is &State", Stand(s.Span, Zero(want)));
         }
-        if (behind > 0) {
-            return Bad("T036", s.Span, "a call that may change this module's state stands by itself, not behind and, or, then or else; give its answer a name with let first", Stand(s.Span, Zero(want)));
+        if (alone != call.Span) {
+            // Nothing beside the call has to be read before it or after it, whatever the order.
+            var name = Fresh("answer");
+            const string why = "a call that may change this module's state stands by itself, as a statement, behind an if, or as all that a let or an assignment takes; give its answer a name with let first";
+            return behind == 0 && statementStart is { } at && at <= call.Span.Start && functions.GetValueOrDefault(call.Nodes[0].Text)?.Result is { } gives and not Ty.Maybe && gives != Ty.None
+                ? Bad("T036", call.Span, why, Insert(at, $"let {name} = {call.Text}\n  "), Replace(call.Span, name)) : Bad("T036", s.Span, why, Stand(s.Span, Zero(want)));
         }
-        foreach (var f in module.Fields.Where(f => !f.Variable.Type.InPlace)) {
-            flow.Forget(f.Variable);
-        }
+        FieldsEnd(flow);
         return new OwnState(want);
+    }
+
+    /// <summary>What a let or an assignment takes, what an if asks, or a call that is a statement: where alone a call is given <c>&amp;state</c>.</summary>
+    Span? alone;
+
+    static bool GivesState(Syntax call) => call.Kind == SyntaxKind.Invoke && ArgumentsOf(call).Any(a => a.Value is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] });
+
+    /// <summary>What was known of the fields that a tick keeps as values ends where a call may write them.</summary>
+    void FieldsEnd(Flow known) {
+        foreach (var f in module.Fields.Where(f => !f.Variable.Type.InPlace)) {
+            known.Forget(f.Variable);
+        }
     }
 
     Expr ForeignCall(Syntax s, ExternalSymbol e) {
