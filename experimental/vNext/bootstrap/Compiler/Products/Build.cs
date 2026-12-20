@@ -123,20 +123,20 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyList<Module> reached, IReadOnlyDictionary<string, ModuleProduct> travels, Func<External, Digest?> elsewhere, ModuleProduct? before) {
+    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before) {
         var pir = before?.Symbol == symbol ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol));
-        var bodies = stages.Run("hash", () => Bodies.Of(pir, elsewhere));
+        var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
         string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
         var hollow = pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
         // What a module that does not travel does changes no code here: it stays a call through a slot.
-        var alone = stages.Run("hash", () => Bodies.Of(hollow, e => travels.ContainsKey(e.Library) ? elsewhere(e) : null));
+        var alone = stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null));
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
         var code = before is not null && before.MachineKey == machineKey ? before.Machine! : Machine();
         MachineCode Machine() {
-            var cpu = stages.Run("inline", () => Inliner.Run(Bodies.Ordered(travels.Count == 0 ? hollow : Linker.Merge([hollow, .. travels.Values.Select(p => p.Pir!)]), roots), roots));
+            var cpu = stages.Run("inline", () => Inliner.Run(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null), roots));
             Inliner.Refuse(cpu);
             return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
         }
@@ -144,13 +144,9 @@ public static class Builder {
         var face = implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented);
         // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined, an import's too: no plan binds a shader.
         var shaders = new Dictionary<Digest, byte[]>();
-        Module? whole = null;
         byte[] Shader(string stage) {
             if (!shaders.TryGetValue(bodies[stage], out var made)) {
-                shaders.Add(bodies[stage], made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? stages.Run("spir-v", () => {
-                    whole ??= Linker.Merge([pir, .. reached], true) with { PushBlocks = pir.PushBlocks };
-                    return SpirV.Backend.Compile(Bodies.Ordered(whole, [stage]), stage);
-                }));
+                shaders.Add(bodies[stage], made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? stages.Run("spir-v", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage)));
             }
             return made;
         }
@@ -176,16 +172,21 @@ public static class Builder {
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
                 Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol,
-                Travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => travels.ContainsKey(e.Library)), Implements = implemented?.Name,
+                Travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below)), Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
     }
 
+    static bool Travels(External e, IReadOnlyDictionary<string, ModuleProduct> below) => e.Convention == Convention.Puck && below.GetValueOrDefault(e.Library) is { Travels: true };
+    /// <summary>The hash of a function of another module, or null for one of a declared interface.</summary>
+    internal static Digest? BodyOf(External e, IReadOnlyDictionary<string, ModuleProduct> below) =>
+        below.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
+
     /// <summary>What a product was made from that its text does not say: each function of others that it calls, and the interface that its image binds to for one whose body does not travel.</summary>
-    public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> travels, Func<External, Digest?> elsewhere) =>
-        pir.Externals.Where(e => e.Convention == Convention.Puck).SelectMany(e => travels.ContainsKey(e.Library) ? new[] { ($"body {e.Name}", elsewhere(e)!.Value) }
-            : [($"binds {e.Library}", imports[e.Library].BindingHash), ($"body {e.Name}", elsewhere(e) ?? Digest.Zero)]);
+    public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>
+        pir.Externals.Where(e => e.Convention == Convention.Puck).SelectMany(e => Travels(e, below) ? new[] { ($"body {e.Name}", BodyOf(e, below)!.Value) }
+            : [($"binds {e.Library}", imports[e.Library].BindingHash), ($"body {e.Name}", BodyOf(e, below) ?? Digest.Zero)]);
 
     /// <summary>A checked module's interface, which no code is needed for.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>

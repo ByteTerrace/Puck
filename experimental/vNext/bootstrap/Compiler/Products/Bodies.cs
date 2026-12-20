@@ -72,6 +72,22 @@ public static class Bodies {
         };
     }
 
+    /// <summary>What the roots reach, with the functions of others that they come to as far as <paramref name="find"/> has their modules; with <paramref name="stages"/> a shader's too.</summary>
+    public static Module Linked(Module m, IReadOnlyList<string> roots, Func<string, Module?> find, bool stages = false) {
+        m = Ordered(m, roots);
+        var others = new Dictionary<string, Module>(StringComparer.Ordinal);
+        void Include(Module caller) {
+            foreach (var library in caller.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library)) {
+                if (!others.ContainsKey(library) && find(library) is { } found) {
+                    others.Add(library, found);
+                    Include(found);
+                }
+            }
+        }
+        Include(m);
+        return others.Count == 0 ? m : Ordered(X64.Linker.Merge([m, .. others.Values], stages), roots);
+    }
+
     /// <summary>
     /// What a module's text names in others, each with the hash of how it is declared there. The checker reads no more of them, so a new export that
     /// nobody names checks nobody again. A name before a dot that is a module's and not imported is asked for too: it is refused.

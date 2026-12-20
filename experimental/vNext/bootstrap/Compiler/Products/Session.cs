@@ -20,20 +20,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
         return Linked(pir, roots);
     }
 
-    /// <summary>What some functions of a module reach, with the functions that they call elsewhere.</summary>
-    internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) {
-        pir = Inliner.Reached(pir, roots);
-        if (pir.Externals.Count == 0) return pir;
-        var imports = new Dictionary<string, Pir.Module>();
-        void Include(Pir.Module module) {
-            foreach (var e in module.Externals) {
-                if (e.Convention == Convention.Puck && Modules.TryGetValue(e.Library, out var p) && imports.TryAdd(p.Name, p.Pir!))
-                    Include(p.Pir!);
-            }
-        }
-        Include(pir);
-        return Inliner.Reached(X64.Linker.Merge([pir, .. imports.Values]), roots);
-    }
+    internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) => Bodies.Linked(pir, roots, name => Modules.GetValueOrDefault(name)?.Pir);
 }
 
 /// <summary>
@@ -255,10 +242,7 @@ public sealed class Session {
             ordered.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
         // An image and a shader have the code of what they call, but for a module whose functions stay behind its interface.
-        var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault);
-        var reached = syntax.Child(SyntaxKind.Pass) is null ? [] : below.Select(p => p.Pir!).ToList();
-        var travels = below.Where(p => p.Travels).ToDictionary(p => p.Name, StringComparer.Ordinal);
-        Digest? Elsewhere(Pir.External e) => products.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
+        var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         var text = Builder.Source(syntax, name);
@@ -314,12 +298,12 @@ public sealed class Session {
         }
         return Used(Shown(product));
 
-        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, travels, Elsewhere)));
+        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, below)));
 
         // What was made before stands wherever the functions that it was made from do.
         ModuleProduct? Made(ModuleSymbol of, Digest check, ModuleProduct? before) {
             try {
-                var made = Builder.Build(of, imports, stages, implemented, reached, travels, Elsewhere, before);
+                var made = Builder.Build(of, imports, stages, implemented, below, before);
                 made = made with { CheckKey = check, BuildKey = Full(made) };
                 if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
                     rebuilt.Add(name);
