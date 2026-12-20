@@ -55,7 +55,8 @@ Use [lineage](layout.md#5-field-identity-and-lineage) for renames and removals
 put a `migrate` block in the module for that transition. Remove it on the next edit:
 once its work is done, `F004` says so and the module is built without it.
 
-Read previous state through `old`. Assign each field without arrays once.
+Read previous state through `old`. Assign each field without arrays once. What a
+`return` leaves unassigned keeps its derived value, or its default where none is derived.
 Write array elements in place. Stores override [derived values](layout.md#7-zeroing-and-what-migrations-derive)
 in order. Unmatched parts start at their defaults. Where an enum becomes another
 type, match on the old names. Review generated conversions before accepting them.
@@ -90,7 +91,8 @@ A number takes its type from what it meets where it stands: the other operand, t
 declared type of the name, field or constant it goes to, the parameter or the result.
 That goes through `+ - *`, `min`, `max`, `clamp`, the arms of an `if` and the lanes
 of a vector, and no further than the expression. When a product must give `fixed64`,
-a literal paired with `unit64` takes `fixed64`. A whole number that meets nothing is
+a literal paired with `unit64` takes `fixed64`. It must where it goes to one or stands
+beside one, as `0.5 * u` does in `q > 0.5 * u` with a `fixed64` q. A whole number that meets nothing is
 `i32`. A decimal or a vector that meets nothing is refused (`T039`): write its type
 behind one number, `0.1fixed64 + 0.2 == 0.3`, and that settles the others it meets.
 Any number may have one, by the type's whole name, `5u8`. It does not round, as

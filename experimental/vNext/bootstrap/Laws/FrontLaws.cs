@@ -125,6 +125,7 @@ public static partial class FrontLaws {
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * (x * x * x) }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * 100000000000000 * 100000000000000 }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * 0.1234567891 }"),
+        ("R016", View, "BODY", "fn f(u: unit64, v: unit64, w: unit64) -> i64 { return floor(u * v * w * 0.01) }"),
         ("R017", View, "BODY", "fn f(e: fixed64) -> bool { let x = e * 0.5 return x == e * 0.5 }"),
         ("R017", View, "BODY", "fn f(e: fixed64) -> bool { let half: fixed64 = 0.5 return e / (half * 6) == e * 0.5 }"),
         ("R017", View, "BODY", "fn f(v: unit64x2) -> bool { return v.x * v.y != v.x }"),

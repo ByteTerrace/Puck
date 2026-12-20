@@ -964,6 +964,7 @@ public sealed partial class Checker {
 
     Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
+        want = Shared(want, x, lo, hi);
         if (Flexible(x)) {
             want = (Own(lo) ?? Own(hi)) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
         }

@@ -402,6 +402,40 @@ public sealed partial class Checker {
     };
 
     static bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
+
+    /// <summary>The parts of an expression that have one number type with it, or null where it has none but its own.</summary>
+    static IEnumerable<Syntax>? Alike(Syntax s) => s.Kind switch {
+        SyntaxKind.Group or SyntaxKind.Unary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes,
+        SyntaxKind.Binary when s.Operator is { Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash } => s.Nodes,
+        SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1),
+        SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "min" or "max" or "abs" or "clamp" } => ArgumentsOf(s).Select(a => a.Value),
+        _ => null,
+    };
+
+    /// <summary>Whether a bare number multiplies what has a type: then the product of it and a unit64 is a fixed64 where one is wanted.</summary>
+    static bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
+        && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && parts.Any(Flexible) && !parts.All(Flexible) || parts.Any(Scales));
+
+    /// <summary>Whether something in an expression is a fixed64, which makes all of it one.</summary>
+    bool HoldsFixed64(Syntax s) {
+        if (Flexible(s)) return false;
+        if (Alike(s) is not { } parts) return Own(s)?.Pir?.Kind == Kind.Fixed64;
+        if (s.Kind != SyntaxKind.Conditional) return parts.Any(HoldsFixed64);
+        // What an arm reads may be proved by the condition alone.
+        var (condition, saved) = (Quietly(s.Nodes[0], Ty.Bool), flow);
+        var any = false;
+        foreach (var (arm, truth) in new[] { (s.Nodes[1], true), (s.Nodes[2], false) }) {
+            flow = saved.Clone();
+            if (condition.Type == Ty.Bool) Narrow(condition, truth);
+            any = any || HoldsFixed64(arm);
+        }
+        flow = saved;
+        return any;
+    }
+
+    /// <summary>What a place wants of operands that share a type: where it says nothing and one of them is a fixed64, that, so that 0.5 * u beside it is one too.</summary>
+    Ty? Shared(Ty? want, params IEnumerable<Syntax> parts) => want is null && parts.Any(Scales) && parts.Any(HoldsFixed64) ? Ty.Fixed64 : want;
+
     static Ty ElementOf(Ty type) => type.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : type;
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
@@ -414,6 +448,7 @@ public sealed partial class Checker {
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
         var target = want?.Pir is { IsVector: true } v ? v : null;
+        want = Shared(want, s.Nodes);
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
         if (element is null) {
             // Nothing outside says: the first part that is not a bare number does.
@@ -532,7 +567,7 @@ public sealed partial class Checker {
             if (where != Where.Shader) {
                 return Bad("E001", s.Span, $"{PictureSize} is how large the picture is, which only a pass's vertex and fragment know; give a function what it needs of it", Stand(s.Span, "0"));
             }
-            drawn!.Sized = true;
+            drawn?.Sized = true;  // a quiet look records nothing
             return new ScreenSize();
         }
         if (name == HostHash || constants.ContainsKey(name)) {
@@ -1046,6 +1081,7 @@ public sealed partial class Checker {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
+        if (!product) want = Shared(want, l, r);
         if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
             var (said, name) = Lengthy(r) ? (l, r) : (r, l);
             var of = Bind(said, want);
@@ -1365,6 +1401,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[1], s.Nodes[2]);
         var (left, right) = (Flexible(l), Flexible(r));
+        want = Shared(want, s);
         if (left && right) want ??= Alone(l, r);
         Expr a, b;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {

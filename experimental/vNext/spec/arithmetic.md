@@ -45,7 +45,8 @@ is a variable one, whatever it holds. Apply RNE, then saturate. For `wrap` on `u
 low 64 bits instead. A decimal such as `0.1` is exact until stored (6554
 steps in `fixed64`). Formula literals allow nine fractional digits.
 Intermediates including rounding must fit 192 bits (`R016`): the greatest
-magnitude that the ranges allow, counted in the finest step that the parts share.
+magnitude that the ranges allow, counted in the finest step that the parts share,
+and the number 1 in such steps where `floor` or `round` gives a whole number.
 
 A bare number has the type of what it meets. In `x * (3 - 2 * u)` with a
 `unit64` u the 3 meets a `unit64` and does not fit. Write `3 - 2fixed64 * u`, which is a
