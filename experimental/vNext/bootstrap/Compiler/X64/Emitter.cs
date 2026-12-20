@@ -1367,7 +1367,7 @@ public sealed partial class Emitter {
             var (high, over, back) = (o.Uses[1], a.NewLabel(), a.NewLabel());
             Into(R11, x);
             a.Shifted(Shift.ArithmeticRight, R11, 63);
-            With(Alu.Cmp, R11, high);
+            With(Alu.Cmp, R11, high, R10);
             a.Jump(Cc.NotEqual, over);
             Into(d, x);
             a.Bind(back);
