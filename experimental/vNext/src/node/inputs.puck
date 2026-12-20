@@ -1,6 +1,5 @@
-/// TickInput (spec/input.md §2): written by the authority, checked, and applied to the arena; and recordings of one. No
-/// plan that runs here has ports (NOD01), so a route, a sample, an event or an acknowledgement always names one that is
-/// not there.
+/// Encodes, validates, and applies TickInput records and recordings (`spec/input.md`). Plans executed by this node have
+/// no ports (NOD01), so any route, sample, event, or acknowledgement fails validation.
 module Inputs
 import Identities
 import Plans
@@ -9,12 +8,13 @@ import Refusals
 import Texts
 import Views
 
-/// Where a recording's first tick begins, and what each tick takes beside its commands.
+/// Byte offset of the first tick record in a recording, after the recording header.
 export const first: u64 = size(Identities.Recorded)
+/// Framing bytes per tick record outside its seat commands.
 export const around: u64 = 17
 
-/// Begins the input of tick `t`, which switches to the plan of that name, or to none. Its commands follow, how many
-/// they are first.
+/// Writes the header for tick `t` into `w`, optionally carrying a 32-byte switch `plan` digest (or empty for none).
+/// Seat commands follow with their count prefixed.
 export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
   Texts.put_low(w = &w, value = t, count = 8)
   Texts.put_low(w = &w, value = if length(plan) == 0 then 0 else 1, count = 1)
@@ -22,11 +22,11 @@ export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
   Texts.put_low(w = &w, value = 0, count = 2)
 }
 
-/// Ends it after its commands.
+/// Appends the trailing empty route, sample, event, and acknowledgement counts to finish a TickInput.
 export fn finish(w: &Texts.Writer) { Texts.put_low(w = &w, value = 0, count = 6) }
 
-/// Reads the input of tick `t` and checks it as spec/input.md does, against the seats of the plan. Of a recording,
-/// `alone` says that it may hold commands and nothing else.
+/// Validates the TickInput for tick `t` at `r` against `p`'s seats (`spec/input.md`). When `alone` is `true` (replay
+/// recordings), rejects any plan-switch flag (`Refusals.Why.not_recorded`).
 export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = Reader.long(r = &r)
   let flags = Reader.byte(r = &r)
@@ -52,7 +52,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
   return if tick != t then .tick else .none
 }
 
-/// Checks an input that has nothing after it.
+/// Validates that `input` is a well-formed TickInput for tick `t` with no trailing bytes.
 export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = input)
@@ -60,7 +60,7 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   return if why == .none and length(r.rest) != 0 then .input_rest else why
 }
 
-/// Puts every seat at rest, in the arena of the plan (spec/input.md §5).
+/// Zero-fills every seat region in `arena` according to `p` (`spec/input.md`).
 export fn neutral(p: &Plans.Plan, arena: &[u8]) {
   let seats = p.seats
   for i in 0..length(seats) {
@@ -70,7 +70,7 @@ export fn neutral(p: &Plans.Plan, arena: &[u8]) {
   }
 }
 
-/// Gives the seats what an input that was checked has for them, and puts the others at rest.
+/// Copies seat commands from a validated `input` into `arena`, zero-filling seats without commands.
 export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   neutral(p = &p, arena = arena)
   let r = stack(Reader.Cursor)
@@ -85,9 +85,9 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   }
 }
 
-// ---- recordings (spec/input.md §2)
+// Recording validation and extraction (`spec/input.md`).
 
-/// Checks a recording against the world and the plan its seats play in.
+/// Validates recording `tape` header, world identity `world`, and every tick record against `p`.
 export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why {
   if not Identities.is_recording(bytes = tape) { return .input_cut }
   if not Identities.is_recording_of(bytes = tape, id = world) { return .recording }
@@ -103,7 +103,7 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why 
   return .none
 }
 
-/// The commands of the tick that begins where `tape` does, how many they are first, as they stand in an input.
+/// Returns the length-prefixed seat-command section of the tick record starting at `tape`.
 export fn commands(tape: [u8]) -> [u8] {
   let list = tape[11..] else { return "" }
   let r = stack(Reader.Cursor)

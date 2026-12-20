@@ -1,43 +1,42 @@
-/// Migration programs (spec/plan.md §6): their ops one by one, and whether each stays inside the arenas it goes
-/// between.
+/// Decodes migration program operations (`spec/plan.md`) and validates that reads and writes stay within arena bounds.
 module Programs
 import Reader
 import Sha256
 import Wholes
 
-/// What an op does.
+/// Operation kind for a migration instruction.
 export enum Act: u32 {
   none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
   hold = 12 gone = 13
 }
 
-/// An op. What its act has no use for is zero.
+/// Decoded migration instruction. Fields unused by `act` remain zero.
 export struct Op {
   act: Act
-  from: u32            /// where it reads in the old arena
-  to: u32              /// where it writes in the new
-  count: u32           /// how many bytes of a copy or a call, how many numbers, slots or handles, or a begin's ordinal
-  narrow: u32          /// a number's bytes before
-  wide: u32            /// and after
-  rest: u32            // zero in the bytes too
-  stride: u32          /// from handle to handle
-  limit: u32           /// how many slots the pool has now, or elements the array
-  number: u64          /// what the old arena has where the next ops are not skipped
-  bytes: [u8]          /// what a put writes, or an element that is gone began as
-  signed: bool         /// whether the numbers that are held have a sign
-  whole: bool          /// and whether they are whole
-  low: [u8] high: [u8]    /// the ends that they are held at
-  within: [u8]         /// those as their author reads them
-  ops: u32             /// how many ops an unless skips, or a repeat runs again
-  turns: u64           /// how many more times the op runs in the repeat it stands in
-  under: u32           // how many more ops stand in that repeat
-  from_step: u32       /// how far each turn goes on in the old arena
-  to_step: u32         /// and in the new one
-  block: u32           /// whose `migrate` a call runs, or which begins
-  instance: [u8] path: [u8]    /// whose stream is seeded, and which field it is; the path alone of what is held or gone
+  from: u32            /// byte offset read in the source arena
+  to: u32              /// byte offset written in the target arena
+  count: u32           /// element, slot, handle, or byte count; or `begin` export ordinal
+  narrow: u32          /// source integer or clamped value size in bytes
+  wide: u32            /// target integer size in bytes for `Act.sext` or `Act.zext`
+  rest: u32            // Reserved padding field; must be zero.
+  stride: u32          /// byte stride between consecutive handles in `Act.nullh`
+  limit: u32           /// new pool slot count (`Act.shrink`, `Act.nullh`) or kept array length (`Act.gone`)
+  number: u64          /// expected source value for `Act.unless` to execute following operations
+  bytes: [u8]          /// payload written by `Act.put`, or default element bytes checked by `Act.gone`
+  signed: bool         /// true when `Act.hold` compares signed values
+  whole: bool          /// true when `Act.hold` clamps integer values rather than fixed-point numbers
+  low: [u8] high: [u8]    /// inclusive little-endian clamp bounds for `Act.hold`
+  within: [u8]         /// human-readable range string logged for `Act.hold`
+  ops: u32             /// number of operations skipped by `Act.unless` or repeated by `Act.repeat`
+  turns: u64           /// remaining extra iterations of the enclosing `Act.repeat`
+  under: u32           // Remaining operations inside the enclosing repeat body.
+  from_step: u32       /// byte offset added to the source offset on each `Act.repeat` iteration
+  to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
+  block: u32           /// target block index for `Act.call` (`migrate`) or `Act.begin`
+  instance: [u8] path: [u8]    /// instance key for `Act.seed`; field path for `Act.seed`, `Act.hold`, or `Act.gone`
 }
 
-/// Reads the next op.
+/// Decodes the next migration operation from `r` into `op`.
 export fn next(r: &Reader.Cursor, op: &Op) {
   op.act = Act(Reader.word(r = &r)) else .none
   op.from = 0
@@ -90,7 +89,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.bytes = Reader.take(r = &r, count = u64(Reader.word(r = &r)))
     }
     repeat {
-      // One in another is none: what stands in this one would be told by two strides.
+      // Nested repeat ops are rejected (count forced to 0) because a single stride pair tracks one loop level.
       op.count = if op.turns > 0 then 0 else Reader.word(r = &r)
       op.from_step = Reader.word(r = &r)
       op.to_step = Reader.word(r = &r)
@@ -126,7 +125,8 @@ export fn next(r: &Reader.Cursor, op: &Op) {
   }
 }
 
-/// Whether an op is one, and writes inside a new arena of that many bytes. Where a call writes is its block's to say.
+/// Returns `true` if `op` is valid and all its writes stay within a target arena of `arena` bytes. Write bounds for
+/// `Act.call` are enforced by the target block's compiled code.
 export fn writes(op: &Op, arena: u32) -> bool {
   let to: u64 = sat(u64(op.to) + wrap(op.turns * u64(op.to_step)))
   let count = u64(op.count)
@@ -159,7 +159,7 @@ export fn writes(op: &Op, arena: u32) -> bool {
   }
 }
 
-/// Whether every op of a program reads inside an old arena of that many bytes.
+/// Returns `true` if every operation in `program` reads within a source arena of `arena` bytes and is untruncated.
 export fn reads(program: [u8], arena: u32) -> bool {
   let r = stack(Reader.Cursor)
   let op = stack(Op)
@@ -180,7 +180,8 @@ export fn reads(program: [u8], arena: u32) -> bool {
   return not r.cut
 }
 
-/// Begins a stream (spec/arithmetic.md §4) that no other has: by the world, the instance's key and the field's path.
+/// Derives a deterministic 16-byte random stream seed (`spec/arithmetic.md`) from `world`, `instance`, and field
+/// `path`.
 export fn seed(out: &[u8; 16], world: [u8; 32], instance: [u8], path: [u8]) {
   let digest = stack([u8; 32])
   let h = stack(Sha256.Hash)
