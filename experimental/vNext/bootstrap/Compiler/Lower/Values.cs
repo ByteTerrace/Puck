@@ -278,6 +278,9 @@ public sealed class Values {
             case AddressOf a: return new("address", a.Result.Type, a.Symbol);
             case Offset o: return new("offset", o.Result.Type, Class(o.Address), Detail: o.Bytes);
             case Indexed x: return new("index", x.Result.Type, Class(x.Address), Class(x.Count), Detail: x.Stride);
+            // A function that only computes gives the same for the same: sin(t) beside cos(t) runs their one function once.
+            case Call c when c.Results.Count > 0 && module.Functions.FirstOrDefault(f => f.Name == c.Callee)?.Effect == Effect.Pure:
+                return new("call", c.Results[0].Type, c.Callee, string.Join(' ', c.Args.Select(Class)));
             default: return null;
         }
     }
