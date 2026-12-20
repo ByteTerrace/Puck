@@ -59,11 +59,11 @@ public static partial class StubLaws {
     static string Failing => Windows
         ? """
           fn refuse() { SetLastError(code = 112) }
-          fn halved(file: u64, bytes: ptr, count: u64) { WriteFile(file = ptr(file), bytes = bytes, count = u32(min(count, 1048576)), written = stack(8), overlapped = null) }
+          fn halved(file: u64, bytes: ptr, count: u64) { let _ = WriteFile(file = ptr(file), bytes = bytes, count = u32(min(count, 1048576)), written = stack(8), overlapped = null) }
           """
         : """
           fn refuse() { store(i32, sys_errno(), 28) }
-          fn halved(file: u64, bytes: ptr, count: u64) { sys_write(fd = fd(of = file), bytes = bytes, count = count) }
+          fn halved(file: u64, bytes: ptr, count: u64) { let _ = sys_write(fd = fd(of = file), bytes = bytes, count = count) }
           """;
 
     static string OsText => File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
