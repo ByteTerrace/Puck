@@ -127,9 +127,9 @@ Springs.follow3              101.1
 Texts.follows                5.4 + 0.9 each
 Texts.number                 35.4
 Texts.put                    2.9 + 0.6 each
-Texts.put_hex                2.0 + 1.3 each
-Texts.put_low                6.9
-Texts.put_number             35.4
+Texts.put_hex                2.9 + 0.9 each
+Texts.put_low                3.4 + 0.6 each
+Texts.put_number             27.1 + 0.6 each
 Texts.take                   1.4
 Texts.until                  2.0 + 0.3 each
 Texts.word                   2.3
