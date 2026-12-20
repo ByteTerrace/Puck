@@ -11,14 +11,15 @@ namespace Puck.Laws;
 /// Checks generic functions against monomorphic equivalents written out for each type in the constraint.
 /// </summary>
 /// <remarks>
-/// Generator: <see cref="Maker"/> builds random generic functions over <c>whole</c>, <c>unsigned</c>, <c>fraction</c>,
+/// Generator: <see cref="Maker"/> builds random generic functions over <c>whole</c>, <c>unsigned</c>, <c>signed</c>, <c>fraction</c>, <c>number</c>,
 /// or type subsets. Compare refused types and normalized PIR with per-type expansions by <see cref="By"/>.
 /// Compare caller image digests across modules only below 128 bits. Exclude <c>float32</c> for ranged T.
 /// <see cref="Bits"/> separately checks unsigned operations against <see cref="BigInteger"/> on sampled inputs.
 /// </remarks>
 static partial class GenericLaws {
     static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
-    static readonly Kind[] Unsigned = [.. Whole.Where(k => !PType.Of(k).IsSigned)], Fraction = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
+    static readonly Kind[] Unsigned = [.. Whole.Where(k => !PType.Of(k).IsSigned)], Signed = [.. Whole.Where(k => PType.Of(k).IsSigned)],
+        Fraction = [Kind.Fixed64, Kind.Unit64, Kind.Float32], Any = [.. Whole, .. Fraction];
 
     [GeneratedRegex(@"\b(?:(unsigned|signed|wide|unit|bits)\(T\)|T)(x2)?(?!\w)")]
     private static partial Regex Types();
@@ -46,9 +47,13 @@ static partial class GenericLaws {
         public string? Print(string name, Kind k) => By(k, $"fn {name}({Takes}) -> T {Does}");
     }
 
-    sealed class Maker(Random rng, bool whole) {
+    /// <summary>Which operations a body may use: those of integers, those of fractions, or only what both have.</summary>
+    enum Of { Whole, Fraction, Number }
+
+    sealed class Maker(Random rng, Of kind) {
+        readonly bool whole = kind == Of.Whole, number = kind == Of.Number;
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
-        string Leaf() => whole ? One("a", "a", "b", "b", "0", "1", "3", "T(k)", "T(bits(T))", $"{rng.Next(300)}") : One("a", "a", "b", "v.x", "v.y", "0", "1", "0.5", "0.1");
+        string Leaf() => number ? One("a", "a", "b", "b", "0", "1", "3") : whole ? One("a", "a", "b", "b", "0", "1", "3", "T(k)", "T(bits(T))", $"{rng.Next(300)}") : One("a", "a", "b", "v.x", "v.y", "0", "1", "0.5", "0.1");
         string Truth(int size) => $"{One("a", "b", Make(size))} {One("<", "<=", "==", ">")} {Make(size)}";
 
         /// <summary>Generates an expression of type <c>T</c>; it may fail type-checking for some types in the group.</summary>
@@ -57,7 +62,10 @@ static partial class GenericLaws {
                 return Leaf();
             }
             string X() => Make(rng.Next(size));
-            return whole ? rng.Next(20) switch {
+            return number ? rng.Next(12) switch {
+                0 => $"({X()} + {X()})", 1 => $"({X()} - {X()})", 2 => $"({X()}) * ({X()})", 3 => $"sat(({X()}) {One("+", "-", "*")} ({X()}))", 4 => $"({X()}) / b", 5 => $"abs({X()})", 6 => $"clamp({X()}, 0, 3)", 7 => $"clamp({X()})",
+                8 or 9 => $"{One("min", "max")}({X()}, {X()})", 10 => $"(if {Truth(size - 1)} then {X()} else {X()})", _ => $"g(a = {One("a", "b", $"T({X()})")}, k = k)",
+            } : whole ? rng.Next(20) switch {
                 0 or 1 => $"wrap({X()} {One("+", "-", "*")} ({X()}))", 2 => $"sat(({X()}) {One("+", "-", "*")} ({X()}))", 3 => $"({X()}) / b", 4 => $"({X()}) % b", 5 => $"(({X()}) {One("&", "|", "^")} ({X()}))",
                 6 => $"(({X()}) >> T(k))", 7 => $"({One("a", X())} + {X()})", 8 => $"{One("min", "max")}({X()}, {X()})", 9 => $"(if {Truth(size - 1)} then {X()} else {X()})",
                 10 => $"wrap(T((wide(T)({One("a", "b")}) * wide(T)({X()})) >> bits(T)))", 11 => $"wrap(T({One("popcount", "lzcnt", "tzcnt", "isqrt")}(unsigned(T)(a & ~T(0)))))", 12 => $"{One("popcount", "lzcnt", "tzcnt", "isqrt")}({One("a", "b", X())})",
@@ -71,11 +79,11 @@ static partial class GenericLaws {
 
         public Body Make() {
             // Helper g must type-check for every type in the group so caller failures isolate f.
-            var (group, kinds) = !whole ? ("fraction", Fraction) : rng.Next(3) switch { 0 => ("whole", Whole), 1 => ("unsigned", Unsigned), _ => Some() };
+            var (group, kinds) = number ? ("number", Any) : !whole ? ("fraction", Fraction) : rng.Next(4) switch { 0 => ("whole", Whole), 1 => ("unsigned", Unsigned), 2 => ("signed", Signed), _ => Some() };
             var ranged = whole || rng.Next(2) == 0;
             var b = !ranged ? "T" : whole ? One("T in 1..", "T in 1..", "T in 1..=100") : "T in 1..";
             var parts = (Takes: $"a: T, b: {b}, k: u32 in 0..bits(T)", Parameters: new List<(string, string, string)> { ("a", "T", One("a", "a", "1")), ("b", "T", One("b", "b", whole ? "3" : "1")), ("k", "u32", "k") });
-            if (!whole) {
+            if (kind == Of.Fraction) {
                 parts.Takes += ", v: Tx2";
                 parts.Parameters.Add(("v", "Tx2", One("v", "(1, 0)")));
             }
@@ -97,10 +105,11 @@ static partial class GenericLaws {
     }
 
     static (Body, string G, Func<Kind, string?> By) Made(Random rng) {
-        var whole = rng.Next(3) != 0;
-        var body = new Maker(rng, whole).Make();
+        var kind = rng.Next(4) switch { 0 => Of.Fraction, 1 => Of.Number, _ => Of.Whole };
+        var body = new Maker(rng, kind).Make();
         // Valid for every type in the group; called using the caller's type parameter T.
-        var g = whole ? "fn g(a: T, k: u32) -> T where T in whole { return a ^ T(bits(T) & 127 & k & 7) }" : "fn g(a: T, k: u32) -> T where T in fraction { return a * 0.5 }";
+        var g = kind == Of.Whole ? "fn g(a: T, k: u32) -> T where T in whole { return a ^ T(bits(T) & 127 & k & 7) }"
+            : kind == Of.Number ? "fn g(a: T, k: u32) -> T where T in number { return min(a, 1) }" : "fn g(a: T, k: u32) -> T where T in fraction { return a * 0.5 }";
         return (body, g, k => By(k, g[..g.IndexOf(" where", StringComparison.Ordinal)] + g[g.IndexOf(" {", StringComparison.Ordinal)..]));
     }
 
@@ -126,7 +135,8 @@ static partial class GenericLaws {
             if (right.Count == 0) {
                 continue;
             }
-            var fit = written.Replace($"T in {body.Group} {{", $"T in {string.Join(", ", right.Select(k => k.Name))} {{", StringComparison.Ordinal);
+            // Keep the group by name where every type fits, so that a type missing from it is found by its call.
+            var fit = right.Count == body.Kinds.Length ? written : written.Replace($"T in {body.Group} {{", $"T in {string.Join(", ", right.Select(k => k.Name))} {{", StringComparison.Ordinal);
             foreach (var k in right) {
                 var called = FrontLaws.Compile($"raw module M\n{fit}{Called(body, "f", k)}\n");
                 Same(called.Succeeded, $"called for {k.Name}: {string.Join('\n', called.Diagnostics)}");

@@ -267,16 +267,18 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 | Group | Types |
 |---|---|
 | `unsigned` | `u8`, `u16`, `u32`, `u64`, `u128` |
-| `whole` | these and `i8` to `i128` |
+| `signed` | `i8`, `i16`, `i32`, `i64`, `i128` |
+| `whole` | both groups above |
 | `fraction` | `fixed64`, `unit64`, `float32` |
+| `number` | `whole` and `fraction` |
 | `where T in u32, u64` | the types listed |
 
-`fraction` excludes `float32` if a `T` parameter has a declared range.
+`fraction` and `number` exclude `float32` if a `T` parameter has a declared range.
 Typed arguments and the expected result select a version before the
 checker tests bare numbers, as in `ceil_divide(a = 10u32, b = 4)`.
-If they leave a choice, the place decides: a shader takes `float32`, and
-ticks, migrations, examples and constants take a fixed-point type.
-A call of bare numbers alone takes `fixed64` rather than `unit64`.
+If they leave a choice, the place narrows it: shaders have no fixed-point
+types, and ticks, migrations, examples and constants no `float32`.
+Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
 In a plain function it needs an expected type, as in
 `if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.
 `every` runs for each type except `float32`.
