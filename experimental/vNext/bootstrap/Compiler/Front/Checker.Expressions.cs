@@ -1519,6 +1519,10 @@ public sealed partial class Checker {
             if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
                 return UnknownValue;  // Operand error may have been an optional value.
             }
+            if (l.Kind == SyntaxKind.Text && r.Kind != SyntaxKind.Text) {
+                (l, r) = (r, l);  // Text takes its length from what stands on the other side.
+                cmp = cmp switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => cmp };
+            }
             // Compare optional values, including comparisons against `none`, directly.
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, where != Where.Shader));
             return Compared(cmp, a, b, l, r, s);
@@ -1997,16 +2001,24 @@ public sealed partial class Checker {
                         Help = where == Where.Shader ? "Guard the subtraction or use `wrap(...)` if wrapping is intended." : vector || exact.High < 0 || where == Where.Constant ? "Change the operands or use `sat(...)` to stop at `0`." : $"{Signed()}Use `sat(...)` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
                     }, Stand(all, $"sat({Text(all)})"));
                     // `sat` and a guard both give up the negative results, which may be what the author wants.
-                    string Signed() => new[] { Ty.I32, Ty.I64 }.FirstOrDefault(s => exact.Within(Range.Of(s.Pir!)) && a.Range.Within(Range.Of(s.Pir!))) is { } s && Quoted(Text(left), "") is { Length: > 0 }
-                        ? $"If it may be negative, write `{s}({Text(left)}) - {Text(right)}`. " : "";
+                    string Signed() => Widened(true) is { } exactly ? $"If it may be negative, write `{exactly}`. " : "";
                 }
                 return Bad("R001", all, new(exact.Low > full.High || exact.High < full.Low ? $"The {word} is outside the range of `{t}`" : $"Cannot prove that {Quoted(Text(all), $"this {word}")} fits `{t}`") {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
                     Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
                         : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
                         : inside is not null ? $"{inside}or choose how to handle overflow with `sat(...)` or `wrap(...)`."
-                        : $"Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
+                        : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word} write `{exactly}`. " : "")}Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
+            }
+            // The same line with operands of a type that holds both and the result. A bare number takes the other one's type.
+            string? Widened(bool signed) {
+                if (where == Where.Constant || type.Type.IsVector || !t.IsInt || (signed ? new[] { Ty.I32, Ty.I64 } : [Ty.U64]).FirstOrDefault(w => new[] { a.Range, b.Range, exact }.All(r => r.Within(Range.Of(w.Pir!)))) is not { } wide) {
+                    return null;
+                }
+                string? One(Span of) => Text(of) is var text && text.All(char.IsAsciiDigit) ? text : System.Text.RegularExpressions.Regex.IsMatch(text, @"^[\w.]+(\[\w+\])?$") ? $"{wide}({text})" : null;
+                // Lanes and folded steps pass one span for both sides; then there are no two operands to write.
+                return left.End <= right.Start && One(left) is { } x && One(right) is { } y ? $"{x} {(op == Arith.Add ? "+" : op == Arith.Sub ? "-" : "*")} {y}" : null;
             }
         }
         if (exact.Within(full)) {
