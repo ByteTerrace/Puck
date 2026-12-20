@@ -15,7 +15,6 @@ import Inputs
 import Layouts
 import Os
 import Migrations
-import Mode
 import Plans
 import Programs
 import Presents
@@ -144,6 +143,9 @@ struct Pools {
 struct SavePool { at: ptr bytes: u64 }
 cell pools
 cell save_pool
+
+fn follows() -> bool { return Boots.follow(boot = &Boots.Boot(Pools(address(pools)).boot)) }
+fn counted() -> u64 { return Boots.Boot(Pools(address(pools)).boot).ticks }
 
 // watch has no Host argument. Keep the wake callback (spec/abi.md §5) in the binding.
 foreign puck { fn wake(address_word: ptr, count: u32) }
@@ -949,19 +951,20 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   if w.state == WorldState.preparing and w.candidate.state == CandidateState.ready {
     activate(host = host, node = &node, w = &w, now = now)
   }
+  let ticks = counted()
   for i in 0..8 {
     if w.state != WorldState.active or waits(node = &node, w = &w) { return never }
     let next = due(w = &w, g = &w.generations[w.current])
-    if Mode.ticks == 0 and next > now { return next }
+    if ticks == 0 and next > now { return next }
     // A stop or quit during the previous tick ends this batch, even if more ticks or worlds are due.
     if node.control != Control.run or load(u32, quit) != 0 { return never }
     advance(host = host, node = &node, w = &w)
-    if Mode.ticks != 0 and wrap(w.tick - w.resumed) >= Mode.ticks {
+    if ticks != 0 and wrap(w.tick - w.resumed) >= ticks {
       stop(host = host, node = &node)
       return 0
     }
   }
-  if Mode.ticks != 0 { return 0 }
+  if ticks != 0 { return 0 }
   if w.state != WorldState.active { return never }
   let next = due(w = &w, g = &w.generations[w.current])
   if next < now and wrap(now - next) > 250000000 {
@@ -973,7 +976,7 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
 // Whether the next tick has a scheduled switch that the worker has not answered yet, and the world waits for it. One with its first tick is part
 // of the start. A recording waits at any tick: it has no clock to keep, and under the old plan it would give other states than it has.
 fn waits(node: &State, w: &World) -> bool {
-  if (Mode.follow or Mode.ticks != 0) and w.tick == w.resumed and w.offer.asked != w.offer.taken { return true }
+  if follows() and w.tick == w.resumed and w.offer.asked != w.offer.taken { return true }
   return w.scheduled != 0
       and w.offer.at == wrap(w.tick + 1)
       and (w.tick == w.resumed or length(tape(w = &w, node = &node)) != 0)
@@ -1046,7 +1049,7 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
   } else if w.offer.asked != w.offer.taken {
     if consider(host = host, node = &node, w = &w) {
       w.offer.taken = w.offer.asked
-      if Mode.follow or Mode.ticks != 0 { ring_ticks(host = host, node = &node) }
+      if follows() { ring_ticks(host = host, node = &node) }
     }
   }
 }
@@ -1682,8 +1685,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     for i in 0..worlds_most {
       next = min(next, turn(host = host, node = &node, w = &node.worlds[i], now = now, quit = quit))
     }
-    if (Mode.follow or Mode.ticks != 0)
-        and (node.worlds[0].state == WorldState.none or node.worlds[0].state == WorldState.dormant) {
+    if follows() and (node.worlds[0].state == WorldState.none or node.worlds[0].state == WorldState.dormant) {
       stop(host = host, node = &node)
       break
     }
@@ -1898,10 +1900,10 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     let rung = node.work
     // A frame leaving the last world can unblock an offer for the first.
     for i in 0..worlds_most { collect(host = host, node = &node, w = &node.worlds[i]) }
-    if Mode.follow { follow(host = host, node = &node) }
+    if follows() { follow(host = host, node = &node) }
     for i in 0..worlds_most { admit(host = host, node = &node, w = &node.worlds[i], i = i) }
     if node.control != Control.run { break }
-    var pause = if Mode.follow then u64(20000000) else never
+    var pause = if follows() then u64(20000000) else never
     for i in 0..worlds_most {
       if node.worlds[i].state == WorldState.preparing and node.worlds[i].until != 0 { pause = start_pause }
     }
