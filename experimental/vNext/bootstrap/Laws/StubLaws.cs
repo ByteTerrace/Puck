@@ -57,6 +57,25 @@ public static partial class StubLaws {
         Assert.Equal(exit, ran.Exit, $"{what}: exit code");
     }
 
+    /// <summary>With no good copy of the active launcher in the store or on the channel, the selector runs the previous one and keeps the record. Without a previous one it reports why.</summary>
+    internal static void WayBack() => WayBackAsync().GetAwaiter().GetResult();
+
+    static async Task WayBackAsync() {
+        foreach (var (reached, previous) in new[] { (false, true), (true, true), (true, false) }) {
+            await using var channel = new TestChannel();
+            channel.Release(1, StubA.Bytes, worlds: [("cave", WorldPlan([1], [2]))]);
+            var store = StoreAt($"way-back-{reached}-{previous}", channel, StubA);
+            var old = InstallRecord.Of(store);
+            var record = old with { Server = reached ? channel.At : "", Active = Named("a launcher that nothing has"), Previous = previous ? old.Active : Digest.Zero };
+            record.Write(store);
+            var ran = Select(store.Replace('\\', '/'));
+            var what = $"the channel {(reached ? "answers" : "is not there")}, {(previous ? "a" : "no")} previous launcher";
+            Assert.True(previous ? ran.Exit == 0 && ran.Output.Contains("running the previous one", StringComparison.Ordinal) && ran.Output.Contains("release 1", StringComparison.Ordinal)
+                : ran.Exit == 1 && ran.Output.Contains("is missing or damaged", StringComparison.Ordinal), $"{what}: exit {ran.Exit}: {ran.Output}");
+            Assert.Equal(record.Active, InstallRecord.Of(store).Active, $"{what}: the launcher that the record wants");
+        }
+    }
+
     static string Hex(Digest d) => d.ToString();
 
     internal static Compiled Compile(string text) {
