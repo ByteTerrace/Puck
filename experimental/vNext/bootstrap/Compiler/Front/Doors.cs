@@ -113,7 +113,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         /// <summary>Whether the module did not check and shows what of it is whole.</summary>
         public bool IsPartial => face.Untold.Count > 0;
         /// <summary>Whether the module has such a name and refused what it is.</summary>
-        public bool Refused(string name) => face.Untold.Contains(name);
+        public bool Refused(string name) => face.Untold.Contains(name) || name.Length > 0 && face.Untold.Any(u => u.StartsWith(name, StringComparison.Ordinal));
         /// <summary>What its exports are near to.</summary>
         public IEnumerable<string> Names => For(Whole).Names.Where(n => n != "tick" && !n.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal));
         /// <summary>Whether an instance of it can be asked: it shows its state, or has a function that takes that.</summary>
