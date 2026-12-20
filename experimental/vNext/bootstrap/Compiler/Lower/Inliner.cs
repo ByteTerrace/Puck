@@ -116,6 +116,8 @@ public sealed class Inliner {
         readonly HashSet<string> names = [.. f.Params.Select(p => p.Name), .. Rewrite.All(f.Body).SelectMany(i => i.Defines.Concat(i.Regions.SelectMany(r => r.Params))).Select(v => v.Name)];
         readonly Dictionary<string, Value> now = new(StringComparer.Ordinal);
         readonly Dictionary<string, BigInteger[]> known = new(StringComparer.Ordinal);
+        /// <summary>The lanes of each vector that is put together here: what is read from one is the scalar itself, and may be a constant.</summary>
+        readonly Dictionary<string, Value?[]> lanes = new(StringComparer.Ordinal);
         List<Instr> made = [];
         int size = Size(f.Body);
         /// <summary>It goes into every caller itself, and would take there what it is given here: so it is given no more than the smallest.</summary>
@@ -175,8 +177,34 @@ public sealed class Inliner {
                 }
                 return;
             }
+            switch (next) {
+                case Pir.Select { Cond.Type.IsVector: false } x when Known(x.Cond) is [var taken]:
+                    now[x.Result.Name] = taken.IsZero ? x.B : x.A;
+                    return;
+                // What a constant argument makes of a product: nothing, or the other factor.
+                case MultiplyWide m when Known(m.A) is [{ IsZero: true }] || Known(m.B) is [{ IsZero: true }]:
+                    Constant(m.Result, [BigInteger.Zero]);
+                    return;
+                case MultiplyWide { Carryless: false } m when Known(m.A) is [{ IsOne: true }] || Known(m.B) is [{ IsOne: true }]:
+                    next = new Conversion(m.Result, ConvertOp.Convert, Known(m.A) is [{ IsOne: true }] ? m.B : m.A) { Mark = m.Mark };
+                    break;
+                case Extract e when Lanes(e.Vector)[e.Lane] is { } part:
+                    now[e.Result.Name] = part;
+                    return;
+                case Construct c:
+                    lanes[c.Result.Name] = [.. c.Parts.SelectMany(Lanes)];
+                    break;
+                case Insert x: {
+                    var all = (Value?[])Lanes(x.Vector).Clone();
+                    Lanes(x.Part).CopyTo(all, x.Lane);
+                    lanes[x.Result.Name] = all;
+                    break;
+                }
+            }
             made.Add(next);
         }
+
+        Value?[] Lanes(Value v) => !v.Type.IsVector ? [v] : lanes.GetValueOrDefault(v.Name) ?? new Value?[v.Type.Lanes];
 
         void Constant(Value result, BigInteger[] value) {
             known[result.Name] = value;

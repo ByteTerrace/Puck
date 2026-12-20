@@ -103,13 +103,12 @@ public sealed partial class Lowering {
         Value BelowZero(Number a) => Test(Cmp.Lt, a.High ?? a.Low, Integer((a.High ?? a.Low).Type, 0));
 
         // Evaluate a whole vector at a time: a broadcast, a call or a guarded arm must run only once.
-        Number[] Numerators(Formula f, bool finalAdd = false, bool unsignedPair = false, bool moduloPair = false) {
+        Number[] Numerators(Formula f, bool finalAdd = false, bool unsignedPair = false, int modulo = 0) {
             // A nonnegative final sum may use all 128 bits when its consumer reads them unsigned.
             var bits = unsignedPair && f.Op is Form.Add or Form.Sub ? 128 : Size(f.Bits);
-            // A wrapped result needs only the retained bits and the bits below.
-            // Addition and subtraction preserve congruence modulo 2^128.
-            var truncate = moduloPair && f.Op is Form.Add or Form.Sub;
-            if (truncate) bits = Math.Min(bits, 128);
+            // Where only the lower bits are asked for, sums and products need no more of their parts.
+            var truncate = modulo > 0 && bits > modulo && f.Op is Form.Add or Form.Sub or Form.Product;
+            if (truncate) bits = modulo;
             if (finalAdd && bits == 192 && f is { Op: Form.Add or Form.Sub, Lanes: 1,
                     A: { Op: Form.Add or Form.Sub, A.Op: Form.Add or Form.Sub } }
                 && Balanced(f) is { } sum) return [sum];
@@ -124,7 +123,7 @@ public sealed partial class Lowering {
                     return x.Type.IsVector ? [.. Enumerable.Range(0, x.Type.Lanes).Select(i => Raw(Lane(x, i)))] : [Raw(x)];
                 }
                 case Form.Product: {
-                    var (left, right) = (Numerators(f.A), Numerators(f.B));
+                    var (left, right) = (Numerators(f.A, modulo: truncate ? modulo : 0), Numerators(f.B, modulo: truncate ? modulo : 0));
                     return Pairs(left, right, (a, b) =>
                         f.A.Zero || f.B.Zero ? Num(0, bits) : f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
                         : f.B.Op == Form.Number ? Resize(f.B.Bounds.Low < 0 ? Negative(Resize(a, bits)) : a, bits)
@@ -157,7 +156,7 @@ public sealed partial class Lowering {
                 ? Sum(a, b, f.Op == Form.Sub, overflow ? Mode.Sat : Mode.Wrap)
                 : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
 
-            Number[] Aligned(Formula part) => [.. Numerators(part, moduloPair: truncate).Select(n => Scale(n, part.Count(f.Unit), bits))];
+            Number[] Aligned(Formula part) => [.. Numerators(part, modulo: truncate ? modulo : 0).Select(n => Scale(n, part.Count(f.Unit), bits))];
         }
 
         // Split a four-term sum into two signed pairs. Even two full-width unit
@@ -397,10 +396,13 @@ public sealed partial class Lowering {
             }
             var floor = conversion == ConvertOp.Floor;
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
-            var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
+            var fast = !root && !wrap && divisor is null && t.IsFixed && (shift is > 0 and < 63 || shift == 63 && f.Bits > 64);
             var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(Formula.Times(f.Bounds, step.N));
             var moduloPair = wrap && t.IsFixed && !root && divisor is null && shift is > 0 and < 63;
-            var terms = Numerators(f, fast, unsignedPair, moduloPair);
+            // A sum that is never below zero may fill the sign's bit too.
+            var unsignedWord = !root && !wrap && !floor && divisor is null && t.Kind == Kind.Fixed64 && step.D.IsPowerOfTwo && step.D.GetBitLength() is > 1 and <= 64
+                && f.EndBits(step) > 64 && f.Bounds.Low >= 0 && f.Bounds.High * step.N + step.D / 2 <= ulong.MaxValue;
+            var terms = Numerators(f, fast && !unsignedWord, unsignedPair, unsignedWord ? 64 : moduloPair ? 128 : 0);
             var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
             var bits = Size(f.EndBits(step));
             var most = BigInteger.Zero;
@@ -411,8 +413,20 @@ public sealed partial class Lowering {
             }
             Value LaneEnd(int i) {
                 var n = terms[i % terms.Length];
-                Value FixedWord(Value word) => t.Kind == Kind.Fixed32
-                    ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
+                Value FixedWord(Value word) {
+                    // A choice without arithmetic may be worked out before its condition is asked, and then nothing is known of it.
+                    if (!root && divisor is null && f.Counts && f.Rounded(scale, floor) is var range && range.Within(Range.Of(t)) && word.Type == I64) {
+                        var free = word;
+                        word = Emit(v => new Prove(v, free, range.Low, range.High, false), "rounded", I64);
+                    }
+                    return t.Kind == Kind.Fixed32 ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
+                }
+                if (unsignedWord) {
+                    var places = (int)step.D.GetBitLength() - 1;
+                    var word = As(Scale(Resize(n, 64), step.N, 64).Low, U64);
+                    var odd = Op(Arith.And, Op(Arith.Shr, word, places), 1);
+                    return FixedWord(As(Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, word, step.D / 2 - 1), odd), places), I64));
+                }
                 if (moduloPair) return FixedWord(RoundedPair(Resize(n, 128).Low, shift, false, false));
                 if (!root && divisor is null && !floor && t.IsFixed && shift is > 64 and < 127 && n.High is not null) {
                     // Once a whole word is discarded, it only breaks ties.
@@ -423,12 +437,7 @@ public sealed partial class Lowering {
                     if (n.Bits == 128 && (shift >= 32 || !held)) {
                         return FixedWord(RoundedPair(n.Low, shift, held, bits > 128));
                     }
-                    var answer = ShiftToWord(n.Low, shift, held, bits == 64);
-                    if (!held && t.Kind == Kind.Fixed64) {
-                        var range = f.Rounded(scale);
-                        return FixedWord(Emit(v => new Prove(v, answer, range.Low, range.High, false), "rounded", I64));
-                    }
-                    return FixedWord(answer);
+                    return FixedWord(ShiftToWord(n.Low, shift, held, bits == 64));
                 }
                 n = Scale(n, step.N, unsignedPair ? 128 : bits);
                 Number result;

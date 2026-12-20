@@ -760,6 +760,14 @@ public sealed partial class Emitter {
             return;
         }
         var d = Target(o.Defines[0], Rax);
+        if (o is { Arith: Arith.Add, Number: > 0 }) {
+            // Joins.RoundWord: x + y and the bit of x.
+            Into(d, x);
+            a.BitTest(d, o.Number);
+            With(Alu.Adc, d, y);
+            Write(o.Defines[0], d);
+            return;
+        }
         // A 32-bit instruction clears the upper half of what it writes, which is how a u32 is held, whether it may wrap or not.
         var wide = k != Kind.U32;
         if (o.Arith is Arith.Shl or Arith.Shr) {
@@ -1547,7 +1555,8 @@ public sealed partial class Emitter {
 
     /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
     void Select(Operation o) {
-        var (then, otherwise, c) = (o.Uses[2], o.Uses[3], Compared(o));
+        var at = Selector.Wide(o.Compares) ? 4 : 2;  // after what is compared; the address of a load comes last
+        var (then, otherwise, c) = (o.Uses[at], o.Uses[at + 1], Compared(o));
         if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(otherwise)), (Spot.Of(R10), SpotOf(then))]);
             a.Select(c, Rax, R10);
