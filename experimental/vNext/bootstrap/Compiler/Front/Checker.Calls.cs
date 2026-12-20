@@ -295,6 +295,7 @@ public sealed partial class Checker {
         if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return No($"a constant is a number, bool, vector or struct of these without floats, and {FunctionSymbol.Said(called)} gives {result}");
         }
+        args = args.Select(a => IsConstant(a) ? a : Folded(a) ?? a).ToArray();
         if (args.Any(a => !IsConstant(a))) {
             return No($"a constant is worked out when the module compiles, so what {FunctionSymbol.Said(called)} is given has to be known then");
         }
@@ -334,7 +335,7 @@ public sealed partial class Checker {
 
     /// <summary>An expression over constants alone, as the constant it comes to; null where something in it is none.</summary>
     Expr? Folded(Expr e) {
-        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Choose or Limit or Cast or Build or Pick or WideProduct && Escapes.Children(e).All(Plain);
+        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct && Escapes.Children(e).All(Plain);
         if (!Plain(e) || e.Type.InPlace || !e.Type.Leaves.Any() || e.Type.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return null;
         }
