@@ -60,8 +60,9 @@ public sealed class Inliner {
     public static void Refuse(Module m) {
         foreach (var f in m.Functions) {
             if (Rewrite.All(f.Body).OfType<Call>().FirstOrDefault(c => m.Functions.FirstOrDefault(g => g.Name == c.Callee) is { } g && InParts(g)) is { } call) {
-                throw new Refusal("R013", $"Cannot inline `{call.Callee}` into `{f.Name}` ({(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
-                    ? "callee allocates a `stack(...)` buffer; pass the buffer address instead" : $"inlining would exceed {Whole} operations; reduce the caller or callee")}); calls passing or returning `u64x4` must be inlined");
+                // Goes checks the original body. Cleanup can remove a dead stack buffer before Refuse sees it.
+                throw new Refusal("R013", $"Cannot inline `{call.Callee}` into `{f.Name}` as `u64x4` requires ({(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
+                    ? "callee allocates a `stack(...)` buffer" : $"check `stack(...)` and the {Whole}-operation limit")})");
             }
         }
     }

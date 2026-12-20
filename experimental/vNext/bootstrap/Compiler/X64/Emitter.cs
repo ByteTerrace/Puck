@@ -27,7 +27,7 @@ public sealed class Frame(Assembler a) {
     internal static int Aligned(long bytes) {
         var rounded = (bytes + 15) / 16 * 16;
         if (rounded > int.MaxValue - 16) {
-            throw new Refusal("R008", $"Stack frame size {rounded + 16} bytes exceeds x86-64 limit ({int.MaxValue}); move buffers to a pool");
+            throw new Refusal("R008", $"Stack frame of {rounded + 16} bytes exceeds the back end’s {int.MaxValue}-byte limit");
         }
         return (int)rounded;
     }
@@ -36,7 +36,7 @@ public sealed class Frame(Assembler a) {
     internal static Mem Argument(int slot, bool incoming) {
         var offset = (incoming ? 16 : 0) + 8L * slot;
         if (offset is < 0 or > int.MaxValue) {
-            throw new Refusal("R008", $"Stack slot {slot} exceeds signed 32-bit displacement; pass a pointer instead");
+            throw new Refusal("R008", $"Byte offset for stack slot {slot} is outside `0..=2147483647`");
         }
         return new(incoming ? Gpr.Rbp : Gpr.Rsp, (int)offset);
     }
@@ -517,7 +517,7 @@ public sealed partial class Emitter {
                 JumpUnless(o);
                 break;
             case Code.Turn: {
-                // Turn updates the low 32 bits of the counter and compares a used index with the low 32 bits of the bound.
+                // The unsigned 32-bit index test sees a zero limit for both 2^32 and an unbounded loop (bound 0).
                 var counted = o.Uses.Length > 1;
                 var step = counted ? Alu.Add : Alu.Sub;
                 if (Held(o.Uses[0])) {
