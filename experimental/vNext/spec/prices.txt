@@ -23,24 +23,24 @@ Boots.good                       0.0 + 645.0 each    0.0 + 645.0 each
 Boots.record                     1.7                 1.7
 Boots.switches                   4.3                 4.3
 Boots.switches_of                4.6                 4.6
-Boxes.around                     1.4                 3.4
-Boxes.around3                    2.6                 5.1
+Boxes.around for 2 lanes         1.4                 3.4
+Boxes.around for 3 lanes         2.6                 5.1
 Boxes.crossed                    43.7                79.7
 Boxes.crossed3                   42.6                78.9
-Boxes.cut                        4.6                 4.6
-Boxes.cut3                       6.3                 6.3
-Boxes.grown                      1.4                 3.4
-Boxes.grown3                     3.1                 5.7
-Boxes.holds                      1.7                 1.7
-Boxes.holds3                     3.7                 3.7
-Boxes.holds_box                  2.6                 2.6
-Boxes.holds_box3                 3.4                 3.4
-Boxes.is_empty                   1.1                 1.1
-Boxes.is_empty3                  1.4                 1.4
-Boxes.joined                     2.3                 2.3
-Boxes.joined3                    3.7                 3.7
-Boxes.overlap                    4.0                 4.0
-Boxes.overlap3                   5.1                 5.1
+Boxes.cut for 2 lanes            4.6                 4.6
+Boxes.cut for 3 lanes            6.3                 6.3
+Boxes.grown for 2 lanes          1.4                 3.4
+Boxes.grown for 3 lanes          3.4                 5.7
+Boxes.holds for 2 lanes          1.7                 1.7
+Boxes.holds for 3 lanes          3.7                 3.7
+Boxes.holds_box for 2 lanes      2.6                 2.6
+Boxes.holds_box for 3 lanes      3.4                 3.4
+Boxes.is_empty for 2 lanes       1.1                 1.1
+Boxes.is_empty for 3 lanes       1.4                 1.4
+Boxes.joined for 2 lanes         2.3                 2.3
+Boxes.joined for 3 lanes         3.7                 3.7
+Boxes.overlap for 2 lanes        3.7                 3.7
+Boxes.overlap for 3 lanes        5.1                 5.1
 Bytes.append                     18730.9 + 0.3 each  18730.9 + 0.3 each
 Bytes.blank                      5.4 + 0.3 each      5.4 + 0.3 each
 Bytes.copy                       3.4 + 0.4 each      3.4 + 0.4 each
@@ -126,9 +126,9 @@ Sha384.finish                    364.0 + 301.5 each  364.0 + 301.5 each
 Sha384.hash                      708.6 + 610.2 each  708.6 + 610.2 each
 Sha384.update                    317.4 + 305.7 each  317.4 + 305.7 each
 Sorts.by_key                     4250.0 + 47.9 each  4250.0 + 47.9 each
-Springs.follow                   71.1                82.3
-Springs.follow2                  80.3                92.9
-Springs.follow3                  91.4                105.4
+Springs.follow for 1 lanes       71.1                82.3
+Springs.follow for 2 lanes       80.3                92.9
+Springs.follow for 3 lanes       91.4                105.4
 Texts.follows                    10.9 + 0.9 each     10.9 + 0.9 each
 Texts.number                     39.4                39.4
 Texts.put                        10.6 + 0.6 each     10.6 + 0.6 each
