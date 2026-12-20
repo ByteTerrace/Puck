@@ -34,6 +34,8 @@ public static class FormulaLaws {
         int lets;
         /// <summary>Whether a type is expected here, which a bare number beside a unit64 takes; else it takes a name's.</summary>
         bool expected;
+        /// <summary>What the function being made named first, or null.</summary>
+        Formula? kept;
 
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
         static Formula F(Shape shape, Kind k, int lanes, params Formula[] of) => new(shape, k, lanes, of);
@@ -53,13 +55,15 @@ public static class FormulaLaws {
 
         public static readonly Formula[] Units = [.. new[] { ("tilt", "0.3"), ("whole", "1"), ("back", "-1.5") }.Select(u => new Formula(Shape.Number, Kind.Unit64, 1, [], u.Item1, new Exact(Exact.Nearest(Number(Kind.Unit64, u.Item2).Worth * FormulaJudge.Steps(Kind.Unit64)), FormulaJudge.Steps(Kind.Unit64).N)))];
 
+        static bool Typed(Formula f) => f.Shape is Shape.Name or Shape.Convert or Shape.FromRaw || f.Text is [>= 'a', ..] || (f.Shape == Shape.If ? f.Of.Skip(1) : f.Of).Any(Typed);
+
         /// <summary>A formula where nothing around it says its type, so that something in it has to.</summary>
         Formula Alone(Kind k, int lanes, int size) {
             var was = expected;
             expected = false;
             var f = Make(k, lanes, size);
             expected = was;
-            return All(f).Any(g => g.Shape == Shape.Name || g is { Shape: Shape.Number, Text: [>= 'a', ..] }) ? f : new(Shape.Name, k, lanes, [], k == Kind.Unit64 ? "u" : lanes == 2 ? "v" : "a") { Lanes = lanes > 2 ? 1 : lanes };
+            return Typed(f) ? f : new(Shape.Name, k, lanes, [], k == Kind.Unit64 ? "u" : lanes == 2 ? "v" : "a") { Lanes = lanes > 2 ? 1 : lanes };
         }
 
         public static Formula Known(string name, string text) => new(Shape.Number, Kind.Fixed64, 1, [], name, new Exact(Exact.Nearest(Number(Kind.Fixed64, text).Worth * 65536), 65536));
@@ -71,6 +75,9 @@ public static class FormulaLaws {
 
         Formula Leaf(Kind k, int lanes) {
             Formula Name(string name) => Names.First(n => n.Name == name) is var n ? new(Shape.Name, n.Type, n.Lanes, [], name) : null!;
+            if (kept is { } first && first.Type == k && first.Lanes == lanes && rng.Next(3) == 0) {
+                return first;
+            }
             if (lanes > 1) {
                 return k == Kind.Fixed64 && lanes == 2 && rng.Next(4) != 0 ? Name("v") : F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Leaf(k, 1))]);
             }
@@ -160,11 +167,22 @@ public static class FormulaLaws {
             var (k, lanes) = One((Kind.Fixed64, 1), (Kind.Fixed64, 1), (Kind.Fixed64, 2), (Kind.Fixed64, 3), (Kind.Unit64, 1), (Kind.Unit64, 2), (Kind.Fixed32, 1), (Kind.Bool, 1), (Kind.I64, 1));
             var size = rng.Next(2, 14);
             expected = true;
+            List<(string, Formula)> named = [];
+            kept = null;
+            if (rng.Next(3) == 0) {
+                var (of, wide) = One((Kind.Fixed64, 1), (Kind.Fixed64, 2), (Kind.Unit64, 1));
+                named.Add(("t", Make(of, wide, rng.Next(2, 7))));
+                kept = new(Shape.Name, of, wide, [], "t");
+            }
             var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Make(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => Make(k, lanes, size) };
-            return new([.. Names.Select(n => Range(n.Name, n.Type))], [], gives, rng.Next(5));
+            if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(Asked)) {
+                return Function();
+            }
+            return new([.. Names.Select(n => Range(n.Name, n.Type))], [.. named], gives, rng.Next(5));
         }
 
         static Formula Put(Formula f, Formula was, Formula now) => ReferenceEquals(f, was) ? now : f with { Of = [.. f.Of.Select(g => Put(g, was, now))] };
+        static Formula Folded(Formula f, string name, Formula now) => f.Shape == Shape.Name && f.Text == name ? now : f with { Of = [.. f.Of.Select(g => Folded(g, name, now))] };
         public static IEnumerable<Formula> All(Formula f) => f.Of.SelectMany(All).Prepend(f);
 
         /// <summary>The same function in other words, and whether the page says that it gives the same.</summary>
@@ -173,6 +191,9 @@ public static class FormulaLaws {
             for (var tries = 0; tries < 40; tries++) {
                 var f = parts[rng.Next(parts.Length)];
                 var (a, b) = f.Of.Length == 2 ? (f.Of[0], f.Of[1]) : (f, f);
+                if (c.Lets is [var (first, folded)] && rng.Next(8) == 0 && parts.Any(p => p.Shape == Shape.Name && p.Text == first)) {
+                    return (c with { Lets = [], Gives = Folded(c.Gives, first, folded) }, false, "a let folded back");
+                }
                 (Formula Now, string How)? made = (rng.Next(6), f.Shape) switch {
                     (0 or 1, Shape.Add or Shape.Mul or Shape.Min or Shape.Max) => (f with { Of = [b, a] }, "two in another order"),
                     (2, Shape.Add) when a.Shape is Shape.Add or Shape.Sub && a.Lanes == f.Lanes => (F(Shape.Add, f.Type, f.Lanes, a.Of[0], F(a.Shape, f.Type, Math.Max(a.Of[1].Lanes, b.Lanes), a.Shape == Shape.Add ? [a.Of[1], b] : [b, a.Of[1]]) with { Shape = a.Shape }), "other parentheses"),
@@ -183,9 +204,9 @@ public static class FormulaLaws {
                 if (made is { } m) {
                     return (c with { Gives = Put(c.Gives, f, m.Now) }, true, m.How);
                 }
-                if (tries > 20 && f.Type is Kind.Fixed64 or Kind.Unit64 && f.Of.Length > 0 && Enumerable.Range(0, f.Lanes).Any(l => !f.Constant(l))) {
+                if (tries > 20 && !ReferenceEquals(f, c.Gives) && f.Type is Kind.Fixed64 or Kind.Unit64 && f.Of.Length > 0 && Enumerable.Range(0, f.Lanes).Any(l => !f.Constant(l))) {
                     var name = $"t{++lets}";
-                    return (c with { Lets = [(name, f)], Gives = Put(c.Gives, f, new(Shape.Name, f.Type, f.Lanes, [], name)) }, false, "a let");
+                    return (c with { Lets = [.. c.Lets, (name, f)], Gives = Put(c.Gives, f, new(Shape.Name, f.Type, f.Lanes, [], name)) }, false, "a let");
                 }
             }
             return (c with { Way = 5 }, true, "its body in place");
@@ -341,7 +362,7 @@ public static class FormulaLaws {
     }
 
     /// <summary>Whether what the language asks to be proved still is, so that shrinking makes no other mistake than the one it follows.</summary>
-    static bool Guarded(Formula f) => f.Shape switch {
+    static bool Guarded(Formula f) => Asked(f) && f.Shape switch {
         Shape.Root => f.Of[0] is { Shape: Shape.Abs } or { Shape: Shape.Max, Of: [_, { Shape: Shape.Number, Worth.N.Sign: >= 0 }] } || Square(f.Of[0]) || (f.Of[0].Shape == Shape.Add && f.Of[0].Of.All(Square)),
         Shape.Div => f.Of[1] is { Text: "d" } or { Shape: Shape.Max or Shape.Min, Of: [_, { Shape: Shape.Number, Worth.N.IsZero: false }] } or { Shape: Shape.Add, Of: [{ Shape: Shape.Abs }, { Shape: Shape.Number, Worth.N.IsZero: false }] } or { Shape: Shape.Number, Worth.N.IsZero: false },
         Shape.Floor or Shape.Round => f.Of[0].Shape == Shape.Clamp,
@@ -349,6 +370,8 @@ public static class FormulaLaws {
         Shape.Clamp => f.Of[1].Constant(0) && f.Of[2].Constant(0) && f.Of[1].Worth.Compare(f.Of[2].Worth) < 0,
         _ => true,
     };
+    /// <summary>Not whether what rounds or chooses is still a number where it names nothing, of which spec/arithmetic.md says nothing.</summary>
+    static bool Asked(Formula f) => !(f.Shape is Shape.If or >= Shape.Root && Enumerable.Range(0, f.Lanes).Any(f.Constant));
     static bool Square(Formula f) => f is { Shape: Shape.Mul, Of: [{ Shape: Shape.Name } x, { Shape: Shape.Name } y] } && x.Text == y.Text;
 
     /// <summary>The smallest function, and the simplest arguments, at which the same is wrong.</summary>
@@ -406,7 +429,7 @@ public static class FormulaLaws {
             more = Simpler().Any(next => Still(next, args));
             for (var i = 0; i < args.Length; i++) {
                 var of = Ends(c)[i];
-                foreach (var v in new[] { 0, 1, args[i] / 65536 * 65536, args[i] / 2, args[i] - args[i].Sign }) {
+                foreach (var v in new[] { 0, 1, args[i] / 65536 * 65536, args[i] / 2, BigInteger.Abs(args[i]) < 9 ? args[i] - args[i].Sign : args[i] }) {
                     if (BigInteger.Abs(Within(v, of)) < BigInteger.Abs(args[i]) && Still(c, [.. args.Select((x, k) => k == i ? Within(v, of) : x)])) {
                         more = true;
                         break;
@@ -430,7 +453,7 @@ public static class FormulaLaws {
     const int Pairs = 25;
 
     public static void Check(int seed, int modules) {
-        var (asked, moved, most, refused, lets) = (0, 0, (BigInteger)0, 0, 0);
+        var (asked, moved, far, refused, lets) = (0, 0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var rng = new Random((seed * 1009) + m);
             (string Name, string Text)[] constants = [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
@@ -488,12 +511,13 @@ public static class FormulaLaws {
                         if (!same) {
                             lets++;
                             moved += was.SequenceEqual(right) ? 0 : 1;
-                            most = BigInteger.Max(most, was.Zip(right, (x, y) => BigInteger.Abs(x - y)).Max());
+                            far += was.Zip(right, (x, y) => BigInteger.Abs(x - y)).Max() > 1 ? 1 : 0;
                         }
                     }
                 }
             }
         }
-        Console.WriteLine($"front/formulas: seed {seed}, {asked} answers as the page has them; {refused} of {2 * Pairs * modules} formulas too long; a let moved {moved} of {lets} answers, at most by {most} steps");
+        Assert.True(refused <= 2 + (Pairs * modules / 10), $"seed {seed}: {refused} of {2 * Pairs * modules} formulas are refused as too long");
+        Console.WriteLine($"front/formulas: seed {seed}, {asked} answers as the page has them; {refused} of {2 * Pairs * modules} formulas too long; a let moved {moved} of {lets} answers, {far} by more than a step");
     }
 }

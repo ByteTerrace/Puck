@@ -59,13 +59,8 @@ public enum Shape {
 public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, string Text = "", Exact Worth = default) {
     public int Size => 1 + Of.Sum(f => f.Size);
 
-    /// <summary>Whether a lane is made of numbers alone, of which a condition is one part too.</summary>
-    public bool Constant(int lane) => Shape switch {
-        Shape.Number => true,
-        Shape.Name or Shape.Root or Shape.Convert or Shape.FromRaw or Shape.Wrap or Shape.Floor or Shape.Round or Shape.Raw => false,
-        Shape.Lanes => Of[lane].Constant(0),
-        _ => Of.All(f => f.Constant(f.Lanes == 1 ? 0 : lane)),
-    };
+    /// <summary>Whether a lane names nothing, so that the whole of it is a number.</summary>
+    public bool Constant(int lane) => Shape == Shape.Lanes ? Of[lane].Constant(0) : Shape != Shape.Name && Of.All(f => f.Constant(f.Lanes == 1 ? 0 : lane));
 
     public string Print(int within = 0) {
         string In(int i, int at) => Of[i].Print(at);
