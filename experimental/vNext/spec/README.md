@@ -31,5 +31,5 @@
   comparing the bytes. PIR text is a working notation.
 - **Magic.** Images, plans, layouts and frame programs start with eight bytes. The first seven are ASCII
   (`PUCKPKM`, `PUCKPLN`, `PUCKLAY` or `PUCKFRM`), followed by the version, one byte.
-- For language codes use [`puckc explain`](lang.md#diagnostics).
+- [Language diagnostics](lang.md#diagnostics) include the problem and suggested edits.
   Format refusals use three letters and two digits. See [node refusals](../src/node/refusals.puck) for runtime errors.
