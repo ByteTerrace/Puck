@@ -15,6 +15,7 @@ public sealed partial class ReferencePages {
         public string Name { get; } = Checker.NameOf(syntax, 1) ?? "";
         public ModuleInterface? Face { get; set; }
         public ModuleSymbol? Symbol { get; set; }
+        public X64.MachineCode? Machine { get; set; }
         /// <summary>Every name in it as it was resolved, its locals among them.</summary>
         public HashSet<Reference> Notes { get; } = [];
         /// <summary>What its code uses of other items, and what uses its own: the module at the other end, and the name as it stands.</summary>
@@ -83,6 +84,7 @@ public sealed partial class ReferencePages {
                 names[page.Name].Add(page);
                 if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
                     page.Symbol ??= symbol;
+                    page.Machine ??= c.Modules[page.Name].Machine;
                     var notes = symbol.References.Concat(c.Modules[page.Name].Examples?.References ?? []).Select(r => r.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^FunctionSymbol.Float.Length] } : r).ToHashSet();
                     page.Notes.UnionWith(notes);
                     told.AddRange(notes.Where(r => r.Module != "local").Select(r => (page, r, names)));

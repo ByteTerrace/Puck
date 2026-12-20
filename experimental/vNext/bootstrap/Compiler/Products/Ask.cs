@@ -19,6 +19,12 @@ public static class Programs {
         return null;
     }
 
+    /// <summary>The directory of the standard modules, each in a file of its name; null outside of a checkout.</summary>
+    public static string? Standard { get; } = (Home() ?? Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "src", "std") : null;
+
+    /// <summary>The names of the standard modules, for one that is misspelt or not imported.</summary>
+    public static IEnumerable<string> StandardNames => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck").Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
+
     public static List<IReadOnlyList<string>> All(string home) {
         IEnumerable<string> Found(string path) => !path.Contains('*') ? [Path.Combine(home, path)] : Directory.GetFiles(Path.Combine(home, Path.GetDirectoryName(path)!), Path.GetFileName(path));
         return [.. Ours.Select(l => (IReadOnlyList<string>)[.. l.Split(' ').SelectMany(Found)]),
@@ -55,7 +61,8 @@ public sealed partial class ReferencePages {
     /// <summary>What a function takes where it runs, with the functions it imports: of an interface's, the dearest that implements it. A loop whose count nobody can know is given so many <paramref name="elements"/>.</summary>
     Cost Priced(Page page, string function, ulong? elements = null) {
         if (!priced.TryGetValue((page, function, elements), out var cost)) {
-            priced.Add((page, function, elements), cost = new(X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false), _ => 0) {
+            // A function that the module's image has is priced there, as whoever calls it runs it. One that went into its callers is compiled alone.
+            priced.Add((page, function, elements), cost = new(page.Machine is { } image && image.Functions.Any(f => f.Name == function) ? image : X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false)) {
                 Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol)),
             });
         }
@@ -94,11 +101,12 @@ public sealed partial class ReferencePages {
                     if (cost.IsUnknown) {
                         (cost, var more) = (made.Priced(n.Page, name!, 100), made.Priced(n.Page, name!, 200));
                         var each = (more.Time(name!) - cost.Time(name!)) / 100;
-                        time = $"{Told(cost.Time(name!) - Math.Min(100 * each, cost.Time(name!)))}, and {Told(each)} for each element,";
+                        if (each > 0) time = $"{Told(cost.Time(name!) - Math.Min(100 * each, cost.Time(name!)))}, and {Told(each)} for each element,";
                     }
                     say($"  At its longest it takes {time} on the Steam Deck, by its machine code (spec/budget.md §2). Its dearest lines:");
                     var lines = cost.Lines(name!);
-                    foreach (var line in lines.GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
+                    foreach (var line in lines.Select(l => l.Key == 0 ? new(n.Item.Span.Start, l.Value) : l)  // what comes before the first statement
+                        .GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
                         say($"    {line.Time / lines.Values.Sum(),4:P0}  {Where(n.Page, line.At)}  {of.Text[line.At..].Split('\n')[0].TrimEnd()}");
                     }
                 }

@@ -6,9 +6,9 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// How long the longest way through a function's machine code takes on the Steam Deck (spec/budget.md §2): <see cref="Zen2"/> runs it, both
-/// ways at each branch, a loop until its turns take alike and then all of them, and a call with what it calls. What it imports takes what its interface says.
+/// ways at each branch, a loop until its turns take alike and then all of them, and a call with what it calls.
 /// </summary>
-public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
+public sealed class Cost(MachineCode code) {
     /// <summary>The code of what is imported, where it is at hand: a call then runs through it as through one of its own.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>A stretch that only its end leaves, with the stretches that may follow.</summary>
@@ -36,8 +36,8 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
     const int Returned = -1;
     /// <summary>Of a callee that is longer than the processor looks ahead, the time is found once.</summary>
     const ulong Long = 500;
-    /// <summary>So many turns or more are no count that anybody gave, but a counter's whole range.</summary>
-    const ulong Nobody = uint.MaxValue;
+    /// <summary>So many turns or more are no count that anybody gave, but a counter's whole range, or all that a view can have of elements of up to 4 KiB.</summary>
+    const ulong Nobody = uint.MaxValue / 4096;
 
     /// <summary>The turns that a loop is given whose count nobody can know; without it, its bound.</summary>
     public ulong? Elements { get; init; }
@@ -285,7 +285,7 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
             IsUnknown |= other.IsUnknown;
             return way;
         }
-        way.At.Wait(import is { Convention: Convention.Puck } && imports(import) is var picoseconds ? picoseconds == ulong.MaxValue ? picoseconds : picoseconds / 2000 * 7 + picoseconds % 2000 * 7 / 2000 : 0);
+        way.At.Wait(0);
         return way;
     }
 

@@ -8,8 +8,36 @@ namespace Puck.Compiler;
 
 /// <summary>Files: the sources under what the command line names, and products written by their hash.</summary>
 public static class Files {
-    /// <summary>Every <c>.puck</c> file under the given files and directories, each named relative to <paramref name="root"/>.</summary>
-    public static List<string> Find(IEnumerable<string> paths) => [.. paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.puck", SearchOption.AllDirectories) : [p]).Select(Path.GetFullPath).Distinct().Order(StringComparer.Ordinal)];
+    /// <summary>Every <c>.puck</c> file under the given files and directories.</summary>
+    public static List<string> Given(IEnumerable<string> paths) => [.. paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.puck", SearchOption.AllDirectories) : [p]).Select(Path.GetFullPath).Distinct().Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// The given files, and those of the standard modules that they import and do not have. A standard module is the language's own, so what it imports is
+    /// standard too: where the author has a module of that name, both are found, and the session says so.
+    /// </summary>
+    public static List<string> Find(IEnumerable<string> paths) {
+        var files = Given(paths);
+        if (Programs.Standard is not { } standard) return files;
+        var (found, own, wanted) = (files.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
+        void Scan(string file) {
+            var source = Read(standard, file);
+            var tokens = Lexer.Scan(source, new Diagnostics());
+            foreach (var (word, name) in tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)) {
+                if (source.Slice(word.Span) is "import") wanted.Enqueue(source.Slice(name.Span));
+                else if (source.Slice(word.Span) is "module" or "interface" && !source.Standard) own.Add(source.Slice(name.Span));
+            }
+        }
+        files.ForEach(Scan);
+        wanted = new(wanted.Where(name => !own.Contains(name)));
+        while (wanted.TryDequeue(out var name)) {
+            if (Path.Combine(standard, $"{name.ToLowerInvariant()}.puck") is var file && File.Exists(file) && found.Add(file)) {
+                files.Add(file);
+                Scan(file);
+            }
+        }
+        files.Sort(StringComparer.Ordinal);
+        return files;
+    }
 
     /// <summary>The directory every file is named from: the deepest that holds them all.</summary>
     public static string Root(IReadOnlyList<string> files) {
@@ -39,7 +67,7 @@ public static class Files {
                 var (line, column) = new Source(path, text.ToString()).Position(text.Length);
                 throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {stream.Position - input.Length + used + 1}");
             }
-            if (read == 0) { return new Source(path, text.ToString()); }
+            if (read == 0) { return new Source(path, text.ToString()) { Standard = Path.GetDirectoryName(file) == Programs.Standard }; }
             input[used..].CopyTo(bytes);
             left = input.Length - used;
         }
@@ -50,13 +78,7 @@ public static class Files {
     /// (spec/channel.md §3). A product present is never written again, and one that appears is whole: it is renamed in.
     /// </summary>
     public static void Write(string directory, Compiled c, string folder = "o", bool publish = true) {
-        var objects = Directory.CreateDirectory(Path.Combine(directory, folder)).FullName;
-        foreach (var (hash, bytes) in c.Products) {
-            var path = Path.Combine(objects, hash.ToString());
-            if (!File.Exists(path)) {
-                Whole(path, bytes);
-            }
-        }
+        foreach (var (hash, bytes) in c.Products) Put(Path.Combine(directory, folder), bytes, hash);
         if (publish && c.Worlds.Count > 0) {
             var worlds = Directory.CreateDirectory(Path.Combine(directory, "w")).FullName;
             foreach (var w in c.Worlds) {
@@ -65,9 +87,23 @@ public static class Files {
         }
     }
 
+    /// <summary>Writes a product under its hash, where it does not lie already.</summary>
+    internal static void Put(string objects, byte[] bytes, Digest? hash = null) {
+        var path = Path.Combine(Directory.CreateDirectory(objects).FullName, (hash ?? Digest.Of(bytes)).ToString());
+        if (!File.Exists(path)) Whole(path, bytes);
+    }
+
     internal static void Whole(string path, byte[] bytes) {
-        File.WriteAllBytes(path + ".part", bytes);
-        File.Move(path + ".part", path, true);
+        var part = $"{path}.{Environment.ProcessId}.part";  // another puckc may write the same file
+        File.WriteAllBytes(part, bytes);
+        File.Move(part, path, true);
+    }
+
+    internal static void Program(string path, byte[] bytes, bool unix) {
+        Whole(path, bytes);
+        if (unix && !OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+        }
     }
 
     /// <summary>Every process starts from the same accepted plans, including the watcher's first rebuild.</summary>
@@ -121,12 +157,12 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
 
     public void Run(CancellationToken stop, Dictionary<string, Source>? initial = null) {
         if (initial != null) sources = initial;
-        var files = Files.Find(paths);
-        root = Files.Root(files);
-        var watchers = paths.Select(p => Directory.Exists(p) ? Path.GetFullPath(p) : Path.GetDirectoryName(Path.GetFullPath(p))!).Distinct().Select(Watch).ToList();
+        root = Files.Root(initial != null ? [.. initial.Keys] : Files.Given(paths));
+        var watchers = paths.Concat(Programs.Standard is { } standard ? [standard] : []).Select(p => Directory.Exists(p) ? Path.GetFullPath(p) : Path.GetDirectoryName(Path.GetFullPath(p))!).Distinct().Select(Watch).ToList();
         try {
             Rebuild(0);
-            log($"watching {files.Count} file{(files.Count == 1 ? "" : "s")} under {root}");
+            var count = Math.Max(sources.Count, Files.Given(paths).Count);
+            log($"watching {count} file{(count == 1 ? "" : "s")} under {root}");
             // A mounted source tree can miss change notifications (notably WSL's Windows drives).
             // Still watch for immediate edits, but reconcile the snapshot even after a lost wake-up.
             while (!stop.IsCancellationRequested) {
@@ -164,7 +200,9 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             stages.Run("read", () => {
                 // Read the whole snapshot before recording any changes. A failed read must leave
                 // edits in the earlier files visible to the next scan.
-                var snapshot = Files.Find(paths).ToDictionary(f => f, f => Files.Read(root, f), StringComparer.Ordinal);
+                var files = Files.Find(paths);
+                if (sources.Count == 0) root = Files.Root(files);
+                var snapshot = files.ToDictionary(f => f, f => Files.Read(root, f), StringComparer.Ordinal);
                 changed.AddRange(sources.Keys.Except(snapshot.Keys));
                 foreach (var (f, now) in snapshot) {
                     if (!sources.TryGetValue(f, out var was) || was.Text != now.Text) {

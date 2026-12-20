@@ -97,7 +97,7 @@ public sealed partial class Checker {
         var product = e is Operate { Op: Arith.Mul, Mode: not Mode.Sat };
         var quick = e switch {
             Operate o => !Four(o) || o.Mode != Mode.Sat && o.Op switch {
-                Arith.Add or Arith.And or Arith.Xor => true,
+                Arith.Add or Arith.And or Arith.Or or Arith.Xor => true,
                 Arith.Shl or Arith.Shr => o.B is Literal { Type.Pir.IsVector: false },
                 Arith.Mul => Half(o.A) && Half(o.B),
                 _ => false,
@@ -982,6 +982,12 @@ public sealed partial class Checker {
         if (t.IsFixed) {
             if (LongNumber(a, b) is { } error) return error;
             var (x1, y1) = (Formula.Of(a), Formula.Of(b));
+            if (cmp is Cmp.Eq or Cmp.Ne) {
+                var scale = Formats.Fixed.Scale(t.Kind);
+                var why = $"the other value is stored and this formula is not proved to land on a {t} step";
+                if (x1.Op == Form.Read && y1.BetweenSteps(scale)) return NamePart(r.Span, b.Type, why, "R017");
+                if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, a.Type, why, "R017");
+            }
             var step = x1.With(y1);
             if (Formula.Width(x1.At(step)) > 192 || Formula.Width(y1.At(step)) > 192)
                 return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison needs more than 192 bits");

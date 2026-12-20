@@ -42,7 +42,7 @@ enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfi
 
 // What a launch was asked for. server ends with a zero, and is all zeros for none, as selected is where nobody says.
 struct Asked {
-  server: [u8; 64] selected: [u8; 32] trial: bool record: bool
+  server: [u8; 64] selected: [u8; 32] trial: bool record: bool follow: bool ticks: u64
   played: u32 plays: [Replays.Play; 16]
 }
 
@@ -70,7 +70,7 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record]
+    puck run <store> [<server>] [--record] [--follow] [--ticks <n>]
       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
@@ -112,6 +112,11 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
       to.record = true
       continue
     }
+    if Views.equal(a = word, b = "--follow") {
+      if to.follow { return false }
+      to.follow = true
+      continue
+    }
     if at == 3 and Http.is_server(text = word) {
       Views.copy(to = to.server, from = word)
       continue
@@ -121,6 +126,12 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     i = wrap(i + 1)
     if Views.equal(a = word, b = "--selected") {
       if not Views.blank(of = to.selected) or not read_name(text = value, to = to.selected) { return false }
+      continue
+    }
+    if Views.equal(a = word, b = "--ticks") {
+      let ticks = Texts.number(text = value) else { return false }
+      if ticks == 0 or to.ticks != 0 { return false }
+      to.ticks = ticks
       continue
     }
     if Views.equal(a = word, b = "--play") {
@@ -161,7 +172,7 @@ fn read_name(text: [u8], to: &[u8; 32]) -> bool {
 
 // What a launch runs. worlds counts the rows, which are in the boot record's order once all are there.
 struct Launch {
-  root: ptr record: bool reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
+  root: ptr flags: u32 ticks: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
   worlds: u32 rows: [Boots.Entry; 48]
 }
 
@@ -179,7 +190,8 @@ fn launch(root: ptr, asked: &Asked) -> u32 {
   if not Records.read(root = root, to = &r) { return Records.refuse(root = root) }
   let l = stack(Launch)
   l.root = root
-  l.record = asked.record
+  l.flags = (if asked.record then Boots.recording else 0) | (if asked.follow then Boots.following else 0)
+  l.ticks = asked.ticks
   l.manifest = r.manifest
   l.sequence = r.sequence
   if asked.trial {
@@ -366,7 +378,8 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.manifest = l.manifest
   b.plan = l.node
   b.worlds = count
-  b.flags = if l.record then 1 else 0
+  b.flags = l.flags
+  b.ticks = l.ticks
   for i in 0..count {
     let row = &l.rows[i]
     let entry = &Boots.entries(boot = &b)[i] else { break }

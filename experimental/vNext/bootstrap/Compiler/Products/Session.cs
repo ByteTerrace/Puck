@@ -46,8 +46,8 @@ public sealed class Session {
     const int MostBuilt = 64;
     int most = MostBuilt;
 
-    readonly Dictionary<Digest, ModuleProduct> built = [];
-    readonly Queue<Digest> order = [];
+    /// <summary>The products by build key, those used last at the end.</summary>
+    readonly OrderedDictionary<Digest, ModuleProduct> built = [];
     readonly Dictionary<(string Path, string Text), (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
 
@@ -102,7 +102,7 @@ public sealed class Session {
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
         }
-        foreach (var s in sources.OrderBy(s => s.Path, StringComparer.Ordinal)) {
+        foreach (var s in sources.OrderBy(s => !s.Standard).ThenBy(s => s.Path, StringComparer.Ordinal)) {
             if (errors.Full && rewritten is null) {
                 break;
             }
@@ -136,7 +136,8 @@ public sealed class Session {
                     continue;
                 }
                 var kind = moduleName ? "module or interface" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world";
-                errors.Add("N002", tree.Source, token.Span, $"another {kind} is named '{name}'; choose a distinct name", new Edit(token.Span, name + "2", StandIn: true));
+                var other = (group.TryGetValue(name, out var same) ? same : modules.TryGetValue(name, out same) ? same : interfaces[name]).Tree.Source;
+                errors.Add("N002", tree.Source, token.Span, $"{(other.Standard && !tree.Source.Standard ? $"the language has a module '{name}' of its own, which is used here too" : $"another {kind} is named '{name}'{(other == tree.Source ? "" : $", in {other.Path}")}")}; choose a distinct name", new Edit(token.Span, name + "2", StandIn: true));
             }
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
@@ -149,7 +150,7 @@ public sealed class Session {
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
-        string[] names = [.. modules.Keys, .. interfaces.Keys];
+        string[] names = [.. modules.Keys, .. interfaces.Keys, .. Programs.StandardNames.Where(n => !modules.ContainsKey(n))];
         foreach (var name in Order(modules, errors, flawed)) {
             if (errors.Full && rewritten is null) {
                 break;
@@ -294,28 +295,33 @@ public sealed class Session {
         }
         try {
             var product = Shown(Builder.Build(symbol, full, imports, stages, implemented, [.. reached.Select(p => p.Pir).OfType<Puck.Pir.Module>()]));
-            built[full] = product;
-            order.Enqueue(full);
             if (migrates) {
                 migrated[key] = full;
             }
-            while (order.Count > most) {
-                var oldest = order.Dequeue();
-                built.Remove(oldest);
-                foreach (var gone in migrated.Where(m => m.Value == oldest).Select(m => m.Key).ToList()) {
-                    migrated.Remove(gone);
-                }
-            }
             rebuilt.Add(name);
-            return product;
+            return Used(product);
         } catch (Refusal r) {
             d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
             return null;
         }
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
-        ModuleProduct Placed(ModuleProduct p) => ReferenceEquals(p.Symbol!.Source, source) ? p
-            : built[p.BuildKey] = Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, code: code)) });
+        ModuleProduct Placed(ModuleProduct p) => Used(ReferenceEquals(p.Symbol!.Source, source) ? p
+            : Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, code: code)) }));
+
+        // What a compile uses outlives what none has used for longest, however often one module is saved.
+        ModuleProduct Used(ModuleProduct p) {
+            built.Remove(p.BuildKey);
+            built.Add(p.BuildKey, p);
+            while (built.Count > most) {
+                var unused = built.GetAt(0).Key;
+                built.RemoveAt(0);
+                foreach (var gone in migrated.Where(m => m.Value == unused).Select(m => m.Key).ToList()) {
+                    migrated.Remove(gone);
+                }
+            }
+            return p;
+        }
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
         ModuleSymbol? Examples(Diagnostics aside, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null

@@ -11,11 +11,13 @@ or tick to see its [estimated time](../../spec/budget.md) and five costliest lin
 
 ## Playing one world
 
-`puckc run <path>` includes [std](../../src/std/README.md) automatically.
-Give it one world and its other modules. The default store is
+Give `puckc run <path>` one world and its modules. Every command finds the
+[standard modules](../../src/std/README.md) that they import by itself. The default store is
 `out/run/<world>`. Use `--out <dir>` to keep independent saves for worlds
 with the same name. See [the ferry](../../spec/author.md#change-speed-during-a-crossing)
 for live edits, starting over and playing a fixed number of ticks.
+The node and the launcher are made once and kept in `out/engine` under their build key.
+An edit to the engine or another compiler makes what it changes anew.
 Resume composes against the plan in the checkpoint, even if the last
 edit was published too late for the node to take it.
 
@@ -54,17 +56,20 @@ a plan. Keep entry frames and unwind data. Charge the code that actually runs.
 Keep stack buffers in the frame whose return ends their lifetime.
 
 For [fixed formulas](../../spec/arithmetic.md#fixed-formulas), `Front/Formula.cs` records the rational step
-of each integer numerator, its bounds and the number of variable factors. Comparisons align steps.
-Writes check the rounded interval. `Lower/Formulas.cs` selects 64, 128 or 192 bits including the rounding
-bias before inlining. A third word is a low u64 below a signed i128. A final overflowing addition can
-supply just the sign when either overflow already puts the rounded answer beyond the destination.
+of each integer numerator and its bounds. Products multiply steps. Comparisons align them, and equality
+against a stored number checks that the other side stays on whole steps. Writes check the rounded interval.
+`Lower/Formulas.cs` selects 64, 128 or 192 bits including the rounding bias before inlining. A third word
+is a low u64 below a signed i128. Nonnegative sums of squares can use all 128 bits before a root.
+Four signed terms can form two pairs when only the last addition can overflow and its sign determines
+the held answer. In a Horner step the low bit of the offset decides how a tie rounds, so the full
+offset can be added after the shift when the bounds allow.
 
 An unproved loop bound can fault after the last `ret`. Decode `0F B9 05`
 plus a RIP-relative displacement to find `Module.function loop n`.
 Line numbers would make comments change products.
 
 **Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
-across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the
+across all files and modules. A session caches syntax for current sources and the products used last, of 64 modules (or twice the
 current module count if larger). The managed heap stops at 512 MiB.
 
 ## What each pass assumes

@@ -65,16 +65,17 @@ that cannot decode it logs `ABI06` and returns 5. Families and all starting and 
 ```
 Boot, 8-aligned
 off       field
-0         u32 version = 3
-4         u32 size                96 + 280 n + 40 s, s the scheduled switches across all worlds
+0         u32 version = 4
+4         u32 size                104 + 280 n + 40 s, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
 12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §2)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
 24        D   manifest            accepted manifest hash
 56        D   node plan           running node plan hash
 88        u32 n                   world count
-92        u32 flags               bit 0 'record' (spec/input.md §2); all other bits zero
-96        n world entries, 280 bytes each, sorted by family then nonce, each once:
+92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the first world takes each plan in w/; all other bits zero
+96        u64 ticks               ticks the first world takes, with no clock, before the node ends; 0 until it is quit
+104       n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
   32      D   recording           recording hash (spec/input.md §2), or zero for live devices
   64      bytes[144] identity     what the WorldId is made of (spec/input.md §1)

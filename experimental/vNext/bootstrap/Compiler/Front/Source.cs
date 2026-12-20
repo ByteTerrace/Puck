@@ -34,6 +34,8 @@ public sealed class Source {
     }
 
     public string Path { get; }
+    /// <summary>Whether it is one of the language's own modules (src/std).</summary>
+    public bool Standard { get; init; }
     public string Text { get; }
     public string Slice(Span s) => Text[s.Start..s.End];
 

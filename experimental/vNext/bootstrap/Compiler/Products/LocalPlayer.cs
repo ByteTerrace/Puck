@@ -18,23 +18,46 @@ public static class LocalPlayer {
             .Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(stub, "test-root", "root.puck"));
     }
 
-    public static Compiled Node(string home, bool headless, ulong ticks = 0, bool follow = false) {
+    public static Compiled Node(string home, bool headless) => new Session().Compile(NodeSources(home, headless), true);
+
+    static Source[] NodeSources(string home, bool headless) {
         Source Read(string file) {
             var s = Files.Read(home, file);
-            if (s.Path == "src/node/mode.puck" && (ticks != 0 || follow))
-                return new Source(s.Path, $"module Mode\nexport const follow: bool = {(follow ? "true" : "false")}\nexport const ticks: u64 = {ticks}\n");
             if (headless && s.Path == "src/node/scheduler.puck")
                 return new Source(s.Path, s.Text.Replace("\n  Win()\n", "\n  Headless()\n", StringComparison.Ordinal)
                     .Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal));
             return s;
         }
-        return new Session().Compile([.. Files.Find(new[] { "node", "std", "os", "gpu" }.Select(d => Path.Combine(home, "src", d))).Select(Read)], true);
+        return [.. Files.Find(new[] { "node", "std", "os", "gpu" }.Select(d => Path.Combine(home, "src", d))).Select(Read)];
+    }
+
+    /// <summary>
+    /// What <paramref name="make"/> makes of the engine's sources, kept in the checkout's <c>out/engine</c> under its build key. It is made again when a source
+    /// or the compiler is another, and when the file is damaged.
+    /// </summary>
+    static byte[][] Kept(string home, string name, Source[] sources, Func<IEnumerable<byte[]>> make) {
+        static Digest Hash(string name, string text) => BuildKey.Source(name, Encoding.UTF8.GetBytes(text));
+        var key = BuildKey.Of(Hash(name, ""), CompilerIdentity.Own, BuildKey.Target, "", sources.Select(s => (s.Path, Hash(s.Path, s.Text))));
+        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(home, "out", "engine")).FullName, name);
+        if (File.Exists(file)) {
+            var had = new ByteReader(File.ReadAllBytes(file), "PLN01", "the kept engine");
+            if (had.Length >= 2 * Digest.Size && had.D("the key") == key && had.D("the hash") == Digest.Of(had.Data[had.Position..])) {
+                var parts = new byte[had.U32("the count")][];
+                for (var i = 0; i < parts.Length; i++) parts[i] = had.Bytes(had.I32("a length"), "a part").ToArray();
+                return parts;
+            }
+        }
+        byte[][] made = [.. make()];
+        var body = new ByteWriter().U32(made.Length);
+        foreach (var part in made) body.U32(part.Length).Bytes(part);
+        var bytes = body.ToArray();
+        Files.Whole(file, new ByteWriter().D(key).D(Digest.Of(bytes)).Bytes(bytes).ToArray());
+        return made;
     }
 
     // A local store has no server. The stub reads this installed manifest directly, as in a replay.
     public static void Install(string root, Plan node, Plan world, InstallRecord record) {
-        var objects = Directory.CreateDirectory(Path.Combine(root, "objects")).FullName;
-        void Put(byte[] bytes) => Files.Whole(Path.Combine(objects, Digest.Of(bytes).ToString()), bytes);
+        void Put(byte[] bytes) => Files.Put(Path.Combine(root, "objects"), bytes);
         var n = node.Encode();
         var w = world.Encode();
         Put(n);
@@ -69,9 +92,9 @@ public static class LocalPlayer {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
-        var sources = files.Select(f => Files.Read(sourceRoot, f)).ToArray();
+        var snapshot = files.ToDictionary(f => f, f => Files.Read(sourceRoot, f), StringComparer.Ordinal);
         var errors = new Diagnostics();
-        var names = sources.SelectMany(s => Parser.Parse(s, errors).Root.All(SyntaxKind.World))
+        var names = snapshot.Values.SelectMany(s => Parser.Parse(s, errors).Root.All(SyntaxKind.World))
             .Select(s => s.Token(TokenKind.Name, 1) is { } t ? s.TextOf(t) : "").ToArray();
         if (errors.Any) {
             foreach (var d in errors.All) Console.Error.WriteLine(d);
@@ -92,31 +115,33 @@ public static class LocalPlayer {
         var objects = Path.Combine(root, "objects");
         var session = new Session();
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
-        paths.Add(Path.Combine(home, "src", "std"));
-        var all = Files.Find(paths);
-        var common = Files.Root(all);
-        var snapshot = all.ToDictionary(f => f, f => Files.Read(common, f), StringComparer.Ordinal);
         var initial = session.Compile([.. snapshot.Values], true);
         if (initial.All.Count != 0) {
             foreach (var d in initial.All) Console.Error.WriteLine(d);
             return 1;
         }
         var world = initial.Worlds.Single(w => w.World == family);
-        var node = Node(home, ticks != 0, ticks, ticks == 0);
-        if (!node.Succeeded) throw new IOException(string.Join('\n', node.Diagnostics));
-        var player = node.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux"));
+        // The node's plan is the first of its products.
+        var nodeSources = NodeSources(home, ticks != 0);
+        var node = Kept(home, ticks == 0 ? "node" : "node-headless", nodeSources, () => {
+            var made = new Session().Compile(nodeSources, true);
+            if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
+            return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
+        });
         var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
-        var code = Program.Link([.. StubSources(home).Select(f => Files.Read(home, f))],
-            Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher);
-        if (code != 0) return code;
-        Files.Write(root, node, "objects", publish: false);
+        Source[] stub = [.. StubSources(home).Select(f => Files.Read(home, f))];
+        var program = Kept(home, "launcher", stub, () =>
+            Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher) == 0
+                ? [File.ReadAllBytes(launcher)] : throw new IOException("the launcher does not link"))[0];
+        Files.Program(launcher, program, !Windows);
+        foreach (var bytes in node) Files.Put(Path.Combine(root, "objects"), bytes);
         Files.Write(root, initial, "objects");
-        Install(root, player.Plan, world.Plan, record with {
-            Active = Digest.Of(File.ReadAllBytes(launcher)), Number = exists ? checked(record.Number + 1) : 1
+        Install(root, Plan.Decode(node[0]), world.Plan, record with {
+            Active = Digest.Of(program), Number = exists ? checked(record.Number + 1) : 1
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root]) { WorkingDirectory = root, UseShellExecute = false },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();

@@ -127,13 +127,19 @@ public static class Composer {
             }
             return here.Count > 0 ? here[0] : implementers[0];
         }
-        // A tick's time goes through what it calls, as this plan binds it, by the lengths it gives (spec/budget.md §2).
+        // A tick's time and the stack go through what is called, as this plan binds it (spec/budget.md §2).
+        ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
         var timed = new Dictionary<string, Cost>();
-        Cost Timed(ModuleProduct m) => timed.TryGetValue(m.Name, out var cost) ? cost : timed[m.Name] = new(m.Machine!, _ => 0) {
-            Others = e => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Timed(Target(m, x.Interface.BindingHash)) : null,
-        };
+        Cost Timed(ModuleProduct m) => timed.TryGetValue(m.Name, out var cost) ? cost : timed[m.Name] = new(m.Machine!) { Others = e => Bound(m, e) is { } x ? Timed(x) : null };
+        var stacks = new Dictionary<(string, string), ulong>();
+        ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue((m.Name, f.Name), out var known) ? known
+            : stacks[(m.Name, f.Name)] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
         // One mapped binding for each image bound one way: what an image imports comes before it.
+        var entered = new Dictionary<string, uint>(StringComparer.Ordinal);
         uint Entry(ModuleProduct m) {
+            if (entered.TryGetValue(m.Name, out var known)) {
+                return known;
+            }
             var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
                 : new CodeSlot(Entry(Target(m, i.Interface)), i.Ordinal)).ToArray();
             var entry = new CodeEntry(m.Image, slots);
@@ -142,7 +148,7 @@ public static class Composer {
                 code.Add(entry);
                 at = code.Count - 1;
             }
-            return (uint)at;
+            return entered[m.Name] = (uint)at;
         }
         uint Input(string source) => seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
             : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
@@ -172,7 +178,7 @@ public static class Composer {
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
                 world.Instances.Aggregate(0UL, (sum, i) => modules[i.Module] is { Tick: not Block.None } m ? X64.Zen2.Saturated(sum, Timed(m).Time("tick")) : sum), 5UL * (ulong)(frame?.Passes.Count ?? 0),
-                world.Instances.Select(i => modules[i.Module].Stack).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
+                world.Instances.Select(i => modules[i.Module]).SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });
         var all = new Dictionary<Digest, LayoutDescriptor>(layouts);
