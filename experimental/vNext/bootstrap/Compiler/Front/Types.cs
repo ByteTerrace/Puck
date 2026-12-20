@@ -106,6 +106,8 @@ public abstract record Ty {
         public bool Optional { get; init; }
         public static Enum Perhaps(Ty of) => new("?", PType.Of(Kind.U8), false, new Value[] { new("none", 0, Seq<string>.Empty), new("some", 1, Seq<string>.Empty) { Of = of, Start = of.Starts.ToArray(), Begins = of.Begins } }, Seq<Value>.Empty, null) { Optional = true };
         public Value Some => Values[1];
+        /// <summary>Its names alone, as the number that stands first in a value of it.</summary>
+        public Enum Bared => this with { Optional = false, Values = Values.Select(v => new Value(v.Name, v.Number, v.Was)).ToArray() };
         /// <summary>Whether a name of it holds something. Then a value of it is words: its number in the first byte, and what it holds behind it.</summary>
         public bool Holds => Values.Any(v => v.Of is not null);
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Enum, int[]> Measured = [];
