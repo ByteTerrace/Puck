@@ -404,11 +404,12 @@ public sealed partial class Checker {
         if (!a.Eager) {
             (start, a) = Keep(a);
         }
-        var (low, high) = Linear(begin) is var (x, p) && Linear(b) is var (y, q) && x == y ? (q - p, q - p + a.Range.Low)  // both ends count from one name
+        // Where it would end before it begins, an else has left, and no run comes to what is below 0.
+        var (low, high) = Linear(begin) is var (x, p) && Linear(b) is var (y, q) && x == y ? (BigInteger.Max(0, q - p), q - p + a.Range.Low)  // both ends count from one name
             : (BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Min(b.Range.High, v.Length.Range.High));
         var none = a is Literal { Range.High.IsZero: true };
         var length = none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
-            : a is Literal from && b is Literal to ? Number(to.Range.Low - from.Range.Low)
+            : a is Literal from && b is Literal to ? Number(BigInteger.Max(0, to.Range.Low - from.Range.Low))
             : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) };
         var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
         return After(before, After(start, part));

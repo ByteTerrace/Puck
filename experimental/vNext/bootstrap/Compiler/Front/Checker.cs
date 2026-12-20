@@ -484,7 +484,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             if (Elements(value, array, $"the default of '{name}'") is { } elements) {
                 return elements;
             }
-            Error("A004", value.Span, AsElements(array), Stand(value.Span, Listing(array)));
+            if (value.Text == "0" && array.HasZero) {
+                return new(array.Flat.Element.Starts.ToArray());
+            }
+            Error("A004", value.Span, AsElements(array), Begins(array) is { } listed ? Stand(value.Span, listed) : Stand(m.Nodes[0].Span, "u32"));
             return new(array.Flat.Element.Starts.ToArray());  // it was said, though not so that it counts
         }
         if (type.InPlace || type.Held is null && type is not (Ty.Record or Ty.Enum)) {
@@ -513,7 +516,12 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         return new([.. listed.Take(array.Count).SelectMany(e => e), .. Enumerable.Repeat(element.Starts.ToArray(), Math.Max(0, array.Count - listed.Length)).SelectMany(e => e)]);
     }
 
-    static string AsElements(Ty.Array array) => $"{array} begins as 0, every byte of it zero, or as {Listing(array)} says";
+    static string AsElements(Ty.Array array) => array.Element.InPlace && !array.HasZero
+        ? $"{array} cannot begin as 0, and what lies in an array in an array is not listed; make the inner one a member of a struct, which says what it begins as"
+        : $"{array} begins as 0, every byte of it zero" + (array.Element.InPlace ? "" : $", or as {Listing(array)} says");
+
+    /// <summary>What a fix writes as an array's beginning, or null where nothing that can be written is one.</summary>
+    static string? Begins(Ty.Array array) => array.Element.InPlace && !array.HasZero && array.Flat.Element is not Ty.Enum { Set: false } ? null : Listing(array);
 
     /// <summary>An array's beginning as the source writes it: what a fix puts where any will do.</summary>
     static string Listing(Ty.Array array) => array.Flat.Element is Ty.Enum { Set: false } each ? Zero(each)
@@ -1420,6 +1428,8 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         var filled = type is Ty.Array && within is Ty.Enum { Set: false } each0 && (!each0.Optional || value is not null and not { Kind: SyntaxKind.List });
         if (filled && value is null && (!module.Raw || !type.CanStart)) {
             Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(within!)}"));
+        } else if (type.InPlace && !filled && Unsaid(type) is var (of, never) && never.Type is Ty.Array inner && Begins(inner) is null) {
+            Error("A003", n.Span, $"'{never.Name}' of {of} has no beginning: {AsElements(inner)}", Stand(typeNode.Span, "u32"));
         } else if (type.InPlace && !filled && Unsaid(type) is var (owner, member)) {
             var begins = member.Type is Ty.Array all ? Listing(all) : Zero(member.Type);
             // The default stands in the struct, where this module has it.
@@ -1427,7 +1437,9 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 owner.Home is "" && module.Declarations.TryGetValue(owner.Name, out var home) && home.All(SyntaxKind.Member).Where(m => NameOf(m, 0) == member.Name).Select(m => (Syntax?)m).FirstOrDefault() is { } said
                     ? Insert(said.Nodes[0].Span.End, $" = {begins}") : Stand(typeNode.Span, "u32"));
         } else if (type is Ty.Array outside && !filled && !type.CanStart && value is null or { Text: "0" }) {
-            Error("A003", typeNode.Span, $"{type} would start outside its range; include zero, or say what each begins as", value is { } wrong ? Stand(wrong.Span, Listing(outside)) : Insert(typeNode.Span.End, $" = {Listing(outside)}"));
+            if (Begins(outside) is null) {
+                Error("A003", typeNode.Span, AsElements(outside), Stand(typeNode.Span, "u32"));
+            } else Error("A003", typeNode.Span, $"{type} would start outside its range; include zero, or say what each begins as", value is { } wrong ? Stand(wrong.Span, Listing(outside)) : Insert(typeNode.Span.End, $" = {Listing(outside)}"));
         }
         if (value is not { } v) {
             if (!type.IsUnknown && !type.InPlace && !type.Begins) {
@@ -1440,7 +1452,8 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             } else if (type is Ty.Array array && Elements(v, array, $"the default of '{name}'") is { } said) {
                 elements = said;
             } else if (v.Text != "0") {
-                Error("A004", v.Span, type is Ty.Array of ? AsElements(of) : $"{type} begins as 0, every byte of it zero, or as its struct says where the default is left out", Stand(v.Span, type is Ty.Array a ? Listing(a) : "0"));
+                Error("A004", v.Span, type is Ty.Array of ? AsElements(of) : $"{type} begins as 0, every byte of it zero, or as its struct says where the default is left out",
+                    type is not Ty.Array a ? Stand(v.Span, "0") : Begins(a) is { } listed ? Stand(v.Span, listed) : Stand(typeNode.Span, "u32"));
             } else if (type.BeginsApart) {
                 Error("A004", v.Span, $"{type} does not begin as zeros but as its struct says; leave the default out", Stand(new Span(typeNode.Span.End, v.Span.End), ""));
             }
