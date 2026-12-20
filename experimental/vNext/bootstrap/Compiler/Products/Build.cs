@@ -130,6 +130,10 @@ public static class Builder {
     public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before) {
         var pir = before?.Symbol == symbol ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol));
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
+        var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
+        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true }) is { } copied) {
+            throw new Refusal("T040", $"'{copied.Of!.Name}' is for several types, so its code goes into its callers', and this module calls {pir.Externals.First(e => !Travels(e, below)).Library}, whose code stays where it is; export it from a module that does without");
+        }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
         // The composer's alone, behind the exports: no importer sees a begin, or a migrate, which stands between two versions of one module.
@@ -178,7 +182,7 @@ public static class Builder {
                 symbol.Imports.ToArray()) {
                 Begin = symbol.Begin is null ? Block.None : (uint)exported.Count,
                 Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol,
-                Travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below)), Implements = implemented?.Name,
+                Travels = travels, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
@@ -195,15 +199,23 @@ public static class Builder {
             : [($"binds {e.Library}", imports[e.Library].BindingHash), ($"body {e.Name}", BodyOf(e, below) ?? Digest.Zero)]);
 
     /// <summary>A checked module's interface, which no code is needed for.</summary>
-    public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>
-        implemented?.Face.ForImplementation(symbol.Raw, InputsOf(symbol)) ?? new ModuleInterface(symbol.Name,
+    public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) {
+        return implemented?.Face.ForImplementation(symbol.Raw, InputsOf(symbol)) ?? new ModuleInterface(symbol.Name,
             InputsOf(symbol),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
-                ? new InterfaceExport(e, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)),
-                    f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type }
+                ? Shown(f, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)))
                 // A tick takes its state and its TickEnv (spec/abi.md §1).
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
-            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
+            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw) {
+            // In the order of the source and of the language's types, whatever was called first.
+            Generics = symbol.Functions.Where(f => f.Of is { Syntax.Exported: true }).GroupBy(f => f.Of!).OrderBy(g => g.Key.Syntax.First).Select(g => new InterfaceGeneric(g.Key.Name, g.Key.Type,
+                g.OrderBy(f => g.Key.Kinds.ToList().IndexOf(f.Chosen!.Value.Kind)).Select(f => (f.Chosen!.Value.Kind, Shown(f, Signature.Of([], [])))).ToArray())).ToArray(),
+        };
+
+        InterfaceExport Shown(FunctionSymbol f, Signature signature) => new(f.Name, signature, f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) {
+            Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type,
+        };
+    }
 
     static Seq<(string, Ty)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => (i.Name, i.Type.Homed(symbol.Name))).ToArray();
 

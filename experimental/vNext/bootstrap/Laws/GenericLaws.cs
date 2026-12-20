@@ -9,7 +9,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Random functions for several types, each against the same written by hand for every type: the same types are refused, and the others come to
-/// the same code, so to the same bits for every input. What such a function asks of a number's bits is put to big integers.
+/// the same code, so to the same bits for every input, also from another module. What such a function asks of a number's bits is put to big integers.
 /// </summary>
 static partial class GenericLaws {
     static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
@@ -107,7 +107,7 @@ static partial class GenericLaws {
     static HashSet<string> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => Regex.Match(d.Problem, "^with T as ([^:]*): ") is { Success: true } m ? m.Groups[1].Value.Split(", ") : body.Kinds.Select(k => k.Name))];
 
     public static void Check(Random rng, int seed, int functions) {
-        var (same, refused) = (0, 0);
+        var (same, refused, crossed) = (0, 0, 0);
         for (var n = 0; n < functions; n++) {
             var (body, g, by) = Made(rng);
             var written = $"{g}\n{body.Print("f")}\n";
@@ -130,9 +130,19 @@ static partial class GenericLaws {
                 b = a.Contains("@g(", StringComparison.Ordinal) ? b : string.Concat(hand[k]!.Modules.Values.Single().Pir!.Functions.Where(f => f.Name != "g").OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
                 Same(a == b, $"for {k.Name} it comes to other code than by hand:\n{a}\n{b}");
                 same++;
+                // Called from another module, the copy makes the same image as a function by hand does. Nothing of 128 bits crosses by hand.
+                if (PType.Of(k).Width < 128) {
+                    Digest Image(string one, string two) {
+                        var c = FrontLaws.Compile($"module K\nexport {one}\nexport {two}\nmodule M\nimport K\nexport {Called(body, "K.f", k)}\n");
+                        Same(c.Succeeded, $"called for {k.Name} from another module: {string.Join('\n', c.Diagnostics)}");
+                        return c.Modules["M"].Image;
+                    }
+                    Same(Image(fit.Split('\n')[0], fit.Split('\n')[1]) == Image(by(k)!, body.Print("f", k)!), $"for {k.Name} another module that calls it has another image than by hand");
+                    crossed++;
+                }
             }
         }
-        Console.WriteLine($"front/formulas: {functions} functions with T, the same as {same} by hand, and {refused} refused alike");
+        Console.WriteLine($"front/formulas: {functions} functions with T, the same as {same} by hand, {crossed} of them from another module, and {refused} refused alike");
     }
 
     static readonly (string Name, Func<BigInteger, int, BigInteger> Right)[] Counts = [

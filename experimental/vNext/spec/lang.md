@@ -168,8 +168,13 @@ and `signed(T)` have the same width, `wide(T)` twice the width. `unit(T)` is
 `unit64` for `fixed64` and `unit64`, and `float32` for itself. These also convert,
 as in `wide(T)(a) * wide(T)(b)`, and form vectors, as in `unit(T)x2`.
 
-Only the versions that are called are compiled. Such a function is called in its
-own module only, so it cannot be exported. Its `every` is tried for each type but `float32`.
+Only the versions that are called become machine code. Its `every` is tried for each type but `float32`.
+
+An exported one is called as any other, `Numbers.ceil_divide(a = x, b = 4)`. Its
+code goes into the caller's, so its parameters and result may also have types
+that cross no module boundary, such as `u128`. A module whose own code stays
+behind its interface cannot export one (`T040`): a raw module, one that implements
+an interface, and one that calls a module of these kinds.
 
 ### Operators and loops
 

@@ -445,7 +445,8 @@ public sealed partial class Checker {
     /// <summary>A call of a function that another module exports; one that is asked takes the state of the instance <paramref name="own"/> first.</summary>
     Expr Elsewhere(Syntax s, Syntax callee, Token member, Doors.Door import, string from, Expr? own, Ty? want) {
         var name = callee.TextOf(member);
-        var export = import.FloatForm(name) is { } twin && import.Function(name) is { } fix && Floated(s, want, fix.Parameters, twin.Parameters) ? twin : import.Function(name);
+        var several = import.Generic(name);
+        var export = several?.Versions[0].As ?? (import.FloatForm(name) is { } twin && import.Function(name) is { } fix && Floated(s, want, fix.Parameters, twin.Parameters) ? twin : import.Function(name));
         if (export is null || name is "tick") {
             return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
         }
@@ -459,6 +460,15 @@ public sealed partial class Checker {
         var names = !asks || export.Names is not { } all ? export.Names : new Seq<string>(all.Skip(1));
         if (!Counted(s, callee.Text, types.Count, types, names: names) || !ByName(s, callee.Text, names)) {
             return UnknownValue;
+        }
+        if (several is not null) {
+            Seq<Ty> Own(InterfaceExport e) => asks ? e.Parameters.Skip(1).ToArray() : e.Parameters;
+            if (Found(s, callee.Text, several.Type, several.Versions.ToDictionary(v => v.Kind, v => (Own(v.As).ToArray(), v.As.Result)), want) is not { } k) {
+                Noted(member.Span, from, name, null, Uses.Calls);
+                return UnknownValue;
+            }
+            export = several.Versions.First(v => v.Kind == k).As;
+            types = Own(export).ToList();
         }
         var args = Arguments(s, types);
         if (asks && args is { } given) {
