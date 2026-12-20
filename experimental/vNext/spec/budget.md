@@ -47,9 +47,9 @@ the call. Saturate at `u64.MAX`. The model assumes memory in the first cache and
 jumps guessed right. It cannot refuse a plan.
 
 **Frame operations.** Count five commands per pass (begin, bind, push, draw, end).
-**Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee. Charge foreign and indirect
-calls 64 KiB. In an interface's time and in every stack, charge an import `2^class`, rounding the cost or
-declared ceiling up to a power of two (minimum 1).
+**Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee, into
+other modules as the plan binds them. Charge foreign and indirect calls 8 MiB, what Linux gives a thread, since a driver
+may compile a pipeline there. A thread's stack is reserved, and is memory only as far as it was used.
 
 ## 3. The CPU need
 

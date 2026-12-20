@@ -55,7 +55,7 @@ public sealed partial class ReferencePages {
     /// <summary>What a function takes where it runs, with the functions it imports: of an interface's, the dearest that implements it. A loop whose count nobody can know is given so many <paramref name="elements"/>.</summary>
     Cost Priced(Page page, string function, ulong? elements = null) {
         if (!priced.TryGetValue((page, function, elements), out var cost)) {
-            priced.Add((page, function, elements), cost = new(X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false), _ => 0) {
+            priced.Add((page, function, elements), cost = new(X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false)) {
                 Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol)),
             });
         }
