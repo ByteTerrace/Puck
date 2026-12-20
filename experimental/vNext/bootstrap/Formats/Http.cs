@@ -116,7 +116,7 @@ public static partial class ChannelRoute {
         foreach (var (name, pattern, allow) in routes) {
             var m = pattern.Match(t);
             if (m.Success) {
-                Require.That(allow.Contains(request.Method), "CHN06", $"Method '{request.Method}' is not allowed on '{t}'. Use {string.Join(", ", allow)}.");
+                Require.That(allow.Contains(request.Method), "CHN06", $"Method '{request.Method}' is not allowed on '{t}'; use {string.Join(", ", allow)}");
                 return new Route(name, m.Groups[1].Value);
             }
         }

@@ -3,21 +3,20 @@ using System.Buffers.Binary;
 namespace Puck.Executables;
 
 /// <summary>
-/// An Authenticode signature's place in a program <see cref="PeWriter"/> wrote (spec/release.md §5): the attribute certificate
-/// table after the last section, its entry (directory 4, whose address is a place in the file) and the header's CheckSum.
+/// Inspects and strips the Authenticode certificate table (data directory 4) and header checksum of a PE file written by <see cref="PeWriter"/>.
 /// </summary>
 public static class PeSignature {
     const int Optional = 0x40 + 24, CheckSum = Optional + 64, Entry = Optional + 112 + 8 * 4;
 
     static uint U32(ReadOnlySpan<byte> file, int at) => BinaryPrimitives.ReadUInt32LittleEndian(file[at..]);
 
-    /// <summary>Whether the file's certificate table entry names anything.</summary>
+    /// <summary>Returns whether the PE header references a non-empty certificate table.</summary>
     public static bool Has(ReadOnlySpan<byte> file) => file.Length >= PeWriter.FileAlignment && U32(file, 0x3C) == 0x40 && (U32(file, Entry) | U32(file, Entry + 4)) != 0;
 
     /// <summary>
-    /// The program without its signature: the table cut off, its entry and the CheckSum 0, and nothing else touched. An unsigned
-    /// file is given as it is; null where the table is not whole certificates at the file's very end.
+    /// Removes the trailing Authenticode certificate table and zeroes its directory entry and header checksum.
     /// </summary>
+    /// <remarks>Returns an unsigned copy unchanged, or <see langword="null"/> if the certificate table is malformed or not at EOF.</remarks>
     public static byte[]? Remove(ReadOnlySpan<byte> file) {
         if (!Has(file)) {
             return file.ToArray();
@@ -26,7 +25,7 @@ public static class PeSignature {
         if (at < PeWriter.FileAlignment || at % 8 != 0 || size == 0 || (ulong)at + size != (ulong)file.Length) {
             return null;
         }
-        // WIN_CERTIFICATE: its length, revision 2.0, PKCS signed data, the certificate; each begins on 8 bytes.
+        // Validate each 8-byte-aligned WIN_CERTIFICATE record (revision 2.0, PKCS#7 signed data = 0x0002_0200).
         for (var p = (ulong)at; p < (ulong)file.Length;) {
             if (p + 8 > (ulong)file.Length) {
                 return null;
