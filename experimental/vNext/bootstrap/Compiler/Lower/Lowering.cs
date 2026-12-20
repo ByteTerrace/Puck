@@ -1113,7 +1113,8 @@ public sealed partial class Lowering {
         }
 
         Value[] Call(Invoke i) {
-            var args = i.Args.SelectMany(Eval).ToList();
+            // What is known of a number goes with it: where the body is copied, it knows what its caller does.
+            var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
             var results = Results(i.Type.Leaves);
             switch (i.Callee) {

@@ -295,6 +295,7 @@ public sealed partial class Checker {
         if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return No($"a constant is a number, bool, vector or struct of these without floats, and {FunctionSymbol.Said(called)} gives {result}");
         }
+        args = args.Select(a => IsConstant(a) ? a : Folded(a) ?? a).ToArray();
         if (args.Any(a => !IsConstant(a))) {
             return No($"a constant is worked out when the module compiles, so what {FunctionSymbol.Said(called)} is given has to be known then");
         }
@@ -334,7 +335,7 @@ public sealed partial class Checker {
 
     /// <summary>An expression over constants alone, as the constant it comes to; null where something in it is none.</summary>
     Expr? Folded(Expr e) {
-        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Choose or Limit or Cast or Build or Pick or WideProduct && Escapes.Children(e).All(Plain);
+        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct && Escapes.Children(e).All(Plain);
         if (!Plain(e) || e.Type.InPlace || !e.Type.Leaves.Any() || e.Type.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return null;
         }
@@ -351,7 +352,7 @@ public sealed partial class Checker {
 
     /// <summary>A call whose function says what its result ends at: the caller knows it of the view or the number that it gave.</summary>
     Expr Ending(Invoke call, ResultEnd? said, Seq<Expr> args) {
-        if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null) {
+        if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null && last.Range.High >= last.Type.Domain.High) {
             return call;
         }
         if (call.Type is Ty.Maybe) {
@@ -359,8 +360,17 @@ public sealed partial class Checker {
             return call;
         }
         var (store, name) = Keep(call);
-        Learn(name, end.More, last);
-        return After(store, name);
+        return After(store, EndsAt(name, end.More, last));
+    }
+
+    /// <summary>A name whose value is known to end at another, which may itself be known to lie lower than its type goes.</summary>
+    Expr EndsAt(Expr name, int more, Expr last) {
+        Learn(name, more, last);
+        if (name is not Read { Place: var p }) {
+            return name;
+        }
+        flow.Know(p, name.Range.Meet(new(name.Range.Low, last.Range.High - more)));
+        return ReadPlace(p);
     }
 
     /// <summary>The length of a view that a call is given, where that has a name or is known.</summary>

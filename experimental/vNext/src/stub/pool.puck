@@ -2,6 +2,7 @@
 /// says (`spec/image.md` §5, `spec/budget.md` §5). Bare addresses, for they are pages of the system's.
 raw module Pool
 import Os
+import Wholes
 
 struct Region {
   at: ptr
@@ -11,13 +12,13 @@ struct Region {
 }
 cell region
 
-fn pages(bytes: u32) -> u64 in 1..=1048576 { return max((u64(bytes) + 4095) / 4096, 1) }
+fn pages(bytes: u32) -> u64 in 1..=1048576 { return clamp(Wholes.ceil_divide(a = u64(bytes), b = 4096)) }
 
 /// Reserves the region, or keeps the one there is; false if the system gave none.
 export fn init(bytes: u64) -> bool {
   let r = &Region(address(region))
   if u64(r.at) != 0 { return true }
-  let count = (min(bytes, 4294967296) + 4095) / 4096
+  let count: u64 in 0..=1048576 = clamp(Wholes.ceil_divide(a = bytes, b = 4096))
   let at = Os.reserve_space(bytes = count * 4096)
   let used = Os.reserve(bytes = count)
   if u64(at) == 0 or u64(used) == 0 { return false }

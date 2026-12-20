@@ -308,6 +308,8 @@ public sealed partial class Lowering {
             var (one, least) = (BigInteger.One << 64, of.Low < 0 ? of.Low : 0);
             var span = of.High - least;
             if (step.N >= step.D || span >= one) return null;
+            // The answer is one word: what may round past its ends goes the long way, which holds it there.
+            if (of.High * step.N / step.D >= long.MaxValue || of.Low * step.N / step.D <= long.MinValue) return null;
             static BigInteger Up(BigInteger a, BigInteger b) => (a + (a.Sign > 0 ? b - 1 : 0)) / b;
             var gap = one / (2 * step.D);
             var single = span + 2 < gap;
