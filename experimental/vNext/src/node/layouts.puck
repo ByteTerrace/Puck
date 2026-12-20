@@ -6,6 +6,7 @@ import Reader
 import Refusals
 import Texts
 import Views
+import Wholes
 
 /// Opened layout descriptor. `text` must remain valid for the lifetime of the `Layout`.
 export struct Layout {
@@ -42,8 +43,11 @@ export enum Kind: u32 {
 const widths: [u8; 26] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8]
 const deepest: u32 = 16
 
-/// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes.
-export fn room(length: u64) -> u64 { return wrap(size(Layout) + length / 4 * size(Type)) }
+/// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of
+/// 8.
+export fn room(length: u64 in 0..=4294967295) -> u64 {
+  return Wholes.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
+}
 
 fn width(kind: u32) -> u32 { return if kind < 26 then u32(widths[kind]) else 0 }
 fn rounded(n: u64, align: u32) -> u64 { return wrap((n + u64(align) - 1) / max(u64(align), 1) * u64(align)) }

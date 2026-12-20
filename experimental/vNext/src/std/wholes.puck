@@ -42,24 +42,29 @@ every(a: T, b: T in 1..) {
 /// Returns the largest multiple of `to` that is at most `x`.
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
-/// Returns the smallest multiple of `to` that is at least `x`. If that exceeds `T`'s maximum, returns the largest
-/// multiple of `to` in `T` (which is less than `x`).
-export fn align_up(x: T, to: T in 1..) -> T where T in unsigned {
-  // Above 2^bits(T) - to, x + (to - 1) overflows. Only the last multiple in T can still be high enough.
-  if x > wrap(0 - to) { return align_down(x = ~T(0), to = to) }
-  return align_down(x = wrap(x + (to - 1)), to = to)
+/// Returns the smallest multiple of `to` that is at least `x`, or `none` if it exceeds `T`.
+///
+/// If the range of `x` leaves room for `to - 1`, `align_down(x = x + (to - 1), to = to)` gives it without `else`.
+export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
+  let past = x % to
+  if past == 0 { return x }
+  let more = wrap(to - past)
+  if x > wrap(~T(0) - more) { return none }
+  return wrap(x + more)
 }
 
 every(x: T, to: T in 1..) {
-  let (down, up) = (align_down(x = x, to = to), align_up(x = x, to = to))
-  down % to == 0 and up % to == 0
-  down <= x and wrap(x - down) < to
-  if up < x then wrap(~T(0) - up) < to else wrap(up - x) < to
+  let down = align_down(x = x, to = to)
+  down % to == 0 and down <= x and wrap(x - down) < to
+  // Without a multiple above x, fewer than `to` numbers follow the last one.
+  let up = align_up(x = x, to = to) else { return down != x and wrap(~T(0) - down) < to }
+  up % to == 0 and up >= x and wrap(up - x) < to
 }
 
 example {
-  align_up(x = 60u64, to = 8) == 64
-  align_up(x = 250u8, to = 100) == 200
+  let up = align_up(x = 60u64, to = 8) else { return false }
+  let last = align_up(x = 190u8, to = 100) else { return false }
+  up == 64 and last == 200
 }
 
 // ---- divisors

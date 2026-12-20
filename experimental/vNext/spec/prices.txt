@@ -157,7 +157,7 @@ Views.clear                  2.6 + 0.6 each      2.6 + 0.6 each
 Views.copy                   6.9 + 0.6 each      6.9 + 0.6 each
 Views.equal                  8.6 + 0.9 each      8.6 + 0.9 each
 Wholes.align_down for u64    5.4                 13.1
-Wholes.align_up for u64      7.4                 15.1
+Wholes.align_up for u64      7.7                 15.4
 Wholes.ceil_divide for i64   5.7                 13.4
 Wholes.floor_divide for i64  5.7                 13.4
 Wholes.floor_modulo for i64  6.0                 13.7

@@ -57,6 +57,40 @@ public static partial class StubLaws {
         Assert.Equal(exit, ran.Exit, $"{what}: exit code");
     }
 
+    /// <summary>The selector ends the trial of a launcher that is not promoted and runs the active one. If the active one is nowhere to be had, it runs the previous one or reports why.</summary>
+    internal static void WayBack() => WayBackAsync().GetAwaiter().GetResult();
+
+    static async Task WayBackAsync() {
+        foreach (var (reached, previous) in new[] { (false, true), (true, true), (true, false) }) {
+            await using var channel = new TestChannel();
+            channel.Release(1, StubA.Bytes, worlds: [("cave", WorldPlan([1], [2]))]);
+            var store = StoreAt($"way-back-{reached}-{previous}", channel, StubA);
+            var old = InstallRecord.Of(store);
+            var record = old with { Server = reached ? channel.At : "", Active = Named("a launcher that nothing has"), Previous = previous ? old.Active : Digest.Zero };
+            record.Write(store);
+            var ran = Select(store.Replace('\\', '/'));
+            var what = $"the channel {(reached ? "answers" : "is not there")}, {(previous ? "a" : "no")} previous launcher";
+            Assert.True(previous ? ran.Exit == 0 && ran.Output.Contains("running the previous one", StringComparison.Ordinal) && ran.Output.Contains("release 1", StringComparison.Ordinal)
+                : ran.Exit == 1 && ran.Output.Contains("is missing or damaged", StringComparison.Ordinal), $"{what}: exit {ran.Exit}: {ran.Output}");
+            Assert.Equal(record.Active, InstallRecord.Of(store).Active, $"{what}: the launcher that the record wants");
+        }
+        await using (var channel = new TestChannel()) {
+            channel.Release(1, StubA.Bytes);
+            var store = StoreAt("way-back-trial", channel, StubA);
+            byte[] staged = [.. StubA.Bytes, 0]; // the same program under another name
+            var next = channel.Release(2, staged); // its node ends at once, so nothing promotes the launcher
+            foreach (var b in channel.Objects) Put(store, b);
+            PutStub(store, (Hex(Digest.Of(staged)), staged));
+            var old = InstallRecord.Of(store);
+            (old with { Trial = Digest.Of(staged), Tried = next.Name, TriedSequence = next.Sequence }).Write(store);
+            foreach (var trial in new[] { $"release 2\nrolled back the trial stub {Hex(Digest.Of(staged))}\n", "" }) {
+                Says(Select(store.Replace('\\', '/')), 0, trial + "head 2 was tried and rolled back; running the installed release\nrelease 1\n", "a start with a launcher that was on trial");
+                var now = InstallRecord.Of(store);
+                Assert.Equal((old.Active, Digest.Zero, 0u, next.Name), (now.Active, now.Trial, now.Attempts, now.Tried), "active, trial, attempts and tried after the trial");
+            }
+        }
+    }
+
     static string Hex(Digest d) => d.ToString();
 
     internal static Compiled Compile(string text) {
