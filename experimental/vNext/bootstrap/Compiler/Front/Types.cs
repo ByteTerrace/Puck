@@ -138,9 +138,8 @@ public abstract record Ty {
         _ => [],
     };
 
-    /// <summary>Arrays and streams live in memory and cannot be copied as values.</summary>
     /// <summary>Whether a value of it may be left out, since each part says what it begins as.</summary>
-    public bool Begins => this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
+    public bool Begins => this is Plain { Limits: not null } ? CanStart : this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
     /// <summary>Whether it begins as anything but zeros.</summary>
     public bool BeginsApart => this is Record r ? r.Members.Any(m => m.Start is { } s ? s.Any(l => l.Any(x => x != 0)) : m.Type.BeginsApart) : this is Array a && a.Element.BeginsApart;
     /// <summary>What a value of it begins as, leaf by leaf: what its members say, and zero where nothing does.</summary>

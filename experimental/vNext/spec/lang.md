@@ -149,6 +149,7 @@ example {
 
 A read gives the ordinary number with the promised bounds. The compiler proves each write, including arguments and returns.
 When a value might fall outside, write `clamp(value, low, high)` or give the assignment an `else` that leaves (§11).
+The fix keeps a whole index inside its range, as in `turn = min(turn + 1, 3)`. For a fixed range missing only its upper end it suggests `..=`.
 A read-only view can take elements with a tighter range. Writable views and references require the same bounds.
 Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` and foreign code must uphold the promises they make.
 
@@ -384,7 +385,7 @@ Arrays of one type, and structs that hold some, copy by `a = b` and compare by `
 length among them (§11): `plan.name = stick`, `own = data[0..32] else { return }`, `row.identity = identity`. What has a view or a stream
 in it is not copied so, and what has a float, a vector, an address or a gap in it is not compared. No array is a value otherwise: none is
 kept in a `let`, passed or returned.
-Where an array begins at zero, each range must include zero. Otherwise give the element's struct member a default.
+A bounded number can begin at zero if its range includes zero. Otherwise give the field or member a default before using it in state or an array.
 A reference lets `to = from` replace the whole struct, including its arrays.
 Read and assign elements and members in order. Each read sees earlier writes, including through a view.
 
@@ -734,8 +735,8 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `D001` `D002` `D003` | a `///` on what no other module sees; a name in backticks that is not there; a name without them |
 | `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
-| `T035` | a range on something other than a whole or fixed number |
 | `T034` | an operation on a `u64x4` that no instruction does to all four |
+| `T035` | a range on something other than a whole or fixed number |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; `shown` of what is no state; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
