@@ -22,6 +22,9 @@ public static class Routines {
         if (name == Prefix + Divide) {
             return new FunctionCode(name, MakeDivide(), [], null, 8, []);
         }
+        for (var lanes = 2; lanes <= 4; lanes++) {
+            if (name == Prefix + Direction.Name(lanes)) return Direction.Make(name, lanes);
+        }
         return Emitter.Emit(Selector.Select(Written.Value, Written.Value.Functions.First(f => f.Name == name[Prefix.Length..]), true, platform)) with { Name = name };
     }
 
