@@ -47,6 +47,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public Digest BuildKey { get; init; }
     /// <summary>The key of its check: the same without the bodies of others and the interfaces that its image binds to.</summary>
     internal Digest CheckKey { get; init; }
+    /// <summary>The functions that its constants were worked out by, as they were then.</summary>
+    internal IReadOnlyList<(string Name, Digest Of)> Worked { get; init; } = [];
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     public Module? Pir { get; init; }
@@ -171,7 +173,7 @@ public static class Builder {
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol,
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Worked = [.. Worked(symbol, below)], Symbol = symbol,
                 Travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below)), Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
@@ -182,6 +184,10 @@ public static class Builder {
     /// <summary>The hash of a function of another module, or null for one of a declared interface.</summary>
     internal static Digest? BodyOf(External e, IReadOnlyDictionary<string, ModuleProduct> below) =>
         below.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
+
+    /// <summary>The functions of others that a module's constants were worked out by: the check rests on their bodies.</summary>
+    public static IEnumerable<(string Name, Digest Of)> Worked(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleProduct> below) =>
+        symbol.Worked.Select(w => ($"constant {w.Module}.{w.Function}", below.GetValueOrDefault(w.Module)?.Bodies.GetValueOrDefault(w.Function) ?? Digest.Zero));
 
     /// <summary>What a product was made from that its text does not say: each function of others that it calls, and the interface that its image binds to for one whose body does not travel.</summary>
     public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>

@@ -15,6 +15,7 @@ public sealed partial class Checker {
     readonly Diagnostics diagnostics;
     readonly Source source;
     bool examples;
+    IReadOnlyDictionary<string, Module?>? others;
     readonly ModuleSymbol module;
     readonly IReadOnlyDictionary<string, ModuleInterface> imports;
     /// <summary>The modules these sources have that did not check: an import of one is left unsaid, since its own errors are told.</summary>
@@ -82,9 +83,10 @@ public sealed partial class Checker {
     /// implementation is checked against them (a module placed again whose products stand).</param>
     /// <param name="broken">The modules these sources have that did not check.</param>
     /// <param name="known">The names of every module and interface these sources have.</param>
+    /// <param name="others">The code of the modules below it, by which a constant is worked out; null for one that keeps its functions to itself.</param>
     /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false) {
-        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples };
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, IReadOnlyDictionary<string, Module?>? others = null) {
+        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples, others = others };
         c.Module();
         c.module.References = c.Owned();
         return c.module;

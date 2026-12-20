@@ -243,6 +243,7 @@ public sealed class Session {
         }
         // An image and a shader have the code of what they call, but for a module whose functions stay behind its interface.
         var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
+        var others = below.ToDictionary(p => p.Key, p => p.Value.Travels ? p.Value.Pir : null, StringComparer.Ordinal);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         var text = Builder.Source(syntax, name);
@@ -255,7 +256,7 @@ public sealed class Session {
         }
         // Only a completed switch permits the exact same source to stand with its spent migrate.
         // For any other predecessor the old offsets are part of the build key, even on a retry.
-        if (!unbuilt && previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
+        if (!unbuilt && previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash && Rests(built[kept])) {
             ordered.Add(("old", built[kept].Symbol!.Previous!.Hash));
             return Standing(built[kept]);
         }
@@ -264,10 +265,10 @@ public sealed class Session {
             ordered.Add(("old", previous.Hash));
         }
         var full = previous is null ? key : Builder.Key(compiler, text, ordered);
-        if (!unbuilt && built.TryGetValue(full, out var known)) {
+        if (!unbuilt && built.TryGetValue(full, out var known) && Rests(known)) {
             return Standing(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, others: others));
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
             Examples(words, previous);
@@ -298,7 +299,10 @@ public sealed class Session {
         }
         return Used(Shown(product));
 
-        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, below)));
+        // A constant that another module worked out is right while that module's function is what it was.
+        bool Rests(ModuleProduct p) => p.Worked.SequenceEqual(Builder.Worked(p.Symbol!, below));
+
+        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(p.Worked).Concat(Builder.Below(p.Pir!, imports, below)));
 
         // What was made before stands wherever the functions that it was made from do.
         ModuleProduct? Made(ModuleSymbol of, Digest check, ModuleProduct? before) {
@@ -325,7 +329,7 @@ public sealed class Session {
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
         // One of its examples may say what name is near, which any module may change.
         ModuleProduct Placed(ModuleProduct p) => Used(ReferenceEquals(p.Symbol!.Source, source) && p.Aside.Count == 0 ? p
-            : Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) }));
+            : Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, others: others)) }));
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
         ModuleProduct Used(ModuleProduct p) {
@@ -344,7 +348,7 @@ public sealed class Session {
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
         ModuleSymbol? Examples(Diagnostics aside, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true));
+            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true, others));
 
         ModuleProduct Shown(ModuleProduct p) {
             var aside = new Diagnostics();

@@ -251,6 +251,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    /// <summary>The functions of other modules that its constants were worked out by: what those do, it rests on.</summary>
+    public HashSet<(string Module, string Function)> Worked { get; } = [];
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
     public FunctionSymbol? Entry { get; set; }
