@@ -63,6 +63,9 @@ so assign what you work out anew, as in `area = old.w * old.h`, and what nothing
 The rest keeps its derived value or its default. Assign a field without arrays at most once, and
 write array elements in place. Match old enums by their old names.
 
+`puckc run` also takes a narrower range and a shorter array, and says what it held or cut. For a world
+that others play, `compose` asks for a migrate that says it.
+
 A new unit alone changes no layout, so it takes a new name: `cm: fixed64 = 0 from m` with `cm = old.m * 100`.
 
 ## 3. Ports
@@ -89,9 +92,13 @@ A type suffix (`0.1fixed64`) leaves the literal exact. A conversion
 or destination (including a parameter or result) supplies the type.
 It propagates through `+ - *`, `min`, `max`, `clamp`, `if` arms and vector
 lanes within the expression. In a product expected to give `fixed64`,
-a literal paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
-`fixed64` is one, as in `q > 0.5 * u`. Without context,
-whole numbers default to `i32`. Decimals and vectors need a type.
+a literal or a whole number paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
+`fixed64` is one, as in `q > 0.5 * u`. So is a decimal beside a whole number, as in `n * 0.5`.
+Where a fixed-point number is expected, a whole number whose range the type holds converts
+implicitly, for nothing is rounded: a result, an argument, a field, an arm of `if`, a lane.
+For `fixed64` that is every whole number up to 32 bits. `float32` and shaders convert explicitly.
+A quotient of whole numbers does too (`T001`), for it has dropped its remainder.
+Without context, whole numbers default to `i32`. Decimals and vectors need a type.
 
 What bare whole numbers make is a number, the same wherever it stands: `7 << 45` is
 246290604621824 and `1 - 2` is -1. Only a type that it goes into or meets has to hold it.
@@ -114,7 +121,7 @@ For `u64 in 0..length(items)?`, a present result indexes the caller's view.
 Writable views and references require identical bounds. Atomics, `load` and
 `store` use unrestricted words. Raw and foreign code must maintain bounds.
 
-Bind a memory read to narrow it further. Prove the inputs to fixed `sqrt`
+Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
 A comparison, an index and an end of a slice work whole numbers out as they are, in up to
 128 bits and whatever their types: `gold + price > 100`, `v[i - 1]`, `level + 300 > x` with a
@@ -162,6 +169,11 @@ which rounds its ends ([arithmetic §2](arithmetic.md)). A vector has one range 
   below the highest of `b`.
 - Assigning a name ends what was known of it. So does a loop that assigns it, from its
   start on. Where two ways meet, what both know remains.
+- A number in memory is known like a name, as `own.coins` or `v[i]`, where it is
+  written the same way again. That ends where something may write there: a store to the
+  same place or through another reference or view, a call that is given something to write,
+  and a change of `i`. A store to another member ends nothing. In a raw module other
+  threads may write, and nothing is known.
 - Where no number is left, no run comes, and all is proved.
 
 A compiler may prove more. It then accepts more or makes faster code, and never refuses
@@ -380,6 +392,14 @@ binds an earlier instance and imports its module. Only the owner writes
 its state. `export state` permits direct reads, and `shown(keys.key)`
 in a pass.
 
+A number input such as `input speed: fixed64 in 0..=10 = 1.5` is given by the world, as in
+`fast: Lift(keys = Keys, speed = 3)`: a literal or a constant that a module exports. Without `=` each
+instance has to be given one. It is a number, a vector, a bool or an enum whose names hold nothing.
+`begin`, `tick` and a pass read it like a constant, and a function takes it as a parameter.
+The module is checked once, for the whole range. So no length, range or constant goes by it:
+take the most there can be, and `input count: u32 in 0..=12 = 6`. It is no state. Another number takes
+effect with the next plan, and what `begin` made of the old one stays.
+
 - Calling through an instance supplies the first `&State` argument
   implicitly. The call runs immediately and cannot return a view.
   Functions can take instances as parameters.
@@ -458,10 +478,16 @@ vectors, enums or sets.
 ### Failure
 
 Prove each access or end the binding or assignment with `else`.
+After what always has a value, as a sum of `fixed64`, an `else` is refused.
 The first failed access, `claim` or optional call enters that block,
 which must leave by `return`, `break` or `continue`. Success establishes
 the checks for subsequent statements. Call statements, returns,
 conditions and operands behind `and`, `or` or `then` require proof.
+
+Before an `else` a sum, a difference or a product of whole numbers is worked out
+as it is, as [in a comparison](#what-is-always-proved). The block is entered where the
+type of its numbers does not hold the whole: `gold = gold + found - spent else { return }`.
+Then nothing is assigned. Each number of a vector still requires proof.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,
   vector, view, enum or struct without arrays. Another optional function
@@ -526,14 +552,19 @@ exported struct, enum or state. Elsewhere it is a remark, which `--fix` mends.
 Backtick names must resolve locally, in an import or in the language.
 Use backticks for names containing underscores. Capitals are exempt.
 
-After a function put its `every`, then its `example`, if present.
-Each runs alone. Write one condition, assignment, void call or `let`
+After a function, `begin` or `tick` put its `every`, then its `example`, if present.
+Each runs alone. Write one condition, assignment, void call, `let` or `for`
 per line. Continue inside brackets or before `and` or `or`.
 On failure, `else { return }` fails the example and
 `else { return x == 0 }` tests the condition instead.
 In both, `let own = stack(State)` makes a state of this module as a world begins it:
 its defaults, seeded streams, and what `begin` does with every input at rest.
-A `begin` that reads an owner does not run. Pass it on as `&own`.
+`let keys = stack(Keys.State)` does the same for an owner. Then
+`tick(own = &own, keys = &keys, pad = Pads.Stick(dir = (1, 0), buttons = 0))` runs this
+module’s own tick once. An input that is left out is at rest; an owner that the tick
+reads must be given. A `begin` that reads an owner waits for `begin(own = &own, keys = &keys)`,
+and a remark (`X005`) says where it did not run. An example that calls `begin` runs it only there.
+Other modules’ ticks need a world.
 Calls may reach concrete modules in the same sources, excluding
 host, foreign code, cells, interface bindings and optional CPU instructions.
 

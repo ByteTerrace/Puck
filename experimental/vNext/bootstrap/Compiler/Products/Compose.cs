@@ -8,6 +8,8 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public IReadOnlyList<string> Dropped { get; init; } = [];
     /// <summary>The module of each instance by its key, where that is known: a plan names images and no modules.</summary>
     public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
+    /// <summary>The time of a tick, in picoseconds, of each instance whose module asks for numbers: it is another for other numbers.</summary>
+    public IReadOnlyList<(string Key, string Module, ulong Time)> Ticks { get; init; } = [];
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"the plan of '{World}' names no layout {hash}");
 }
 
@@ -20,15 +22,17 @@ public static class Composer {
     /// Composes a world, or reports why not. <paramref name="predecessors"/> are the plans it may be switched from; the
     /// running one is enough.
     /// </summary>
-    public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics) {
-        var made = Make(world, modules, predecessors, diagnostics);
-        if (made is null) return null;
-        var plan = made.Plan;
+    /// <param name="made">The module as each instance has it, by its key, with the numbers that the world gives it.</param>
+    /// <param name="cuts">Whether a switch cuts what is smaller now, as where authors play their own world.</param>
+    public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts = false) {
+        var composed = Make(world, modules, made, predecessors, diagnostics, cuts);
+        if (composed is null) return null;
+        var plan = composed.Plan;
         plan.Validate();
-        plan.CheckLayouts(made.Layout);
+        plan.CheckLayouts(composed.Layout);
         try {
             if (world.Node is null) {
-                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), d => predecessors.Prepend(made).First(p => p.Layouts.ContainsKey(d)).Layout(d));
+                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), d => predecessors.Prepend(composed).First(p => p.Layouts.ContainsKey(d)).Layout(d));
                 Budgets.CheckGpu(world.Name, plan);
             }
         } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
@@ -37,8 +41,8 @@ public static class Composer {
             diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"{what} {(need + 1023) / 1024} KiB"));
             return null;
         }
-        Binding.Check(plan, d => modules.Values.First(m => m.Image == d).Code!);
-        return made;
+        Binding.Check(plan, d => modules.Values.Concat(made.Values).First(m => m.Image == d).Code!);
+        return composed;
     }
 
     static uint Align(uint x, uint a) => (x + a - 1) / a * a;
@@ -53,7 +57,7 @@ public static class Composer {
         return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports);
     }
 
-    static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics) {
+    static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts) {
         var layouts = new Dictionary<Digest, LayoutDescriptor>();
         var bytes = new Dictionary<Digest, byte[]>();
         Digest Keep(LayoutDescriptor d) {
@@ -128,15 +132,15 @@ public static class Composer {
         }
         // A tick's time and the stack go through what is called, as this plan binds it (spec/budget.md §2).
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
-        var timed = new Dictionary<string, Cost>();
-        Cost Timed(ModuleProduct m) => timed.TryGetValue(m.Name, out var cost) ? cost : timed[m.Name] = new(m.Machine!) { Others = e => Bound(m, e) is { } x ? Timed(x) : null };
-        var stacks = new Dictionary<(string, string), ulong>();
-        ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue((m.Name, f.Name), out var known) ? known
-            : stacks[(m.Name, f.Name)] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
+        var timed = new Dictionary<ModuleProduct, Cost>(ReferenceEqualityComparer.Instance);
+        Cost Timed(ModuleProduct m) => timed.TryGetValue(m, out var cost) ? cost : timed[m] = new(m.Machine!) { Others = e => Bound(m, e) is { } x ? Timed(x) : null };
+        var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
+        ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
+            : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
         // One mapped binding for each image bound one way: what an image imports comes before it.
-        var entered = new Dictionary<string, uint>(StringComparer.Ordinal);
+        var entered = new Dictionary<ModuleProduct, uint>(ReferenceEqualityComparer.Instance);
         uint Entry(ModuleProduct m) {
-            if (entered.TryGetValue(m.Name, out var known)) {
+            if (entered.TryGetValue(m, out var known)) {
                 return known;
             }
             var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
@@ -147,13 +151,16 @@ public static class Composer {
                 code.Add(entry);
                 at = code.Count - 1;
             }
-            return entered[m.Name] = (uint)at;
+            return entered[m] = (uint)at;
         }
         uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
             : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
         var end = Math.Max((uint)block.Size, 1);  // an instance never shares the world block's offset, even when that block is empty
         foreach (var i in world.Instances) {
-            var m = modules[i.Module];
+            var m = made[i.Key];
+            foreach (var (hash, b) in m.Bytes) {
+                bytes[hash] = b;
+            }
             var offset = Align(end, 64);
             blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray(), Seq<uint>.Empty));
             end = offset + (uint)m.State.Size;
@@ -167,7 +174,7 @@ public static class Composer {
         }
         // The world's block is the order of time (spec/plan.md §4).
         var schedule = Enumerable.Range(1, blocks.Count - 1).Select(i => (uint)i).ToArray();
-        var (frame, present, presentSize) = Frame(world, modules, blocks);
+        var (frame, present, presentSize) = Frame(world, modules, made, blocks);
         if (frame is not null) {
             bytes[frame.Hash] = frame.Encode();
         }
@@ -180,8 +187,8 @@ public static class Composer {
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, Keep(e.Type.SeatLayout), (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)e.Type.SeatLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
-                world.Instances.Aggregate(0UL, (sum, i) => modules[i.Module] is { Tick: not Block.None } m ? X64.Zen2.Saturated(sum, Timed(m).Time("tick")) : sum), 5UL * (ulong)(frame?.Passes.Count ?? 0),
-                world.Instances.Select(i => modules[i.Module]).SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
+                world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Zen2.Saturated(sum, Timed(m).Time("tick")) : sum), 5UL * (ulong)(frame?.Passes.Count ?? 0),
+                made.Values.SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });
         var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
@@ -199,7 +206,7 @@ public static class Composer {
                 return null;
             }
             try {
-                var derived = Derive.Program(old.Plan, plan, d => all[d]);
+                var derived = Derive.Program(old.Plan, plan, d => all[d], cuts);
                 migrations.Add(new MigrationEntry(old.Plan.ArenaDigest, derived.Program));
                 dropped.AddRange(derived.Dropped.Except(dropped));
             } catch (Refusal r) when (r.Code is "LAY07" or "LAY08") {
@@ -214,7 +221,10 @@ public static class Composer {
         // A node's memory is its arena and its pools, which it declares whole (spec/budget.md §5): it has no need to derive.
         plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
         bytes[plan.Hash] = plan.Encode();
-        return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal) };
+        return new WorldProduct(world.Name, plan, frame, bytes, layouts) {
+            Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
+            Ticks = [.. world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key]).Time("tick")))],
+        };
     }
 
     /// <summary>The module, among these and those they call, that has no image because it imports from the OS. One whose types or constants alone are used is in no image.</summary>
@@ -227,13 +237,13 @@ public static class Composer {
     /// One frame program from every instance's pass, in instance order, and the present fields its <c>shown</c> values
     /// name (spec/plan.md §5). A world without a pass has none.
     /// </summary>
-    static (FrameProgram? Frame, Seq<Copy> Present, uint Size) Frame(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks) {
+    static (FrameProgram? Frame, Seq<Copy> Present, uint Size) Frame(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, List<Block> blocks) {
         var present = new List<Copy>();
         var passes = new List<FramePass>();
         Seq<float>? clear = null;
         var end = 0u;
         for (var b = 1; b < blocks.Count; b++) {
-            var m = modules[world.Instances[b - 1].Module];
+            var m = made[world.Instances[b - 1].Key];
             // A field of the module's own block, or of the one that an input is bound to.
             uint At(int input, int field) => (input < 0 ? blocks[b].Offset : blocks[b].Reads[input])
                 + (uint)Measure.Struct((input < 0 ? m : modules[((Ty.Owner)m.Interface.Inputs[input].Type).Module]).State.Root, LayoutRule.State).Offsets[field];

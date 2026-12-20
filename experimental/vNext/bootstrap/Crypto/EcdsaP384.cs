@@ -13,6 +13,9 @@ public static class EcdsaP384 {
         return key.ExportParameters(true).D!;
     }
 
+    /// <summary>The public test root (spec/release.md, Vectors): its secret is SHA-384(tag("puck.test.root.ecdsa")).</summary>
+    public static byte[] TestRoot { get; } = PublicKey(SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
+
     public static byte[] PublicKey(ReadOnlySpan<byte> secret) {
         using var key = Import(secret);
         var q = key.ExportParameters(false).Q;

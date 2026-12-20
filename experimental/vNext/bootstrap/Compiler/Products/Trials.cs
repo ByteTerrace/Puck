@@ -224,12 +224,16 @@ public sealed class Trials {
 
     static void Tell(Diagnostics wrong, FunctionSymbol f, Found found) {
         var (source, begins) = (f.Syntax.Tree.Source, f.Syntax.Tree.Source.Position(f.Syntax.Span.Start).Line);
-        var at = f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes.Where(s => source.Position(s.Span.Start).Line - begins + 1 == found.Line).Select(s => s.Span).FirstOrDefault(f.Syntax.Span);
+        // A line of a loop before the loop, for both may stand in one.
+        static IEnumerable<Syntax> Lines(Syntax s) => s.Kind == SyntaxKind.For ? [.. s.Nodes[^1].Nodes.SelectMany(Lines), s] : [s];
+        var lines = f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes.SelectMany(Lines).ToList();
+        var at = lines.Where(s => source.Position(s.Span.Start).Line - begins + 1 == found.Line).Select(s => s.Span).FirstOrDefault(f.Syntax.Span);
+        static bool Holds(Span outer, Span inner) => outer.Start <= inner.Start && inner.End <= outer.End;
         UInt128 Bits(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt128LittleEndian(found.Report.AsSpan(offset));
         string Value(PType t, int offset) => t.IsVector ? $"({string.Join(", ", Enumerable.Range(0, t.Lanes).Select(k => Value(t.Element, offset + k * t.Width / 8)))})"
             : Literals.Print(t, Bits(offset) & (UInt128.MaxValue >> (128 - t.Width)));
-        // A let after the line that fails was not reached.
-        var lets = f.Lets.Select((v, k) => (v, k)).Where(l => source.Position(l.v.Span.Start).Line - begins + 1 < found.Line).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
+        // A let after the line that fails was not reached, and what a loop made is gone behind it.
+        var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && lines.All(x => x.Kind != SyntaxKind.For || !Holds(x.Span, l.v.Span) || Holds(x.Span, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
         if (found.Report[ExampleReport.Type] is not (0 or (byte)Kind.Bool)) {
             var type = PType.Of((Kind)found.Report[ExampleReport.Type]);
             lets.Add($"{Value(type, ExampleReport.Left)} is not {Value(type, ExampleReport.Right)}");
