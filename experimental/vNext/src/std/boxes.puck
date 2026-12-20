@@ -135,20 +135,16 @@ struct Inside { a: u64 b: u64 c: u64 d: u64 }
 
 // The part of that where one more axis is inside too, or none.
 fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by: fixed64) -> Inside? {
-  // A way back is one ahead on the axis turned round. Both are worked out, since no branch can guess the way.
-  let on = by >= 0
-  let back_from = -from
-  let back_least = -greatest
-  let back_greatest = -least
-  let start = i128(raw(if on then from else back_from))
-  let enters = i128(raw(if on then least else back_least)) - start
-  let leaves = i128(raw(if on then greatest else back_greatest)) - start
+  let ahead = i128(raw(least)) - i128(raw(from))
+  let behind = i128(raw(greatest)) - i128(raw(from))
+  let enters = if by >= 0 then ahead else -behind
+  let leaves = if by >= 0 then behind else -ahead
   // A way that does not move along an axis is inside it all the way or never: then whole is 0, and neither product below is the greater.
-  let whole = i128(raw(abs(by)))
+  let whole = abs(i128(raw(by)))
   if enters > whole or leaves < 0 or enters > leaves { return none }
   let d = wrap(u64(whole))
-  let a: u64 = if enters < 0 then 0 else wrap(u64(enters))
-  let c = if leaves > whole then d else wrap(u64(leaves))
+  let a = wrap(u64(max(enters, 0)))
+  let c = wrap(u64(min(leaves, whole)))
   let later = mul_wide(a, so_far.b) > mul_wide(so_far.a, d)
   let sooner = mul_wide(c, so_far.d) < mul_wide(so_far.c, d)
   return Inside(
@@ -160,7 +156,7 @@ fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by
 }
 
 // a over b, which is at most 1, rounded down.
-fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / u128(max(b, 1))))) }
+fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / max(u128(b), 1)))) }
 
 /// Which part of the way from `from` to `from + by` lies in a box, or none. A way along a side is in the box, and one
 /// of no length is in it all the way or never. For a ray take a way that leaves the world. Both parts are rounded down,

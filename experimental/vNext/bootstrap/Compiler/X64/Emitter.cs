@@ -760,6 +760,14 @@ public sealed partial class Emitter {
             return;
         }
         var d = Target(o.Defines[0], Rax);
+        if (o is { Arith: Arith.Add, Number: > 0 }) {
+            // Joins.RoundWord: x + y and the bit of x.
+            Into(d, x);
+            a.BitTest(d, o.Number);
+            With(Alu.Adc, d, y);
+            Write(o.Defines[0], d);
+            return;
+        }
         // A 32-bit instruction clears the upper half of what it writes, which is how a u32 is held, whether it may wrap or not.
         var wide = k != Kind.U32;
         if (o.Arith is Arith.Shl or Arith.Shr) {

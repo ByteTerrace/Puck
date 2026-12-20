@@ -96,6 +96,7 @@ static class Joins {
         // Adding half minus one and the retained bit to a pair takes bt and two
         // adcs. An odd offset reverses the bit, so subtract with borrow instead.
         void Round(int at) {
+            RoundWord(at);
             var pair = ops[at];
             if (pair is not { Code: Code.Arith, Kind: Kind.I128, Arith: Arith.Add, Uses.Length: 4 }
                 || pair.Uses[3] != Operand.Const(0) || Giver(at, pair.Uses[2]) is not { } plus
@@ -114,6 +115,23 @@ static class Joins {
             gone.Add(shift);
             ops[at] = pair.With([pair.Uses[0], pair.Uses[1], bias.Uses[1], Operand.Const(0)]);
             ops[at].Number = (int)count.Constant * (invert ? -1 : 1);
+        }
+
+        // The same in one word takes bt and one adc.
+        void RoundWord(int at) {
+            var sum = ops[at];
+            if (sum is not { Code: Code.Arith, Kind: Kind.I64 or Kind.U64, Arith: Arith.Add, Mode: not Mode.Sat }
+                || Giver(at, sum.Uses[0]) is not { } plus || Giver(at, sum.Uses[1]) is not { } mask
+                || ops[plus] is not { Code: Code.Arith, Arith: Arith.Add, Mode: not Mode.Sat } bias || bias.Kind != sum.Kind || !bias.Uses[1].IsConstant
+                || ops[mask] is not { Code: Code.Arith, Arith: Arith.And } and || and.Uses[1] != Operand.Const(1) || Giver(mask, and.Uses[0]) is not { } shr
+                || ops[shr] is not { Code: Code.Arith, Kind: Kind.I64 or Kind.U64, Arith: Arith.Shr } shift
+                || shift.Uses[0] != bias.Uses[0] || shift.Uses[1] is not { IsConstant: true, Constant: > 0 and < 64 } count
+                || bias.Uses[1].Constant != (1UL << ((int)count.Constant - 1)) - 1 || !Passes(Math.Min(shr, plus), at)) return;
+            gone.Add(bias);
+            gone.Add(and);
+            gone.Add(shift);
+            ops[at] = sum.With([bias.Uses[0], bias.Uses[1]]);
+            ops[at].Number = (int)count.Constant;
         }
 
         // Consume both words straight from rdx:rax. The multiply immediately
