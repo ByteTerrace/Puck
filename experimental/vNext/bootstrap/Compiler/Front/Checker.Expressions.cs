@@ -1010,6 +1010,7 @@ public sealed partial class Checker {
     }
 
     Expr Index(Syntax s, int count) {
+        asked = true;
         var at = Unwrapped(() => Bind(AsItIs(s.Nodes[1]), Ty.U32));
         if (at.Type.IsUnknown) {
             return at;
@@ -1712,6 +1713,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
+            asked = true;
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
                 string Show(Range r) => $"{Bounds.Spell(p.Type.Kind, r.Low)} to {Bounds.Spell(p.Type.Kind, r.High)}";
