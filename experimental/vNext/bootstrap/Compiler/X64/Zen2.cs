@@ -173,6 +173,7 @@ public sealed class Zen2 {
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
         (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
         (2, 0xF7) => new(1, Alu, Into | Uses.FirstIn),
+        (2, 0x17) => new(3, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
         (2, 0x00) => new(1, F12, Packs),
         (2, 0x40) => new(4, F0, Packs, 2),
         (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, F013, Packs),

@@ -49,6 +49,8 @@ foreign sysv {
   fn libc_open(path: ptr, flags: i32) -> i32
   fn libc_ioctl(fd: i32, request: u64, arg: ptr) -> i32
   fn libc_read(fd: i32, buf: ptr, count: u64) -> i64
+  fn inotify_init1(flags: i32) -> i32
+  fn inotify_add_watch(fd: i32, path: ptr, mask: u32) -> i32
   fn libc_close(fd: i32) -> i32
   fn libc_getenv(name: ptr) -> ptr
   fn libc_getpid() -> i32
@@ -103,6 +105,8 @@ const get_axes: u64 = 0x80084523         // EVIOCGBIT(EV_ABS, 8)
 const get_keys: u64 = 0x80604521         // EVIOCGBIT(EV_KEY, 96)
 const get_id: u64 = 0x80084502           // EVIOCGID
 const get_axis: u64 = 0x80184540         // EVIOCGABS(0)
+const added: u32 = 0x104                 // IN_CREATE, and IN_ATTRIB: who may open a device is said after it stands there
+const removed: u32 = 0x200               // IN_DELETE
 const south: u32 = 0x130                 // BTN_SOUTH, the first of sixteen gamepad buttons
 
 // What the kernel's display interface takes and fills (drm.h, drm_mode.h).
@@ -137,6 +141,15 @@ enum Close { none asked destroyed lost told }
 struct Range { low: i32 high: i32 }
 const none: i32 = -1                     // a file that is not open
 
+// A gamepad, or the place for one.
+struct PadFile {
+  file: i32              // its evdev file, or none
+  device: u32            // the number of its event device
+  told: bool             // whether the node knows that it is there
+  steam: bool
+  axes: [Range; 4]       // ABS_X, ABS_Y, ABS_RX, ABS_RY
+}
+
 // The os block the node gives, zeroed, 4,096 bytes.
 struct Block {
   conn: ptr              // the xcb connection, null when closed
@@ -148,9 +161,8 @@ struct Block {
   close: Close
   ring: ptr              // the node's, while it pumps
   started: u64           // now_ns at open: the ring's milliseconds count from it
-  pad: i32               // the gamepad's evdev file, or none
-  pad_device: u32        // and the number of its event device
-  axes: [Range; 4]       // ABS_X, ABS_Y, ABS_RX, ABS_RY
+  pads: [PadFile; 4]
+  watch: i32             // tells which devices come and go in /dev/input, or none
   randr_event: u32       // RandR's first event code, 0 when the server has no RandR
   display_dirty: bool    // whether the display may have changed since what follows was read
   cards: [i32; 4]        // /dev/dri/card0 to card3, or none
@@ -182,7 +194,7 @@ export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 export fn windows() -> bool { return true }
 
-// Connects to the X server that DISPLAY names, maps a window, and opens the gamepad.
+// Connects to the X server that DISPLAY names, maps a window, and opens the gamepads.
 export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
   let connect = xcb(host = host, symbol = "xcb_connect")
   if connect == null { return false }
@@ -210,9 +222,8 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   describe_window(host = host, w = &w, title = title)
   xcb_map_window(at = xcb(host = host, symbol = "xcb_map_window"), c = c, window = w.window)
   xcb_flush(at = w.fn_flush, c = c)
-  w.pad = none
   w.started = host.now_ns()
-  open_pad(w = &w)
+  open_pads(host = host, w = &w)
   return true
 }
 
@@ -352,7 +363,7 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
   w.pumps = wrap(w.pumps + 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   if w.cycle != 0 and w.pumps & 255 == 0 { w.varies = varies(w = &w, fd = w.cards[w.card & 3], crtc = w.crtc) }
-  pump_pad(host = host, w = &w)
+  pump_pads(host = host, w = &w)
   return Devices.Ring(ring).written != before
 }
 
@@ -427,24 +438,83 @@ fn tell_close(host: Host, w: &Block) {
   w.close = if why == .asked then .none else .told
 }
 
-// ---- the pad
+// ---- the pads
 
-fn pump_pad(host: Host, w: &Block) {
-  if w.pad == none { return }
+// Tells the node which pads came and left, and what those that are here do.
+fn pump_pads(host: Host, w: &Block) {
+  if w.watch != none { hear_devices(w = &w) }
+  var left = false
+  for i in 0..4 {
+    let pad = &w.pads[i]
+    let here = pad.file != none
+    if here != pad.told {
+      let told = put(host = host, w = &w, kind = .pad, code = 0, device = pad.device, value = if here then 1 else 0)
+      if not told { continue }
+      pad.told = here
+      if not here { left = true }
+    }
+    if here { pump_pad(host = host, w = &w, pad = &pad) }
+  }
+  // There is a place for one that found none, and where Steam's pads are gone the others count again.
+  if left { find_pads(w = &w) }
+}
+
+fn pump_pad(host: Host, w: &Block, pad: &PadFile) {
   let events = stack([InputEvent; 32])
-  let got = libc_read(at = w.fn_read, fd = w.pad, buf = address(events), count = length(events) * 24)
+  let got = libc_read(at = w.fn_read, fd = pad.file, buf = address(events), count = length(events) * 24)
   for i in 0..clamp(got / 24, 0, 32) bound 32 {
     let code = events[i].code
     let value = events[i].value
     if events[i].type == u16(Input.absolute) and code < 5 and code != 2 {
       let slot = u32(if code >= 3 then code - 1 else code)
-      let centred = normalize(value = value, low = w.axes[slot].low, high = w.axes[slot].high)
-      let _ = put(host = host, w = &w, kind = .axis, code = code, device = w.pad_device, value = centred)
+      let centred = normalize(value = value, low = pad.axes[slot].low, high = pad.axes[slot].high)
+      let _ = put(host = host, w = &w, kind = .axis, code = code, device = pad.device, value = centred)
     }
     if events[i].type == u16(Input.key) and u32(code) >= south and u32(code) < south + 16 {
-      let _ = put(host = host, w = &w, kind = .button, code = code, device = w.pad_device, value = value)
+      let _ = put(host = host, w = &w, kind = .button, code = code, device = pad.device, value = value)
     }
   }
+}
+
+// Reads which event devices came or left since the last time (inotify_event: i32 watch, u32 mask, u32 cookie, u32 length, a name).
+fn hear_devices(w: &Block) {
+  let said = stack([u8; 2048])
+  let got = libc_read(at = w.fn_read, fd = w.watch, buf = address(said), count = length(said))
+  var rest: [u8] = said[0..u64(clamp(got, 0, 2048))]
+  while length(rest) >= 16 bound 128 else { return } {
+    let mask = load(u32, rest[4..8])
+    let name = rest[16..]
+    rest = name[load(u32, rest[12..16])..] else { return }
+    let device = event_number(name = name) else { continue }
+    if mask & removed != 0 {
+      for i in 0..4 { if w.pads[i].file != none and w.pads[i].device == device { leave(w = &w, pad = &w.pads[i]) } }
+    } else if mask & added != 0 {
+      find_pad(w = &w, device = device)
+    }
+  }
+}
+
+// The number of an event device, by a name that ends with a zero.
+fn event_number(name: [u8]) -> u32? {
+  let word = name[0..5] else { return none }
+  if not Views.equal(a = word, b = "event") { return none }
+  var n: u32 = 0
+  for i in 5..9 {
+    let c = name[i] else { return none }
+    if c == 0 and i > 5 { return n }
+    if c < 48 or c > 57 { return none }
+    n = wrap(n * 10 + u32(c - 48))
+  }
+  return none
+}
+
+example {
+  let found = event_number(name = "event12\0\0\0") else 99
+  found == 12
+  let other = event_number(name = "js0\0\0\0\0\0") else 99
+  other == 99
+  let bare = event_number(name = "event\0\0\0") else 99
+  bare == 99
 }
 
 // An axis's raw value as -32767..32767 over the device's own range (Vulkan's SNORM rule, spec/arithmetic.md §2).
@@ -462,31 +532,69 @@ example {
   normalize(value = 5, low = 0, high = 0) == 0
 }
 
-// Opens the first event device that is a gamepad by capability. Steam Input's virtual pad (28de:11ff) is chosen over
-// any other when present: with Steam running it owns the physical pads (the Deck's, a Steam Controller's) and gives them
-// to games through it, and the hidraw and evdev nodes of the same pads would report every press again, so one path reads
-// it. Without Steam the first pad by capability is read.
-fn open_pad(w: &Block) {
-  var steam = false
-  for i in 0..64 {
-    let fd = open_device(w = &w, kind = "/dev/input/event", n = u32(i), flags = 0x80800)    // O_RDONLY | O_NONBLOCK | O_CLOEXEC
-    if fd < 0 { continue }
-    let better = is_pad(w = &w, fd = fd) and (w.pad == none or (not steam and is_steam(w = &w, fd = fd)))
-    let other = if better then w.pad else fd
-    if better {
-      w.pad = fd
-      w.pad_device = u32(i)
-      steam = is_steam(w = &w, fd = fd)
-    }
-    if other != none { libc_close(at = w.fn_close, fd = other) }
+fn open_pads(host: Host, w: &Block) {
+  for i in 0..4 { w.pads[i].file = none }
+  w.watch = inotify_init1(at = libc(host = host, symbol = "inotify_init1"), flags = 0x80800)       // IN_NONBLOCK | IN_CLOEXEC
+  if w.watch < 0 {
+    w.watch = none
+  } else {
+    let watch = libc(host = host, symbol = "inotify_add_watch")
+    inotify_add_watch(at = watch, fd = w.watch, path = "/dev/input", mask = added | removed)
   }
-  if w.pad == none { return }
+  find_pads(w = &w)
+}
+
+fn find_pads(w: &Block) { for i in 0..64 { find_pad(w = &w, device = u32(i)) } }
+
+// Takes an event device that is a gamepad by capability, where there is a place. Steam Input's virtual pads (28de:11ff)
+// stand for all others: with Steam running it owns the physical pads (the Deck's, a Steam Controller's) and gives them
+// to games through these, and the hidraw and evdev nodes of the same pads would report every press again, so one path
+// reads them. Without Steam every pad by capability is read.
+fn find_pad(w: &Block, device: u32) {
+  var through_steam = false
+  for i in 0..4 {
+    let pad = &w.pads[i]
+    // One of the same number that left has to be told first; then this one is found again.
+    if pad.device == device and (pad.file != none or pad.told) { return }
+    if pad.file != none and pad.steam { through_steam = true }
+  }
+  let fd = open_device(w = &w, kind = "/dev/input/event", n = device, flags = 0x80800)             // O_RDONLY | O_NONBLOCK | O_CLOEXEC
+  if fd < 0 { return }
+  let steam = is_steam(w = &w, fd = fd)
+  if is_pad(w = &w, fd = fd) and (steam or not through_steam) {
+    if steam and not through_steam { for i in 0..4 { leave(w = &w, pad = &w.pads[i]) } }
+    for i in 0..4 {
+      let pad = &w.pads[i]
+      // One that left has its place until the node knows.
+      if pad.file != none or pad.told { continue }
+      pad.file = fd
+      pad.device = device
+      pad.steam = steam
+      ask_axes(w = &w, pad = &pad)
+      return
+    }
+  }
+  libc_close(at = w.fn_close, fd = fd)
+}
+
+fn leave(w: &Block, pad: &PadFile) {
+  if pad.file != none { libc_close(at = w.fn_close, fd = pad.file) }
+  pad.file = none
+  pad.steam = false
+}
+
+fn ask_axes(w: &Block, pad: &PadFile) {
   for a in 0..4 {
     let axis = stack(Axis)
     axis.low = 0
     axis.high = 0
-    libc_ioctl(at = w.fn_ioctl, fd = w.pad, request = get_axis + u64(if a >= 2 then a + 1 else a), arg = address(axis))
-    w.axes[a] = Range(low = axis.low, high = axis.high)
+    libc_ioctl(
+      at = w.fn_ioctl,
+      fd = pad.file,
+      request = get_axis + u64(if a >= 2 then a + 1 else a),
+      arg = address(axis),
+    )
+    pad.axes[a] = Range(low = axis.low, high = axis.high)
   }
 }
 
@@ -527,8 +635,9 @@ export fn size(os: [u8; 4096]) -> u64 {
 export fn close(host: Host, os: &[u8; 4096]) {
   let w = &Block(address(os))
   if w.conn == null { return }
-  if w.pad != none { libc_close(at = w.fn_close, fd = w.pad) }
-  w.pad = none
+  for i in 0..4 { leave(w = &w, pad = &w.pads[i]) }
+  if w.watch != none { libc_close(at = w.fn_close, fd = w.watch) }
+  w.watch = none
   w.cycle = 0
   for i in 0..4 { if w.cards[i] >= 0 { libc_close(at = w.fn_close, fd = w.cards[i]) } }
   xcb_destroy_window(at = xcb(host = host, symbol = "xcb_destroy_window"), c = w.conn, window = w.window)

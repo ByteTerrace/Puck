@@ -206,7 +206,7 @@ public static class Builder {
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
 
     static Seq<(string, Digest, string)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => i.Type is Ty.Owner o ? (i.Name, Digest.Zero, o.Module)
-        : (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash, "")).ToArray();
+        : (i.Name, i.Type.SeatLayout.Hash, "")).ToArray();
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 
