@@ -106,7 +106,7 @@ public sealed class Exits {
             wanted.Add(u.Name);
         }
         Value[] results = [.. first.Results.Concat(between.SelectMany(i => i.Defines)).Concat(second.Results).Where(v => wanted.Contains(v.Name))];
-        var joined = new If(results, first.Cond, Joined(first.Then, then), Joined(other, otherwise)) { Answers = first.Answers };
+        var joined = new If(results, first.Cond, Joined(first.Then, then), Joined(other, otherwise)) { Answers = first.Answers, Holds = first.Holds };
         all.RemoveRange(at, next - at + 1);
         all.InsertRange(at, [.. before, joined]);
         return true;

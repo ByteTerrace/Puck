@@ -30,7 +30,8 @@ public static class Prices {
     readonly record struct Price(Time Usual, Time Longest) {
         const int Width = 18;
         public override string ToString() => $"{Usual}".PadRight(Width) + $"  {Longest}";
-        public static Price Of(string text) => text.Split("  ", 2) is var two ? new(Time.Of(two[0]), Time.Of(two[^1].Trim())) : default;
+        /// <summary>Reads the usual and the longest time. What a `usual` block's cases did may follow them.</summary>
+        public static Price Of(string text) => text.Split("  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var all ? new(Time.Of(all[0]), Time.Of(all[Math.Min(1, all.Length - 1)])) : default;
     }
 
     const string Head = "# nanoseconds on the Steam Deck: usually, then at the longest";
@@ -41,12 +42,35 @@ public static class Prices {
     /// <summary>Prints times by name, then changes by descending percentage per group. With <paramref name="keep"/>, replaces the baseline on success.</summary>
     public static IReadOnlyList<Diagnostic> Say(string home, bool keep, Action<string> say) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
+        // What the cases of each `usual` block did, beside its price.
+        var shares = new Dictionary<string, string>(StringComparer.Ordinal);
+        var refused = new Diagnostics();
         foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
             var made = session.Compile([.. Files.Find([directory]).Select(f => Files.Read(home, f))], true);
             if (made.All.Count > 0) return made.All;
             foreach (var w in made.Worlds) now.Add($"world {w.World}", new(new(Nanoseconds(w.Usual()), 0), new(Nanoseconds(w.Plan.Budget.TickTime), 0)));
             if (directory != Programs.Standard) continue;
             foreach (var m in made.Modules.Values) {
+                // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
+                // calls, and the versions or calls it does not describe keep their price.
+                var blocks = Usuals.Price(made.Modules, m);
+                foreach (var b in blocks) {
+                    if (b.Refused is { } why) {
+                        refused.Add("X010", b.Block.Syntax.Tree.Source, b.Block.Syntax.Span, new($"`usual` block of `{b.Function}` is refused because {why}") {
+                            Help = "Draw from narrower ranges, so that fewer cases are returned from.",
+                        });
+                        continue;
+                    }
+                    var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
+                    // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
+                    // longest, so much for each element, where the copy's longest would run to the bound of a view.
+                    var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
+                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null) && Of(made.Modules, m, m.Machine!, b.Function).Longest is { Each: > 0 } each) {
+                        longest = each;
+                    }
+                    now.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));
+                    shares[line] = b.Shares;
+                }
                 foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
                 foreach (var g in m.Interface.Generics) {
@@ -59,7 +83,7 @@ public static class Prices {
             }
         }
         var width = now.Keys.Max(n => n.Length);
-        string Line(string name, object price) => $"{name.PadRight(width)}  {price}";
+        string Line(string name, object price) => $"{name.PadRight(width)}  {price}{(shares.TryGetValue(name, out var s) && s.Length > 0 && price is Price ? "  " + s : "")}";
         var (file, text) = (Path.Combine(home, Board), Head + "\n" + string.Concat(now.Select(p => Line(p.Key, p.Value) + "\n")));
         say(text.TrimEnd());
         var was = !File.Exists(file) ? [] : File.ReadLines(file).Where(l => !l.StartsWith('#')).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0], l => Price.Of(l[1].Trim()), StringComparer.Ordinal);
@@ -72,6 +96,7 @@ public static class Prices {
         if (was.Count > 0) foreach (var name in now.Keys.Except(was.Keys)) say(Line(name, $"{now[name]}, new"));
         foreach (var name in was.Keys.Except(now.Keys)) say(Line(name, $"removed, was {was[name]}"));
         say($"{changed.Count(c => c.By > 0)} usually slower and {changed.Count(c => c.By < 0)} faster than in {Board}; {longer.Count} changed only at the longest");
+        if (refused.Any) return refused.All;
         if (keep) Files.Whole(file, Encoding.UTF8.GetBytes(text));
         return [];
     }

@@ -131,6 +131,9 @@ every(n: u64, text: [u8]) {
   Views.equal(a = same, b = text)
 }
 
+// The pieces of a sealed input, for the usual block after `put`.
+const sealed: [u64; 6] = [8, 1, 0, 2, 2, 6]
+
 /// Appends all of `text` to `w` or sets `w.full` without writing if it does not fit. The overlap rule of `Views.copy`
 /// applies. Does nothing if `w.used > length(w.to)`.
 export fn put(w: &Writer, text: [u8]) {
@@ -159,6 +162,17 @@ every(n: u32 in 0..=20) {
     w.used == u64(if fits then used + n else used)
     for i in 0..22 { to[i] == (if fits and i >= used and i < used + n then u8(i - used + 1) else 0) }
   }
+}
+
+// Each tick a world writes its sealed input with `put_low`: the tick (8 bytes), whether it switches plans (1), the plan
+// (none), and counts of 2, 2 and 6 bytes (src/node/inputs.puck, devices.puck). The frame report's words, every 300
+// frames, are under 2 % of the calls.
+usual(which: u32 in 0..6) {
+  let room = stack([u8; 64])
+  let text = stack([u8; 8])
+  let w = stack(Writer)
+  w.to = room
+  put(w = &w, text = text[0..sealed[which]])
 }
 
 /// Appends the low `min(count, 8)` little-endian bytes of `value` to `w`, setting `w.full` if they do not fit.

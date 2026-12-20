@@ -4,6 +4,9 @@ module Views
 /// Max view length in elements and max size in bytes.
 export const most: u32 = 0xFFFFFFFF
 
+// The lengths that a world copies each tick, for the usual block after `copy`.
+const ticked: [u64; 14] = [8, 1, 0, 2, 2, 6, 19, 10240, 256, 256, 16, 64, 16, 64]
+
 /// Copies `min(length(to), length(from))` bytes to `to`. On overlap, `to` must lie at or below `from`.
 export fn copy(to: &[u8], from: [u8]) {
   let n = min(length(to), length(from))
@@ -33,6 +36,16 @@ export fn copy(to: &[u8], from: [u8]) {
   } else if n == 1 {
     to[0] = from[0]
   }
+}
+
+// Each tick a world writes its sealed input in six pieces (8, 1, 0, 2, 2 and 6 bytes, through `Texts.put`), keeps the
+// 19 bytes in its ring, and copies each shown field to the presented block: 10,240 bytes in cells, 256 twice in shoal,
+// 16 in slice, and 64, 16 and 64 in stroll (src/node/scheduler.puck, inputs.puck, plans.puck).
+usual(which: u32 in 0..56) {
+  let n = ticked[if which < 49 then which % 7 else min(sat(which - 42), 13)]
+  let from = stack([u8; 10240])
+  let to = stack([u8; 10240])
+  copy(to = to[0..n], from = from[0..n])
 }
 
 // Every length past two turns of the widest step. Each bit of each byte is copied once as 1 and once as 0.
@@ -140,6 +153,14 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   if n >= 4 { return ((load(u32, a) ^ load(u32, b)) | (load(u32, a[n - 4..n]) ^ load(u32, b[n - 4..n]))) == 0 }
   if n >= 2 { return load(u16, a) == load(u16, b) and a[n - 1] == b[n - 1] }
   return n == 0 or a[0] == b[0]
+}
+
+// Each tick slice and stroll ask which pads their seat takes: its layout digest of 32 bytes against the single Stick's,
+// which it is (src/node/devices.puck). Nothing else compares while a world runs.
+usual(n: u64 in 32..=32) {
+  let a = stack([u8; 32])
+  let b = stack([u8; 32])
+  equal(a = a[0..n], b = b[0..n])
 }
 
 // Each bit of each byte that differs by itself decides within the length and does not one place past it.

@@ -42,6 +42,9 @@ every(a: T, b: T in 1..) {
 /// Returns the largest multiple of `to` that is at most `x`.
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
+// Every caller in the engine gives `to` as a power of two, written in the call.
+usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
+
 /// Returns the smallest multiple of `to` that is at least `x`, or `none` if it exceeds `T`.
 ///
 /// If the range of `x` leaves room for `to - 1`, `align_down(x = x + (to - 1), to = to)` gives it without `else`.

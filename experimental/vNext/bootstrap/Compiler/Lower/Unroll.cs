@@ -88,7 +88,7 @@ public sealed class Unroll {
         }
         var next = Plus(index, 2);
         body.Add(new Next(last.Prepend(next).ToArray(), null));
-        made.Add(new Loop(l.Results.Prepend(Named("turn")).ToArray(), false, l.Bound / 2, l.Inits.Prepend(Constant(0, made)).ToArray(), new Region(ps.Prepend(index).ToArray(), body.ToArray())));
+        made.Add(new Loop(l.Results.Prepend(Named("turn")).ToArray(), false, l.Bound / 2, l.Inits.Prepend(Constant(0, made)).ToArray(), new Region(ps.Prepend(index).ToArray(), body.ToArray())) { Usual = l.Usual / 2 });
     }
 
     /// <summary>Returns the operation cost of one iteration, or <see langword="null"/> if it contains a nested loop, call, or stack buffer.</summary>

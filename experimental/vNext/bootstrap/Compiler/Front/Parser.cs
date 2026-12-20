@@ -13,7 +13,9 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every"];
+    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
+    /// <summary>Words that people write for what Puck calls `usual`.</summary>
+    static readonly string[] Usuals = ["bench", "benchmark", "workload", "typical", "profile"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -452,6 +454,10 @@ public sealed class Parser {
 
     void ModuleItems() {
         while (Kind != TokenKind.End && !StartsTop) {
+            if (Usuals.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) == TokenKind.OpenParen || KindAt(1) == TokenKind.Name && KindAt(2) == TokenKind.OpenParen)) {
+                Tell("S004", tokens[at].Span, $"Expected a module item, found `{Word}`. Did you mean `usual`?", new Edit(tokens[at].Span, "usual"));
+                tree.Meant[tokens[at].Start] = "usual";
+            }
             if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["every"]) is not null) && !BeginsLine(at + 1)) {
                 // Disambiguate misspelled `export` vs `import` from the following keyword.
                 var exports = source.Slice(tokens[at + 1].Span) is "const" or "struct" or "enum" or "set" or "state" or "fn" or "positional";
@@ -485,11 +491,14 @@ public sealed class Parser {
                 case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
-                case "begin" or "tick" or "migrate" or "example" or "every":
+                case "begin" or "tick" or "migrate" or "example" or "every" or "usual":
                     var block = Is("begin") ? SyntaxKind.Begin : Is("tick") ? SyntaxKind.Tick : Is("migrate") ? SyntaxKind.Migrate : SyntaxKind.Example;
-                    var every = Is("every");
+                    var (every, usual) = (Is("every"), Is("usual"));
                     Take();
-                    if (every) {
+                    if (usual && Kind == TokenKind.Name) {
+                        DeclaredName("the `usual` block", "walking");
+                    }
+                    if (every || usual) {
                         Parameters();
                     }
                     Block();
@@ -652,7 +661,7 @@ public sealed class Parser {
 
     /// <summary>Detects a possible module item or top-level declaration where a closing brace may be missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
-        && (KindAt(1) == TokenKind.Name && Word is not ("example" or "every") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "begin" or "tick" or "migrate" or "example") || BeginsItem(at);
+        && (KindAt(1) == TokenKind.Name && Word is not ("example" or "every" or "usual") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "begin" or "tick" or "migrate" or "example") || BeginsItem(at);
 
     void Fields(int m, bool state) {
         Take();
