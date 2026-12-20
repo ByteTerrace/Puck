@@ -149,6 +149,9 @@ public sealed partial class Registry {
     XElement Type(string name) => types.TryGetValue(name, out var t) ? t : throw new BindingFailure($"the registry has no type {name}");
     public string Category(string name) => Type(name).Attribute("category")?.Value ?? "base";
 
+    /// <summary>Whether only the driver fills a structure.</summary>
+    public bool Returned(string name) => Type(name).Attribute("returnedonly")?.Value == "true";
+
     /// <summary>A type under the name that stands, where this one is another for it.</summary>
     public string Settled(string name) => Type(name).Attribute("alias")?.Value is { } a ? Settled(a) : name;
 

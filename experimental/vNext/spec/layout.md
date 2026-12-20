@@ -68,10 +68,10 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
-- `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended).
+- `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended). An enum without numbers is over `u8`, and its names count up from 0. Enums retire nothing: only older ones have a second list.
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
-An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride. Arrays of arrays count as one array. An array inside such an
+An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride, and a run before it ends where it begins. Arrays of arrays count as one array. An array inside such an
 element is written as it lies there.
 State defaults must pass §8 with streams zero. Genesis seeds them by path (`arithmetic.md` §4).
 For canonical bytes (`LAY99`), visit fields in declaration order and emit each structurally distinct type on its
@@ -105,14 +105,17 @@ by matching each new instance and field to its old key, directly or through `was
 - Carry a range into any containing range. Narrowing requires an authored migration (`LAY08`).
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
   to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
-- Between an integer and an enum or set, copy or widen the number. Between two enums or two sets also preserve
-  each value by key or alias, or retire it. Lost lineage is `LAY07`. Retired numbers stay reserved because live
-  state can hold them. A changed live number or other nonderivable change needs an authored migration (`LAY08`).
+- Between two enums, each name that the old one has or had retired becomes the one that has its key or names it in
+  `was`, whatever the numbers, and two may become one. A name that becomes none is `LAY07`. Between an enum and a
+  number nothing is derived (`LAY08`).
+- Between an integer and a set, copy or widen the number. Between two sets also preserve each value by key or alias,
+  or retire it. Lost lineage is `LAY07`. Retired numbers stay reserved because live state can hold them. A changed
+  live number or other nonderivable change needs an authored migration (`LAY08`).
 
 ## 8. Restore
 
 Check every lane against its bounds before use at genesis, restore and migration (`LAY10`). Commands and sampled inputs must also fit, including during replay (`INP14`). A seat must accept the all-zero command. A `bool` is 0 or 1, `fixed64` and `fixed32` exclude `MIN`, `unit64` admits every bit pattern and `snorm16` excludes
-−32768. Enum fields accept every underlying number. Unused occupancy bits, free slots and padding (including
+−32768. An enum holds the number of a name that its record has, live or retired, and a set any number. Unused occupancy bits, free slots and padding (including
 inside live slots) must be zero. Live streams require odd `inc` and occupied slots require nonzero generation.
 The state word of a live stream may be zero. Only an unseeded default has two zero words.
 

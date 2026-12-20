@@ -7,10 +7,10 @@ fn driven(s: &Block, from: u64) {
   for i in 0..min(wrap(ring.written - from), 1024) bound 1024 {
     let event = &ring.events[wrap(from + u64(i)) & 1023]
     let code = event.code
-    if event.kind != Devices.Kind.key or code < 37 or code > 40 { continue }  // VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN
+    if event.kind != .key or code < 37 or code > 40 { continue }  // VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN
     let _ = put(
       s = &s,
-      kind = Devices.Kind.axis,
+      kind = .axis,
       code = if code & 1 == 1 then 0 else 1,
       device = 7,
       value = if event.value == 0 then 0 else if code < 39 then -1000 else 1000,

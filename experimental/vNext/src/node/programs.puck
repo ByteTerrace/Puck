@@ -5,7 +5,9 @@ import Reader
 import Sha256
 
 /// What an op does.
-export enum Act: u32 { copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 begin = 8 }
+export enum Act: u32 {
+  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
+}
 
 /// An op. What its act has no use for is zero.
 export struct Op {
@@ -18,16 +20,26 @@ export struct Op {
   rest: u32            // zero in the bytes too
   stride: u32          /// from handle to handle
   limit: u32           /// how many slots the pool has now
+  number: u64          /// what the old arena has where the next ops are not skipped
+  bytes: [u8]          /// what a put writes
+  ops: u32             /// how many ops an unless skips, or a repeat runs again
+  turns: u64           /// how many more times the op runs in the repeat it stands in
+  under: u32           // how many more ops stand in that repeat
+  from_step: u32       /// how far each turn goes on in the old arena
+  to_step: u32         /// and in the new one
   block: u32           /// whose `migrate` a call runs, or which begins
   instance: [u8] path: [u8]    /// whose stream is seeded, and which field it is
 }
 
 /// Reads the next op.
 export fn next(r: &Reader.Cursor, op: &Op) {
-  op.act = Act(Reader.word(r = &r))
+  op.act = Act(Reader.word(r = &r)) else .none
   op.from = 0
   op.to = 0
+  if op.under == 0 { op.turns = 0 }
+  op.under = sat(op.under - 1)
   match op.act {
+    none { }
     copy {
       op.from = Reader.word(r = &r)
       op.to = Reader.word(r = &r)
@@ -61,6 +73,25 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.block = Reader.word(r = &r)
       op.count = Reader.word(r = &r)
     }
+    unless {
+      op.from = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+      op.number = Reader.long(r = &r)
+      op.ops = Reader.word(r = &r)
+    }
+    put {
+      op.to = Reader.word(r = &r)
+      op.bytes = Reader.skip(r = &r, count = u64(Reader.word(r = &r)))
+    }
+    repeat {
+      // One in another is none: what stands in this one would be told by two strides.
+      op.count = if op.turns > 0 then 0 else Reader.word(r = &r)
+      op.from_step = Reader.word(r = &r)
+      op.to_step = Reader.word(r = &r)
+      op.ops = Reader.word(r = &r)
+      op.under = op.ops
+      op.turns = u64(sat(op.count - 1))
+    }
     call {
       op.block = Reader.word(r = &r)
       op.from = Reader.word(r = &r)
@@ -71,10 +102,11 @@ export fn next(r: &Reader.Cursor, op: &Op) {
 
 /// Whether an op is one, and writes inside a new arena of that many bytes. Where a call writes is its block's to say.
 export fn writes(op: &Op, arena: u32) -> bool {
-  let to = u64(op.to)
+  let to: u64 = sat(u64(op.to) + wrap(op.turns * u64(op.to_step)))
   let count = u64(op.count)
   match op.act {
-    copy { return to + count <= u64(arena) }
+    none { return false }
+    copy { return sat(to + count) <= u64(arena) }
     sext, zext {
       let n = op.narrow
       let w = op.wide
@@ -82,16 +114,18 @@ export fn writes(op: &Op, arena: u32) -> bool {
           and (n == 1 or n == 2 or n == 4 or n == 8)
           and (w == 2 or w == 4 or w == 8 or w == 16)
           and n < w
-          and to + count * u64(w) <= u64(arena)
+          and sat(to + count * u64(w)) <= u64(arena)
     }
     shrink { return op.limit < op.count }
     nullh {
       return op.stride >= 8 and (count == 0 or wrap(to + (count - 1) * u64(op.stride) + 8) <= u64(arena))
     }
-    seed { return to + 16 <= u64(arena) }
+    seed { return sat(to + 16) <= u64(arena) }
     call, begin { return true }
+    unless { return op.ops > 0 and (count == 1 or count == 2 or count == 4 or count == 8) }
+    put { return sat(to + length(op.bytes)) <= u64(arena) }
+    repeat { return op.count > 0 and op.ops > 0 }
   }
-  return false
 }
 
 /// Whether every op of a program reads inside an old arena of that many bytes.
@@ -106,9 +140,10 @@ export fn reads(program: [u8], arena: u32) -> bool {
       copy, call { bytes = u64(op.count) }
       sext, zext { bytes = wrap(u64(op.count) * u64(op.narrow)) }
       shrink { bytes = (u64(op.count) + 63) / 64 * 8 }
-      nullh, seed, begin { }
+      none, nullh, seed, begin, put, repeat { }
+      unless { bytes = u64(op.count) }
     }
-    if wrap(u64(op.from) + bytes) > u64(arena) { return false }
+    if wrap(u64(op.from) + op.turns * u64(op.from_step) + bytes) > u64(arena) { return false }
   }
   return not r.cut
 }
