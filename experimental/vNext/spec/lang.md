@@ -40,7 +40,7 @@ world Hall {
 }
 ```
 
-The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
+The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. A function gets a value and gives a value back, and the tick assigns it: `eye = Springs.follow2(s = eye, ...)`. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Where nothing around it does, a whole number is an `i32` and a decimal a `fixed64`; in a pass, in a function that only passes call and in one that takes or gives `float32` and no fixed number, a decimal is a `float32`. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
@@ -183,9 +183,9 @@ tick {
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
 - At `|x| ≥ 11,863,283.203033447265625`, `fixed64` holds `x * x` at its maximum, while `Vectors.within` compares and `Vectors.distance` takes the root using full-width squares.
-- **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
-  exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
-  Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
+- **Rates.** For `fall: Rates.Rate` in state, `fall = Rates.step(rate = fall, per_second = speed, hz = 60)` gives steps `fall.step` that
+  add up to exactly `speed` in 60 ticks from zero; `step2`, `step3` and `turn` do so in the plane, in space and in turns.
+  Give the same positive tick count each time (zero acts as one). Start again from zeros when resetting the quantity or changing the time base.
 - `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
