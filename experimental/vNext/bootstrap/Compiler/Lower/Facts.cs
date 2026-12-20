@@ -15,6 +15,8 @@ public sealed partial class Values {
 
     /// <summary>How many facts a way may take.</summary>
     const int Ways = 12;
+    /// <summary>How many steps a question about a loop's next value may take. Each choice before it is asked both ways, so many in a row would take for ever; past this nothing is known.</summary>
+    const int Steps = 500;
 
     /// <summary>What the branches around this place say: a value and the gap are at most the other.</summary>
     readonly List<(string Low, string High, BigInteger Gap)> facts = [];
@@ -159,14 +161,17 @@ public sealed partial class Values {
         var first = l.Index ? 1 : 0;
         var next = (Next)l.Body.Body[^1];
         var arm = new Dictionary<string, Value>(StringComparer.Ordinal);
+        var left = 0;
         for (var k = 0; k < inits.Length; k++) {
             var p = ps[first + k];
             if (!Word(p.Type) || next.Values[k] == p) {
                 continue;
             }
+            left = Steps;
             if (By(next.Values[k], p, false) is { Sign: >= 0 }) {
                 tops[p.Name] = TermOf(inits[k]);
             }
+            left = Steps;
             if (By(next.Values[k], p, true) is { Sign: >= 0 }) {
                 Learn(Cmp.Le, TermOf(inits[k]), new(p.Name, 0));
             }
@@ -174,6 +179,7 @@ public sealed partial class Values {
         if (next.While is { } goes) {
             for (var k = l.Index ? -1 : 0; k < inits.Length; k++) {
                 var p = ps[first + k];
+                left = Steps;
                 if (Word(p.Type) && Asked(goes, k < 0 ? null : next.Values[k]) is (var op, { } b) && TermOf(Of(b)) is var limit
                     && Decided(op, k < 0 ? new("", 0) : TermOf(inits[k]), limit, !p.Type.IsSigned) == true) {
                     Learn(op, new(p.Name, 0), limit);
@@ -205,6 +211,9 @@ public sealed partial class Values {
 
         // What every way that goes on has asked of the next value, or of the next index: with no limit where no way goes on.
         (Cmp Op, Value? Limit)? Asked(Value goes, Value? value) {
+            if (left-- <= 0) {
+                return null;
+            }
             if (Number(goes) is { } known) {
                 return known.IsZero ? (default, null) : null;
             }
@@ -223,6 +232,9 @@ public sealed partial class Values {
 
         // By how much at least a value is below the parameter, or above it, on each way that goes on: null where nothing says so.
         BigInteger? By(Value value, Value p, bool up) {
+            if (left-- <= 0) {
+                return null;
+            }
             if (Stops()) {
                 return uint.MaxValue;  // what ends the loop is no next value, whatever it is
             }
