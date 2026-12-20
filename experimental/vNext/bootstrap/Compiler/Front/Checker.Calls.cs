@@ -241,9 +241,8 @@ public sealed partial class Checker {
                 }, Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
                 var twice = each[a.Name].Count() > 1;
-                var problem = !names.Contains(a.Name) ? $"'{callee}' has no '{a.Name}'; this argument is its '{names[i]}'"
-                    : twice ? $"'{a.Name}' is given twice; this argument of '{callee}' is its '{names[i]}'"
-                    : $"'{callee}' takes '{names[i]}' here and '{a.Name}' elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}";
+                var problem = !names.Contains(a.Name) || twice ? $"Argument {i + 1} should be named `{names[i]}`."
+                    : $"Expected `{names[i]}` here. The declared order is {string.Join(", ", names.Select(n => $"`{n}`"))}.";
                 var reordered = names.Distinct(StringComparer.Ordinal).Count() == names.Count && names.All(n => each[n].Count() == 1);
                 Edit[] fix = reordered
                     ? Sorted([.. args.Skip(skip)], names.Select(n => each[n].Single()))
@@ -252,10 +251,8 @@ public sealed partial class Checker {
                     : twice ? $"Argument `{a.Name}` is given twice in call to `{callee}`"
                     : $"Arguments of `{callee}` are out of order") {
                     Name = names.Contains(a.Name) ? null : a.Name,
-                    Note = !names.Contains(a.Name) ? $"Argument {i + 1} should be named `{names[i]}`."
-                        : twice ? $"Argument {i + 1} should be named `{names[i]}`."
-                        : $"Expected `{names[i]}` here. The declared order is {string.Join(", ", names.Select(n => $"`{n}`"))}.",
-                    Help = reordered && args.Any(x => Acts(x.Value)) ? "Preserve evaluation order when reordering calls with side effects." : problem.Length < 0 ? problem : null,
+                    Note = problem,
+                    Help = reordered && args.Any(x => Acts(x.Value)) ? "Preserve evaluation order when reordering calls with side effects." : null,
                 }, fix);
                 right = false;
                 break;
@@ -467,15 +464,15 @@ public sealed partial class Checker {
         if (alone != call.Span) {
             // Require calls taking `&state` to stand alone so sibling evaluation order cannot observe mutation.
             var name = Fresh("answer");
-            const string why = "a call that may change this module's state stands by itself, as a statement, behind an if, or as all that a let or an assignment takes; give its answer a name with let first";
+            const string why = "A call taking `&state` can change fields read by the surrounding expression.";
             return behind == 0 && statementStart is { } at && at <= call.Span.Start && functions.GetValueOrDefault(call.Nodes[0].Text)?.Result is { } gives and not Ty.Maybe && gives != Ty.None
                 ? Bad("T036", call.Span, new("Call passing `&state` must stand alone") {
-                    Note = "A call taking `&state` can change fields read by the surrounding expression.",
-                    Help = $"Bind the result with `let {name} = {call.Text}` first.{(why.Length < 0 ? why : "")}",
+                    Note = why,
+                    Help = $"Bind the result with `let {name} = {call.Text}` first.",
                 }, StandAt(at, $"let {name} = {call.Text}\n  "), Stand(call.Span, name))
                 : Bad("T036", s.Span, new("Call passing `&state` must stand alone") {
-                    Note = "A call taking `&state` can change fields read by the surrounding expression.",
-                    Help = $"Use it as a statement, an `if` condition, or the whole right-hand side of `let` or an assignment.{(why.Length < 0 ? why : "")}",
+                    Note = why,
+                    Help = "Use it as a statement, an `if` condition, or the whole right-hand side of `let` or an assignment.",
                 }, Stand(s.Span, Zero(want)));
         }
         FieldsEnd(flow);
@@ -739,9 +736,9 @@ public sealed partial class Checker {
                         (long)(ulong)(p.Rounded(Formats.Fixed.Scale(Kind.Unit64)).Low & ulong.MaxValue)));
                     return new Cast(value.Type, ConvertOp.Wrap, value);
                 }
-                var allowed = name == "wrap" ? "whole numbers or unit64" : "whole numbers";
+                var allowed = name == "wrap" ? "integers and `unit64`" : "integers";
                 return Bad("T019", s.Span, new($"`{name}` does not accept `{value.Type}`") {
-                    Note = name == "wrap" ? "`wrap` supports integers and `unit64`." : $"`sat` supports integers.{(allowed.Length < 0 ? allowed : "")}",
+                    Note = $"`{name}` supports {allowed}.",
                 }, Stand(s.Span, $"({first.Text})"));
             }
             case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
@@ -963,7 +960,7 @@ public sealed partial class Checker {
                     var near = Nearest.To(symbol, tables.Keys.Append(HostHash).Concat(module.Cells).Concat(functions.Keys));
                     return Bad("N008", first.Span, new("Cannot take the address of this expression"), near is null ? Stand(s.Span, "null") : Stand(first.Span, near));
                 }
-                Node(s.Span, module.Cells.Contains(symbol) ? $"it reaches the cell `{symbol}`" : "it takes an address", module.Cells.Contains(symbol));
+                Node(s.Span, module.Cells.Contains(symbol) ? $"it accesses the cell `{symbol}`" : "it takes an address", module.Cells.Contains(symbol));
                 Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
                 return new SymbolAddress(symbol);
             }
@@ -1225,7 +1222,7 @@ public sealed partial class Checker {
         var full = Range.Of(t.Element);
         if (t.IsInt && a.Range.Low == full.Low) {
             return Bad("R001", inner.Span, new(a.Range.High == full.Low ? $"`abs({full.Low})` exceeds the maximum `{t.Element}` value" : $"Cannot rule out `{full.Low}` as input to `abs` on `{t.Element}`") {
-                Note = $"`{-full.Low}` exceeds the maximum `{t.Element}` value `{full.High}`.",
+                Note = $"The magnitude `{-full.Low}` exceeds the maximum `{t.Element}` value `{full.High}`.",
                 Help = "Exclude the minimum value or use `sat(abs(...))`.",
             }, Stand(s.Span, $"sat({s.Text})"));
         }
@@ -1643,7 +1640,7 @@ public sealed partial class Checker {
     Expr ShownValue(Syntax s, string name, Syntax inner) {
         if (where != Where.Shader) {
             return Bad("E001", s.Span, new($"Cannot use `{name}` outside a shader pass") {
-                Note = $"`{name}` reads a value for display in a pass.{(Floating.Length < 0 ? Floating : "")}",
+                Note = $"`{name}` reads a value for display in a pass.",
                 Help = "Move the display calculation into a pass. In a tick, read local state directly.",
             }, Stand(s.Span, inner.Text));
         }

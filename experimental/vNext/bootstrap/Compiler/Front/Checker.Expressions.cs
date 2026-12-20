@@ -372,13 +372,13 @@ public sealed partial class Checker {
                 return numerator * Formats.Fixed.Scale(ft) == literal.Range.Low * d ? literal
                     : literal with { Exact = Formula.Number(numerator, d) };
             } catch (Refusal) {
-                if (ft == Kind.Unit64) return Bad("T002", s.Span, new($"`{text}` rounds outside the range of `unit64`") {
+                if (ft == Kind.Unit64) return Bad("T002", s.Span, new($"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This number")} rounds outside the range of `unit64`") {
                     Note = "`unit64` holds values from `-2` inclusive to `2` exclusive.",
                 }, met is { } other ? Wider(other) : Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
-                var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture);
-                return Bad("T002", s.Span, new($"`{text}` is outside the range of `{ty}` after rounding") {
-                    Note = $"`{ty}` holds `-{(Formats.Fixed.Max(ft) / (decimal)Formats.Fixed.Scale(ft)).ToString(CultureInfo.InvariantCulture)}..={(Formats.Fixed.Max(ft) / (decimal)Formats.Fixed.Scale(ft)).ToString(CultureInfo.InvariantCulture)}`.",
-                }, Stand(s.Span, limit.TrimStart('-')));
+                var limit = (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture) + (1m - 1m / Formats.Fixed.Scale(ft)).ToString(".################", CultureInfo.InvariantCulture);
+                return Bad("T002", s.Span, new($"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This number")} is outside the range of `{ty}` after rounding") {
+                    Note = $"`{ty}` holds `-{limit}..={limit}`.",
+                }, Stand(s.Span, told is not null && negative ? "-" + limit : limit));
             }
         }
         if (type.IsFloat) {
@@ -393,7 +393,9 @@ public sealed partial class Checker {
         var range = Range.Of(type);
         if (text.Length > 64 || !BigInteger.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
             var limit = BigInteger.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
-            return Bad("T002", s.Span, new($"Cannot read {Quoted(s.Text, "this expression")} as `{ty}` in `{range.Low}..={range.High}`"), Stand(s.Span, told is not null && negative && !range.Low.IsZero ? "-" + limit : limit));
+            return Bad("T002", s.Span, new(text.Length > 64 ? $"Integer literal is too long for `{ty}`" : $"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This integer")} is outside the range of `{ty}`") {
+                Note = $"`{ty}` holds `{range.Low}..={range.High}`.",
+            }, Stand(s.Span, told is not null && negative && !range.Low.IsZero ? "-" + limit : limit));
         }
         return Constant(ty, n);
     }
@@ -422,7 +424,7 @@ public sealed partial class Checker {
         var text = s.Tree.TokenAt(s.First).Value!;
         if (want == Ty.Ptr) {
             Node(s.Span, "it takes the address of text");
-            return Text(text + "\0");  // Foreign/OS calls expect NUL-terminated strings.
+            return Text(text + "\0");  // Pointer arguments include the NUL terminator. A view carries the UTF-8 byte count instead.
         }
         current.Effect |= Effect.Sim;
         return View(new Ty.View(Byte, false), Text(text), Number(System.Text.Encoding.UTF8.GetByteCount(text)));
@@ -469,12 +471,12 @@ public sealed partial class Checker {
                 Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
             }
             : new($"Cannot use floating-point type `{leaf}` in simulation") {
-                Note = $"Simulation forbids floating-point numbers so results stay bit-identical across machines.{(Floating.Length < 0 ? Floating : "")}",
+                Note = Floating,
                 Help = "Use `fixed64`, or move this calculation into a graphics pass.",
             }, Stand(at, fix(leaf)));
     }
 
-    const string Floating = "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed64, or compute it in the pass";
+    const string Floating = "Simulation excludes floating-point numbers so results stay bit-identical across machines.";
 
     /// <summary>Last span reported by <see cref="Held"/>, used to suppress nested duplicate errors.</summary>
     Span refused = Span.At(-1);
@@ -812,7 +814,7 @@ public sealed partial class Checker {
                 var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
                 if (open is { } o && v.Type is not Ty.Record) {
                     return Bad("N009", span, new($"Function cannot access {(v.Kind == VariableKind.State ? "state field" : "input")} `{v.Name}` directly") {
-                        Help = $"Pass `{v.Name}` as a parameter.{(what.Length < 0 ? what : "")}",
+                        Help = $"Pass `{v.Name}` as a parameter.",
                     }, StandAt(o.End, $"{name}: {v.Type}{(current.Parameters.Count > 0 ? ", " : "")}"), Stand(span, name));
                 }
                 break;
@@ -825,7 +827,7 @@ public sealed partial class Checker {
                     Stand(span, v.Type is Ty.Plain { IsWhole: true } ? $"{v.Type.Domain.High}" : Zero(v.Type)));
         }
         return Bad("N009", span, new($"Cannot access {(v.Kind == VariableKind.State ? "state field" : "input")} `{v.Name}` here") {
-            Note = $"Read {what} directly in `begin` or `tick`.",
+            Note = $"Read {(v.Kind == VariableKind.Number ? "number inputs" : what)} directly in `begin` or `tick`.",
         }, Stand(span, Zero(v.Type)));
     }
 
@@ -904,7 +906,7 @@ public sealed partial class Checker {
                 Help = could.Count == 0 ? "Qualify it with its enum name before the dot." : $"Qualify it as `{could[0]}{s.Text}`.",
             }
             : new($"Expected `{want}`, but found shorthand `{s.Text}` for an enum variant"),
-            want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1 ? Trust.Placeholder : Trust.Fix));
+            want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1 || want is not null ? Trust.Placeholder : Trust.Fix));
     }
 
     /// <summary>Returns whether <paramref name="s"/> is a qualified enum variant such as <c>At.shelf</c>.</summary>
@@ -1509,10 +1511,10 @@ public sealed partial class Checker {
     Expr? Inexact(Syntax s, PType expected) {
         if (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Slash, Nodes: [var l, var r] } && Exactly(l) is { } a && Exactly(r) is { IsZero: false } b && !(a % b).IsZero) {
             static bool Plain(Syntax x) => x.Kind == SyntaxKind.Number && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-            var cure = expected.Kind == Kind.Unit64 ? Stand(l.Span, $"fixed64({l.Text})") : Plain(l) ? Insert(l.Span.End, ".0") : Plain(r) ? Insert(r.Span.End, ".0") : Replace(l.Span, $"{(expected.IsFloat ? "float32" : "fixed64")}({l.Text})");
+            var cure = expected.Kind == Kind.Unit64 ? Stand(l.Span, $"fixed64({l.Text})") : Plain(l) ? StandAt(l.Span.End, ".0") : Plain(r) ? StandAt(r.Span.End, ".0") : Stand(l.Span, $"{(expected.IsFloat ? "float32" : "fixed64")}({l.Text})");
             return Bad("T001", s.Span, new($"Expected `{expected}`, but {Quoted(s.Text, "this")} is integer division") {
                 Note = $"Integer division produces `{BigInteger.Divide(a, b)}` and drops the remainder `{a % b}`.",
-                Help = "Write one operand as a decimal literal to keep the fraction.",
+                Help = "For a fractional quotient, use a decimal operand and a type that holds both operands.",
             }, cure);
         }
         foreach (var part in s.Nodes) {
@@ -1778,8 +1780,8 @@ public sealed partial class Checker {
             }
             if (p.Kind == Kind.Fixed32 && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
                 return Bad("T005", span, new("`fixed32` does not support `+`, `-`, `*` or `/` directly") {
-                    Help = "Widen `fixed32` operands with `fixed64(...)` before computing the result.",
-                }, Replace(span, $"fixed64({Text(span)})"));
+                    Help = chosen is { } parameter ? $"Use `{parameter.Name}` for both operands if they should share the generic type." : "Widen `fixed32` operands with `fixed64(...)` and use a compatible result type.",
+                }, Stand(span, $"fixed64({Text(span)})"));
             }
         }
         if (asItIs && a.Type is Ty.Plain { IsWhole: true } && b.Type is Ty.Plain { IsWhole: true }) {
@@ -1874,12 +1876,12 @@ public sealed partial class Checker {
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
                     return Bad("R001", all, new(exact.High < 0 ? $"Difference is negative and cannot fit `{t}`" : $"Cannot prove that {Quoted(Text(all), "this difference")} is nonnegative") {
                         Note = $"The inferred difference is {Bounds.Show(kind, exact.Low, exact.High)}. `{t}` starts at `0`.",
-                        Help = vector || exact.High < 0 || where == Where.Constant ? "Change the operands or use `sat(...)` to stop at `0`." : $"Use `sat(...)` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
+                        Help = where == Where.Shader ? "Guard the subtraction or use `wrap(...)` if wrapping is intended." : vector || exact.High < 0 || where == Where.Constant ? "Change the operands or use `sat(...)` to stop at `0`." : $"Use `sat(...)` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
                     }, Stand(all, $"sat({Text(all)})"));
                 }
                 return Bad("R001", all, new(exact.Low > full.High || exact.High < full.Low ? $"The {word} is outside the range of `{t}`" : $"Cannot prove that {Quoted(Text(all), $"this {word}")} fits `{t}`") {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
-                    Help = "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`.",
+                    Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended." : "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
         }

@@ -113,7 +113,7 @@ sealed class HeldPlaces {
         switch (e) {
             case Read { Place.Root: var v, At: var at } when ended?.Contains(v) == true:
                 if (told.Add(at ?? default)) {
-                    refuse(at ?? default, holds[v].First(), $"'{v.Name}'");
+                    refuse(at ?? default, holds[v].First(), $"`{v.Name}`");
                 }
                 return;
             case Sequence q:

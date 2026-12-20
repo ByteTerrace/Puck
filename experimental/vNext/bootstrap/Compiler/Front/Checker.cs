@@ -618,7 +618,7 @@ public sealed partial class Checker {
 
     static string AsElements(Ty.Array array) => array.Element.InPlace && !array.HasZero
         ? $"`{array}` cannot start at zero or take an element list here"
-        : array.Element.InPlace ? $"`{array}` takes its defaults from its elements" : $"`{array}` accepts a list such as `{Listing(array)}`";
+        : array.Element.InPlace ? $"Omit the default for `{array}` and set defaults on its members" : $"`{array}` accepts a list such as `{Listing(array)}`";
 
     /// <summary>Returns a placeholder initializer string for an array default, or null if none can be written directly.</summary>
     static string? Begins(Ty.Array array) => array.Element.InPlace && !array.HasZero && array.Flat.Element is not Ty.Enum { Set: false } ? null : Listing(array);
@@ -711,7 +711,7 @@ public sealed partial class Checker {
                 continue;
             }
             if (!retired && values.Any(x => x.Name == text)) {
-                Error("N002", n.Span, new($"Duplicate entry `{text}` in `{name}`"), Stand(n.Span, text + "2"));
+                Error("N002", n.Span, new($"Duplicate {(set ? "flag" : "variant")} `{text}` in `{name}`"), Stand(n.Span, text + "2"));
                 continue;
             }
             BigInteger? stated = null;
@@ -770,7 +770,7 @@ public sealed partial class Checker {
                 }, Stand(new Span(n.End, number.Span.End), ""));
             }
             if (values.Any(x => x.Name == text)) {
-                Error("N002", n.Span, new($"Duplicate entry `{text}` in `{name}`"), Stand(n.Span, text + "2"));
+                Error("N002", n.Span, new($"Duplicate variant `{text}` in `{name}`"), Stand(n.Span, text + "2"));
             } else if (values.Count == 256) {
                 Error("T010", n.Span, new($"Enum `{name}` exceeds the limit of 256 variants"), Stand(v.Span, ""));
                 break;
@@ -817,7 +817,7 @@ public sealed partial class Checker {
                 continue;
             }
             foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
-                Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"member of struct `{name}`");
+                Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"member `{name}.{NameOf(m, 0)}`");
             }
             foreach (var held in (made as Ty.Enum)?.Values.Where(v => v.Of is not null) ?? []) {
                 Rests(held.Of!, s.Declared!.Value.Span, $"payload of `{name}.{held.Name}`");
@@ -826,7 +826,7 @@ public sealed partial class Checker {
         }
         if (module.Syntax.Child(SyntaxKind.State) is { Exported: true } block && OwnState() is { IsBroken: false } state) {
             foreach (var f in block.All(SyntaxKind.Field).Where(f => f.Nodes.Count > 0)) {
-                Rests(Quiet().Stored(f.Nodes[0], field: true), f.Nodes[0].Span, "field of `state`");
+                Rests(Quiet().Stored(f.Nodes[0], field: true), f.Nodes[0].Span, $"state field `{NameOf(f, 0)}`");
             }
             module.Types["State"] = state.Homed(module.Name);
         }
@@ -846,7 +846,7 @@ public sealed partial class Checker {
         }
         foreach (var f in module.Functions.Where(Crosses)) {
             foreach (var p in f.Parameters.Where(p => p.Type is not Ty.Ref)) {
-                Rests(p.Type, p.Span, $"parameter of {FunctionSymbol.Said(f.Of?.Name ?? f.Name)}");
+                Rests(p.Type, p.Span, $"parameter `{p.Name}` of {FunctionSymbol.Said(f.Of?.Name ?? f.Name)}");
             }
             Rests(f.Result, ResultNode(f.Syntax)?.Span ?? default, $"result of {FunctionSymbol.Said(f.Of?.Name ?? f.Name)}");
         }
@@ -1358,7 +1358,7 @@ public sealed partial class Checker {
         var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
         Error("N001", n.Span, new($"Unknown type `{name}`") {
             Name = name,
-            Help = "Check the type name and qualify imported types with their module.",
+            Help = near is null ? "Check the type name and qualify imported types with their module." : $"Did you mean `{near}`?",
         }, near is null ? Stand(s.Span, "fixed64") : Stand(s.Span, near));
         return Ty.Unknown;
     }
@@ -1685,7 +1685,7 @@ public sealed partial class Checker {
                 elements = said;
             } else if (v.Text != "0") {
                 Error("A004", v.Span, new($"Invalid default for `{type}`") {
-                    Note = type is Ty.Array of ? $"{AsElements(of)}." : "Omit the field default and set defaults on the struct members.",
+                    Note = type is Ty.Array of && !of.Element.InPlace ? $"{AsElements(of)}." : "Omit the field default and set defaults on the struct members.",
                 },
                     type is not Ty.Array a ? Stand(v.Span, "0") : Begins(a) is { } listed ? Stand(v.Span, listed) : Stand(typeNode.Span, "u32"));
             } else if (type.BeginsApart) {
@@ -1819,13 +1819,13 @@ public sealed partial class Checker {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
                 var why = callee.Node ?? (callee.OutsideGpu is { } o ? NoShader(o.Type) : "it uses CPU memory");
                 Error("E003", span, new($"Shader cannot call {FunctionSymbol.Said(callee.Name)}") {
-                    Note = $"Reason: {why}.",
+                    Note = $"The call cannot run on the GPU because {why}.",
                 }, Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
                 var why = callee.Effect == Effect.Node ? "it is node code" : callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : NoShader(callee.OutsideGpu!);
                 Error("E003", span, new($"Shader cannot call {FunctionSymbol.Said(callee.Name)}") {
-                    Note = $"Reason: {why}.",
+                    Note = $"The call cannot run on the GPU because {why}.",
                 }, Stand(span, Zero(callee.Result)));
             }
         }
@@ -1835,7 +1835,7 @@ public sealed partial class Checker {
                 .Concat(f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Gpu).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))).ToList();
             foreach (var (name, result, span) in calls) {
                 Error("E003", span, new($"{FunctionSymbol.Said(f.Name)} cannot call shader function {FunctionSymbol.Said(name)}") {
-                    Note = $"Reason: {f.Node ?? "it reads memory"}.",
+                    Note = $"This function requires the CPU because {f.Node ?? "it reads memory"}.",
                 }, Stand(span, result == Ty.None ? "" : Zero(result)));
             }
             if (calls.Count == 0 && f.Shades is { } own) {

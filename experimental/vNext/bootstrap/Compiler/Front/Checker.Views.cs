@@ -53,7 +53,7 @@ public sealed partial class Checker {
         if (count is { } length) {
             if (Whole(length, "a view's length") is not { } n) return Ty.Unknown;
             if (n > view.Lengths.High) {
-                Error("R008", length.Span, new($"View length {n} exceeds the maximum of {view.Lengths.High} elements for `{element}`") {
+                Error("R008", length.Span, new($"View length `{n}` exceeds the maximum of `{view.Lengths.High}` elements for `{element}`") {
                     Note = $"Each element is {Many(Range.Exactly(view.Stride), "byte")}, and a view holds at most 4294967295 bytes.",
                 }, Stand(length.Span, $"{view.Lengths.High}"));
                 return Ty.Unknown;
@@ -353,12 +353,12 @@ public sealed partial class Checker {
             e = name;
         }
         if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => e.Range.High < 0 ? new($"Negative view index or length {Said(e)}") { Note = e.Range.Low == e.Range.High ? null : "Every value that it can have is negative." }
-            : new($"Cannot prove that {Quoted(s.Text, "this number")} is not negative") { Note = $"It can be {Said(e)}, and indices and lengths start at zero.", Help = Guard(s.Text, ">=", "0", e) }, fix)) {
+            : new($"Cannot prove that {Quoted(s.Text, "this number")} is nonnegative") { Note = $"It can be {Said(e)}, and indices and lengths start at zero.", Help = Guard(s.Text, ">=", "0", e) }, fix)) {
             return null;
         }
         var most = (BigInteger)ulong.MaxValue;
         if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => e.Range.Low > most ? new($"{Said(e)} exceeds the maximum `u64` value `{most}`")
-            : new($"Cannot prove that {Quoted(s.Text, "this number")} fits `u64`") { Note = $"It can be {Said(e)}, and no view has so many elements.", Help = Guard(s.Text, "<=", $"{most}", e) }, fix)) {
+            : new($"Cannot prove that {Quoted(s.Text, "this number")} fits `u64`") { Note = $"The inferred range is {Said(e)}.", Help = Guard(s.Text, "<=", $"{most}", e) }, fix)) {
             return null;
         }
         return Counted(e);
@@ -434,7 +434,7 @@ public sealed partial class Checker {
         var bind = of.Any(InMemory) ? "Bind the value to a name with `let`, since memory may change between two reads. Then check"
             : of.Any(e => Linear(e) is null) ? "Bind the value to a name with `let`, then check" : "Check";
         var test = a.Length + b.Length <= 60 && !$"{a}{b}".Contains('\n') ? $" `{a} {op} {b}`" : " it";
-        return $"{bind}{test} before use.{(bind != "Check" ? " Use the bound names in both places." : b.StartsWith("length(", StringComparison.Ordinal) ? " Bind the view first if it comes from memory or a call." : "")}";
+        return $"{bind}{test} before use.{(bind != "Check" ? " Use the same binding in the check and the operation." : b.StartsWith("length(", StringComparison.Ordinal) && b[7..].IndexOfAny(['.', '(', '[']) >= 0 ? " Bind the view with `let` first and use that binding for both reads." : "")}";
     }
 
     /// <summary>Checks <c>v[i]</c> with a proved or <c>else</c>-guarded index.</summary>
@@ -691,7 +691,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks the right-hand side of a whole-array copy or comparison.</summary>
     Expr Like(Expr b, Ty type, Span at, Edit stand) =>
-        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} is `{b.Type}`", stand) : Coerce(b, type, at);
+        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
 
     /// <summary>Byte size threshold above which copies and comparisons emit a loop instead of unrolled operations.</summary>
     const int Unrolled = 128;
@@ -847,9 +847,8 @@ public sealed partial class Checker {
             }, Stand(span, "0"));
         }
         if (to.Count is { } n && !(v.Length.Range.Low == n && v.Length.Range.High == n)) {
-            Message Other() => new(v.Length.Range.High < n || v.Length.Range.Low > n
-                ? $"View length {Said(v.Length)} cannot match the required length `{n}`" : $"Cannot prove that this view has exactly {Many(Range.Exactly(n))}") {
-                Help = v.Length.Range.High < n ? "Pass a longer view." : v.Length.Range.Low > n ? $"Pass a slice of {Many(Range.Exactly(n))}." : $"Check that `length` equals `{n}` before passing the view.",
+            Message Other() => new($"Expected a view of {Many(Range.Exactly(n))}, but the inferred length is {Said(v.Length)}") {
+                Help = $"{(v.Length.Range.Low > n ? "Pass a slice of the required length" : v.Length.Range.High < n ? "Pass a longer view" : $"Check that `length` equals `{n}` before passing the view")}.",
             };
             if (!Inside(Number(n), 0, v.Length, "R011", span, Other, Stand(span, "0")) || !Inside(v.Length, 0, Number(n), "R011", span, Other, Stand(span, "0"))) {
                 return UnknownValue;

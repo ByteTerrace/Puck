@@ -237,7 +237,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>What follows the name of a function's sentence for every input, and of its example.</summary>
     public const string Every = Made + "every", Example = Made + "example";
-    /// <summary>A name as a message has it: what nobody wrote is not shown.</summary>
+    /// <summary>Quotes the source name without generated suffixes. Examples and <c>every</c> blocks have no source name.</summary>
     public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
     /// <summary>What the lets of an <c>every</c> are, in the order in which its report has them.</summary>
     public List<Variable> Lets { get; } = [];

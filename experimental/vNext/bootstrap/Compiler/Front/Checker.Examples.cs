@@ -148,13 +148,13 @@ public sealed partial class Checker {
         var (args, bad) = (ArgumentsOf(s), false);
         string[] all = ["own", .. module.Inputs.Select(i => i.Name)];
         foreach (var a in args) {
-            var problem = a.Name is null ? $"name this argument of '{name}': own for the state, or an input"
-                : !all.Contains(a.Name) ? $"'{name}' has no '{a.Name}'; it takes {string.Join(", ", all)}"
-                : args.First(b => b.Name == a.Name).Node.Span != a.Node.Span ? $"'{a.Name}' is given twice" : null;
+            var problem = a.Name is null ? $"Missing argument name in call to `{name}`"
+                : !all.Contains(a.Name) ? $"`{name}` has no parameter `{a.Name}`"
+                : args.First(b => b.Name == a.Name).Node.Span != a.Node.Span ? $"Argument `{a.Name}` is given twice in call to `{name}`" : null;
             if (problem is not null) {
-                Error("T033", a.Node.Span, a.Name is null ? new($"Missing argument name in call to `{name}`") { Help = "Use `own = &own` for state, or name an input." }
-                    : !all.Contains(a.Name) ? new($"`{name}` has no parameter `{a.Name}`") { Note = $"Valid parameters are {string.Join(", ", all.Select(n => $"`{n}`"))}." }
-                    : new($"Argument `{a.Name}` is given twice in call to `{name}`") { Places = args.First(b => b.Name == a.Name).Node.Span.Length > 0 ? [(args.First(b => b.Name == a.Name).Node.Span, "first given here")] : [], Help = problem.Length < 0 ? problem : null }, Stand(a.Node.Span, "own = &own"));
+                Error("T033", a.Node.Span, a.Name is null ? new(problem) { Help = "Use `own = &own` for state, or name an input." }
+                    : !all.Contains(a.Name) ? new(problem) { Note = $"Valid parameters are {string.Join(", ", all.Select(n => $"`{n}`"))}." }
+                    : new(problem) { Places = args.First(b => b.Name == a.Name).Node.Span.Length > 0 ? [(args.First(b => b.Name == a.Name).Node.Span, "first given here")] : [] }, Stand(a.Node.Span, "own = &own"));
                 bad = true;
             }
         }

@@ -248,10 +248,10 @@ public sealed partial class Checker {
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
                     Help = "Separate the operations so the call does not receive both references.",
                 }
-                : new($"Reference `{name.Trim('\'')}` into `{place.Text}` may be invalid after a write") {
+                : new($"Reference {name} into `{place.Text}` may be invalid after a write") {
                     Note = "A write to the same enum or optional type can change the variant. The check ignores indices.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
-                    Help = $"Use `{name.Trim('\'')}` before the write, or bind it again with `if let` or `match`.",
+                    Help = $"Use {name} before the write, or bind it again with `if let` or `match`.",
                 }, place.Text.Length == 0 ? [] : [Stand(place.Span, place.Text)]));
             ends = false;
         }
@@ -479,9 +479,9 @@ public sealed partial class Checker {
         f.Result = Ty.U32;
         f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
         if (Beyond(f, []) is { } far) {
-            Error("X002", far.At, new(far.In == f ? "This operation cannot run in an example"
-                    : $"Example reaches an unsupported operation in {FunctionSymbol.Said(far.In.Name)}") {
-                Note = $"Examples run in isolation. Here {far.In.Beyond!.Value.Why}.",
+            Error("X002", far.At, new(far.In == f ? $"This operation cannot run in an example because {far.In.Beyond!.Value.Why}"
+                    : $"Example cannot run {FunctionSymbol.Said(far.In.Name)} because {far.In.Beyond!.Value.Why}") {
+                Note = "Examples run in isolation.",
             }, Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
         }
         chosen = saved;
@@ -1341,8 +1341,8 @@ public sealed partial class Checker {
                 return Refused(first.Type);
             }
         } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // View lengths are bounded at creation.
-            Error("R009", parts[1].Span, new(first is Literal && end is Literal ? $"Loop range exceeds 1048576 iterations without `bound`" : "Cannot prove that this loop stays within 1048576 iterations") {
-                Note = $"Inferred maximum is {trips} iterations.",
+            Error("R009", parts[1].Span, new(first is Literal && end is Literal ? $"Loop range exceeds `1048576` iterations without `bound`" : "Cannot prove that this loop stays within `1048576` iterations") {
+                Note = $"Inferred maximum is `{trips}` iterations.",
                 Help = "Add `bound` with an iteration limit in `1..=4294967295` and an `else` branch to handle excess work.",
             }, StandAt(parts[1].Span.End, " bound 1024"));
             return Refused(first.Type);

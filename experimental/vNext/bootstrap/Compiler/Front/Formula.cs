@@ -275,9 +275,11 @@ public sealed partial class Checker {
     Expr NamePart(Span part, Ty type, string why, string code = "R016") {
         var name = Fresh("part");
         var text = Text(part);
-        var hint = $"{(code == "R017" ? $"Cannot prove that the formula is an exact `{type}` value" : why == "a decimal in a formula has at most nine places" ? "A decimal in an exact formula exceeds 9 fractional digits" : "Cannot fit this calculation in 192 bits")}. Round a part first in a typed `const` where possible";
+        var hint = code == "R017" ? $"Cannot prove that the formula is an exact `{type}` value"
+            : why == "a decimal in a formula has at most nine places" ? "Decimal in an exact formula exceeds 9 fractional digits"
+            : "Cannot fit the inferred bounds of this calculation in 192 bits";
         if (statementStart is { } at && at <= part.Start && where != Where.Constant) {
-            return Bad(code, part, new(code == "R017" ? $"Cannot prove that formula is an exact `{type}` value"
+            return Bad(code, part, new(code == "R017" ? $"Cannot prove that the formula is an exact `{type}` value"
                 : why == "a decimal in a formula has at most nine places" ? $"Decimal literal {Quoted(text, "here")} has more than 9 fractional digits"
                 : why == "this formula needs more than 192 bits" ? "Cannot fit the inferred bounds of this formula in 192 bits"
                 : why == "this quotient needs more than 192 bits" ? "Cannot fit the inferred bounds of this quotient in 192 bits"
@@ -292,7 +294,9 @@ public sealed partial class Checker {
                     : "Narrow the operand ranges or round an intermediate result first with a typed `let`.",
             }, StandAt(at, $"let {name}: {type} = {text}\n  "), Stand(part, name));
         }
-        return Bad(code, part, hint, Stand(part, Zero(type)));
+        return Bad(code, part, new(hint) {
+            Help = where == Where.Constant ? "Round an intermediate value first in a separate typed `const`." : "Narrow the operands or round an intermediate value before using it here.",
+        }, Stand(part, Zero(type)));
     }
 
     static Expr Stored(Expr value) => value is Literal ? value with { Exact = null, LongNumber = null }
