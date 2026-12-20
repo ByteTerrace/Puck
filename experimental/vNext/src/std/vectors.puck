@@ -61,7 +61,8 @@ export fn cross3(a: float32x3, b: float32x3) -> float32x3 {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
 
-// Floor root of a sum of up to four squares. Cut an even number of bits so the top 63 or 64
+// Normalization needs a scaled floor root even when the length cannot fit a fixed64.
+// Cut an even number of bits so the top 63 or 64
 // remain. The upper estimate misses by at most 2^k, so one Newton step misses by at most one.
 fn root(n: u128) -> u64 {
   let high = u64(n >> 64)

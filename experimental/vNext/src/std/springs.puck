@@ -63,17 +63,15 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
     y = part * slope
     x = 1 - motion
   }
-  let slope = x - drag * y
-  let way = 1 - a * y
+  // Finish in the same steps as the loop. A drag of one then costs no multiply.
+  let resistance = drag * y
+  let motion = a * y
+  let slope = x - resistance
+  let way = 1 - motion
   let cross = a * slope
+  let loss = drag * cross
   let start = calm * eager
-  return Tick(
-    way = way,
-    cross = cross,
-    motion = way - drag * cross,
-    way_share = start * y,
-    motion_share = start * slope,
-  )
+  return Tick(way = way, cross = cross, motion = way - loss, way_share = start * y, motion_share = start * slope)
 }
 
 /// `s` one tick later, nearer to `target`, at `hz` ticks a second. The world keeps what this gives.

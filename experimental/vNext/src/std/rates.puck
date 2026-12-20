@@ -15,7 +15,6 @@ export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 = (0, 0, 0) }
 /// A rate in turns, with the members of `Rate`.
 export struct Turn { step: unit64 = 0 rest: i64 = 0 }
 
-
 struct Share { whole: i64 rest: i64 }
 
 // Widen before adding, even a small remainder can carry past either end of i64.
