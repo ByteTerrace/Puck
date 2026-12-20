@@ -241,7 +241,7 @@ public sealed partial class Checker {
         () => Bars(home, export.Name, export.Effect) is { } why ? (null, why) : (doors.Runs(home, export.Name), null));
 
     /// <summary>Why the compiler cannot run a function of another module, or null.</summary>
-    string? Bars(string home, string function, Effect effect) => !Effect.Sim.HasFlag(effect) ? $"'{home}.{function}' {(effect == Effect.Node ? "is node code" : "uses floats")}"
+    string? Bars(string home, string function, Effect effect) => !Effect.Sim.HasFlag(effect) ? $"{FunctionSymbol.Said($"{home}.{function}")} {(effect == Effect.Node ? "is node code" : "uses floats")}"
         : interfaces?.ContainsKey(home) == true ? $"'{home}' is an interface, and the plan chooses the module behind it"
         : doors.Keeps(home) ? $"'{home}' is raw or calls what is, and it runs only what is not" : null;
 
@@ -277,7 +277,7 @@ public sealed partial class Checker {
             return (null, null);
         }
         if (all.FirstOrDefault(g => g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) is { } bad) {
-            return (null, $"'{bad.Name}' {(bad.Node is { } why ? $"is node code: {why}" : "uses floats")}");
+            return (null, $"{FunctionSymbol.Said(bad.Name)} {(bad.Node is { } why ? $"is node code: {why}" : "uses floats")}");
         }
         var calls = all.SelectMany(g => g.OutsideCalls).Select(c => c.Callee).Distinct().ToList();
         if (calls.Select(c => Bars(c.Library!, c.Symbol, c.Effect)).FirstOrDefault(w => w is not null) is { } bar) {
@@ -293,10 +293,10 @@ public sealed partial class Checker {
     Expr Known(Syntax s, string called, Ty result, Seq<Expr> args, Func<(Module? Code, string? Why)> find) {
         Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(result)));
         if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
-            return No($"a constant is a number, bool, vector or struct of these without floats, and '{called}' gives {result}");
+            return No($"a constant is a number, bool, vector or struct of these without floats, and {FunctionSymbol.Said(called)} gives {result}");
         }
         if (args.Any(a => !IsConstant(a))) {
-            return No($"a constant is worked out when the module compiles, so what '{called}' is given has to be known then");
+            return No($"a constant is worked out when the module compiles, so what {FunctionSymbol.Said(called)} is given has to be known then");
         }
         var function = called[(called.IndexOf('.') + 1)..];
         if (!ran.TryGetValue(called, out var code)) {
@@ -320,7 +320,7 @@ public sealed partial class Checker {
             }
             return Spoken(result, answer);
         } catch (Exception e) when (e is Refusal or InvalidOperationException) {
-            return No($"the compiler cannot work this constant out by '{called}': {e.Message}");
+            return No($"the compiler cannot work this constant out by {FunctionSymbol.Said(called)}: {e.Message}");
         }
     }
 
@@ -480,7 +480,8 @@ public sealed partial class Checker {
     /// <summary>A call of a function that another module exports; one that is asked takes the state of the instance <paramref name="own"/> first.</summary>
     Expr Elsewhere(Syntax s, Syntax callee, Token member, Doors.Door import, string from, Expr? own, Ty? want) {
         var name = callee.TextOf(member);
-        var export = import.FloatForm(name) is { } twin && import.Function(name) is { } fix && Floated(s, want, fix.Parameters, twin.Parameters) ? twin : import.Function(name);
+        var several = import.Generic(name);
+        var export = several?.Versions[0].As ?? (import.FloatForm(name) is { } twin && import.Function(name) is { } fix && Floated(s, want, fix.Parameters, twin.Parameters) ? twin : import.Function(name));
         if (export is null || name is "tick") {
             return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
         }
@@ -495,6 +496,15 @@ public sealed partial class Checker {
         if (!Counted(s, callee.Text, types.Count, types, names: names) || !ByName(s, callee.Text, names)) {
             return UnknownValue;
         }
+        if (several is not null) {
+            Seq<Ty> Own(InterfaceExport e) => asks ? e.Parameters.Skip(1).ToArray() : e.Parameters;
+            if (Found(s, callee.Text, several.Type, several.Versions.ToDictionary(v => v.Kind, v => (Own(v.As).ToArray(), v.As.Result)), want) is not { } k) {
+                Noted(member.Span, from, name, null, Uses.Calls);
+                return UnknownValue;
+            }
+            export = several.Versions.First(v => v.Kind == k).As;
+            types = Own(export).ToList();
+        }
         var args = Arguments(s, types);
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
@@ -508,9 +518,9 @@ public sealed partial class Checker {
         Noted(member.Span, from, name, null, Uses.Calls);
         current.OutsideCalls.Add((symbol, s.Span));
         current.Effect |= export.Effect;
-        current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
+        current.Node ??= export.Effect == Effect.Node ? $"it calls {FunctionSymbol.Said(symbol.Name)}, which is node code" : null;
         if (!Effect.Sim.HasFlag(export.Effect)) {
-            current.Beyond ??= (s.Span, $"'{symbol.Name}' does more than compute from what it is given");
+            current.Beyond ??= (s.Span, $"{FunctionSymbol.Said(symbol.Name)} does more than compute from what it is given");
         }
         return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
     }
