@@ -33,7 +33,7 @@ sealed partial class Flow {
         : default;
 
     public void Know(Place p, Range r) {
-        if (p.Lane < 0 && p.Count == 1 && p.Type.Pir is not null && !r.IsEmpty) {
+        if (p.Lane < 0 && p.Count == 1 && p.Type.Pir is not null) {
             ranges[(p.Root, p.Leaf)] = r;
         }
     }
@@ -1284,6 +1284,7 @@ public sealed partial class Checker {
             return Bad("R003", left, $"{t}'s least value over -1 has no {t} answer, and neither is ruled out", Stand(left, $"max({Text(left)}, {full.Low + 1})"));
         }
         var exact = Range.Arith(op, a.Range, b.Range);
+        if (op == Arith.Mul && exact.Low < 0 && a is Read && a == b) exact = exact with { Low = 0 };
         var checkedOp = op is Arith.Add or Arith.Sub or Arith.Mul;
         if (checkedOp && mode == Mode.Proved) {
             mode = wrapping ? Mode.Wrap : Mode.Proved;
@@ -1417,6 +1418,11 @@ public sealed partial class Checker {
                 }
                 Compare(op, c.A, c.B);
                 var (a, b) = (c.A.Range, c.B.Range);
+                if (a.IsEmpty || b.IsEmpty) {
+                    Refine(c.A, Range.Nothing);
+                    Refine(c.B, Range.Nothing);
+                    break;
+                }
                 var (low, high) = (Range.Any.Low, Range.Any.High);
                 switch (op) {
                     case Cmp.Lt: Refine(c.A, new(low, b.High - 1)); Refine(c.B, new(a.Low + 1, high)); break;
@@ -1444,7 +1450,8 @@ public sealed partial class Checker {
             return;
         }
         var known = flow.Of(p);
-        flow.Know(p, r.Low == 0 ? known.Without0() : known.Low == r.Low ? known with { Low = known.Low + 1 } : known.High == r.Low ? known with { High = known.High - 1 } : known);
+        flow.Know(p, r.Low == 0 ? known.Without0() : known.Low == known.High && known.Low == r.Low ? Range.Nothing
+            : known.Low == r.Low ? known with { Low = known.Low + 1 } : known.High == r.Low ? known with { High = known.High - 1 } : known);
     }
 
     // ---- fitting a value to its place

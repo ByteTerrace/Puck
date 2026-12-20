@@ -251,7 +251,6 @@ public static partial class FrontLaws {
         // what is no fact
         ("R011", View, "BODY", "export fn f(v: [u8], a: u64) -> u8 { if wrap(a + 1) <= length(v) { return v[a] } return 0 }"),
         ("R011", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u8 { if sat(a + 1) <= b and b <= a { return v[999999] } return 0 }"),
-        ("R011", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u8 { if a < b and b < a { return v[a] } return 0 }"),  // a circle, which proves nothing and ends
         ("R011", View, "BODY", "export fn f(v: [u8], a: u64, x: u32, y: u32) -> u8 { let b = u64(x) let c = u64(y) if a <= b + 9223372036854775808 and b <= c + 9223372036854775808 and c <= length(v) { return v[a] } return 0 }"),  // 2^64 in all
         ("R011", View, "BODY", "export fn f(v: [u8], i: i64) -> u8 { if i >= -1 and i < 4 and length(v) >= 4 { return v[i] } return 0 }"),
         ("R011", View, "BODY", "export fn f(v: [u8], x: i64) -> u8 { if x < 4 and length(v) >= 4 { return v[wrap(u64(x))] } return 0 }"),
