@@ -39,6 +39,9 @@ static class Joins {
             Round(at);
             Accumulate(at);
             Update(at);
+            Without(at);
+            Halved(at);
+            Counted(at);
             foreach (var (slot, swap) in Slots(ops[at])) {
                 Take(at, slot, swap);
             }
@@ -172,6 +175,56 @@ static class Joins {
             }
         }
 
+        // What gives 32 bits of its own reads the lower halves alone, whatever lies above them: no word is cut or extended for it first.
+        void Halved(int at) {
+            static bool Adds(Operation o) => o is { Code: Code.Arith, Mode: not Mode.Sat, Arith: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor };
+            static bool Half(Kind k) => k is Kind.U32 or Kind.I32;
+            static bool Cuts(Operation o) => o is { Code: Code.Convert, ConvertOp: ConvertOp.Wrap } && Half(o.Kind) && o.From is Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64;
+            if (!Cuts(ops[at]) && !(Adds(ops[at]) && (ops[at].Kind == Kind.U32 || ops[at] is { Kind: Kind.I32, Mode: Mode.Wrap }))) {
+                return;
+            }
+            for (var slot = 0; slot < ops[at].Uses.Length; slot++) {
+                if (Giver(at, ops[at].Uses[slot]) is not { } i) {
+                    continue;
+                }
+                if (Cuts(ops[i]) && ops[i].Uses[0].IsRegister && !ops.Skip(i + 1).Take(at - i - 1).Any(x => x.Defines.Contains(ops[i].Uses[0].Register))) {
+                    gone.Add(ops[i]);
+                    var (uses, number) = (ops[at].Uses.ToArray(), ops[at].Number);
+                    uses[slot--] = ops[i].Uses[0];
+                    ops[at] = ops[at].With(uses);
+                    ops[at].Number = number;
+                } else if (Adds(ops[i]) && ops[i] is { Kind: Kind.I32, Mode: Mode.Wrap, Number: 0 } sum) {
+                    ops[i] = new Operation(Code.Arith, sum.Defines, sum.Uses) { Kind = Kind.I64, Arith = sum.Arith, Mode = Mode.Wrap, At = sum.At };
+                }
+            }
+        }
+
+        // A shift counts by the low bits of its count alone, so no mask has to leave them.
+        void Counted(int at) {
+            if (ops[at] is { Code: Code.Arith, Arith: Arith.Shl or Arith.Shr } o && (o.Kind.Size == 8 || o.Kind == Kind.U32) && Giver(at, o.Uses[1]) is { } i
+                && ops[i] is { Code: Code.Arith, Arith: Arith.And, Number: 0, Uses: [{ IsRegister: true } count, { IsConstant: true, Constant: var mask }] } && mask == (o.Kind.Size == 8 ? 63UL : 31)
+                && !ops.Skip(i + 1).Take(at - i - 1).Any(x => x.Defines.Contains(count.Register))) {
+                gone.Add(ops[i]);
+                ops[at] = o.With([o.Uses[0], count]);
+            }
+        }
+
+        // What one word has and another has not is one instruction, andn.
+        void Without(int at) {
+            if (ops[at] is not { Code: Code.Arith, Arith: Arith.And, Number: 0, Kind: Kind.U64 or Kind.I64 or Kind.U32 } and || and.Uses.Any(u => u.IsConstant || u.IsMemory)) {
+                return;
+            }
+            foreach (var slot in new[] { 0, 1 }) {
+                if (Giver(at, and.Uses[slot]) is { } i && ops[i] is { Code: Code.Unary, UnaryOp: UnaryOp.Not } not && not.Kind == and.Kind && not.Uses[0].IsRegister
+                    && !ops.Skip(i + 1).Take(at - i - 1).Any(o => o.Defines.Contains(not.Uses[0].Register))) {
+                    gone.Add(not);
+                    ops[at] = and.With([not.Uses[0], and.Uses[1 - slot]]);
+                    ops[at].Number = 1;
+                    return;
+                }
+            }
+        }
+
         void Take(int at, int slot, bool swap) {
             var o = ops[at];
             if (swap && o.Uses[1].IsMemory || Giver(at, o.Uses[slot]) is not { } i || ops[i] is not { Code: Code.Load, Swapped: false } load || !Passes(i, at)) {
@@ -210,9 +263,9 @@ static class Joins {
                 } else {
                     ops[at] = new Operation(Code.Moves, [.. kept.Select(k => o.Defines[k])], [.. kept.Select(k => o.Uses[k])]);
                 }
-            } else if (o.Code == Code.Divide && o.Defines.Any(d => uses[d] > 0)) {
+            } else if (o.Code is Code.Divide or Code.MultiplyCarryless && o.Defines.Any(d => uses[d] > 0)) {
                 var read = o.Defines.Where(d => uses[d] > 0).ToArray();
-                ops[at] = new Operation(Code.Divide, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
+                ops[at] = new Operation(o.Code, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
             } else if (o.Defines.All(d => uses[d] == 0)) {
                 gone.Add(o);
                 foreach (var u in o.Uses) {
@@ -248,6 +301,8 @@ static class Joins {
                 return o.Arith switch { Arith.Add or Arith.Sub or Arith.Mul => [(1, false), (0, false)], Arith.Min or Arith.Max => [(0, false)], _ => [] };
             case Code.Arith when o.Kind == Kind.Fixed32:
                 return o.Arith is Arith.Add or Arith.Sub ? [(0, false)] : [];
+            case Code.Arith when o is { Arith: Arith.And, Number: 1 }:
+                return [(1, false)];
             case Code.Arith when full && o.Mode != Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor:
                 return o.Uses[0].IsConstant || o.Uses[1].IsConstant ? [] : o.Arith == Arith.Sub ? [(1, false)] : [(1, false), (0, true)];
             case Code.MultiplyWide:

@@ -298,7 +298,7 @@ public sealed partial class Selector {
     }
 
     internal static Cmp Mirrored(Cmp c) => c switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => c };
-    static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+    internal static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
 
     /// <summary>A compare's operands, what holds of them and their kind, a constant on the right where there is one. The sign of 128 bits is their upper word's.</summary>
     (Operand[] Uses, Cmp Cmp, Kind Kind) Compared(Compare c) {
@@ -361,14 +361,15 @@ public sealed partial class Selector {
     bool IsBit(Select s) => s.Result.Type is { IsInt: true, IsVector: false } && Constant(s.A) == 1 && Constant(s.B) == 0 && !Wide(s.Result.Type.Kind);
     BigInteger? Constant(Value v) => constants.GetValueOrDefault(v.Name) is [var one] ? one : null;
 
-    /// <summary>Whether a choice is one move by the flags of its condition.</summary>
-    static bool IsMove(Select s) => !Packed(s.Result.Type) && s.Result.Type.Lanes * Parts(s.Result.Type.Kind) == 1;
 
-    /// <summary>What is used once, by a jump or a choice; and what joins such conditions, with each that only it uses.</summary>
+    /// <summary>What is used once, by a jump, or by choices alone; and what joins such conditions, with each that only it uses.</summary>
     void FindConditions(Region body) {
         var made = new Dictionary<string, Instr>(StringComparer.Ordinal);
         var jumps = new Stack<string>();
+        var moves = new Dictionary<string, int>(StringComparer.Ordinal);
+        string? chosen = null;
         foreach (var i in Rewrite.All(body)) {
+            chosen = i is Pir.Select or Const ? chosen : null;
             switch (i) {
                 case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u when useCounts.GetValueOrDefault(u.Result.Name) == 1:
                     squares[u.Result.Name] = u.A;
@@ -381,8 +382,14 @@ public sealed partial class Selector {
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
                 case If x: jumps.Push(x.Cond.Name); break;
-                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not Kind.Float32 } && useCounts[s.Cond.Name] == 1:
-                    conditions.Add(s.Cond.Name);
+                case Select s when !Packed(s.Result.Type) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not Kind.Float32 and var kind }:
+                    // Choices that follow each other take one comparison. To compare a word again costs what asking a bool does, and the bool
+                    // is never made; a pair is compared once.
+                    moves[s.Cond.Name] = Wide(kind) && moves.ContainsKey(s.Cond.Name) && chosen != s.Cond.Name ? int.MinValue : moves.GetValueOrDefault(s.Cond.Name) + 1;
+                    chosen = s.Cond.Name;
+                    if (moves[s.Cond.Name] == useCounts[s.Cond.Name]) {
+                        conditions.Add(s.Cond.Name);
+                    }
                     break;
                 case Loop l when ((Next)l.Body.Body[^1]).While is { } w:
                     jumps.Push(w.Name);
@@ -554,6 +561,10 @@ public sealed partial class Selector {
                 break;
             case Binary { Op: Arith.Div or Arith.Rem, Result.Type.IsInt: true } b:
                 values[b.Result.Name] = Divide(b);
+                break;
+            case Binary { Op: Arith.Min or Arith.Max, Result.Type.IsVector: false } b when Wide(b.Result.Type.Kind) && Bound(b.A) is { Low.Sign: >= 0 } p && Bound(b.B) is { Low.Sign: >= 0 } q && p.High <= ulong.MaxValue && q.High <= ulong.MaxValue:
+                // Of two numbers that each fit a word, as words.
+                values[b.Result.Name] = [wide.Word(b.Op, Kind.U64, Of(b.A)[0], Of(b.B)[0]), Operand.Const(0)];
                 break;
             case Binary b when Wide(b.Result.Type.Kind):
                 PerWide(b.Result, k => wide.Arithmetic(b.Op, b.Mode, b.Result.Type.Kind, WideLane(b.A, k), WideLane(b.B, k)));
@@ -779,7 +790,9 @@ public sealed partial class Selector {
             return;
         }
         var d = Define(c.Result);
-        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && RangeOf(c.A).Within(new Range(-131072, 131071));
+        // A fixed64 that a unit64 holds, or a number that the half may be added to before it is cut.
+        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && RangeOf(c.A).Within(new Range(-131072, 131071))
+            || c.Op == ConvertOp.Round && from.IsFixed && Bound(c.A).High <= long.MaxValue - (BigInteger.One << (Fixed.Bits(from) - 1));
         Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to, Fits = exact ? Operation.FixedFit.Result : Operation.FixedFit.Check });
     }
 
