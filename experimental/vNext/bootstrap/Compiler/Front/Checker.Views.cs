@@ -111,9 +111,6 @@ public sealed partial class Checker {
         if (e is Sampled { Place: not null }) {
             return e;  // a match or a let goes on from its place
         }
-        if (e is Beyond beyond) {
-            return beyond with { Wide = Settled(beyond.Wide, span) };
-        }
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
@@ -269,10 +266,6 @@ public sealed partial class Checker {
     /// <summary>The same, and where it was a sum, the sum that a name may stand for now.</summary>
     Expr? AsCount(Syntax s, Edit fix, out Operate? sum) {
         var e = Unwrapped(() => Bind(s, Ty.U64));
-        var past = e is Beyond;
-        if (e is Beyond beyond) {
-            e = beyond.Wide with { Range = beyond.Range };
-        }
         // Behind an else it has its name already.
         var value = e is Read { Place.Root: var root } && ahead is [.., Store { Place.Root: var last, Value: var given }] && last == root ? given : e;
         while (value is Cast c) {
@@ -282,8 +275,8 @@ public sealed partial class Checker {
         if (e.Type.IsUnknown) {
             return null;
         }
-        if (e.Type.Scalar is not { IsInt: true } t || t.Width > 64 && !past) {
-            Error("T001", s.Span, $"a view is reached by a whole number of at most 64 bits, and this is {e.Type}", e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
+        if (e.Type.Scalar is not { IsInt: true } t) {
+            Error("T001", s.Span, $"a view is reached by a whole number, and this is {e.Type}", e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
             return null;
         }
         if (failing is not null && e is not (Literal or Read) && Linear(e) is null) {
