@@ -5,25 +5,26 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Puts the bodies of small functions where they are called, on PIR after checking, so every proof stands as the checker
-/// made it. A PIR function leaves only at its end (an early exit is a flag, <see cref="Lowering"/>), so a call becomes the
-/// body with its parameters replaced by the arguments: no jump, no merge. Callees come first (Scheifler, CACM 1977), and
-/// what an argument then makes constant is folded by the reference interpreter's own arithmetic. An image is made with the functions of
-/// other modules that travel (<see cref="ModuleProduct.Travels"/>), which are functions like its own here. Another import stays a call: the
-/// plan binds it, and may bind it anew. The functions the image is entered by keep their places and signatures.
+/// Inlines small PIR functions after checking so that all range proofs stay valid at the call site.
 /// </summary>
+/// <remarks>
+/// Because PIR functions exit only at the end (early exits become flags in <see cref="Lowering"/>), a call is replaced by its body with
+/// arguments substituted for parameters—no branch or merge is introduced. Callees are processed bottom-up (Scheifler, CACM 1977), and newly
+/// constant expressions are folded using the reference interpreter's arithmetic. Imported functions that travel (<see cref="ModuleProduct.Travels"/>)
+/// are inlined like local functions; other imports stay calls so the plan can bind or rebind them. Entry points keep their names and signatures.
+/// </remarks>
 public sealed class Inliner {
-    /// <summary>What a call costs in operations: its frame, its moves, and the registers it makes its caller save. A body no larger always goes in.</summary>
+    /// <summary>Estimated cost of a call (frame, moves, and caller-saved spills); bodies at or below this size are always inlined.</summary>
     public const int Always = 8;
-    /// <summary>The largest leaf body worth copying into an innermost loop.</summary>
+    /// <summary>Maximum operation cost of a leaf body eligible for inlining into an innermost loop.</summary>
     public const int InLoop = 80;
-    /// <summary>The operations a larger function's calls may add to the image: its size, for each call but the one that takes its place.</summary>
+    /// <summary>Maximum added operation cost (<c>size * addedCopies</c>) for inlining a non-leaf callee across its call sites.</summary>
     public const int Growth = 16;
-    /// <summary>The same for a leaf of <see cref="InLoop"/> or fewer: its caller then keeps its registers through it.</summary>
+    /// <summary>Maximum added operation cost (<c>size * addedCopies</c>) for inlining a leaf callee of at most <see cref="InLoop"/> operations, letting callers keep registers live across it.</summary>
     public const int Leaves = 192;
-    /// <summary>The largest body that goes in at all.</summary>
+    /// <summary>Maximum body operation cost eligible for inlining outside the <see cref="Always"/> and <see cref="InLoop"/> rules.</summary>
     public const int Largest = 256;
-    /// <summary>The operations past which a function takes no more but the smallest, which bounds the allocator's work.</summary>
+    /// <summary>Caller operation limit beyond which only <see cref="Always"/>-sized callees are inlined, bounding register-allocator work.</summary>
     public const int Whole = 2048;
 
     readonly Dictionary<string, Function> functions;
@@ -43,7 +44,7 @@ public sealed class Inliner {
         }
     }
 
-    /// <summary>The module that <paramref name="roots"/> reach, its calls inlined by the model above.</summary>
+    /// <summary>Returns the module reachable from <paramref name="roots"/> after inlining eligible calls and verifying the result.</summary>
     public static Module Run(Module m, IReadOnlyList<string> roots) {
         m = Reached(m, roots);
         var inliner = new Inliner(m, roots);
@@ -52,10 +53,10 @@ public sealed class Inliner {
         return done;
     }
 
-    /// <summary>Whether a call of a function would take a <c>u64x4</c> apart and put it together again, which is slower than what it is for.</summary>
+    /// <summary>Returns whether <paramref name="f"/> passes or returns a <c>u64x4</c>, which would be scalarized across a call boundary and must be inlined.</summary>
     static bool InParts(Function f) => f.Params.Select(p => p.Type).Concat(f.Results).Any(t => t is { Kind: Kind.U64, Lanes: 4 });
 
-    /// <summary>Refuses a module in which such a call is left.</summary>
+    /// <summary>Rejects a module that still contains a direct call to a local function passing or returning <c>u64x4</c>.</summary>
     public static void Refuse(Module m) {
         foreach (var f in m.Functions) {
             if (Rewrite.All(f.Body).OfType<Call>().FirstOrDefault(c => m.Functions.FirstOrDefault(g => g.Name == c.Callee) is { } g && InParts(g)) is { } call) {
@@ -65,7 +66,7 @@ public sealed class Inliner {
         }
     }
 
-    /// <summary>The functions <paramref name="roots"/> reach, with the tables, cells and externals those use.</summary>
+    /// <summary>Returns the slice of <paramref name="m"/> containing only functions reachable from <paramref name="roots"/> and the tables, cells, and externals they reference.</summary>
     public static Module Reached(Module m, IEnumerable<string> roots) {
         var all = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var reached = new HashSet<string>(StringComparer.Ordinal);
@@ -86,7 +87,7 @@ public sealed class Inliner {
         };
     }
 
-    /// <summary>A function with its calls inlined, its operations, and whether it is a leaf. One whose loops are all written out later counts as it is then.</summary>
+    /// <summary>Returns the inlined function, its operation cost, and whether it is a leaf (after loop unrolling if unrolling removes all loops).</summary>
     (Function Function, int Size, bool Leaf) Make(string name) {
         if (!made.TryGetValue(name, out var f)) {
             var body = new Body(this, functions[name]).Run();
@@ -97,37 +98,37 @@ public sealed class Inliner {
         return f;
     }
 
-    /// <summary>The operations a region holds (<see cref="Cost.Own"/>), each once, however often it runs.</summary>
+    /// <summary>Returns the static operation cost of <paramref name="r"/> using <see cref="Cost.Own"/>, counting each instruction once.</summary>
     static int Size(Region r) => Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? 1 : (int)Cost.Own(i));
 
-    /// <summary>Whether a call of a function in a caller of this size goes in, by the model the README states.</summary>
+    /// <summary>Returns whether to inline <paramref name="callee"/> into a caller of cost <paramref name="caller"/> under the <see cref="Always"/>, <see cref="InLoop"/>, <see cref="Largest"/>, <see cref="Growth"/>, <see cref="Leaves"/>, and <see cref="Whole"/> thresholds.</summary>
     bool Goes(string callee, int caller, bool innermost, bool thin) {
         if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
-            return false;  // An import, or a frame's buffer: that one keeps a frame of its own, so no caller holds it longer.
+            return false;  // Skip imports and callees with stack buffers so caller frames do not extend buffer lifetimes.
         }
         var (_, size, leaf) = Make(callee);
         if (InParts(f)) {
             return caller + size <= Whole;
         }
-        // A function the image is entered by stays whatever its calls do, so each of them adds a copy.
+        // Retained entry/address-taken functions remain emitted, so every call site adds a copy.
         var added = sites.GetValueOrDefault(callee) - (kept.Contains(callee) ? 0 : 1);
         leaf &= size <= InLoop;
         return size <= Always || caller + size <= Whole && (innermost && leaf || !thin && size <= Largest && size * added <= (leaf ? Leaves : Growth));
     }
 
-    /// <summary>One function rewritten: what stands for each value that is gone, and what each constant is.</summary>
+    /// <summary>Rewrites one function body, tracking value substitutions and known constant operands.</summary>
     sealed class Body(Inliner owner, Function f) {
         readonly HashSet<string> names = [.. f.Params.Select(p => p.Name), .. Rewrite.All(f.Body).SelectMany(i => i.Defines.Concat(i.Regions.SelectMany(r => r.Params))).Select(v => v.Name)];
         readonly Dictionary<string, Value> now = new(StringComparer.Ordinal);
         readonly Dictionary<string, BigInteger[]> known = new(StringComparer.Ordinal);
-        /// <summary>The lanes of each vector that is put together here: what is read from one is the scalar itself, and may be a constant.</summary>
+        /// <summary>Known scalar lanes for each constructed or updated vector, enabling direct <see cref="Extract"/> forwarding.</summary>
         readonly Dictionary<string, Value?[]> lanes = new(StringComparer.Ordinal);
         List<Instr> made = [];
         int size = Size(f.Body);
-        /// <summary>It goes into every caller itself, and would take there what it is given here: so it is given no more than the smallest.</summary>
+        /// <summary>True for non-kept functions at or below <see cref="Always"/>, which inline everywhere and thus only accept <see cref="Always"/>-sized callees.</summary>
         readonly bool thin = Size(f.Body) <= Always && !owner.kept.Contains(f.Name);
         int copies;
-        /// <summary>The call whose body goes in now: what that is made of stands where the call did.</summary>
+        /// <summary>Source mark of the outermost inlined call currently being spliced.</summary>
         Mark? within;
         bool innermost;
 
@@ -153,14 +154,14 @@ public sealed class Inliner {
                     Inline(c);
                     return;
                 case If x when Known(Of(x.Cond)) is { } truth:
-                    // The arm that never runs goes, and with it what was proved only there.
+                    // Drop the dead branch along with any proofs valid only inside it.
                     if ((truth[0] != 0 ? x.Then : x.Else) is { } arm) {
                         Splice(arm.Body, x.Results);
                     }
                     return;
                 case Prove p when Known(Of(p.A)) is { } value: {
                     var holds = value.All(v => v >= p.Low && v <= p.High && !(p.NotZero && v.IsZero));
-                    // Where a constant breaks the proof, no run comes here: any value the proof allows keeps the code legal.
+                    // A constant violating `p` marks an unreachable path; substitute any in-bounds value to keep PIR valid.
                     Constant(p.Result, holds ? value : [.. value.Select(_ => p.NotZero && p.Low.IsZero ? BigInteger.One : p.Low)]);
                     return;
                 }
@@ -185,7 +186,7 @@ public sealed class Inliner {
                 case Pir.Select { Cond.Type.IsVector: false } x when Known(x.Cond) is [var taken]:
                     now[x.Result.Name] = taken.IsZero ? x.B : x.A;
                     return;
-                // What a constant argument makes of a product: nothing, or the other factor.
+                // Fold wide multiplication by constant 0 or 1.
                 case MultiplyWide m when Known(m.A) is [{ IsZero: true }] || Known(m.B) is [{ IsZero: true }]:
                     Constant(m.Result, [BigInteger.Zero]);
                     return;
@@ -218,7 +219,7 @@ public sealed class Inliner {
         void Inline(Call c) {
             var callee = owner.Make(c.Callee);
             size += callee.Size;
-            // One call fewer, and one more of each that its body makes, unless this was the last and the body moves.
+            // Decrement callee's call-site count; add inner call sites only if the callee remains emitted elsewhere.
             owner.sites[c.Callee]--;
             if (owner.sites[c.Callee] > 0 || owner.kept.Contains(c.Callee)) {
                 foreach (var inner in Rewrite.All(callee.Function.Body).OfType<Call>()) {
@@ -236,7 +237,7 @@ public sealed class Inliner {
             within = outside;
         }
 
-        /// <summary>A region's instructions here, where its terminator's values stand for the results.</summary>
+        /// <summary>Emits <paramref name="body"/> without its terminator, mapping <paramref name="results"/> to the terminator's operands.</summary>
         void Splice(Seq<Instr> body, Seq<Value> results) {
             foreach (var i in body.Take(body.Count - 1)) {
                 Add(i);
