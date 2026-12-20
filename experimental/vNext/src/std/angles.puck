@@ -1,16 +1,16 @@
-/// Angles in turns, measured counterclockwise from positive x.
+/// Trigonometric functions and angles in full turns, measured counterclockwise from positive x.
 module Angles
 
 const tolerance: unit64 = 0.000000000001
 
-// ---- the series, worked out once by the compiler
+// ---- compile-time lookup tables
 
-// Their numbers are whole here, in parts of 2^80. That is finer than unit64's 2^62, so each is rounded once, at its end.
+// Fixed-point constants scaled by 2^80 (finer than unit64's 2^62) so each table entry rounds once at the end.
 const half: i128 = pi_bits / 2
 const spare: i128 = pi_bits - 62
 const fine: i128 = 1 << pi_bits
 
-// a * b and a / b of such parts, in two halves, since 128 bits do not hold the whole product.
+// Split 128-bit fixed-point multiply and divide (scale 2^80) into two 40-bit halves to avoid overflow.
 fn times(a: i128, b: i128) -> i128 {
   let low = b & ((1 << half) - 1)
   return wrap(((a * low) >> half) + a * (b >> half)) >> half
@@ -21,7 +21,7 @@ fn over(a: i128, b: i128 in 1..=8 * fine) -> i128 {
 }
 fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64((x + (1 << (spare - 1))) >> spare))) }
 
-// The angle in radians whose tangent is 1/n: 1/n - 1/3n^3 + 1/5n^5 - ... (Gregory). At 1/2 forty terms leave less than 2^-80.
+// Computes arctan(1/n) in radians (scale 2^80) via Gregory's series. At n = 2, 40 terms leave error < 2^-80.
 fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   var power = fine / n
   var sum: i128 = 0
@@ -32,14 +32,14 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   }
   return sum
 }
-/// Pi in parts of 2^`pi_bits`: a quarter of it is 4 arctan(1/5) - arctan(1/239) (Machin, 1706).
+/// Pi scaled by 2^`pi_bits`, computed via Machin's formula: pi/4 = 4 arctan(1/5) - arctan(1/239) (1706).
 export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
 
-/// How many bits `pi` has behind the point.
+/// Number of fractional bits in `pi`.
 export const pi_bits: i128 = 80
 
-// The sine of k parts of 64 of a quarter turn, in parts of 2^63: x - x^3/3! + x^5/5! - .... Fourteen terms leave less than 2^-80. An i64 ends
-// one step below 1, which the last rounding makes up for.
+// Computes sin(k/64 * pi/2) scaled by 2^63 via Taylor series. 14 terms leave error < 2^-80; clamping to 2^63 - 1 is
+// absorbed by the final shift.
 fn arc_sine(k: i128 in 0..=64) -> i64 {
   let x = pi * k / 128
   var term = x
@@ -53,7 +53,7 @@ fn arc_sine(k: i128 in 0..=64) -> i64 {
 }
 const arc: [i64; 65] = [for k in 0..65 { arc_sine(k = i128(k)) }]
 
-// What stands before the powers of x in both: 1/3! and so on, each in as many bits as the place it is taken at leaves.
+// Taylor series coefficients (1/3! .. 1/7!) and 2*pi scaled to the widest bit precision each term allows.
 const full: i64 = wrap(i64(pi >> (pi_bits - 61)))
 const third: u64 = wrap(u64((i128(1) << 66) / 6))
 const fourth: u64 = wrap(u64((i128(1) << 68) / 24))
@@ -61,8 +61,8 @@ const fifth: u64 = wrap(u64((i128(1) << 70) / 120))
 const sixth: u64 = (1 << 60) / 720
 const seventh: u64 = (1 << 62) / 5040
 
-// The angle whose tangent is k parts of 64, in parts of 2^65 of a turn. The angle of the nearest slope of 0, 1/2 and 1 is taken off first, which
-// leaves a t of at most 1/4, and there twenty terms leave less than 2^-80.
+// Computes arctan(k/64) in turns (scale 2^65). Shifts by the nearest of 0, 1/2, or 1 so |t| <= 1/4, where 20 terms
+// leave error < 2^-80.
 fn arc_angle(k: i128 in 0..=64) -> i64 {
   let low = k <= 16
   let high = k >= 48
@@ -80,7 +80,7 @@ fn arc_angle(k: i128 in 0..=64) -> i64 {
   return wrap(i64((over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65)))
 }
 const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = i128(k)) }]
-// What stands before the powers of t in arctan(t) = t - t^3/3 + t^5/5 - t^7/7, and a turn over 2 pi.
+// Coefficients for arctan(t) = t - t^3/3 + t^5/5 - t^7/7 and 1 / (2*pi) to convert radians to turns.
 const slope_third: u64 = wrap(u64((i128(1) << 65) / 3))
 const slope_fifth: u64 = wrap(u64((i128(1) << 66) / 5))
 const slope_seventh: u64 = (1 << 58) / 7
@@ -88,26 +88,26 @@ const radian: u64 = wrap(u64(over(a = fine, b = 2 * pi) >> (pi_bits - 64)))
 
 // ---- sine and cosine
 
-// A whole turn as a unit64 holds it.
+// Raw integer value of one full turn in unit64.
 const turn: i64 = raw(unit64(1))
 
 fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
 fn upper_signed(a: i64, b: i64) -> i64 { return i64(mul_wide(a, b) >> 64) }
 
-// The sine and cosine of an angle in parts of 2^64 of a turn. The table has the nearest 64th of a quarter turn, and the rest x is below
-// pi/256, where three terms of each series are enough: sin(a + x) = sin a cos x + cos a sin x, and cos(a + x) = cos a cos x - sin a sin x.
+// Computes (sin, cos) for an angle in turns scaled by 2^64. Reduces to the nearest 64th of a quarter turn so
+// |x| < pi/256, where three Taylor terms suffice.
 fn circle(angle: u64) -> unit64x2 {
   let quarter = angle >> 62
   let forth = angle & ((1 << 62) - 1)
   let part = if quarter & 1 == 0 then forth else (1 << 62) - forth
   let near = (part + (1 << 55)) >> 56
-  // In radians, x has 68 bits behind the point and its square has 72.
+  // x is in radians with 68 fractional bits; square has 72.
   let x = upper_signed(a = wrap(i64((part - (near << 56)) << 8)), b = full)
   let square = wrap(u64(upper_signed(a = x, b = x)))
   let bend = upper(a = square, b = wrap(fifth - upper(a = square, b = seventh))) >> 12
   let sine = wrap(x - (upper_signed(a = x, b = wrap(i64(upper(a = square, b = wrap(third - bend))))) >> 10))
   let lift = upper(a = square, b = wrap(fourth - upper(a = square, b = sixth))) >> 12
-  // One less the cosine.
+  // 1 - cos(x).
   let short = wrap(i64(upper(a = square, b = wrap((1 << 63) - lift))))
   let s = arc[near]
   let c = arc[64 - near]
@@ -118,7 +118,7 @@ fn circle(angle: u64) -> unit64x2 {
   return (if quarter & 2 == 0 then y else wrap(-y), if wrap(quarter + 1) & 2 == 0 then z else wrap(-z))
 }
 
-/// The sine of an angle in turns.
+/// Returns the sine of `turns` (in full turns, counterclockwise from positive x).
 export fn sin(turns: unit64) -> unit64 { return sincos(turns = turns).x }
 
 example {
@@ -127,10 +127,10 @@ example {
   sin(turns = 1.125) == diagonal
 }
 
-/// The sine in a shader.
+/// Returns the sine of `turns` (in full turns) for shaders.
 export fn sin(turns: float32) -> float32 { return shade_sin(turns) }
 
-/// The cosine of an angle in turns.
+/// Returns the cosine of `turns` (in full turns, counterclockwise from positive x).
 export fn cos(turns: unit64) -> unit64 { return sincos(turns = turns).y }
 
 example {
@@ -139,10 +139,10 @@ example {
   cos(turns = wrap(phase + 0.75)) == 0
 }
 
-/// The cosine in a shader.
+/// Returns the cosine of `turns` (in full turns) for shaders.
 export fn cos(turns: float32) -> float32 { return shade_cos(turns) }
 
-/// The sine and cosine of an angle in turns, in that order.
+/// Returns the sine and cosine of `turns` (in full turns) in the x and y lanes.
 export fn sincos(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns))) << 2) }
 
 every(turns: unit64) {
@@ -160,10 +160,10 @@ example {
   c == 0
 }
 
-/// The sine and cosine in a shader.
+/// Returns the sine and cosine of `turns` (in full turns) in the x and y lanes, for shaders.
 export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_cos(turns)) }
 
-/// The sine and cosine of half the fractional part of `turns`, retaining the half step.
+/// Returns the sine and cosine of half the fractional part of `turns` (in `0..0.5` turns), retaining the low bit.
 export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns) & (turn - 1))) << 1) }
 
 every(turns: unit64) {
@@ -177,22 +177,22 @@ example {
   sc.x == 1 and sc.y == 0
 }
 
-/// The sine and cosine of half the fractional part, in a shader.
+/// Returns the sine and cosine of half the fractional part of `turns` (in `0..0.5` turns), for shaders.
 export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract(turns) * 0.5) }
 
-// ---- the angle of a direction
+// ---- vector angle
 
-// arctan(y/x) in turns for 0 <= y <= x and an x above zero. The table has the angle of the nearest 64th, and what is left is the angle of the
-// slope (64 y - near x) / (64 x + near y), which is below 1/100.
+// Computes arctan(y/x) in turns for 0 <= y <= x and x > 0. Looks up the nearest 64th and evaluates the residual slope
+// (64*y - near*x) / (64*x + near*y) < 1/100.
 fn octant(y: u64, x: u64) -> unit64 {
   let room = lzcnt(x) & 63
   let long = x << room
   let wide = y << room
   let near = min(((wide >> 32) * 128 / max(long >> 32, 1) + 1) >> 1, 64)
-  // The difference is below half of x, so it is whole in 64 bits. The sum counts a hundred times less, and leaves its lower eight out.
+  // Numerator is < x/2 (fits in 64 bits); denominator is shifted down 8 bits to stay within u64.
   let top = wrap(i64((wide << 6) - near * long))
   let bottom = ((long >> 8) << 6) + near * (wide >> 8)
-  // t has 68 bits behind the point and its square has 72.
+  // t has 68 fractional bits; square has 72.
   let t = wrap(u64((u128(wrap(u64(if top < 0 then -top else top))) << 60) / u128(max(bottom, 1))))
   let square = upper(a = t, b = t)
   let bend = upper(a = square, b = wrap(slope_fifth - upper(a = square, b = slope_seventh))) >> 9
@@ -201,7 +201,7 @@ fn octant(y: u64, x: u64) -> unit64 {
   return unit_raw(wrap(slope[near] + (if top < 0 then -rest else rest) + 4) >> 3)
 }
 
-/// The counterclockwise angle from positive x in turns, or none at the origin.
+/// Returns the counterclockwise angle of `v` from positive x in `0..1` turns, or `none` if `v` is `(0, 0)`.
 export fn of(v: fixed64x2) -> unit64? {
   let x = u64(raw(abs(v.x)))
   let y = u64(raw(abs(v.y)))
@@ -220,7 +220,7 @@ every(v: fixed64x2 in -1000000000..=1000000000) {
   abs(v.x * s - v.y * c) < 0.001
 }
 
-/// The angle in a shader, or none at the origin.
+/// Returns the counterclockwise angle of `v` from positive x in `0..1` turns for shaders, or `none` if `v` is zero.
 export fn of(v: float32x2) -> float32? {
   if v.x == 0 and v.y == 0 { return none }
   return fract(shade_angle(v))
