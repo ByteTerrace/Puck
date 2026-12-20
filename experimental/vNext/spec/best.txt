@@ -1,5 +1,6 @@
 # How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before, 256 inputs.
 # The processor learns 256 inputs by heart, so a jump that other data makes it guess wrong costs nothing here.
+# Where new cases change a number by more than a tenth, its line says so: ours and the best, on the Steam Machine, each case met once.
 # Ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), then both on the Steam Deck. "-" was not timed.
 # The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than a tenth and half a cycle.
 # Those of Bytes and Texts hold 4 to 10 of loop, and P384, Primes and Sorts are whole calls.
@@ -30,9 +31,9 @@ Boots.switches                     -        -     -     -  the engine's own step
 Boots.switches_of                  -        -     -     -  the engine's own step
 Boxes.around                     6.9     13.3   6.3  16.2  LLVM 22 for znver2
 Boxes.around3                      -        -     -     -  as the flat one
-Boxes.crossed                   63.1     61.1   119   108  LLVM 22 for znver2, two divisions; behind: the Deck: choices by flags around two divisions of 128 bits
+Boxes.crossed                   63.1     61.1   119   108  LLVM 22 for znver2, two divisions; new cases: 67.4 and 81.6; behind: the Deck: choices by flags around two divisions of 128 bits
 Boxes.crossed3                     -        -     -     -  as the flat one
-Boxes.cut                        1.6      1.5   4.1   4.1  LLVM 22 for znver2
+Boxes.cut                        1.6      1.5   4.1   4.1  LLVM 22 for znver2; new cases: 14.1 and 14.2
 Boxes.cut3                         -        -     -     -  as the flat one
 Boxes.grown                      6.1     13.8   7.2  17.1  LLVM 22 for znver2
 Boxes.grown3                       -        -     -     -  as the flat one
@@ -57,7 +58,7 @@ Bytes.length                      45        9     -     -  glibc strlen, 32 byte
 Bytes.order                     1051       46     -     -  glibc memcmp, 1024 bytes; level at 32; behind: byte by byte; a release's names
 Bytes.unhex                      199       12     -     -  Mula, pmaddubsw, 64 digits; behind: digit by digit; a few names at a start
 Chance.below                       5        5     4   5.3  Lemire 2019
-Chance.between                   7.6      6.4   8.2   6.8  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
+Chance.between                   7.6      6.4   8.2   6.8  Lemire 2019, LLVM 22 for znver2; new cases: 8.8 and 9.3; behind: a number of 32 bits is extended once
 Chance.chance                      4        3   3.9   3.2  LLVM 22 for znver2; behind: LLVM loads the upper half of the draw alone
 Chance.hash2                      24     21.5  24.1    21  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
 Chance.hash2_four               32.3     41.1    40  50.9  PCG3D, LLVM 22 for znver2, four single ones
@@ -106,7 +107,7 @@ Primes.factor                1750330  1598586     -     -  Pollard's rho as Bren
 Primes.is_prime                 8647     8119     -     -  Sinclair's seven bases, a prime of 64 bits
 Primes.next_prime              15030    14179     -     -  the same
 Primes.nth                         -        -     -     -  worked out by the build
-Rates.step                        17     13.1     -     -  LLVM 22 for znver2, hz 60; behind: adds in 128 bits; a rate whose range is written takes 13
+Rates.step                        17     13.1     -     -  LLVM 22 for znver2, hz 60; new cases: 20.5 and 23.5; behind: adds in 128 bits; a rate whose range is written takes 13
 Rates.step2                       20       16     -     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
 Rates.step3                     23.8     19.2     -     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
 Rates.turn                        17     13.1     -     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
@@ -154,8 +155,8 @@ Vectors.mix3                    27.6       29    35  30.9  LLVM 22 for znver2; b
 Vectors.unit                    95.3     94.5     -    99  by hand, best.s: sqrtsd, divsd and one correction
 Vectors.unit3                    102      101     -   108  by hand, best.s: the same
 Vectors.unit4                    106      110     -   117  by hand, best.s: the same
-Vectors.within                   2.1        3   5.2   4.6  LLVM 22 for znver2
-Vectors.within3                  3.5      3.8   7.8   5.2  LLVM 22 for znver2; behind: the Deck: each difference is asked whether it fits and then taken again
+Vectors.within                   2.1        3   5.2   4.6  LLVM 22 for znver2; new cases: 18.4 and 18.3
+Vectors.within3                  3.5      3.8   7.8   5.2  LLVM 22 for znver2; new cases: 21.7 and 22.2; behind: the Deck: each difference is asked whether it fits and then taken again
 Views.before                      23        7     -     -  glibc memcmp, 64 bytes; behind: word by word up to 64 bytes, for it needs the place where they differ; names and keys differ in the first word
 Views.blank                        9        7     -     -  AVX2, 64 bytes; behind: by its loop; level from 256 on
 Views.clear                        5        6     -     -  glibc memset, 64 bytes
@@ -168,7 +169,7 @@ Wholes.floor_divide               17     17.9  29.9    31  LLVM 22 for znver2, i
 Wholes.floor_modulo             16.7     18.9  29.3    32  LLVM 22 for znver2, idiv
 Wholes.gcd                       179      189   248   245  Stein, as Lemire 2013; its loop ends by the numbers, so over fresh cases both guess wrong once a call, 205 against 195 on the Steam Machine
 Wholes.inverse                    19       19    20    20  Hurchalla 2022
-Wholes.lcm                      71.8     72.1   115  89.7  Stein, as Lemire 2013; behind: the Deck: a second division asks whether the product fits
+Wholes.lcm                      71.8     72.1   115  89.7  Stein, as Lemire 2013; new cases: 87.8 and 88.2; behind: the Deck: a second division asks whether the product fits
 Xxh3.begin                         -        -     -     -  as Xxh3.hash
 Xxh3.finish                        -        -     -     -  as Xxh3.hash
 Xxh3.hash                        139      234     -     -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
