@@ -1022,7 +1022,7 @@ public sealed partial class Lowering {
                 var plain = UIntOf(type.Kind.Size);
                 // A bool as 1 or 0, a fixed number as its raw one, and a signed one as its bits.
                 x = type.Kind == Kind.Bool ? Emit(v => new Pir.Select(v, x, Constant(plain, 1), Constant(plain, 0)), "t", plain)
-                    : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : type.Kind == Kind.Snorm16 ? As(x, PType.Of(Kind.I16), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
+                    : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
                 Join(at, type.Width == 128 ? As(x, PType.Of(Kind.U64), ConvertOp.Wrap) : x);
                 if (type.Width == 128) {
                     Join(at + 8, As(Emit(v => new Binary(v, Arith.Shr, Mode.Proved, x, Constant(plain, 64)), "t", plain), PType.Of(Kind.U64), ConvertOp.Wrap));
@@ -1051,9 +1051,6 @@ public sealed partial class Lowering {
                 if (type.Kind == Kind.Bool) {
                     var bit = Bits(at, PType.Of(Kind.U8));
                     return Emit(v => new Compare(v, Cmp.Ne, bit, Constant(bit.Type, 0)), "t", PType.Bool);
-                }
-                if (type.Kind == Kind.Snorm16) {
-                    return As(Bits(at, PType.Of(Kind.I16)), type, ConvertOp.Raw);
                 }
                 if (!type.IsFixed) {
                     return Bits(at, type);

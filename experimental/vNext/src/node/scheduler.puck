@@ -163,7 +163,7 @@ struct Kit {
 struct Live { tape: [u8] }
 
 const worlds_most: u32 = 4
-const kept_most: u64 = 16777216      // a recording's bytes: 19 a tick at rest and 29 with a stick, so over two and a half hours of play at 60 ticks
+const kept_most: u64 = 16777216      // a recording's bytes: 19 a tick at rest and 47 with a stick, so over an hour and a half of play at 60 ticks
 // How long a world's start asks again for what cannot be had now (spec/input.md §4, Resume), and how often: longer than the 10 s that Defender's
 // cloud check holds a file (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
@@ -458,9 +458,11 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   code = Plans.open(p = &p, bytes = bytes, memory = kit(g = &g) + size(Kit))
   if code != .none { return code }
 
-  // Its seats' types, held as long as it runs, and whether a device reaches each.
-  code = Devices.reaches(p = &p)
-  if code != .none { return code }
+  // Its seats' types, held as long as it runs. Whether a device fills each is asked only where one has to: a recording has every record.
+  if Views.blank(of = w.recording) {
+    code = Devices.reaches(p = &p)
+    if code != .none { return code }
+  }
   var at = kit(g = &g) + plain
   let seats = p.seats
   for i in 0..length(seats) {
@@ -695,7 +697,7 @@ fn seal(node: &State, w: &World, g: &Generation, out: &[u8], t: u64, switched: b
     Texts.put(w = &line, text = commands)
     w.played = wrap(w.played + length(commands) + Inputs.around)
   } else {
-    Devices.commands(w = &line, state = &Devices.Pads(address(node.pads)), p = &k[0].plan)
+    Devices.commands(w = &line, state = &Devices.Connected(address(node.pads)), p = &k[0].plan)
   }
   let last = line.used
   Inputs.finish(w = &line)
@@ -1683,7 +1685,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       break
     }
     let now = host.now_ns()
-    if Devices.take(ring = &Devices.Ring(devices()), state = &Devices.Pads(address(node.pads))) {
+    if Devices.take(ring = &Devices.Ring(devices()), state = &Devices.Connected(address(node.pads))) {
       stop(host = host, node = &node)
       break
     }

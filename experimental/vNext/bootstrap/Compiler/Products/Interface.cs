@@ -22,11 +22,11 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
 /// own: <c>PUCKIFC 0A</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
-/// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
+/// the module that declares it; its inputs in order with their types; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
 /// </summary>
-public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout, string Owner)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
+public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
     static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0B];
 
     Dictionary<string, Ty>? typesByName;
@@ -41,7 +41,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
     internal ModuleInterface ForImplementation(bool usesRaw) => raw == usesRaw ? this
         : new ModuleInterface(module, inputs, exports, types, constants, usesRaw) { contract = this };
     /// <summary>A device's record by its layout, or the module whose instance is asked.</summary>
-    public Seq<(string Name, Digest Layout, string Owner)> Inputs => inputs;
+    public Seq<(string Name, Ty Type)> Inputs => inputs;
     public Seq<InterfaceExport> Exports => exports;
     /// <summary>The structs, enums and sets it exports, sorted by name.</summary>
     public Seq<Ty> Types => types;
@@ -113,8 +113,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             return index.Count - 1;
         }
         var rest = new ByteWriter().U32(inputs.Count);
-        foreach (var (name, layout, owner) in inputs) {
-            rest.Str(name).D(layout).Str(owner);
+        foreach (var (name, type) in inputs) {
+            rest.Str(name).U32(Of(type));
         }
         rest.U32(exports.Count);
         foreach (var e in exports) {
@@ -167,9 +167,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
         }
-        var inputs = new List<(string, Digest, string)>();
+        var inputs = new List<(string, Ty)>();
         for (var n = r.U32("input count"); n > 0; n--) {
-            inputs.Add((r.Str("input name", "PLN99"), r.D("input layout"), r.Str("input's module", "PLN99")));
+            inputs.Add((r.Str("input name", "PLN99"), At(ref r, table)));
         }
         var exports = new List<InterfaceExport>();
         for (var n = r.U32("export count"); n > 0; n--) {

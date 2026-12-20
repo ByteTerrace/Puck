@@ -1,6 +1,7 @@
 module Stroll
+import Pads
 import Springs
-input steer: Stick
+input steer: Pads.Stick
 // The walker's speed is on a spring, so it starts and stops softly, and so is the eye that follows the walker.
 state {
   pace: Springs.Spring2
@@ -32,7 +33,7 @@ pass walker: graphics(screen) {
 
 world stroll {
   rate 60
-  seat pad: Stick
+  seat pad
   Stroll(steer = pad)
   budget { cpu 64 KiB, gpu 1 MiB }
 }
