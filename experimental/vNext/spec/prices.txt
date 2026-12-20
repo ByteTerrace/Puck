@@ -25,7 +25,7 @@ Boots.switches_of            4.6
 Boxes.around                 3.4
 Boxes.around3                5.1
 Boxes.crossed                46.3
-Boxes.crossed3               44.9
+Boxes.crossed3               45.4
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
 Boxes.grown                  3.4
@@ -105,7 +105,7 @@ Rates.step2                  16.9
 Rates.step3                  24.0
 Rates.turn                   9.7
 Rotations.about              109.7
-Rotations.between            277.7
+Rotations.between            278.3
 Rotations.inverse            1.1
 Rotations.join               24.6
 Rotations.turn               24.6
@@ -143,8 +143,8 @@ Vectors.dot3                 6.3
 Vectors.dot4                 7.1
 Vectors.magnitude            22.6
 Vectors.magnitude3           23.1
-Vectors.mix                  7.7
-Vectors.mix3                 10.3
+Vectors.mix                  7.1
+Vectors.mix3                 9.4
 Vectors.unit                 38.6
 Vectors.unit3                46.0
 Vectors.unit4                50.6
@@ -178,9 +178,9 @@ Zorder.level3                2.3
 Zorder.next2                 9.7
 Zorder.next3                 13.7
 world cells                  5323.4
-world court                  181.1
+world court                  174.9
 world marks                  6.3
 world moon                   12.3
 world shoal                  80.9
-world slice                  11.7
-world stroll                 46.3
+world slice                  13.4
+world stroll                 49.7
