@@ -69,7 +69,7 @@ An image may still be on screen after the implementation takes its own reference
 - The emitter generates no storage writes, atomics or subgroup operations.
 
 Open: before allowing compute writes, prove each invocation's writes disjoint from every other invocation's reads and writes.
-Open: run `spirv-val --target-env vulkan1.3` at publication.
+Open: run `spirv-val --target-env vulkan1.3` at publication (`spirv/values` runs it on emitted shaders).
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). ACO has miscompiled spills. Match names exactly because
