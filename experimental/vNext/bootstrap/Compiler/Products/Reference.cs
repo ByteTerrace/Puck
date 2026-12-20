@@ -73,7 +73,7 @@ public sealed partial class ReferencePages {
     }
 
     static IEnumerable<Entry> Entries(Page page) {
-        var headings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var headings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { page.Name };
         foreach (var group in Words.Seen(page.Syntax).GroupBy(NameOf)) {
             yield return new(page, [.. group], group.Key, !headings.Add(group.Key));
         }
@@ -88,46 +88,56 @@ public sealed partial class ReferencePages {
         }
     }
 
-    static IEnumerable<string> Sections(Page p, IEnumerable<Entry> entries) {
-        if (!p.Syntax.Tree.Source.Standard) {
-            yield return p.Folder.StartsWith("worlds/", StringComparison.Ordinal) ? "Worlds" : "Engine";
-        } else if (p.Name is "P384" or "Sha256" or "Sha384") {
-            // Cryptography is a subject, independent of the execution effect.
-            yield return "Cryptography";
-        } else if (p.Face?.Raw == true) {
-            yield return "Raw modules";
-        } else {
-            var runs = entries.SelectMany(e => e.Forms).SelectMany(Runs).ToHashSet();
-            if (runs.Count == 0 || runs.Contains("ticks")) yield return "Ticks";
-            if (runs.Contains("shaders")) yield return "Shaders";
-            if (runs.Contains("node code") || runs.Contains("outside ticks")) yield return "Outside ticks";
+    static string Section(Page p, IEnumerable<Entry> entries) {
+        if (!p.Syntax.Tree.Source.Standard) return p.Folder.StartsWith("worlds/", StringComparison.Ordinal) ? "Worlds" : "Engine";
+        if (p.Name is "P384" or "Sha256" or "Sha384") return "Cryptography";
+        if (p.Face?.Raw == true) return "Raw modules";
+        var runs = entries.SelectMany(e => e.Forms).SelectMany(Runs).ToHashSet();
+        return runs.Count == 0 || runs.Contains("ticks") || runs.Contains("shaders") ? "For worlds" : "Outside ticks";
+    }
+
+    static string Revision(string root) {
+        try {
+            using var git = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["rev-parse", "--short=12", "HEAD"]) {
+                WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            });
+            if (git != null) {
+                var hash = git.StandardOutput.ReadToEnd().Trim();
+                git.WaitForExit();
+                if (git.ExitCode == 0) return $"commit `{hash}`";
+            }
+        } catch (System.ComponentModel.Win32Exception) {
+            // Standalone exports can run without Git.
         }
+        return "local sources (commit unavailable)";
     }
 
     string Index(List<Entry> entries) {
-        var text = new StringBuilder("# Puck reference\n\n[Modules](#modules) · [Names](#names) · [Inputs and results](types.md)\n\nSteam Deck estimates show the usual time and the longest time when it differs.\n\n## Modules\n");
+        var text = new StringBuilder($"Run `puckc reference` to rebuild these pages, generated from {Revision(home)}.\n\n# Puck reference\n\n[Modules](#modules) · [Names](#names) · [Inputs and results](types.md)\n\nSteam Deck estimates show the usual time and the longest time when it differs.\n\n## Modules\n");
         var byPage = entries.ToLookup(e => e.Page);
-        var groups = pages.Values.SelectMany(p => Sections(p, byPage[p]).Select(section => (section, p))).ToLookup(x => x.section, x => x.p);
-        foreach (var section in new[] { "Ticks", "Shaders", "Worlds", "Raw modules", "Outside ticks", "Cryptography", "Engine" }) {
+        var groups = pages.Values.ToLookup(p => Section(p, byPage[p]));
+        foreach (var section in new[] { "For worlds", "Worlds", "Raw modules", "Outside ticks", "Cryptography", "Engine" }) {
             if (!groups.Contains(section)) continue;
-            text.Append($"\n### {section}\n");
-            foreach (var folder in groups[section].GroupBy(p => p.Folder).OrderBy(g => g.Key, StringComparer.Ordinal)) {
-                text.Append($"\n#### {folder.Key}\n\n");
+            text.Append($"\n### {section}\n\n");
+            foreach (var folder in groups[section].GroupBy(p => section == "Engine" ? p.Folder : "").OrderBy(g => g.Key, StringComparer.Ordinal)) {
+                if (folder.Key.Length > 0) text.Append($"#### {folder.Key}\n\n");
                 foreach (var p in folder.OrderBy(p => p.Name, StringComparer.Ordinal)) {
                     var summary = First(Prose(p, p.Syntax, "."));
-                    if (summary.Length == 0) summary = $"Defined in `{p.File}`.";
-                    text.Append($"- [{p.Name}]({Url(p.PathName)}) {summary}\n");
+                    if (section == "Worlds") summary = $"`{p.File}` {summary}".TrimEnd();
+                    var shaders = section == "For worlds" && byPage[p].SelectMany(e => e.Forms).SelectMany(Runs).Contains("shaders");
+                    text.Append($"- [{p.Name}]({Url(p.PathName)}){(shaders ? " (also in shaders)" : "")}{(summary.Length > 0 ? " " + summary : "")}\n");
                 }
+                text.Append('\n');
             }
         }
-        text.Append("\n## Names\n\n");
+        text.Append("## Names\n\n");
         var letters = entries.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Page.Name, StringComparer.Ordinal)
             .GroupBy(e => char.ToUpperInvariant(e.Name[0])).ToList();
         text.AppendJoin(" · ", letters.Select(g => $"[{g.Key}](#{char.ToLowerInvariant(g.Key)})")).Append('\n');
         foreach (var letter in letters) {
             text.Append($"\n### {letter.Key}\n\n| Name | Module | Description |\n|---|---|---|\n");
             foreach (var e in letter) {
-                text.Append($"| [`{e.Heading}`]({e.Link}) | {e.Page.Label} | {Summary(e, ".")} |\n");
+                text.Append($"| [`{e.Name}`]({e.Link}) | {e.Page.Label} | {Summary(e, ".")} |\n");
             }
         }
         return text.ToString();
@@ -135,10 +145,19 @@ public sealed partial class ReferencePages {
 
     static string Types(List<Entry> entries) {
         var uses = new List<(string Type, string Direction, string Link)>();
-        foreach (var e in entries.Where(e => e.Item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction)) {
+        var byPage = entries.ToLookup(e => e.Page);
+        var world = entries.Select(e => e.Page).Distinct().Where(p => Section(p, byPage[p]) == "For worlds").ToHashSet();
+        var declarations = entries.Where(e => e.Item.Kind is SyntaxKind.Struct or SyntaxKind.Enum)
+            .ToLookup(e => $"{e.Page.Name}.{e.Name}");
+        var common = declarations.Where(g => g.Any(e => world.Contains(e.Page))).Select(g => g.Key).ToHashSet();
+        foreach (var e in entries.Where(e => e.Function)) {
             foreach (var f in e.Forms) {
-                string Type(Ty t) => t.Bare.Homed(e.Page.Name).ToString()!;
-                var link = $"[`{e.Page.Label}.{e.Heading}`]({e.Link})";
+                string Type(Ty t) {
+                    var type = t.Bare.Homed(e.Page.Name).ToString()!;
+                    if (world.Contains(e.Page) || t.Bare is Ty.Plain && t.Bare != Ty.Ptr) common.Add(type.TrimStart('&'));
+                    return type;
+                }
+                var link = $"[`{e.Page.Label}.{e.Name}`]({e.Link})";
                 foreach (var group in f.Parameters.GroupBy(Type)) {
                     uses.Add((group.Key, "Takes", group.Count() == 1 ? link : $"{link} ×{group.Count()}"));
                 }
@@ -146,10 +165,17 @@ public sealed partial class ReferencePages {
             }
         }
         var text = new StringBuilder("# Inputs and results\n\n[Reference](index.md) · ×2 means two parameters of this type.\n");
-        foreach (var type in uses.Distinct().GroupBy(u => u.Type).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)) {
-            text.Append($"\n## `{type.Key}`\n");
-            foreach (var group in type.GroupBy(u => u.Direction).OrderByDescending(g => g.Key, StringComparer.Ordinal)) {
-                text.Append($"\n**{group.Key}** ").AppendJoin(", ", group.Select(u => u.Link).Order(StringComparer.OrdinalIgnoreCase)).Append('\n');
+        var byType = uses.Distinct().ToLookup(u => u.Type);
+        var names = byType.Select(g => g.Key).Union(common.Where(declarations.Contains));
+        foreach (var section in names.GroupBy(t => common.Contains(t.TrimStart('&'))).OrderByDescending(g => g.Key)) {
+            text.Append(section.Key ? "\n## World types\n" : "\n## Engine types\n");
+            foreach (var type in section.OrderBy(t => t.Contains('.')).ThenBy(t => t.Contains('[')).ThenBy(t => t.Contains(';'))
+                .ThenBy(t => t.TrimStart('&'), StringComparer.OrdinalIgnoreCase).ThenBy(t => t.StartsWith('&'))) {
+                text.Append($"\n### `{type}`\n");
+                foreach (var e in declarations[type]) text.Append($"\n[Declaration in {e.Page.Label}]({e.Link})\n");
+                foreach (var group in byType[type].GroupBy(u => u.Direction).OrderByDescending(g => g.Key, StringComparer.Ordinal)) {
+                    text.Append($"\n**{group.Key}** ").AppendJoin(", ", group.Select(u => u.Link).Order(StringComparer.OrdinalIgnoreCase)).Append('\n');
+                }
             }
         }
         return text.ToString();
@@ -157,31 +183,14 @@ public sealed partial class ReferencePages {
 
     static Page? Declaring(Page page, string[] path) => path.Length == 1 ? page : page.Out.Select(o => o.To).FirstOrDefault(o => o.Name == path[0]);
 
-    string Signature(Entry e, Syntax item) {
+    static string Signature(Entry e, Syntax item) {
         var end = item.Child(SyntaxKind.Block)?.Span.Start ?? item.Span.End;
         var source = item.Tree.Source;
         var start = item.Span.Start;
         if (item.Exported) start = item.Tree.TokenAt(item.First + 1).Start;
         var head = source.Slice(new Span(start, end)).TrimEnd();
-        end = start + head.Length;
-        if (item.Kind is not (SyntaxKind.Function or SyntaxKind.InterfaceFunction)) {
-            if (item.Kind == SyntaxKind.Constant && e.Page.Face?.Constant(e.Name) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
-            return $"```puck\n{head}\n```";
-        }
-        static IEnumerable<Syntax> NamesIn(Syntax n) => n.Kind == SyntaxKind.NamedType ? [n] : n.Nodes.SelectMany(NamesIn);
-        var text = new StringBuilder();
-        foreach (var type in item.Nodes.Where(n => n.Kind != SyntaxKind.Block).SelectMany(NamesIn)) {
-            var path = type.Text.Split('.');
-            if (Declaring(e.Page, path) is not { } to) continue;
-            var key = (to, path[^1]);
-            if (!declarations.ContainsKey(key) && path[^1] == "State") key = (to, "state");
-            if (!declarations.TryGetValue(key, out var declared) || declared.Kind is not (SyntaxKind.State or SyntaxKind.Struct or SyntaxKind.Enum)) continue;
-            var file = Destination(e.Page.Folder, key);
-            text.Append($"`{source.Slice(new Span(start, type.Span.Start))}`[`{type.Text}`]({file})");
-            start = type.Span.End;
-        }
-        if (start < end) text.Append($"`{source.Slice(new Span(start, end))}`");
-        return text.ToString();
+        if (item.Kind == SyntaxKind.Constant && e.Page.Face?.Constant(e.Name) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
+        return $"```puck\n{head}\n```";
     }
 
     static string Value(Entry e) {
@@ -208,7 +217,7 @@ public sealed partial class ReferencePages {
     enum Marks { None = 0, Proved = 1, Checked = 2, Timed = 4 }
 
     string Text(Page p, List<Entry> items, string directory, string root) {
-        var text = new StringBuilder($"# Module {p.Name}\n");
+        var text = new StringBuilder($"# {p.Name}\n");
         var back = Url(Relative(p.Folder, "."));
         var source = Url(Relative(Path.Combine(directory, p.Folder), Path.Combine(root, p.File)));
         text.Append($"\n[Reference]({back}/index.md) · [Inputs and results]({back}/types.md)\n");
@@ -222,7 +231,7 @@ public sealed partial class ReferencePages {
         void Table(string heading, List<Entry> entries) {
             if (entries.Count == 0) return;
             text.Append($"\n| {heading} | Description |\n|---|---|\n");
-            foreach (var e in entries) text.Append($"| [`{e.Heading}`]({e.Anchor}) | {Summary(e, p.Folder)} |\n");
+            foreach (var e in entries) text.Append($"| [`{e.Name}`]({e.Anchor}) | {Summary(e, p.Folder)} |\n");
         }
         Table(types.Any(e => e.Item.Kind == SyntaxKind.Constant) ? "Types and constants" : "Types", types);
         Table("Functions", functions);
@@ -329,7 +338,7 @@ public sealed partial class ReferencePages {
         var also = from.Where(o => o.Name.Use == Uses.Mentions).Select(o => (o.To, o.Name.Name))
             .Concat(to.Where(i => i.Name.Use == Uses.Mentions).Select(i => (i.From, i.Name.Owner)));
         return string.Join("\n\n", new[] { Show("Used in worlds", used.Where(u => u.From.Folder.StartsWith("worlds/", StringComparison.Ordinal))),
-            Show("Uses", uses), Show("Used by", used.Where(u => !u.From.Folder.StartsWith("worlds/", StringComparison.Ordinal))), Show("See also", also) }.Where(s => s.Length > 0));
+            Show("Uses", uses), Show("Used by", used.Where(u => !u.From.Folder.StartsWith("worlds/", StringComparison.Ordinal))), Show("See also", also.Except(uses).Except(used)) }.Where(s => s.Length > 0));
 
         string Show(string title, IEnumerable<(Page Page, string Name)> names) {
             var all = names.Distinct().Where(n => n != (page, name) && declarations.ContainsKey(n))
