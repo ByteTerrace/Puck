@@ -206,7 +206,7 @@ public static partial class FrontLaws {
         ("T004", Lift, "at: fixed64x2 = (0, 0)", "at: fixed64x2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
         ("T033", Lift, "height + step", "height + twice(step)"), ("T033", Lift, "height + step", "height + twice(y = step)"), ("T033", Lift, "height + step", "height + max(a = step, b = 0)"),
         ("T033", Desk, "raise(seat = &desk.seats[min(at, 2)], by = i64(both.a))", "raise(by = i64(both.a), seat = &desk.seats[min(at, 2)])"), ("N002", Stub, "fn pointer(x: u32)", "fn pointer(at: u32)"),
-        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Lever", "input lever: fixed64"), ("S002", Lift, "seat pad", "seat pad: Lever"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
+        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Lever", "input lever: [u8; 3]"), ("S002", Lift, "seat pad", "seat pad: Lever"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
         ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(a = 1, b = 2, carry = 1).sum & 255)"),
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("N001", Kinds, "uses: Kinds.Use size2: u64 from width", "uses: Kinds.Use size2: vec2<u64> from width"), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: ptr = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
@@ -272,7 +272,7 @@ public static partial class FrontLaws {
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
         ("R012", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
         // what has no answer, and what leaves
-        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"), ("E014", View, "BODY", "struct Unit { n: u32 }\nfn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }"),
+        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "export fn f(a: fixed64, b: fixed64) -> fixed64 { let d = b - a else { return 0 } return d }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"), ("E014", View, "BODY", "struct Unit { n: u32 }\nfn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }"),
         ("T039", View, "BODY", "enum At { shelf deck(u8) }\nfn f(at: At) -> bool { return at == .deck }"),
         ("A011", View, "BODY", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
         // what bytes are not, and who may write

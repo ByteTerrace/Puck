@@ -399,7 +399,7 @@ public sealed partial class Checker {
         void LearnSide(Expr name, Expr other, Cmp relation) {
             var whole = name.Exact?.WholeLeaf;
             name = whole ?? name;
-            if (name is not Read) return;
+            if (Named(name) is null) return;
             var f = Formula.Of(other);
             var step = f.To(whole is null ? Fixed.Scale(name.Type.Pir!.Kind) : 1);
             if (f.Bounds.IsEmpty) {

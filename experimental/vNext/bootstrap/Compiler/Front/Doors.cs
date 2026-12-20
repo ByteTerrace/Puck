@@ -70,12 +70,12 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     }
 
     /// <summary>What a world begins an instance from: its layout with the defaults, its inputs in their order, and its begin, if it has one.</summary>
-    public readonly record struct Start(LayoutDescriptor State, IReadOnlyList<(string Name, Ty Type)> Inputs, FunctionSymbol? Begin);
+    public readonly record struct Start(LayoutDescriptor State, IReadOnlyList<(string Name, Ty Type)> Inputs, IReadOnlyList<(string Name, bool HasDefault)> Numbers, FunctionSymbol? Begin);
 
     /// <summary>The same of another module, for an example; null where it has no code here (<see cref="Runs(string, string)"/>).</summary>
     public Start? Begins(string module) {
         Ask(module, Begin);
-        return below?.GetValueOrDefault(module) is { Travels: true } p ? new(p.State, p.Interface.Inputs, p.Symbol?.Begin) : null;
+        return below?.GetValueOrDefault(module) is { Travels: true } p ? new(p.State, p.Interface.Inputs, [.. p.Interface.Numbers.Select(n => (n.Name, n.Values.Count > 0))], p.Symbol?.Begin) : null;
     }
 
     /// <summary>Whether a module keeps its functions behind its interface: for a refusal.</summary>

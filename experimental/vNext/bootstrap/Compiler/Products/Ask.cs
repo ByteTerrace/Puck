@@ -113,6 +113,7 @@ public sealed partial class ReferencePages {
                         var each = (more.Time(name!) - cost.Time(name!)) / 100;
                         if (each > 0) time = $"{Told(cost.Time(name!) - Math.Min(100 * each, cost.Time(name!)))}, and {Told(each)} for each element,";
                     }
+                    if (n.Page.Symbol.Numbers.Count > 0 && name is "tick" or "begin") time += " with what its numbers begin as, and 'puckc compose' says it of each instance,";
                     say($"  At its longest it takes {time} on the Steam Deck, by its machine code (spec/budget.md §2). Its dearest lines:");
                     var lines = cost.Lines(name!);
                     foreach (var line in lines.Select(l => l.Key == 0 ? new(n.Item.Span.Start, l.Value) : l)  // what comes before the first statement

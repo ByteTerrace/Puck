@@ -195,7 +195,9 @@ example {
 ## Change speed during a crossing
 
 Use `puckc run out/ferry --fresh` for a new game. This replaces the
-previous ferry save. Nudge the stick right and release it.
+previous ferry save. `run` says which dice a world began with, as in
+`dice 4f291538`. With `--fresh --dice 4f291538` it begins with them again, so
+a game that went wrong can be played from its beginning once more. Nudge the stick right and release it.
 Leave the window open. Change `stride` from `0.125` to `0.25` and save.
 Once the new plan is ready the same push moves the ferry twice as far.
 Try `Helm` again. The terminal shows the mistake and the ferry keeps

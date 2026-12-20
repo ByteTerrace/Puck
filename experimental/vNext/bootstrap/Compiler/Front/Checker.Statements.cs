@@ -173,8 +173,12 @@ public sealed partial class Checker {
 
     /// <summary>What a migrate says for a field that nothing derives, as plainly as it can.</summary>
     static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
-        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
-            if (Same(from, to)) yield break;
+        // Of what nothing derives. An array that is shorter now has nothing derived, whatever it holds.
+        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth, bool all = false) {
+            if (Same(from, to) && (!all || !to.InPlace)) {
+                if (all) yield return $"{target} = {read}";
+                yield break;
+            }
             if ((from, to) is (Ty.Enum { Optional: true } there, Ty.Enum { Optional: true } here)) {
                 var held = Told(there.Some.Of!, here.Some.Of!) ? $"if let held = {read} {{ {InPlace(here.Some.Of!, there.Some.Of!, target, "held", depth).Single()} }}"
                     : $"if let was = {read} {{ {target} = {Carry(there.Some.Of!, here.Some.Of!, "was")} }}";
@@ -194,12 +198,12 @@ public sealed partial class Checker {
             }
             if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
-                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1))
+                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1, all || a.Count < b.Count))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
             } else if (to is Ty.Record r && from is Ty.Record old && (r.InPlace || depth > 0 && old.Members.Any(o => r.Members.Any(m => (m.Name == o.Name || m.Was.Contains(o.Name)) && Told(o.Type, m.Type))))) {
                 foreach (var m in r.Members) {
                     if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o)
-                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth)) yield return line;
+                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth, all)) yield return line;
                 }
             } else if (!to.InPlace) {
                 yield return $"{target} = {Carry(from, to, read)}";
@@ -331,10 +335,18 @@ public sealed partial class Checker {
         if (s.Child(SyntaxKind.Block) is { } block) {
             failing = Otherwise(block, result, Right(s) is { } call && GivesState(call));
             ahead = [];
+            asked = false;
         } else {
             fallback = (s.Span.End, result);
         }
+        var said = diagnostics.All.Count;
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
+        if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(x => x is Store kept && Gives(kept.Value))) {
+            var fixedSum = value is Operate { Type.Pir.IsFixed: true } && ahead!.Count == 0 ? value.Type : null;
+            Error("T032", idle.Span, fixedSum is null ? "this always has a value, so its else is never taken; take the else away"
+                : $"a {fixedSum} stops at the end of its type and always has a value, so this else is never taken; ask with an if before it, as in 'if abs(b - a) > far', or take the else away",
+                Stand(new Span(Right(s)!.Value.Span.End, idle.Span.End), ""));
+        }
         before ??= ahead;
         (ahead, failing, fallback) = (null, null, null);
         return made;
@@ -662,6 +674,7 @@ public sealed partial class Checker {
         var steps = new List<Statement>();
         place = Steady(place, ahead ?? steps);
         if (place.Type is Ty.Enum { Optional: true } perhaps) {
+            asked = true;
             if (failing is null) {
                 Error("T032", value.Span, "this may be none; ask with 'if let', or put an else that leaves behind the let", StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
                 return null;
@@ -770,11 +783,17 @@ public sealed partial class Checker {
         if (Lies(place)) {
             return Copied(place, left, right);
         }
+        var spot = SpotOf(place.At);  // what it is reached by, before a call that the value may be writes that
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
         if (value.Type.IsUnknown) {
             return null;
         }
-        var write = new MemoryWrite(place.Type, place.At, value);
+        flow.Wrote(spot, place.Type);
+        var held = spot is { } at && Counts(place.Type) && !GivesState(right) ? flow.In(at, place.Type) : null;
+        if (held is not null) {
+            Become(Whole(held), value);
+        }
+        var write = new MemoryWrite(place.Type, place.At, value) { Holds = held };
         said[write] = right.Span;
         return write;
     }
@@ -820,6 +839,7 @@ public sealed partial class Checker {
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input when v.Type is Ty.Owner o => $"only '{o.Module}' writes its state; ask one of its functions",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
+                VariableKind.Number => $"'{name}' is what the world gives this instance, and stays what it is; keep in state what changes",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
             return null;
@@ -1082,6 +1102,12 @@ public sealed partial class Checker {
                 if (Find(root.Text) is { } v) {
                     flow.Forget(v);
                 }
+                if (Find(root.Text) is not { Type: Ty.Plain }) {
+                    flow.Wrote();
+                }
+            }
+            if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeNamed(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
+                flow.Wrote();
             }
             if (IsOwnState(n)) {
                 module.Fields.ForEach(f => flow.Forget(f.Variable));
@@ -1256,6 +1282,7 @@ public sealed partial class Checker {
         Narrow(condition, true);
         var statements = Loop(body, result);
         flow = before;
+        Havoc(body);  // what the condition named, too
         if (condition.Type.IsUnknown || bound == 0) {
             return condition.Type.IsUnknown ? null : new Repeat(condition, 0, statements);
         }
@@ -1389,6 +1416,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
+                flow.Wrote();
                 current.Effect |= Effect.Sim;
                 return Start(type, bytes, args[1].Value, args[0].Value, Stand(call.Span, "")) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }

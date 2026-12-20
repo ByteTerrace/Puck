@@ -396,7 +396,13 @@ public sealed partial class Checker {
         _ => null,
     };
 
+    /// <summary>A call, after which the places are unknown that it may have written: those behind what it was given to write, or an owner's, of whose state this module's is no part.</summary>
     Invoke Told(Invoke call, Syntax s) {
+        if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
+            flow.Wrote();
+        } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
+            flow.End(p => p.Root.Kind != VariableKind.State && !(p.Root.Type is Ty.Ref { Target: var target } && target == OwnState()));
+        }
         said[call] = s.Span;
         return call;
     }
@@ -436,6 +442,7 @@ public sealed partial class Checker {
         foreach (var f in module.Fields.Where(f => !f.Variable.Type.InPlace)) {
             known.Forget(f.Variable);
         }
+        known.Wrote();
     }
 
     Expr ForeignCall(Syntax s, ExternalSymbol e) {
@@ -640,6 +647,7 @@ public sealed partial class Checker {
                     return Nothing(first) ? UnknownValue : Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
                 }
                 Turned(first, Uses.Writes);
+                flow.Wrote(SpotOf(read.At), read.Type);
                 return new Draw(read.At);
             }
             case "wrap" or "sat": {
@@ -1377,6 +1385,10 @@ public sealed partial class Checker {
             var at = Index(s, rows.Length);
             return Of(at.Type.IsUnknown ? Ty.Unknown : element, rows, (at, 1));
         }
+        if (s.Kind == SyntaxKind.Name && Find(s.Text) is { Kind: VariableKind.Number } number) {
+            Noted(s.Span, "", number.Name, null, Uses.Reads);
+            return new(null!, 0, Seq<(Expr, int)>.Empty, number.Type, Moment.Now) { Rows = [], Number = number };
+        }
         var value = s.Kind == SyntaxKind.Name && !locals.ContainsKey(s.Text) && constants.ContainsKey(s.Text) || s.Kind == SyntaxKind.Select && ModuleNamed(s.Nodes[0]) && doors.To(s.Nodes[0].Text)?.Constant(s.TextOf(s.Token(TokenKind.Name)!.Value)) is not null
             ? Unshown(() => Expression(s, null)) : null;
         return value is null ? null : Of(value.Type, [Constants(value, value.Type).SelectMany(l => l).ToArray()]);
@@ -1389,9 +1401,7 @@ public sealed partial class Checker {
             return Bad("E003", call, $"a shader chooses among at most {most} elements of a table, and this one has {place.Rows.Length}; keep them in state and show them from there", Stand(call, Zero(type)));
         }
         var held = (type as Ty.Enum)?.Whole ?? type.Held!;
-        UInt128 Number(UInt128 bits) => stored.IsFixed ? BitConverter.SingleToUInt32Bits((float)((double)Literals.Value(stored.Element, bits) / (double)Formats.Fixed.Scale(stored.Kind)))
-            : stored.IsInt ? Literals.Bits(held.Element, Literals.Value(stored.Element, bits)) : bits;
-        Literal[] all = [.. place.Rows.Select(r => new Literal(type, r.AsSpan(place.Offset, stored.Lanes).ToArray().Select(Number).ToArray()))];
+        Literal[] all = [.. place.Rows.Select(r => new Literal(type, r.AsSpan(place.Offset, stored.Lanes).ToArray().Select(b => AsShown(stored, held, b)).ToArray()))];
         if (held.IsInt) {
             all = [.. all.Select(l => l with { Range = l.Lanes.Select(b => Range.Exactly(Literals.Value(held.Element, b))).Aggregate((a, b) => a.Join(b)) })];
         }
@@ -1405,6 +1415,11 @@ public sealed partial class Checker {
         }
         return place.Indices.Count == 0 ? all[0] : Once(place.Indices[0].Index, i => Of(i, 0, all.Length));
     }
+
+    /// <summary>A lane of a constant as a shader has it: a fixed number is a float there, and a whole one has 32 bits.</summary>
+    internal static UInt128 AsShown(PType stored, PType held, UInt128 bits) =>
+        stored.IsFixed ? BitConverter.SingleToUInt32Bits((float)((double)Literals.Value(stored.Element, bits) / (double)Formats.Fixed.Scale(stored.Kind)))
+            : stored.IsInt ? Literals.Bits(held.Element, Literals.Value(stored.Element, bits)) : bits;
 
     /// <summary>What a shader reads at a place. Of an enum it is the number of its name, always of one tick: no name lies between two.</summary>
     Expr ShownAt(Span call, Span part, ShownPlace place) {
@@ -1420,6 +1435,13 @@ public sealed partial class Checker {
             : named with { Whole = PType.Of(kind), Optional = false, Values = named.Values.Select(v => new Ty.Value(v.Name, v.Number, v.Was)).ToArray() };
         if (place.Rows is not null && named is { Holds: true }) {
             return Bad("E007", part, $"what a name of {named} holds is shown from state only", Stand(call, "0"));
+        }
+        if (place.Number is { } number) {
+            var one = number.Type is Ty.Plain { Type.IsVector: true } && !stored.IsVector ? place.Offset : -1;
+            var all = one < 0 ? type : new Ty.Plain(((Ty.Plain)number.Type).Type with { Kind = kind });
+            return new Read(new Place(new Variable(number.Name, all, VariableKind.Number, number.Span, number.Index) { Of = number }, 0, 1, one, type)) {
+                Range = stored.IsFixed ? Range.Any : named is null ? leaf.Domain : named.Numbers,
+            };
         }
         if (place.Rows is not null) {
             return Among(call, place, stored, type);
