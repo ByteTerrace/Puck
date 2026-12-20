@@ -32,16 +32,15 @@ public sealed partial class SdfMeshPathBake {
 
     // The pool the bake runs on: the library's, which the host composed, or the process's offline pool.
     private JobPool Jobs => (Library.Jobs ?? SdfMeshJobs.Offline);
-
     // Whether no stage of any bake is queued, running or carried to a later unit (ProducersRested).
     private static bool StagesIdle => (Volatile.Read(location: ref LiveStageCount) == 0);
+
     // Whether the pool's stages, those queued and those of groups admitted and still on their way (awaiting), fill the
     // rounds of the workers an admission's lead is priced at (SdfMeshBakeBacklog): a group admitted beyond that would only
     // hold its lattice in the queue. Counts only, so the answer is the same on a fast frame or a slow one.
     private bool Backlogged(int queued, int awaiting) => SdfMeshBakeBacklog.Holds(stages: (queued + awaiting), workers: Jobs.WorkerThreads);
     // The pool's queued stages, every residency's.
     private static int QueuedStages() => Volatile.Read(location: ref QueuedStageCount);
-
     // Takes the group's job count before handing off an ordinary stage.
     private bool ScheduleStage(Group group, Action work, int size = 0, Action? release = null) {
         if (!group.QueueWork()) {
@@ -52,7 +51,6 @@ public sealed partial class SdfMeshPathBake {
         EnqueueStage(group: group, urgent: false, work: work, size: size, release: release);
         return true;
     }
-
     // Queues a group's stage as a job of the bake's owner (SubmitJob): urgent work (an answer, a bound, a load of samples,
     // a refinement once its reservation is admitted) ahead of every ordinary stage, in the order it came, and an ordinary
     // stage by its group's rank (JobOrder). The bake owns fault handling and refuses retired stages even if the pool ran
@@ -127,19 +125,25 @@ public sealed partial class SdfMeshPathBake {
 
         _ = Interlocked.Increment(location: ref LiveStageCount);
         if (!urgent) { _ = Interlocked.Increment(location: ref QueuedStageCount); }
-        var stage = new StageJob(bake: this, drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work, clock: clock);
+        var stage = new StageJob(bake: this, clock: clock, drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work);
         // The pool's last-job rule can run a job above its budget. An interactive
         // bake can yield a tier instead, so it owns admission through that decision.
-        if (admission.Memory is not null && LandsAhead && HostAccount.BoundsAuthoring) {
-            if (!group.Memory.TryReserve(admission.Peak)) {
-                ParkStage(group, stage, admission.Peak);
-                return;
+        if (admission.Memory is { } memory) {
+            // A rung refused before reserves the peak it was refused from its first stage on (ClaimFloorOf).
+            var peak = Math.Max(val1: admission.Peak, val2: ClaimFloorOf(group: group));
+
+            if (LandsAhead && HostAccount.BoundsAuthoring) {
+                if (!TryReserveWork(group: group, peak: peak)) {
+                    ParkStage(group: group, peak: peak, stage: stage);
+                    return;
+                }
+                admission = default;
+            } else {
+                admission = new JobAdmission(memory: memory, peak: peak) { KeepsReservation = admission.KeepsReservation };
             }
-            admission = default;
         }
         SubmitJob(admission: admission, job: stage);
     }
-
     // A resume point of a stage: runs `next` now, or, when the stage's unit has held its worker for the pool's bound
     // (JobPool.UnitBound) or its job has been cancelled, in a later unit of the same job, queued again at its group's
     // rank, so a frame's or a tick's fork waits for this worker at most until here and a cancelled stage's unit returns
@@ -159,25 +163,26 @@ public sealed partial class SdfMeshPathBake {
     // work holds should the pool discard the job before it ends. A thread that runs no stage runs the work to its end at
     // once.
     private static void Advance(IResumableWork work, Action then, Action? dropped = null) {
-        var current = work is Refusable refusable ? refusable.Work : work;
+        var current = ((work is Refusable refusable) ? refusable.Work : work);
+
         StageJob.Advancing(work: current);
         if (StageJob.Cancelled || !work.Advance(budget: StageJob.Budget)) {
-            if (!StageJob.Cancelled && (current switch {
+            if (!StageJob.Cancelled && ((current switch {
                 SdfContourExtraction extraction => extraction.Geometry?.Pending,
                 SdfLatticeSteps listing => listing.Geometry?.Pending,
                 _ => null,
-            }) is { } packet) {
-                StageJob.WaitForGeometry((bake, group, clock) => bake.ParkGeometry(group, packet,
-                    () => Advance(work, then, dropped), dropped, clock));
+            }) is { } packet)) {
+                StageJob.WaitForGeometry(park: (bake, group, clock) => bake.ParkGeometry(group: group, packet: packet,
+                    next: () => Advance(dropped: dropped, then: then, work: work), dropped: dropped, clock: clock));
                 return;
             }
-            if (work is SdfMeshLibrary.Load { Contended: true } load &&
-                StageJob.WaitForRead(load, () => Advance(work, then, dropped), dropped)) { return; }
+            if ((work is SdfMeshLibrary.Load { Contended: true } load) &&
+                StageJob.WaitForRead(load: load, next: () => Advance(dropped: dropped, then: then, work: work), dropped: dropped)) { return; }
             if (StageJob.Carry(dropped: dropped, next: () => Advance(dropped: dropped, then: then, work: work))) { return; }
             while (!work.Advance(budget: WorkBudget.Unbounded)) { }
         }
         StageJob.Continuing(then: then);
-        Resume(then, dropped);
+        Resume(dropped: dropped, next: then);
     }
 
     // Resumable work whose argument and operation exceptions are the bake's refusals (a contour or a material cut the
@@ -204,6 +209,7 @@ public sealed partial class SdfMeshPathBake {
     /// (<see cref="BakeJob.Discard"/>), as the pool's settlement does a job submitted while it settles.</summary>
     /// <param name="job">The job.</param>
     internal void SubmitJob(BakeJob job) => SubmitJob(admission: default, job: job);
+
     private void SubmitJob(BakeJob job, JobAdmission admission, bool judge = false, BakeJob? after = null) {
         if (!TryOpenJobs(judge: judge, owner: out var owner, pool: out var pool, results: out var results)) {
             job.Discard();
@@ -286,8 +292,8 @@ public sealed partial class SdfMeshPathBake {
         while (results.TryRead(result: out var result)) {
             if (result.Fault is { } fault) {
                 SdfMeshBakeReport.WorkFailed(exception: fault.SourceException);
-            } else if (result.Job is FloorJudgement { Verdict: var verdict } && verdict.State is TraceVerdict.Admitted or TraceVerdict.Refused) {
-                verdict.Declined = verdict.State == TraceVerdict.Refused;
+            } else if ((result.Job is FloorJudgement { Verdict: var verdict }) && (verdict.State is TraceVerdict.Admitted or TraceVerdict.Refused)) {
+                verdict.Declined = (verdict.State == TraceVerdict.Refused);
                 if (verdict.TraceOnly) {
                     verdict.Accepted = !verdict.Declined;
                     m_floorRevision++;
@@ -297,7 +303,7 @@ public sealed partial class SdfMeshPathBake {
                     // The comparison product is already drawn. It becomes the
                     // coarsest permitted draw until the shape changes.
                     verdict.DisplayLimit = verdict.FinerTier;
-                    Interlocked.Increment(ref m_promotedFloors);
+                    Interlocked.Increment(location: ref m_promotedFloors);
                 }
                 changed = true;
             }
@@ -312,7 +318,7 @@ public sealed partial class SdfMeshPathBake {
         var reading = Jobs.ReadScheduler();
 
         return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-            handler: $"pool=[queued:{QueuedStages()},unsettled:{owner?.Unsettled ?? 0},units:{owner?.Units ?? 0L},over-bound:{owner?.UnitsOverBound ?? 0L},longest:{(owner?.LongestUnit ?? TimeSpan.Zero).TotalMilliseconds:0.0}ms,background:{reading.BackgroundRunning}/{reading.Workers}]");
+            handler: $"pool=[queued:{QueuedStages()},unsettled:{(owner?.Unsettled ?? 0)},units:{(owner?.Units ?? 0L)},over-bound:{(owner?.UnitsOverBound ?? 0L)},longest:{(owner?.LongestUnit ?? TimeSpan.Zero).TotalMilliseconds:0.0}ms,background:{reading.BackgroundRunning}/{reading.Workers}]");
     }
 
     /// <summary>
@@ -326,15 +332,17 @@ public sealed partial class SdfMeshPathBake {
     internal abstract class BakeJob : BackgroundJob {
         // Whether the job ran to its end or was discarded: the one claim of its cleanup.
         private int m_ended;
+
         // The clock its units' stages read their spans on (SdfMeshBakeReport.StageClock), so a stage a resume point carries
         // across units, and so across workers, is accounted as its units' own work.
         private protected readonly SdfMeshBakeReport.StageClock m_clock;
+
         // The geometry service can answer immediately. Expose its packet only once this unit has
         // stopped writing the clock its continuation inherits, so the GPU wait charges no CPU time.
         private protected Action? AfterClock;
 
         private protected BakeJob(Kind kind, SdfMeshBakeReport.StageClock? clock = null) =>
-            (JobKind, m_clock) = (kind, clock ?? new());
+            (JobKind, m_clock) = (kind, (clock ?? new()));
 
         /// <summary>The kinds of the bake's jobs, in the order its owner runs them (<see cref="JobOrder"/>).</summary>
         internal enum Kind : byte {
@@ -370,6 +378,7 @@ public sealed partial class SdfMeshPathBake {
             } finally {
                 m_clock.End(outer: outer);
                 var after = AfterClock;
+
                 AfterClock = null;
                 after?.Invoke();
                 BakeProgress.Advance();
@@ -382,6 +391,7 @@ public sealed partial class SdfMeshPathBake {
         protected abstract JobStep Run(JobUnit unit);
         /// <summary>Releases what a job discarded before its end holds.</summary>
         protected abstract void Drop();
+
         /// <summary>Ends a job that will not run to its end: releases what it holds, once; nothing for a job that ran to its
         /// end.</summary>
         internal void Discard() {
@@ -400,14 +410,17 @@ public sealed partial class SdfMeshPathBake {
     private sealed class StageJob : BakeJob {
         // The stage the calling worker runs, which a resume point carries the rest of its work in.
         [ThreadStatic] private static StageJob? Running;
+
         // A unit's length past which the pool counts it over its bound (JobPool.UnitBound and its grace).
-        private static readonly long StageTicks = (long)(System.Diagnostics.Stopwatch.Frequency * (JobPool.UnitBoundMilliseconds - JobPool.UnitGraceMilliseconds) / 1000.0);
-        private static readonly long OverBoundTicks = (long)((System.Diagnostics.Stopwatch.Frequency * (JobPool.UnitBoundMilliseconds + JobPool.UnitGraceMilliseconds)) / 1000.0);
+        private static readonly long StageTicks = ((long)((System.Diagnostics.Stopwatch.Frequency * (JobPool.UnitBoundMilliseconds - JobPool.UnitGraceMilliseconds)) / 1000.0));
+        private static readonly long OverBoundTicks = ((long)((System.Diagnostics.Stopwatch.Frequency * (JobPool.UnitBoundMilliseconds + JobPool.UnitGraceMilliseconds)) / 1000.0));
 
         // A step's name, the method that does its work (a closure's names its enclosing method), held once a method.
         private static string StepName(Action step) =>
-            StepNames.GetValue(key: step.Method, derive: static method => $"{method.DeclaringType?.DeclaringType?.Name ?? method.DeclaringType?.Name}.{method.Name}");
+            StepNames.GetValue(key: step.Method, derive: static method => $"{(method.DeclaringType?.DeclaringType?.Name ?? method.DeclaringType?.Name)}.{method.Name}");
+
         private static readonly CodeDerivedTable<System.Reflection.MethodInfo, string> StepNames = new();
+
         // A unit runs as segments: its step, then each resumable work it advances (Advance) and the continuation that runs
         // once one ends. The running segment, its start and its work; and the longest segment the unit has closed, which an
         // over-bound unit is counted under, a work's with the phase of its longest stretch where it names its phases.
@@ -416,6 +429,7 @@ public sealed partial class SdfMeshPathBake {
         [ThreadStatic] private static IResumableWork? SegmentWork;
         [ThreadStatic] private static string? LongestSegment;
         [ThreadStatic] private static long LongestSegmentTicks;
+
         // Begins the unit's first segment, its step.
         private static void BeginSegments(Action step, long started) {
             (SegmentName, SegmentStart, SegmentWork) = (StepName(step: step), started, null);
@@ -433,6 +447,7 @@ public sealed partial class SdfMeshPathBake {
             LongestSegmentTicks = (now - SegmentStart);
             LongestSegment = ((SegmentWork is IResumableWorkPhases { LongestPhase: { } phase }) ? $"{name}/{phase}" : name);
         }
+
         // Notes the resumable work the calling worker's stage advances, by its type.
         public static void Advancing(IResumableWork work) {
             if (Running is null) { return; }
@@ -443,11 +458,13 @@ public sealed partial class SdfMeshPathBake {
             if (Running is null) { return; }
             NextSegment(name: StepName(step: then), work: null);
         }
+
         // The name an over-bound unit is counted under: its longest segment.
         private static string OverBoundName() {
             CloseSegment(now: System.Diagnostics.Stopwatch.GetTimestamp());
             return (LongestSegment ?? "unnamed");
         }
+
         private static readonly CodeDerivedTable<Type, string> WorkNames = new();
 
         private readonly SdfMeshPathBake m_bake;
@@ -455,6 +472,7 @@ public sealed partial class SdfMeshPathBake {
         private readonly int m_size;
         private readonly Func<Action, bool> m_run;
         private readonly Action m_drop;
+
         // The step the next unit runs and what it holds; the step a resume point of the running unit carried, and what
         // that holds; and the running unit's bound.
         private Action? m_step;
@@ -472,10 +490,11 @@ public sealed partial class SdfMeshPathBake {
             m_step = work;
         }
 
-        internal override bool Minimum => (m_group.InView || m_group.ProductMinimum) && NeedsCoverage(m_group);
+        internal override bool Minimum => ((m_group.InView || m_group.ProductMinimum) && NeedsCoverage(group: m_group));
         internal override float Rank => RankOf(group: m_group);
         internal override float DisplayRank => DisplayRankOf(group: m_group, weight: m_bake.Weight);
         internal override int Size => m_size;
+
         // Whether a resume point of the stage the calling worker runs carried the rest of its work to a later unit.
         public static bool Resumed => (Running?.m_resumed is not null);
         // The bound of the unit the calling worker runs for its stage, which resumable work it calls reads
@@ -491,19 +510,19 @@ public sealed partial class SdfMeshPathBake {
         public static bool Defer(Action next, Action? dropped) => ((Running is { } stage) && (stage.m_budget.Spent || stage.CancellationRequested) && Carry(dropped: dropped, next: next));
         // Carry the group's lifetime and accounting across a geometry dispatch.
         public static void WaitForGeometry(Action<SdfMeshPathBake, Group, SdfMeshBakeReport.StageClock> park) {
-            var stage = Running ?? throw new InvalidOperationException("A geometry dispatch requires a running bake stage.");
+            var stage = (Running ?? throw new InvalidOperationException(message: "A geometry dispatch requires a running bake stage."));
+
             stage.m_group.HoldWork();
             stage.AfterClock = () => park(stage.m_bake, stage.m_group, stage.m_clock);
         }
         // A contended load gives its slot back. The current reader owns
         // exactly one wake-up for it, registered under the turn lock.
         public static bool WaitForRead(SdfMeshLibrary.Load load, Action next, Action? dropped) {
-            if (Running is not { } stage || !stage.m_group.QueueWork()) { return false; }
-            if (load.Park(() => stage.m_bake.EnqueueStage(stage.m_group, next, urgent: true, dropped: dropped))) { return true; }
+            if ((Running is not { } stage) || !stage.m_group.QueueWork()) { return false; }
+            if (load.Park(available: () => stage.m_bake.EnqueueStage(stage.m_group, next, urgent: true, dropped: dropped))) { return true; }
             stage.m_group.EndWork();
             return false;
         }
-
         // Carry the remaining resumable work to a later unit of this stage.
         public static bool Carry(Action next, Action? dropped) {
             if ((Running is not { } stage) || (stage.m_resumed is not null)) { return false; }
@@ -558,7 +577,6 @@ public sealed partial class SdfMeshPathBake {
             }
         }
     }
-
     // The order the bake's owner runs its jobs in, read live under the pool's gate: readbacks first (each frees a GPU
     // slot), then answers and the other urgent work, in the order they came, then the stages by their group's rank
     // (RankOf: in view first, then by priority) and, among equal ranks, the largest first (a mesh piece's triangles,
@@ -571,10 +589,11 @@ public sealed partial class SdfMeshPathBake {
         public int Compare(BackgroundJob? x, BackgroundJob? y) {
             if ((x is not BakeJob left) || (y is not BakeJob right)) { return 0; }
 
-            var kind = ((int)left.JobKind).CompareTo(value: (int)right.JobKind);
+            var kind = ((int)left.JobKind).CompareTo(value: ((int)right.JobKind));
 
             if ((kind != 0) || (left.JobKind != BakeJob.Kind.Stage)) { return kind; }
-            var minimum = right.Minimum.CompareTo(left.Minimum);
+            var minimum = right.Minimum.CompareTo(value: left.Minimum);
+
             if (minimum != 0) { return minimum; }
 
             var rank = right.Rank.CompareTo(value: left.Rank);
@@ -613,10 +632,11 @@ public sealed partial class SdfMeshPathBake {
         public int Compare(BackgroundJob? x, BackgroundJob? y) {
             if ((x is not BakeJob left) || (y is not BakeJob right)) { return 0; }
 
-            var kind = ((int)left.JobKind).CompareTo(value: (int)right.JobKind);
+            var kind = ((int)left.JobKind).CompareTo(value: ((int)right.JobKind));
 
             if ((kind != 0) || (left.JobKind != BakeJob.Kind.Stage)) { return kind; }
-            var minimum = right.Minimum.CompareTo(left.Minimum);
+            var minimum = right.Minimum.CompareTo(value: left.Minimum);
+
             if (minimum != 0) { return minimum; }
 
             var rank = right.DisplayRank.CompareTo(value: left.DisplayRank);
@@ -624,13 +644,13 @@ public sealed partial class SdfMeshPathBake {
             return ((rank != 0) ? rank : right.Size.CompareTo(value: left.Size));
         }
     }
-
     // A count that advances each time a pool worker finishes a unit of any bake's job, and its waiters (Progress,
     // WaitForProgress): an offline caller's wait for the work its next take depends on. A System.Threading.Lock has no
     // Monitor.Wait, so the count has its own monitor.
     [CodeIdentityBoundary]
     private static class BakeProgress {
         private static readonly object Gate = new();
+
         private static long Count;
 
         public static long Read() {

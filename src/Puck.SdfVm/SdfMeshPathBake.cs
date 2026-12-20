@@ -1820,6 +1820,21 @@ public sealed partial class SdfMeshPathBake {
                         }
                         continue;
                     }
+                    // A rung refused before holds the workspace peak it was refused from here on (ClaimFloorOf), so the
+                    // room it resumed with stays its own while it samples and plans. The landing window prices only what
+                    // the lattice itself holds; the claim is host room alone.
+                    if ((ClaimFloorOf(group: group) is var claim and > 0L) && (claim > peak) && !group.Memory.TryReserve(peak: claim)) {
+                        NarrowWork(group: group, peak: group.Memory.Bytes);
+                        leastDeferred = peak;
+                        AwaitWorkspace(group, claim, readback: false);
+                        if (!group.DeferredReported) {
+                            SdfMeshBakeReport.Deferred(account: HostAccount, admitted: admitted, peak: claim, residency: Residency, selector: group.Selector);
+                            group.DeferredReported = true;
+                            group.DeferredAt = Stopwatch.GetTimestamp();
+                            m_accounts.Deferrals++;
+                        }
+                        continue;
+                    }
                     // Price the admitted lattice until the mesh gives its actual size. Temporary
                     // crossing, contour and collapse tables never travel to the region.
                     group.Memory.SetWorkspacePayload(bytes: peak);
@@ -3772,7 +3787,7 @@ public sealed partial class SdfMeshPathBake {
             final.PlannedFine = ((refusal is null) ? final.Sampled!.PlannedSamples : 0L);
             Account(detail: new(Count: ((int)final.PlannedFine.Value), Dims: final.Lattice.Dims, Factor: null, Measured: null),
                 group: group, since: started, stage: BakeStage.Prepare);
-            group.Memory.Narrow(peak: group.Memory.Bytes);
+            NarrowWork(group: group, peak: group.Memory.Bytes);
             Resume(then);
         }
     }
@@ -3817,7 +3832,7 @@ public sealed partial class SdfMeshPathBake {
         if (empty) {
             if (refusal is not null) { SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector); } else if (RefinementIsCurrent(final: final, group: group)) { StoreEmpty(group: group); }
         } else {
-            group.Memory.Narrow(peak: PeakOf(final: final, fineSamples: final.Sampled!.MostFineSamples));
+            NarrowWork(group: group, peak: PeakOf(final: final, fineSamples: final.Sampled!.MostFineSamples));
             final.Points = points;
         }
 
@@ -4010,6 +4025,9 @@ public sealed partial class SdfMeshPathBake {
         if (LandsAhead && HostAccount.BoundsAuthoring) {
             peak = checked((peak + Math.Max(val1: 0L, val2: (ExtractionBytes(lattice: final.Sampled!) - surface.ReleasedBytes))));
         }
+        SdfMeshBakeReport.Workspace(contour: final.Sampled!.ContourWorkspaceBytes, held: group.Memory.Bytes, lattice: final.Sampled!,
+            packet: ((final.Sampled!.Geometry is null) ? 0L : SdfGeometryPackets.Bytes(kind: SdfGeometryKind.Contour, rows: SdfGeometryPackets.MaxContourRows)),
+            peak: peak, released: surface.ReleasedBytes, residency: Residency, selector: group.Selector, surface: surface.Bytes, tier: group.Tier);
         Refinement.Enqueue(bake: this, group: group, final: final, peak: peak,
             run: static (bake, group, final) => bake.PublishSurface(final: final, group: group));
     }
@@ -4029,7 +4047,7 @@ public sealed partial class SdfMeshPathBake {
         if (final.Answered == 0) {
             _ = Interlocked.Add(location1: ref m_accounts.CertifiedFine, value: sampled.CertifiedSamples);
             _ = Interlocked.Add(location1: ref m_accounts.CertifiedGradientCells, value: sampled.CertifiedGradientCells);
-            if (!LandsAhead || !HostAccount.BoundsAuthoring) { group.Memory.Narrow(peak: group.Memory.Bytes); }
+            if (!LandsAhead || !HostAccount.BoundsAuthoring) { NarrowWork(group: group, peak: group.Memory.Bytes); }
         }
         (final.Points, final.Edges) = sampled.ListedSurfaceRows;
         final.Stage = FinalStage.Surface;
@@ -4074,7 +4092,7 @@ public sealed partial class SdfMeshPathBake {
             _ = Interlocked.Add(location1: ref m_accounts.NearMeasured, value: measured);
             _ = Interlocked.Add(location1: ref m_accounts.NearInterpolated, value: interpolated);
             Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
-            group.Memory.Narrow(peak: PeakOf(final: final, fineSamples: sampled.MostFineSamples));
+            NarrowWork(group: group, peak: PeakOf(final: final, fineSamples: sampled.MostFineSamples));
             if (points.Length == 0) {
                 ChooseSurface(final: final, group: group);
                 return;
@@ -4194,7 +4212,7 @@ public sealed partial class SdfMeshPathBake {
             // temporary planes must stop counting against every producer's start window as soon as they are gone.
             var retained = group.Memory.Bytes;
 
-            group.Memory.Narrow(peak: retained);
+            NarrowWork(group: group, peak: retained);
             group.Memory.SetWorkspacePayload(bytes: retained);
             if (empty) {
                 if (contour is null) {
@@ -4661,7 +4679,7 @@ public sealed partial class SdfMeshPathBake {
     }
     private void CheckpointContour(Group group, SdfMesh? mesh) {
         // The optional skin's position weld and influence planes use the cut's reservation until binding ends.
-        group.Memory.Narrow(peak: group.Memory.Bytes);
+        NarrowWork(group: group, peak: group.Memory.Bytes);
         if (mesh is not null) {
             mesh = mesh with { BakeCell = group.DiagnosticCell };
             if (CurrentCheckpoints(group: group) is { } keys) {
@@ -5061,6 +5079,8 @@ public sealed partial class SdfMeshPathBake {
         group.Failed = (outcome == SdfProductOutcome.Failed);
         group.ShapeRefused = (outcome == SdfProductOutcome.ShapeRefused);
         if ((outcome == SdfProductOutcome.Ready) || (reason is not null)) { group.Outcome = reason; }
+        // A rung that lands needs no claim when it is baked again: its stages reserve as they go.
+        if (outcome == SdfProductOutcome.Ready) { ReleaseClaim(group: group); }
         group.Next = null;
         if ((group.BegunAt != 0) && !group.Live) { SdfMeshBakeReport.BakeEnded(residency: Residency, identity: group.Identity, group: group, outcome: outcome); }
         group.Done = true;
