@@ -393,7 +393,7 @@ public sealed partial class Emitter {
     /// <summary>Whether the code of an operation writes rdx for itself: no operand or result of it lives there, nor anything that lives across it.</summary>
     internal static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
-        Code.Unary when o.UnaryOp == UnaryOp.Sqrt && o.Kind == Kind.Unit64 => true,
+        Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
         Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind.IsFixed),
         Code.Compare => o.Kind == Kind.Float32,
@@ -983,65 +983,138 @@ public sealed partial class Emitter {
         }
     }
 
-    // Truncating sqrt in binary64 misses the desired integer by at most one. The argument
-    // rounds by < 2^-52 relative, as does its root (< 2^40), even with directed rounding.
-    // For u64 we additionally drop the last bit before conversion, losing at most one
-    // in the root (exactly one at n=1). Thus n-r² fits easily in signed 64 bits even
-    // for a 79-bit n: the low word alone gives the exact difference.
     void Root(Operation o) {
-        var whole = o.UnaryOp == UnaryOp.Isqrt;
         Into(Rax, o.Uses[0]);
-        a.Move(R10, BitConverter.DoubleToUInt64Bits(whole ? 2 : Fixed.Scale(o.Kind)));
-        a.MoveWord(Xmm.X14, R10);
-        if (whole) {
-            a.Move(R10, Rax);
-            a.Shifted(Shift.Right, R10, 1);
-        }
-        a.EstimateRoot(R11, whole ? R10 : Rax, Xmm.X14);
-        if (o.Kind == Kind.Unit64) {
-            // One Newton step rounds the binary64 estimate to the nearest integer or one above it.
-            // Its excess before rounding is (g-sqrt(n))²/(2g), below 1/2 even at n = 2^62.
-            var done = a.NewLabel();
+        if (o.UnaryOp == UnaryOp.Isqrt) {
+            // Nearest conversion (the Puck MXCSR) gives floor or floor+1, even
+            // dropping one low bit above 2^63, since the root error is below 1/2.
+            var (top, check) = (a.NewLabel(), a.NewLabel());
             a.Test(Rax, Rax);
-            a.Jump(Cc.Equal, done);
-            a.Move(R10, Rax);
-            a.Move(Rdx, Rax);
-            a.Shifted(Shift.Right, Rdx, 2);
-            a.Shifted(Shift.Left, Rax, 62);
-            a.Divide(R11, false);
-            a.Address(R11, new Mem(Rax, 1, R11));
-            a.Shifted(Shift.Right, R11, 1);
-            // Decrement iff r(r-1) >= n, comparing after shifting the product down by 62.
-            a.Address(Rax, new Mem(R11, -1));
-            a.MultiplyWide(R11, false);
-            a.Shifted(Shift.Left, Rdx, 2);
-            a.Shifted(Shift.Right, Rax, 62);
-            a.Arith(Alu.Or, Rdx, Rax);
-            a.Arith(Alu.Cmp, Rdx, R10);
-            a.Arith(Alu.Adc, R11, -1);
-            a.Move(Rax, R11);
+            a.Jump(Cc.Sign, top);
+            a.EstimateRoot(R11, Rax, nearest: true);
+            a.Bind(check);
+            Later(() => {
+                a.Bind(top);
+                a.Move(R10, Rax);
+                a.Shifted(Shift.Right, R10, 1);
+                a.Move(R11, BitConverter.DoubleToUInt64Bits(2));
+                a.MoveWord(Xmm.X14, R11);
+                a.EstimateRoot(R11, R10, Xmm.X14, nearest: true);
+                a.Jump(check);
+            });
+            // The signed difference fits even when the square is exactly 2^64.
+            a.Move(R10, R11);
+            a.Multiply(R10, R11);
+            a.Arith(Alu.Sub, Rax, R10);
+            a.Shifted(Shift.ArithmeticRight, Rax, 63);
+            a.Arith(Alu.Add, R11, Rax);
+        } else if (o.From == Kind.U128) {
+            var done = a.NewLabel();
+            if (o.Uses.Length == 2) {
+                var large = a.NewLabel();
+                Into(Rdx, o.Uses[1]);
+                a.Test(Rdx, Rdx);
+                a.Jump(Cc.NotEqual, large);
+                a.Test(Rax, Rax);
+                a.Jump(Cc.Sign, large);
+                Later(() => {
+                    a.Bind(large);
+                    WideRoot(o);
+                    a.Jump(done);
+                });
+            }
+            a.EstimateRoot(R11, Rax);
+            // Below 2^40 the binary64 error is less than half a step, so truncation
+            // gives the nearest integer or one less and n > q(q+1) decides which.
+            a.Address(R10, new Mem(R11, 1));
+            a.Multiply(R10, R11);
+            a.Arith(Alu.Cmp, R10, Rax);
+            a.Arith(Alu.Adc, R11, 0);
             a.Bind(done);
-            Write(o.Defines[0], Rax);
-            return;
+        } else {
+            a.Move(R10, BitConverter.DoubleToUInt64Bits(Fixed.Scale(o.Kind)));
+            a.MoveWord(Xmm.X14, R10);
+            a.EstimateRoot(R11, Rax, Xmm.X14);
+            if (o.Kind == Kind.Unit64) {
+                UnitRoot();
+            } else {
+                // The same boundary for a stored number. Only the difference
+                // must fit a signed word, even when n itself needs 79 bits.
+                a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
+                a.Address(R10, new Mem(R11, 1));
+                a.Multiply(R10, R11);
+                a.Arith(Alu.Sub, R10, Rax);
+                a.Shifted(Shift.Right, R10, 63);
+                a.Arith(Alu.Add, R11, R10);
+            }
         }
-        if (!whole) a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
-        a.Move(R10, R11);
-        a.Multiply(R10, R11);
-        a.Arith(Alu.Sub, Rax, R10);
-        // Truncation can never overshoot the nearest root: the estimate's error is
-        // less than 1/2. Floor alone needs a decrement when the residual is negative.
-        if (whole) {
-            a.Address(R10, new Mem(R11, -1));
-            a.Arith(Alu.Cmp, Rax, 0);
-            a.Select(Cc.GreaterEqual, R10, R11);
-            a.Address(R11, new Mem(R11, 0, R11));
-        }
-        // Increment above r for nearest, above 2r for floor.
-        a.Arith(Alu.Cmp, Rax, R11);
-        a.SetByte(Cc.Greater, Rax);
-        a.Extend(Rax, Rax, 1, false);
-        a.Arith(Alu.Add, Rax, whole ? R10 : R11);
-        Write(o.Defines[0], Rax);
+        Write(o.Defines[0], R11);
+    }
+
+    // Round (g + n/g)/2 to nearest with ties up. Its excess over sqrt(n) is
+    // (g - sqrt(n))²/(2g), below 1/2, so at most one decrement is needed.
+    void Newton() {
+        a.Divide(R11, false);
+        a.Arith(Alu.Add, R11, Rax);
+        a.Shifted(Shift.Right, R11, 1);
+        a.Arith(Alu.Adc, R11, 0);
+    }
+
+    // 2^63 <= n = rdx:rax. From 2^126 on even the floor is past the end.
+    void WideRoot(Operation o) {
+        var (held, done) = (a.NewLabel(), a.NewLabel());
+        a.Move(R10, 1UL << 62);
+        a.Arith(Alu.Cmp, Rdx, R10);
+        a.Jump(Cc.AboveEqual, held);
+
+        // Keep at least 32 significant bits, and estimate half the root so
+        // even a root rounded up to 2^63 converts to a signed word.
+        var (upper, estimate) = (a.NewLabel(), a.NewLabel());
+        a.Move(R11, Rdx);
+        a.Shifted(Shift.Right, R11, 31);
+        a.Jump(Cc.NotEqual, upper);
+        a.Move(R11, Rax);
+        a.ShiftRightDouble(R11, Rdx, 32);
+        a.Move(R10, BitConverter.DoubleToUInt64Bits(1UL << 30));
+        a.Jump(estimate);
+        a.Bind(upper);
+        a.Move(R11, Rdx);
+        a.Move(R10, BitConverter.DoubleToUInt64Bits(1UL << 62));
+        a.Bind(estimate);
+        a.MoveWord(Xmm.X14, R10);
+        a.EstimateRoot(R11, R11, Xmm.X14);
+        a.Arith(Alu.Add, R11, R11);
+        Newton();
+
+        // Decrement iff q(q-1) >= n. A rounded 2^63 still saturates.
+        a.Address(Rax, new Mem(R11, -1));
+        a.MultiplyWide(R11, false);
+        With(Alu.Sub, Rax, o.Uses[0], R10);
+        With(Alu.Sbb, Rdx, o.Uses[1], R10);
+        a.Arith(Alu.Adc, R11, -1);
+        a.Test(R11, R11);
+        a.Jump(Cc.NoSign, done);
+        a.Bind(held);
+        a.Move(R11, long.MaxValue);
+        a.Bind(done);
+    }
+
+    void UnitRoot() {
+        var done = a.NewLabel();
+        a.Test(Rax, Rax);
+        a.Jump(Cc.Equal, done);
+        a.Move(R10, Rax);
+        a.Move(Rdx, Rax);
+        a.Shifted(Shift.Right, Rdx, 2);
+        a.Shifted(Shift.Left, Rax, 62);
+        Newton();
+        // Decrement iff q(q-1) >= n, comparing after shifting the product down by 62.
+        a.Address(Rax, new Mem(R11, -1));
+        a.MultiplyWide(R11, false);
+        a.ShiftLeftDouble(Rdx, Rax, 2);
+        a.Arith(Alu.Cmp, Rdx, R10);
+        a.Arith(Alu.Adc, R11, -1);
+        a.Bind(done);
     }
 
     void Unary(Operation o) {

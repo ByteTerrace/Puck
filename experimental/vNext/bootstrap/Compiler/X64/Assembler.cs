@@ -435,13 +435,14 @@ public sealed class Assembler {
         Op(0xF2, true, 1, 0x2C, (int)d, (Gpr)y);
     }
 
-    // cvtsi2sd, mulsd, sqrtsd, cvttsd2si. The result is only an estimate.
-    public void EstimateRoot(Gpr d, Gpr input, Xmm scale) {
+    // Break cvtsi2sd's dependence on the previous scalar's upper lanes.
+    public void EstimateRoot(Gpr d, Gpr input, Xmm? scale = null, bool nearest = false) {
         const int x = (int)Xmm.X15;
+        Zero(Xmm.X15);
         Op(0xF2, true, 1, 0x2A, x, input);
-        Op(0xF2, false, 1, 0x59, x, (Gpr)scale);
+        if (scale is { } s) Op(0xF2, false, 1, 0x59, x, (Gpr)s);
         Op(0xF2, false, 1, 0x51, x, (Gpr)x);
-        Op(0xF2, true, 1, 0x2C, (int)d, (Gpr)x);
+        Op(0xF2, true, 1, nearest ? 0x2D : 0x2C, (int)d, (Gpr)x);
     }
     public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
     // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)

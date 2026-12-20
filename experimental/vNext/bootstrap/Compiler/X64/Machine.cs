@@ -514,6 +514,13 @@ public sealed partial class Selector {
                 });
                 break;
             }
+            case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u: {
+                var shortRoot = RangeOf(u.A).High <= long.MaxValue;
+                Add(new Operation(Code.Unary, [Define(u.Result)[0].Register], shortRoot ? [One(u.A)] : Of(u.A)) {
+                    UnaryOp = u.Op, Kind = Kind.I64, From = Kind.U128,
+                });
+                break;
+            }
             case Unary u when Wide(u.Result.Type.Kind):
                 PerWide(u.Result, k => wide.Unary(u.Op, WideLane(u.A, k)));
                 break;
