@@ -1,7 +1,6 @@
 # Frame
 
-A frame program names resources and passes in engine terms. The executor turns them into Vulkan 1.3 calls.
-A world plan names one program per GPU code target (`plan.md` §2). Target 1 uses SPIR-V 1.6.
+A world plan names one frame program per GPU code target ([plan §2](plan.md#2-the-plans-bytes)).
 
 ## 1. The Vulkan executor
 
@@ -71,23 +70,32 @@ At prepare, where statistics are available, refuse and destroy a pipeline report
 
 ## 3. What a shader reads
 
-In `lang.md` §1, `draw 3` draws one unculled triangle-list instance, `draw 3, instances = 8` eight of them (`firstVertex = 0`, `firstInstance = 0`, full
-positive-height viewport, linear RGBA tuples), with `corner(0..2)` giving `(-0.5, -0.5)`, `(0, 0.5)` and `(0.5, -0.5)`.
-Bind `i` to the vertex index, `n` to the instance index, `position` to clip position and `color0` to location 0. What else a vertex gives has locations 0, 1, … in its order, and whole numbers are `Flat`.
+Draw unculled triangle lists, one instance by default, with `firstVertex`
+and `firstInstance` zero, full positive-height viewport and linear RGBA.
+`corner(0..2)` gives `(-0.5, -0.5)`, `(0, 0.5)`, `(0.5, -0.5)`.
+Bind `position` to clip position and `color0` to location 0. Extra vertex
+outputs take locations from 0 in declaration order. Integers use `Flat`.
 
-State reaches both graphics stages as the bytes it has in memory, in one storage buffer of `u32` words at set 0,
-binding 0. A prepared program owns the buffer, in memory of the machine's that the processor writes and that needs no
-flush, with room for each frame in flight. Under the pin the frame thread copies a present slot's two halves into this
-frame's room (`layout.md` §10), and the shaders take the words apart: a `u8`, `i8`, `u16` or `i16` from its word, a
-`fixed64` from two as `(i32(high) × 65536 + low >> 16) + (low & 65535) / 65536`, whose first sum is exact below 2²⁴, and a `unit64` as
-`(i32(high) + (low >> 31)) / 2³⁰ + i32(low) / 2⁶²`, so that a small negative one keeps its bits. Fixed numbers lie between the halves
-and the others are the newest's, unless the shader asks for one half (`shown_now`, `shown_before`).
+Both stages read state as `u32` words in one host-coherent storage buffer
+at set 0, binding 0. Under the [pin](layout.md#10-present-blocks-and-snapshot-tags),
+copy both halves into the space for this frame in flight. Extract small
+integers from their word and convert pairs of words as follows.
 
-Every pipeline has one layout: that set, and 20 pushed bytes {u32 now, u32 before, float32 between, float32 width, float32 height}, the last two the picture's pixels. `now` and `before`
-are the words where the pass's fields begin in the two halves, the same word where the previous half is not valid.
-A fixed number is `before + (now − before) × between`. For a `unit64` the difference wraps, as an angle does that runs over the end
-every four turns; where it is 2 either way it goes toward `now` itself. One place less another is taken from the words with a borrow, held to the ends of `fixed64`, and only then
-made a float; that is done at `before` and at `now`.
+- `fixed64` gives `(i32(high) × 65536 + (low >> 16)) + (low & 65535) / 65536`.
+  The first sum is exact below 2²⁴.
+- `unit64` gives `(i32(high) + (low >> 31)) / 2³⁰ + i32(low) / 2⁶²`
+  to preserve small negatives.
+
+All pipelines push 20 bytes, `{u32 now, u32 before, float32 between, float32 width, float32 height}`.
+Width and height are pixels. The first two words index the pass's fields
+in each half. Use the current offset for both if the previous half is invalid.
+
+Unless [the source selects one tick](lang.md#passes), interpolate fixed
+numbers as `before + (now − before) × between` and take other values
+from the latest tick. Wrap `unit64` differences every four turns,
+breaking a two-turn tie toward `now`. For relative coordinates subtract
+the words with borrow and saturate to `fixed64` in each half before
+float conversion.
 
 ## 4. The frame program
 
@@ -105,14 +113,18 @@ off  size    field
        u32 blend: 0 none, 1 over, 2 add
 ```
 
-The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
-passes in instance order, each module's in theirs, and the first clear that one has, or black. Invalid fields give `FRM06`,
-truncation `FRM04` and trailing bytes `FRM99`.
+Clear once, then draw in instance order and within each instance in pass
+order, all in one rendering. Use the first declared clear colour or black.
+Reject invalid fields (`FRM06`), truncation (`FRM04`) and trailing bytes (`FRM99`).
 
-Where a pass has `depth`, the swapchain has one `D32_SFLOAT` image of its size, which all its images and frames in flight share: each frame waits for the depth of the one before,
-clears it to 0 and keeps nothing of it. The worker makes it before the first program that wants one is drawn, and with each swapchain from then on. Such a pass is tested by `GREATER_OR_EQUAL`
-and writes unless it blends. A fragment that gives a position writes `FragDepth`, its z over its w held between 0 and the triangle's
-own, and says so with `DepthLess`, so that the test may come before it. `over` is `ONE, ONE_MINUS_SRC_ALPHA` and `add` is `ONE, ONE`, for colour and alpha.
+At first depth use and on each swapchain replacement thereafter, the
+worker creates one shared swapchain-sized `D32_SFLOAT` image. Wait for
+the previous frame's depth, clear to zero and discard after use.
+Depth passes test `GREATER_OR_EQUAL` and write unless blending.
+A fragment position gives `z / w` as `FragDepth` clamped from zero to
+the triangle's depth. Declare `DepthLess` to allow early tests.
+For colour and alpha use `ONE, ONE_MINUS_SRC_ALPHA` for `over`
+and `ONE, ONE` for `add`.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
