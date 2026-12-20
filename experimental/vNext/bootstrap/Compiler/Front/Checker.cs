@@ -720,11 +720,11 @@ public sealed partial class Checker {
     readonly Dictionary<Ty, int> openEnds = new(ReferenceEqualityComparer.Instance);
 
     Ty Type(Syntax s) {
-        if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var named, var first, var last]) {
-            var type = Type(named);
+        if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, var first, var last]) {
+            var type = Type(baseType);
             if (type.IsUnknown) return type;
             if (type is not Ty.Plain p || !(p.Type.IsInt || p.Type.IsFixed)) {
-                Error("T035", s.Span, "only whole and fixed numbers take a range", Replace(s.Span, named.Text));
+                Error("T035", s.Span, "only whole and fixed numbers take a range", Replace(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
             var lane = p.Lane;
@@ -733,7 +733,7 @@ public sealed partial class Checker {
             var open = s.Token(TokenKind.Range);
             var limits = new Bounds(low.Range.Low, high.Range.High - (open is null ? 0 : 1));
             if (limits.Low > limits.High) {
-                Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, named.Text));
+                Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
             var ranged = p with { Limits = limits };
