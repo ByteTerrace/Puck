@@ -1164,7 +1164,7 @@ public sealed partial class Checker {
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
-        if (where == Where.Constant && condition is Literal test) return test.Range.Low == 0 ? b : a;
+        if (where == Where.Constant && a.Type.Pir is { IsFixed: true } && condition is Literal test) return test.Range.Low == 0 ? b : a;
         var chosen = new Choose(a.Type, condition, a, b);
         if (a.Type.Pir is { IsFixed: true }) return LongNumber(a, b)
             ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), l.Span, a.Type);
