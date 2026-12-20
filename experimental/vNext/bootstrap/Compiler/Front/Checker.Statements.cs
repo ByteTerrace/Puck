@@ -1445,8 +1445,8 @@ public sealed partial class Checker {
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
         Become(Whole(stop), end);
         // For non-negative x / per, record stop * per <= x (negative division rounds toward zero, above x / per).
-        var block = blocks is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0, B: Literal { Range.Low: var per } } && per > 1 && per <= int.MaxValue ? (int)per : 0;
-        if (block > 0 && Linear(((Operate)blocks).A) is var (whole, past)) {
+        var block = Unled(blocks) is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0 } div && Unled(div.B) is Literal { Range.Low: var per } && per > 1 && per <= int.MaxValue ? (int)per : 0;
+        if (block > 0 && Linear(((Operate)Unled(blocks)).A) is var (whole, past)) {
             flow.Learn(new Term(stop, -block), -past, whole);
         }
         var all = Accumulators(body);

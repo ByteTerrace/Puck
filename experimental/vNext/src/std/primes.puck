@@ -60,10 +60,10 @@ const three_suffice: u64 = 4759123141
 
 // For odd n above every base used, test for 1 at the odd exponent or -1 before the final square (Miller, 1976 and
 // Rabin, 1980).
-fn passes(n: u64, base: u64, inverse: u64) -> bool {
-  let one = wrap(0 - n) % max(n, 1)
+fn passes(n: u64 in 2.., base: u64, inverse: u64) -> bool {
+  let one = wrap(0 - n) % n
   let minus_one = wrap(n - one)
-  let b = wrap(u64((u128(base) << 64) % u128(max(n, 1))))
+  let b = wrap(u64((u128(base) << 64) % u128(n)))
   let power = wrap(n - 1)
   let twos = tzcnt(power)
   var x = one
