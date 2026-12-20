@@ -1,9 +1,9 @@
-/// Vector operations in the plane, in space with a trailing 3 and in four dimensions with a trailing 4.
+/// Vector operations in 2D, 3D (suffix 3) and 4D (suffix 4). Fixed-point results saturate after rounding.
 module Vectors
 
 const tolerance: unit64 = 0.000000000001
 
-/// The planar dot product, rounded once.
+/// Returns the 2D dot product of `a` and `b`, rounded once.
 export fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.x + a.y * b.y }
 
 example {
@@ -11,10 +11,10 @@ example {
   dot(a = (1, 1), b = (-1, 1)) == 0
 }
 
-/// The planar dot product in a shader.
+/// Returns the 2D dot product of `a` and `b`, for shaders.
 export fn dot(a: float32x2, b: float32x2) -> float32 { return a.x * b.x + a.y * b.y }
 
-/// The spatial dot product, rounded once.
+/// Returns the 3D dot product of `a` and `b`, rounded once.
 export fn dot3(a: fixed64x3, b: fixed64x3) -> fixed64 { return a.x * b.x + a.y * b.y + a.z * b.z }
 
 example {
@@ -22,20 +22,20 @@ example {
   dot3(a = (1, 0, 0), b = (0, 1, 0)) == 0
 }
 
-/// The spatial dot product in a shader.
+/// Returns the 3D dot product of `a` and `b`, for shaders.
 export fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
 
-/// The four-dimensional dot product, rounded once.
+/// Returns the 4D dot product of `a` and `b`, rounded once.
 export fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
 
 example {
   dot4(a = (1, 2, 3, 4), b = (1, 1, 1, 1)) == 10
 }
 
-/// The four-dimensional dot product in a shader.
+/// Returns the 4D dot product of `a` and `b`, for shaders.
 export fn dot4(a: float32x4, b: float32x4) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
 
-/// The signed area of the parallelogram spanned by two planar vectors.
+/// Returns the signed area of the parallelogram spanned by 2D vectors `a` and `b`.
 export fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.y - a.y * b.x }
 
 example {
@@ -43,10 +43,10 @@ example {
   cross(a = (1, 1), b = (2, 2)) == 0
 }
 
-/// The signed area in a shader.
+/// Returns the signed area of the parallelogram spanned by 2D vectors `a` and `b`, for shaders.
 export fn cross(a: float32x2, b: float32x2) -> float32 { return a.x * b.y - a.y * b.x }
 
-/// The right-handed cross product of two spatial vectors.
+/// Returns the right-handed cross product of 3D vectors `a` and `b`.
 export fn cross3(a: fixed64x3, b: fixed64x3) -> fixed64x3 {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
@@ -56,12 +56,12 @@ example {
   normal.z == 1
 }
 
-/// The right-handed cross product in a shader.
+/// Returns the right-handed cross product of 3D vectors `a` and `b`, for shaders.
 export fn cross3(a: float32x3, b: float32x3) -> float32x3 {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
 
-/// The length of a spatial vector, rounded once.
+/// Returns the length of 3D vector `v`, rounded once.
 export fn magnitude3(v: fixed64x3) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
 
 every(v: fixed64x3) {
@@ -74,10 +74,10 @@ example {
   magnitude3(v = (2, 3, 6)) == 7
 }
 
-/// The length of a spatial vector in a shader.
+/// Returns the length of 3D vector `v`, for shaders.
 export fn magnitude3(v: float32x3) -> float32 { return sqrt(dot3(a = v, b = v)) }
 
-/// The length of a planar vector, rounded once.
+/// Returns the length of 2D vector `v`, rounded once.
 export fn magnitude(v: fixed64x2) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
 
 example {
@@ -85,10 +85,10 @@ example {
   magnitude(v = (30000000000000, 40000000000000)) == 50000000000000
 }
 
-/// The length of a planar vector in a shader.
+/// Returns the length of 2D vector `v`, for shaders.
 export fn magnitude(v: float32x2) -> float32 { return sqrt(dot(a = v, b = v)) }
 
-/// The distance from point `a` to point `b` in the plane.
+/// Returns the 2D distance between `a` and `b`, rounded once and saturated to `fixed64`.
 export fn distance(a: fixed64x2, b: fixed64x2) -> fixed64 {
   let d = b - a
   return sqrt(d.x * d.x + d.y * d.y)
@@ -98,10 +98,10 @@ example {
   distance(a = (1, 2), b = (4, 6)) == 5
 }
 
-/// The distance in the plane in a shader. Of two places far out show their difference, and take its length.
+/// Returns 2D shader distance. Far from the origin, use `magnitude` on `shown(b - a)` to subtract before conversion.
 export fn distance(a: float32x2, b: float32x2) -> float32 { return magnitude(v = b - a) }
 
-/// The distance from point `a` to point `b` in space.
+/// Returns the 3D distance between `a` and `b`, rounded once and saturated to `fixed64`.
 export fn distance3(a: fixed64x3, b: fixed64x3) -> fixed64 {
   let d = b - a
   return sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
@@ -111,12 +111,12 @@ example {
   distance3(a = (1, 2, 3), b = (3, 5, 9)) == 7
 }
 
-/// The distance in space in a shader. Of two places far out show their difference, and take its length.
+/// Returns 3D shader distance. Far from the origin, use `magnitude3` on `shown(b - a)` to subtract before conversion.
 export fn distance3(a: float32x3, b: float32x3) -> float32 { return magnitude3(v = b - a) }
 
-/// Whether the spatial distance from `a` to `b` is at most `r`, without taking a root.
+/// Returns `true` if 3D points `a` and `b` are at most `r` apart, without taking a square root.
 export fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool {
-  // Test each difference before a name can hold it at the largest radius.
+  // Reject negative r and components exceeding r before binding d so b - a stays within fixed64.
   if abs(b.x - a.x) > r or abs(b.y - a.y) > r or abs(b.z - a.z) > r { return false }
   let d = b - a
   return d.x * d.x + d.y * d.y + d.z * d.z <= r * r
@@ -126,15 +126,15 @@ example {
   within3(a = (0, 0, 0), b = (2, 3, 6), r = 7)
 }
 
-/// Whether two points are at most `r` apart in space, in a shader.
+/// Returns `true` if 3D points `a` and `b` are at most `r` apart, for shaders.
 export fn within3(a: float32x3, b: float32x3, r: float32) -> bool {
   let d = b - a
   return r >= 0 and dot3(a = d, b = d) <= r * r
 }
 
-/// Whether the planar distance from `a` to `b` is at most `r`, without taking a root.
+/// Returns `true` if 2D points `a` and `b` are at most `r` apart, without taking a square root.
 export fn within(a: fixed64x2, b: fixed64x2, r: fixed64) -> bool {
-  // Test each difference before a name can hold it at the largest radius.
+  // Reject negative r and components exceeding r before binding d so b - a stays within fixed64.
   if abs(b.x - a.x) > r or abs(b.y - a.y) > r { return false }
   let d = b - a
   return d.x * d.x + d.y * d.y <= r * r
@@ -145,13 +145,13 @@ example {
   not within(a = (1, 2), b = (4, 6), r = 4)
 }
 
-/// Whether two points are at most `r` apart in the plane, in a shader.
+/// Returns `true` if 2D points `a` and `b` are at most `r` apart, for shaders.
 export fn within(a: float32x2, b: float32x2, r: float32) -> bool {
   let d = b - a
   return r >= 0 and dot(a = d, b = d) <= r * r
 }
 
-/// Normalize a four-component direction, or return none at the origin.
+/// Normalizes 4D vector `v` to unit length, or returns `none` if `v` is zero.
 export fn unit4(v: unit64x4) -> unit64x4? {
   if v.x == 0 and v.y == 0 and v.z == 0 and v.w == 0 { return none }
   return unit_vector(v)
@@ -162,14 +162,14 @@ example {
   d.w == 0.5
 }
 
-/// A four-component direction in a shader, or none at the origin.
+/// Normalizes 4D vector `v` to unit length for shaders, or returns `none` if its squared length is zero.
 export fn unit4(v: float32x4) -> float32x4? {
   let n = dot4(a = v, b = v)
   if n == 0 { return none }
   return v / sqrt(n)
 }
 
-/// A unit vector along `v` in space, or none at the origin.
+/// Returns a unit vector along 3D vector `v`, or `none` if `v` is zero.
 export fn unit3(v: fixed64x3) -> unit64x3? {
   if v.x == 0 and v.y == 0 and v.z == 0 { return none }
   return unit_vector(v)
@@ -183,14 +183,14 @@ every(v: fixed64x3) {
   m > 100000000000000 or distance3(a = again, b = v) < 0.0001
 }
 
-/// A unit vector along `v` in space in a shader, or none at the origin.
+/// Returns a unit vector along 3D vector `v` for shaders, or `none` if its squared length is zero.
 export fn unit3(v: float32x3) -> float32x3? {
   let n = dot3(a = v, b = v)
   if n == 0 { return none }
   return v / sqrt(n)
 }
 
-/// A unit vector along `v` in the plane, or none at the origin.
+/// Returns a unit vector along 2D vector `v`, or `none` if `v` is zero.
 export fn unit(v: fixed64x2) -> unit64x2? {
   if v.x == 0 and v.y == 0 { return none }
   return unit_vector(v)
@@ -202,14 +202,14 @@ example {
   step.x == 3 and step.y == 4
 }
 
-/// A unit vector along `v` in the plane in a shader, or none at the origin.
+/// Returns a unit vector along 2D vector `v` for shaders, or `none` if its squared length is zero.
 export fn unit(v: float32x2) -> float32x2? {
   let n = dot(a = v, b = v)
   if n == 0 { return none }
   return v / sqrt(n)
 }
 
-/// The point a fraction `t` of the way from `a` to `b`, stopping at either end.
+/// Linearly interpolates from 2D point `a` to `b` by `t`, clamped to `0..=1`.
 export fn mix(a: fixed64x2, b: fixed64x2, t: fixed64) -> fixed64x2 { return a + (b - a) * clamp(t, 0, 1) }
 
 every(a: fixed64x2, b: fixed64x2, t: fixed64) {
@@ -224,13 +224,13 @@ example {
   p.x == -1 and p.y == 2
 }
 
-/// The point a fraction `t` of the way in a shader, stopping at either end.
+/// Linearly interpolates from 2D point `a` to `b` by `t`, clamped to `0..=1`, for shaders.
 export fn mix(a: float32x2, b: float32x2, t: float32) -> float32x2 {
   let f = clamp(t, 0, 1)
   return a * (1 - f) + b * f
 }
 
-/// The point a fraction `t` along a spatial segment, stopping at either end.
+/// Linearly interpolates from 3D point `a` to `b` by `t`, clamped to `0..=1`.
 export fn mix3(a: fixed64x3, b: fixed64x3, t: fixed64) -> fixed64x3 { return a + (b - a) * clamp(t, 0, 1) }
 
 example {
@@ -238,7 +238,7 @@ example {
   p.z == 4
 }
 
-/// The point a fraction `t` along a spatial segment in a shader, stopping at either end.
+/// Linearly interpolates from 3D point `a` to `b` by `t`, clamped to `0..=1`, for shaders.
 export fn mix3(a: float32x3, b: float32x3, t: float32) -> float32x3 {
   let f = clamp(t, 0, 1)
   return a * (1 - f) + b * f

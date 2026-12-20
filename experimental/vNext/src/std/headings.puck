@@ -1,12 +1,11 @@
-/// Directions in the plane, which are its rotations too: a unit vector (x, y) is the turn from positive x toward
-/// positive y that leads to it.
+/// 2D unit directions and planar rotations as (cos, sin), measured from positive x toward positive y.
 module Headings
 import Angles
 import Vectors
 
 const tolerance: unit64 = 0.000000000001
 
-/// The heading at an angle in turns from positive x.
+/// Returns the unit heading `turns` turns from positive x toward positive y.
 export fn about(turns: unit64) -> unit64x2 { return (Angles.cos(turns = turns), Angles.sin(turns = turns)) }
 
 example {
@@ -14,10 +13,10 @@ example {
   h.x == 0 and h.y == 1
 }
 
-/// The heading at an angle, in a shader.
+/// Returns the shader heading `turns` turns from positive x toward positive y.
 export fn about(turns: float32) -> float32x2 { return (Angles.cos(turns = turns), Angles.sin(turns = turns)) }
 
-/// The turn that undoes `h`.
+/// Returns the inverse rotation of unit heading `h`.
 export fn inverse(h: unit64x2) -> unit64x2 { return (h.x, -h.y) }
 
 every(turns: unit64) {
@@ -26,10 +25,10 @@ every(turns: unit64) {
   none_left.x > 1 - tolerance and abs(none_left.y) < tolerance
 }
 
-/// The turn that undoes `h`, in a shader.
+/// Returns the inverse rotation of unit heading `h`, for shaders.
 export fn inverse(h: float32x2) -> float32x2 { return (h.x, -h.y) }
 
-/// Both turns, one after the other; which comes first makes no difference.
+/// Returns the composition of 2D rotations `a` and `b` (commutative).
 export fn join(a: unit64x2, b: unit64x2) -> unit64x2 { return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x) }
 
 every(a: unit64, b: unit64) {
@@ -38,10 +37,10 @@ every(a: unit64, b: unit64) {
   abs(h.x - both.x) < tolerance and abs(h.y - both.y) < tolerance
 }
 
-/// Both turns, in a shader.
+/// Returns the composition of 2D rotations `a` and `b`, for shaders.
 export fn join(a: float32x2, b: float32x2) -> float32x2 { return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x) }
 
-/// A vector turned by `h`.
+/// Rotates 2D vector `v` by unit heading `h`.
 export fn turn(h: unit64x2, v: fixed64x2) -> fixed64x2 { return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y) }
 
 every(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
@@ -55,10 +54,10 @@ example {
   v.x == -1 and v.y == 3
 }
 
-/// A vector turned by `h`, in a shader.
+/// Rotates 2D vector `v` by unit heading `h`, for shaders.
 export fn turn(h: float32x2, v: float32x2) -> float32x2 { return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y) }
 
-/// The turn that leads from the direction of `a` to that of `b`, or none where either is no direction.
+/// Returns the unit heading rotating the direction of `a` to the direction of `b`, or `none` if either vector is zero.
 export fn between(a: fixed64x2, b: fixed64x2) -> unit64x2? {
   let from = Vectors.unit(v = a) else { return none }
   let to = Vectors.unit(v = b) else { return none }
@@ -70,7 +69,7 @@ example {
   h.x == 0 and h.y == 1
 }
 
-/// The turn that leads from the direction of `a` to that of `b` in a shader, or none where either is no direction.
+/// Returns the shader heading rotating `a` toward `b`, or `none` if either squared length is zero.
 export fn between(a: float32x2, b: float32x2) -> float32x2? {
   let from = Vectors.unit(v = a) else { return none }
   let to = Vectors.unit(v = b) else { return none }

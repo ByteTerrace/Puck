@@ -1,25 +1,25 @@
-/// Which world a saved thing is of (spec/input.md §1), and how the two begin that say so: a checkpoint and a recording.
-/// Neither holds the WorldId beside what it is made of, so neither can contradict itself.
+/// World identities, checkpoints and recording headers (spec/input.md). Derive WorldId from the stored identity so the
+/// two cannot disagree.
 module Identities
 import Sha256
 import Views
 
-/// What a world is known by for good.
+/// Permanent 144-byte identity. WorldId hashes `"puck.world.v2\0"` followed by these bytes.
 export struct Identity {
-  federation: [u8; 32]  /// the SHA-256 of the root key of those it is played among
-  maker: [u8; 32]      /// who made it: zeros, since nobody has a key yet
-  family: [u8; 64]     /// with zeros after it
-  nonce: [u8; 16]      /// what its maker drew for it
+  federation: [u8; 32]  /// SHA-256 content digest of the federation root key
+  maker: [u8; 32]      /// author identifier (zeros when unassigned)
+  family: [u8; 64]     /// 1..=64 UTF-8 bytes without spaces, padded with zeros
+  nonce: [u8; 16]      /// nonce drawn at genesis or supplied by the caller
 }
-/// A world after a tick (spec/input.md §4). Its snapshot is the arena then, by its SHA-256.
+/// 288-byte checkpoint record after a tick; references the arena snapshot by SHA-256 content digest.
 export struct Checkpoint {
   tag: [u8; 20] epoch: u32 tick: u64 identity: Identity
   chain: [u8; 32] plan: [u8; 32] state: [u8; 16] snapshot: [u8; 32]
 }
-/// How a recording begins (spec/input.md §2); its ticks follow.
+/// 162-byte recording header preceding per-tick inputs.
 export struct Recorded { tag: [u8; 18] identity: Identity }
 
-/// Gives the WorldId.
+/// Computes the 32-byte SHA-256 WorldId of `of` into `out`.
 export fn world(of: &Identity, out: &[u8; 32]) {
   let h = stack(Sha256.Hash)
   Sha256.begin(h = &h)
@@ -31,14 +31,14 @@ export fn world(of: &Identity, out: &[u8; 32]) {
   Sha256.finish(h = &h, out = out)
 }
 
-/// Whether that is its WorldId.
+/// Returns `true` if `id` matches the WorldId of `of`.
 export fn is_world(of: &Identity, id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   world(of = &of, out = own)
   return own == id
 }
 
-/// The family's name.
+/// Returns `of.family` before its first zero byte (all 64 bytes if unpadded).
 export fn family(of: &Identity) -> [u8] {
   for i in 0..64 {
     if of.family[i] == 0 { return of.family[0..i] }
@@ -46,43 +46,43 @@ export fn family(of: &Identity) -> [u8] {
   return of.family
 }
 
-/// Whether `a` stands before `b` where worlds are sorted: by family, and then by nonce.
+/// Returns `true` if `a` sorts before `b` by `a.family`, then `a.nonce`.
 export fn before(a: &Identity, b: &Identity) -> bool {
   return if a.family == b.family then Views.before(a = a.nonce, b = b.nonce)
       else Views.before(a = a.family, b = b.family)
 }
 
-/// Begins a checkpoint: what the world was then is the caller's to say.
+/// Sets the v3 checkpoint tag and copies `of` to `to.identity`. The caller fills the other fields.
 export fn begin_checkpoint(to: &Checkpoint, of: &Identity) {
   to.tag = "puck.checkpoint.v3\0\0"
   to.identity = of
 }
 
-/// Begins a recording.
+/// Sets the v2 recording tag and copies `of` to `to.identity`.
 export fn begin_recording(to: &Recorded, of: &Identity) {
   to.tag = "puck.recording.v2\0"
   to.identity = of
 }
 
-/// Whether the bytes are a checkpoint, whole, of the world with that WorldId.
+/// Checks only the checkpoint size, v3 tag and WorldId `id` in `bytes`.
 export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
   return length(bytes) == size(Checkpoint)
       and Views.equal(a = bytes[0..20], b = "puck.checkpoint.v3\0\0")
       and names(identity = bytes[32..176], id = id)
 }
 
-/// Whether the bytes begin as a recording does.
+/// Checks that `bytes` starts with the v2 recording tag and has room for the identity.
 export fn is_recording(bytes: [u8]) -> bool {
   return length(bytes) >= size(Recorded) and Views.equal(a = bytes[0..18], b = "puck.recording.v2\0")
 }
 
-/// Whether a recording was made in the world of that WorldId.
+/// Checks the v2 recording header and WorldId `id` in `bytes`, leaving tick inputs unchecked.
 export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
   let identity = bytes[18..162] else { return false }
   return is_recording(bytes = bytes) and names(identity = identity, id = id)
 }
 
-// Whether an identity, as it lies in the file, has that WorldId.
+// Hash the tagged identity directly from the file to compare with id.
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   let h = stack(Sha256.Hash)

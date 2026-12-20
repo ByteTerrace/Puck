@@ -1,18 +1,17 @@
-/// What this processor has: what all our code is made for (spec/abi.md §1), and what some of it uses where it is there.
-/// Raw for the cell that keeps the answer: asking costs more than hashing a name does, above all in a virtual machine.
+/// Runtime CPU feature detection for baseline x86-64 requirements and optional extensions. Raw for the cache cell.
 raw module Cpu
 
-/// What a processor may have beyond what all code needs.
+/// Optional CPU extensions beyond the required baseline.
 export set Features: u64 {
   none = 0
-  sha = 1              /// the SHA extensions: `sha256_rnds2` and its like
-  avx512 = 2           /// never set yet, since nobody asks the system whether it keeps those registers
+  sha = 1              /// x86 SHA extensions (`sha256_rnds2` and related instructions)
+  avx512 = 2           /// AVX-512 stays unset until the OS register-state check covers it
 }
 
-// Word 0 is 1 once it was asked, word 1 the answer: CPUID leaves a virtual machine each time, and never says another thing.
+// Word 0 is 1 once populated; word 1 holds the cached flags. Caching avoids repeated CPUID VM exits.
 cell known
 
-/// Which of those this processor has.
+/// Returns optional CPU features detected by Puck, caching CPUID on the first call.
 export fn features() -> Features {
   let at = address(known)
   if load(u64, at) == 0 {
@@ -23,7 +22,7 @@ export fn features() -> Features {
   return load(Features, at + 8)
 }
 
-/// The first thing this processor lacks of what all our code needs, by its name; null where it has everything.
+/// Returns the name of the first missing baseline CPU or OS AVX feature (NUL-terminated), or `null` if all are present.
 export fn lacks() -> ptr {
   let basic = cpuid(leaf = 0, subleaf = 0).x
   let one = if basic >= 1 then cpuid(leaf = 1, subleaf = 0).z else 0
@@ -32,12 +31,12 @@ export fn lacks() -> ptr {
       else 0
   let absent = missing(one = one, seven = seven, extended = extended)
   if u64(absent) != 0 { return absent }
-  // XGETBV is there where OSXSAVE is, which missing has asked for; the system has to keep both halves of AVX's registers.
+  // XGETBV is valid because missing verified OSXSAVE; confirm OS saves XMM and YMM state.
   if xcr0() & 6 != 6 { return "AVX (OS XMM/YMM state)" }
   return null
 }
 
-// By CPUID's words: leaf 1's ecx, leaf 7's ebx and leaf 0x80000001's ecx (Intel SDM, volume 2).
+// CPUID leaf 1 ECX, leaf 7 EBX, and leaf 0x80000001 ECX (Intel SDM, Volume 2).
 fn missing(one: u32, seven: u32, extended: u32) -> ptr {
   if one & (1 << 1) == 0 { return "PCLMULQDQ" }
   if one & (1 << 0) == 0 { return "SSE3" }
