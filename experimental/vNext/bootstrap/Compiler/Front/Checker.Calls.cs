@@ -179,7 +179,9 @@ public sealed partial class Checker {
             return true;
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
-        var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
+        // A named argument keeps its parameter, so what is missing is found by name.
+        var missing = Enumerable.Range(0, need).Where(i => names?[i] is not { Length: > 0 } label ? i >= args.Count : args.All(a => a.Name != label)).TakeLast(Math.Max(0, need - args.Count));
+        var kept = args.Take(need).Select(a => a.Node.Text).Concat(missing.Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
         var count = name switch { "clamp" => "one or three", "min" or "max" => "two or more", _ => need.ToString() };
         Error("T018", s.Span, $"'{name}' takes {count} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;

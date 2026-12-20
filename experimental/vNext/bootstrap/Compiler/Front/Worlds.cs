@@ -115,7 +115,7 @@ public sealed partial class WorldChecker {
         }
         if (!uint.TryParse(rates[0].TextOf(n), NumberStyles.None, CultureInfo.InvariantCulture, out var rate) || rate == 0 || 50400 % rate != 0) {
             var near = Enumerable.Range(1, 50400).Where(r => 50400 % r == 0).MinBy(r => Math.Abs((long)r - rate));
-            Error("W002", n.Span, $"rate {rates[0].TextOf(n)} does not divide 50400; choose a rate such as 30, 60 or 120", Replace(n.Span, near.ToString(CultureInfo.InvariantCulture)));
+            if (!Told(n.Span)) Error("W002", n.Span, $"rate {rates[0].TextOf(n)} does not divide 50400; choose a rate such as 30, 60 or 120", Replace(n.Span, near.ToString(CultureInfo.InvariantCulture)));
             return;
         }
         world.Rate = rate;

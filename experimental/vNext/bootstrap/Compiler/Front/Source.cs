@@ -264,7 +264,7 @@ public static class Nearest {
     public static string? To(string name, IEnumerable<string> candidates) => Habits.TryGetValue(name, out var ours) && candidates.Contains(ours) ? ours
         : candidates.Select(c => (Name: c, Distance: Distance(name, c)))
             .Where(c => c.Distance <= Math.Max(1, Math.Max(name.Length, c.Name.Length) / 3))
-            .OrderBy(c => c.Distance).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
+            .OrderBy(c => c.Distance).ThenByDescending(c => c.Name.Zip(name).TakeWhile(p => p.First == p.Second).Count()).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
 
     static int Distance(string a, string b) {
         var d = new int[a.Length + 1, b.Length + 1];
