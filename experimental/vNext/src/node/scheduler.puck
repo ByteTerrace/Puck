@@ -168,7 +168,7 @@ const kept_most: u64 = 16777216      // 16 MiB recording cap: 19 B/tick idle, 47
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
-// Interval between periodic saves (ns).
+// Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
 // Healthy uptime required (ns) before calling ready when no world can start (`spec/release.md`).
@@ -252,7 +252,8 @@ fn commit(host: Host, at: ptr, count: u64) -> bool {
   return true
 }
 
-// Decommits pages strictly inside [at, at + count), keeping boundary pages shared with neighboring allocations.
+// Decommits the pages of [at, at + count), except a first or last page where another extent still has bytes. The extent
+// itself is no longer recorded, so the later of two neighbors to go decommits the page that they shared.
 fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
   if count == 0 { return }
   let begins = Wholes.align_down(x = at, to = page)
@@ -744,7 +745,8 @@ fn keep_commands(r: &Kept, t: u64, commands: [u8]) {
   r.ticks = t
 }
 
-// Allocates and commits the 16 MiB recording buffer for a fresh live-device world before tick 1.
+// Allocates and commits the 16 MiB recording buffer for a fresh live-device world before tick 1. Without memory, or
+// after a checkpoint, the world runs unrecorded and logs why.
 fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   if resumed {
     log_world(
@@ -1006,7 +1008,8 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   return next
 }
 
-// Returns true if the next tick has a pending scheduled switch that must complete first (initial tick or replay).
+// Returns true if the next tick has a pending scheduled switch that must complete first (initial tick or replay). A
+// replay waits at any tick, because the old plan would give other states than the recording has.
 fn waits(node: &State, w: &World) -> bool {
   if follows() and w.tick == w.resumed and w.offer.asked != w.offer.taken { return true }
   return w.scheduled != 0
@@ -1081,7 +1084,7 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
   }
 }
 
-// Advances the queued boot-schedule switches into w.offer.
+// Advances the queued boot-schedule switches into w.offer, which the worker owns until the last of them is handled.
 fn queue_boot(w: &World, i: u32, remaining: u32) {
   if remaining != 0 {
     let boot = &Boots.Boot(Pools(address(pools)).boot)
@@ -1243,7 +1246,8 @@ fn say_start(host: Host, w: &World, before: [u8], name: [u8], between: [u8], why
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
-// Prepares generation 0 for a boot world (genesis or checkpoint) and hands it to the tick thread as ready.
+// Prepares generation 0 for a boot world (genesis or checkpoint) and hands it to the tick thread as ready. On refusal,
+// releases everything that it prepared.
 fn started(
   host: Host,
   node: &State,
@@ -1662,7 +1666,9 @@ fn enter(w: &World, entry: &Boots.Entry, from_release: [u8; 32]) {
   w.state = .preparing
 }
 
-// Returns 0 when all startable worlds completed a tick (healthy now), a future deadline if none can start, or never.
+// Returns 0 (healthy now) when every world completed a tick in this run, not counting worlds without a valid save. If
+// there are only such worlds, returns the deadline after which the node counts as healthy; otherwise never. A healthy
+// node promotes a trial launcher (`spec/release.md`).
 fn judged(node: &State, count: u32, now: u64) -> u64 {
   var ticked = false
   for i in 0..min(count, worlds_most) {
@@ -1865,7 +1871,8 @@ fn store_copy(host: Host, copy: &Saver, w: &World) {
   if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
 }
 
-// Cancels an unstarted save (1 -> 0) or waits for an in-flight record publication (word == 2) before shutdown saves.
+// Cancels a save that is not being published yet (1 -> 0), even while its files are written, or waits for an in-flight
+// record publication (word == 2) before shutdown saves.
 fn end_saves(host: Host, node: &State) {
   if swap_if(u32, at = address(node.saver.word), expected = 1, value = 0) == 1 { return }
   while add(u32, address(node.saver.word), 0) == 2 unbounded {
@@ -2010,7 +2017,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
 }
 
 /// Runs the background save thread that persists copies queued by the tick thread. `run` does not wait for an unstarted
-/// unstarted or in-flight write unless publication has already claimed `Saver.word` (value 2).
+/// or in-flight write unless publication has already claimed `Saver.word` (value 2).
 export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == .run unbounded {
     let rung = add(u32, address(node.saver.bell), 0)

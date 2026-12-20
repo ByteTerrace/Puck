@@ -79,7 +79,8 @@ export fn ready() {
   let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // promote holds three Records.Record values (88 KiB).
 }
 
-// Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s.
+// Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s. Without it, the next launch would
+// roll back a healthy trial.
 fn promoter(given: ptr) -> u32 {
   let s = &State(given)
   var rest: u64 = 500000000
@@ -134,7 +135,7 @@ export fn settle() {
   unlock_record()
 }
 
-// Maximum retries when another process replaces the install record concurrently.
+// Maximum attempts when another process replaces the install record concurrently.
 const tries: u32 = 64
 
 // Returns true when no promotion remains pending.
@@ -171,7 +172,8 @@ fn promote_once() -> Records.Replaced {
   return code
 }
 
-// Returns true if head matches this run's boot entry for world, or if no boot record is active.
+// Returns true if head matches this run's boot entry for world, or if the boot record or the entry is absent. A run may
+// set aside only the head that it was given: a newer child of the same parent belongs to another process.
 fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
   let boot = State(address(state)).boot
   if boot == null { return true }

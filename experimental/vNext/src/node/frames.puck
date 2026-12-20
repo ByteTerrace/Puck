@@ -40,7 +40,7 @@ struct Area {
   os: [u8; 4096]
   gpu: Gpu.Block
   opened: Window                     // Written by platform thread (and finish).
-  quit: u32                          // Set to 1 to ask swapchain and frame threads to exit.
+  quit: u32                          // Set to 1 to end the swapchain thread, once the frame thread has exited.
   left: u32                          // Count of helper threads that have exited; incremented atomically by each.
   size_seen: u64                     // Last window size observed by the platform thread.
   // Request fields written by the frame thread before updating asked.
@@ -171,7 +171,7 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
 /// and the schema differs from the active program, requests a new frame program from the swapchain thread while
 /// continuing to draw the previous scene. Computes world sample time as (`Gpu.pace` - (`origin` + 3 ms)) * `rate` in
 /// 1/65,536-tick units, independent of when a presentation slot was published. Returns the oldest scene generation that
-/// is no longer referenced by any frame in flight.
+/// a frame in flight may still reference.
 export fn frame(
   host: Host,
   a: &Area,
@@ -235,7 +235,8 @@ export fn frame(
       hold(a = &a)
     }
   } else if a.gpu.pacer.tries > 1 and a.gpu.pacer.display.cycle == 0 {
-    // Wait briefly when a minimized window yields no image and the display cycle is unknown; retry the first miss immediately.
+    // Wait briefly when a minimized window yields no image and the display cycle is unknown. Retry the first miss
+    // immediately, because a swapchain replaced for a new size has images then.
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
   }
   return a.held
@@ -428,7 +429,8 @@ export fn ended(a: &Area) {
 /// its GPU block alive and call `finish` again.
 export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
   if a.opened == .closed { return true }
-  // Wait for the frame thread within frame_bound, then signal the swapchain worker and wait frame_bound + 2 * slowest_step.
+  // Wait for the frame thread within frame_bound, then signal the swapchain worker, which serves the frame thread until
+  // then, and wait frame_bound + 2 * slowest_step.
   // Pump window messages on the creating thread (required by Win32 PeekMessage/DestroyWindow) while presents drain.
   let frame_bound = Gpu.frame_bound_ns()
   var since = host.now_ns()

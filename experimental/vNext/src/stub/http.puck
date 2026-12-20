@@ -269,7 +269,7 @@ export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &
   return code
 }
 
-/// Opens verified object `name` from `root`, fetching it from `server` first if absent, corrupt, and `server` is
+/// Opens verified object `name` from `root`, fetching it from `server` first if it is absent or corrupt and `server` is
 /// non-empty. Call `Cas.drop` on `to.rest` when done.
 export fn open(server: [u8], root: ptr, name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
   let held = opened(root = root, name = name, to = &to)

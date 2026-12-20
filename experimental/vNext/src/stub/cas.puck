@@ -20,13 +20,13 @@ export enum Result {
   absent
   wrong            /// bytes did not hash to the expected digest or exceeded the size limit
   refused
-  cut              /// OS returned fewer bytes than the file size
+  cut              /// a read failed or returned fewer bytes than the file size
 }
 
 /// Outcome of storing machine-local bytes with `put_own`.
 export enum Own {
   refused
-  there            /// a file with that digest already existed (possibly created by another process)
+  there            /// a file with that name existed, whole or damaged, so another process may own it too
   made
 }
 
@@ -46,7 +46,7 @@ export struct Writer {
   made: bool           /// true if no file existed at the destination name before installation
 }
 
-// Last OS failure formatted as "<operation> <path>: OS error <n>" in a dedicated 4 KiB page.
+// Last failure as "<operation> <path>: OS error <n>", or the reason from may_follow, in a dedicated 4 KiB page.
 cell failed
 
 /// Records the OS error for `what` on `path` before subsequent calls overwrite it. Always returns `false`.
@@ -97,7 +97,7 @@ fn object_path(root: ptr, folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> p
   return path_of(root = root, after = Bytes.given(p = after), name = name, out = &out)
 }
 
-// Duration (500 ms) to retry transient sharing violations (`spec/release.md`).
+// Duration (500 ms) to retry while another program, such as a scanner or a backup, holds a file (`spec/release.md`).
 const patience: u64 = 500000000
 
 /// Returns the monotonic deadline (in nanoseconds) for a retry wait starting now.
@@ -132,7 +132,8 @@ fn make_folder(root: ptr, after: [u8], name: [u8]) -> bool {
   return Os.make_dir(path = path) or note(what = "mkdir", path = path)
 }
 
-// Match only temporary files created by this store (puck-<32 hex> or puck-<64 hex>[.exe]).
+// Match only temporary files created by this store (puck-<32 hex> or puck-<64 hex>[.exe]): a mistaken store path must
+// not delete other files.
 fn temporary_name(name: ptr) -> bool {
   if not Bytes.equal(a = name, b = "puck-", count = 5) { return false }
   let length = Bytes.length(text = name, limit = 74)
@@ -290,8 +291,8 @@ export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
   return digest == name
 }
 
-/// Reads up to `most` bytes (capped at `2^32 - 1`) from `path` into OS-reserved pages referenced by `to`. On
-/// `Result.good`, release `to.rest` with `drop`.
+/// Reads the whole file at `path` into OS-reserved pages referenced by `to`. Returns `Result.wrong` if it is larger
+/// than `most` bytes (capped at `2^32 - 1`). On `Result.good`, release `to.rest` with `drop`.
 export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let file = open_file(path = path)
   if file == 0 {
@@ -405,7 +406,8 @@ fn publish(temporary: ptr, path: ptr) -> bool {
 fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
   let temporary = address(w.path)
   let path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024]))
-  // Verify existing content instead of trusting the filename: a previous PKM20 error can leave a corrupt file behind.
+  // Verify existing content instead of trusting the filename: new bytes can have the digest of a file that is damaged.
+  // A whole duplicate stays, and a damaged file is replaced.
   let there = stack(Texts.Cursor)
   let existing = open_object(root = root, folder = folder, name = name, to = &there)
   if existing == .good {
@@ -461,7 +463,7 @@ export fn put(root: ptr, name: [u8; 32], bytes: [u8]) -> Result {
 }
 
 /// Writes machine-local `bytes` durably into saves/ under their SHA-256 digest, written to `name`. Returns `Own.made`
-/// if newly created, `Own.there` if a verified copy already existed, or `Own.refused` on failure.
+/// if no file had that name, `Own.there` if one did (a damaged one is replaced), or `Own.refused` on failure.
 export fn put_own(root: ptr, bytes: [u8], name: &[u8; 32]) -> Own {
   let w = stack(Writer)
   if not wrote(root = root, w = &w, bytes = bytes) { return .refused }

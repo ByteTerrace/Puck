@@ -37,7 +37,8 @@ fn lock(r: &Region) {
 
 fn unlock(r: &Region) { exchange(u32, address(r.lock), 0) }
 
-/// Allocates and commits a contiguous page-aligned run covering `bytes`. Returns null if full or commit fails.
+/// Allocates and commits a contiguous run of zeroed, writable pages covering `bytes`. Returns null if full or commit
+/// fails.
 export fn take(bytes: u32) -> ptr {
   let r = &Region(address(region))
   let want = pages(bytes = bytes)

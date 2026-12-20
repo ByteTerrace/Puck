@@ -1,6 +1,7 @@
 /// Reads and writes the install record (`spec/release.md`), which tracks the active launcher, release manifest, and
-/// installed worlds. Stored as two in-place overwritten copies (install-a and install-b), each with a monotonic
-/// sequence number and trailing SHA-256 digest. Raw module because records are copied verbatim to and from disk.
+/// installed worlds. Only the selector and the launcher change it, through this module. Stored as two in-place
+/// overwritten copies (install-a and install-b), each with its `number` and a trailing SHA-256 digest, so that an
+/// interrupted change damages at most one. Raw module because records are copied verbatim to and from disk.
 raw module Records
 import Os
 import Bytes
@@ -63,7 +64,7 @@ fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
   }
 }
 
-// Verify the trailing SHA-256 digest before inspecting any record field.
+// Verify the trailing SHA-256 digest, which every version of the record has, before inspecting any field.
 fn read_bytes(bytes: [u8], to: &Record) -> Found {
   let end = length(bytes)
   if end < 48 { return .damaged }
@@ -78,7 +79,8 @@ fn read_bytes(bytes: [u8], to: &Record) -> Found {
 }
 
 // Copies the newest valid install record into to and returns its slot (0 or 1).
-// Returns none if neither copy is valid, either copy is unreadable/conflicting, or either copy has a non-v2 tag.
+// Returns none if neither copy is valid, both have one number and differ, or either is unreadable or from a newer Puck:
+// the other copy may then be out of date, and a world resumed from it would lose later play.
 fn newest(root: ptr, to: &Record) -> u32? {
   let other = stack(Record)
   let first = read_copy(root = root, copy = 0, to = &to)
@@ -193,7 +195,7 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
   let relied = newest(root = root, to = &now) else {
     return if r.number == 0 and may_begin(root = root) then write_both(root = root, r = &r, first = 0) else .refused
   }
-  // Compare digest as well as number because backups or un-flushed writes can share a sequence number.
+  // Compare digest as well as number because backups or un-flushed writes can have the same number.
   if now.number != r.number or now.digest != r.digest {
     return .changed
   }

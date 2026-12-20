@@ -249,8 +249,8 @@ export fn release(at: ptr) {
 /// No-op on Linux; always returns `true`.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
-/// Forks and execs `path` with NUL-separated `arguments`, inheriting standard streams, and waits for exit. Returns the
-/// exit code, `0xFFFFFFFF` on signal termination, or `none` if spawn failed.
+/// Forks and execs `path` with `arguments`, each NUL-terminated, inheriting standard streams, and waits for exit.
+/// Returns the exit code, `0xFFFFFFFF` on signal termination, or `none` if spawn failed.
 export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   let argv = stack(528)
   store(ptr, argv, path)
@@ -260,7 +260,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
     store(ptr, argv + u64(i) * 8, address(rest))
     rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
-  // Fork runs single-threaded; close-on-exec pipe reports execv failure to parent.
+  // Only the selector calls this, before it starts a thread. The close-on-exec pipe reports an execv failure to it.
   let ends = stack(8)
   if sys_pipe(fds = ends) != 0 { return none }
   let reader = load(i32, ends)

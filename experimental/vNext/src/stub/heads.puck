@@ -11,7 +11,7 @@ import Sha256
 import Texts
 import Views
 
-/// Verification outcome for a channel head; numeric values match the corresponding REL or PKM code.
+/// Verification outcome for a channel head. Values below 100 are the numeric REL code of the refusal.
 export enum Verdict: u32 {
   accepted = 0
   /// Manifest or certificate parse/validation errors matching `Release.Refusal`.

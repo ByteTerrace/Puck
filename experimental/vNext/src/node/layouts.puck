@@ -270,6 +270,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
 
 // Stack frame for iterative traversal of nested arrays, structs, and payload enums.
 struct Level { fields: Reader.Cursor key: [u8] type: u32 at: u32 left: u32 inner: u32 }
+// Walk over the leaves of a block. A payload enum yields its discriminant first and then its payload.
 struct Walk {
   types: [Type] text: [u8] block: [u8]
   levels: [Level; 17]

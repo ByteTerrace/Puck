@@ -218,7 +218,8 @@ fn launch(root: ptr, asked: &Asked) -> u32 {
   return run_node(l = &l, plays = &asked.plays)
 }
 
-// Advances trial attempts from 1 to 2 so crashes before startup are distinct from crashes inside the launcher.
+// Advances trial attempts from the selector's 1 to 2, so a trial that never got this far is told from one that did.
+// If the record cannot be written, attempts stays 1 and the trial may run once more.
 fn began(root: ptr, selected: [u8; 32]) {
   let r = stack(Records.Record)
   for attempt in 0..8 {

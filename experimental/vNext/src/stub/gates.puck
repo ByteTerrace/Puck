@@ -16,13 +16,13 @@ struct State {
 }
 cell state
 
-/// Stores the zeroed `table` address holding 64 closed gates.
+/// Starts with all 64 gates closed in the zero-filled page at `table`.
 export fn init(table: ptr) { State(address(state)).gates = table }
 
 fn gate_at(index: u32) -> ptr { return State(address(state)).gates + u64(index & 63) * size(Gate) }
 
-/// Dispatches a call through gate `index` (`0..=63`, masked to 6 bits) with arguments `a` through `f`. Returns `0` for
-/// void gates, or the gate's fallback value when closing, closed, or targeting null.
+/// Dispatches a call through gate `index` (masked to 6 bits) with arguments `a` through `f`. Returns the target's
+/// result (`0` for a class without one), or the gate's fallback value when closing, closed, or targeting null.
 export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
   let s = &State(address(state))
   let gate = &Gate(gate_at(index = index))

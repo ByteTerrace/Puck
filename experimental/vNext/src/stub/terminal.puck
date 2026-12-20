@@ -99,8 +99,8 @@ export fn refused() -> bool {
 /// Clears the recorded refusal line and player-facing explanation.
 export fn forget() { because(plain = "", line = "") }
 
-/// Returns `true` if exit `code` indicates a Windows NTSTATUS crash (`>= 0xC0000000`), excluding
-/// `STATUS_CONTROL_C_EXIT` (`0xC000013A`).
+/// Returns `true` if exit `code` says that the OS ended the program: an NTSTATUS `>= 0xC0000000` on Windows except
+/// `STATUS_CONTROL_C_EXIT` (`0xC000013A`), or `0xFFFFFFFF` after a signal on Linux.
 export fn crashed(code: u32) -> bool { return code >= 0xC0000000 and code != 0xC000013A }
 
 /// Displays a message box explaining exit `code` (player text, log path, and diagnostic detail), logs it, and clears
@@ -224,7 +224,8 @@ fn put_part(w: &Texts.Writer, text: [u8], from: u64, to: u64) {
   Texts.put(w = &w, text = part)
 }
 
-// Appends text (capped at 3,500 bytes) in one write so processes do not interleave; replaces store root with <game>.
+// Appends text (capped at 3,500 bytes) in one write so processes do not interleave. Replaces the store root with
+// <game>, because that path can contain the player's name.
 fn log_line(e: &Ending, text: [u8], ends: bool) {
   if e.log == 0 or (e.full and not ends) { return }
   if not ends {
@@ -287,7 +288,8 @@ export fn fits(root: [u8]) -> bool {
 }
 
 cell writing
-/// Writes `text` (plus an optional trailing newline) atomically under a mutex to stdout and the log file.
+/// Writes `text` to stdout and the log file under a mutex, so lines from different threads do not mix. With `newline`,
+/// the added newline is a second write to stdout.
 export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)

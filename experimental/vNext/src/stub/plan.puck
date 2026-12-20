@@ -37,8 +37,8 @@ fn text(r: &Texts.Cursor) -> [u8]? {
   return Texts.take(r = &r, count = u64(count))
 }
 
-/// Reads the next code entry from `r` into `code`. Returns `false` if truncated. Sets `code.image` empty when no image
-/// targets x86-64 (ISA id 1).
+/// Reads the next code entry from `r` into `code`. Returns `false` if there is none or it is truncated. Sets
+/// `code.image` empty when no image targets x86-64 (ISA id 1).
 export fn next_code(r: &Texts.Cursor, code: &Code) -> bool {
   let images = Texts.word(r = &r) else { return false }
   var rest = Texts.take(r = &r, count = u64(images) * 36) else { return false }
