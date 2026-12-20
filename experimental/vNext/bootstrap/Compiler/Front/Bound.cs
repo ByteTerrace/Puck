@@ -293,6 +293,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
     /// <summary>What its constants were worked out to, by the hash of the function that was run and what it was given: the next check asks here first.</summary>
+    /// <summary>Tells what was refused where no word of it was: nothing that does not check passes for what does. Null where every word was said.</summary>
+    public Action? Silent { get; set; }
     public Dictionary<(Digest Body, string Given), BigInteger[][]> Answers { get; set; } = [];
     /// <summary>The type that each decimal of its text was given, by where it stands.</summary>
     public Dictionary<Span, Ty> Decimals { get; } = [];
@@ -301,8 +303,6 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public FunctionSymbol? Begin { get; set; }
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
-    /// <summary>What is said of a migrate whose work is done: the module is built without it.</summary>
-    public Diagnostic? Spent { get; set; }
     public FunctionSymbol? Entry { get; set; }
     /// <summary>Each name in its code that an item, an import or the host declares.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];

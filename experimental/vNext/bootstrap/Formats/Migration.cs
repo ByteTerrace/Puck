@@ -298,8 +298,8 @@ public static class Derive {
             var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
             ctx.NullHandles(nd.Root, (int)nb.Offset, 1, 8);
-            if (ctx.NeedsCall) {
-                ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));
+            if (nb.Migrate != Block.None) {
+                ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));  // over what is derived
             }
         }
         for (var i = 0; i < old.Blocks.Count; i++) {
@@ -310,8 +310,20 @@ public static class Derive {
         return new Result(ops.ToArray(), dropped.ToArray());
     }
 
+    /// <summary>The fields of a state that nothing derives from the one before: what a migrate has to say.</summary>
+    public static IReadOnlySet<string> Open(LayoutDescriptor old, LayoutDescriptor next) {
+        var ctx = new Ctx([], "", true, next.Rule, false);
+        try {
+            ctx.Struct(old.Root, 0, next.Root, 0, "", []);
+        } catch (Refusal) {
+            // The composer tells that, where it has the world.
+        }
+        return ctx.Open;
+    }
+
     sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule, bool world) {
-        public bool NeedsCall { get; private set; }
+        /// <summary>The fields whose default stays until the instance's migrate assigns them.</summary>
+        public HashSet<string> Open { get; } = [];
         readonly List<(string Pool, uint Limit)> shrunk = [];
 
         static string Join(string path, string key) => path.Length == 0 ? key : $"{path}/{key}";
@@ -469,7 +481,7 @@ public static class Derive {
                 }
             }
             if (authored) {
-                NeedsCall = true;  // the instance's migrate assigns it; the default stays until then
+                Open.Add(path.Split('/')[0]);
                 return;
             }
             var whole = $"{instance}/{path}";
@@ -515,7 +527,7 @@ public static class Derive {
                         : $"'{v.Key}' has what '{alias}' held; write '{alias}' behind 'from', without brackets");
                 }
                 if (to.Of is not null && (v.Of is null || bare)) {
-                    NeedsCall |= authored && !to.Begins;  // the instance's migrate says it
+                    if (authored && !to.Begins) Open.Add(path.Split('/')[0]);
                     Said(to.Begins || authored, to, "=", $"'{Join(path, to.Key)}' holds {to.Of} now, and '{v.Key}' {(bare ? "goes without what it held" : "held nothing")}; say what it begins as, as in {to.Key}(... = 1)");
                 }
                 if (v.Of is not null && bare && $"{instance}/{Join(path, v.Key)}" is var gone && !dropped.Contains(gone)) {
