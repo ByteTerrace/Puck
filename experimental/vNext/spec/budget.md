@@ -1,7 +1,7 @@
 # Budget
 
-A world declares resource ceilings. The composer checks the CPU bytes needed across a switch and records operation
-counts and stack sizes. The reference arithmetic is `bootstrap/Formats/Budget.cs`.
+A world declares resource ceilings. The composer checks the CPU bytes needed across a switch and records
+times and stack sizes. The reference arithmetic is `bootstrap/Formats/Budget.cs`.
 
 ## 1. What a world declares
 
@@ -13,7 +13,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 |---|---|---|
 | `cpu` | §3's formula: swap overlap of arenas and present slots, `TickEnv`s, and 1 s of retained inputs | exact at compose (`BUD01`) |
 | `gpu` | what a frame program allocates | exact at compose (`BUD02`, §4) |
-| `tick @ profile` | tick time target | The composer counts operations (§2). |
+| `tick @ profile` | tick time target | The composer sums the time (§2). |
 | `frame @ profile` | frame time target | The composer counts CPU recording operations. |
 | `bake` | tiles in flight × tile bytes | Open: admit tiles in view order. |
 
@@ -24,7 +24,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 u64  cpu declared        u64  cpu need          (§3)
 u64  gpu declared        u64  gpu need          (§4)
-u64  tick ops            sum of scheduled instances' worst-path operation counts
+u64  tick time           sum of scheduled instances' worst-path picoseconds
 u64  frame ops           CPU frame-program recording operations
 u64  stack bytes         deepest proved entry-point stack (sizes worker stacks)
 u64  bake declared
@@ -37,15 +37,19 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entry's state declares `worlds: [T; N]`,
 `N` equals `max worlds` (`W011`). World plans with node limits or pools are refused (`BUD06`).
 
-**Tick operations.** After inlining, count one per result lane or lane stored. A carry, borrow or indirect call costs
-one in all. Constants, `prove`, vector construction, extraction, insertion and terminators cost zero. An `if` costs
-`1 + max(then, else)` and a loop `bound × (body + 2)`. A direct call costs one plus the local body's count or the
-imported count below. Foreign calls add only one. Sums and products within a function saturate at `u64.MAX`.
+**Tick time.** The picoseconds of the longest path through the code that runs, on the Steam Deck: each step by the table in
+`bootstrap/Compiler/Products/Cost.cs`, which says how it was measured, for each lane of its result or of what it stores. An `if` costs its test and
+its dearer arm, a loop `bound × (body + turn)`, a direct call its values and the local body's time or the imported time below. A foreign
+or indirect call costs its values alone. Sums and products saturate at `u64.MAX`. `puckc ask Pond.tick` gives the dearest lines.
+It is an estimate, and nothing is refused by it. It takes all memory as near, every branch as foreseen and steps as running side by side.
+On the Deck, warm, the steps that a world's ticks run come to 0.9 to 1.4 times what the ticks take (Moon 56 ns, Shoal 58, Court 109,
+Stroll 606), and to half of it for Slice (18 ns) and Marks (11), whose few steps wait for each other. A tick after the caches were
+emptied takes 0.8 to 1.7 us more, whatever its length; the time does not hold that.
 **Frame operations.** Count five commands per pass (begin, bind, push, draw, end).
 **Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee. Charge foreign and indirect
-calls 64 KiB. For both operations and stack, charge an imported Puck function `2^class`, where the interface rounds
-the count or declared ceiling up to a power of two (minimum 1).
-Open: calibrate ns/op per profile, check tick operations × ns/op against the target (`BUD03`) and measure GPU frame time.
+calls 64 KiB. For both time and stack, charge an imported Puck function `2^class`, where the interface rounds
+the cost or declared ceiling up to a power of two (minimum 1).
+Open: check the tick time against the target (`BUD03`), measure other profiles and GPU frame time.
 
 ## 3. The CPU need
 

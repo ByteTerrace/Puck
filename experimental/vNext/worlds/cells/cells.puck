@@ -1,0 +1,54 @@
+module Drift
+import Chance
+import Sorts
+import Zorder
+
+// 256 motes drift through a square. Each tick sorts them by the key of their cell, and a mote's colour is its place in that
+// order: so motes that are near each other have nearly one colour, and the squares of the keys show.
+struct Mote { pos: fixed64x2 in -1..=1 way: fixed64x2 in -0.01..=0.01 rank: u32 in 0..256 }
+state {
+  sea: stream
+  begun: bool = false
+  motes: [Mote; 256]
+  keys: [u64; 256]
+  ids: [u32; 256]
+  room: [u64; 256]
+  room_ids: [u32; 256]
+}
+fn drawn(word: u32) -> fixed64 in -1..=1 { return clamp(fixed64(word >> 15) / 65536 - 1, -1, 1) }
+
+tick {
+  if not begun {
+    for i in 0..256 {
+      motes[i].pos = (drawn(word = next(sea)), drawn(word = next(sea)))
+      motes[i].way = (drawn(word = next(sea)) * 0.005, drawn(word = next(sea)) * 0.005)
+    }
+    begun = true
+  }
+  for i in 0..256 {
+    let at = motes[i].pos + motes[i].way
+    if abs(at.x) > 1 { motes[i].way.x = -motes[i].way.x }
+    if abs(at.y) > 1 { motes[i].way.y = -motes[i].way.y }
+    motes[i].pos = clamp(at, -1, 1)
+    keys[i] = Zorder.key2(cell = (i32(floor(motes[i].pos.x * 32)), i32(floor(motes[i].pos.y * 32))))
+    ids[i] = i
+  }
+  let sorted = Sorts.by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
+  for i in 0..256 { motes[ids[i] & 255].rank = i }
+}
+
+pass motes_seen: graphics(screen, clear = (0.02, 0.02, 0.05, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let turns = float32(shown(motes[n].rank)) / 256
+    let ink = (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * shade_cos((turns, turns + 0.67, turns + 0.33))
+    return ((corner(i) * 0.03 + shown(motes[n].pos), 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = 256
+}
+
+world cells {
+  rate 60
+  Drift()
+  budget { cpu 256 KiB, gpu 1 MiB }
+}

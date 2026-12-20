@@ -104,6 +104,10 @@ export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path
 /// Makes a file that must not be there yet, to write it.
 export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
 
+/// Opens a file, made if it is not there, whose every write goes whole behind what it has by then, also from another
+/// program that has it open.
+export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80441, 420)) }
+
 /// Opens a file to read and to write over it where it lies, made if it is not there. Others may go on reading it.
 export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
 

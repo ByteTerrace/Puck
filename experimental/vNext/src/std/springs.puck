@@ -36,6 +36,11 @@ const finer: fixed64 = 65536  // 2^16
 // 2 pi * 2^46: a raw place has 16 bits behind the point, and an angle 62.
 const radians: i64 = i64((2 * Angles.pi) >> i128(Angles.pi_bits - 46))
 
+// The series below goes to its twentieth power, from the inside out: 1 / 20, 1 / 19 and so on to 1 / 2.
+const powers: u32 = 20
+fn part_of_one(n: i64 in 2..=20) -> unit64 { return unit_raw((raw(unit64(1)) + n / 2) / n) }
+const shares: [unit64; powers - 1] = [for i in 0..powers - 1 { part_of_one(n = i64(powers - i)) }]
+
 // With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
 // tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
 // method 1): nothing grows, whatever the arguments.
@@ -43,16 +48,15 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   let calm = 1 - bounce
   let drag = calm + calm
   // 2 pi * speed / hz, and 2 at most.
-  let angle = sat(raw(max(speed, 0.01)) * (radians / i64(hz)))
+  let a = unit_raw(sat(raw(max(speed, 0.01)) * (radians / i64(hz))))
   var x: unit64 = 1
   var y: unit64 = 0
-  for i in 0..19 {
-    let part = unit_raw(angle / (20 - i64(i)))
+  for i in 0..powers - 1 {
+    let part = a * shares[i]
     let next = part * (x - drag * y)
     x = 1 - part * y
     y = next
   }
-  let a = unit_raw(angle)
   let slope = x - drag * y
   let way = 1 - a * y
   let cross = a * slope

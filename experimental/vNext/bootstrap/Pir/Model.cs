@@ -44,8 +44,16 @@ public enum Stage { None, Vertex, Fragment, Compute }
 /// <summary>A region: a block with parameters, ending in its terminator (spec/pir.md §2).</summary>
 public sealed record Region(Seq<Value> Params, Seq<Instr> Body);
 
+/// <summary>A place in the source, for a person: it says nothing of what the code does, so all of them are equal.</summary>
+public readonly record struct Mark(int At) {
+    public bool Equals(Mark other) => true;
+    public override int GetHashCode() => 0;
+}
+
 /// <summary>An instruction. Each record is one operation; spec/pir.md §3 gives each its text form and meaning.</summary>
 public abstract record Instr {
+    /// <summary>The statement it was made for. Two that do the same are equal wherever they stand.</summary>
+    public Mark Mark { get; init; }
     /// <summary>The values this instruction defines.</summary>
     public virtual IEnumerable<Value> Defines => [];
     /// <summary>The values it uses, outside its regions.</summary>

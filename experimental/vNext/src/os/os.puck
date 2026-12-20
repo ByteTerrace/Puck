@@ -23,5 +23,5 @@ interface Os platform {
   /// Says when the window's display last refreshed, its cycle and whether that varies, as Pacer.Refresh has them; false
   /// where the system does not say. It waits for nothing: the frame thread asks before every frame.
   fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool
-  cost { operations 70368744177664, stack 512 KiB }
+  cost { picoseconds 4503599627370496, stack 512 KiB }
 }

@@ -231,11 +231,12 @@ public sealed partial class Selector {
     Range RangeOf(Value v) => constants.TryGetValue(v.Name, out var lanes) ? new(lanes.Min(), lanes.Max())
         : ranges.TryGetValue(v.Name, out var range) ? range : Range.Of(v.Type);
 
-    Operation.FixedFit FixedRange(Binary b) {
+    /// <summary>What is known of a fixed sum or product before it runs, which decides its code.</summary>
+    public static Operation.FixedFit Fits(Binary b, Func<Value, Range> of) {
         if (!b.Result.Type.IsFixed || b.Op is not (Arith.Add or Arith.Sub or Arith.Mul)) {
             return Operation.FixedFit.Check;
         }
-        var raw = Range.Arith(b.Op, RangeOf(b.A), RangeOf(b.B));
+        var raw = Range.Arith(b.Op, of(b.A), of(b.B));
         var limit = (BigInteger)Fixed.Max(b.Result.Type.Kind);
         var least = (BigInteger)Fixed.Least(b.Result.Type.Kind);
         if (b.Op == Arith.Mul) {
@@ -515,7 +516,7 @@ public sealed partial class Selector {
             }
             case Binary b: {
                 var (x, y, d) = (Of(b.A), Of(b.B), Define(b.Result));
-                var fits = FixedRange(b);
+                var fits = Fits(b, RangeOf);
                 Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Fits = fits, From = Types.Mixed(b.A.Type, b.B.Type) ? Kind.Unit64 : b.Result.Type.Kind, Kind = b.Result.Type.Kind });
                 break;
             }

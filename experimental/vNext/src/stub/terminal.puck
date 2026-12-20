@@ -5,6 +5,7 @@ import Cas
 import Cpu
 import Os
 import Texts
+import Views
 
 /// Says in a message box what this system lacks of what Puck needs, if it does.
 export fn lacks() -> bool {
@@ -20,15 +21,226 @@ export fn lacks() -> bool {
   return true
 }
 
-/// Says why the game ended, in a message box where there is no console.
-export fn say_end(why: [u8]) {
+// What the player is told when this program ends for a reason: the last line that began with "refused", and the plain words for it. And the
+// log, with the store's path, which names the player where it lies in their folder and so never goes into it.
+struct Ending {
+  line: [u8; 1024] line_used: u64 unfinished: bool
+  plain: [u8; 2048] plain_used: u64
+  log: u64 full: bool root: [u8; 512] root_used: u64
+}
+cell ending
+
+fn ours() -> [u8] {
+  return "This release of Puck has a fault. It is ours, not yours, and a newer release may mend it: start the game again later.\n"
+}
+
+/// Plain words for `explain`: files of the game that are neither here nor to be had.
+export fn no_files() -> [u8] {
+  return "Some of the game's files are missing or damaged, and its server could not be reached or did not have them.\nCheck your connection and start the game again.\n"
+}
+
+/// And where the system gave no memory.
+export fn no_memory() -> [u8] {
+  return "This device has no memory left for the game. Close other programs and start it again.\n"
+}
+
+fn no_disk() -> [u8] {
+  return "The game could not read or write its own files.\nMake sure that the disk is not full and that no other program holds them, and start the game again.\n"
+}
+
+fn ending_at() -> ptr {
+  if load(ptr, address(ending)) == null { store(ptr, address(ending), Os.reserve(bytes = size(Ending))) }
+  return load(ptr, address(ending))
+}
+
+// Adds what fits, and gives how much is there then.
+fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
   let w = stack(Texts.Writer)
-  w.to = stack([u8; 1200])
-  Texts.put(w = &w, text = "Puck had to end: ")
-  Texts.put(w = &w, text = why)
-  Texts.put(w = &w, text = "\n")
+  w.to = to
+  w.used = used
+  Texts.put(w = &w, text = text[0..min(length(text), sat(length(to) - used))])
+  return w.used
+}
+
+/// Gives the plain words for the refusal that was said last, for the player to read if this program ends with it.
+export fn explain(text: [u8]) {
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
+  e.plain_used = append(to = &e.plain, used = 0, text = text)
+}
+
+/// Gives both: the plain words, and the line for us behind them.
+export fn because(plain: [u8], line: [u8]) {
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
+  e.line_used = append(to = &e.line, used = 0, text = line)
+  e.unfinished = false
+  e.plain_used = append(to = &e.plain, used = 0, text = plain)
+}
+
+/// Whether this program refused something since `forget`.
+export fn refused() -> bool {
+  let at = ending_at()
+  return at != null and Ending(at).line_used > 0
+}
+
+/// Takes the last refusal as dealt with.
+export fn forget() { because(plain = "", line = "") }
+
+/// Whether a program that ended with that number was ended by the system, and not by its own will or with Ctrl+C.
+export fn crashed(code: u32) -> bool { return code >= 0xC0000000 and code != 0xC000013A }
+
+/// Tells the player why the game ends, in a message box where there is no console: in plain words, then where the log
+/// is, and last the line that is for us.
+export fn tell_end(code: u32) {
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 4096])
+  let line = e.line[0..e.line_used] else { return }
+  let plain = e.plain[0..e.plain_used] else { return }
+  if code == 3 {
+    Texts.put(w = &w, text = "Puck is already running, and has your game open in its other window.\n")
+  } else if crashed(code = code) {
+    Texts.put(
+      w = &w,
+      text = "Puck stopped by itself. That is a fault of ours.\nYour game is saved about once a minute, so little of it is lost. Start it again.\n",
+    )
+  } else {
+    Texts.put(w = &w, text = "Puck had to stop.\n")
+    if length(plain) == 0 { Texts.put(w = &w, text = ours()) }
+    Texts.put(w = &w, text = plain)
+  }
+  let told = w.to[0..w.used] else { return }
+  log_line(e = &e, text = told, ends = true)
+  if e.log != 0 and code != 3 {
+    Texts.put(w = &w, text = "\nIf it keeps happening, send us the file log.txt. It is in the game's folder, ")
+    Texts.put(w = &w, text = e.root[0..min(e.root_used, 512)])
+    Texts.put(w = &w, text = "\n")
+  }
+  if length(line) > 0 {
+    Texts.put(w = &w, text = "\n(")
+    Texts.put(w = &w, text = line)
+    Texts.put(w = &w, text = ")\n")
+  } else if code != 3 {
+    Texts.put(w = &w, text = "\n(0x")
+    let bytes = stack([u8; 4])
+    for i in 0..4 { bytes[i] = u8((code >> u32(24 - i * 8)) & 255) }
+    Texts.put_hex(w = &w, bytes = bytes)
+    Texts.put(w = &w, text = ")\n")
+  }
   let text = w.to[0..w.used] else { return }
+  forget()
   Os.report(text = text)
+}
+
+/// Joins the store as `Cas.enter` does, and from then on keeps what is said in its log, under a line with `who` and the
+/// time. False when the disk is not fit for saves, which is then the refusal.
+export fn enter(root: ptr, create: bool, who: [u8]) -> bool {
+  let entered = Cas.enter(root = root, create = create)
+  if entered == Cas.Entered.good {
+    open_log(root = root)
+    let w = stack(Texts.Writer)
+    w.to = stack([u8; 256])
+    Texts.put(w = &w, text = "\n")
+    Texts.put(w = &w, text = who)
+    Texts.put(w = &w, text = " starts, ")
+    Texts.put_number(w = &w, value = Os.unix_seconds())
+    Texts.put(w = &w, text = " seconds after 1970 began\n")
+    let text = w.to[0..w.used] else { return true }
+    note(text = text)
+    return true
+  }
+  if entered == Cas.Entered.unsynced {
+    say(text = "refused: this disk does not sync a directory\n")
+    explain(
+      text = """
+      Puck cannot save safely in this folder. A power loss could undo your saves.
+      Move the whole game folder to your device's internal storage and start the game there.
+
+      """,
+    )
+    return false
+  }
+  say(text = "refused: this disk does not lock files\n")
+  explain(
+    text = """
+    Puck could not lock files to protect your saves. Try again.
+    If this keeps happening, move the whole game folder to your device's internal storage and start the game there.
+
+    """,
+  )
+  return false
+}
+
+// What the log may have: above the first it is put aside as a run starts, in place of the one put aside before, and above the second only
+// how a run ended still goes in. So the two files have half a MiB at most, and the last few dozen runs.
+const log_aside: u64 = 131072
+const log_most: u64 = 262144
+
+fn open_log(root: ptr) {
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
+  e.root_used = append(to = &e.root, used = 0, text = Bytes.given(p = root))
+  let path = Cas.path_of(root = root, after = "/log.txt", name = "", out = stack([u8; 1024]))
+  e.log = Os.open_append(path = path)
+  if e.log == 0 { return }
+  let there = Os.file_size(file = e.log) else { return }
+  if there <= log_aside { return }
+  Os.close(file = e.log)
+  Os.rename(from = path, to = Cas.path_of(root = root, after = "/log-before.txt", name = "", out = stack([u8; 1024])))
+  e.log = Os.open_append(path = path)
+}
+
+/// Puts a line into the log alone.
+export fn note(text: [u8]) {
+  let at = ending_at()
+  if at != null { log_line(e = &Ending(at), text = text, ends = false) }
+}
+
+fn is_letter(c: u8) -> bool {
+  return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c >= 128
+}
+
+fn put_part(w: &Texts.Writer, text: [u8], from: u64, to: u64) {
+  let part = text[from..to] else { return }
+  Texts.put(w = &w, text = part)
+}
+
+// One append, so lines of several programs do not mix. The store's path is written <game>.
+fn log_line(e: &Ending, text: [u8], ends: bool) {
+  if e.log == 0 or (e.full and not ends) { return }
+  if not ends {
+    let there = Os.file_size(file = e.log) else { return }
+    if there >= log_most {
+      e.full = true
+      return
+    }
+  }
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 8192])
+  let rest = text[0..min(length(text), 3500)]
+  let root = e.root[0..min(e.root_used, 512)]
+  var from: u64 = 0
+  for i in 0..length(rest) bound 3501 {
+    if i < from or length(root) < 2 { continue }
+    let here = rest[i..i + length(root)] else { break }
+    if not Views.equal(a = here, b = root) { continue }
+    if i > 0 and is_letter(c = rest[i - 1]) { continue }
+    let behind = rest[i + length(root)..] else { break }
+    if length(behind) > 0 and is_letter(c = behind[0]) { continue }
+    put_part(w = &w, text = rest, from = from, to = i)
+    Texts.put(w = &w, text = "<game>")
+    from = i + length(root)
+  }
+  put_part(w = &w, text = rest, from = from, to = length(rest))
+  if length(text) > 3500 { Texts.put(w = &w, text = " ...\n") }
+  let line = w.to[0..w.used] else { return }
+  Os.write(file = e.log, bytes = line)
 }
 
 /// Whether the program was given an argument of that number; its first is 1.
@@ -71,7 +283,29 @@ export fn write(text: [u8], newline: bool) {
   }
   Os.out(text = text)
   if newline { Os.out(text = "\n") }
+  remember(text = text, newline = newline)
   if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
+}
+
+// Keeps a refusal, which may come in several parts, and has the log keep every line.
+fn remember(text: [u8], newline: bool) {
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
+  let n = length(text)
+  if n >= 7 and Views.equal(a = text[0..7], b = "refused") {
+    e.line_used = 0
+    e.plain_used = 0
+    e.unfinished = true
+  }
+  let whole = newline or (n > 0 and text[n - 1] == 10)
+  if e.unfinished {
+    let part = text[0..if whole and not newline then sat(n - 1) else n] else { return }
+    e.line_used = append(to = &e.line, used = e.line_used, text = part)
+    e.unfinished = not whole
+  }
+  log_line(e = &e, text = text, ends = false)
+  if newline { log_line(e = &e, text = "\n", ends = false) }
 }
 
 export fn say(text: [u8]) { write(text = text, newline = false) }
@@ -117,4 +351,5 @@ export fn say_failure(text: [u8], after: [u8]) {
   }
   Texts.put(w = &w, text = after)
   say_written(w = &w)
+  if length(why) > 0 { explain(text = no_disk()) }
 }
