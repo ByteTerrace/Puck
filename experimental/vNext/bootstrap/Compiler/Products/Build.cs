@@ -34,7 +34,7 @@ public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend 
 public sealed record ModuleProduct(string Name, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
     uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports) {
     /// <summary>Assembled machine code used by the composer to estimate tick duration and stack usage.</summary>
-    internal X64.MachineCode? Machine { get => field ??= LateMachine?.Invoke(); init; }
+    public X64.MachineCode? Machine { get => field ??= LateMachine?.Invoke(); init; }
     // Products loaded from the shelf populate these lazily on demand.
     internal Func<X64.MachineCode>? LateMachine { get; init; }
     internal Func<Module>? LatePir { get; init; }

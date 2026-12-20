@@ -7,6 +7,8 @@ public enum Uses {
     CarryIn = 2048, CarryOut = 4096, FlagsIn = 8192, FlagsOut = 16384, RegVector = 32768, RmVector = 65536, Vectors = RegVector | RmVector,
     /// <summary>High half of a widening product (<c>rdx</c>/<c>reg</c>) is ready one cycle after the low half.</summary>
     Later = 131072,
+    /// <summary>Writes <c>rcx</c> and <c>rbx</c> without naming them (<c>cpuid</c>).</summary>
+    CxOut = 262144, BxOut = 524288,
     Sets = CarryOut | FlagsOut, Changes = RmIn | RmOut | Sets,
 }
 
@@ -70,8 +72,9 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
             }
         }
         var bytes = (map, opcode) switch {
+            // Of the 0xF6 and 0xF7 group only /0 and /1 (test) take an immediate; not, neg, mul, imul, div and idiv take none.
+            (0, 0xF6 or 0xF7) when (reg & 7) >= 2 => 0,
             (0, 0x80 or 0x83 or 0x6B or 0xC1 or 0xEB or >= 0x70 and < 0x80) or (0, 0xF6) => 1,
-            (0, 0xF7) when (reg & 7) != 0 => 0,
             (0, 0x81 or 0x69 or 0xC7 or 0xF7 or 0xE8 or 0xE9) or (1, >= 0x80 and < 0x90) => 4,
             (0, >= 0xB8 and < 0xC0) => wide ? 8 : 4,
             (1, 0x70 or 0x72 or 0x73 or 0xC6 or 0xBA or 0xA4 or 0xAC) or (3, _) => 1,
@@ -131,7 +134,7 @@ public sealed class Zen2 {
         (0, >= 0x70 and < 0x80) or (1, >= 0x80 and < 0x90) => new(1, Jumps, Condition(i.Opcode)),
         (0, 0x90 or 0xCC) or (1, 0x1F or 0xB9) => new(0, 0, Uses.None),
         (1, 0x01) => new(40, Alu, Uses.CxIn | Uses.AxOut | Uses.DxOut, 40),
-        (1, 0xA2) => new(126, Alu, Uses.AxIn | Uses.CxIn | Uses.AxOut | Uses.DxOut, 126),
+        (1, 0xA2) => new(126, Alu, Uses.AxIn | Uses.CxIn | Uses.AxOut | Uses.BxOut | Uses.CxOut | Uses.DxOut, 126),
         (1, 0xAE) => new(8, F01, Uses.None, 8),
         (1, 0xA4 or 0xAC) => new(3, Two, Uses.RegIn | Uses.Changes, 3, 10),
         (1, 0xAF) => new(3, One, Both | Set),
@@ -403,6 +406,8 @@ public sealed class Zen2 {
         Out(Uses.RmOut, rm, done, i.Memory);
         Out(Uses.AxOut, 0, done);
         Out(Uses.DxOut, 2, whole);
+        Out(Uses.CxOut, 1, done);
+        Out(Uses.BxOut, 3, done);
         Out(Uses.CarryOut, Carry, done);
         Out(Uses.FlagsOut, Flags, done);
         Known.Run(i, uses);
