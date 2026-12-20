@@ -163,7 +163,7 @@ public sealed partial class Checker {
                 case Literal or Read:
                     return x;
                 // A `sum` in a lane: what it kept goes first, and its formula stays whole. A name for it would round.
-                case Sequence q when q.First.All(s => s is Store or Branch):
+                case Sequence q when q.First.All(s => s is Store or Branch or Puck.Compiler.Declare):
                     to.AddRange(q.First);
                     return Go(q.Then, to);
                 case MemoryRead m when !keeps && Still(m.At):

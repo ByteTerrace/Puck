@@ -2112,7 +2112,7 @@ public sealed partial class Checker {
             case Apply { Op: UnaryOp.Not } n:
                 Narrow(n.A, !truth);
                 break;
-            case Sequence q when q.First.All(s => s is Store or Branch):  // Values kept for `all` and `any`.
+            case Sequence q when q.First.All(s => s is Store or Branch or Puck.Compiler.Declare):  // Values kept for `all` and `any`.
                 Narrow(q.Then, truth);
                 break;
             case Lanewise l:
