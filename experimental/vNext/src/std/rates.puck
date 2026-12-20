@@ -63,11 +63,6 @@ example {
   a.rest.x == 16 and a.rest.y == -16
 }
 
-// Somebody walks, drives or flies at up to 50 m/s, and the rate is what the tick before gave.
-usual(speed: fixed64x2 in -50..=50) {
-  step2(rate = step2(rate = Rate2(), per_second = speed, hz = 60), per_second = speed, hz = 60)
-}
-
 /// Advances 3D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate3` and
 /// add its `step` to the tracked vector.
 export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..) -> Rate3 {

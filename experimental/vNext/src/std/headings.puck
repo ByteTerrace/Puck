@@ -35,9 +35,6 @@ every(a: unit64, b: unit64) {
   abs(h.x - both.x) < tolerance and abs(h.y - both.y) < tolerance
 }
 
-// A hand turns on an arm that turns.
-usual(s: unit64 in -1..=1, t: unit64 in -1..=1) { join(a = about(turns = s), b = about(turns = t)) }
-
 /// Rotates 2D vector `v` by unit heading `h`.
 export fn turn(h: unit(T)x2, v: Tx2) -> Tx2 where T in fixed64, float32 {
   return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y)
@@ -65,6 +62,3 @@ example {
   let h = between(a = (2, 0), b = (0, 7)) else { return }
   h.x == 0 and h.y == 1
 }
-
-// How far must somebody turn who looks along `a`, to look along `b`?
-usual(a: fixed64x2 in -50..=50, b: fixed64x2 in -50..=50) { between(a = a, b = b) }

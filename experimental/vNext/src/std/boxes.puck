@@ -16,9 +16,6 @@ export fn around(center: fixed64xN, half: fixed64xN) -> Box(N) where N in 2..=3 
 /// Returns `true` if box `of` is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty(of: Box(N)) -> bool where N in 2..=3 { return any(of.least > of.greatest) }
 
-// Two boxes were cut: is anything left? Here three in ten are empty.
-usual(at: fixed64x2 in -50..=50, size: fixed64x2 in -1..=5) { is_empty(of = Box(least = at, greatest = at + size)) }
-
 /// Returns `true` if boxes `a` and `b` share at least one point (inclusive of boundaries).
 export fn overlap(a: Box(N), b: Box(N)) -> bool where N in 2..=3 {
   return not is_empty(of = Box(least = max(a.least, b.least), greatest = min(a.greatest, b.greatest)))

@@ -117,8 +117,3 @@ example {
   hash2(seed = 0, x = 0, y = 0) == 2611992518
   hash2(seed = 3, x = -1, y = 2) == 1398477850
 }
-
-// Noise asks for the four corners of a cell, in four lanes.
-usual(seed: u32, x: i32, y: i32) {
-  hash2(seed = seed, x = (x, wrap(x + 1), x, wrap(x + 1)), y = (y, y, wrap(y + 1), wrap(y + 1)))
-}
