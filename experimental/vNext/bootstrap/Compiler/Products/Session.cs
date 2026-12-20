@@ -195,7 +195,16 @@ public sealed class Session(Shelf? shelf = null) {
             var world = stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds));
             if (compose && !errors.Any && !d.Any) {
                 var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
-                if (stages.Run("compose", () => Composer.Compose(world, products, old, d, Cuts)) is { } plan) {
+                // Each instance has its module's code, with the numbers in it that the world gives it.
+                var made = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
+                foreach (var i in world.Instances) {
+                    try {
+                        made.Add(i.Key, Given(i, products[i.Module]));
+                    } catch (Refusal no) {
+                        d.Add(no.Code, world.Source, i.Span, no.Text);
+                    }
+                }
+                if (!d.Any && stages.Run("compose", () => Composer.Compose(world, products, made, old, d, Cuts)) is { } plan) {
                     planned.Add(plan);
                 }
             }
@@ -204,6 +213,15 @@ public sealed class Session(Shelf? shelf = null) {
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
         var said = Diagnostic.Once(Placed(errors).Concat(Placed(words))).ToLookup(d => errors.All.Contains(d with { Also = [] }));
         return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
+    }
+
+    /// <summary>How each module is made again with other numbers, as the last compile saw it.</summary>
+    readonly Dictionary<string, Func<ModuleProduct, Seq<Seq<UInt128>>, string, ModuleProduct>> versions = new(StringComparer.Ordinal);
+
+    /// <summary>The module as this instance has it: the same one for all that are given the same, also where one leaves out what another writes.</summary>
+    ModuleProduct Given(InstanceSymbol i, ModuleProduct p) {
+        var numbers = i.Given.Zip(p.Interface.Numbers, (given, number) => given ?? number.Values).ToArray();
+        return numbers.SequenceEqual(p.Interface.Numbers.Select(n => n.Values)) ? p : versions[p.Name](p, numbers, i.Key);
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
@@ -276,6 +294,7 @@ public sealed class Session(Shelf? shelf = null) {
         if (settled) {
             from.Add(("migrated", Digest.Zero));
         }
+        versions[name] = Version;
         var key = Builder.Key(default, text, from);
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Asked)) {
             return Standing(known);
@@ -327,6 +346,33 @@ public sealed class Session(Shelf? shelf = null) {
         }
         return Used(Shown(product));
 
+        // The module was checked for every number that may be given. To make code it is read once more with these as constants, since a formula is as short as
+        // what is known of its parts. What that would refuse is none of the author's: then the code of the first check does, with the numbers in it.
+        ModuleSymbol With(ModuleSymbol of, Seq<Seq<UInt128>>? numbers) {
+            if (of.Numbers.Count == 0) {
+                return of;
+            }
+            var refused = new Diagnostics();
+            var known = stages.Run("check", () => Checker.Check(syntax, refused, imports, previous, platforms, failed, names, settled: settled, below: below, answers: of.Answers,
+                given: numbers ?? of.Numbers.Select(n => n.Start ?? Checker.Least(n.Variable.Type)).ToArray()));
+            return refused.Any ? of : known;
+        }
+
+        // Only the machine code is another, the shaders and the image.
+        ModuleProduct Version(ModuleProduct p, Seq<Seq<UInt128>> numbers, string instance) {
+            var key = Builder.Key(default, p.BuildKey, [("given", Bodies.Hash(string.Join(' ', numbers.Select(n => string.Join(',', n)))))]);
+            if (!built.Remove(key, out var made) && shelf?.Take("module", key) is { } kept && Records.Product(kept, _ => true) is { } taken) {
+                made = Builder.Coded(taken with { TextKey = key, Migrated = p.Migrated }, below, stages, shelf);
+            }
+            if (made is null) {
+                made = Builder.Build(With(p.Symbol!, numbers), imports, stages, implemented, below, p, shelf, numbers) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
+                shelf?.Keep("module", key, () => Records.Of(made));
+                if (instance != name || !rebuilt.Contains(name)) rebuilt.Add(instance == name ? name : $"{name} of {instance}");
+            }
+            built.Add(key, made);
+            return made;
+        }
+
         // What was checked is right while all that it asked has the answer that it had.
         bool Holds(IReadOnlyList<(string, Digest)> asked) => asked.All(q => Doors.Holds(q, imports, names, below));
 
@@ -339,7 +385,7 @@ public sealed class Session(Shelf? shelf = null) {
         // What was made before stands wherever the functions that it was made from do.
         ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
-                var made = Builder.Build(of, imports, stages, implemented, below, before, shelf);
+                var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf) with { Symbol = of };
                 var calls = Doors.Calls(of, imports, below);
                 Changed(made, before);
                 made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls)) };

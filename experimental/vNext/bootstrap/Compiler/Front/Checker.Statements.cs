@@ -839,6 +839,7 @@ public sealed partial class Checker {
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input when v.Type is Ty.Owner o => $"only '{o.Module}' writes its state; ask one of its functions",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
+                VariableKind.Number => $"'{name}' is what the world gives this instance, and stays what it is; keep in state what changes",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
             return null;

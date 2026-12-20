@@ -271,6 +271,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         var names = string.Join(", ", changed.Select(c => Path.GetRelativePath(root, c).Replace('\\', '/')));
         var inputs = sources.Values.ToList();
         if (seen == 0 && publish is null) {
+            log("warming up for some seconds, so that the saves after it are quick");
             stages.Run("warm", () => {
                 for (var i = 0; i < 30; i++) new Session().Compile(inputs, true);
                 return new Trials().Try(new Session().Compile(inputs, true)).Count;
