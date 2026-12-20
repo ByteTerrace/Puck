@@ -155,23 +155,6 @@ example {
 
 // ---- factorization
 
-fn common(a: u64, b: u64) -> u64 {
-  // Binary GCD for arbitrary a and odd b (Stein, 1967).
-  if a == 0 { return b }
-  var x = a >> min(tzcnt(a), 63)
-  var y = b
-  while x != y bound 128 {
-    if x > y {
-      x = wrap(x - y)
-      x = x >> min(tzcnt(x), 63)
-    } else {
-      y = wrap(y - x)
-      y = y >> min(tzcnt(y), 63)
-    }
-  }
-  return x
-}
-
 fn apart(a: u64, b: u64) -> u64 { return wrap(max(a, b) - min(a, b)) }
 
 // Pollard rho step: (x^2 + c) mod n in Montgomery form.
@@ -196,13 +179,13 @@ fn divisor(n: u64) -> u64 {
         runs = next(x = runs, c = c, n = n, inverse = inverse)
         all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
       }
-      if common(a = all, b = n) != 1 { break }
+      if Wholes.gcd(a = all, b = n) != 1 { break }
       if popcount(i + 1) == 1 { waits = runs }
     }
     // Replay the saved batch one step at a time to isolate a factor.
     for k in 0..128 {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
-      let found = common(a = apart(a = waits, b = kept), b = n)
+      let found = Wholes.gcd(a = apart(a = waits, b = kept), b = n)
       if found != 1 {
         if found != n { return found }
         break
