@@ -108,7 +108,7 @@ every(x: T) {
 }
 
 /// The lowest bit that is set, alone, or 0 for 0.
-export fn lowest_bit(x: T) -> T where T in unsigned { return x & wrap(0 - x) }
+export fn lowest_bit(x: T) -> T in 0..=x where T in unsigned { return x & wrap(0 - x) }
 
 every(x: T) {
   let bit = lowest_bit(x = x)

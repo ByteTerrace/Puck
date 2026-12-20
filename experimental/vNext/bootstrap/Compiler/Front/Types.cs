@@ -21,6 +21,8 @@ public abstract record Ty {
     public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
         public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
         public Plain Lane => new(Type.Element, Limits);
+        /// <summary>Whether it is one whole number.</summary>
+        public bool IsWhole => Type is { IsInt: true, IsVector: false };
     }
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;

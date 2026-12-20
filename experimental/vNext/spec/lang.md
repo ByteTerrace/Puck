@@ -105,7 +105,8 @@ Omitted ends use the lane limit, as in `hz: u32 in 1..`.
 Each read carries its declared bounds. Prove writes, arguments and returns
 after [rounding](arithmetic.md#1-notation) or handle failure with §11's `else`.
 An empty range is invalid. Read-only views accept tighter element bounds.
-A `u64` result may be bounded by a `u64` parameter or a view's length.
+A whole number as a result may be bounded by a parameter of its type, as in
+`fn floor_modulo(a: T, b: T in 1..) -> T in 0..b`, and a `u64` also by a view's length.
 For `u64 in 0..length(items)?`, a present result indexes the caller's view.
 Writable views and references require identical bounds. Atomics, `load` and
 `store` use unrestricted words. Raw and foreign code must maintain bounds.
@@ -125,7 +126,7 @@ It is a lowest and a highest number, and may leave out zero.
 |---|---|
 | number | itself |
 | name | that of the value it was last given, or its declared one |
-| field, element, result of a call | the declared one, else the type's |
+| field, element, result of a call | the declared one, else the type's; a result bounded by a parameter ends where what the call gives for it does |
 | `a + b`, `a - b`, `a * b`, `a << n`, `a >> n`, `a / b` | from the least to the greatest of what the four pairs of ends give |
 | `a / b`, with zero left out between `b`'s ends | for whole numbers no farther from zero than `a`, and from zero where neither is negative; for fixed ones the type's |
 | `a % b` | on `a`'s side of zero, no farther than `a` and nearer than `b`'s farther end |
@@ -484,11 +485,15 @@ vectors, enums or sets.
 ### Proofs and lifetimes
 
 In addition to [ranges](#ranges), the checker tracks `a + k <= b` between
-named `u64` values, including lengths of named views. Bind memory reads
+names of whole numbers, including lengths of named views. Bind memory reads
 and conversions before comparing them.
 
 - Comparisons establish both branches. `let x = y + k` gives only
   `x <= y + k`. A bound by `min(y, z)` bounds by both operands.
+- With `a` and `b` not below zero, `a / b`, `a % b`, `a >> n`, `a & b` and `a - b` are
+  at most `a`. `a % b` is less than `b`, and `a & b` at most `b`. `max(a, b)` is at most
+  what both are.
+- `a - b` of an unsigned type needs no more proof where `b <= a` is known.
 - `for k in 0..n / 64` gives `k * 64 + 64 <= n`, so that `v[k * 64..k * 64 + 64]`
   needs no question where `n` is `length(v)`. The same holds for `(n - 1) / 64` and
   for other constants.

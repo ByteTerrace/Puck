@@ -662,7 +662,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
 
     static bool IsLength(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0].Text == "length" && ArgumentsOf(s) is [_];
 
-    /// <summary><c>u64 in 0..length(items)</c> and <c>u64 in 0..n</c>: a result that ends at a parameter of its own function. Null where it is any other type.</summary>
+    /// <summary><c>u64 in 0..length(items)</c> and <c>u32 in 0..n</c>: a result that ends at a parameter of its own function. Null where it is any other type.</summary>
     Ty? Ended(FunctionSymbol f, Syntax s) {
         if (s.Kind != SyntaxKind.RangedType || s.Nodes is not [var number, var first, var last]) {
             return null;
@@ -673,15 +673,16 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         if (at < 0 || constants.ContainsKey(named.Text)) {
             return null;
         }
-        if (Type(number) != Ty.U64 || (length ? f.Parameters[at].Type is not Ty.View { Count: null } : f.Parameters[at].Type != Ty.U64)) {
-            Error("T035", s.Span, $"a result ends at a parameter as a u64, at one that is a u64 itself or at the length of a view [T]; {named.Text} is {f.Parameters[at].Type}", Stand(s.Span, number.Text));
+        if (Type(number) is not Ty.Plain { IsWhole: true } type || (length ? type != Ty.U64 || f.Parameters[at].Type is not Ty.View { Count: null } : f.Parameters[at].Type.Pir != type.Type)) {
+            Error("T035", s.Span, $"a result that is a whole number ends at a parameter of the same type, and a u64 also at the length of a view [T]; {named.Text} is {f.Parameters[at].Type}", Stand(s.Span, number.Text));
             return Ty.Unknown;
         }
-        if (ConstantExpression(first, Ty.U64, "a range end") is not Literal { Type.IsUnknown: false } low) {
+        if (ConstantExpression(first, type, "a range end") is not Literal { Type.IsUnknown: false } low) {
             return Ty.Unknown;
         }
         f.End = new((byte)at, length, (byte)(s.Token(TokenKind.Inclusive) is null ? 1 : 0));
-        return low.Range.Low.IsZero ? Ty.U64 : new Ty.Plain(PType.Of(Kind.U64), new Bounds(low.Range.Low, ulong.MaxValue) { Written = $" in {first.Text}.." });
+        var all = Range.Of(type.Type);
+        return low.Range.Low == all.Low ? type : new Ty.Plain(type.Type, new Bounds(low.Range.Low, all.High) { Written = $" in {first.Text}.." });
     }
 
     internal static Syntax? ResultNode(Syntax s) =>

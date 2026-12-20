@@ -1227,18 +1227,19 @@ public sealed partial class Checker {
         var stop = EndOf(end);
         if (Proves(value, end.More, stop)) return value;
         var low = result.Domain.Low;
-        var room = Proves(Number(low), end.More, stop);
+        var room = Proves(Constant(new Ty.Plain(result.Pir!), low), end.More, stop);
         if (room && ShortClamp(Ungroup(node))) {
-            var high = end.More == 0 ? stop : new Operate(Ty.U64, Arith.Sub, Mode.Proved, stop, Number(1)) {
+            var type = new Ty.Plain(result.Pir!);
+            var high = end.More == 0 ? stop : new Operate(type, Arith.Sub, Mode.Proved, stop, Constant(type, 1)) {
                 Range = new(low, stop.Range.High - 1),
             };
-            return new Operate(Ty.U64, Arith.Min, Mode.Proved, value, high) { Range = Range.Arith(Arith.Min, value.Range, high.Range) };
+            return new Operate(type, Arith.Min, Mode.Proved, value, high) { Range = Range.Arith(Arith.Min, value.Range, high.Range) };
         }
         var name = current.Parameters[end.Parameter].Name;
         var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
         var advice = room ? "use clamp(...) or guard the return with if and else" : "the range may be empty, guard the return with if and else first";
         return Bad("R015", node.Span, $"this result is not proved to fit (proved: {value.Range.Low} to {value.Range.High}, promised: {low} to {last}) — {advice}",
-            room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, "u64"));
+            room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, $"{new Ty.Plain(result.Pir!)}"));
     }
 
     Statement? Give(Syntax s, Ty result) {
