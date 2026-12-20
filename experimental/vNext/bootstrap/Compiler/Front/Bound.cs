@@ -64,9 +64,9 @@ public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Exp
 }
 public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op != UnaryOp.Sqrt && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
 public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
-/// <summary>Short-circuit <c>and</c> or <c>or</c>. Lowering may evaluate a safe right operand eagerly.</summary>
 /// <summary>A comparison of vectors that must hold in every lane, or in one. <paramref name="Each"/> is the lanes' comparisons joined.</summary>
 public sealed record Lanewise(bool All, Cmp Op, Expr A, Expr B, Expr Each) : Expr(Ty.Bool) { public override bool Eager => Each.Eager; }
+/// <summary>Short-circuit <c>and</c> or <c>or</c>. Lowering may evaluate a safe right operand eagerly.</summary>
 public sealed record Logic(bool And, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
 public sealed record Choose(Ty Type, Expr Condition, Expr A, Expr B) : Expr(Type) { public override bool Eager => Condition.Eager && A.Eager && B.Eager; }
 public sealed record Limit(Ty Type, Expr X, Expr Low, Expr High) : Expr(Type) { public override bool Eager => X.Eager && Low is Literal && High is Literal; }
