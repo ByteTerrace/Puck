@@ -461,6 +461,9 @@ public sealed partial class Checker {
         _ => Bare.Typed,
     };
 
+    /// <summary>Whether a decimal stands among bare numbers: a vector of whole ones has none.</summary>
+    static bool Divided(Syntax s) => s.Kind == SyntaxKind.Number ? Numbers(s) == Bare.Fraction : Numbers(s) == Bare.Fraction && s.Nodes.Any(Divided);
+
     static bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
 
     /// <summary>The parts of an expression that have one number type with it, or null where it has none but its own.</summary>
@@ -472,9 +475,13 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    /// <summary>Whether a bare number multiplies what has a type: then the product of it and a unit64 is a fixed64 where one is wanted.</summary>
-    static bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
-        && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && parts.Any(Flexible) && !parts.All(Flexible) || parts.Any(Scales));
+    /// <summary>Whether a bare or a whole number multiplies what has another type: then the product of it and a unit64 is a fixed64 where one is wanted.</summary>
+    bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
+        && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && !parts.All(Flexible) && parts.Any(p => Flexible(p) || Counts(p)) || parts.Any(Scales));
+
+    /// <summary>Whether an expression is a whole number by its names.</summary>
+    bool Counts(Syntax s) => s.Kind == SyntaxKind.Name ? (Find(s.Text)?.Type ?? Own(s))?.Pir is { IsInt: true }
+        : Alike(s)?.ToList() is { } parts ? parts.Any(Counts) && parts.All(p => Flexible(p) || Counts(p)) : !Flexible(s) && Own(s)?.Pir is { IsInt: true };
 
     /// <summary>Whether something in an expression is a fixed64, which makes all of it one.</summary>
     bool HoldsFixed64(Syntax s) {
@@ -514,13 +521,14 @@ public sealed partial class Checker {
             // Nothing outside says: the first part that is not a bare number does.
             foreach (var n in s.Nodes) {
                 var own = Own(n);
-                if (own?.Pir is { } p) {
+                if (own?.Pir is { } p && (element is null || p.IsFixed)) {
                     element = new Ty.Plain(p.Element);
-                    break;
+                    if (!p.IsInt || where == Where.Shader || InFloats) break;  // beside a fixed number a whole one is a number too
                 }
                 // What is refused already says none, and the others are not told of it.
                 if (own is { IsUnknown: true }) want = own;
             }
+            if (element?.Pir is { IsInt: true } && where != Where.Shader && !InFloats && s.Nodes.Any(n => Flexible(n) && Divided(n))) element = (Ty.Plain)Ty.Fixed64;
             var lone = element is not null ? element : want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64;
             if (lone.IsUnknown) {
                 return UnknownValue;
@@ -535,6 +543,8 @@ public sealed partial class Checker {
             if (e.Type.IsUnknown) {
                 return UnknownValue;
             }
+            e = AsNumber(e, element.Type, n.Span);
+            if (e.Type.IsUnknown) return UnknownValue;
             if (e.Type.Pir is not { } p || p.Element != element.Type) {
                 return Bad("T001", n.Span, $"this part is {e.Type}, and the vector holds {element}", Convert(n.Span, e.Type, element, n.Text));
             }
@@ -1196,6 +1206,7 @@ public sealed partial class Checker {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
+        var wanted = want;
         if (!product) want = Shared(want, l, r);
         if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
             var (said, name) = Lengthy(r) ? (l, r) : (r, l);
@@ -1212,6 +1223,9 @@ public sealed partial class Checker {
         Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+            // Beside a whole number 0.5 is none, but a fixed one.
+            if (hint.Pir is { IsInt: true } && Divided(s) && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
+                hint = wanted is null ? Ty.Fixed64 : ElementOf(wanted);
             // Beside what is worked out as it is, bare numbers are what they make: 300 beside a u8 is 300.
             if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
                 var exact = Range.Exactly(made);
@@ -1263,7 +1277,7 @@ public sealed partial class Checker {
                     var (x, y) = (Said(l, a), Said(r, b));
                     asItIs[s] = x is null || y is null || x == y ? x ?? y : Ty.Unknown;
                 }
-                return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s));
+                return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s), arith == Arith.Mul ? want : null);
             }
             if (failing is null || wrapping || mode != Mode.Proved || asItIs.ContainsKey(s)) {
                 return Made();
@@ -1405,6 +1419,8 @@ public sealed partial class Checker {
             }
             (a, b) = (In(a, both), In(b, both));
         }
+        (a, b) = Numbered(a, b, l.Span, r.Span);
+        if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
@@ -1535,7 +1551,7 @@ public sealed partial class Checker {
         };
     }
 
-    Expr Arithmetic(Arith op, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false) {
+    Expr Arithmetic(Arith op, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false, Ty? want = null) {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -1570,6 +1586,10 @@ public sealed partial class Checker {
                 return TooWide(a, b, Range.Arith(op, a.Range, b.Range), all);
             }
             (a, b) = (In(a, both), In(b, both));
+        }
+        if (op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
+            (a, b) = Numbered(a, b, left, right, want);
+            if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         }
         var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
         if ((ta.Element != tb.Element && !(op == Arith.Mul && Types.Mixed(ta, tb))) || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {
@@ -1693,14 +1713,19 @@ public sealed partial class Checker {
         Expr a, b;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
-            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : b.Type);
+            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : Beside(l, b.Type));
         } else {
             a = Arm(l, true, want);
-            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? a.Type : want);
+            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? Beside(r, a.Type) : want);
         }
+        // Beside a whole number 0.5 is none, but a fixed one.
+        Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && where != Where.Shader && !InFloats && Divided(bare) ? want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (b.Type.Pir is { } tb) a = AsNumber(a, tb, l.Span);
+        if (a.Type.Pir is { } ta) b = AsNumber(b, ta, r.Span);
+        if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
@@ -1823,6 +1848,8 @@ public sealed partial class Checker {
         if (e.Type.IsUnknown || want.IsUnknown) {
             return UnknownValue;
         }
+        if (want.Pir is { } to) e = AsNumber(e, to, span);
+        if (e.Type.IsUnknown) return e;
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
             asked = true;
             if (e.Range.Within(p.Domain)) return e;

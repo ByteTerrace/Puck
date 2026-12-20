@@ -92,9 +92,13 @@ A type suffix (`0.1fixed64`) leaves the literal exact. A conversion
 or destination (including a parameter or result) supplies the type.
 It propagates through `+ - *`, `min`, `max`, `clamp`, `if` arms and vector
 lanes within the expression. In a product expected to give `fixed64`,
-a literal paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
-`fixed64` is one, as in `q > 0.5 * u`. Without context,
-whole numbers default to `i32`. Decimals and vectors need a type.
+a literal or a whole number paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
+`fixed64` is one, as in `q > 0.5 * u`. So is a decimal beside a whole number, as in `n * 0.5`.
+Where a fixed-point number is expected, a whole number whose range the type holds converts
+implicitly, for nothing is rounded: a result, an argument, a field, an arm of `if`, a lane.
+For `fixed64` that is every whole number up to 32 bits. `float32` and shaders convert explicitly.
+A quotient of whole numbers does too (`T001`), for it has dropped its remainder.
+Without context, whole numbers default to `i32`. Decimals and vectors need a type.
 
 What bare whole numbers make is a number, the same wherever it stands: `7 << 45` is
 246290604621824 and `1 - 2` is -1. Only a type that it goes into or meets has to hold it.
