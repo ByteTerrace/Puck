@@ -1,0 +1,155 @@
+/// Smooth noise over a lattice: each whole place has a number of its own from -1 to 1 by the seed, and between them the
+/// numbers flow. A tick and a shader get the same noise.
+module Noise
+import Chance
+
+// Perlin's fade, whose slope and bend are 0 at both ends. The powers keep the bits of a unit64, since ten times their rounding would show.
+fn fade(t: fixed64) -> fixed64 {
+  let u = unit64(clamp(t, 0, 1))
+  return u * u * u * (t * (t * 6 - 15) + 10)
+}
+fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
+fn rise(t: fixed64) -> fixed64 {
+  let u = unit64(clamp(t, 0, 1))
+  let p = u * (1 - u)
+  return p * p * fixed64(30)
+}
+fn rise(t: float32) -> float32 {
+  let p = t * (1 - t)
+  return p * p * 30
+}
+
+// The number of a place, by the upper half of its word: fixed64 and float32 both hold it whole.
+fn fixed_of(word: u32) -> fixed64 { return fixed64(word >> 16) / 32768 - 1 }
+fn float_of(word: u32) -> float32 { return float32(word >> 16) / 32768 - 1 }
+
+// A quarter's noise and its slopes from the numbers at (0, 0), (1, 0), (0, 1) and (1, 1).
+fn blend(of: fixed64x4, t: fixed64x2) -> fixed64x3 {
+  let u = fade(t = t.x)
+  let v = fade(t = t.y)
+  let x = of.y - of.x
+  let y = of.z - of.x
+  let both = of.w - of.z - x
+  return (of.x + x * u + y * v + both * u * v, rise(t = t.x) * (x + both * v), rise(t = t.y) * (y + both * u))
+}
+fn blend(of: float32x4, t: float32x2) -> float32x3 {
+  let u = fade(t = t.x)
+  let v = fade(t = t.y)
+  let x = of.y - of.x
+  let y = of.z - of.x
+  let both = of.w - of.z - x
+  return (of.x + x * u + y * v + both * u * v, rise(t = t.x) * (x + both * v), rise(t = t.y) * (y + both * u))
+}
+
+fn words(seed: u32, x: i32, y: i32) -> u32x4 {
+  return (
+    Chance.hash2(seed = seed, x = x, y = y),
+    Chance.hash2(seed = seed, x = wrap(x + 1), y = y),
+    Chance.hash2(seed = seed, x = x, y = wrap(y + 1)),
+    Chance.hash2(seed = seed, x = wrap(x + 1), y = wrap(y + 1))
+  )
+}
+
+/// The noise at a place in the plane, and how steeply it rises there along x and y. `at` counts from the corner of
+/// `cell`: a shader far out gives the eye's cell whole and the rest as a float, so that nothing is lost.
+export fn slope(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64x3 {
+  let x = floor(at.x)
+  let y = floor(at.y)
+  let w = words(seed = seed, x = wrap(cell.x + i32(x)), y = wrap(cell.y + i32(y)))
+  return blend(
+    of = (fixed_of(word = w.x), fixed_of(word = w.y), fixed_of(word = w.z), fixed_of(word = w.w)),
+    t = (at.x - fixed64(x), at.y - fixed64(y)),
+  )
+}
+
+example {
+  let s = slope(seed = 0, cell = (0, 0), at = (0, 0))
+  s.x == 0.216278076171875
+  s.y == 0 and s.z == 0
+}
+
+/// The noise and its slopes in the plane, in a shader.
+export fn slope(seed: u32, cell: i32x2, at: float32x2) -> float32x3 {
+  let x: i32 = sat(floor(at.x))
+  let y: i32 = sat(floor(at.y))
+  let w = words(seed = seed, x = wrap(cell.x + x), y = wrap(cell.y + y))
+  return blend(
+    of = (float_of(word = w.x), float_of(word = w.y), float_of(word = w.z), float_of(word = w.w)),
+    t = fract(at),
+  )
+}
+
+/// The noise at a place in the plane, from -1 to 1.
+export fn value(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64 { return slope(seed = seed, cell = cell, at = at).x }
+
+example {
+  value(seed = 0, cell = (0, 0), at = (-3.25, 7.5)) == value(seed = 0, cell = (-4, 7), at = (0.75, 0.5))
+}
+
+/// The noise at a place in the plane, in a shader.
+export fn value(seed: u32, cell: i32x2, at: float32x2) -> float32 { return slope(seed = seed, cell = cell, at = at).x }
+
+fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
+  return (
+    Chance.hash3(seed = seed, x = x, y = y, z = z),
+    Chance.hash3(seed = seed, x = wrap(x + 1), y = y, z = z),
+    Chance.hash3(seed = seed, x = x, y = wrap(y + 1), z = z),
+    Chance.hash3(seed = seed, x = wrap(x + 1), y = wrap(y + 1), z = z)
+  )
+}
+
+/// The noise at a place in space, and how steeply it rises there along x, y and z.
+export fn slope3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64x4 {
+  let x = floor(at.x)
+  let y = floor(at.y)
+  let z = floor(at.z)
+  let cx: i32 = wrap(cell.x + i32(x))
+  let cy: i32 = wrap(cell.y + i32(y))
+  let cz: i32 = wrap(cell.z + i32(z))
+  let a = words3(seed = seed, x = cx, y = cy, z = cz)
+  let b = words3(seed = seed, x = cx, y = cy, z = wrap(cz + 1))
+  let t = (at.x - fixed64(x), at.y - fixed64(y))
+  let low = blend(of = (fixed_of(word = a.x), fixed_of(word = a.y), fixed_of(word = a.z), fixed_of(word = a.w)), t = t)
+  let high = blend(of = (fixed_of(word = b.x), fixed_of(word = b.y), fixed_of(word = b.z), fixed_of(word = b.w)), t = t)
+  let up = at.z - fixed64(z)
+  return (low + (high - low) * fade(t = up), rise(t = up) * (high.x - low.x))
+}
+
+example {
+  let s = slope3(seed = 0, cell = (0, 0, 0), at = (0, 0, 0))
+  s.y == 0 and s.z == 0 and s.w == 0
+}
+
+/// The noise and its slopes in space, in a shader.
+export fn slope3(seed: u32, cell: i32x3, at: float32x3) -> float32x4 {
+  let x: i32 = sat(floor(at.x))
+  let y: i32 = sat(floor(at.y))
+  let z: i32 = sat(floor(at.z))
+  let cz = wrap(cell.z + z)
+  let a = words3(seed = seed, x = wrap(cell.x + x), y = wrap(cell.y + y), z = cz)
+  let b = words3(seed = seed, x = wrap(cell.x + x), y = wrap(cell.y + y), z = wrap(cz + 1))
+  let t = fract(at)
+  let low = blend(
+    of = (float_of(word = a.x), float_of(word = a.y), float_of(word = a.z), float_of(word = a.w)),
+    t = (t.x, t.y),
+  )
+  let high = blend(
+    of = (float_of(word = b.x), float_of(word = b.y), float_of(word = b.z), float_of(word = b.w)),
+    t = (t.x, t.y),
+  )
+  return (low + (high - low) * fade(t = t.z), rise(t = t.z) * (high.x - low.x))
+}
+
+/// The noise at a place in space, from -1 to 1.
+export fn value3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64 {
+  return slope3(seed = seed, cell = cell, at = at).x
+}
+
+example {
+  value3(seed = 9, cell = (1, 2, 3), at = (0.5, 0.5, 0.5)) == value3(seed = 9, cell = (0, 0, 0), at = (1.5, 2.5, 3.5))
+}
+
+/// The noise at a place in space, in a shader.
+export fn value3(seed: u32, cell: i32x3, at: float32x3) -> float32 {
+  return slope3(seed = seed, cell = cell, at = at).x
+}
