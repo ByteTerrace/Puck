@@ -1,7 +1,7 @@
-/// A plan (spec/plan.md) read, checked, indexed and run. Raw, since a world's tick is machine code that takes addresses
-/// (spec/abi.md §1), which `wire` and `advance` give it, and since its opener gives the memory for the index.
+/// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`). Raw module because compiled ticks take
+/// raw addresses (`spec/abi.md` §1) and callers supply index memory.
 ///
-/// The index says where things are in the plan's own bytes, which have to stay as long as it does.
+/// All indexed views reference the caller's plan bytes, which must remain valid for the lifetime of the `Plan`.
 raw module Plans
 import Bytes
 import Layouts
@@ -12,73 +12,72 @@ import Sha256
 import Views
 import Wholes
 
-/// What a plan is for.
+/// Execution plan target kind.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
 
-/// What an index of a code, an entry or a block is where there is none.
+/// Sentinel index indicating an absent code image, export ordinal, or block.
 export const none: u32 = 0xffffffff
 
-/// A plan that was opened. Each `u32` that says where something lies counts from the start of `bytes`.
+/// Opened plan index. Byte-offset fields (`u32`) are measured from the start of `bytes`.
 export struct Plan {
   bytes: [u8]
   kind: Kind
-  rate: u32            /// ticks a second
-  arena: u32           /// its arena's bytes
-  present: u32         /// its present block's bytes
+  rate: u32            /// tick rate in ticks per second
+  arena: u32           /// arena size in bytes
+  present: u32         /// presentation block size in bytes
   family: [u8]
   codes: &[Code] blocks: &[Block] steps: &[Step] seats: &[Seat]
-  links: u32           /// how many ports and exports it has
-  previous: [u8]       /// what `copies` does before a tick
-  shown: [u8]          /// what `copies` does for the frame
-  frame: [u8]          /// the name of its frame program, or nothing for a world without a frame
-  deepest: u64         /// the largest proved stack of its entry points (spec/budget.md §2)
+  links: u32           /// total count of declared ports and exports
+  previous: [u8]       /// copy descriptor list applied before each tick
+  shown: [u8]          /// copy descriptor list populating the presentation block
+  frame: [u8]          /// 32-byte SPIR-V frame program digest, or empty when no pass exists
+  deepest: u64         /// maximum proved stack depth across entry points in bytes (`spec/budget.md` §2)
   worlds: u32 retiring: u32
   entry: u32 run: u32
   simulation: [u8] presentation: [u8]
   ports: [u8] port_count: u32
   programs: [u8] program_count: u32
   pools: [u8] pool_count: u32
-  spare: ptr spare_bytes: u64    // what is left of the memory for the index
+  spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
 }
-/// A code image, and the imports that bind it to others.
+/// Code image entry and its import binding slot list.
 export struct Code { image: u32 slots: u32 slot_count: u32 sealed: u32 }
-/// A part of the arena: an instance's state, or first the world's own. What it reads and writes are lists of arena
-/// offsets.
+/// Arena block for either the world header ("_world") or a module instance. Read/write lists store arena byte offsets.
 export struct Block {
   key: u32 aliases: u32 layout: u32
   offset: u32 bytes: u32
   code: u32 tick: u32 migrate: u32
   reads: u32 read_count: u32 writes: u32 write_count: u32
-  view: ptr            /// its layout, opened (Layouts.Layout)
-  carry: ptr           /// its `migrate`, once the code is mapped
+  view: ptr            /// opened `Layouts.Layout` pointer, or null before loading
+  carry: ptr           /// mapped `migrate` function pointer, or null if absent
   pending: u32
 }
-/// An instance's turn in a tick.
+/// One module instance's execution entry in the tick schedule.
 export struct Step {
   block: u32
-  call: ptr            /// its `tick`, once the code is mapped; null where it has none
-  start: ptr           /// the same of its `begin`
-  fresh: u32           /// 1 where the switch to this plan adds it, until it has begun
+  call: ptr            /// mapped `tick` function pointer, or null if the instance has no tick
+  start: ptr           /// mapped `begin` function pointer, or null if the instance has no begin
+  fresh: u32           /// 1 when added by a plan switch until its `begin` executes
   self: ptr env: ptr
 }
-/// Where a seat's command goes in the world's block.
+/// Seat command placement inside the world header block ("_world").
 export struct Seat {
   key: u32 layout: u32 offset: u32
   bytes: u32
-  view: ptr            /// its layout, opened (Layouts.Layout)
+  view: ptr            /// opened `Layouts.Layout` pointer, or null before `dress`
 }
-/// A pool of the node's own plan: its place in the list, by which the host knows it, and its bytes.
+/// Declared memory pool entry in a node plan: sorted index and capacity in bytes.
 export struct Pool { number: u32 bytes: u64 }
 
-// What an instance's tick is given. The addresses of what it reads, and of what it writes, follow it.
+// Environment header passed to compiled tick/begin functions; read and write pointer arrays follow immediately.
 struct Env { tick: u64 world: ptr reads: u32 writes: u32 }
 foreign puck { fn beat(self: ptr, env: ptr) }
 
-/// How much memory the index of a plan with that many bytes takes, whatever the plan: no list's entries are over four
-/// times the bytes they are read from.
+/// Returns the upper-bound index memory size (in bytes) required for a plan of `length` bytes. No list's index entries
+/// take more than four times the bytes that they are read from.
 export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 
-// The next `count` bytes of the index's memory, zeroed.
+// Bump-allocates count bytes (8-byte aligned, zeroed) from p's index buffer.
 fn more(p: &Plan, count: u64) -> ptr? {
   let some = Wholes.align_up(x = count, to = 8)
   if some > p.spare_bytes { return none }
@@ -89,11 +88,11 @@ fn more(p: &Plan, count: u64) -> ptr? {
   return at
 }
 
-// ---- where things lie in its bytes
+// Offset helpers within p.bytes.
 
 fn place(p: &Plan, r: &Reader.Cursor) -> u32 { return wrap(u32(length(p.bytes) - length(r.rest))) }
 
-// Passes what takes `count` bytes, and says where it lies.
+// Skips count bytes and returns their starting offset in p.bytes.
 fn passed(p: &Plan, r: &Reader.Cursor, count: u64) -> u32 {
   let at = place(p = &p, r = &r)
   Reader.skip(r = &r, count = count)
@@ -111,7 +110,7 @@ fn from(p: &Plan, at: u32) -> [u8] {
   return rest
 }
 
-/// The name of 32 bytes that lies there.
+/// Returns the 32-byte digest slice at byte offset `at` in `p.bytes`, or empty if out of bounds.
 export fn name(p: &Plan, at: u32) -> [u8] {
   let some = from(p = &p, at = at)[0..32] else { return "" }
   return some
@@ -122,17 +121,16 @@ fn word(p: &Plan, list: u32, i: u32) -> u32 {
   return some
 }
 
-/// The text that lies there.
+/// Returns the length-prefixed UTF-8 slice at byte offset `at` in `p.bytes`.
 export fn text(p: &Plan, at: u32) -> [u8] {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = from(p = &p, at = at))
   return Reader.string(r = &r)
 }
 
-// ---- reading
+// Parsing and format validation.
 
-/// Reads a plan and checks all of spec/plan.md §7 that needs no other product. Its index goes to `memory`, `room`
-/// bytes.
+/// Parses `bytes` into `p` using `memory` (sized by `room`) and runs all self-contained `spec/plan.md` §7 checks.
 export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   p.bytes = bytes
   p.spare = memory
@@ -162,7 +160,7 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   if length(r.rest) != length(after) { return .plan_rest }
   p.present = Reader.word(r = &r)
   p.shown = Reader.take(r = &r, count = u64(Reader.entries(r = &r)) * 12)
-  // One frame program for each GPU code target, sorted; v1 has SPIR-V (1) alone.
+  // Sorted frame programs by GPU target; only SPIR-V (1) is supported.
   let frames = Reader.entries(r = &r)
   if frames > 1 or (frames == 1 and Reader.word(r = &r) != 1) { return .unsorted }
   p.frame = Reader.take(r = &r, count = u64(frames) * 32)
@@ -188,7 +186,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   let codes = claim(&[Code], code_room, code_count) else { return .room }
   p.codes = codes
   for i in 0..length(codes) {
-    // One image for each instruction set, sorted; v1 has x86-64 (1) alone.
+    // One image per instruction set, sorted; only x86-64 (1) is supported.
     if Reader.entries(r = &r) != 1 or Reader.word(r = &r) != 1 { return .code }
     codes[i].image = passed(p = &p, r = &r, count = 32)
     codes[i].slot_count = Reader.entries(r = &r)
@@ -311,7 +309,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   return .none
 }
 
-// ---- the rules between its records (spec/plan.md §2 to §4)
+// Cross-record invariant checks (`spec/plan.md` §2 to §4).
 
 fn sound(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
@@ -352,7 +350,7 @@ fn sound(p: &Plan) -> Refusals.Why {
   return if why != .none then why else placed(p = &p)
 }
 
-// Whether a key of block i, now or before, is one of a block ahead of it, or is there twice.
+// Returns true if block i shares any current or alias key with an earlier block or duplicates a key internally.
 fn repeated(p: &Plan, i: u64) -> bool {
   let blocks = p.blocks
   let block = &blocks[i] else { return true }
@@ -373,15 +371,14 @@ fn repeated(p: &Plan, i: u64) -> bool {
   return false
 }
 
-// A block's key, and then those it had before, whose number stands between.
+// Reads a block key or alias; skips the 2-byte alias count immediately after the primary key.
 fn next_key(r: &Reader.Cursor, first: bool) -> [u8] {
   let key = Reader.string(r = &r)
   if first { Reader.skip(r = &r, count = 2) }
   return key
 }
 
-// Whether every slot names an entry that exists, and no import leads back to its module: each round seals the
-// entries that call only sealed ones.
+// Verifies that all code import slots reference valid entries with no import cycles via topological marking.
 fn sealable(p: &Plan) -> bool {
   let codes = p.codes
   var left = length(codes)
@@ -392,7 +389,7 @@ fn sealable(p: &Plan) -> bool {
       var ready = true
       for s in 0..codes[i].slot_count bound 4294967295 {
         let target = word(p = &p, list = codes[i].slots, i = wrap(s * 2))
-        if target >= 0xfffffffe { continue }  // a data cell, or the platform's thunk
+        if target >= 0xfffffffe { continue }  // Data cell or platform thunk sentinel.
         let other = &codes[target] else { return false }
         if other.sealed == 0 { ready = false }
       }
@@ -407,7 +404,7 @@ fn sealable(p: &Plan) -> bool {
   return left == 0
 }
 
-// Each instance once, after every instance it reads.
+// Verifies every non-world block appears exactly once in steps and after every block whose offsets it reads.
 fn ordered(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
   let steps = p.steps
@@ -477,7 +474,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   return .none
 }
 
-// Whether the next copy of a list stays inside what it reads and what it writes.
+// Returns true if the next (source_offset, dest_offset, byte_count) copy triple fits both bounds.
 fn inside(r: &Reader.Cursor, source: u32, to: u32) -> bool {
   let reads = u64(Reader.word(r = &r))
   let writes = u64(Reader.word(r = &r))
@@ -485,9 +482,9 @@ fn inside(r: &Reader.Cursor, source: u32, to: u32) -> bool {
   return reads + count <= u64(source) and writes + count <= u64(to)
 }
 
-// ---- what it says
+// Plan query helpers.
 
-/// Finds a pool by its key. Where the plan has none of it, its bytes are 0.
+/// Looks up pool `key` in `p` and writes its index and byte size to `out` (`out.bytes == 0` when absent).
 export fn pool(p: &Plan, key: [u8], out: &Pool) {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = p.pools)
@@ -502,8 +499,8 @@ export fn pool(p: &Plan, key: [u8], out: &Pool) {
   }
 }
 
-/// Gives a seat its command's type, opened, whose values take `bytes`: whether a command still fits the world's block
-/// and a TickInput.
+/// Attaches opened layout pointer `view` and byte size `bytes` to seat `i`. Returns `true` if `bytes <= 65535` and the
+/// seat fits inside the world header block ("_world").
 export fn dress(p: &Plan, i: u32, view: ptr, bytes: u32) -> bool {
   let world = &p.blocks[0] else { return false }
   let seat = &p.seats[i] else { return false }
@@ -512,7 +509,7 @@ export fn dress(p: &Plan, i: u32, view: ptr, bytes: u32) -> bool {
   return bytes <= 65535 and u64(seat.offset) + u64(bytes) <= u64(world.bytes)
 }
 
-/// Whether a command is one that a seat takes: as many bytes as its type has, and a value of it.
+/// Validates `command` bytes against `seat`'s byte size and opened layout.
 export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   let one = &p.seats[seat] else { return .absent }
   if length(command) != u64(one.bytes) { return .command_size }
@@ -520,7 +517,7 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   return if Layouts.holds(v = &layout[0], block = command) then .none else .command_value
 }
 
-/// The largest TickInput it accepts (spec/budget.md §3), for a plan without ports.
+/// Returns the maximum serialized TickInput size in bytes for a port-free plan (`spec/budget.md` §3).
 export fn input_most(p: &Plan) -> u64 {
   let seats = p.seats
   var most: u64 = 51
@@ -528,7 +525,7 @@ export fn input_most(p: &Plan) -> u64 {
   return most
 }
 
-/// The program from the arena of that name, where it has one.
+/// Returns the migration program slice whose source arena digest equals `origin`, or `none` if absent.
 export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   let r = stack(Reader.Cursor)
   let op = stack(Programs.Op)
@@ -545,7 +542,8 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   return none
 }
 
-/// The names of its simulation, of its present block and of its arena (spec/plan.md §2, §3).
+/// Computes the SHA-256 digests for `p`'s simulation section, presentation section, and arena layout (`spec/plan.md`
+/// §2, §3).
 export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
   let h = stack(Sha256.Hash)
   Sha256.begin(h = &h)
@@ -578,9 +576,9 @@ export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u
   Sha256.finish(h = &h, out = arena)
 }
 
-// ---- a tick (spec/plan.md §4)
+// Tick wiring and execution (`spec/plan.md` §4).
 
-/// What the TickEnvs of its instances take (spec/budget.md §3).
+/// Returns the total byte size required for all instance TickEnv records and pointer arrays (`spec/budget.md` §3).
 export fn surroundings(p: &Plan) -> u64 {
   let blocks = p.blocks
   var total: u64 = 0
@@ -590,7 +588,7 @@ export fn surroundings(p: &Plan) -> u64 {
   return total
 }
 
-/// Gives each step its instance's state in the arena at `base`, and its TickEnv at `envs`, `surroundings` bytes.
+/// Initializes each step's state pointer relative to `base` and TickEnv layout inside `envs` (`surroundings` bytes).
 export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   let steps = p.steps
   var at = envs
@@ -614,15 +612,15 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   }
 }
 
-/// The turn of an instance; none where a plan has no such block.
+/// Returns the step index executing `block`, or `none` if no step references that block.
 export fn step_of(p: &Plan, block: u32) -> u64? {
   let steps = p.steps
   for i in 0..length(steps) { if steps[i].block == block { return i } }
   return none
 }
 
-/// Runs tick `t` of every instance, in the plan's order. Before a world's first tick each begins, and at a switch each
-/// that the plan before had not.
+/// Runs tick `t` across all steps in plan order. Executes `begin` before tick 1 or for newly added steps after a
+/// switch.
 export fn advance(p: &Plan, t: u64) {
   let steps = p.steps
   for i in 0..length(steps) {
@@ -637,15 +635,16 @@ export fn advance(p: &Plan, t: u64) {
   }
 }
 
-/// Stage prev before committing it. A copy says how many bytes, but only the destination knows their range.
+/// Stages previous-tick copies from `state` into `to` and validates `to` against `world`. Returns `false` if any
+/// destination value violates its declared range or layout invariant.
 export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) -> bool {
   Views.copy(to = to, from = state)
   copies(list = list, source = state, to = to)
   return Layouts.holds(v = &world, block = to)
 }
 
-/// Does what a list of copies says: those before a tick inside the arena, or what the frame is shown from it into a
-/// present block.
+/// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from `source` to
+/// `to`.
 export fn copies(list: [u8], source: [u8], to: &[u8]) {
   var rest = list
   while length(rest) >= 12 bound 4294967295 {

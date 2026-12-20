@@ -1,5 +1,6 @@
-/// A plan's code in memory, all of it or none: every image is checked, then every place is given, then every slot is
-/// filled (`spec/image.md` §5). Bare addresses, for mapped code is called and filled by them.
+/// Maps all code images of a plan atomically (`spec/image.md` §5): verifies all images, allocates code-pool space,
+/// binds imports, applies page protections, and registers unwind tables. Raw module because mapped code uses raw
+/// addresses.
 raw module Map
 import Os
 import Bytes
@@ -10,34 +11,34 @@ import Pool
 import Texts
 import Views
 
-/// Why a plan's code is not mapped, by the number behind PKM. The first are `Pkm.Refusal`'s.
+/// Reason mapping failed, matching numeric PKM codes. Values 1..=13 mirror `Pkm.Refusal`.
 export enum Refusal: u32 {
   none = 0 short = 1 magic = 2 header = 3 layout = 4 ordinal = 5 function = 6 kind = 7 cell = 8 unwind = 9 padding = 10
   trailing = 11 extent = 12 thunk = 13
-  unverified = 20      /// an image is not in the store, or damaged there
-  slot = 21            /// a slot does not go with its import
+  unverified = 20      /// image missing or failed SHA-256 verification
+  slot = 21            /// binding slot does not match its import entry
   interface = 22
   signature = 23
-  raw = 24             /// a world's image uses bare addresses
-  pages = 100          /// the system gave no pages
-  full = 101           /// the region for code has no room (BUD04)
+  raw = 24             /// world plan references a raw image
+  pages = 100          /// OS failed to reserve, protect, or register pages
+  full = 101           /// code pool has insufficient capacity (BUD04)
 }
 
-/// A mapped plan and its file, followed in memory by one entry per code.
+/// Header for a mapped plan stored in OS-reserved memory, followed immediately by one entry per code image.
 export struct Mapping { plan: Plan.Plan file: [u8] }
 
-// One code of the plan: its image, and where it lies.
+// Per-code mapping record.
 struct Entry {
   file: [u8]
   image: Pkm.Image
-  slots: [u8]          // what Plan.next_code gave
+  slots: [u8]          // Binding slot pairs from Plan.next_code.
   at: ptr
-  cells: ptr           // 64 bytes for each slot
-  unwinds: bool        // the system knows its rows
+  cells: ptr           // 64-byte isolated allocation per import slot for data cells.
+  unwinds: bool        // True once OS unwind rows are registered.
 }
 
-/// Maps the code of `plan`, whose mapping goes to `out`. The mapping then keeps `file`, the plan's, until `unmap`;
-/// where the code is refused, the file stays the caller's.
+/// Maps all code images for `plan` and writes the mapping handle to `out`. On success, ownership of `file` transfers to
+/// the mapping until `unmap`; on failure, `file` remains the caller's.
 export fn map(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + u64(min(plan.codes, 4096)) * size(Entry))
   if u64(pages) == 0 { return .pages }
@@ -79,7 +80,7 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
   return .none
 }
 
-// Whether the plan fills each slot with what its import asks for.
+// Checks that every plan binding slot matches the corresponding image import kind and ordinal.
 fn paired(e: &Entry, codes: u64) -> bool {
   let imports = stack(Texts.Cursor)
   imports.rest = e.image.imports
@@ -125,7 +126,7 @@ fn fill(entries: &[Entry]) -> Refusal {
     if refused != .none { return refused }
     let code = u64(e.image.constants_at)
     let rest = wrap(u64(e.image.extent) - code)
-    // A module that only keeps state, or has only functions for several types, has no code.
+    // Modules containing only state or generic functions emit zero code bytes.
     if code > 0 and not Os.protect(at = e.at, bytes = code, executable = true) { return .pages }
     if rest > 0 and not Os.protect(at = e.at + code, bytes = rest, executable = false) { return .pages }
     if not Os.add_unwind(rows = e.at + u64(e.image.unwind_at), count = e.image.unwind, base = e.at) {
@@ -136,7 +137,7 @@ fn fill(entries: &[Entry]) -> Refusal {
   return .none
 }
 
-// Writes the address that each slot of e is called or read by.
+// Populates each import slot with the resolved export address, data-cell pointer, or platform thunk address.
 fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
   let count = e.image.slots
   if count == 0 { return .none }
@@ -170,7 +171,7 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
   return .none
 }
 
-/// Where the function `ordinal` of the plan's code `code` lies; null for one it lacks.
+/// Returns the mapped address of export `ordinal` in `code`, or null if absent.
 export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
   let mappings = claim(&[Mapping], mapping, 1)
   let entries = claim(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
@@ -181,20 +182,20 @@ export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
   return e.at + u64(export.at)
 }
 
-/// Where the function `ordinal` of the plan's block `instance` lies; null for one it lacks.
+/// Returns the mapped address of export `ordinal` in block `instance`, or null if absent.
 export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
   let mappings = claim(&[Mapping], mapping, 1)
   let code = Plan.code_of(plan = &mappings[0].plan, index = instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
 }
 
-/// The bytes of a pool that the node may reserve (`Plan.pool_bytes`).
+/// Returns the byte capacity of reservable pool `pool` (`Plan.pool_bytes`).
 export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   let mappings = claim(&[Mapping], mapping, 1)
   return Plan.pool_bytes(plan = &mappings[0].plan, index = pool)
 }
 
-/// Takes all of a mapping away, with the plan's file that it kept.
+/// Deregisters unwind rows, returns code-pool blocks, releases cell and image pages, and frees the retained plan file.
 export fn unmap(mapping: ptr) {
   let mappings = claim(&[Mapping], mapping, 1)
   let m = &mappings[0]

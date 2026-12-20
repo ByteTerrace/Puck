@@ -1,5 +1,5 @@
-/// What the node asks of the install record (`spec/release.md` §4 and §5): a trial that promotes itself, and where each
-/// world goes on from. Bare addresses, for saves are compared and waited for where threads share them.
+/// Updates the install record (`spec/release.md` §4 and §5) for trial launcher promotion and world checkpoints. Raw
+/// module because save state and atomic handshake words are shared across threads.
 raw module Saves
 import Os
 import Boots
@@ -11,74 +11,76 @@ import Terminal
 import Texts
 import Views
 
-/// What became of a checkpoint.
+/// Outcome of a checkpoint or save publication attempt.
 export enum Kept: u32 {
   kept = 0
-  refused = 1          /// there is no record, or the store or the record could not be written
-  unknown = 2          /// the record has no such world, as in a replay
-  elsewhere = 3        /// the world goes on from a checkpoint that this run did not continue, and that stays
-  changed = 4          /// another copy of the game replaced the record meanwhile
-  unwanted = 5         /// the node no longer wants it
-  unsure = 6           /// nobody can say whether the disk kept it
+  refused = 1          /// no install record exists, or writing the store or record failed
+  unknown = 2          /// the install record has no entry for this world (for example, a replay)
+  elsewhere = 3        /// the record points to a checkpoint this run did not resume from; that entry is unchanged
+  changed = 4          /// another process replaced the install record concurrently
+  unwanted = 5         /// the node withdrew the save request before publication
+  unsure = 6           /// the disk flush outcome could not be confirmed
 }
 
-// What is to be done about the trial: nothing, by the promoter's thread, or by settle once the node ends.
+// Pending trial promotion state: none, owned by the promoter thread, or handed to settle at shutdown.
 enum Promotion: u32 { settled = 0 promoter = 1 settle = 2 }
 
 struct State {
   root: ptr
-  boot: ptr            // what run was given last, until the next
-  saves: ptr           // most_saves times Save
-  told: u32            // the log has said that a save failed, and none has succeeded since
-  trial: u32           // this launcher runs as the record's trial
+  boot: ptr            // Boot record from the latest run; kept until the next run because saves can outlive shutdown.
+  saves: ptr           // Array of most_saves Save entries.
+  told: u32            // Non-zero after a failed save log message until a later save succeeds.
+  trial: u32           // Non-zero when this launcher started as the record's trial.
   ready: u32
   promotion: u32
   lock: u32
 }
 cell state
 
-// The launcher on trial when this one started as it, and the release it came with: no other is promoted.
+// The trial launcher and release digest observed at startup; no other trial may be promoted by this process.
 struct Trying { stub: [u8; 32] release: [u8; 32] }
 cell trying
 
 enum Stage { free kept checkpoint_goes snapshot_goes }
 
-// A save that this process made, to remove once the record no longer names it. What another copy of the game made as well is not its to remove.
+// A save created by this process, tracked for deletion after the install record stops referencing it.
 struct Save {
   stage: Stage
-  own: bool            // this process made the checkpoint's file, and
-  snapshot_own: bool   // the snapshot's
+  own: bool            // True if this process created the checkpoint file (not reused from another writer).
+  snapshot_own: bool   // True if this process created the snapshot file.
   world: [u8; 32] name: [u8; 32] snapshot: [u8; 32]
 }
 
-// Three for each world the node plays, at the least: a save being written and the two its record names.
+// At least three slots per active world: one in flight plus the two retained in the record.
 const most_saves: u64 = 32
 
-/// Begins with the store at `root`.
+/// Sets the local store root directory path used for saves and install record updates.
 export fn begin(root: ptr) { State(address(state)).root = root }
 
-/// The boot record of the node that runs. A cancelled save can outlive that run, so only the next one replaces it.
+/// Records the `boot` record pointer for the running node. A cancelled save can outlive that run, so only the next
+/// `set_boot` call replaces it.
 export fn set_boot(boot: ptr) { State(address(state)).boot = boot }
 
-/// This launcher runs as the trial of `record`.
+/// Marks this launcher as the trial candidate recorded in `record`. Saves `record.trial` and `record.tried` so only
+/// that pair can be promoted later.
 export fn mark_trial(record: &Records.Record) {
   State(address(state)).trial = 1
   Trying(address(trying)).stub = record.trial
   Trying(address(trying)).release = record.tried
 }
 
-/// The node is healthy. A trial makes itself the active launcher, once, on a thread of its own, for the node's tick
-/// thread touches no file; `settle` makes up for a thread that does not start.
+/// Promotes a healthy trial launcher to active on a dedicated thread so the tick thread performs no file I/O. Runs at
+/// most once per process; if the thread fails to start, `settle` retries promotion at exit.
 export fn ready() {
   let s = &State(address(state))
   if s.trial == 0 or s.ready != 0 { return }
   s.ready = 1
   exchange(u32, address(s.promotion), u32(Promotion.promoter))
-  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // promote holds three whole records, 88 KiB
+  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // promote holds three Records.Record values (88 KiB).
 }
 
-// Each try waits for the record as every writer does. Between tries it rests 0.5 s, then twice as long each time up to 8 s, for a promotion lost
-// would have the next launch roll a healthy trial back.
+// Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s. Without it, the next launch would
+// roll back a healthy trial.
 fn promoter(given: ptr) -> u32 {
   let s = &State(given)
   var rest: u64 = 500000000
@@ -100,7 +102,7 @@ fn promoter(given: ptr) -> u32 {
   return 0
 }
 
-// One thread at a time reads the install record and replaces it; Records.replace sees to other programs.
+// Serializes in-process install record reads and replacements; Records.replace handles cross-process locking.
 fn lock_record() {
   let lock = address(State(address(state)).lock)
   while exchange(u32, lock, 1) != 0 unbounded {
@@ -114,7 +116,7 @@ fn unlock_record() {
   Os.wake(at = lock, count = 1)
 }
 
-// The node is ending: a promotion still to be made is settle's from here, so the promoter starts no other try.
+// Transfers any pending promotion from the promoter thread to settle as the node exits.
 fn stop_promoter() {
   let promotion = address(State(address(state)).promotion)
   if exchange(u32, promotion, 0) == 0 { return }
@@ -122,7 +124,8 @@ fn stop_promoter() {
   Os.wake(at = promotion, count = 0xFFFFFFFF)
 }
 
-/// The node has returned for good: the promotion's last try.
+/// Runs the final trial promotion attempt after the node has returned permanently. Stops the promoter thread if active
+/// and logs a refusal if promotion fails.
 export fn settle() {
   stop_promoter()
   lock_record()
@@ -132,10 +135,10 @@ export fn settle() {
   unlock_record()
 }
 
-// How often a change to the record begins again because another copy of the game replaced it meanwhile.
+// Maximum attempts when another process replaces the install record concurrently.
 const tries: u32 = 64
 
-// True once there is nothing left to do.
+// Returns true when no promotion remains pending.
 fn promote() -> bool {
   for attempt in 0..tries {
     let code = promote_once()
@@ -149,7 +152,7 @@ fn promote_once() -> Records.Replaced {
   let mine = &Trying(address(trying))
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return .refused }
-  // This stub's trial may be settled, or rolled back and another staged: that one is not this one's to promote.
+  // Do not promote if this trial already settled or was replaced by a different staged trial.
   if Views.blank(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
     return .kept
   }
@@ -169,8 +172,8 @@ fn promote_once() -> Records.Replaced {
   return code
 }
 
-// Whether head is what this run was given for the world: a run can set aside nothing else, for a new child of the same parent belongs to another
-// copy. A bare plan runs without boot worlds.
+// Returns true if head matches this run's boot entry for world, or if the boot record or the entry is absent. A run may
+// set aside only the head that it was given: a newer child of the same parent belongs to another process.
 fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
   let boot = State(address(state)).boot
   if boot == null { return true }
@@ -181,9 +184,10 @@ fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
   return true
 }
 
-/// Has a world go on from the checkpoint `name`, whose run resumed after `from`, zeros at its genesis.
+/// Advances `world` in the install record to checkpoint `name`, whose run resumed from `from` (all zeros at genesis).
+/// Stops any pending trial promoter before acquiring the record lock.
 export fn checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32]) -> Kept {
-  stop_promoter()      // the node checkpoints as it ends
+  stop_promoter()      // Node checkpoints run during shutdown.
   lock_record()
   let code = publish(world = world, from = from, name = name, how = .said)
   unlock_record()
@@ -199,10 +203,14 @@ fn publish(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kep
   return .refused
 }
 
-/// Keeps a world as it plays: the arena in `snapshot`, and `body`, which gets that one's name and whose own goes to
-/// `name`. The world then goes on from it as `checkpoint` has it, and what this process saved before and the record no
-/// longer names is removed. `wanted` is a word of the node's: 1 while it wants this save, and 2 from when the record is
-/// written, which the node then waits for.
+/// Attempts to save a snapshot and publish its checkpoint in the install record. Writes the snapshot content digest
+/// into `body` and the checkpoint content digest into `name` before attempting publication; inspect the returned `Kept`
+/// value to determine the outcome.
+///
+/// The node sets `wanted` to 1 while it wants this save. Before publishing, this function atomically changes `wanted`
+/// from 1 to 2. If `wanted` is no longer 1, it discards unreferenced files and returns `Kept.unwanted`. Once `wanted`
+/// becomes 2, the node must wait for publication to finish. Removes older saves created by this process that the
+/// install record no longer references.
 export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u8; 32]) -> Kept {
   let s = &State(address(state))
   let part = &Identities.Checkpoint(body)
@@ -211,7 +219,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   let told = s.told != 0
   let new = stack(Save)
   Identities.world(of = &part.identity, out = new.world)
-  // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
+  // Skip writing when the record would reject it; a failed write can still repair a missing object from an earlier save.
   var code = if Cas.can_save(root = s.root, id = new.world)
       then keep_checkpoint(world = new.world, from = from, name = new.world, how = .asked)
       else Kept.refused
@@ -230,8 +238,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   }
   lock_record()
   code = publish(world = new.world, from = from, name = new.name, how = if told then .quiet else .said)
-  // A change that the disk does not say it kept can be the record already: then the world goes on from this save, whose next change makes the
-  // record durable first or says that it could not. Where nobody can say, the pair stays.
+  // If disk durability is indeterminate, this save may already be live in the record; retain the pair until settled.
   if code == .unsure {
     code = if place_of(new = &new) == .newest then .kept else .refused
   } else if code != .kept {
@@ -243,7 +250,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   return code
 }
 
-// Writes the snapshot, then the checkpoint that names it.
+// Writes the snapshot object first, then the checkpoint referencing it.
 fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
   let first = Cas.put_own(root = root, bytes = snapshot, name = new.snapshot)
   if first == .refused { return false }
@@ -254,7 +261,7 @@ fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
   return second != .refused
 }
 
-// Gives back a cancelled or refused pair, only when the record rules it out. True if it is the current checkpoint.
+// Removes a cancelled or failed save pair only when the record proves it is absent. Returns true if it is now newest.
 fn discard(new: &Save) -> bool {
   let root = State(address(state)).root
   let place = place_of(new = &new)
@@ -264,8 +271,7 @@ fn discard(new: &Save) -> bool {
   return place == .newest
 }
 
-// Where the record has a checkpoint: the world goes on from it, the record cannot be read, it has no such name, or it is the older one or the one
-// aside.
+// Position of a checkpoint in the install record: newest, record unreadable, absent, or older/aside.
 enum Place { newest unread none behind }
 
 fn place_of(new: &Save) -> Place {
@@ -277,7 +283,7 @@ fn place_of(new: &Save) -> Place {
   return if now.older == new.name or now.aside == new.name then .behind else .none
 }
 
-// With no place left it is not noted, and so stays in the store.
+// If all tracking slots are full, the save is not recorded and stays in the store.
 fn remember(new: &Save) {
   if not new.own { return }
   let saves = claim(&[Save], State(address(state)).saves, most_saves)
@@ -290,7 +296,7 @@ fn remember(new: &Save) {
   }
 }
 
-// A kept change displaces the older name. now has the world's three. A file that is held is tried again later, from the step that failed.
+// Deletes owned saves displaced from now (newer, older, aside). Busy files retry from the failed stage on later saves.
 fn forget(world: [u8; 32], older: [u8; 32], now: &Records.World) {
   let s = &State(address(state))
   if s.saves == null { return }
@@ -318,10 +324,10 @@ fn refused_save() {
   )
 }
 
-// Replace loudly or quietly, or ask whether the record would take it.
+// Mode: log failures (said), suppress failure logs (quiet), or check eligibility without writing (asked).
 enum Keeping { said quiet asked }
 
-// One try. Rule: a name leaves the world only for one that continues it, but for the place aside, which holds one.
+// Attempts one record update. A checkpoint replaces only its parent, except when a displaced head moves to aside.
 fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   let root = State(address(state)).root
   let r = stack(Records.Record)
@@ -343,7 +349,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
       }
       return .elsewhere
     }
-    // Coming to the very same checkpoint mends it in place.
+    // Resuming the same checkpoint repairs it in place without displacing it to aside.
     if now.newer != name {
       dropped = now.aside
       now.aside = now.newer
@@ -374,7 +380,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
   return .kept
 }
 
-// Whether the store has the checkpoint named, of this world, and its snapshot, each with the bytes its name says.
+// Returns true if the store holds a verified checkpoint for world and its verified snapshot.
 fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   let opened = stack(Texts.Cursor)
   if open(name = name, to = &opened) != .good { return false }
@@ -388,12 +394,13 @@ fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   return true
 }
 
-/// Reads a save or a recording of this machine's own, until `Cas.drop`. No network is asked for it.
+/// Opens a local save or recording identified by `name` into `to` without querying the network. Call `Cas.drop` on
+/// `to.rest` when finished.
 export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
   return Cas.open_object(root = State(address(state)).root, folder = .saves, name = name, to = &to)
 }
 
-// <before><the checkpoint's name> of world <the start of its id><after>, in one write.
+// Logs "<before><name hex> of world <world id prefix hex><after>" as one write.
 fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 512])
