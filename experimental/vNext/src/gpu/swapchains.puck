@@ -324,7 +324,7 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 // During handover the frame cannot acquire or present until it has its turn again, even after a timeout. Places are taken back then, before
 // building: in a storm of resizes the worker can miss every gap between frames.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
-  host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
+  let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
   let asked = exchange(Ask, address(s.go), .nothing)
   retire(host = host, d = &d, s = &s, handed = asked != .nothing)
   if asked == .nothing { return }
@@ -353,7 +353,7 @@ fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
 // frame (waiting up to 2 ms). Whether it holds the gate; if not, the retirement waits for a later step.
 fn take_gate(host: Host, s: &Block) -> bool {
   if swap_if(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open { return true }
-  host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = 2000000)
+  let _ = host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = 2000000)
   return swap_if(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open
 }
 
@@ -369,7 +369,7 @@ export fn open_gate(host: Host, s: &Block) {
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
     if swap_if(Gate, at = address(s.gate), expected = .open, value = .framing) == .open { return true }
-    host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = 2000000)
+    let _ = host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = 2000000)
   }
   return false
 }
@@ -404,7 +404,7 @@ export fn handover(host: Host, s: &Block, how: Ask) {
   host.wake(word = address(s.go), count = 1)
   for i in 0..10 {
     if s.turn == .frame { return }
-    host.wait(word = address(s.turn), expected = u32(Turn.worker), timeout = Pacer.timeout)
+    let _ = host.wait(word = address(s.turn), expected = u32(Turn.worker), timeout = Pacer.timeout)
   }
 }
 

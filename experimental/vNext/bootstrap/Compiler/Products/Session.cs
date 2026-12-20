@@ -10,6 +10,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     public required IReadOnlyList<Diagnostic> Words { get; init; }
     public IReadOnlyList<Diagnostic> All => [.. Diagnostics, .. Words];
 
+    /// <summary>What may go from the sources and is wrong nowhere: a migrate whose work is done. It is said, and stops nothing.</summary>
+    public required IReadOnlyList<Diagnostic> Remarks { get; init; }
+    public IReadOnlyList<Diagnostic> Said => [.. All, .. Remarks];
+
     /// <summary>Every product's bytes by hash.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 
@@ -194,7 +198,7 @@ public sealed class Session(Shelf? shelf = null) {
             errors.AddRange(d.All);
         }
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
-        return new Compiled(Placed(errors), products, planned, rebuilt, stages) { Words = Placed(words) };
+        return new Compiled(Placed(errors), products, planned, rebuilt, stages) { Words = Placed(words), Remarks = [.. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
@@ -361,7 +365,7 @@ public sealed class Session(Shelf? shelf = null) {
 
         // Examples that were right, and held where they are tried, are so while the module, their text and all that they ask are the same.
         ModuleProduct Shown(ModuleProduct p) {
-            p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = Spent() };
+            p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = [], Remark = migrates ? p.Symbol!.Spent : null };
             if (syntax.Child(SyntaxKind.Example) is null) {
                 return p;
             }
@@ -370,7 +374,7 @@ public sealed class Session(Shelf? shelf = null) {
                 return p with { ExamplesAsked = asked };
             }
             var examples = Examples(wrong, p.Answers);
-            p = p with { Examples = examples, ExamplesAsked = examples!.Asked, Aside = [.. p.Aside, .. wrong.All] };
+            p = p with { Examples = examples, ExamplesAsked = examples!.Asked, Aside = wrong.All };
             if (wrong.Any || shelf is null) {
                 return p;
             }
@@ -378,8 +382,6 @@ public sealed class Session(Shelf? shelf = null) {
             void Keep(bool held) => shelf.Keep("right", right, () => new ByteWriter().U8(held ? 1 : 0).Questions(rests).ToArray());
             Keep(false);
             return p with { Held = () => Keep(true) };
-
-            Diagnostic[] Spent() => migrates && p.Symbol!.Spent is { } spent ? [spent] : [];
         }
 
         (string, Digest)[]? Right(byte[] kept) {

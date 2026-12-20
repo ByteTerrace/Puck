@@ -94,7 +94,7 @@ fn promoter(given: ptr) -> u32 {
       }
     }
     unlock_record()
-    Os.wait_u32(at = address(s.promotion), expected = 1, timeout = rest)
+    let _ = Os.wait_u32(at = address(s.promotion), expected = 1, timeout = rest)
     rest = min(wrap(rest * 2), 8000000000)
   }
   return 0
@@ -104,7 +104,7 @@ fn promoter(given: ptr) -> u32 {
 fn lock_record() {
   let lock = address(State(address(state)).lock)
   while exchange(u32, lock, 1) != 0 unbounded {
-    Os.wait_u32(at = lock, expected = 1, timeout = 18446744073709551615)
+    let _ = Os.wait_u32(at = lock, expected = 1, timeout = 18446744073709551615)
   }
 }
 

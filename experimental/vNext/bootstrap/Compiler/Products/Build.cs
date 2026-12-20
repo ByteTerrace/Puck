@@ -79,6 +79,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public ModuleSymbol? Examples { get; init; }
     /// <summary>What was asked of others for its examples, with the answers: what was found of them stands while these do.</summary>
     internal IReadOnlyList<(string Question, Digest Answer)> ExamplesAsked { get; init; } = [];
+    /// <summary>That its migrate is done.</summary>
+    internal Diagnostic? Remark { get; init; }
     /// <summary>What to call when its examples have been tried and hold.</summary>
     internal Action? Held { get; init; }
     /// <summary>What is wrong with the examples.</summary>

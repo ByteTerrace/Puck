@@ -286,7 +286,7 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
 }
 
 fn give_up(root: ptr) -> Exit {
-  Records.refuse(root = root)
+  let _ = Records.refuse(root = root)
   return .refused
 }
 

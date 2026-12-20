@@ -27,37 +27,28 @@ foreign sysv {
     visual: u32,
     mask: u32,
     values: ptr,
-  ) -> u32
-  fn xcb_change_property(
-    c: ptr,
-    mode: u8,
-    window: u32,
-    property: u32,
-    type: u32,
-    format: u8,
-    length: u32,
-    data: ptr,
-  ) -> u32
+  )
+  fn xcb_change_property(c: ptr, mode: u8, window: u32, property: u32, type: u32, format: u8, length: u32, data: ptr)
   fn xcb_intern_atom(c: ptr, only_if_exists: u8, length: u16, name: ptr) -> u32
   fn xcb_intern_atom_reply(c: ptr, cookie: u32, e: ptr) -> ptr
-  fn xcb_map_window(c: ptr, window: u32) -> u32
-  fn xcb_flush(c: ptr) -> i32
+  fn xcb_map_window(c: ptr, window: u32)
+  fn xcb_flush(c: ptr)
   fn xcb_poll_for_event(c: ptr) -> ptr
-  fn xcb_destroy_window(c: ptr, window: u32) -> u32
-  fn xcb_disconnect(c: ptr) -> u32
-  fn libc_free(p: ptr) -> u32
+  fn xcb_destroy_window(c: ptr, window: u32)
+  fn xcb_disconnect(c: ptr)
+  fn libc_free(p: ptr)
   fn libc_open(path: ptr, flags: i32) -> i32
   fn libc_ioctl(fd: i32, request: u64, arg: ptr) -> i32
   fn libc_read(fd: i32, buf: ptr, count: u64) -> i64
   fn inotify_init1(flags: i32) -> i32
-  fn inotify_add_watch(fd: i32, path: ptr, mask: u32) -> i32
-  fn libc_close(fd: i32) -> i32
+  fn inotify_add_watch(fd: i32, path: ptr, mask: u32)
+  fn libc_close(fd: i32)
   fn libc_getenv(name: ptr) -> ptr
   fn libc_getpid() -> i32
   fn xcb_get_extension_data(c: ptr, extension: ptr) -> ptr
   fn xcb_translate_coordinates(c: ptr, from: u32, to: u32, x: i16, y: i16) -> u32
   fn xcb_translate_coordinates_reply(c: ptr, cookie: u32, e: ptr) -> ptr
-  fn xcb_randr_select_input(c: ptr, window: u32, mask: u16) -> u32
+  fn xcb_randr_select_input(c: ptr, window: u32, mask: u16)
   fn xcb_randr_get_monitors(c: ptr, window: u32, active: u8) -> u32
   fn xcb_randr_get_monitors_reply(c: ptr, cookie: u32, e: ptr) -> ptr
   fn xcb_get_atom_name(c: ptr, atom: u32) -> u32
@@ -588,7 +579,7 @@ fn ask_axes(w: &Block, pad: &PadFile) {
     let axis = stack(Axis)
     axis.low = 0
     axis.high = 0
-    libc_ioctl(
+    let _ = libc_ioctl(
       at = w.fn_ioctl,
       fd = pad.file,
       request = get_axis + u64(if a >= 2 then a + 1 else a),
@@ -613,16 +604,16 @@ fn is_pad(w: &Block, fd: i32) -> bool {
   if libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_types, arg = address(bits)) < 0 { return false }
   if bits[0] & 0xA != 0xA { return false }       // EV_KEY and EV_ABS
   bits[0] = 0
-  libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_axes, arg = address(bits))
+  let _ = libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_axes, arg = address(bits))
   if bits[0] & 0x3 != 0x3 { return false }       // ABS_X and ABS_Y
   bits[0] = 0
-  libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_keys, arg = address(bits))
+  let _ = libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_keys, arg = address(bits))
   return (bits[south / 64] >> u64(south % 64)) & 1 == 1
 }
 
 fn is_steam(w: &Block, fd: i32) -> bool {
   let id = stack(InputId)
-  libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_id, arg = address(id))
+  let _ = libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_id, arg = address(id))
   return id.vendor == 0x28DE and id.product == 0x11FF
 }
 

@@ -37,7 +37,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
   var next: u32 = 0
   for i in 0..Reader.half(r = &r) {
     let seat = Reader.half(r = &r)
-    let command = Reader.skip(r = &r, count = u64(Reader.half(r = &r)))
+    let command = Reader.take(r = &r, count = u64(Reader.half(r = &r)))
     if r.cut { return .input_cut }
     if seat < next { return .command_order }
     if Views.blank(of = command) { return .command_blank }
@@ -75,13 +75,13 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   neutral(p = &p, arena = arena)
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = input)
-  Reader.long(r = &r)
+  Reader.skip(r = &r, count = 8)
   if Reader.byte(r = &r) == 1 { Reader.skip(r = &r, count = 32) }
-  Reader.half(r = &r)
+  Reader.skip(r = &r, count = 2)
   for i in 0..Reader.half(r = &r) {
     let seat = &p.seats[Reader.half(r = &r)] else { return }
     let place = arena[seat.offset..] else { return }
-    Views.copy(to = place, from = Reader.skip(r = &r, count = u64(Reader.half(r = &r))))
+    Views.copy(to = place, from = Reader.take(r = &r, count = u64(Reader.half(r = &r))))
   }
 }
 
@@ -109,7 +109,7 @@ export fn commands(tape: [u8]) -> [u8] {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = list)
   for i in 0..Reader.half(r = &r) {
-    Reader.half(r = &r)
+    Reader.skip(r = &r, count = 2)
     Reader.skip(r = &r, count = u64(Reader.half(r = &r)))
   }
   let whole = list[0..wrap(length(list) - length(r.rest))] else { return "" }
