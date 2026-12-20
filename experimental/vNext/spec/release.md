@@ -13,8 +13,6 @@ The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (P-38
   Signers write `min(s, n − s)`. Readers reject high S before verifying (`REL19`, `INP19`). Names hash the signature too,
   so accepting both forms would give a head two names and break the next parent link.
 
-Open: scheme rotation must re-establish trust in retained records before retiring the old keys.
-
 ## 1. The manifest
 
 Write printable ASCII, one space between fields, no trailing spaces and LF after every line, in the order below.
@@ -69,7 +67,6 @@ The stub checks a new head before launch, in this order.
    before mapping. Store the verified head and publish it atomically as active or on trial (§4).
 
 A published head alone cannot switch a running world ([input §6](input.md)).
-Open: in-run installation via `host.install` still returns failure.
 
 ## 4. The install record and the selector
 
@@ -99,21 +96,16 @@ off    field
 29112  D digest                  SHA-256 of every byte before it
 ```
 
-The last 32 bytes of every version of the record are that digest, and nothing is believed before it holds. The record is the copy with
-the higher number. Equal numbers with different digests leave no way to choose. If they still disagree under the lock,
-refuse both (`REL17`) and ask the player to restore a matching pair. A missing or damaged copy leaves the other,
-and the next change writes both again. Where one cannot be read
-now, or has a whole digest and another version, nothing is read from the other: it says what was true before, and a world that went on
-from there would lose what was played since. With neither copy whole nothing starts (`REL17`), and the message says that the saves are
-still there, and where. Only a store with no whole record and an empty `saves/` is installed into.
-
-A trial can go back to the stub before it, and a release does not replace the selector. Both then read what the newer stub wrote, so a
-stub writes the version of the record that it found, and one that meets a later version says so and touches nothing.
+Verify the trailing digest before interpreting any version. Choose the higher record number.
+If equal numbers still disagree under lock, refuse both (`REL17`). A missing or damaged copy
+leaves the other usable. Rewrite both on the next change. A failed size query, incomplete read
+or intact unsupported version blocks launch even with a good second copy. That copy may be stale.
+Preserve the version on write so the selector and rollback stub can read it.
+With neither copy whole, stop (`REL17`) and identify the saves directory.
+Install only with no whole record and empty `saves/`.
 
 `saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
 channel may serve. A name that is missing in `saves/` is never asked for over the network.
-
-Open: to build a lost record again from `saves/`, whose checkpoints each name their world by themselves.
 
 ### The disk
 
@@ -144,12 +136,10 @@ Contention and a full or read-only store do not by themselves mean the disk lack
 5. Retry held reads every 10 ms and writer lock contention every 1 ms, each up to 0.5 s. A writer timeout costs the
    write (`REL23`). Never bypass the lock on timeout. Release `lock` before waiting for a child.
 
-A record written in place needs no new space where the disk writes over old bytes (ext4, NTFS), so there a full disk can still
-record a trial's end. btrfs and ReFS write changed blocks elsewhere and can refuse. The life of an install
-holds on NTFS, ReFS, ext4, btrfs and exFAT.
-
-Other files are renamed into place from a flushed temporary one. Linux syncs the directories. Windows sets the name through the
-file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileRenameInfo`).
+Write in place so a full disk can still record a trial's end where overwrites need no new blocks.
+For other files follow [object publication](channel.md#4-objects-ohash).
+On Windows rename through the file's own handle opened with `FILE_FLAG_WRITE_THROUGH`
+and flush it (`FileRenameInfo`).
 
 ### Installed worlds and replays
 
@@ -165,9 +155,8 @@ with different checkpoints, so neither can safely remove a cancelled save withou
 checkpoint uses a raw snapshot that is never reclaimed. Reread checkpoints after acquiring the worlds so a
 previous process's final save reaches the boot record.
 
-**A device world is saved once a minute as it plays**, so a crash or power cut costs a minute and the time of a save.
-Between two ticks the tick thread copies the arena, and the save thread gives it to `host.save` ([abi §5](abi.md)).
-Recordings hash the same with saves or without, and a replay is not saved.
+Attempt a device save once a minute. Capture between ticks. Saves leave recording hashes
+unchanged. Replays get no periodic saves.
 
 - One copy at a time and no queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
 - A quit drops a save whose record is not yet being written, waits for one whose is, and then makes its own checkpoint.
@@ -228,8 +217,6 @@ Before launching the node, the stub stages a changed platform binary in `stubs/<
 `tried` together and returns 2 to the selector. Keep the active stub paired with its manifest until promotion
 because the new node may depend on the new stub.
 
-Open: `host.stage_stub` returns failure. No node requests this restart during `run`. Selector updates require trusted installation.
-
 Link production stubs with the owner's `src/stub/root.puck` (`puck-channel root`). `puck-channel release` refuses
 the public test key anywhere in a stub (`REL22`) or a Windows stub lacking PE identity (`REL24`).
 Use subsystem 2 for Windows GUI releases, 3 for console tools and reserve 10 for EFI ([executables §3](executables.md)).
@@ -250,27 +237,6 @@ Use subsystem 2 for Windows GUI releases, 3 for console tools and reserve 10 for
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
 A signed Windows program accepts offline `WinVerifyTrust` success or exactly its own trust status, without querying
 revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs and Linux skip this check.
-
-## Refusals
-
-| Code | Text |
-|---|---|
-| `REL04` | `'{text}' is not a decimal without leading zeros; write the number plainly` |
-| `REL05` | `channel name '{name}' is not 1 to 32 of a-z, 0-9 and -; rename the channel` |
-| `REL07` | `the manifest's {line} lines name an unknown platform '{platform}'; v1 has win and linux` |
-| `REL08` | `sequence 1 must have parent 64 zeros, and a later sequence a non-zero parent; fix the parent` |
-| `REL09` | `the text has a CR, a tab, trailing space or non-ASCII byte at line {n}; write LF-terminated ASCII` |
-| `REL11` | `certificate {hash} is signed by root {root}..., not this stub's root; sign it with the owner's root` |
-| `REL12` | `certificate {hash} may sign {channels}, not '{channel}'; issue a certificate for the channel` |
-| `REL13` | `certificate {hash} expired at {not-after}; issue a new certificate` |
-| `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
-| `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
-| `REL17` | `Puck cannot tell which world each of your saves belongs to, because the files install-a and install-b are missing or damaged. Your saves are still there, in {store}/saves, and nothing was changed. Keep that folder. If you have a copy of the game folder, put install-a or install-b back from it. To play a new game meanwhile, install it in another folder.` With no saves yet: `the install record is damaged, and there are no saves yet; install the game again`. Of a later version: `a newer Puck wrote this game's install record. Nothing was changed. Start the game with the newer Puck.` |
-| `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
-| `REL21` | `the key must be an uncompressed point on P-384` |
-| `REL31` | `head {hash} is of channel '{got}', not '{asked}'; the server answers for another channel, so refuse it and report` |
-| `REL32` | `the manifest lists {n} worlds, and one launch takes {most}; release fewer` |
-| `REL35` | `the play could not be saved now ({operation} {path}: OS error {n}); it goes on, and is saved again in a minute` |
 
 ## Example of a signing input
 
