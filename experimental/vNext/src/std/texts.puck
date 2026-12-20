@@ -65,9 +65,21 @@ export fn number(text: [u8]) -> u64? {
   return v
 }
 
-example {
-  let some = number(text = "1204") else { return }
-  some == 1204
+every(n: u64, text: [u8]) {
+  // What is written is read again.
+  let w = stack(Writer)
+  w.to = stack([u8; 24])
+  put_number(w = &w, value = n)
+  let wrote = written(w = &w) else { return false }
+  let back = number(text = wrote) else { return length(wrote) == 20 }
+  back == n
+  // What is read is what would be written.
+  let read = number(text = text) else { return true }
+  length(text) < 20
+  w.used = 0
+  put_number(w = &w, value = read)
+  let same = written(w = &w) else { return false }
+  Views.equal(a = same, b = text)
 }
 
 /// Adds `text` whole or not at all.

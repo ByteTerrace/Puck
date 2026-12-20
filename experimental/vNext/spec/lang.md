@@ -702,13 +702,32 @@ example {
 }
 ```
 
-A line is a bool that has to be true, a `let`, or a call without a result; a `let` may end in `else { return }`, and then its value has to be there. An
-example runs alone. It may call pure functions from concrete modules in the same sources. It reaches no host, foreign code, cell, interface binding or instruction that not every processor has.
-`puckc` checks it, and the laws run it, interpreted and as machine code. A trap names the line being tried.
-When a line tests equality and fails, the report includes the two values as they were compared.
+A line is a bool that has to be true, a `let`, an assignment, or a call without a result. A `let` may end in `else { return }`, and then its value has to be there, or in
+`else { return x == 0 }`, which says when there is none. An example runs alone. It may call functions from concrete modules in the same sources that compute from what they are given. It reaches no
+host, foreign code, cell, interface binding or instruction that not every processor has.
 
-Words and examples change no product and no build key. A world that runs takes a save in which they are wrong, and says what is wrong; every other use
-of `puckc` refuses it.
+An `every` says what holds for every input, in the same lines. It stands directly after its function, before the example:
+
+```puck
+every(a: u32, b: u32) {
+  let m = most(a = a, b = b)
+  m >= a and m >= b
+  m == a or m == b
+}
+
+example { every(a = 4, b = 4) }
+```
+
+`puckc` makes the inputs, the same ones each time: 400, and for a single number all its edges first. These are both ends of the type or of its range, zero, the smallest steps beside those three, one, minus one, two,
+three, a half, a quarter, the names of an enum, and each number that the code has with the two beside it. A range of no more than 400 is gone through whole. So `v: fixed64x2 in -1000..=1000` says where a sentence holds. The numbers of one input often stand near each other, so that they meet. An `every` takes
+numbers, vectors, bools, enums, structs and `T?` of these, and a `[T]` of numbers. So it is tried, and no proof: 400 inputs may miss a fault.
+
+`puckc check` runs each example and tries each `every`; `puckc serve` does so after a save, once the worlds have it, for what the save changed and what reaches that.
+A failure gives the smallest input found, the lets before the line, and the `every(x = 1)` to write into the example, so that this input is asked for good:
+`bits.puck:92:3: error X004: not for every input: x = 1, where p is 2; to keep it, write every(x = 1) in the example after it`.
+
+Words, examples and every `every` change no product and no build key. A world that runs takes a save in which they are wrong, and says what is wrong. `build`, `compose` and `link` refuse
+one that does not check, and run none.
 
 ## Diagnostics
 
@@ -740,7 +759,8 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
 | `D001` `D002` `D003` | a `///` on what no other module sees; a name in backticks that is not there; a name without them |
-| `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
+| `X001` `X002` | an example or an `every` in another place, or a line of one that is none of the four; what an example cannot reach |
+| `X003` `X004` | an `every` over what cannot be made from nothing; an example that does not hold, or an input for which an `every` does not |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `T034` | an operation on a `u64x4` that no instruction does to all four |
 | `T035` | a range on something other than a whole or fixed number |

@@ -19,6 +19,11 @@ export fn cell2(key: u64) -> i32x2 {
   return (wrap(i32(Bits.gather2(x = key) ^ 0x80000000)), wrap(i32(Bits.gather2(x = key >> 1) ^ 0x80000000)))
 }
 
+every(cell: i32x2) {
+  let back = cell2(key = key2(cell = cell))
+  back.x == cell.x and back.y == cell.y
+}
+
 example {
   let c = cell2(key = key2(cell = (-20, 6)))
   c.x == -20 and c.y == 6
@@ -44,6 +49,11 @@ export fn cell3(key: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> i32x3 in -1048576..104857
   return (x, y, z)
 }
 
+every(cell: i32x3 in -1048576..1048576) {
+  let back = cell3(key = key3(cell = cell))
+  back.x == cell.x and back.y == cell.y and back.z == cell.z
+}
+
 example {
   let c = cell3(key = key3(cell = (-20, 6, 1048575)))
   c.x == -20 and c.y == 6 and c.z == 1048575
@@ -55,6 +65,12 @@ fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(u64(raw(a) ^ raw(b))) }
 export fn before2(a: fixed64x2, b: fixed64x2) -> bool {
   // The axis whose difference has the highest bit decides; at the same bit the one that lies higher in a key.
   return if Bits.above(x = apart(a = a.y, b = b.y), y = apart(a = a.x, b = b.x)) then a.x < b.x else a.y < b.y
+}
+
+every(a: i32x2, b: i32x2) {
+  let p = (fixed64(a.x), fixed64(a.y))
+  let q = (fixed64(b.x), fixed64(b.y))
+  before2(a = p, b = q) == (key2(cell = a) < key2(cell = b))
 }
 
 example {
@@ -113,7 +129,7 @@ fn next(key: u64, low: u64, high: u64, mask: u64, axes: u64 in 2..=3) -> u64? {
       if lo & bit != 0 { return lo }
       if hi & bit != 0 {
         best = (lo & ~below) | bit
-        hi = (hi & ~bit) | below
+        hi = hi | below
       }
     } else {
       if hi & bit == 0 { break }
@@ -129,6 +145,20 @@ fn next(key: u64, low: u64, high: u64, mask: u64, axes: u64 in 2..=3) -> u64? {
 export fn next2(key: u64, low: u64, high: u64) -> u64? {
   let found = next(key = key, low = low, high = high, mask = 0x5555555555555555, axes = 2) else { return none }
   return found
+}
+
+// Nothing in the rectangle lies between: no cell of it, whichever is asked, has a key after `from` and before the one found.
+every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8) {
+  let low = min(a, b)
+  let high = max(a, b)
+  let key = key2(cell = from)
+  let found = next2(key = key, low = key2(cell = low), high = key2(cell = high)) else {
+    return key >= key2(cell = high)
+  }
+  let cell = cell2(key = found)
+  found > key and cell.x >= low.x and cell.x <= high.x and cell.y >= low.y and cell.y <= high.y
+  let one = key2(cell = min(max(other, low), high))
+  one <= key or one >= found
 }
 
 example {

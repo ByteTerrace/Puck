@@ -70,23 +70,26 @@ public static class ExampleLaws {
         foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add($"{m.Source.Path}:{m.Name}"))) {
             var pir = c.ExampleCode(m, out var names);
             foreach (var name in names) {
+                var path = m.Source.Path + ":" + m.Source.Position(m.Functions.First(f => f.Name == name).Syntax.Span.Start).Line;
                 var report = new byte[ExampleReport.Size];
                 var interpreter = new Interpreter(pir, report) { MemoryBase = 4096, Steps = Most };
                 try {
-                    if (interpreter.Call(name, [interpreter.MemoryBase])[0][0] != 0) wrong.Add(Failure(m.Source.Path, report));
+                    if (interpreter.Call(name, [interpreter.MemoryBase])[0][0] != 0) wrong.Add(Failure(path, report));
                 } catch (Exception e) {
-                    wrong.Add($"{Failure(m.Source.Path, report)} in {name}: {e.Message}");
+                    wrong.Add($"{Failure(path, report)} in {name}: {e.Message}");
                     continue;
                 }
-                if (NativeFailure(pir, name, m.Source.Path) is { } failure) wrong.Add(failure);
+                if (NativeFailure(pir, name, path) is { } failure) wrong.Add(failure);
             }
             count += names.Length;
         }
         return wrong;
     }
 
+    // `path` ends in the line where the example begins, and the report counts from there.
     static string Failure(string path, byte[] report) {
-        var where = $"{path}:{BinaryPrimitives.ReadUInt32LittleEndian(report.AsSpan(ExampleReport.Line))}";
+        var begins = path.LastIndexOf(':');
+        var where = $"{path[..begins]}:{int.Parse(path[(begins + 1)..]) - 1 + BinaryPrimitives.ReadUInt32LittleEndian(report.AsSpan(ExampleReport.Line))}";
         if (report[ExampleReport.Type] == 0) return where;
         var type = PType.Of((Kind)report[ExampleReport.Type]);
         string Value(int offset) => Literals.Print(type, BinaryPrimitives.ReadUInt128LittleEndian(report.AsSpan(offset)));

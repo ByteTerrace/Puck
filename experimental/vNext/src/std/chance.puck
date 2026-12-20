@@ -18,6 +18,8 @@ fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
 /// Scales a uniform draw into n buckets with counts differing by at most one, giving zero for no buckets.
 export fn below(draw: u32, n: u32) -> u32 { return u32((u64(draw) * u64(n)) >> 32) }
 
+every(draw: u32, n: u32) { n == 0 or below(draw = draw, n = n) < n }
+
 example {
   below(draw = 0xFFFFFFFF, n = 7) == 6
   below(draw = 1, n = 0) == 0
@@ -30,6 +32,11 @@ export fn between(draw: u32, low: i32, high: i32) -> i32 {
   let width = wrap(u32(high - low))
   let offset = (u64(draw) * u64(width)) >> 32
   return wrap(low + i32(offset))
+}
+
+every(draw: u32, low: i32, high: i32) {
+  let n = between(draw = draw, low = low, high = high)
+  n == low or (n > low and n < high)
 }
 
 example {
