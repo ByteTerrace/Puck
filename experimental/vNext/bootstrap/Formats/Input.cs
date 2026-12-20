@@ -205,6 +205,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
                 var ok = e.Seq != 0 && (floor is null || (e.Seq > floor && e.Seq - floor == (ulong)k))
                     && k <= p.Capacity && e.Bytes.Length <= p.MaxBytes;
                 Require.That(ok, "INP08", $"port {e.Port}'s event seq {e.Seq} does not follow {floor}, or exceeds the capacity {p.Capacity}, or has {e.Bytes.Length} bytes over {p.MaxBytes}; record only the next events, in order");
+                Value(layouts(p.Layout), e.Bytes, $"port {e.Port}'s event {e.Seq}");
             }
         }
         foreach (var a in Acks) {

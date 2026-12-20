@@ -170,20 +170,17 @@ export fn crossed(of: Box, from: fixed64x2, by: fixed64x2) -> Span? {
   return span
 }
 
-every(of: Box, from: fixed64x2, by: fixed64x2) {
-  // As far out as a way still ends where numbers have room.
-  let start = clamp(from, (-1000000000, -1000000000), (1000000000, 1000000000))
-  let way = clamp(by, (-1000000000, -1000000000), (1000000000, 1000000000))
-  let begins = holds(of = of, point = start)
-  let ends = holds(of = of, point = start + way)
-  let halfway = holds(of = grown(of = of, by = -0.001), point = start + way * 0.5)
-  let span = crossed(of = of, from = start, by = way) else { return not begins and not ends and not halfway }
+every(of: Box, from: fixed64x2 in -1000000000..=1000000000, by: fixed64x2 in -1000000000..=1000000000) {
+  let begins = holds(of = of, point = from)
+  let ends = holds(of = of, point = from + by)
+  let halfway = holds(of = grown(of = of, by = -0.001), point = from + by * 0.5)
+  let span = crossed(of = of, from = from, by = by) else { return not begins and not ends and not halfway }
   let near = grown(of = of, by = 0.001)
   span.enters <= span.leaves
   (span.enters == 0) == begins and (span.leaves == 1) == ends
   not halfway or (span.enters < 0.5 and span.leaves > 0.5)
-  holds(of = near, point = start + way * span.enters)
-  holds(of = near, point = start + way * span.leaves)
+  holds(of = near, point = from + by * span.enters)
+  holds(of = near, point = from + by * span.leaves)
 }
 
 example {

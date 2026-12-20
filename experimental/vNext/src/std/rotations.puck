@@ -120,10 +120,10 @@ export fn turn(q: unit64x4, v: fixed64x3) -> fixed64x3 {
   )
 }
 
-every(axis: fixed64x3, turns: unit64, v: fixed64x3) {
+every(axis: fixed64x3, turns: unit64, v: fixed64x3 in -1000000000..=1000000000) {
   let q = about(axis = axis, turns = turns) else { return Vectors.magnitude3(v = axis) == 0 }
   let back = turn(q = inverse(q = q), v = turn(q = q, v = v))
-  Vectors.magnitude3(v = v) > 100000000000000 or Vectors.distance3(a = back, b = v) < 0.001
+  Vectors.distance3(a = back, b = v) < 0.001
 }
 
 example {

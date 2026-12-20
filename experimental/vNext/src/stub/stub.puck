@@ -137,12 +137,12 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     let tick = Texts.number(text = value) else { return false }
     let k = play.switches
     let next = &play.schedule[k] else { return false }
-    if tick == 0 or (k > 0 and tick <= play.schedule[min(k, 16) - 1].at) { return false }
+    if tick == 0 or (k > 0 and tick <= play.schedule[k - 1].at) { return false }
     let plan = Terminal.argument(start = start, index = i, to = values) else { return false }
     i = wrap(i + 1)
     next.at = tick
     if not Terminal.read_name(text = plan, to = next.plan) { return false }
-    play.switches = wrap(k + 1)
+    play.switches = k + 1
   }
   return not to.trial or not Views.blank(of = to.selected)
 }

@@ -42,10 +42,10 @@ export fn join(a: float32x2, b: float32x2) -> float32x2 { return (a.x * b.x - a.
 /// A vector turned by `h`.
 export fn turn(h: unit64x2, v: fixed64x2) -> fixed64x2 { return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y) }
 
-every(turns: unit64, v: fixed64x2) {
+every(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
   let h = about(turns = turns)
   let back = turn(h = inverse(h = h), v = turn(h = h, v = v))
-  Vectors.magnitude(v = v) > 100000000000000 or Vectors.distance(a = back, b = v) < 0.001
+  Vectors.distance(a = back, b = v) < 0.001
 }
 
 example {

@@ -40,7 +40,7 @@ world Hall {
 }
 ```
 
-The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. A function gets a value and gives a value back, and the tick assigns it: `eye = Springs.follow2(s = eye, ...)`. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
+The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. A function gets a value and gives a value back, and the tick assigns it: `eye = Springs.follow2(s = eye, ...)`. What is small comes back so; what is large, as a lift with its calls and doors, is changed where it stands: `Lifts.step(car = &car[0])` (§6). Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Where nothing around it does, a whole number is an `i32` and a decimal a `fixed64`; in a pass, in a function that only passes call and in one that takes or gives `float32` and no fixed number, a decimal is a `float32`. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
@@ -55,6 +55,10 @@ A module may have several passes. They draw in their order, each over what is th
 `pass hull: graphics(screen, depth)` is drawn only where nothing nearer is, and then is the nearest there itself. All passes with `depth` share one, which is empty when a
 frame begins. Near is what the vertex gives: of `(x, y, z, w)` the greater `z / w`, from 0, endlessly far, to 1. For an eye that looks along −z, `(x * k, -y * k, near, -z)` has that:
 the screen's y goes down, and `near` is the least distance seen, so that far places keep as many bits as near ones. A pass without `depth` is drawn over all, whatever is nearer.
+
+A pixel may lie elsewhere than its triangle: `fragment(way: float32x3) -> (color0, position)` gives beside the colour a place as the vertex gives one, by the same function. So a ball
+can be drawn on two triangles and hide and be hidden as a ball. The triangle has to stand before the thing: a pixel is held at or behind it, and the card then need not ask
+for pixels whose triangle is hidden already. The way that a pixel looks is what the vertex hands it: the place of the corner, seen from the eye.
 
 `blend = over` lays a colour over what is there: the fragment gives it already times its alpha, so `(colour * a, a)`. `blend = add` adds it. With `depth` such a pass is hidden by what is
 nearer and hides nothing itself, so it comes after the passes that do, and among its own the farther first.
@@ -128,6 +132,32 @@ tick {
 }
 ```
 
+**Ranges.** Write `speed: fixed64x3 in -300..=300` to bound each lane. A whole or fixed number can have constant ends on a field,
+member, parameter, result, `let`, `var` or array element. In types, loops and slices, `a..b` stops before `b` and `a..=b` includes it.
+
+```puck
+module Ranges
+fn slot_of(n: u32) -> u32 in 0..8 { return n % 8 }
+
+fn fill(cells: &[u8 in 0..20; 8], last: u32 in 0..8) {
+  for i in 0..=last { cells[i] = u8(i) }
+}
+example {
+  let cells = stack([u8 in 0..20; 8])
+  let leader = slot_of(n = 15)
+  fill(cells = cells, last = leader)
+  cells[leader] == 7
+  length(cells[0..=leader]) == 8
+}
+```
+
+A read gives the ordinary number with the promised bounds. The compiler proves each write, including arguments and returns, after rounding. Empty ranges are errors.
+For fixed numbers and vectors, `a + (b - a) * t` stays between `a` and `b` when `t` lies in `0..=1`.
+When a value might fall outside, write `clamp(value, low, high)` or give the assignment an `else` that leaves (§11).
+The fix keeps a whole index inside its range, as in `turn = min(turn + 1, 3)`. For a fixed range missing only its upper end it suggests `..=`.
+A read-only view can take elements with a tighter range. Writable views and references require the same bounds.
+Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` and foreign code must uphold the promises they make.
+
 - **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `unit64`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
   In either order a bare decimal takes the other number’s lane type (`fixed64`, `fixed32`, `unit64` or `float32`, refused beside whole numbers), except that a `unit64` factor takes a `fixed64` partner when the product is required to be `fixed64`.
@@ -156,7 +186,7 @@ tick {
   waits for another thread, is `while c unbounded`; that is node code, which no tick, shader or example has. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
-  inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
+  inside its table. Ranges come from declarations, loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
   low bits (of everything inside it) and `sat(a + b)` saturates the one operation. For the least signed integer, `sat(-x)` and `sat(abs(x))`
   both give the greatest, lane by lane. Both forms require a whole-number result, except that `wrap` also takes `unit64`.
   Fixed arithmetic already saturates. Neither form applies to a float result.
@@ -360,6 +390,8 @@ Arrays of one type, and structs that hold some, copy by `a = b` and compare by `
 length among them (§11): `plan.name = stick`, `own = data[0..32] else { return }`, `row.identity = identity`. What has a view or a stream
 in it is not copied so, and what has a float, a vector, an address or a gap in it is not compared. No array is a value otherwise: none is
 kept in a `let`, passed or returned.
+A bounded number can begin at zero if its range includes zero. Otherwise give the field or member a default before using it in state or an array.
+A reference lets `to = from` replace the whole struct, including its arrays.
 Read and assign elements and members in order. Each read sees earlier writes, including through a view.
 
 ```puck
@@ -385,9 +417,10 @@ The usual arithmetic rules apply, including saturation of fixed numbers and expl
 `for i in 0..length(fish)` costs the same as `0..64`. A tick passes `fish[..]` to `[Fish]` for reading or `&[Fish]` for writing.
 Without a requested type it only reads. `&fish[..]` explicitly requests writing.
 
-On edit the composer keeps unchanged arrays and extends them with zeroes, applying the usual element conversions
+On edit the composer keeps unchanged arrays and extends them with their initial values, applying the usual element conversions
 where possible (`layout.md` §7). Shrinking or changing an element incompatibly requires a `migrate`. It reads only
-the old state. Stores override the derived bytes in order. Parts with no derived value start at zero.
+the old state. Stores override the derived bytes in order. Parts with no derived value start at their defaults.
+Widening a range carries its values over. Narrowing one needs a migration such as `speed = clamp(old.speed, -200, 200)`.
 For example, after reducing the school to 32 and adjusting the tick, this keeps the first half. The unchanged depth grid carries over.
 
 ```puck
@@ -437,6 +470,8 @@ export fn run(host: Host, desk: &State, boot: ptr) -> u32 {
   that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. Callers of
   an export pass its reference as `&Seat` when the struct is exported (§10) and as a `ptr` when it is not, as `&State` never is. A
   reference or the `Host` passes where a `ptr` is needed.
+- **In a tick** `&car[c]` passes a struct that lies in an array or has an array in it, and `fn step(car: &Car)` reads and changes it there. A state field that is a struct without
+  an array has no such place: it goes by value. In a raw module a reference is node code, since other threads may write what it reads.
 - `Seat(p)` is the struct at the address `p`, to read, assign or refer to with `&`. Its members may then be `ptr`s too.
 - `address(w.name)` is where a member lies, and `size(Seat)` the bytes of a type or of a place, by `layout.md` §2.
 
@@ -605,7 +640,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
   checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both require a raw module.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
-  including `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
+  including `b`, `v[a..=b]` includes `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
   or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of a view of whole numbers, `[u8]` most often (one that writes, for `store`), at any address:
   a whole number or vector of them, an enum or a set, and nothing that some bytes are not, as a struct, a `bool`, a fraction, an address or a view.
 - **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue`
@@ -618,7 +653,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
-  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter is below the end it began with, and what
+  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter stays within the original bounds, and what
   is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
   nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing.
 - **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
@@ -683,8 +718,8 @@ every(a: u32, b: u32) {
 example { every(a = 4, b = 4) }
 ```
 
-`puckc` makes the inputs, the same ones each time: 400, and for a single number all its edges first. These are both ends of the type, zero, one, two, three, a half, a quarter, the steps beside them, the
-names of an enum, and each number that the code has with the two beside it. The numbers of one input often stand near each other, so that they meet. An `every` takes
+`puckc` makes the inputs, the same ones each time: 400, and for a single number all its edges first. These are both ends of the type or of its range, zero, the smallest steps beside those three, one, minus one, two,
+three, a half, a quarter, the names of an enum, and each number that the code has with the two beside it. A range of no more than 400 is gone through whole. So `v: fixed64x2 in -1000..=1000` says where a sentence holds. The numbers of one input often stand near each other, so that they meet. An `every` takes
 numbers, vectors, bools, enums, structs and `T?` of these, and a `[T]` of numbers. So it is tried, and no proof: 400 inputs may miss a fault.
 
 `puckc check` runs each example and tries each `every`; `puckc serve` does so after a save, once the worlds have it, for what the save changed and what reaches that.
@@ -697,8 +732,8 @@ one that does not check, and run none.
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
-make the program check, a zero for an unknown name or a statement removed: those are marked as stand-ins, and `--fix`
-applies the others and leaves them to the author. With `--fix --json` each output line is a remaining
+make the program check: a zero for an unknown name, a statement removed, or a `wrap`, `min` or `clamp` around what is not proved, since what happens past a range is the author's to say.
+Those are marked as stand-ins, and `--fix` applies the others and leaves them to the author. With `--fix --json` each output line is a remaining
 diagnostic and its offsets refer to the edited file. Adding or dropping arguments, choosing a result on failure,
 and reordering calls that may write or advance a stream are choices for the author.
 What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...), with a place and a fix.
@@ -728,6 +763,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `X003` `X004` | an `every` over what cannot be made from nothing; an example that does not hold, or an input for which an `every` does not |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `T034` | an operation on a `u64x4` that no instruction does to all four |
+| `T035` | a range on something other than a whole or fixed number |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; `shown` of what is no state; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
@@ -737,6 +773,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound, or always longer than it; a cost over its interface's bound |
 | `R011` `R012` `R013` | an access not proved to lie in a view; a part that may end before it begins; a call that would take a `u64x4` apart |
 | `R014` | a fixed square root whose argument may be negative |
+| `R015` | an empty range or a write that might exceed the declared bounds |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
 | `A010` `A011` | a `match` that says nothing for a name of its enum; an `else` after a value that goes on |

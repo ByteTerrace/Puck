@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 public enum TokenKind : byte {
     End, Name, Number, String, Unknown,
     OpenParen, CloseParen, OpenBrace, CloseBrace, OpenBracket, CloseBracket,
-    Comma, Colon, Semicolon, Dot, Range, Ellipsis, Arrow, At, Question,
+    Comma, Colon, Semicolon, Dot, Range, Inclusive, Ellipsis, Arrow, At, Question,
     Assign, Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, ShiftLeft, ShiftRight,
     Plus, Minus, Star, Slash, Percent, Ampersand, Pipe, Caret, Tilde,
 }
@@ -176,6 +176,7 @@ public static class Lexer {
                     return TokenKind.Dot;
                 }
                 i++;
+                if (Next(0, i) == '=') { i++; return TokenKind.Inclusive; }
                 return Two('.', TokenKind.Ellipsis, TokenKind.Range, ref i);
             case '<':
                 return Next(0, i) == '<' ? Two('<', TokenKind.ShiftLeft, TokenKind.Less, ref i) : Two('=', TokenKind.LessEqual, TokenKind.Less, ref i);

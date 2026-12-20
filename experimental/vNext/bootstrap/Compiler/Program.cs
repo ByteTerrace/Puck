@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// <summary>The command line: <c>puckc check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
+        puckc check <path>... [--fix] [--json]    read and check the sources, run their examples and try each every; --fix applies each fix that keeps your code
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
         puckc ask <name> [<path>... [--and <path>...]...]

@@ -17,15 +17,14 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5.
 const interface: [u8; 32] = [
-  5, 112, 149, 8, 72, 175, 26, 237, 51, 74, 9, 49, 184, 17, 157, 28, 138, 171, 136, 92, 226, 91, 139, 105, 108, 170,
-  142, 185, 65, 29, 48, 149
+  217, 214, 118, 199, 153, 0, 216, 97, 189, 218, 139, 21, 58, 87, 31, 242, 90, 61, 59, 246, 79, 214, 132, 69, 184, 68,
+  59, 39, 200, 195, 167, 24
 ]
 
 struct State {
   root: ptr
   server: ptr          // the channel's a.b.c.d:port, null for none
   next: ptr            // the name of the plan that run swaps to
-  handles: ptr         // 256 times Handle
   pools: u64           // a bit for each pool that the node has reserved
   sealed: bool         // the node has started
   last: ptr            // how many bytes the last line had, and those: read after run has ended, when nobody writes one
@@ -55,14 +54,13 @@ struct Worker { ordinal: u32 phase: u32 argument: u64 seen: u64 thread: u64 }
 struct Retired { mapping: u64 epoch: u64 }
 
 // kind is 0 for a free one.
-struct Handle { kind: u32 value: u64 }
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 /// Makes the table, over the store at `directory`; null when the system gives no memory.
 export fn table(directory: ptr) -> ptr {
-  // The table's own page, then one each for the next plan, the handles, the workers, the retired plans, the gates and the log's last line.
-  let t = Os.reserve(bytes = 28672)
+  // The table's own page, then one each for the next plan, the workers, the retired plans, the gates and the log's last line.
+  let t = Os.reserve(bytes = 24576)
   if t == null { return null }
   for i in 0..32 { store(u8, t + i, interface[i]) }
   store(u32, t + 32, 1)
@@ -70,8 +68,8 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 32)
-  let entries = claim(&[ptr], t + 56, 32)
+  store(u32, t + 52, 29)
+  let entries = claim(&[ptr], t + 56, 29)
   entries[0] = address(log)
   entries[1] = address(now_ns)
   entries[2] = address(sym)
@@ -91,31 +89,27 @@ export fn table(directory: ptr) -> ptr {
   entries[16] = address(wake)
   entries[17] = address(quiescent)
   entries[18] = address(gate)
-  entries[19] = address(handle_put)
-  entries[20] = address(handle_get)
-  entries[21] = address(handle_drop)
-  entries[22] = address(next)
-  entries[23] = address(stage_stub)
-  entries[24] = address(spawn)
-  entries[25] = address(install)
-  entries[26] = address(cpu)
-  entries[27] = address(ready)
-  entries[28] = address(quit)
-  entries[29] = address(checkpoint)
-  entries[30] = address(save)
-  entries[31] = address(saved)
+  entries[19] = address(next)
+  entries[20] = address(stage_stub)
+  entries[21] = address(spawn)
+  entries[22] = address(install)
+  entries[23] = address(cpu)
+  entries[24] = address(ready)
+  entries[25] = address(quit)
+  entries[26] = address(checkpoint)
+  entries[27] = address(save)
+  entries[28] = address(saved)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   let s = &State(address(state))
   s.root = directory
   s.next = t + 4096
-  s.handles = t + 8192
   s.sealed = false
-  s.last = t + 24576
+  s.last = t + 20480
   let r = &Run(address(run))
   r.table = t
-  r.workers = t + 12288
-  r.retired = t + 16384
-  Gates.init(table = t + 20480)
+  r.workers = t + 8192
+  r.retired = t + 12288
+  Gates.init(table = t + 16384)
   Saves.begin(root = directory)
   Os.steady_waits()
   return t
@@ -149,7 +143,7 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   return Map.map(root = root, file = file, plan = &plan, out = out)
 }
 
-// 0 log: give the OS a short line with its newline in one write, since a driver may write there too.
+// log: give the OS a short line with its newline in one write, since a driver may write there too.
 fn log(bytes: ptr, count: u64) {
   let last = State(address(state)).last
   store(u64, last, min(count, 1024))
@@ -170,13 +164,13 @@ export fn last_line() -> [u8] {
   return claim([u8], last + 8, min(load(u64, last), 1024))
 }
 
-// 1 now_ns: monotonic nanoseconds.
+// now_ns: monotonic nanoseconds.
 fn now_ns() -> u64 { return Os.now_ns() }
 
-// 2 sym: a library's symbol, for os modules.
+// sym: a library's symbol, for os modules.
 fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, name = name) }
 
-// 3 object: a verified object of the store, published, and its length, or null.
+// object: a verified object of the store, published, and its length, or null.
 fn object(digest: ptr, length: ptr) -> ptr {
   let opened = stack(Texts.Cursor)
   let name = claim([u8], digest, 32)
@@ -187,7 +181,7 @@ fn object(digest: ptr, length: ptr) -> ptr {
   return address(opened.rest)
 }
 
-// 4 fetch: makes an object present and verified (0); 1 the store and the channel lack it (or no server is set), 2 its bytes, the store's
+// fetch: makes an object present and verified (0); 1 the store and the channel lack it (or no server is set), 2 its bytes, the store's
 // or the channel's, did not hash to its name and there are no others, 3 a network failure or a refused response, 4 the store refused: it has
 // the object and cannot read it now, or cannot keep it.
 fn fetch(digest: ptr) -> u32 {
@@ -202,17 +196,17 @@ fn fetch(digest: ptr) -> u32 {
   return if code == Http.Code.store then 4 else 3
 }
 
-// 5 store: the bytes under their SHA-256 among the saves, written durably; 0 ok, 1 failed.
+// store: the bytes under their SHA-256 among the saves, written durably; 0 ok, 1 failed.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   let all = claim([u8], bytes, count) else { return 1 }
   let kept = Cas.put_own(root = store_root(), bytes = all, name = claim(&[u8], digest, 32))
   return if kept == Cas.Own.refused then 1 else 0
 }
 
-// 6 release: ends what object or saved gave.
+// release: ends what object or saved gave.
 fn release(view: ptr) { Cas.drop(view = view) }
 
-// 7 map: maps a world's plan or a node's for this platform; 0 with the handle, else a PKM number, 100 when the OS gives no pages, 101 when the
+// map: maps a world's plan or a node's for this platform; 0 with the handle, else a PKM number, 100 when the OS gives no pages, 101 when the
 // code pool has no room.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
@@ -228,7 +222,7 @@ fn map(plan: ptr, handle: ptr) -> u32 {
   return u32(refused)
 }
 
-// 8 unmap: retires a mapped plan and returns at once; the stub unmaps it once every stub thread has been quiescent since
+// unmap: retires a mapped plan and returns at once; the stub unmaps it once every stub thread has been quiescent since
 // (spec/abi.md §6): returned to the stub, called quiescent, or blocked in wait.
 //
 // The count goes up before the plan is in its slot, and down after the slot is free, so it is never below the plans the slots
@@ -276,21 +270,21 @@ fn reclaim() {
 }
 
 fn all_saw(epoch: u64) -> bool {
-  for i in 0..workers() bound 64 {
+  for i in 0..workers() {
     let w = &Worker(worker_at(i = i))
     if add(u32, address(w.phase), 0) < u32(Phase.parked) and add(u64, address(w.seen), 0) < epoch { return false }
   }
   return true
 }
 
-fn workers() -> u32 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
+fn workers() -> u32 in 0..=64 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
 
-fn worker_at(i: u32) -> ptr { return Run(address(run)).workers + u64(i & 63) * size(Worker) }
+fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + u64(i) * size(Worker) }
 
 // The calling stub thread's record, or null for the thread that runs run.
 fn me() -> ptr {
   let id = Os.thread_id()
-  for i in 0..workers() bound 64 {
+  for i in 0..workers() {
     let record = worker_at(i = i)
     if add(u64, address(Worker(record).thread), 0) == id { return record }
   }
@@ -306,13 +300,13 @@ fn enter_phase(record: ptr, phase: Phase) {
   if record != null { exchange(u32, address(Worker(record).phase), u32(phase)) }
 }
 
-// 9 export: the address of an instance's export in its mapped binding (the code entry its block names), or null.
+// export: the address of an instance's export in its mapped binding (the code entry its block names), or null.
 fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   if handle == 0 { return null }
   return Map.export_instance(mapping = ptr(handle), instance = instance, ordinal = ordinal)
 }
 
-// 10 reserve: pool's address space, during node start only (spec/budget.md §5): pool is an index into the node plan's
+// reserve: pool's address space, during node start only (spec/budget.md §5): pool is an index into the node plan's
 // pools, sorted by name; null after seal, for a pool the plan lacks, for more bytes than it declares, for a pool reserved
 // already, and for the code pool, which the stub reserved before it mapped the plan.
 fn reserve(pool: u32, bytes: u64) -> ptr {
@@ -326,16 +320,16 @@ fn reserve(pool: u32, bytes: u64) -> ptr {
   return Os.reserve_space(bytes = bytes)
 }
 
-// 11 seal: ends node start.
+// seal: ends node start.
 fn seal() { State(address(state)).sealed = true }
 
-// 12 commit: commits pages inside a reservation, at prepare (Windows commit charge, Linux touched pages); 0 ok, 1 refused.
+// commit: commits pages inside a reservation, at prepare (Windows commit charge, Linux touched pages); 0 ok, 1 refused.
 fn commit(at: ptr, bytes: u64) -> u32 { return if Os.commit_pages(at = at, bytes = bytes) then 0 else 1 }
 
-// 13 decommit: returns committed pages to their reservation; their contents are gone.
+// decommit: returns committed pages to their reservation; their contents are gone.
 fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at = at, bytes = bytes) }
 
-// 14 thread: a core thread whose body is the node's worker export ordinal, called by the stub's loop (spec/abi.md §6);
+// thread: a core thread whose body is the node's worker export ordinal, called by the stub's loop (spec/abi.md §6);
 // its id (1 to 64), or 0.
 fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   let n = add(u32, address(Run(address(run)).count), 1)
@@ -395,7 +389,7 @@ export fn begin(mapping: ptr, code: u32, block: ptr) {
 export fn swap_begin() {
   Gates.close_all()
   while Gates.pinned() != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
-  for i in 0..workers() bound 64 {
+  for i in 0..workers() {
     let w = &Worker(worker_at(i = i))
     while add(u32, address(w.phase), 0) < u32(Phase.parked) unbounded { Os.sleep_ms(milliseconds = 1) }
   }
@@ -411,7 +405,7 @@ export fn swap_end(mapping: ptr, code: u32, block: ptr) {
   Os.wake(at = swaps, count = 0xFFFFFFFF)
 }
 
-// 15 wait: 0 woken, 1 the value differed, 2 timed out; a waiting thread is quiescent, so it never holds up reclamation.
+// wait: 0 woken, 1 the value differed, 2 timed out; a waiting thread is quiescent, so it never holds up reclamation.
 fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   let record = me()
   see(record = record)
@@ -422,87 +416,61 @@ fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   return u32(result)
 }
 
-// 16 wake: wakes count waiters on the address.
+// wake: wakes count waiters on the address.
 fn wake(at: ptr, count: u32) { Os.wake(at = at, count = count) }
 
-// 17 quiescent: the calling thread holds no reference into retired code or arenas (a tick boundary).
+// quiescent: the calling thread holds no reference into retired code or arenas (a tick boundary).
 fn quiescent() {
   see(record = me())
   reclaim()
 }
 
-// 18 gate: registers gate index (spec/abi.md §6) and gives the address to hand the OS, or null for an index outside
+// gate: registers gate index (spec/abi.md §6) and gives the address to hand the OS, or null for an index outside
 // 0..63 (ABI05) or a class of more than six arguments (ABI04).
 fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr {
   if not Gates.set(index = index, class = class, target = target, closed = closed) { return null }
   return Os.gate_address(index = index)
 }
 
-fn handle_at(id: u32) -> ptr { return State(address(state)).handles + u64(id & 255) * size(Handle) }
-
-// 19 handle_put: a stable id (1 to 255) for a native value; 0 when full.
-fn handle_put(kind: u32, value: u64) -> u32 {
-  for id in 1..256 {
-    let h = &Handle(handle_at(id = id))
-    if h.kind == 0 {
-      h.kind = max(kind, 1)
-      h.value = value
-      return id
-    }
-  }
-  return 0
-}
-
-// 20 handle_get: the native value of an id, or 0.
-fn handle_get(id: u32) -> u64 { return if id > 255 then 0 else Handle(handle_at(id = id)).value }
-
-// 21 handle_drop: removes an id.
-fn handle_drop(id: u32) {
-  if id > 255 { return }
-  let h = &Handle(handle_at(id = id))
-  h.kind = 0
-  h.value = 0
-}
-
-// 22 next: names the node plan run swaps to when it returns 1.
+// next: names the node plan run swaps to when it returns 1.
 fn next(plan: ptr) { Bytes.copy(to = State(address(state)).next, from = plan, count = 32) }
 
 /// The 32 bytes of the name of the plan to swap to.
 export fn next_plan() -> ptr { return State(address(state)).next }
 
-// 23 stage_stub: not in v1's stub yet: 1, a failure.
+// stage_stub: not in v1's stub yet: 1, a failure.
 fn stage_stub(digest: ptr) -> u32 { return 1 }
 
-// 24 spawn: not in v1's stub yet: 0, a failure.
+// spawn: not in v1's stub yet: 0, a failure.
 fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 
-// 25 install: not in v1's stub yet: 1, a failure.
+// install: not in v1's stub yet: 1, a failure.
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
-// 26 cpu: what the processor has beyond the x86-64-v3 floor.
+// cpu: what the processor has beyond the x86-64-v3 floor.
 fn cpu() -> u64 { return u64(Cpu.features()) }
 
-// 27 ready: the node is healthy, its worlds started and its first tick done (spec/release.md §5).
+// ready: the node is healthy, its worlds started and its first tick done (spec/release.md §5).
 fn ready() { Saves.ready() }
 
-// 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
+// quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
 fn quit() -> ptr { return Os.quit_cell() }
 
-// 29 checkpoint: digest, the checkpoint of an installed world whose run resumed after from, becomes where the install record has the world go on
+// checkpoint: digest, the checkpoint of an installed world whose run resumed after from, becomes where the install record has the world go on
 // (spec/release.md §4): Saves.Kept's number.
 fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   let name = claim([u8], digest, 32)
   return u32(Saves.checkpoint(world = claim([u8], world, 32), from = claim([u8], from, 32), name = name))
 }
 
-// 30 save: a checkpoint of a world as it plays: body, with the count bytes of its snapshot. Its name goes to name; Saves.Kept's number.
+// save: a checkpoint of a world as it plays: body, with the count bytes of its snapshot. Its name goes to name; Saves.Kept's number.
 fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr) -> u32 {
   let all = claim([u8], snapshot, count) else { return u32(Saves.Kept.refused) }
   let parent = claim([u8], from, 32)
   return u32(Saves.save(body = body, from = parent, snapshot = all, wanted = wanted, name = claim(&[u8], name, 32)))
 }
 
-// 31 saved: a save or a recording of this machine's own, its bytes at view and their count at length, until released; 0 whole, 1 it is not there,
+// saved: a save or a recording of this machine's own, its bytes at view and their count at length, until released; 0 whole, 1 it is not there,
 // 2 its bytes do not hash to its name, 4 it cannot be read now. No network is asked for it.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
   let opened = stack(Texts.Cursor)

@@ -163,7 +163,8 @@ public sealed partial class ReferencePages {
     IEnumerable<string> Links(Page p, Syntax item, string name) {
         var function = item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction;
         string[] takes = [.. item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(x => x.Nodes[^1].Text) ?? []];
-        var mine = p.In.Where(u => u.Name.Name == name && (u.From != p || u.Name.Owner != name)).ToList();
+        // What an example asks is no use of it, and has no name to give.
+        var mine = p.In.Where(u => u.Name.Name == name && (u.From != p || u.Name.Owner != name) && u.Name.Owner != "").ToList();
         var entered = p.Entered.Contains(name) ? "The stub enters a node here." : mine.Count == 0 && takes is ["Host", "ptr" or "&State", "u64"] ? "A thread starts here (`host.thread`)." : "";
         yield return entered;
         yield return Line("Calls", p.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name, o.Name, p)), function);

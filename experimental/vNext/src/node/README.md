@@ -44,10 +44,7 @@ request is admitted or refused. A request for tick one gets its first preparatio
 The tick thread seals a scheduled switch only at its named tick. A world that plays a recording waits before that
 tick until the plan is ready or refused. One that is played live goes on: if preparation runs late or a retiring plan still
 holds the space at that tick, the old plan keeps running, the worker reports the refusal and the next request can proceed. A live channel offer instead names the earliest tick at which it can switch.
-
-`node/replay-schedule` compares all 600 published lines with the offer path. `stub/play-trace` runs the same replay
-through the stub against the shared model over real plan hashes. `node/golden-trace` uses the stand-in plan hashes
-of `spec/vectors/chain/slice-trace.txt`.
+Stand-in plan hashes for the slice trace live in `spec/vectors/chain/slice-trace.txt`.
 
 ## World and candidate states
 
@@ -75,10 +72,9 @@ Before acknowledging an update the worker reserves a retirement place for the ru
 the place back. After a switch the old generation keeps it until reclaimed. Each time the worker wakes it reclaims
 across the whole table before admitting offers, so a later world can free a place for an earlier one.
 
-A **generation** is a plan in memory: its index and seats' types in the scratch pool, its arena and present region in the
-worlds pool, its code in the stub's code pool. A world has three places for one. Its sealed inputs and `TickEnv`s lie beside
+A **generation** is a plan in memory: its index and seats' types in the scratch pool, its arena and present region in the worlds pool, its code in the stub's code pool. A world has three places for one. Its sealed inputs and `TickEnv`s lie beside
 them in a ring, which the next plan takes over when it fits, so a world takes exactly the `cpu need` its composer gave
-(`spec/budget.md` §3; law `node/memory`). State holds offsets into pools, never addresses.
+(`spec/budget.md` §3). State holds offsets into pools, never addresses.
 
 Everything that can fail does so at prepare, with two exceptions: a migration may refuse the world's data at the switch
 tick (`PLN20`), and seats' commands may not fit their plan. A switch migrates into the new arena and never writes the old
@@ -121,13 +117,12 @@ hold and wakes the worker even when no more frames will be drawn.
 
 ## Quit and resume
 
-The stub's quit word (HostTable entry 28) is read at each turn of the tick thread, after its bell, and the stub rings the
-bell when it sets the word, so a quit wakes a node that has nothing due. The scheduler checks quit and stop before each
-due tick, even within a batch on a late wake (`node/quit-during-catch-up`). A quit, a window's close and `stop` end `run` the
+The stub's quit word (`quit` in the HostTable) is read at each turn of the tick thread, after its bell, and the stub rings the
+bell when it sets the word, so a quit wakes a node that has nothing due. The scheduler checks quit and stop before each due tick, even within a batch on a late wake. A quit, a window's close and `stop` end `run` the
 same way: once the worker and the platform have returned, each world that ticked in this run is kept as a checkpoint
 (`spec/input.md` §4) after the tick in hand: its arena's raw bytes, then the checkpoint naming them, both through
 `host.store`, and a log line `world <family> <id>: checkpoint <hash> after tick <t>`. A world of devices also gets the
-install record's names through `host.checkpoint` (entry 29); a replay's only the log line, which `--from` takes.
+install record's names through `host.checkpoint`; a replay's only the log line, which `--from` takes.
 
 A boot world with a checkpoint is prepared under the checkpoint's plan, its snapshot restored as the arena and checked (its
 layouts, `LAY10`, and its state hash), its chain, epoch and tick taken, and a replay's recording played on from the next
@@ -149,7 +144,7 @@ An arena too large for the pool leaves smaller worlds saving as usual.
 ## What this node does not do yet
 
 - It refuses a plan with ports or exports (`NOD01`). Ports arrive only as `TickInput` records: no world reads another's arena.
-- It refuses a layout with a pool, a handle or a stream (`NOD02`), and a seat that is no `Stick` (`NOD03`).
+- It refuses a layout with a pool or a handle (`NOD02`), and a seat that is no `Stick` (`NOD03`). Streams are supported (`layouts.puck`, 16 bytes, seeded at genesis).
 - It does not take over from a running node (`boot` reason 3, `NOD09`).
 - Reports and prepare bodies are unsigned and name node zero: the HostTable has no entry that signs with the node's key, and
   the boot record does not say who the node is.
@@ -162,7 +157,7 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | Code | Meaning |
 |---|---|
 | `NOD01` | the plan has ports or exports |
-| `NOD02` | a layout holds a pool, handle or stream, or nests deeper than sixteen |
+| `NOD02` | a layout holds a pool or handle, or nests deeper than sixteen |
 | `NOD03` | no device reaches a seat's layout |
 | `NOD04` | the recording was made in another world |
 | `NOD05` `NOD06` | a product is neither in the store nor on the channel; the network failed |

@@ -11,8 +11,11 @@ static class Edges {
     /// <summary>The most elements a view has.</summary>
     const int Longest = 40;
 
-    /// <summary>One number of an input, or the elements of a view, with what is known of it: its edges and the numbers of the code.</summary>
-    public sealed record Part(PType Type, bool Many, IReadOnlyList<BigInteger> Known);
+    /// <summary>One number of an input, or the elements of a view, from where to where it goes, and what is known of it: its edges and the numbers of the code.</summary>
+    public sealed record Part(PType Type, Range Domain, bool Many, IReadOnlyList<BigInteger> Known) {
+        /// <summary>Whether what is known of it is all that it can be.</summary>
+        public bool Whole => Known.Count == Domain.High - Domain.Low + 1;
+    }
 
     public static bool Makes(Ty t) => t switch {
         Ty.Plain { Type: var p } => p.IsInt || p.IsFixed || p.Kind is Kind.Bool or Kind.Snorm16,
@@ -25,11 +28,14 @@ static class Edges {
 
     static BigInteger One(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
-    /// <summary>A number's edges: both ends, zero, one step and one whole to each side, two, three, a half, and the quarter that is a right angle of a turn.</summary>
-    static IEnumerable<BigInteger> Of(PType t) {
-        var (low, high, _) = Range.Of(t);
-        var one = One(t);
-        return [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
+    /// <summary>
+    /// A number's edges: both ends of its type or of its range, zero, one step and one whole to each side, two, three, a half, and the quarter that is a right
+    /// angle of a turn. Of a range that is short, all of it.
+    /// </summary>
+    static IEnumerable<BigInteger> Of(PType t, Range domain) {
+        var (low, high, one) = (domain.Low, domain.High, One(t));
+        return high - low < Cases ? Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n)
+            : [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
     }
 
     /// <summary>The parts that inputs of these types are made of, one for each lane, when the code has these numbers.</summary>
@@ -40,11 +46,11 @@ static class Edges {
                 case Ty.Record r: foreach (var m in r.Members) Add(m.Type, []); break;
                 case Ty.Maybe m: Add(m.Of, []); Add(Ty.Bool, []); break;
                 case Ty.Enum e: Add(e.Number, e.Values.Select(v => v.Number)); break;
-                case Ty.View v: parts.Add(new(v.Element.Pir!, true, Within(v.Element.Pir!, numbers.SelectMany(n => new[] { n - 1, n, n + 1 })))); break;
+                case Ty.View v: parts.Add(new(v.Element.Pir!, v.Element.Domain, true, Within(v.Element.Domain, numbers.SelectMany(n => new[] { n - 1, n, n + 1 })))); break;
                 default:
                     var lane = t.Pir!.Element;
-                    var known = Within(lane, names.Concat(Of(lane)).Concat(numbers.SelectMany(n => new[] { n, n - 1, n + 1 })));
-                    parts.AddRange(Enumerable.Repeat(new Part(lane, false, known), t.Pir.Lanes));
+                    var known = Within(t.Domain, names.Concat(Of(lane, t.Domain)).Concat(numbers.SelectMany(n => new[] { n, n - 1, n + 1 })));
+                    parts.AddRange(Enumerable.Repeat(new Part(lane, t.Domain, false, known), t.Pir.Lanes));
                     break;
             }
         }
@@ -52,9 +58,9 @@ static class Edges {
         return parts;
     }
 
-    static List<BigInteger> Within(PType t, IEnumerable<BigInteger> all) => [.. all.Where(n => n >= Range.Of(t).Low && n <= Range.Of(t).High).Distinct()];
+    static List<BigInteger> Within(Range domain, IEnumerable<BigInteger> all) => [.. all.Where(n => n >= domain.Low && n <= domain.High).Distinct()];
 
-    public static int Count(List<Part> parts) => parts is [{ Many: false } only] ? only.Known.Count + Cases : Cases;
+    public static int Count(List<Part> parts) => parts is [{ Many: false } only] ? only.Known.Count + (only.Whole ? 0 : Cases) : Cases;
 
     /// <summary>The input of a number, the same in each run. A single number has all that is known of it first. Others stand near one another, so that they meet.</summary>
     public static BigInteger[][] Input(List<Part> parts, int nth) {
@@ -75,7 +81,10 @@ static class Edges {
                 4 => (Next(512) - 256) * one / 64,
                 _ => ((((BigInteger)random.Next() << 32 | random.Next()) << 32 | random.Next()) << 32 | random.Next()) * (Next(2) == 0 ? 1 : -1) >> (128 - p.Type.Width + Next(p.Type.Width)),
             };
-            near.Add(n = BigInteger.Clamp(n, Range.Of(p.Type).Low, Range.Of(p.Type).High));
+            // What lies outside goes round.
+            var (low, size) = (p.Domain.Low, p.Domain.High - p.Domain.Low + 1);
+            n = n >= low && n <= p.Domain.High ? n : low + ((n - low) % size + size) % size;
+            near.Add(n);
             return n;
         }
 
@@ -84,7 +93,7 @@ static class Edges {
             var lengths = p.Known.Where(n => n >= 0 && n < Longest).Append(0).Order().ToList();
             var length = (int)lengths[Next(lengths.Count)];
             var known = p.Known.Order().ToList();
-            if (known.Count == 0) known = [Range.Of(p.Type).Low, Range.Of(p.Type).High];
+            if (known.Count == 0) known = [p.Domain.Low, p.Domain.High];
             var plain = Next(2) == 0;
             var from = Next(known.Count);
             var to = plain ? Math.Min(known.Count - 1, from + 1 + Next(3)) : Next(known.Count);
@@ -108,7 +117,7 @@ static class Edges {
                     again |= Enumerable.Range(0, now[k].Length).Any(cut => Less(k, [.. now[k][..cut], .. now[k][(cut + 1)..]]));
                     continue;
                 }
-                var (n, one, range) = (now[k][0], One(parts[k].Type), Range.Of(parts[k].Type));
+                var (n, one, range) = (now[k][0], One(parts[k].Type), parts[k].Domain);
                 again |= new[] { 0, one, -one, n / one * one, n / 2 }.Concat(parts[k].Known.OrderBy(BigInteger.Abs)).Any(m => BigInteger.Abs(m) < BigInteger.Abs(n) && m >= range.Low && m <= range.High && Less(k, [m]));
             }
         }
@@ -157,10 +166,11 @@ public sealed class Trials {
             var pir = c.ExampleCode(m.Examples, out var names, true);
             return (m.Name, of, Roots: names.Select(n => {
                 var (code, f) = (Inliner.Reached(pir, [n]), m.Examples.Functions.First(f => f.Name == n));
-                return (Function: f, Code: code, Key: Hash(Printer.Print(code) + string.Join(",", f.Parameters.Select(p => p.Type))));
+                var parts = Parts(code, f);
+                return (Function: f, Code: code, Parts: parts, Key: Hash(Printer.Print(code) + string.Concat(parts.Select(p => $"{p.Type} {string.Join(',', p.Known)};"))));
             }).ToArray());
         }).ToList();
-        var found = linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key)).AsParallel().Select(r => (r.Key, Found: Look(r.Code, r.Function))).ToList();
+        var found = linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key)).AsParallel().Select(r => (r.Key, Found: Look(r.Code, r.Function, r.Parts))).ToList();
         foreach (var (key, how) in found) known.Add(key, how);
         Tried = found.Count;
         foreach (var (name, of, roots) in linked.Where(l => l.Roots.Length > 0)) modules[name] = (of, [.. roots.Select(r => (r.Function.Name, r.Key))]);
@@ -173,10 +183,13 @@ public sealed class Trials {
         return [.. wrong.All.OrderBy(d => d.Source.Path, StringComparer.Ordinal).ThenBy(d => d.Span.Start)];
     }
 
-    static Found? Look(Module code, FunctionSymbol f) {
+    static List<Edges.Part> Parts(Module code, FunctionSymbol f) {
         var numbers = code.Functions.SelectMany(g => Rewrite.All(g.Body)).OfType<Const>().Where(k => k.Result.Type is { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr) })
             .SelectMany(k => k.Lanes.Select(l => Literals.Value(k.Result.Type.Element, l))).Distinct().Order().ToList();
-        var parts = Edges.Parts(f.Parameters.SkipLast(1).Select(p => p.Type), numbers);
+        return Edges.Parts(f.Parameters.SkipLast(1).Select(p => p.Type), numbers);
+    }
+
+    static Found? Look(Module code, FunctionSymbol f, List<Edges.Part> parts) {
         if (parts.Count == 0) {
             return new Runner(code, f, parts).Fails([]);
         }

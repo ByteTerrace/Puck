@@ -29,10 +29,12 @@ extent and any synchronous change before the first pump.
 
 [Input §7](../../../spec/input.md#7-device-events) defines the event kinds, codes and packed values.
 
-A window that loses the keyboard (WM_KILLFOCUS) lets go of its keys. It
+A window that loses the keyboard (WM_KILLFOCUS) lets go of its keys, and the ones still held when it comes back go down
+again, read with `GetAsyncKeyState`, for Windows repeats only the key pressed last. The window
 [captures the mouse](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcapture) while a
-button is held, so a button let go outside it comes up too. Alt and F10 do not open the window menu, whose loop would
-hold the thread until the next key. Dragging the frame runs such a loop as well, and a timer reads the pads in it.
+button is held, so a button let go outside it comes up too. If another
+window takes the mouse, a button still held goes down again at the next move over this one. Alt and F10 do not open the
+window menu, whose loop would hold the thread until the next key. Dragging the frame runs such a loop as well, and a timer reads the pads in it.
 After its own messages `pump` dispatches the thread's others, which are the input method windows'
 ([the dangers of filtering window messages](https://devblogs.microsoft.com/oldnewthing/20050209-00/?p=36493)).
 

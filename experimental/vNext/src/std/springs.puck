@@ -31,11 +31,11 @@ struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_
 // With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
 // tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
 // method 1): nothing grows, whatever the arguments.
-fn ticked(speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Tick {
-  let calm = 1 - clamp(bounce, 0, 0.9)
+fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..=4294967295) -> Tick {
+  let calm = 1 - bounce
   let drag = calm + calm
   // 2 pi * speed / hz, and 2 at most: the number is 2 pi * 2^46.
-  let angle = sat(raw(max(speed, 0.01)) * (442139859501778 / i64(max(hz, 1))))
+  let angle = sat(raw(max(speed, 0.01)) * (442139859501778 / i64(hz)))
   var x: unit64 = 1
   var y: unit64 = 0
   for i in 0..19 {
@@ -63,9 +63,15 @@ fn ticked(speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Tick {
 /// `speed` is how fast: without `bounce`, what is left after 1 / `speed` seconds is a seventieth of the way. `bounce`
 /// is how far it swings over: 0 not at all, 0.5 by a sixth of the way, 0.9 by three quarters. `eager` is how it starts:
 /// 0 gently, 1 at once, and below 0 it first draws back. All three may change at any tick. A `speed` under 0.01 counts
-/// as 0.01, one too fast for the ticks as the fastest that they can show, and a `bounce` outside 0 to 0.9 as the nearer
-/// of the two.
-export fn follow(s: Spring, target: fixed64, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Spring {
+/// as 0.01, one too fast for the ticks as the fastest that they can show. Keep `bounce` between 0 and 0.9.
+export fn follow(
+  s: Spring,
+  target: fixed64,
+  speed: fixed64,
+  bounce: unit64 in 0..=0.9,
+  eager: unit64,
+  hz: u32 in 1..=4294967295,
+) -> Spring {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * 65536 + s.rest
   let moved = (target - s.target) * 65536
@@ -79,7 +85,7 @@ export fn follow(s: Spring, target: fixed64, speed: fixed64, bounce: unit64, eag
   )
 }
 
-every(at: fixed64, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+every(at: fixed64, speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..=4294967295) {
   // What is at rest on its target stays, whatever it is told.
   let s = follow(
     s = Spring(place = at, target = at),
@@ -102,7 +108,14 @@ example {
 }
 
 /// `follow` for a place in the plane.
-export fn follow2(s: Spring2, target: fixed64x2, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Spring2 {
+export fn follow2(
+  s: Spring2,
+  target: fixed64x2,
+  speed: fixed64,
+  bounce: unit64 in 0..=0.9,
+  eager: unit64,
+  hz: u32 in 1..=4294967295,
+) -> Spring2 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * 65536 + s.rest
   let moved = (target - s.target) * 65536
@@ -125,7 +138,14 @@ example {
 }
 
 /// `follow` for a place in space.
-export fn follow3(s: Spring3, target: fixed64x3, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Spring3 {
+export fn follow3(
+  s: Spring3,
+  target: fixed64x3,
+  speed: fixed64,
+  bounce: unit64 in 0..=0.9,
+  eager: unit64,
+  hz: u32 in 1..=4294967295,
+) -> Spring3 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * 65536 + s.rest
   let moved = (target - s.target) * 65536

@@ -36,7 +36,7 @@ u16  n, acks[n]              {u16 port, u64 floor}: event outbound ports (INP06,
 ```
 
 Seat and port numbers are zero-based indices into the proposed plan on a switch (even on refusal) and the running
-plan otherwise. A missing index or wrong kind gives `INP06`. Check commands and samples against their layouts before copying (`layout.md` §8, `INP14`).
+plan otherwise. A missing index or wrong kind gives `INP06`. Check commands, samples and event payloads against their record layouts before copying (`layout.md` §8, `INP14`).
 Supply pre-route `EventState(peer, floor or acked, next_seq)` to `TickInput.Check` for delivery. Without it the
 checker cannot test pending events, sender identity, sequence continuity or acknowledgements against live state.
 
@@ -115,7 +115,7 @@ Event inbound (kind 2), size 48 + c × e
 ```
 
 `TickInput.Check` validates records in the order below. The node refuses ports and exports (`NOD01`).
-1. Clear seat commands and inbound event counts and entries. Keep the last sample until replaced.
+1. Clear seat commands and inbound event counts and entries. Keep the last sample until replaced. Seat commands and sampled records must admit all zeros for an absent command or the time before the first sample.
 2. Apply routes. An unchanged peer does nothing. Changing source resets the floor. Changing destination requires
    `acked = next_seq − 1` (`INP15`), then resets `next_seq` to 1 and `acked` to 0.
 3. Copy commands, then samples including sender and tick.
@@ -174,8 +174,8 @@ Write the event before releasing `written`. Acquire that count before reading an
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
 | 7 window | `1` size; `2` close | `width × 2^16 + height`; `0` |
 
-Windows releases keys on focus loss and pad controls on disconnect, polls during drags and retries pending close
-and size events. Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
+Windows releases keys on focus loss and presses those still held when the focus returns. It releases pad controls on
+disconnect, polls during drags and retries pending close and size events. Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
 Steam Input `28de:11ff`. The node numbers up to four pads in first-seen order. Seat `n` takes pad `n`'s left axes
 and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events have no seat mapping.
 

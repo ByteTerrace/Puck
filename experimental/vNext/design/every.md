@@ -8,20 +8,20 @@ Every mistake of one kind, one at a time, in five functions of std: an operator 
 
 | | mistakes | the examples find | `every` finds | both together |
 |---|---|---|---|---|
-| `Boxes.crossed` | 42 | 30 | 37 | 40 |
+| `Boxes.crossed` | 42 | 30 | 38 | 40 |
 | `Angles.sincos` | 60 | 57 | 53 | 57 |
 | `Bits.ceil_power` | 14 | 10 | 14 | 14 |
-| `Texts.number` | 27 | 14 | 26 | 26 |
+| `Texts.number` | 27 | 14 | 25 | 25 |
 | `Vectors.unit` | 53 | 32 | 33 | 39 |
-| all | **196** | **143** | **163** | **176** |
+| all | **196** | **143** | **163** | **175** |
 
 So it does not replace an example where a function computes a curve. It does where code asks "less, or equal?": `ceil_power` and `number` have none any more. Their column is what the examples found that
 they had.
 
-- **It does not know what is right.** The author says it: by the way back, by a rule, or by a slow plain version. A loose sentence lets small mistakes through: 14 of the 20 that nothing found are in
+- **It does not know what is right.** The author says it: by the way back, by a rule, or by a slow plain version. A loose sentence lets small mistakes through: 14 of the 21 that nothing found are in
   `unit`, in the rounding of the last digit.
-- **A sentence has to be true at the ends too.** The first one for `crossed` took twice a way that has no double. Keep inputs where numbers have room: `clamp(by, ...)`.
-- **A better sentence does more than more inputs.** Four times as many found 36 mistakes in `crossed` for 35; another sentence found 37 with the same 400.
+- **A sentence has to be true at the ends too.** The first one for `crossed` took twice a way that has no double. A range says where it holds: `by: fixed64x2 in -1000000000..=1000000000`.
+- **A better sentence does more than more inputs.** Four times as many found 36 mistakes in `crossed` for 35; another sentence found 38 with the same 400.
 
 ## The second step: blessed, not built
 

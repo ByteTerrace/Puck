@@ -176,7 +176,7 @@ public sealed unsafe class NodeHost : IDisposable {
 
     nint Export(uint ordinal) => (nint)stub.Host("export", (long)mapping, plan.EntryBlock, ordinal);
 
-    // Asks the node to end as the OS asks the stub (spec/abi.md §5, entry 28): the stub's quit word, then the bell the node
+    // Asks the node to end as the OS asks the stub (spec/abi.md §5): the stub's quit word, then the bell the node
     // gave it, rung through the laws' own wake.
     public void Quit() {
         var cell = (nint)stub.Host("quit");
