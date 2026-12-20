@@ -72,6 +72,9 @@ example {
   within(a = (0, 0, 0), b = (2, 3, 6), r = 7)
 }
 
+// Who stands near enough to hear? A world asks about neighbours, and here one in six is near.
+usual(a: fixed64x3 in -50..=50, way: fixed64x3 in -5..=5, r: fixed64 in 1..=5) { within(a = a, b = a + way, r = r) }
+
 /// Returns a unit vector along `v`, or `none` if `v` is zero.
 export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
   if all(v == 0) { return none }
@@ -91,6 +94,9 @@ example {
   let step: fixed64x2 = d * 5
   step.x == 3 and step.y == 4
 }
+
+// Which way is it from here to there?
+usual(v: fixed64x3 in -50..=50) { unit(v = v) }
 
 // A body of its own, since `unit_vector` takes only fixed-point numbers.
 /// Returns a unit vector along `v` for shaders, or `none` if its squared length is zero.

@@ -186,7 +186,8 @@ public sealed class Trials {
         // Persist passing example results so unchanged modules skip re-execution.
         foreach (var l in linked.Where(l => l.Roots.Length > 0 && l.Roots.All(r => known[r.Key] is null))) l.Module.Held?.Invoke();
         var wrong = new Diagnostics();
-        foreach (var m in all) {
+        // A module whose only blocks are `usual` has nothing to try.
+        foreach (var m in all.Where(m => modules.ContainsKey(m.Name))) {
             foreach (var (name, code) in modules[m.Name].Roots) {
                 if (known[code] is { } how) Tell(wrong, m.Examples!.Functions.First(f => f.Name == name), how);
             }

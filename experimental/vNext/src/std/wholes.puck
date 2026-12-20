@@ -37,10 +37,16 @@ every(a: T, b: T in 1..) {
   wrap(q * b + r) == a
 }
 
+// An hour before or after another on a clock that goes round, or a place on a world without an edge.
+usual(a: i64 in -4096..=4096) { floor_modulo(a = a, b = 24) }
+
 // ---- multiples
 
 /// Returns the largest multiple of `to` that is at most `x`.
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
+
+// Every caller in the engine gives `to` as a power of two, written in the call.
+usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
 
 /// Returns the smallest multiple of `to` that is at least `x`, or `none` if it exceeds `T`.
 ///
@@ -110,6 +116,9 @@ every(a: T, b: T) {
   let m = lcm(a = a, b = b) else { return b > 0 and a / d > ~T(0) / max(b, 1) }
   if a == 0 or b == 0 then m == 0 else m % max(a, 1) == 0 and m / max(a, 1) == b / d
 }
+
+// Two lamps blink every so many ticks: when do they meet again?
+usual(a: u64 in 1..=240, b: u64 in 1..=240) { lcm(a = a, b = b) }
 
 /// Returns the inverse of odd `n` modulo `2^bits(T)`. A wrapping product of a multiple of `n` and this inverse gives
 /// the exact quotient.

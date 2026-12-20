@@ -35,6 +35,12 @@ export fn way_out(p: Place, d: unit64x3) -> unit64x3 {
   return d + 2 * (side * p.turn.w + cross(a = q, b = side))
 }
 
+// Where does a thing on a ship point, seen from the sea? The length of `d` costs nothing here.
+usual(at: fixed64x3 in -50..=50, axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1, d: unit64x3 in -1..=1) {
+  let turn = Rotations.about(axis = axis, turns = turns) else { return }
+  way_out(p = Place(at = at, turn = turn), d = d)
+}
+
 /// Rotates unit direction `d` from parent coordinates to local frame `p` without translation.
 export fn way_in(p: Place, d: unit64x3) -> unit64x3 {
   return way_out(p = Place(at = p.at, turn = Rotations.inverse(q = p.turn)), d = d)

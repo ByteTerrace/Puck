@@ -236,7 +236,7 @@ public sealed class Zen2 {
     public Zen2() => Array.Fill(queue, -1);
 
     Zen2(Zen2 o) {
-        (Known, Fooled, taken, judged, Past, now, retired, started, order, writes, stores) = (o.Known.Copy(), o.Fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores);
+        (Known, Fooled, taken, judged, Past, now, retired, started, order, writes, stores, owed) = (o.Known.Copy(), o.Fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores, o.owed);
         (ready, ended, wrote, queue, busy, wroteTo, kept) = ([.. o.ready], [.. o.ended], [.. o.wrote], [.. o.queue], [.. o.busy], [.. o.wroteTo], [.. o.kept]);
     }
 
@@ -429,6 +429,22 @@ public sealed class Zen2 {
             Held(judged + Again, 0);
         }
     }
+
+    /// <summary>Cycles of wrong guesses that are expected but not yet charged as a whole cycle.</summary>
+    double owed;
+
+    /// <summary>Charges the expected cost of a jump that the cases of a `usual` block take this share of the time, one whole cycle of stall at a time.</summary>
+    public void Expect(double wrong) {
+        owed += wrong * Penalty;
+        if (owed >= 1) {
+            var whole = (long)owed;
+            owed -= whole;
+            Held(now + whole, 0);
+        }
+    }
+
+    /// <summary>Cycles that one wrong guess costs in all, as measured on the Steam Deck over 9 std probes.</summary>
+    const int Penalty = 23;
 
     /// <summary>Stalls dispatch until <c>Again</c> cycles after the last branch resolves: a guess that was wrong, whether fooled or not.</summary>
     public void Missed() => Held(judged + Again, 0);

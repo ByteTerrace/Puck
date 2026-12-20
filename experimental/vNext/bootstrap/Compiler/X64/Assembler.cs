@@ -59,6 +59,8 @@ public sealed class Assembler {
     readonly Dictionary<int, int> branchesBefore = [];
     readonly List<(int Label, ulong Turns)> loops = [];
     readonly List<int> guessed = [], seldom = [];
+    readonly List<(int Branch, double Share)> taken = [];
+    readonly List<(int Label, double Turns)> usual = [];
     readonly List<(int At, int Branches, int Bits)> quotients = [];
     /// <summary>Final byte offsets of loop-entry labels paired with their iteration limits.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; private set; } = [];
@@ -69,7 +71,10 @@ public sealed class Assembler {
     public int Line { get; private set; } = 16;
 
     /// <summary>Binds <paramref name="l"/> at the current position, recording <paramref name="turns"/> as the loop bound when nonzero.</summary>
-    public void Bind(Label l, ulong turns = 0, bool seldom = false) {
+    public void Bind(Label l, ulong turns = 0, bool seldom = false, double? usual = null) {
+        if (usual is { } u) {
+            this.usual.Add((l.Id, u));
+        }
         if (seldom || Seldom) {
             this.seldom.Add(l.Id);
         }
@@ -91,9 +96,13 @@ public sealed class Assembler {
     public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
-    public void Jump(Cc c, Label l, bool guessed = false) {
+    /// <param name="taken">The share of runs that take the jump, where the cases of a `usual` block say it.</param>
+    public void Jump(Cc c, Label l, bool guessed = false, double? taken = null) {
         if (guessed) {
             this.guessed.Add(branches.Count);
+        }
+        if (taken is { } t) {
+            this.taken.Add((branches.Count, t));
         }
         branches.Add((code.Count, c, l.Id));
     }
@@ -650,7 +659,8 @@ public sealed class Assembler {
         int Target(int i) => Where(branches[i].Target);
         int Where(int label) => labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
         Loops = [.. loops.Select(l => (Where(l.Label), l.Turns))];
-        Hints = new([.. guessed.Select(i => branches[i].At + starts[i])], [.. seldom.Select(Where)], [.. quotients.Select(q => (q.At + starts[q.Branches], q.Bits))]);
+        Hints = new([.. guessed.Select(i => branches[i].At + starts[i])], [.. seldom.Select(Where)], [.. quotients.Select(q => (q.At + starts[q.Branches], q.Bits))],
+            [.. taken.Select(t => (branches[t.Branch].At + starts[t.Branch], t.Share))], [.. usual.Select(u => (Where(u.Label), u.Turns))]);
         Line = Enumerable.Range(0, branches.Count).Any(i => branches[i].Target == ToLine && Short(i) > 0) ? 64 : 16;
         var output = new List<byte>(code.Count + starts[^1]);
         var at = 0;

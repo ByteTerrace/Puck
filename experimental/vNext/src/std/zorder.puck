@@ -162,6 +162,14 @@ export fn next2(key: u64, low: u64, high: u64) -> u64? {
   return max(next & x, low & x) | max(next & y, low & y)
 }
 
+// A list of cells in Z order is walked through a window of up to 16 by 16 cells.
+usual(x: i32 in 0..240, y: i32 in 0..240, w: i32 in 0..16, h: i32 in 0..16, more: u64) {
+  let low = key2(cell = (x, y))
+  let high = key2(cell = (x + w, y + h))
+  let key = low + more % max(sat(high - low), 1) else { return }
+  next2(key = key, low = low, high = high)
+}
+
 // No cell inside [low, high] has a key strictly between key and found.
 every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8) {
   let low = min(a, b)

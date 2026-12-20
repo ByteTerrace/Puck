@@ -668,7 +668,35 @@ values of these types and views of numbers. For a single number it tries
 [edges](../bootstrap/Compiler/Products/Trials.cs) first, exhausting ranges
 up to 400 values. Sampling uses 400 repeatable cases.
 
-`check` runs both. `build`, `compose` and `link` check without running.
+### What a function usually gets
+
+`usual [name](parameters) { lines; the call }` follows a function or its other
+blocks and says what callers usually give it, for its
+[estimated time](budget.md#2-the-plans-budget-section). Each parameter is drawn
+anew from a seeded stream, evenly within its range, and a vector's lanes alone.
+Draws take numbers, booleans and their vectors.
+
+```puck
+usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
+usual(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
+  let q = about(axis = axis, turns = turns) else { return }
+  inverse(q = q)
+}
+```
+
+- The lines work out the call's arguments before the clock. Only the call is
+  timed, and its result is kept, `none` too. The last line calls the function
+  that the block stands beside, or binds it with `let m: u64 =` where only the
+  result says which version is meant.
+- A number or constant written in the call is compiled into it, as a caller's
+  would be. A drawn value never is: ranges govern drawing only, and the callee
+  may not use them as facts.
+- A `return` or a failed line draws another case. A block that rejects most of
+  its draws is refused. `bench`, `benchmark`, `workload`, `typical` and
+  `profile` before such a block get "did you mean `usual`".
+- Each block is priced alone. A function with several blocks names each.
+
+`check` runs `every` and `example`. `build`, `compose` and `link` check without running.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples or properties leave products

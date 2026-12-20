@@ -458,7 +458,7 @@ public sealed partial class Checker {
 
     /// <summary>Attaches a callee's declared symbolic upper bound to its return value when known.</summary>
     Expr Ending(Invoke call, ResultEnd? said, Seq<Expr> args) {
-        if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null && last.Range.High >= last.Type.Domain.High) {
+        if (bare || said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null && last.Range.High >= last.Type.Domain.High) {
             return call;
         }
         // Calls receiving `&state` may mutate the state field referenced by the bound.

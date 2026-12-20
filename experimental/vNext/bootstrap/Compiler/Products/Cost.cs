@@ -22,11 +22,11 @@ public sealed class Cost(MachineCode code) {
     public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>Basic block with decoded steps, longest/usual timings, and successor offsets (or <see cref="Returned"/>).</summary>
     sealed record Block(Instruction[] Steps, Timing[] Forms, Timing[] Usual, int Jumps, int Falls);
-    sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
+    sealed class Loop { public int Head; public ulong Turns; public double? Usual; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
     /// <summary>Unresolved loop-exit branch inside a loop.</summary>
     /// <param name="Faults">The way out ends in a fault: the check of the iteration limit, which no usual run takes.</param>
     readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves, bool Faults);
-    sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom);
+    sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom, Dictionary<int, double> Taken);
 
     /// <summary>Path carrying pipeline state, cycle log, and longest flag.</summary>
     sealed record Way(Zen2 At, Spent? Spent, bool Longest) {
@@ -41,7 +41,9 @@ public sealed class Cost(MachineCode code) {
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
-    readonly Dictionary<(int, bool, bool, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
+    readonly Dictionary<(int, bool, bool, int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
+    /// <summary>A jump with a share from a `usual` block's cases that this run sends the less usual way, or -1.</summary>
+    int flipped = -1;
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
     const int Returned = -1;
     /// <summary>Callee cycle threshold for memoizing past the reorder window.</summary>
@@ -72,7 +74,17 @@ public sealed class Cost(MachineCode code) {
     /// <remarks>Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. Both that share and cycles × 2000/7 truncate.</remarks>
     public ulong Time(string function, bool longest) {
         var (right, wrong) = (Run(function, longest, false).At.Cycles, Run(function, longest, true).At.Cycles);
-        return Picoseconds(wrong <= right ? right : Zen2.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100)));
+        var usual = wrong <= right ? right : Zen2.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
+        if (longest) return Picoseconds(usual);
+        // Each jump with a share from a `usual` block's cases goes the usual way above. Its other way adds what it costs, as often as the cases take it.
+        var more = 0.0;
+        foreach (var (at, share) in code.Functions.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).Where(t => t.Share is > 0 and < 1)) {
+            flipped = at;
+            var other = Run(function, false, false).At.Cycles;
+            flipped = -1;
+            more += Math.Min(share, 1 - share) * Math.Max(0, (double)other - right);
+        }
+        return Picoseconds(Zen2.Saturated(usual, (ulong)Math.Round(more)));
     }
     PlacedFunction Function(string name) => code.Function(name);
     static ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / 2000 ? ulong.MaxValue : cycles * 2000 / 7;
@@ -140,7 +152,7 @@ public sealed class Cost(MachineCode code) {
         foreach (var (head, latch) in ends) {
             if (!loops.TryGetValue(head, out var loop)) {
                 var turns = f.Loops.FirstOrDefault(l => offset + l.At == head).Turns;
-                loops.Add(head, loop = new() { Head = head, Blocks = [head], Turns = turns == 0 ? throw new InvalidOperationException($"Missing loop iteration bound for `{f.Name}` at offset 0x{head - offset:x}; attach a bound to the loop label.") : turns });
+                loops.Add(head, loop = new() { Head = head, Blocks = [head], Usual = f.Hints.Turns?.Where(t => offset + t.At == head).Select(t => (double?)t.Turns).FirstOrDefault(), Turns = turns == 0 ? throw new InvalidOperationException($"Missing loop iteration bound for `{f.Name}` at offset 0x{head - offset:x}; attach a bound to the loop label.") : turns });
             }
             loop.Latches.Add(latch);
             var inside = new Stack<int>([latch]);
@@ -153,7 +165,8 @@ public sealed class Cost(MachineCode code) {
         foreach (var l in loops.Values) {
             l.Steps = l.Blocks.Sum(b => blocks[b].Steps.Length);
         }
-        return graphs[offset] = new(f, blocks, order, loops, [.. f.Hints.Guessed.Select(at => offset + at)], [.. f.Hints.Seldom.Select(at => offset + at)]);
+        return graphs[offset] = new(f, blocks, order, loops, [.. f.Hints.Guessed.Select(at => offset + at)], [.. f.Hints.Seldom.Select(at => offset + at)],
+            (f.Hints.Taken ?? []).ToDictionary(t => offset + t.At, t => t.Share));
     }
 
     Way Run(Graph g, Way way, int? line) {
@@ -198,6 +211,11 @@ public sealed class Cost(MachineCode code) {
                 var outside = within.Blocks.Contains(block.Jumps) ? block.Falls : block.Jumps;
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps), outside != Returned && g.Blocks[outside].Steps[^1].IsFault));
             }
+            // The cases of a `usual` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
+            if (goes is null && last.IsConditional && !here.Longest && g.Taken.TryGetValue(last.At, out var share)) {
+                goes = share >= 0.5 != (last.At == flipped);
+                if (last.At != flipped) here.At.Expect(Math.Min(share, 1 - share));
+            }
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;
             }
@@ -236,10 +254,14 @@ public sealed class Cost(MachineCode code) {
             if (turn == 2) {
                 var solved = tests.Where(t => Always(g, loop, t.Block)).Select(t => Zen2.Saturated(2, Until(t, names, back.At.Known))).DefaultIfEmpty(ulong.MaxValue).Min();
                 turns = Math.Min(turns, solved);
-                if (turns >= Nobody) {
+                var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, t.Block) && Until(t, names, back.At.Known) != ulong.MaxValue));
+                if (!way.Longest && loop.Usual is { } counted) {
+                    // The cases of a `usual` block counted this loop's turns. Where only the data ends it, its exit is still guessed wrong about once.
+                    (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
+                } else if (turns >= Nobody) {
                     IsUnknown = true;
                     turns = Elements ?? turns;
-                } else if (!way.Longest && !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, t.Block) && Until(t, names, back.At.Known) != ulong.MaxValue))) {
+                } else if (!way.Longest && ended) {
                     // Only the data ends this loop: its exit is guessed wrong about once, and its count is that of the cases.
                     (IsTurned, data) = (true, true);
                     if (Turns is { } usual) turns = Math.Clamp((ulong)Math.Round(usual), 2, turns);
@@ -344,7 +366,7 @@ public sealed class Cost(MachineCode code) {
     }
 
     Way Into(int offset, Way way, int line) {
-        var key = (offset, way.Longest, way.At.Fooled, way.At.Known.Arguments);
+        var key = (offset, way.Longest, way.At.Fooled, flipped, way.At.Known.Arguments);
         if (known.TryGetValue(key, out var time)) {
             way.At.Wait(time);
             return way;

@@ -26,6 +26,9 @@ export fn around3(center: fixed64x3, half: fixed64x3) -> Box3 {
 /// Returns `true` if 2D box `of` is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty(of: Box) -> bool { return is_empty3(of = flat(of = of)) }
 
+// Two boxes were cut: is anything left? Here three in ten are empty.
+usual(at: fixed64x2 in -50..=50, size: fixed64x2 in -1..=5) { is_empty(of = Box(least = at, greatest = at + size)) }
+
 /// Returns `true` if 3D box `of` is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty3(of: Box3) -> bool {
   return any(of.least > of.greatest)

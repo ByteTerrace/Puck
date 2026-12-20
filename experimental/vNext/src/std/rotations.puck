@@ -38,6 +38,12 @@ example {
   back.y == -1
 }
 
+// Somebody looks at the world from a turned place.
+usual(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
+  let q = about(axis = axis, turns = turns) else { return }
+  inverse(q = q)
+}
+
 // Hamilton product b*a. Each component rounds once.
 fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
   return wrap((

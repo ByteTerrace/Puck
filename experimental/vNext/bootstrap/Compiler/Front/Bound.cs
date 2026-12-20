@@ -250,7 +250,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "every", Example = Made + "example";
+    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call";
     /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>every</c> suffixes.</summary>
     public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
     /// <summary><c>let</c> bindings captured in an <c>every</c> test, in report-buffer order.</summary>

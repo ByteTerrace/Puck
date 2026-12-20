@@ -7,7 +7,10 @@ namespace Puck.Compiler.X64;
 /// <param name="Guessed">Branches that the program's own data decides, so that the processor may mispredict them.</param>
 /// <param name="Seldom">Starts of code that seldom runs.</param>
 /// <param name="Quotients">Divisions, each with the usual size of its quotient in bits.</param>
-public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Quotients) {
+/// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
+/// <param name="Turns">Loop heads with the turns that the cases of a `usual` block took on average.</param>
+public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Quotients,
+    IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);
 }
 
@@ -298,7 +301,7 @@ public sealed partial class Emitter {
                 }
             } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump, Number: var there } && (Follows(j, o.Number) || a.Bound(labels[there]))) {
                 // Branch directly to `there` when true. Keep a second jump if the false target does not follow.
-                a.Jump(Compared(now = o), labels[there], o.Guessed);
+                a.Jump(Compared(now = o), labels[there], o.Guessed, 1 - o.Taken);
                 if (!Follows(j, o.Number)) {
                     a.Jump(labels[o.Number]);
                 }
@@ -521,7 +524,7 @@ public sealed partial class Emitter {
                 if (o.Loops) {
                     a.Align();
                 }
-                a.Bind(labels[o.Number], o.Turns, o.Seldom);
+                a.Bind(labels[o.Number], o.Turns, o.Seldom, o.Usual);
                 break;
             case Code.JumpUnless:
                 JumpUnless(o);
@@ -1830,7 +1833,7 @@ public sealed partial class Emitter {
     void JumpUnless(Operation o) {
         var label = labels[o.Number];
         if (o.Kind != Kind.Float32) {
-            a.Jump(Not(Compared(o)), label, o.Guessed);
+            a.Jump(Not(Compared(o)), label, o.Guessed, o.Taken);
             return;
         }
         var c = FloatCompared(o);

@@ -84,6 +84,8 @@ public enum Mode { Proved, Wrap, Sat }
 
 /// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract, multiply and left shift carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
+    /// <summary>For a `bool` result: the share of runs in which it held, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
 }
@@ -127,6 +129,8 @@ public sealed record Unary(Value Result, UnaryOp Op, Value A) : Instr {
 public enum Cmp { Eq, Ne, Lt, Le, Gt, Ge }
 
 public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
+    /// <summary>The share of runs in which it held, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
 }
@@ -262,6 +266,8 @@ public enum Answers {
 /// <summary>Branches on <see cref="Cond"/>; <see cref="Results"/> receive the values yielded by the executed region.</summary>
 public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Else) : Instr {
     public Answers Answers { get; init; }
+    /// <summary>The share of runs in which the condition held, taken from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => [Cond];
     public override IEnumerable<Region> Regions => Else is null ? [Then] : [Then, Else];
@@ -280,6 +286,8 @@ public sealed record Fault(Value At) : Instr {
 /// <see cref="Results"/> receive the carried values from the final <see cref="Next"/>. For a finite limit, Ends promises the while condition is false by the last iteration.
 /// </remarks>
 public sealed record Loop(Seq<Value> Results, bool Index, long Bound, Seq<Value> Inits, Region Body, bool Ends = false) : Instr {
+    /// <summary>Turns that the cases of a `usual` block took on average; null where nothing says. Only the estimate reads it.</summary>
+    public double? Usual { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => Inits;
     public override IEnumerable<Region> Regions => [Body];
