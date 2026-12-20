@@ -187,7 +187,8 @@ every later one accepts; `front/accepted` keeps [a record](accepted.txt).
 
 This one also bounds a fixed formula as a polynomial in its names, so it proves
 `t * t * (3 - t * 2)`, `a * (1 - t) + b * t` and other curves and mixes for `t` in `0..=1`,
-where the rules above give a wider range. Where nothing proves a range, write
+where the rules above give a wider range. Reads of one place in memory count as one name
+until something may have written there: `own.t * (1 - own.t)`. Where nothing proves a range, write
 [`clamp(...)`](#built-ins). A limit that a compiler proves idle costs nothing.
 
 ### Bindings and calls
