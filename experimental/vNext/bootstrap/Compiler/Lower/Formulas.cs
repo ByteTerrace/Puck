@@ -303,10 +303,12 @@ public sealed partial class Lowering {
             return Rounded(q, r, neg);
 
             Number Rounded(Number whole, Number rest, Value sign) {
-                var more = Sum(d, rest, true);
+                // The divisor may be 2^63 or 2^127, which a signed word has below 0.
+                Number Above0(Number n) => n.High is null ? new(As(n.Low, n.Bits == 64 ? U64 : U128)) : n;
+                var (more, over) = (Above0(Sum(d, rest, true)), Above0(rest));
                 var odd = Test(Cmp.Ne, Op(Arith.And, whole.Low, 1), Integer(whole.Low.Type, 0));
                 var up = floor ? Op(Arith.And, sign, CompareNumbers(Cmp.Ne, rest, Num(0, rest.Bits)))
-                    : Op(Arith.Or, CompareNumbers(Cmp.Gt, rest, more), Op(Arith.And, odd, CompareNumbers(Cmp.Eq, rest, more)));
+                    : Op(Arith.Or, CompareNumbers(Cmp.Gt, over, more), Op(Arith.And, odd, CompareNumbers(Cmp.Eq, over, more)));
                 var rounded = SelectNumber(up, Sum(whole, Num(1, whole.Bits)), whole);
                 return SelectNumber(sign, Negative(rounded), rounded);
             }
