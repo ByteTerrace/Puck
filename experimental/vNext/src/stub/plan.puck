@@ -1,29 +1,30 @@
-/// What a plan's file says to the launcher: its code, its blocks and its pools (`spec/plan.md` §2, `spec/budget.md`
-/// §2).
+/// Minimal plan parser for the launcher (`spec/plan.md` §2, `spec/budget.md` §2): extracts code images, block offsets,
+/// and pool capacities.
 module Plan
 import Texts
 import Views
 
-/// What a file is: a plan for this platform, or why not.
+/// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
 
-/// A plan, whose views lie in its file.
+/// Parsed plan slices pointing directly into the caller's plan bytes (which must outlive this `Plan`).
 export struct Plan {
-  node: bool           /// a node's, and not a world's
-  arena: u32           /// the bytes it runs in
-  entry: u32           /// the code that runs a node, and no code's number for a world
-  entry_at: u32        /// where the block of `entry` lies in the arena
-  run: u32             /// the ordinal of what runs
+  node: bool           /// `true` for a node plan, `false` for a world plan
+  arena: u32           /// arena size in bytes (multiple of 4,096)
+  entry: u32           /// entry block code index (`0xFFFFFFFF` for world plans)
+  entry_at: u32        /// entry block byte offset within the arena
+  run: u32             /// export ordinal of the node's `run` function
   codes: u32
-  code: [u8]           /// for `next_code`
-  code_pool: u64       /// the bytes that a node's code may take, all plans together
+  code: [u8]           /// raw code section consumed by `next_code`
+  code_pool: u64       /// total code pool capacity across all mapped plans, in bytes
   block_count: u32
-  blocks: [u8]         /// for `code_of`
+  blocks: [u8]         /// raw blocks section consumed by `code_of`
   pool_count: u32
-  pools: [u8]          /// for `pool_bytes`
+  pools: [u8]          /// raw pools section consumed by `pool_bytes`
 }
 
-/// An image, by its name, and 8 bytes for each slot: the number of the code that fills it, and the ordinal there.
+/// Code entry image digest (empty if none targets this ISA) and 8-byte (code index, export ordinal) import slot
+/// entries.
 export struct Code { image: [u8] slots: [u8] }
 
 struct Block { at: u32 count: u32 code: u32 }
@@ -36,8 +37,8 @@ fn text(r: &Texts.Cursor) -> [u8]? {
   return Texts.take(r = &r, count = u64(count))
 }
 
-/// Passes the next code of a plan; false where there is none. The image's name is empty where none is for this
-/// processor.
+/// Reads the next code entry from `r` into `code`. Returns `false` if there is none or it is truncated. Sets
+/// `code.image` empty when no image targets x86-64 (ISA id 1).
 export fn next_code(r: &Texts.Cursor, code: &Code) -> bool {
   let images = Texts.word(r = &r) else { return false }
   var rest = Texts.take(r = &r, count = u64(images) * 36) else { return false }
@@ -55,7 +56,7 @@ export fn next_code(r: &Texts.Cursor, code: &Code) -> bool {
   return true
 }
 
-// A block's key, the keys it had, and where it lies, with what it reads and writes, which the node asks for.
+// Skips a block's key, aliases, and read/write lists while extracting its offset, byte size, and code index.
 fn next_block(r: &Texts.Cursor, block: &Block) -> bool {
   let key = text(r = &r) else { return false }
   let rest = r.rest
@@ -82,7 +83,7 @@ fn next_pool(r: &Texts.Cursor, pool: &Pool) -> bool {
   return true
 }
 
-/// Reads the plan in `file` for this platform, walking every list that is asked for later.
+/// Parses and validates `file` for `platform` into `plan`.
 export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   let magic = load(u64, file) else { return .damaged }
   if magic != 0x014E4C504B435550 { return .unknown }
@@ -154,7 +155,7 @@ fn pools(budget: [u8], plan: &Plan) -> bool {
   return true
 }
 
-/// The number of the code of the block `index`; none for a plan's first block, which has no code, and for one it lacks.
+/// Returns the code index assigned to block `index`, or `none` if out of range or if the block has no code.
 export fn code_of(plan: &Plan, index: u32) -> u32? {
   if index >= plan.block_count { return none }
   let r = stack(Texts.Cursor)
@@ -167,8 +168,7 @@ export fn code_of(plan: &Plan, index: u32) -> u32? {
   return block.code
 }
 
-/// The bytes of the pool `index` that a node may reserve; none for one the plan lacks, and for the one that its code
-/// lies in.
+/// Returns the byte capacity of reservable pool `index`, or `none` if out of range or reserved for `"code"`.
 export fn pool_bytes(plan: &Plan, index: u32) -> u64? {
   if index >= plan.pool_count { return none }
   let r = stack(Texts.Cursor)
