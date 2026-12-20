@@ -308,7 +308,10 @@ public static class Int {
     }
 
     /// <summary>An unsigned word's value, for the operations that read it as bits and not as a number.</summary>
-    static ulong Word(Kind t, BigInteger a) => t is Kind.U16 or Kind.U32 or Kind.U64 ? (ulong)In(t, a) : throw new ArgumentException($"{t.Name} is no word whose bits are turned or counted");
+    static ulong Word(Kind t, BigInteger a) => t is Kind.U16 or Kind.U32 or Kind.U64 ? (ulong)In(t, a) : throw new ArgumentException($"{t.Name} is no word whose bits are turned");
+
+    /// <summary>The same of any unsigned number, whose bits are counted.</summary>
+    static UInt128 Unsigned(Kind t, BigInteger a) => Signed(t) ? throw new ArgumentException($"{t.Name} has a sign, and its bits are not counted") : (UInt128)In(t, a);
 
     /// <summary>The bits moved <paramref name="n"/> places up, or down when <paramref name="right"/>, the ones that leave one end entering at the other. The count is taken modulo the width.</summary>
     public static BigInteger Rotate(Kind t, BigInteger a, BigInteger n, bool right) {
@@ -347,18 +350,18 @@ public static class Int {
     /// <summary>How many bits are one.</summary>
     public static BigInteger Ones(Kind t, BigInteger a) {
         var n = 0;
-        for (var x = Word(t, a); x != 0; x >>= 1) {
+        for (var x = Unsigned(t, a); x != 0; x >>= 1) {
             n += (int)(x & 1);
         }
         return n;
     }
 
     /// <summary>The zeros above the highest one; the width when there is none.</summary>
-    public static BigInteger LeadingZeros(Kind t, BigInteger a) => Width(t) - (int)((BigInteger)Word(t, a)).GetBitLength();
+    public static BigInteger LeadingZeros(Kind t, BigInteger a) => Width(t) - (int)((BigInteger)Unsigned(t, a)).GetBitLength();
 
     /// <summary>The zeros below the lowest one; the width when there is none.</summary>
     public static BigInteger TrailingZeros(Kind t, BigInteger a) {
-        var (x, n) = (Word(t, a), 0);
+        var (x, n) = (Unsigned(t, a), 0);
         while (n < Width(t) && (x >> n & 1) == 0) {
             n++;
         }

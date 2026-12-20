@@ -313,7 +313,52 @@ public sealed partial class Lowering {
             }
         }
 
+        /// <summary>What PIR has for one or two widths, for any unsigned number: from a wider word, or from two.</summary>
+        Value OfAnyWidth(UnaryOp op, Value x) {
+            var t = x.Type;
+            Value Of(Value a) => Emit(v => new Pir.Unary(v, op, a), "t", a.Type);
+            if (op == UnaryOp.Isqrt) {
+                return t.Width == 128 ? As(FloorRoot(x), t) : As(Of(As(x, U64)), t, ConvertOp.Wrap);
+            }
+            if (t.Width < 32) {
+                var word = As(x, PType.Of(Kind.U32));
+                return As(op switch {
+                    UnaryOp.Lzcnt => Op(Arith.Sub, Of(word), 32 - t.Width),
+                    UnaryOp.Tzcnt => Of(Op(Arith.Or, word, BigInteger.One << t.Width)),  // a one just above it ends the count
+                    _ => Of(word),
+                }, t, ConvertOp.Wrap);
+            }
+            var (low, high) = (As(x, U64, ConvertOp.Wrap), As(Op(Arith.Shr, x, 64), U64, ConvertOp.Wrap));
+            if (op == UnaryOp.Popcount) {
+                return As(Op(Arith.Add, Of(low), Of(high)), t);
+            }
+            var (first, then) = op == UnaryOp.Lzcnt ? (high, low) : (low, high);
+            return As(Take(Test(Cmp.Eq, first, Integer(U64, 0)), Op(Arith.Add, Of(then), 64), Of(first)), t);
+        }
+
         static bool Unsigned(Range bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
+
+        // Floor root of a pair. Dropping 2k bits leaves 63 or 64. The upper estimate misses by at most 2^k, so one Newton
+        // step leaves at most one to subtract, and at most one more than 64 bits hold.
+        Value FloorRoot(Value square) {
+            Value Unary(UnaryOp op, Value a) => Emit(v => new Pir.Unary(v, op, a), "root", U64);
+            var high = As(Op(Arith.Shr, square, 64), U64);
+            Value Large() {
+                var count = Op(Arith.Shr, Op(Arith.Sub, Integer(U64, 65), Unary(UnaryOp.Lzcnt, high)), 1);
+                var widened = As(count, U128);
+                var k = Emit(v => new Prove(v, widened, 1, 32, false), "shift", U128);
+                var twice = Op(Arith.Add, k, k);
+                var cut = Emit(v => new Prove(v, twice, 2, 64, false), "cut", U128);
+                var top = As(Op(Arith.Shr, square, cut), U64);
+                var estimate = Op(Arith.Shl, As(Op(Arith.Add, Unary(UnaryOp.Isqrt, top), 1), U128), k);
+                var upper = Emit(v => new Prove(v, estimate, 1, BigInteger.One << 64, false), "upper", U128);
+                var mean = Op(Arith.Shr, Op(Arith.Add, upper, Op(Arith.Div, square, upper)), 1);
+                var q = As(mean, U64, ConvertOp.Narrow);
+                return Take(Test(Cmp.Gt, Wide(q, q), square), Op(Arith.Sub, q, 1), q);
+            }
+            return Chosen(Test(Cmp.Eq, high, Integer(U64, 0)), Ty.U64,
+                () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()])[0];
+        }
 
         // Rounding sqrt(floor(N/D)) already gives the answer unless the fraction
         // crosses (q + 1/2)², which requires exactly q(q+1) in the whole part.

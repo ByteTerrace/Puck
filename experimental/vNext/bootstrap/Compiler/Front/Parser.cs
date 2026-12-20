@@ -354,10 +354,26 @@ public sealed class Parser {
                 Fn("the function", "f");
                 Parameters();
                 Result();
+                if (StartsWhere) {
+                    Where();
+                }
                 Block();
                 Close(m, SyntaxKind.Function);
                 break;
         }
+    }
+
+    /// <summary>Not a word that is reserved: only where a function's result has ended, and before a name, is it this.</summary>
+    bool StartsWhere => Is("where") && KindAt(1) == TokenKind.Name;
+
+    /// <summary><c>where T in whole</c>, or <c>where T in u32, u64</c>: the types that a call may choose for T.</summary>
+    void Where() {
+        var m = Mark();
+        Take();
+        DeclaredName("the type", "T");
+        Keyword("in");
+        NameList("a type or a group of them");
+        Close(m, SyntaxKind.Where);
     }
 
     /// <summary><c>fn name</c>, or <c>positional fn name</c> of one that is called by its arguments' places.</summary>
@@ -745,8 +761,16 @@ public sealed class Parser {
             Missing("a type", "fixed64");
             Close(m, SyntaxKind.Missing);
         } else {
+            var beside = Checker.Beside.Contains(Word);
             Take();
-            if (Accept(TokenKind.Dot)) {
+            if (beside && Accept(TokenKind.OpenParen)) {
+                // unit(T)x2: a type that stands beside another, and a vector of it.
+                Type();
+                Expect(TokenKind.CloseParen, ")");
+                if (Kind == TokenKind.Name && Word is "x2" or "x3" or "x4") {
+                    Take();
+                }
+            } else if (Accept(TokenKind.Dot)) {
                 DeclaredName("the module's type", "Type");
             } else if (Accept(TokenKind.Less)) {
                 do {
@@ -767,7 +791,7 @@ public sealed class Parser {
                 if (lower) Expression();
                 var inclusive = Accept(TokenKind.Inclusive);
                 if (!inclusive) Expect(TokenKind.Range, "..");
-                if (!lower || inclusive || StartsExpression && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
+                if (!lower || inclusive || StartsExpression && !StartsWhere && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
                 Close(m, SyntaxKind.RangedType);
             }
         }
@@ -1180,6 +1204,7 @@ public sealed class Parser {
     void Postfix() {
         var m = Mark();
         var callable = Kind == TokenKind.Name;
+        var beside = false;
         var claim = Is("claim");
         switch (Kind) {
             case TokenKind.Number:
@@ -1198,6 +1223,7 @@ public sealed class Parser {
                 Close(m, SyntaxKind.Dotted);
                 break;
             case TokenKind.Name when StartsExpression && !Is("if"):
+                beside = Checker.Beside.Contains(Word);
                 Take();
                 Close(m, SyntaxKind.Name);
                 break;
@@ -1252,7 +1278,8 @@ public sealed class Parser {
             } else if (Kind == TokenKind.OpenParen && callable && !OnNewLine) {
                 Arguments(claim);
                 Close(m, SyntaxKind.Invoke);
-                callable = false;
+                // wide(T)(x): the type that a name gives converts as a type's name does.
+                (callable, beside) = (beside, false);
             } else if (Kind == TokenKind.OpenBracket && !OnNewLine) {
                 Take();
                 if (Kind != TokenKind.Range || KindAt(1) != TokenKind.CloseBracket) {
