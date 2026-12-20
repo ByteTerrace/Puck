@@ -35,44 +35,73 @@ const finer: fixed64 = 65536  // 2^16
 const cut: i128 = Angles.pi_bits - 46
 const radians: i64 = i64((2 * Angles.pi + (1 << (cut - 1))) >> cut)
 
-// How many terms of the series are taken: at an angle of 2 the next is less than 2^-40.
-const terms: u32 = 20
-// 1 / 20, 1 / 19 and so on to 1 / 2: what each round, from the last term on, divides by.
-fn share(round: u32 in 0..terms - 1) -> unit64 {
-  let one = raw(unit64(1))
-  let n = i64(terms - round)
-  return unit_raw((one + n / 2) / n)
+// The upper word of a product. Parts of 2^m times parts of 2^n are parts of 2^(m + n - 64) after it.
+fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
+// 1 / n!, in parts of 2^64.
+fn part(n: u32 in 2..=17) -> u64 {
+  var product: u128 = 1
+  for i in 2..n + 1 { product = wrap(product * u128(i)) }
+  return wrap(u64((u128(1) << 64) / max(product, 1)))
 }
-const shares: [unit64; terms - 1] = [for i in 0..terms - 1 { share(round = i) }]
+// Of e^-u for a u of at most 1/4: 1/2! to 1/12!, the last first. The next term is less than 2^-58.
+const decay: [u64; 11] = [for i in 0..11 { part(n = 12 - i) }]
+// Of cos(v) and sin(v) / v by t = v^2, at most 1/4: 1/2! to 1/16!, and 1/3! to 1/17!. The next terms are less than 2^-70.
+const wave: [u64; 8] = [for i in 0..8 { part(n = 16 - 2 * i) }]
+const swing: [u64; 8] = [for i in 0..8 { part(n = 17 - 2 * i) }]
 
-// With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
-// tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
-// method 1): nothing grows, whatever the arguments.
+// e^-x for x from 0 to 2, given in parts of 2^62: of an eighth of it by the series, and then squared three times.
+fn fading(x: u64) -> unit64 {
+  let u = x >> 1  // x / 8 in parts of 2^64
+  var sum: u64 = 0
+  for i in 0..11 { sum = wrap(decay[i] - upper(a = u, b = sum)) }
+  // In parts of 2^63 from here.
+  var e = wrap((1 << 63) - (u >> 1) + (upper(a = upper(a = u, b = u), b = sum) >> 1))
+  for i in 0..3 { e = wrap(upper(a = e, b = e) << 1) }
+  return unit_raw(wrap(i64(e >> 1)))
+}
+
+// cos(v) and sin(v) / v for the v with v^2 = 16 t, t at most 1/4 in parts of 2^64: at a quarter of v by the series, and then doubled twice.
+fn swinging(t: u64) -> unit64x2 {
+  var even: u64 = 0
+  var odd: u64 = 0
+  for i in 0..8 {
+    even = wrap(wave[i] - upper(a = t, b = even))
+    odd = wrap(swing[i] - upper(a = t, b = odd))
+  }
+  // In parts of 2^63: cos(2v) = 2 cos(v)^2 - 1, and sin(2v) / 2v = cos(v) sin(v) / v.
+  let c = wrap((1 << 63) - (upper(a = t, b = even) >> 1))
+  let s = wrap((1 << 63) - (upper(a = t, b = odd) >> 1))
+  let c2 = wrap((upper(a = c, b = c) << 2) - (1 << 63))
+  let s2 = wrap(upper(a = s, b = c) << 1)
+  let c4 = wrap(i64(wrap((upper(a = c2, b = c2) << 1) - (1 << 62))))
+  return (unit_raw(c4), unit_raw(wrap(i64(upper(a = s2, b = c2)))))
+}
+
+// With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a that a spring turns in
+// a tick. With calm for half the drag and w^2 = 1 - calm^2, what is left of both is e^(-calm a) times cos(w a) and sin(w a) / w,
+// which has a value where w is 0 too: nothing grows, whatever the arguments.
 fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) -> Tick {
   let calm = 1 - bounce
   let drag = calm + calm
   // 2 pi * speed / hz, and 2 at most.
   let a = unit_raw(sat(raw(max(speed, 0.01)) * (radians / i64(hz))))
-  var x: unit64 = 1
-  var y: unit64 = 0
-  for i in 0..terms - 1 {
-    let part = a * shares[i]
-    // Keep the series in unit64 steps. The two products can round independently each turn.
-    let resistance = drag * y
-    let motion = part * y
-    let slope = x - resistance
-    y = part * slope
-    x = 1 - motion
-  }
-  // Finish in the same steps as the loop. A drag of one then costs no multiply.
-  let resistance = drag * y
-  let motion = a * y
-  let slope = x - resistance
-  let way = 1 - motion
+  // Both in parts of 2^63.
+  let angle = wrap(u64(raw(a))) << 1
+  let half_drag = wrap(u64(raw(calm))) << 1
+  let e = fading(x = upper(a = angle, b = half_drag))
+  let square = wrap((1 << 62) - upper(a = half_drag, b = half_drag)) << 2
+  let (c, s) = swinging(t = upper(a = square, b = upper(a = angle, b = angle)) >> 2)
+  let slope = e * s
   let cross = a * slope
-  let loss = drag * cross
+  let way = e * c + calm * cross
   let start = calm * eager
-  return Tick(way = way, cross = cross, motion = way - loss, way_share = start * y, motion_share = start * slope)
+  return Tick(
+    way = way,
+    cross = cross,
+    motion = way - drag * cross,
+    way_share = start * ((1 - way) / a),
+    motion_share = start * slope,
+  )
 }
 
 /// `s` one tick later, nearer to `target`, at `hz` ticks a second. The world keeps what this gives.
