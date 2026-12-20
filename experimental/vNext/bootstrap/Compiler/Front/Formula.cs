@@ -328,7 +328,7 @@ public sealed partial class Checker {
         LearnSide(a, b, op);
         LearnSide(b, a, op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op });
         void LearnSide(Expr name, Expr other, Cmp relation) {
-            if (name is not Read) return;
+            if (Named(name) is null) return;
             var f = Formula.Of(other);
             var step = f.To(Fixed.Scale(name.Type.Pir!.Kind));
             if (f.Bounds.IsEmpty) {

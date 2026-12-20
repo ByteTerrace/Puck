@@ -751,11 +751,17 @@ public sealed partial class Checker {
         if (Lies(place)) {
             return Copied(place, left, right);
         }
+        var spot = SpotOf(place.At);  // what it is reached by, before a call that the value may be writes that
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
         if (value.Type.IsUnknown) {
             return null;
         }
-        var write = new MemoryWrite(place.Type, place.At, value);
+        flow.Wrote(spot, place.Type);
+        var held = spot is { } at && Counts(place.Type) && !GivesState(right) ? flow.In(at, place.Type) : null;
+        if (held is not null) {
+            Become(Whole(held), value);
+        }
+        var write = new MemoryWrite(place.Type, place.At, value) { Holds = held };
         said[write] = right.Span;
         return write;
     }
@@ -1061,6 +1067,12 @@ public sealed partial class Checker {
                 if (Find(root.Text) is { } v) {
                     flow.Forget(v);
                 }
+                if (Find(root.Text) is not { Type: Ty.Plain }) {
+                    flow.Wrote();
+                }
+            }
+            if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeNamed(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
+                flow.Wrote();
             }
             if (IsOwnState(n)) {
                 module.Fields.ForEach(f => flow.Forget(f.Variable));
@@ -1212,6 +1224,7 @@ public sealed partial class Checker {
         Narrow(condition, true);
         var statements = Loop(body, result);
         flow = before;
+        Havoc(body);  // what the condition named, too
         if (condition.Type.IsUnknown || bound == 0) {
             return condition.Type.IsUnknown ? null : new Repeat(condition, 0, statements);
         }
@@ -1340,6 +1353,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
+                flow.Wrote();
                 current.Effect |= Effect.Sim;
                 return Start(type, bytes, args[1].Value, args[0].Value, Stand(call.Span, "")) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }

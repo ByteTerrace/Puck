@@ -389,7 +389,13 @@ public sealed partial class Checker {
         _ => null,
     };
 
+    /// <summary>A call, after which the places are unknown that it may have written: those behind what it was given to write, or an owner's, of whose state this module's is no part.</summary>
     Invoke Told(Invoke call, Syntax s) {
+        if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
+            flow.Wrote();
+        } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
+            flow.End(p => p.Root.Kind != VariableKind.State && !(p.Root.Type is Ty.Ref { Target: var target } && target == OwnState()));
+        }
         said[call] = s.Span;
         return call;
     }
@@ -429,6 +435,7 @@ public sealed partial class Checker {
         foreach (var f in module.Fields.Where(f => !f.Variable.Type.InPlace)) {
             known.Forget(f.Variable);
         }
+        known.Wrote();
     }
 
     Expr ForeignCall(Syntax s, ExternalSymbol e) {
@@ -629,6 +636,7 @@ public sealed partial class Checker {
                     return Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
                 }
                 Turned(first, Uses.Writes);
+                flow.Wrote(SpotOf(read.At), read.Type);
                 return new Draw(read.At);
             }
             case "wrap" or "sat": {
