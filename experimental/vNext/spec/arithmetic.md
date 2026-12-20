@@ -23,6 +23,38 @@ A declared range bounds each stored lane. Evaluate both constant ends in the lan
 | `fixed32` | `i32` | `[-(2^31 - 1), 2^31 - 1]` | about ±32768 | 2^-16 |
 | `unit64` | `i64` | `[-2^63, 2^63 - 1]` | `[−2, 2)` | 2^-62 |
 
+### Fixed formulas
+
+A name rounds. If `e = from_raw(1)`, then `e * 0.5 + e * 0.5` gives `e`. With
+`let half = e * 0.5`, both `half` and `half + half` are zero. This applies to
+constants too. In a formula `0.1` is exactly a tenth and `10 * 0.1 == 1`.
+At `const k: fixed64 = 0.1` the stored value is 6554 steps.
+
+Keep the exact value through addition, subtraction, negation, multiplication,
+division by a constant, `abs`, `min`, `max`, `clamp` and either arm of `if`.
+Each vector lane follows the same rules. A field, name, argument or return
+takes the nearest value, ties to even, then holds it at the type's ends.
+In `wrap` of a `unit64` formula keep the low 64 bits after rounding.
+
+- A factor containing a product rounds first. In `(x - drag * y) * part` the
+  difference rounds before multiplication. In `a * b * c` the first product
+  rounds. Numeric coefficients do not count, so `a * 0.5 * b` rounds once.
+  The difference in `eye + (target - eye) * t` stays exact.
+- A variable divisor must be nonzero after rounding. Both `a * b / c` and
+  `(a + b) / c` take the exact numerator and round the quotient once.
+- Comparisons use exact values. `x != e * 0.5` holds for every stored `x`,
+  including zero. To guard a division, name the divisor and test that name.
+- `floor`, `round`, fixed conversions and `sqrt` take the exact value.
+  To round a root between raw steps q and q+1, compare the input in squared
+  steps with (q + ½)². An exact tie goes to the even step.
+
+Name a decimal with more than nine fractional digits before using it in
+a formula. If the exact sum needs more than 192 bits (`R016`), name a part
+of it to choose where to round. Declared ranges can reduce the width without
+changing the value. Whole numbers and shader floats retain their own rules.
+
+### Operations on stored values
+
 The two metre types exclude MIN (`FIX01`, `LAY10`). In the table below use `k = 63` or `31` respectively.
 For `unit64`, `S_k` instead clamps to the full signed 64-bit range, including −2. Round once before saturation.
 
@@ -82,8 +114,9 @@ Truncate this t toward zero to `unit64`. Add to the base the polynomial with coe
 `(−1)^j / (2π(2j+1))` for j = 11 down to 0. Reflect from 1/4 if |y| > |x|, then from
 1/2 if x < 0, then negate if y < 0. Keep the fractional part.
 
-Both polynomials use nearest `unit64` constants and Horner evaluation in t² followed by
-multiplication by t, rounding each product. These rules define the bits. Absolute error is
+Both polynomials use nearest `unit64` constants. Each Horner step in t² rounds
+the product and coefficient together. The final multiplication by t and any
+addition of the base round together. These rules define the bits. Absolute error is
 below 2^-46. The omitted terms are bounded by (π/2)^25/25! and (1/4)^25/(50π).
 On |t| ≤ 1 each rounding propagates by at most one, and the sum of the absolute
 derivatives with respect to t² is below 2, so 32 raw steps cover the rounding errors.
@@ -127,13 +160,13 @@ the rounded results they produce.
 ### Headings
 
 In `Headings` a rotation of the plane is a unit vector (x, y), the direction that positive x is turned to. `join` and `turn` are the complex product as it stands,
-with each of its products rounded, so a component is less than one step off. `join` does not normalize: after a million joins the length is 1 within 2·10⁻¹³.
+with each component rounded once, so it is at most half a step off before saturation. `join` does not normalize: after a million joins the length is 1 within 2·10⁻¹³.
 
 ### Places
 
 A `Places.Place` is a point and a unit quaternion. `point_out` turns and then adds, `point_in` subtracts and then turns back, each with the one rounding of `Rotations.turn`.
-Out and in again is at most 1.5 steps of 2⁻¹⁶ off, whatever the distance from the origin. Ten thousand times through one place stays within one step, and through a thousand
-different ones within 40 (0.6 mm), as measured from 1 m to 10¹² m out. Two places joined and one after the other differ by 2.3 steps at most.
+Each trip can add rounding error. Repeated turns can accumulate it in the same direction.
+Keep the original point when transforming it into several frames.
 
 ## 3. Integers
 

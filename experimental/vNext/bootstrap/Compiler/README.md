@@ -113,8 +113,11 @@ after the function's last `ret`, as `ud1 eax, [rip + text]` (0F B9 05 and the di
 For a divisor made by `sat(u8(x))`, guard the result or prove `x` positive. A negative `x` becomes zero.
 
 A cast to a whole type that the checker proved to hold the value is no instruction: a register holds each number extended to 64 bits.
-For fixed sums and products, the selector uses literal and `prove` ranges to omit saturation where the result fits.
-A product that fits 64 bits with its rounding bias takes one word. Bit 16 supplies the carry for ties to even.
+For [fixed formulas](../../spec/arithmetic.md#fixed-formulas), `Front/Formula.cs` records the rational step
+of each integer numerator, its bounds and the number of variable factors. Comparisons align steps.
+Writes check the rounded interval. `Lower/Formulas.cs` selects 64, 128 or 192 bits including the rounding
+bias before inlining. A third word is a low u64 below a signed i128. A final overflowing addition can
+supply just the sign when either overflow already puts the rounded answer beyond the destination.
 
 **Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
 across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the

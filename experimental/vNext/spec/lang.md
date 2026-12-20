@@ -134,6 +134,8 @@ tick {
 
 **Ranges.** Write `speed: fixed64x3 in -300..=300` to bound each lane. A whole or fixed number can have constant ends on a field,
 member, parameter, result, `let`, `var` or array element. In types, loops and slices, `a..b` stops before `b` and `a..=b` includes it.
+A type can leave either end to the lane. Write `hz: u32 in 1..` for a positive count,
+`health: fixed64 in 0..` for a nonnegative amount or `i32 in ..5` for anything below five.
 
 ```puck
 module Ranges
@@ -189,7 +191,7 @@ Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` a
   inside its table. Ranges come from declarations, loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
   low bits (of everything inside it) and `sat(a + b)` saturates the one operation. For the least signed integer, `sat(-x)` and `sat(abs(x))`
   both give the greatest, lane by lane. Both forms require a whole-number result, except that `wrap` also takes `unit64`.
-  Fixed arithmetic already saturates. Neither form applies to a float result.
+  Fixed formulas saturate after rounding. Neither form applies to a float result.
 - **What a shader computes.** Over a `float32` or a vector of them, lane by lane: `sqrt(x)` (0 below 0), `fract(x)`, `smoothstep(from, to, x)`, `pow(x, y)`
   of an `x` not below 0, and `exp(x)`. `sat(floor(x))` and `sat(round(x))` give the whole number, an `i32` or a `u32`, and the last one that there is
   for a float past it. `shade_sin(turns)`, `shade_cos(turns)` and `shade_angle(v)`, in turns, are what a library's float forms stand on. Each device rounds
@@ -214,10 +216,11 @@ Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` a
   Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
-- At `|x| ≥ 11,863,283.203033447265625`, `fixed64` holds `x * x` at its maximum, while `Vectors.within` compares and `Vectors.distance` takes the root using full-width squares.
+- [Fixed formulas](arithmetic.md#fixed-formulas) round once when stored. Compare `x * x + y * y <= r * r` directly
+  or take `sqrt(x * x + y * y)` for the length. Naming the squares first can lose the answer at either end.
 - **Rates.** For `fall: Rates.Rate` in state, `fall = Rates.step(rate = fall, per_second = speed, hz = 60)` gives steps `fall.step` that
   add up to exactly `speed` in 60 ticks from zero; `step2`, `step3` and `turn` do so in the plane, in space and in turns.
-  Give the same positive tick count each time (zero acts as one). Start again from zeros when resetting the quantity or changing the time base.
+  Give the same positive tick count each time. Start again from zeros when resetting the quantity or changing the time base.
 - `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
