@@ -278,7 +278,10 @@ public sealed partial class Checker {
 
     Expr Number(Syntax s, Ty? want, bool negative, string? told = null) {
         if (want is { IsUnknown: true }) {
-            return UnknownValue;
+            if (Refused || IsBeside) {
+                return UnknownValue;
+            }
+            want = null;
         }
         var written = told ?? s.Text;
         var digitsEnd = Lexer.DigitsOf(written);
@@ -366,13 +369,25 @@ public sealed partial class Checker {
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
+            Outermost("E002", span);
             Error("E002", span, $"{what}, and simulation cannot reach raw memory, the host or foreign code", Stand(span, "0"));
         } else if (where == Where.Shader) {
+            Outermost("E003", span);
             Error("E003", span, $"{what}, and shaders reach no memory; show it from state", Stand(span, "0"));
         }
         current.Node ??= what;
         current.Beyond ??= beyond ? (span, what) : null;
     }
+
+    /// <summary>An address is refused with what it is for: where that is told, what was told of a part of it goes.</summary>
+    void Outermost(string code, Span span) {
+        if (node is { } told && told != span && span.Start <= told.Start && told.End <= span.End) {
+            diagnostics.Retract(code, source, told);
+            untold.RemoveAll(u => told.Start <= u.Start && u.End <= told.End);
+        }
+        node = span;
+    }
+    Span? node;
 
     /// <summary>
     /// What the type of a value says of the code that holds it, which every name and every expression passes: simulation has no floats, and a
@@ -585,6 +600,9 @@ public sealed partial class Checker {
         if (name == HostHash || constants.ContainsKey(name)) {
             var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
             Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
+            if (want is { IsBroken: true }) {
+                return UnknownValue;
+            }
             return name == HostHash || tables.ContainsKey(name) || wide.ContainsKey(name)
                 ? Bad("T011", s.Span, $"'{name}' is a table; read one element", StandAt(s.Span.End, "[0]"))
                 : value;
@@ -594,6 +612,9 @@ public sealed partial class Checker {
         }
         var near = Nearest.To(name, Visible());
         if (name == "none") {
+            if (want is { IsBroken: true } || current.Result.IsBroken) {
+                return UnknownValue;  // what it stands for was refused, and that may have been a T?
+            }
             return Bad("N001", s.Span, "nothing here may be none; it is what a T? begins as, and it stands after return. Whether a call has an answer says 'if let x = f() { ... }', or 'let x = f() else { ... }'", Stand(s.Span, "0"));
         }
         return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(s.Span, near));

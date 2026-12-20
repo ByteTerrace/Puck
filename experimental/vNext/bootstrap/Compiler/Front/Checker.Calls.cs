@@ -995,6 +995,9 @@ public sealed partial class Checker {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
         want = Shared(want, x, lo, hi);
         if (Flexible(x)) {
+            if (new[] { lo, hi }.Any(e => Own(e) is { IsUnknown: true } && Bind(e, null).Type.IsUnknown)) {
+                return UnknownValue;  // what is wrong with it is told, and the first value has no type from it
+            }
             want = (Own(lo) ?? Own(hi)) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
         }
         var value = Bind(x, want);

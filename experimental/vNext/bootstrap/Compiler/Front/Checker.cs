@@ -91,6 +91,9 @@ public sealed partial class Checker {
     public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null) {
         var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers };
         c.Module();
+        if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {
+            c.module.Silent = c.unsaid ?? (() => throw new InvalidOperationException($"'{c.Text(c.untold[0])}' in {c.module.Name} was refused without a word"));
+        }
         c.module.References = c.Owned();
         c.module.Asked = c.doors.Asked;
         return c.module;
@@ -121,6 +124,10 @@ public sealed partial class Checker {
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
+    /// <summary>Whether it imports a module that did not check, or not whole: what rests on that is told there.</summary>
+    bool IsBeside => module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
+    /// <summary>Tells the first thing that was left unsaid.</summary>
+    Action? unsaid;
     /// <summary>The places that something refused, here or in a module this one imports, left without a meaning.</summary>
     readonly List<Span> untold = [];
     bool Untold(Span of) => untold.Any(u => of.Start <= u.Start && u.End <= of.End)
@@ -149,6 +156,7 @@ public sealed partial class Checker {
     /// </summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
         if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, problem)) {
+            unsaid ??= () => diagnostics.Add(code, source, span, problem, fix);
             return;
         }
         untold.Add(span);
@@ -180,6 +188,7 @@ public sealed partial class Checker {
         }
         return !(item.Tree is not null && item.Kind == SyntaxKind.Struct && item.Declared is { } of && problem.Contains(" has no member ", StringComparison.Ordinal) && !problem.StartsWith(item.TextOf(of) + " ", StringComparison.Ordinal));
     }
+
     /// <summary>The places that the parser lost, and the ends of lines where a word is missing that the checker misses first.</summary>
     readonly List<Span> lost;
     void LoseLine(Span of) {
@@ -199,7 +208,7 @@ public sealed partial class Checker {
 
     /// <summary>Where a statement or a condition has something untold in it, what is known of its variables may be less than it would be.</summary>
     void Doubt(Syntax s, bool asks = true) {
-        if (untold.Count == 0 && broken.Count == 0) {
+        if (untold.Count == 0 && !IsBeside) {
             return;
         }
         var of = new HashSet<Variable>();

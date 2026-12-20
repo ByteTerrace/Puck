@@ -280,6 +280,9 @@ public sealed class Session(Shelf? shelf = null) {
             return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf)));
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, below: below, answers: latest.GetValueOrDefault(name)?.Answers));
+        if (!brokenHere && !d.Any && !(migrates && previous is null)) {  // what a migrate finds is not known without the layout before
+            symbol.Silent?.Invoke();
+        }
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
             Examples(words, symbol.Answers);
@@ -306,8 +309,8 @@ public sealed class Session(Shelf? shelf = null) {
         if (unbuilt || symbol.Migrate is not null && previous is null) {
             if ((checking || unbuilt) && Checker.ImportsOf(syntax).All(i => !failed.Contains(i.Name))) {
                 try {
-                    var draft = Builder.FaceOf(symbol);
-                    faces[name] = implemented is null ? draft : InterfaceChecker.Conform(draft, implemented);
+                    var draft = Whole(syntax, Builder.FaceOf(symbol), []);
+                    faces[name] = implemented is null || draft is null ? draft : InterfaceChecker.Conform(draft, implemented);
                 } catch (Refusal r) {
                     d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
                 }

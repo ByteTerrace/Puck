@@ -1373,6 +1373,7 @@ public sealed partial class Checker {
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);
             var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
             if (where is Where.Tick or Where.Migrate or Where.Shader) {
+                Outermost(where == Where.Shader ? "E003" : "E002", call.Span);
                 Error(where == Where.Shader ? "E003" : "E002", call.Span, $"store writes memory, which {(where == Where.Shader ? "shaders" : "simulation")} cannot reach; assign a state field", Stand(call.Span, ""));
                 return null;
             }

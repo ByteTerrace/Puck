@@ -141,6 +141,13 @@ public sealed class Diagnostics {
         }
     }
 
+    /// <summary>Takes back what another says better.</summary>
+    public void Retract(string code, Source source, Span span) {
+        if (all.RemoveAll(d => d.Code == code && d.Source == source && d.Span == span) > 0) {
+            seen.Remove((code, source, span.Start));
+        }
+    }
+
     /// <summary>
     /// Applies the fixes of <paramref name="source"/>'s diagnostics to its text, in order of place; a fix that overlaps
     /// one already taken waits for the next round. Without <paramref name="standIns"/> only
