@@ -628,8 +628,11 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState,
         };
+        // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
+        quiet.current.Result = current.Result;
+        quiet.current.Parameters.AddRange(current.Parameters);
         (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }
@@ -651,6 +654,7 @@ public sealed partial class Checker {
         quiet.module.Inputs.AddRange(module.Inputs);
         quiet.module.Numbers.AddRange(module.Numbers);
         quiet.module.Cells.AddRange(module.Cells);
+        quiet.module.Imports.AddRange(module.Imports);
         return quiet;
     }
 
@@ -1341,19 +1345,23 @@ public sealed partial class Checker {
     };
 
     /// <summary>
-    /// Binds two operands where the second determines the first's expected type (using a speculative check first
-    /// under an active <c>else</c> so both evaluate in source order).
+    /// Binds two operands where the second determines the first's expected type. The type is asked of a checker that records
+    /// nothing, so both are bound in the order in which they run: what the second writes must not be known before the first
+    /// reads. A first operand without a name reads and calls nothing, so it may wait for the second.
     /// </summary>
-    (Expr A, Expr B) Backwards(Syntax second, Ty? want, Func<Ty, Expr> first) {
-        if (ahead is null || quietly) {
-            var known = Bind(second, want);
-            return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
+    (Expr A, Expr B) Backwards(Syntax one, Syntax second, Ty? want, Func<Ty, Expr> first) {
+        if (!quietly && !Unnamed(one)) {
+            var quiet = Quiet();
+            quiet.asItIs = new(asItIs);
+            if (quiet.Bind(second, want).Type is { IsUnknown: false } type) {
+                return (first(type), Bind(second, want));
+            }
         }
-        var quiet = Quiet();
-        quiet.asItIs = new(asItIs);
-        var type = quiet.Bind(second, want).Type;
-        return (type.IsUnknown ? UnknownValue : first(type), Bind(second, want));
+        var known = Bind(second, want);
+        return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
     }
+
+    static bool Unnamed(Syntax s) => s.Kind != SyntaxKind.Name && s.Nodes.All(Unnamed);
 
     (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null, bool asItIs = false) {
         var product = operation == Arith.Mul;
@@ -1362,10 +1370,10 @@ public sealed partial class Checker {
         var wanted = want;
         if (!product) want = Shared(want, l, r);
         if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
-            return Lengthy(r) ? Bind(l, want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, of.Type)) : default : Backwards(r, want, type => Bind(l, type));
+            return Lengthy(r) ? Bind(l, want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, of.Type)) : default : Backwards(l, r, want, type => Bind(l, type));
         }
         if (left == Bare.Typed && right == Bare.Typed && Open(l) != Open(r)) {
-            return Open(r) ? Bind(l, product ? null : want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, Hint(of.Type))) : default : Backwards(r, product ? null : want, type => Bind(l, Hint(type)));
+            return Open(r) ? Bind(l, product ? null : want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, Hint(of.Type))) : default : Backwards(l, r, product ? null : want, type => Bind(l, Hint(type)));
         }
         Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // Integer coefficients outside the unit64 range stay exact in the formula until storage.
@@ -1397,7 +1405,7 @@ public sealed partial class Checker {
             return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
-            return Backwards(r, want, type => Factor(l, Hint(type), r));
+            return Backwards(l, r, want, type => Factor(l, Hint(type), r));
         }
         // A mixed product's result type does not determine either factor's literal type.
         if (product && right == Bare.Typed) want = null;
@@ -1958,7 +1966,7 @@ public sealed partial class Checker {
         if (ifTrue is { Count: > 0 } || ifFalse is { Count: > 0 }) condition = InTurn(condition, ifTrue!, ifFalse!);
         var chosen = new Choose(a.Type, condition, a, b);
         if (a.Type.Pir is { IsFixed: true }) return LongNumber(a, b)
-            ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), l.Span, a.Type);
+            ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), (SecondFirst(a, b) ? r : l).Span, a.Type);
         return a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) };
     }
 

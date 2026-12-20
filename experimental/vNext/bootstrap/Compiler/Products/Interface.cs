@@ -4,37 +4,28 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>
-/// An exported function: its signature as the ABI sees it, which an image's records hash, and its types as the language
-/// does, which tell a <c>fixed64</c> from the <c>i64</c> that carries it and a struct from another at the same kind of
-/// address; its effect, by which each caller asks what matters to it.
-/// </summary>
+/// <summary>Exported function with effect, ABI signature for image binding and language types that distinguish values with the same representation.</summary>
 public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect) {
-    /// <summary>What an importer's call names its arguments, in their order; null where it gives them by their places.</summary>
+    /// <summary>Parameter names in declaration order for named calls, or null for positional functions.</summary>
     public Seq<string>? Names { get; init; }
-    /// <summary>The parameter that its result ends at, which a caller knows of what it gave.</summary>
+    /// <summary>Symbolic upper bound on the return value relative to a parameter, if declared.</summary>
     public ResultEnd? End { get; init; }
-    /// <summary>What it uses that no shader has, or null: a shader takes its code in.</summary>
+    /// <summary>Reason this function cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
 }
 
-/// <summary>
-/// An exported function for several types (spec/lang.md §4): what it calls its type, and what it is for each type of its group. The copy that a
-/// call takes goes into the caller's code like any body, so it has no signature of the ABI's and no place in its own module's image.
-/// </summary>
+/// <summary>Exported generic function and its concrete specializations (<c>spec/lang.md §4</c>).</summary>
+/// <remarks>Callers compile the specializations. They have no ABI entry or ordinal in the defining image.</remarks>
 public sealed record InterfaceGeneric(string Name, string Type, Seq<(Kind Kind, InterfaceExport As)> Versions);
 
-/// <summary>An exported constant: its type and its bits, one entry per lane, or per element of a table.</summary>
+/// <summary>Exported constant or table flattened into <c>UInt128</c> lanes in element order.</summary>
 public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values);
 
-/// <summary>
-/// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 0D</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
-/// the module that declares it; its inputs in order with their types, and behind all else those that are numbers; its exports in ordinal order; its functions for several types, each
-/// with what it is for every one; then the types and
-/// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
-/// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
-/// </summary>
+/// <summary>Serialized module interface (<c>spec/plan.md §1</c>, magic <c>PUCKIFC 0D</c>).</summary>
+/// <remarks>
+/// Writes name and flags, types with dependencies first, inputs, exports in ordinal order, generics, exported types,
+/// constants and finally number inputs. Bodies are omitted, but inferred effects can change the interface hash.
+/// </remarks>
 public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
     static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0D];
 
@@ -44,44 +35,44 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     public string Module => module;
     public bool Raw => raw;
-    // An implementation binds by the declared contract, also where it is raw and the contract is not, or has inputs of its own.
+    // Bind implementations by the declared contract hash even when rawness or own inputs differ.
     public Digest BindingHash => contract?.Hash ?? Hash;
     ModuleInterface? contract;
     internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own, Seq<InterfaceConstant> numbers) => raw == usesRaw && own.Count == 0 && numbers.Count == 0 ? this
         : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics, Numbers = numbers };
-    /// <summary>What the byte behind the name says: whether it is raw, whether it implements a contract, and whether that one is raw.</summary>
+    /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, and numeric parameters.</summary>
     const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8;
-    /// <summary>What a seat gives, or the module whose instance is asked.</summary>
+    /// <summary>Seat or owner inputs declared by this module.</summary>
     public Seq<(string Name, Ty Type)> Inputs => inputs;
-    /// <summary>The inputs that are numbers, with what each is where the world gives none; no values where it has to.</summary>
+    /// <summary>Number inputs per instance. An empty value list means the instance must supply the value.</summary>
     public Seq<InterfaceConstant> Numbers { get; init; } = Seq<InterfaceConstant>.Empty;
     public Seq<InterfaceExport> Exports => exports;
-    /// <summary>The functions for several types that it exports, in the order of its source.</summary>
+    /// <summary>Exported generic functions in source order.</summary>
     public Seq<InterfaceGeneric> Generics { get; init; } = Seq<InterfaceGeneric>.Empty;
-    /// <summary>The structs, enums and sets it exports, sorted by name.</summary>
+    /// <summary>Exported structs, enums, and flag sets sorted by name.</summary>
     public Seq<Ty> Types => types;
-    /// <summary>The constants and constant tables it exports, sorted by name.</summary>
+    /// <summary>Exported constants and tables sorted by name.</summary>
     public Seq<InterfaceConstant> Constants => constants;
 
     public Ty? Type(string name) => (typesByName ??= types.ToDictionary(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name, StringComparer.Ordinal)).GetValueOrDefault(name);
     public InterfaceConstant? Constant(string name) => (constantsByName ??= constants.ToDictionary(c => c.Name, StringComparer.Ordinal)).GetValueOrDefault(name);
-    /// <summary>Names of a module that did not check, which others find nothing out about: what they are was refused there, and that is told there.</summary>
+    /// <summary>Export names suppressed because their declarations failed to check in this module.</summary>
     public IReadOnlySet<string> Untold { get; init; } = System.Collections.Immutable.ImmutableHashSet<string>.Empty;
-    /// <summary>What is left of it without such names.</summary>
+    /// <summary>Returns a copy omitting the declarations listed in <paramref name="untold"/>.</summary>
     public ModuleInterface Without(IReadOnlySet<string> untold) => new(module, inputs, exports.Where(e => !untold.Contains(e.Name.Split(FunctionSymbol.Made)[0])).ToArray(),
         types.Where(t => !untold.Contains(t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).ToArray(), constants.Where(c => !untold.Contains(c.Name)).ToArray(), raw) {
         contract = contract, Untold = untold, Numbers = Numbers, Generics = Generics.Where(g => !untold.Contains(g.Name)).ToArray(),
     };
 
-    /// <summary>Every name it exports: what a slip is near.</summary>
+    /// <summary>Gets all exported declaration names for spelling suggestions.</summary>
     public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(Generics.Select(g => g.Name)).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
     public Digest Hash => hash ??= Digest.Of(Encode());
 
-    /// <summary>The hash of some types, with their ranges.</summary>
+    /// <summary>Returns a digest over the given types and their declared ranges.</summary>
     public static Digest HashOf(IEnumerable<Ty> types) => new ModuleInterface("", Seq<(string, Ty)>.Empty, new[] { new InterfaceExport("", Signature.Of([], []), types.ToArray(), Ty.None, Effect.Sim) }, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, false).Hash;
 
     readonly Dictionary<string, Digest> declared = new(StringComparer.Ordinal);
-    /// <summary>The hash of how one of its names is declared, a function with its float form, and with all the types that this rests on.</summary>
+    /// <summary>Returns the digest of a single exported declaration (including any float overload and referenced types).</summary>
     public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Ty)>.Empty,
         exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;
 
@@ -107,7 +98,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                     foreach (var (m, type) in r.Members.Zip(members)) {
                         WriteNames(table.Str(m.Name).U32(type), m.Was);
                         if (begins) {
-                            table.U8(m.Start is not { } said ? 0 : m.Type is Ty.Array a2 && said.Count > a2.Flat.Element.Leaves.Count() ? 2 : 1);  // of an array, 1 is one element for all
+                            table.U8(m.Start is not { } said ? 0 : m.Type is Ty.Array a2 && said.Count > a2.Flat.Element.Leaves.Count() ? 2 : 1);  // For arrays, 1 repeats one element default; 2 lists all elements.
                             foreach (var lane in (m.Start ?? Seq<Seq<UInt128>>.Empty).SelectMany(l => l)) {
                                 table.U64((ulong)lane).U64((ulong)(lane >> 64));
                             }
@@ -194,7 +185,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         }
     }
 
-    /// <summary>The module that an interface is of, whichever version it has: its name stands behind the magic number.</summary>
+    /// <summary>Reads the module name after skipping the header without checking its version.</summary>
     public static string NameIn(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface") { Position = Magic.Length };
         return r.Str("module", "PLN99");
@@ -202,11 +193,11 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 13; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "Invalid interface header: expected PUCKIFC version 13; recompile the module");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var flags = r.U8("raw");
-        Require.That((flags & ~HasNumbers) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "invalid raw flag; compile the module again");
+        Require.That((flags & ~HasNumbers) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "Invalid interface flags byte; recompile the module");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -222,17 +213,17 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 parameters.Add(At(ref r, table));
             }
             var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
-            var positional = r.U8("whether it takes its arguments by their places") == 1;
-            export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("what no shader has", "PLN99") is { Length: > 0 } outside ? outside : null };
-            return r.U8("whether its result ends at a parameter") == 1 ? export with { End = new(r.U8("parameter"), r.U8("whether at its length") == 1, r.U8("how far before it")) } : export;
+            var positional = r.U8("positional flag") == 1;
+            export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("non-GPU reason", "PLN99") is { Length: > 0 } outside ? outside : null };
+            return r.U8("result bound flag") == 1 ? export with { End = new(r.U8("parameter"), r.U8("length bound flag") == 1, r.U8("bound margin")) } : export;
         }
         var exports = new List<InterfaceExport>();
         for (var n = r.U32("export count"); n > 0; n--) {
             exports.Add(Export(ref r));
         }
         var generics = new List<InterfaceGeneric>();
-        for (var n = r.U32("count of functions for several types"); n > 0; n--) {
-            var (name, type) = (r.Str("export name", "PLN99"), r.Str("its type's name", "PLN99"));
+        for (var n = r.U32("generic function count"); n > 0; n--) {
+            var (name, type) = (r.Str("export name", "PLN99"), r.Str("type parameter name", "PLN99"));
             var versions = new List<(Kind, InterfaceExport)>();
             for (var k = r.U32("type count"); k > 0; k--) {
                 versions.Add(((Kind)r.U8("type"), Export(ref r)));
@@ -265,7 +256,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     static Ty At(ref ByteReader r, List<Ty> table) {
         var i = r.U32("type");
-        Require.That(i < table.Count, "PLN99", $"type {i} at byte {r.Position - 4} is not one before it in the interface; compile the module again");
+        Require.That(i < table.Count, "PLN99", $"Type index {i} at byte {r.Position - 4} is outside a table of {table.Count} entries. Recompile the module");
         return table[(int)i];
     }
 
@@ -278,20 +269,20 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     }
 
     static Ty ReadType(ref ByteReader r, List<Ty> table) {
-        // The language's own records and specials are compared by value, so one read back is the one the compiler has.
+        // Built-in records and specials compare by value, so decoded instances match compiler singletons.
         static string? Home(string text) => text.Length == 0 ? null : text;
-        switch (r.U8("type's form")) {
+        switch (r.U8("type form")) {
             case var tag and (1 or 11): {
                 var (kind, lanes) = ((Kind)r.U8("kind"), r.U8("lanes"));
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
             case var form and (3 or 10): {
-                var (home, name) = (Home(r.Str("struct's module", "PLN99")), r.Str("struct's name", "PLN99"));
+                var (home, name) = (Home(r.Str("struct module", "PLN99")), r.Str("struct name", "PLN99"));
                 var members = new List<Ty.Member>();
                 for (var n = r.U32("member count"); n > 0; n--) {
-                    var member = new Ty.Member(r.Str("member's name", "PLN99"), At(ref r, table), ReadNames(ref r));
-                    if (form == 10 && r.U8("whether a member has a default") is > 0 and var said) {
+                    var member = new Ty.Member(r.Str("member name", "PLN99"), At(ref r, table), ReadNames(ref r));
+                    if (form == 10 && r.U8("member default flag") is > 0 and var said) {
                         var of = member.Type as Ty.Array;
                         member = member with { Start = ReadLeaves(ref r, of?.Flat.Element ?? member.Type, said == 2 ? of?.Flat.Count ?? 1 : 1) };
                     }
@@ -300,29 +291,29 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home);
             }
             case 4: {
-                var (home, name) = (Home(r.Str("enum's module", "PLN99")), r.Str("enum's name", "PLN99"));
-                var (whole, form2) = (PType.Of((Kind)r.U8("enum's type")), r.U8("enum's form"));
+                var (home, name) = (Home(r.Str("enum module", "PLN99")), r.Str("enum name", "PLN99"));
+                var (whole, form2) = (PType.Of((Kind)r.U8("enum underlying type")), r.U8("enum form"));
                 var values = ReadValues(ref r, whole, form2 >= 3 ? table : null);
                 return new Ty.Enum(name, whole, form2 == 1, values, ReadValues(ref r, whole), home) { Numbered = form2 == 2, Optional = form2 == 4 };
             }
             case 5: return new Ty.Array(At(ref r, table), (int)r.U32("array length"));
             case 6: return new Ty.Table(At(ref r, table), (int)r.U32("table length"));
-            case 8: return new Ty.View(At(ref r, table), r.U8("whether a view writes") != 0, r.U32("view length") is var many and > 0 ? many : null);
+            case 8: return new Ty.View(At(ref r, table), r.U8("view write flag") != 0, r.U32("view length") is var many and > 0 ? many : null);
             case 9: return new Ty.Maybe(At(ref r, table));
-            case 12: return new Ty.Owner(r.Str("asked module", "PLN99"));
-            case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"the reference before byte {r.Position} is to no struct; compile the module again");
-            case var form: throw new Refusal("PLN99", $"type form {form} at byte {r.Position - 1} is none an interface has; compile the module again");
+            case 12: return new Ty.Owner(r.Str("owner module", "PLN99"));
+            case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"Reference type before byte {r.Position} does not target a struct; recompile the module");
+            case var form: throw new Refusal("PLN99", $"Unknown type form {form} at byte {r.Position - 1}; recompile the module");
         }
     }
 
-    /// <summary>Values of a type, leaf by leaf.</summary>
+    /// <summary>Reads encoded leaf values for a type.</summary>
     static Seq<Seq<UInt128>> ReadLeaves(ref ByteReader r, Ty type, int count = 1) {
         var leaves = new List<Seq<UInt128>>();
         foreach (var leaf in Enumerable.Repeat(type.Leaves.ToArray(), count).SelectMany(l => l)) {
             var lanes = new UInt128[leaf.Lanes];
             for (var k = 0; k < lanes.Length; k++) {
-                var low = r.U64("a default");
-                lanes[k] = new UInt128(r.U64("a default"), low);
+                var low = r.U64("default value");
+                lanes[k] = new UInt128(r.U64("default value"), low);
             }
             leaves.Add(lanes);
         }
@@ -332,12 +323,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     static Seq<Ty.Value> ReadValues(ref ByteReader r, PType whole, List<Ty>? holds = null) {
         var values = new List<Ty.Value>();
         for (var n = r.U32("value count"); n > 0; n--) {
-            var (name, bits) = (r.Str("value's name", "PLN99"), r.U64("value's number"));
+            var (name, bits) = (r.Str("variant name", "PLN99"), r.U64("variant number"));
             var value = new Ty.Value(name, whole.IsSigned ? (BigInteger)unchecked((long)bits) : bits, ReadNames(ref r));
             if (holds is not null) {
                 value = value with { Bare = ReadNames(ref r) };
-                var (type, begins) = (r.U32("what a name holds"), r.U8("whether it begins") != 0);
-                Require.That(type <= holds.Count, "PLN99", $"what '{name}' holds is none of the types before it; compile the module again");
+                var (type, begins) = (r.U32("variant payload type"), r.U8("payload default flag") != 0);
+                Require.That(type <= holds.Count, "PLN99", $"Payload type index {type} for variant `{name}` is outside a table of {holds.Count} entries. Recompile the module");
                 if (type > 0) {
                     value = value with { Of = holds[(int)type - 1], Begins = begins, Start = ReadLeaves(ref r, holds[(int)type - 1]) };
                 }

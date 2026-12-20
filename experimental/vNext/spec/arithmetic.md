@@ -41,7 +41,8 @@ Round at names (including constants), state fields, members, extracted lanes,
 arguments, results and indices. Apply RNE, then saturate. A `unit64`
 `wrap` keeps the low 64 bits instead.
 
-- A `const` divisor is constant. A `let` divisor is variable even when
+- A `const` divisor is constant, and so is a divisor of constants alone,
+  through `raw` and conversions too. A `let` divisor is variable even when
   initialized with a literal. Round a variable divisor and require it
   to remain nonzero. Keep the numerator exact until the quotient rounds.
 - Conversions, `floor`, `round` and `sqrt` take exact inputs. Their
