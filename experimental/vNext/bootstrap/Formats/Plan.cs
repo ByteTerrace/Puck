@@ -459,6 +459,7 @@ public sealed record Plan(
     public void CheckLayouts(Func<Digest, LayoutDescriptor> layouts) {
         foreach (var s in Seats) {
             var length = layouts(s.Layout).Size;
+            if (length <= ushort.MaxValue) Restore.Check(layouts(s.Layout), new byte[length]);
             Require.That(length <= ushort.MaxValue && (ulong)s.Offset + (uint)length <= Blocks[0].Size, "PLN08",
                 $"seat '{s.Key}' at {s.Offset} (length {length}) exceeds the command or world block; recompose the plan");
         }

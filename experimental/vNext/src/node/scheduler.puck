@@ -153,8 +153,7 @@ struct Kit {
   plan: Plans.Plan
   program: [u8]    // what makes its arena of the one before; nothing where that carries over as it is
   sealed: &[u8]    // room for the input of the tick it switches at
-  space: ptr       // and for the largest layout of its blocks
-  beside: u64      // what those two and its seats' layouts take
+  beside: u64      // what the input and all the layouts take
 }
 struct Live { tape: [u8] }
 
@@ -409,6 +408,12 @@ fn release(host: Host, node: &State, g: &Generation) {
   if g.mapped != 0 { host.unmap(handle = g.mapped) }
   if g.kit_bytes != 0 {
     let k = claim(&[Kit], kit(g = &g), 1)
+    let blocks = k[0].plan.blocks
+    for i in 0..length(blocks) bound 1048576 {
+      if blocks[i].view == null { continue }
+      let layout = claim(&[Layouts.Layout], blocks[i].view, 1)
+      host.release(object = address(layout[0].text))
+    }
     let seats = k[0].plan.seats
     for i in 0..length(seats) bound 65535 {
       if seats[i].view == null { continue }
@@ -466,9 +471,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     }
     let layout = claim(&[Layouts.Layout], at, 1)
     if not Plans.dress(p = &p, i = wrap(u32(i)), view = at, bytes = layout[0].bytes) { return Refusals.Why.outside }
+    if not layout[0].neutral { return Refusals.Why.command_value }
     at = at + (wrap(Layouts.room(length = length(text)) + 7) & ~7)
   }
-  k[0].space = at
   let most = Plans.input_most(p = &p)
   k[0].sealed = claim(&[u8], kit(g = &g) + wrap(plain + more - ((most + 7) & ~7)), min(most, 4294967295))
 
@@ -487,10 +492,19 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     let place = part_of(all = arena(g = &g), block = &blocks[i])
     let key = Plans.text(p = &p, at = blocks[i].key)
     let name = Plans.name(p = &p, at = blocks[i].layout)
-    code = if length(before) == 0
-        then filled(host = host, name = name, space = at, block = place, world = w.id, key = key)
-        else filled(host = host, name = name, space = at, block = place, world = "", key = key)
-    if code != Refusals.Why.none { return code }
+    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
+    code = opened_layout(at = at, text = text)
+    if code != Refusals.Why.none {
+      host.release(object = address(text))
+      return code
+    }
+    blocks[i].view = at
+    let layout = claim(&[Layouts.Layout], at, 1)
+    if u64(layout[0].bytes) != length(place) { return Refusals.Why.block }
+    var world: [u8] = ""
+    if length(before) == 0 { world = w.id[..] }
+    if not Layouts.defaults(v = &layout[0], block = place, world = world, instance = key) { return Refusals.Why.restored }
+    at = at + (wrap(Layouts.room(length = length(text)) + 7) & ~7)
   }
 
   // What it runs with: the running plan's memory where that will do, else its own (spec/budget.md §3).
@@ -541,7 +555,6 @@ fn kitted(host: Host, node: &State, g: &Generation, count: u64) -> bool {
 fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   let p = &k.plan
   var more: u64 = 0
-  var largest: u64 = 0
   var input: u64 = 51
   let blocks = p.blocks
   for i in 0..length(blocks) bound 1048576 {
@@ -549,7 +562,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     let why = fetched(host = host, name = name)
     if why != Refusals.Why.none { return why }
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    largest = max(largest, Layouts.room(length = length(text)))
+    more = wrap(more + (wrap(Layouts.room(length = length(text)) + 7) & ~7))
     host.release(object = address(text))
   }
   let seats = p.seats
@@ -567,21 +580,8 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     let why = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
     if why != Refusals.Why.none { return why }
   }
-  k.beside = wrap(more + (wrap(largest + 7) & ~7) + (wrap(input + 7) & ~7))
+  k.beside = wrap(more + (wrap(input + 7) & ~7))
   return Refusals.Why.none
-}
-
-// A block's default image, whose size has to be its layout's. Where there is no world, its streams wait for a migration.
-fn filled(host: Host, name: [u8], space: ptr, block: &[u8], world: [u8], key: [u8]) -> Refusals.Why {
-  let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-  let layout = claim(&[Layouts.Layout], space, 1)
-  var code = opened_layout(at = space, text = text)
-  if code == Refusals.Why.none and u64(layout[0].bytes) != length(block) { code = Refusals.Why.block }
-  if code == Refusals.Why.none and not Layouts.defaults(v = &layout[0], block = block, world = world, instance = key) {
-    code = Refusals.Why.restored
-  }
-  host.release(object = address(text))
-  return code
 }
 
 // Its code, mapped by the stub from the code pool, and each instance's tick and migrate.
@@ -860,6 +860,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
     )
     w.candidate.reason_length = min(env.length, 256)
   }
+  if done { done = valid_state(g = &b) }
   w.candidate.at = t
   if not done {
     keep(r = &w.rings[a.ring & 1], t = t, input = input)
@@ -1213,6 +1214,7 @@ fn started(
       why = Inputs.recorded(tape = opened.rest, world = w.id, p = &k[0].plan)
     }
   }
+  if why == Refusals.Why.none and not resumes and not valid_state(g = &g) { why = Refusals.Why.restored }
   if why == Refusals.Why.none and resumes { why = restored(host = host, w = &w, g = &g, held = &held) }
   if why != Refusals.Why.none {
     if g.state != GenerationState.free { release(host = host, node = &node, g = &g) }
@@ -1305,31 +1307,28 @@ fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint)
   let fits = length(image) == length(state)
   if fits { Views.copy(to = state, from = image) }
   host.release(object = address(bytes))
-  if not fits { return Refusals.Why.restored }
-  let k = claim(&[Kit], kit(g = &g), 1)
-  let p = &k[0].plan
-  let layout = claim(&[Layouts.Layout], k[0].space, 1)
-  let blocks = p.blocks
-  var covered: u64 = 0
-  for i in 0..length(blocks) bound 1048576 {
-    let between = state[covered..blocks[i].offset] else { return Refusals.Why.restored }
-    let name = Plans.name(p = &p, at = blocks[i].layout)
-    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    var opened = opened_layout(at = k[0].space, text = text)
-    covered = u64(blocks[i].offset) + u64(blocks[i].bytes)
-    if opened == Refusals.Why.none
-        and (not Views.blank(of = between)
-            or not Layouts.holds(v = &layout[0], block = part_of(all = state, block = &blocks[i]))) {
-      opened = Refusals.Why.restored
-    }
-    host.release(object = address(text))
-    if opened != Refusals.Why.none { return opened }
-  }
-  let rest = state[covered..] else { return Refusals.Why.restored }
-  if not Views.blank(of = rest) { return Refusals.Why.restored }
+  if not fits or not valid_state(g = &g) { return Refusals.Why.restored }
   let hash = stack([u8; 16])
   hash_state(w = &w, g = &g, t = held.tick, out = hash)
   return if hash == held.state then Refusals.Why.none else Refusals.Why.snapshot
+}
+
+// Before the first tick on a new arena, including a restore or a switch.
+fn valid_state(g: &Generation) -> bool {
+  let state = arena(g = &g)
+  let k = claim(&[Kit], kit(g = &g), 1)
+  let blocks = k[0].plan.blocks
+  var covered: u64 = 0
+  for i in 0..length(blocks) bound 1048576 {
+    let between = state[covered..blocks[i].offset] else { return false }
+    let layout = claim(&[Layouts.Layout], blocks[i].view, 1)
+    if not Views.blank(of = between) or not Layouts.holds(v = &layout[0], block = part_of(all = state, block = &blocks[i])) {
+      return false
+    }
+    covered = u64(blocks[i].offset) + u64(blocks[i].bytes)
+  }
+  let rest = state[covered..] else { return false }
+  return Views.blank(of = rest)
 }
 
 // A plan from the channel or boot record, made ready in generation `k` beside the running one.

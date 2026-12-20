@@ -48,6 +48,7 @@ export struct Block {
   offset: u32 bytes: u32
   code: u32 tick: u32 migrate: u32
   reads: u32 read_count: u32 writes: u32 write_count: u32
+  view: ptr            /// its layout, opened (Layouts.Layout)
   carry: ptr           /// its `migrate`, once the code is mapped
   pending: u32
 }
