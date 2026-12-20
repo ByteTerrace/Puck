@@ -92,9 +92,15 @@ The name after a colon tells Puck which values can go there.
   Adding two pairs adds their horizontal parts and their vertical parts
   separately. Multiplying a pair by one number scales both parts.
 
+A [fixed formula](arithmetic.md#fixed-formulas) rounds once, when you
+give its result a name or pass it on. Compare `x * x + y * y <= r * r`
+directly or take `sqrt(x * x + y * y)` for the length. Naming the squares
+first can lose the answer. In a formula `0.1` is exactly a tenth.
+
 A smaller range is a promise. `in -0.75..=0.75` includes both banks.
 Leave out the equals sign and the right bank itself is outside the range.
-For eight places numbered from zero, write `u8 in 0..8`. Puck checks
+For eight places numbered from zero, write `u8 in 0..8`. For any positive
+count write `u32 in 1..`. The type supplies the missing end. Puck checks
 that each value you put there fits, including after rounding.
 Removing `clamp` from the ferry would break that promise. Likewise a whole
 number must have room for its next step. Decide what happens at the end

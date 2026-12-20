@@ -10,15 +10,15 @@ public static class M2Replay {
     // The SHA-256 of pos, vel and spin (five raw i64, the spin 0 before the slice has one) after each of the ticks. It was worked out apart
     // from the engine, in Python's whole numbers from spec/arithmetic.md and the slice's text (2026-12-19), so every machine is held to the
     // same right answer, and to no other machine's. Only another stick, another edit or another rule of the slice changes it.
-    const string Right = "dfce0e9ddb6fd251997ab6b3de2c0cfac5d9e0cf31dbccfb6421a00e7014ef39";
+    const string Right = "ba32fd13984f1af22cc3e2a46eb9fbcf3e2d116bd7693834e5fbea2d0bd1b4d9";
     // The slice and its three updates, each composed after the one before, and the tick each begins at.
     static readonly Lazy<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new(() => {
         var session = new Session();
-        (Compiled, NodeLaws.Leg) Made(ulong from, string text, string accel, string? spin) {
+        (Compiled, NodeLaws.Leg) Made(ulong from, string text, string accel, int? ticksPerTurn) {
             var c = session.Compile([new Source("slice.puck", text)], true);
             Assert.True(c.Succeeded, $"the world from tick {from} composes:\n{string.Join("\n", c.Diagnostics)}");
             session.Accept(c.Worlds.Single());
-            return (c, new(from, c.Worlds.Single(), accel) { Spin = spin });
+            return (c, new(from, c.Worlds.Single(), accel) { TicksPerTurn = ticksPerTurn });
         }
         static string Edit(string text, string from, string to) {
             Assert.True(text.Split(from).Length == 2, $"the slice has '{from}' once");
@@ -29,7 +29,7 @@ public static class M2Replay {
         // The layout grows a field, which the composer's migration gives its default, and the tick turns it.
         var spin = Edit(Edit(constant, "  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n"), "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n", "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n  spin = spin + steer.x * 0.01\n");
         var last = Edit(spin, "accel: fixed64 = 0.006", "accel: fixed64 = 0.002");
-        return [Made(0, first, "0.004", null), Made(2501, constant, "0.006", null), Made(5001, spin, "0.006", "0.01"), Made(7501, last, "0.002", "0.01")];
+        return [Made(0, first, "0.004", null), Made(2501, constant, "0.006", null), Made(5001, spin, "0.006", 100), Made(7501, last, "0.002", 100)];
     });
 
     // What a hand does with a stick, from PCG32 (spec/arithmetic.md §4): it goes to a place in 6 to 30 ticks, stays there for up to 90, and

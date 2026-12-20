@@ -122,7 +122,7 @@ public sealed partial class Checker {
             }
             return answer;
         }
-        if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
+        if (failing is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
             return e;
         }
         var (kept, read) = Keep(e);

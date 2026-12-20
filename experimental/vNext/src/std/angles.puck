@@ -1,6 +1,8 @@
 /// Angles in turns, measured counterclockwise from positive x.
 module Angles
 
+const tolerance: unit64 = 0.000000000001
+
 // ---- the series, worked out once by the compiler
 
 // Their numbers are whole here, in parts of 2^80. That is finer than unit64's 2^62, so each is rounded once, at its end.
@@ -85,7 +87,8 @@ export fn sin(turns: unit64) -> unit64 { return wave(phase = raw(turns) << 1) }
 
 example {
   sin(turns = -0.25) == -1
-  sin(turns = 1.125) == 0.7071067811865475244
+  let diagonal: unit64 = 0.7071067811865475244
+  sin(turns = 1.125) == diagonal
 }
 
 /// The sine in a shader.
@@ -110,9 +113,9 @@ every(turns: unit64) {
   let (s, c) = sincos(turns = turns)
   let opposite = sincos(turns = wrap(turns + 0.5))
   let twice = sin(turns = wrap(turns + turns))
-  abs(s * s + c * c - 1) < 0.000000000001
+  abs(s * s + c * c - 1) < tolerance
   opposite.x == -s and opposite.y == -c
-  abs(twice - wrap(s * c + s * c)) < 0.000000000001
+  abs(twice - wrap(s * c + s * c)) < tolerance
 }
 
 example {
@@ -133,7 +136,7 @@ export fn sincos_half(turns: unit64) -> unit64x2 {
 every(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)
   s >= 0
-  abs(s * c + s * c - sin(turns = turns)) < 0.000000000001
+  abs(s * c + s * c - sin(turns = turns)) < tolerance
 }
 
 example {

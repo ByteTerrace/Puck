@@ -4,6 +4,8 @@ module Headings
 import Angles
 import Vectors
 
+const tolerance: unit64 = 0.000000000001
+
 /// The heading at an angle in turns from positive x.
 export fn about(turns: unit64) -> unit64x2 { return (Angles.cos(turns = turns), Angles.sin(turns = turns)) }
 
@@ -21,7 +23,7 @@ export fn inverse(h: unit64x2) -> unit64x2 { return (h.x, -h.y) }
 every(turns: unit64) {
   let h = about(turns = turns)
   let none_left = join(a = h, b = inverse(h = h))
-  none_left.x > 0.999999999999 and abs(none_left.y) < 0.000000000001
+  none_left.x > 1 - tolerance and abs(none_left.y) < tolerance
 }
 
 /// The turn that undoes `h`, in a shader.
@@ -33,7 +35,7 @@ export fn join(a: unit64x2, b: unit64x2) -> unit64x2 { return (a.x * b.x - a.y *
 every(a: unit64, b: unit64) {
   let h = join(a = about(turns = a), b = about(turns = b))
   let both = about(turns = wrap(a + b))
-  abs(h.x - both.x) < 0.000000000001 and abs(h.y - both.y) < 0.000000000001
+  abs(h.x - both.x) < tolerance and abs(h.y - both.y) < tolerance
 }
 
 /// Both turns, in a shader.
