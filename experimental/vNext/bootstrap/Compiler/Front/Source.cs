@@ -206,6 +206,13 @@ public sealed class Diagnostics {
         }
     }
 
+    /// <summary>Rewrites the messages reported since <paramref name="from"/>.</summary>
+    internal void Amend(int from, Func<Message, Message> with) {
+        for (var i = from; i < all.Count; i++) {
+            all[i] = all[i] with { Message = with(all[i].Message) };
+        }
+    }
+
     internal void AddRange(IReadOnlyList<Diagnostic> found) {
         foreach (var d in found) {
             if (Full) {

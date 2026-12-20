@@ -24,6 +24,7 @@ sealed partial class Flow {
         }
         f.assigned.UnionWith(assigned);
         f.places = new(places);
+        f.Gains = Gains;
         return f;
     }
 
@@ -74,6 +75,7 @@ sealed partial class Flow {
             }
         }
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
+        f.Gains = Either(a.Gains, b.Gains);
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
         return f;
     }
