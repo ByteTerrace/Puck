@@ -166,7 +166,7 @@ Wholes.align_up                 16.7     14.4     -     -  LLVM 22 for znver2; b
 Wholes.ceil_divide              16.6     22.7  32.6  37.9  LLVM 22 for znver2, div
 Wholes.floor_divide               17     17.9  29.9    31  LLVM 22 for znver2, idiv
 Wholes.floor_modulo             16.7     18.9  29.3    32  LLVM 22 for znver2, idiv
-Wholes.gcd                       179      189   248   245  Stein, as Lemire 2013
+Wholes.gcd                       179      189   248   245  Stein, as Lemire 2013; its loop ends by the numbers, so over fresh cases both guess wrong once a call, 205 against 195 on the Steam Machine
 Wholes.inverse                    19       19    20    20  Hurchalla 2022
 Wholes.lcm                      71.8     72.1   115  89.7  Stein, as Lemire 2013; behind: the Deck: a second division asks whether the product fits
 Xxh3.begin                         -        -     -     -  as Xxh3.hash
