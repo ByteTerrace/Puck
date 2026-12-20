@@ -3,10 +3,15 @@ module Wholes
 
 // ---- division
 
-/// `a / b`, rounded up.
-export fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
-  let q = a / b
-  return if a % b > 0 then wrap(q + 1) else q
+/// `a / b`, rounded up: how many `b` it takes to hold `a`.
+export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in whole {
+  if a == 0 { return 0 }
+  let before = (a - 1) / b
+  return before + 1
+}
+
+every(a: T in 0.., b: T in 1..) {
+  ceil_divide(a = a, b = b) == wrap(a / b + (if a % b == 0 then 0 else 1))
 }
 
 /// `a / b`, rounded down, also below zero, where `/` goes toward zero.
@@ -15,22 +20,13 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in whole {
   return if a % b < 0 then wrap(q - 1) else q
 }
 
-every(a: T, b: T in 1..) {
-  let (low, high) = (floor_divide(a = a, b = b), ceil_divide(a = a, b = b))
-  high == wrap(low + (if a % b == 0 then 0 else 1))
-  low == a / b or high == a / b
-  a % b == 0 or (low == a / b) == (a > 0)
-}
-
-example {
-  ceil_divide(a = 7u32, b = 2) == 4
-  floor_divide(a = -7i32, b = 2) == -4
-}
+example { floor_divide(a = -7i32, b = 2) == -4 }
 
 /// What `floor_divide` leaves: from 0 to `b - 1`, also below zero, so -1 of 24 hours is 23.
-export fn floor_modulo(a: T, b: T in 1..) -> T where T in whole {
+export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in whole {
   let r = a % b
-  return if r < 0 then wrap(r + b) else r
+  if r >= 0 { return r }
+  return max(r + b, 0)
 }
 
 every(a: T, b: T in 1..) {
@@ -42,13 +38,14 @@ every(a: T, b: T in 1..) {
 // ---- multiples
 
 /// The last multiple of `to` up to `x`.
-export fn align_down(x: T, to: T in 1..) -> T where T in unsigned { return wrap(x - x % to) }
+export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
 /// The first multiple of `to` from `x` on: 64 for 60 to 8. Where that is beyond `T`, the last one in it, which is below
 /// `x`.
 export fn align_up(x: T, to: T in 1..) -> T where T in unsigned {
-  let down = align_down(x = x, to = to)
-  return if down == x or down > wrap(~T(0) - to) then down else wrap(down + to)
+  // Past 2^bits - to, x + (to - 1) is no T, and the last multiple in T is the next one or there is none.
+  if x > wrap(0 - to) { return align_down(x = ~T(0), to = to) }
+  return align_down(x = wrap(x + (to - 1)), to = to)
 }
 
 every(x: T, to: T in 1..) {

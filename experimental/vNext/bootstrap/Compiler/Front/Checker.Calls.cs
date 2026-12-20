@@ -351,7 +351,7 @@ public sealed partial class Checker {
 
     /// <summary>A call whose function says what its result ends at: the caller knows it of the view or the number that it gave.</summary>
     Expr Ending(Invoke call, ResultEnd? said, Seq<Expr> args) {
-        if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null) {
+        if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null && last.Range.High >= last.Type.Domain.High) {
             return call;
         }
         if (call.Type is Ty.Maybe) {
@@ -359,8 +359,17 @@ public sealed partial class Checker {
             return call;
         }
         var (store, name) = Keep(call);
-        Learn(name, end.More, last);
-        return After(store, name);
+        return After(store, EndsAt(name, end.More, last));
+    }
+
+    /// <summary>A name whose value is known to end at another, which may itself be known to lie lower than its type goes.</summary>
+    Expr EndsAt(Expr name, int more, Expr last) {
+        Learn(name, more, last);
+        if (name is not Read { Place: var p }) {
+            return name;
+        }
+        flow.Know(p, name.Range.Meet(new(name.Range.Low, last.Range.High - more)));
+        return ReadPlace(p);
     }
 
     /// <summary>The length of a view that a call is given, where that has a name or is known.</summary>

@@ -11,6 +11,8 @@ namespace Puck.Compiler;
 /// <item>Value numbering down the dominator tree (Briggs, Cooper and Simpson, <i>Value Numbering</i>, SP&amp;E 1997): an expression over
 /// the same operands as one that is visible is that one. In structured SSA what dominates a block is what encloses it, so the
 /// tables are the open regions'. A load is never such an expression: another thread may write between two (spec/pir.md §3.4).</item>
+/// <item>What a whole number may be is followed from what the checker proved, what a conversion and a mask leave, and constants. A comparison that this
+/// settles has its answer, so what a copied function asks for every caller costs nothing where its caller knows.</item>
 /// <item>In the arms of an <c>if</c> its condition has an answer, so another <c>if</c> that asks the same there is one of its arms.</item>
 /// <item>Every address is a base, a count, a scale and a constant, modulo 2^64. What adds or multiplies by a constant goes into
 /// the last two, through a 32-bit sum only where the checker proved that it does not wrap.</item>
@@ -54,6 +56,10 @@ public sealed class Values {
     readonly Dictionary<string, Line> lines = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger> constants = new(StringComparer.Ordinal);
     readonly Dictionary<string, Select> choices = new(StringComparer.Ordinal);
+    /// <summary>What a whole number lies in, where that is less than its type holds.</summary>
+    readonly Dictionary<string, Range> within = new(StringComparer.Ordinal);
+    /// <summary>What was masked by which constant.</summary>
+    readonly Dictionary<string, (Value Of, BigInteger By)> masks = new(StringComparer.Ordinal);
     /// <summary>How many loops are around a value's definition; a parameter of the function has none.</summary>
     readonly Dictionary<string, int> levels = new(StringComparer.Ordinal);
     /// <summary>What a condition is in the arm being made, as the constant it is there.</summary>
@@ -127,7 +133,15 @@ public sealed class Values {
             }
             case If x: {
                 var condition = Of(x.Cond);
-                Put(x with { Cond = condition, Then = Arm(x.Then, condition, true), Else = x.Else is null ? null : Arm(x.Else, condition, false) });
+                var made = x with { Cond = condition, Then = Arm(x.Then, condition, true), Else = x.Else is null ? null : Arm(x.Else, condition, false) };
+                Put(made);
+                if (made.Else is { } other) {
+                    foreach (var (n, r) in made.Results.Index()) {
+                        if (Word(r.Type) && made.Then.Body[^1].Uses.ElementAtOrDefault(n) is { } one && other.Body[^1].Uses.ElementAtOrDefault(n) is { } two) {
+                            Lies(r, In(one).Join(In(two)));
+                        }
+                    }
+                }
                 return;
             }
             case Loop l:
@@ -191,7 +205,12 @@ public sealed class Values {
         if (Exits.Folded(next, v => constants.TryGetValue(v.Name, out var c) ? [c] : null) is [[var whole]] && next.Defines.First() is { Type.IsVector: false } folded) {
             next = new Const(folded, new[] { Literals.Bits(folded.Type, whole) });
         }
-        if ((next is Binary plain ? Simpler(plain, blocks.Count - 1) : next is Compare test ? Chosen(test) : null) is var (instead, value)) {
+        if ((next switch {
+            Binary plain => Settled(plain) ?? Simpler(plain, blocks.Count - 1),
+            Compare test => Settled(test) is { } answer ? (new Const(test.Result, new UInt128[] { answer ? 1u : 0u }), null) : Chosen(test),
+            Select { Result.Type.IsVector: false } pick when Constant(pick.Cond) is { } known => ((Instr?)null, known.IsZero ? pick.B : pick.A),
+            _ => null,
+        }) is var (instead, value)) {
             if (value is not null) {
                 now[next.Defines.First().Name] = value;
                 return;
@@ -201,7 +220,83 @@ public sealed class Values {
         if (next is Select { Result.Type.IsVector: false } choice) {
             choices[choice.Result.Name] = choice;
         }
-        Number(next);
+        if (next is Binary { Op: Arith.And } mask && Word(mask.Result.Type) && Constant(mask.B) is { } bits) {
+            masks[mask.Result.Name] = (mask.A, bits);
+        }
+        var range = next.Defines.FirstOrDefault() is { } result && Word(result.Type) ? Followed(next) : null;
+        if (Number(next) is [var own, ..] && Word(own.Type)) {
+            // An equal one was made by what was known there, which need not hold here.
+            Lies(own, own == next.Defines.First() ? range ?? Full(own.Type) : In(own).Join(range ?? Full(own.Type)));
+        }
+    }
+
+    // ---- what a whole number lies in
+
+    static readonly Dictionary<Kind, Range> Fulls = Enum.GetValues<Kind>().Where(k => Word(PType.Of(k))).ToDictionary(k => k, k => Range.Of(PType.Of(k)));
+    static Range Full(PType t) => Fulls[t.Kind];
+
+    Range In(Value v) => Constant(v) is { } c ? Range.Exactly(c) : within.TryGetValue(v.Name, out var r) ? r : Full(v.Type);
+    bool IsKnown(Value v) => constants.ContainsKey(v.Name) || within.ContainsKey(v.Name);
+
+    void Lies(Value v, Range r) {
+        var full = Full(v.Type);
+        // Where no number is left no run comes, and nothing needs to be known.
+        if (r.IsEmpty || full.Within(r) && !r.NotZero) {
+            within.Remove(v.Name);
+        } else {
+            within[v.Name] = r.Meet(full);
+        }
+    }
+
+    /// <summary>What an instruction leaves of what its operands lie in; null where that is all its type holds.</summary>
+    Range? Followed(Instr i) {
+        switch (i) {
+            case Prove p:
+                return In(p.A).Meet(new(p.Low, p.High, p.NotZero));
+            case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap } c when Word(c.A.Type):
+                return In(c.A) is var from && from.Within(Full(c.Result.Type)) ? from : null;
+            case Select s:
+                return IsKnown(s.A) && IsKnown(s.B) ? In(s.A).Join(In(s.B)) : null;
+            case Binary b when Word(b.A.Type) && Word(b.B.Type) && (IsKnown(b.A) || IsKnown(b.B)): {
+                var (all, full) = (Range.Arith(b.Op, In(b.A), In(b.B)), Full(b.Result.Type));
+                return all.Within(full) ? all : b.Mode == Mode.Proved ? all.Meet(full) : b.Mode == Mode.Sat ? all.Saturate(full) : null;
+            }
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>The answer of a comparison that what its two sides lie in settles.</summary>
+    bool? Settled(Compare c) {
+        if (!Word(c.A.Type) || !Word(c.B.Type) || !IsKnown(c.A) && !IsKnown(c.B)) {
+            return null;
+        }
+        var (a, b) = (In(c.A), In(c.B));
+        bool? Less(Range x, Range y, int by) => x.High + by <= y.Low ? true : x.Low + by > y.High ? false : null;
+        return c.Op switch {
+            Cmp.Lt => Less(a, b, 1), Cmp.Le => Less(a, b, 0), Cmp.Gt => Less(b, a, 1), Cmp.Ge => Less(b, a, 0),
+            _ => a.High < b.Low || b.High < a.Low || a.ExcludesZero && b is { Low.IsZero: true, High.IsZero: true } || b.ExcludesZero && a is { Low.IsZero: true, High.IsZero: true } ? c.Op == Cmp.Ne : null,
+        };
+    }
+
+    /// <summary>A limit that is never met, and a number less what a mask left of it, which is the mask's other bits.</summary>
+    (Instr? Instead, Value? Value)? Settled(Binary b) {
+        if (!Word(b.Result.Type) || !Word(b.A.Type) || !Word(b.B.Type)) {
+            return null;
+        }
+        if (b.Op == Arith.Sub && b.Mode != Mode.Sat && masks.TryGetValue(b.B.Name, out var mask) && Class(mask.Of) == Class(b.A) && !b.Result.Type.IsSigned
+            && mask.By <= int.MaxValue) {  // what is left fits an instruction
+            return (new Binary(b.Result, Arith.And, Mode.Proved, b.A, Literal(b.Result.Type, Full(b.Result.Type).High - mask.By, blocks.Count - 1)), null);
+        }
+        if (b.Op is not (Arith.Min or Arith.Max) || !IsKnown(b.A) && !IsKnown(b.B)) {
+            return null;
+        }
+        var (x, y) = (In(b.A), In(b.B));
+        return b.Op switch {
+            Arith.Min when x.High <= y.Low => (null, b.A), Arith.Min when y.High <= x.Low => (null, b.B),
+            Arith.Max when x.Low >= y.High => (null, b.A), Arith.Max when y.Low >= x.High => (null, b.B),
+            _ => null,
+        };
     }
 
     /// <summary>Adds an instruction that stands where it is written.</summary>

@@ -140,7 +140,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
     match op.act {
       copy, call { bytes = u64(op.count) }
       sext, zext { bytes = wrap(u64(op.count) * u64(op.narrow)) }
-      shrink { bytes = wrap(Wholes.ceil_divide(a = u64(op.count), b = 64) * 8) }
+      shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
       none, nullh, seed, begin, put, repeat { }
       unless { bytes = u64(op.count) }
     }
