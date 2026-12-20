@@ -6,51 +6,48 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>
-/// A reference interpreter for PIR's CPU subset (sim, pure and node code): the oracle P1's x86-64
-/// back end is checked against, alongside the arithmetic vectors. Memory is one byte array; a ptr is an index into it, and
-/// past <see cref="Frames"/> into the functions' own buffers, past <see cref="Statics"/> into the module's tables and cells, and from
-/// <see cref="Entries"/> one of its functions. Values travel as one exact integer per lane: an integer's value, a fixed's raw value, a
-/// bool's 0 or 1, a float32's bits. A float32 operation is IEEE 754's, to the nearest, as .NET's is; min and max give the second operand where
-/// the two do not order, as minss and maxss do.
+/// Reference interpreter for PIR's CPU subset (<c>pure</c>, <c>sim</c>, and <c>node</c>) used as the oracle for x86-64 code generation.
 /// </summary>
+/// <remarks>
+/// Address spaces partition a single byte array (<c>Memory</c>), frame buffers (from <see cref="Frames"/>), tables/cells (from <see cref="Statics"/>),
+/// and function handles (from <see cref="Entries"/>). Values store one exact <see cref="BigInteger"/> per lane.
+/// <c>float32</c> follows .NET IEEE-754 round-to-nearest; <c>min</c>/<c>max</c> return the second operand on unordered inputs (matching <c>minss</c>/<c>maxss</c>).
+/// </remarks>
 public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
-    /// <summary>The first address backed by Memory. A caller may leave null unmapped.</summary>
+    /// <summary>Gets the lowest address backed by <see cref="Memory"/> (allows leaving null unmapped).</summary>
     public int MemoryBase { get; init; }
-    /// <summary>Told of each fact that a run puts to a value, with the value: how a law learns which were tried, and how near their ends.</summary>
+    /// <summary>Gets an optional callback invoked with each <see cref="Prove"/> instruction and its runtime lane values.</summary>
     public Action<Prove, BigInteger[]>? Tried { get; init; }
 
-    /// <summary>How many instructions a run may still take.</summary>
+    /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
     public long Steps { get; set; } = long.MaxValue;
 
-    /// <summary>The address the first buffer takes.</summary>
+    /// <summary>Base address of frame-allocated <c>stack</c> buffers.</summary>
     const int Frames = 1 << 30;
-    /// <summary>The address of the first table or cell.</summary>
+    /// <summary>Base address of module tables and cells.</summary>
     const int Statics = 3 << 29;
-    /// <summary>The address of the module's first function; each is one past the last.</summary>
+    /// <summary>Base synthetic address for module functions (incremented by 1 per function).</summary>
     const int Entries = 7 << 28;
     readonly Dictionary<string, int> held = new(StringComparer.Ordinal);
     byte[] statics = [];
     readonly Dictionary<string, int> symbols = new(StringComparer.Ordinal);
     byte[] frames = [];
     int top;
-    /// <summary>Where each <c>stack</c> of the function that runs has its bytes: one place, however often it runs.</summary>
+    /// <summary>Maps each active <c>stack</c> instruction name to its frame byte offset.</summary>
     Dictionary<string, int> buffers = new(StringComparer.Ordinal);
 
     public BigInteger[][] Call(string name, params BigInteger[][] args) {
         var caller = (buffers, top);
         buffers = new(StringComparer.Ordinal);
-        // One of a declared interface has no code until a plan chooses the module behind it.
+        // Declared interface methods have no body until a plan binds the implementing module.
         var results = Enter(functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"it calls '{string.Join('.', name.Split('.').TakeLast(2))}', and no plan says here which module that is"), args);
         (buffers, top) = caller;
         return results;
     }
 
-    /// <summary>
-    /// What one instruction gives from known operands, by this interpreter's own arithmetic: how the compiler folds constants.
-    /// The instruction reads no memory, calls nothing and holds no region.
-    /// </summary>
+    /// <summary>Evaluates a single pure instruction (no memory, calls, or regions) using the interpreter's arithmetic.</summary>
     public static BigInteger[][] Evaluate(Instr i, Func<Value, BigInteger[]> operand) {
         var env = new Dictionary<string, BigInteger[]>(StringComparer.Ordinal);
         foreach (var u in i.Uses) {
@@ -61,7 +58,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     BigInteger[][] Enter(Function f, BigInteger[][] args) {
-        // As many values as the function had when it last ran, so that the table does not grow anew each time.
+        // Pre-size environment dictionary from the previous invocation to avoid repeated growth.
         var env = new Dictionary<string, BigInteger[]>(held.GetValueOrDefault(f.Name), StringComparer.Ordinal);
         for (var i = 0; i < f.Params.Count; i++) {
             env[f.Params[i].Name] = args[i];
@@ -71,7 +68,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return left.Values.Count == 0 ? [] : values;
     }
 
-    /// <summary>Runs a region. A value is defined once in its function (PIR02), so all of a function's regions share one table of them.</summary>
+    /// <summary>Executes a region. Because SSA names are unique per function, all regions share one environment table.</summary>
     Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) {
         foreach (var i in body) {
             // Count terminators as well, so even a loop containing only next consumes its budget.
@@ -94,7 +91,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         throw new InvalidOperationException("a region ended without its terminator; verify the module first");
     }
 
-    /// <summary>What the most common instructions give, when they have one lane: the same as <see cref="Step"/>, without what it takes to go over several.</summary>
+    /// <summary>Fast path for common single-lane instructions matching <see cref="Step"/> without multi-lane allocation.</summary>
     (Value To, BigInteger[] Lane)? Single(Instr instr, Dictionary<string, BigInteger[]> env) {
         switch (instr) {
             case Const c:
@@ -126,7 +123,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
-        // An address is 64 bits and wraps as the processor's do (spec/pir.md §3.2).
+        // Addresses are 64-bit and wrap modulo 2^64.
         int At(Value address, int offset) => (int)((V(address)[0] + offset) & ulong.MaxValue);
         switch (instr) {
             case Const c:
@@ -216,7 +213,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var v = V(p.A);
                 Tried?.Invoke(p, v);
                 if (v.Any(x => x < p.Low || x > p.High || (p.NotZero && x == 0))) {
-                    throw new Refusal("PIR13", $"{p.Result} is proved from {p.Low} to {p.High}{(p.NotZero ? " and not zero" : "")} and holds {string.Join(", ", v)}; the front end's proof is wrong");
+                    throw new Refusal("PIR13", $"Runtime proof violation for {p.Result}: expected {p.Low}..={p.High}{(p.NotZero ? " (nonzero)" : "")}, found {string.Join(", ", v)}.");
                 }
                 Set(p.Result, v);
                 break;
@@ -251,7 +248,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case Atomic a: {
-                // One thread runs here, so each step is whole by itself.
+                // Interpreter is single-threaded, so read-modify-write executes atomically.
                 var at = At(a.Address, a.Offset);
                 var (t, x) = (a.Result.Type, V(a.Operand)[0]);
                 var was = Read(t, at);
@@ -270,7 +267,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case CpuId c:
-                // This machine claims nothing past the ISA's floor, so code that asks takes its portable path.
+                // Report no features beyond the ISA baseline so callers take the portable path.
                 Set(c.Result, [0, 0, 0, 0]);
                 break;
             case Xcr0 c:
@@ -347,7 +344,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                         break;
                     }
                     if (l.Ends && iteration + 1 == l.Bound) {
-                        throw new Refusal("PIR07", $"loop continues after {l.Bound} turns despite 'ends'");
+                        throw new Refusal("PIR07", $"Loop continued after iteration limit {l.Bound} despite `ends`.");
                     }
                 }
                 for (var k = 0; k < l.Results.Count; k++) {
@@ -366,7 +363,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     static float Real(BigInteger bits) => BitConverter.UInt32BitsToSingle((uint)bits);
     static BigInteger Bits(float x) => BitConverter.SingleToUInt32Bits(x);
 
-    /// <summary>The float32 nearest a whole number, the even one of two as near.</summary>
+    /// <summary>Converts an integer to the nearest <c>float32</c> with ties to even.</summary>
     static float Nearest(BigInteger n) {
         var m = BigInteger.Abs(n);
         var shift = (int)Math.Max(0, (long)m.GetBitLength() - 24);
@@ -439,7 +436,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at - MemoryBase) : at < Statics ? frames.AsSpan(at - Frames, top - (at - Frames)) : statics.AsSpan(at - Statics);
 
-    /// <summary>Where a table's bytes or a cell's 64 zeros lie among the statics, placed when first asked for.</summary>
+    /// <summary>Returns the static-region offset of a table or 64-byte zeroed cell, allocating it on first use.</summary>
     int Placed(string symbol) {
         if (symbols.TryGetValue(symbol, out var at)) {
             return at;

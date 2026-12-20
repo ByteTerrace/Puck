@@ -3,7 +3,7 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>Reads PIR text (spec/pir.md §3) into records. Comments run from <c>#</c> to the end of the line.</summary>
+/// <summary>Parses PIR text format into IR records. Comments start with <c>#</c> and run to end of line.</summary>
 public sealed class Parser {
     enum T { Word, Value, Func, Number, Punct, Text, End }
 
@@ -11,7 +11,7 @@ public sealed class Parser {
 
     readonly List<Token> tokens = [];
     int at;
-    // The values in scope, innermost region last; a use must find its name here (PIR03).
+    // Active SSA value scopes (innermost region last) for use validation (PIR03).
     readonly List<Dictionary<string, Value>> scopes = [];
     readonly HashSet<string> defined = new(StringComparer.Ordinal);
     readonly Dictionary<string, PushBlock> pushBlocks = new(StringComparer.Ordinal);
@@ -117,7 +117,7 @@ public sealed class Parser {
         var tables = new List<Table>();
         var cells = new List<string>();
         var externals = new List<External>();
-        // Signatures and tables first, so an instruction may name one defined later.
+        // Pre-scan signatures and tables so instructions can reference forward declarations.
         var save = at;
         while (Peek.Kind != T.End) {
             if (Peek is { Kind: T.Word, Text: "table" } && tokens[at + 1].Kind == T.Func) {
@@ -165,7 +165,7 @@ public sealed class Parser {
         return new Module(name, pushes.ToArray(), functions.ToArray()) { Tables = tables.ToArray(), Cells = cells.ToArray(), Externals = externals.ToArray() };
     }
 
-    /// <summary>Each table's element type, for <c>lookup</c>'s result.</summary>
+    /// <summary>Maps each table name to its element type for typing <c>lookup</c> results.</summary>
     readonly Dictionary<string, PType> tableTypes = new(StringComparer.Ordinal);
 
     Table Table() {
@@ -321,7 +321,7 @@ public sealed class Parser {
     Value Define(Token t, PType type) {
         var name = t.Text[1..];
         if (!defined.Add(name)) {
-            throw new Refusal("PIR02", $"line {t.Line}: %{name} is defined twice; SSA values are defined once per function, so rename one");
+            throw new Refusal("PIR02", $"Line {t.Line}: SSA value %{name} is defined more than once in this function. Rename one definition.");
         }
         var v = new Value(name, type);
         scopes[^1][name] = v;
@@ -336,10 +336,10 @@ public sealed class Parser {
                 return v;
             }
         }
-        throw new Refusal("PIR03", $"line {t.Line}: %{name} is used where no definition reaches it (undefined, defined later, or inside another region); define it before this use in this region or an enclosing one");
+        throw new Refusal("PIR03", $"Line {t.Line}: SSA value %{name} is not defined on any enclosing path. Define it before use in this or an enclosing region.");
     }
 
-    /// <summary>A region's instructions up to and including '}'.</summary>
+    /// <summary>Parses region instructions up to and including the closing <c>}</c>.</summary>
     Seq<Instr> Body() {
         var body = new List<Instr>();
         while (!Accept("}")) {
@@ -471,7 +471,7 @@ public sealed class Parser {
             }
             case "shade": {
                 var word = Take(T.Word, "what it computes");
-                var shade = Enum.TryParse<ShadeOp>(word.Text, true, out var known) ? known : throw Bad(word.Line, word.Column, "one of shade's operations (spec/pir.md §3)", word.Text);
+                var shade = Enum.TryParse<ShadeOp>(word.Text, true, out var known) ? known : throw Bad(word.Line, word.Column, "a shader math operation", word.Text);
                 Expect(":");
                 var type = Type();
                 var of = new List<Value> { Use() };
@@ -703,7 +703,7 @@ public sealed class Parser {
                 return new Next(vs, w);
             }
             default:
-                throw Bad(op.Line, op.Column, "an operation (spec/pir.md §3)", op.Text);
+                throw Bad(op.Line, op.Column, "a PIR operation", op.Text);
         }
     }
 
@@ -737,9 +737,9 @@ public sealed class Parser {
     }
 }
 
-/// <summary>Type rules shared by the parser (result types) and the verifier (checks).</summary>
+/// <summary>Type helpers shared by the PIR parser and verifier.</summary>
 public static class Types {
-    /// <summary>A binary op's result: the vector when one operand is a vector of the other's scalar.</summary>
+    /// <summary>Returns whether a multiplication mixes <c>unit64</c> and <c>fixed64</c>.</summary>
     public static bool Mixed(PType a, PType b) => (a.Kind, b.Kind) is (Kind.Unit64, Kind.Fixed64) or (Kind.Fixed64, Kind.Unit64);
     public static PType Broadcast(PType a, PType b) => Mixed(a, b) ? new(Kind.Fixed64, Math.Max(a.Lanes, b.Lanes)) : a.IsVector ? a : b;
 }

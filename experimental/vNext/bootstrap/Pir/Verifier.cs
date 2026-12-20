@@ -4,46 +4,45 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>
-/// The PIR verifier (spec/pir.md §4): SSA, dominance, structured control flow, types, loop bounds present, effects,
-/// calls, shader stages and the GPU subset. A module that passes is what both back ends may assume.
+/// Verifies SSA form, dominance, structured control flow, types, iteration limits, effects, calls, shader stages, and GPU subset rules.
 /// </summary>
 public static class Verifier {
     public static void Verify(Module m) {
         var pushes = new Dictionary<string, PushBlock>(StringComparer.Ordinal);
         foreach (var p in m.PushBlocks) {
-            Require.That(pushes.TryAdd(p.Name, p), "PIR12", $"push block '{p.Name}' is declared twice; name each push block once");
+            Require.That(pushes.TryAdd(p.Name, p), "PIR12", $"Push block '{p.Name}' is declared more than once. Give each push block a unique name.");
             CheckPushLayout(p);
         }
         var functions = new Dictionary<string, Function>(StringComparer.Ordinal);
         foreach (var f in m.Functions) {
-            Require.That(functions.TryAdd(f.Name, f), "PIR12", $"function @{f.Name} is declared twice; name each function once");
+            Require.That(functions.TryAdd(f.Name, f), "PIR12", $"Function @{f.Name} is declared more than once. Give each function a unique name.");
         }
         var externals = new Dictionary<string, External>(StringComparer.Ordinal);
         var symbols = new Dictionary<string, PType?>(StringComparer.Ordinal);
         foreach (var e in m.Externals) {
-            Require.That(!functions.ContainsKey(e.Name) && externals.TryAdd(e.Name, e), "PIR12", $"external @{e.Name} is declared twice, or names a function this module defines; name each function once");
-            Require.That(e.Convention != Convention.Puck || !e.Variadic, "PIR04", $"external @{e.Name} is variadic, which the Puck ABI has not (spec/abi.md §4); declare its arguments");
-            Require.That(e.Convention == Convention.Puck || e.Effect == Effect.Node, "PIR08", $"external @{e.Name} is foreign with effect {e.Effect.ToString().ToLowerInvariant()}; only node code reaches the OS (spec/abi.md §2), so its effect is node");
+            Require.That(!functions.ContainsKey(e.Name) && externals.TryAdd(e.Name, e), "PIR12", $"External @{e.Name} is declared more than once or collides with a defined function. Give each symbol a unique name.");
+            Require.That(e.Convention != Convention.Puck || !e.Variadic, "PIR04", $"External @{e.Name} is variadic, which the Puck calling convention does not support. Declare explicit parameters.");
+            Require.That(e.Convention == Convention.Puck || e.Effect == Effect.Node, "PIR08", $"Foreign external @{e.Name} has effect `{e.Effect.ToString().ToLowerInvariant()}`; expected `node`.");
         }
         foreach (var t in m.Tables) {
-            Require.That(symbols.TryAdd(t.Name, t.Element), "PIR12", $"table @{t.Name} is declared twice; name each table once");
-            Require.That(!t.Element.IsVector && t.Element.Kind != Kind.Ptr && t.Values.Count > 0, "PIR04", $"table @{t.Name} holds {t.Values.Count} of {t.Element}; a table holds at least one scalar, and no pointers");
+            Require.That(symbols.TryAdd(t.Name, t.Element), "PIR12", $"Table @{t.Name} is declared more than once. Give each table a unique name.");
+            Require.That(!t.Element.IsVector && t.Element.Kind != Kind.Ptr && t.Values.Count > 0, "PIR04", $"Table @{t.Name} has {t.Values.Count} {(t.Values.Count == 1 ? "element" : "elements")} of {t.Element}; tables must be non-empty arrays of non-pointer scalars.");
         }
         var tables = m.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
         foreach (var c in m.Cells) {
-            Require.That(symbols.TryAdd(c, null), "PIR12", $"cell @{c} is declared twice; name each cell once");
+            Require.That(symbols.TryAdd(c, null), "PIR12", $"Cell @{c} is declared more than once. Give each cell a unique name.");
         }
         foreach (var f in m.Functions) {
-            Require.That(f.Inbound == Convention.Puck || (f.Effect == Effect.Node && f.Stage == Stage.None), "PIR08", $"@{f.Name} is entered from foreign code with effect {f.Effect.ToString().ToLowerInvariant()}; only node code faces the OS, so its effect is node");
+            Require.That(f.Inbound == Convention.Puck || (f.Effect == Effect.Node && f.Stage == Stage.None), "PIR08", $"Callback @{f.Name} uses foreign inbound convention with effect `{f.Effect.ToString().ToLowerInvariant()}`; expected non-stage function with effect `node`.");
             if (f.Stage == Stage.None && f.Effect != Effect.Gpu) {
-                Require.That(symbols.TryAdd(f.Name, null), "PIR12", $"CPU function @{f.Name} shares its name with a table or cell; name each once");
+                Require.That(symbols.TryAdd(f.Name, null), "PIR12", $"CPU function @{f.Name} collides with a table or cell name. Give each symbol a unique name.");
             }
         }
         foreach (var f in m.Functions) {
             new FunctionCheck(f, functions, pushes, externals, symbols, tables).Run();
         }
         Acyclic(m, functions);
-        // What a GPU function calls keeps within the GPU's types and instructions too. Each is checked once, however many paths reach it.
+        // Re-check every helper reachable from GPU code under GPU effect rules (once per helper).
         var seen = new HashSet<string>(StringComparer.Ordinal);
         void AsGpu(Function caller) {
             foreach (var helper in Calls(caller.Body).Where(functions.ContainsKey).Select(name => functions[name]).Where(h => h.Effect != Effect.Gpu && seen.Add(h.Name))) {
@@ -62,18 +61,18 @@ public static class Verifier {
         try {
             d = new LayoutDescriptor(LayoutRule.Gpu, new StructType(fields));
         } catch (Refusal r) {
-            throw new Refusal("PIR10", $"push block '{p.Name}': {r.Text}");
+            throw new Refusal("PIR10", $"Push block '{p.Name}': {r.Text}");
         }
         var (_, _, offsets) = Measure.Struct(d.Root, LayoutRule.Gpu);
         for (var i = 0; i < offsets.Length; i++) {
-            Require.That(p.Members[i].Offset == offsets[i], "PIR10", $"push block '{p.Name}' puts '{p.Members[i].Name}' at {p.Members[i].Offset} but the gpu layout rule (std430) gives {offsets[i]}; use the rule's offset");
+            Require.That(p.Members[i].Offset == offsets[i], "PIR10", $"Push block '{p.Name}' member '{p.Members[i].Name}' offset is {p.Members[i].Offset}; expected {offsets[i]} under GPU layout rules (std430).");
         }
-        Require.That(p.Size == d.Size, "PIR10", $"push block '{p.Name}' has size {p.Size} but its members give {d.Size} by the gpu rule; use {d.Size}");
+        Require.That(p.Size == d.Size, "PIR10", $"Push block '{p.Name}' size is {p.Size} {(p.Size == 1 ? "byte" : "bytes")}; expected {d.Size} {(d.Size == 1 ? "byte" : "bytes")} under GPU layout rules.");
     }
 
-    /// <summary>A PIR type as a layout type (spec/layout.md §2), for push blocks.</summary>
+    /// <summary>Converts a scalar or vector PIR type to a layout type for push block validation.</summary>
     public static LType ToLayout(PType t) {
-        Require.That(t.Kind != Kind.Ptr, "PIR10", "a push block holds no pointers; push values, not addresses");
+        Require.That(t.Kind != Kind.Ptr, "PIR10", "Push blocks cannot contain pointer types. Pass values instead of addresses.");
         return t.IsVector ? new VecType(t.Kind, t.Lanes) : LType.Of(t.Kind);
     }
 
@@ -97,7 +96,7 @@ public static class Verifier {
                 return;
             }
             if (state.GetValueOrDefault(name) == 1) {
-                throw new Refusal("PIR09", $"@{name} calls itself through {string.Join(" -> ", path.Append(name).Select(n => "@" + n))}; recursion has no static stack bound, so write it as a bounded loop");
+                throw new Refusal("PIR09", $"Call cycle detected involving @{name}: {string.Join(" -> ", path.Append(name).Select(n => "@" + n))}. Replace recursion with a bounded loop.");
             }
             state[name] = 1;
             path.Add(name);
@@ -117,10 +116,10 @@ public static class Verifier {
     sealed class FunctionCheck(Function f, Dictionary<string, Function> functions, Dictionary<string, PushBlock> pushes, Dictionary<string, External> externals, Dictionary<string, PType?> symbols, Dictionary<string, Table> tables) {
         readonly Dictionary<string, PType> names = new(StringComparer.Ordinal);
         readonly List<HashSet<string>> scopes = [];
-        /// <summary>What is proved of a value (spec/pir.md §3.3): a constant's own lanes, or a prove's range.</summary>
+        /// <summary>Maps SSA value names to proven inclusive bounds (constants or <c>prove</c> instructions).</summary>
         readonly Dictionary<string, (BigInteger Low, BigInteger High, bool NotZero)> facts = new(StringComparer.Ordinal);
 
-        /// <summary>What a value nothing was proved of may be: past every type on both sides.</summary>
+        /// <summary>Sentinel range spanning beyond every numeric type for values with no proof.</summary>
         static readonly (BigInteger Low, BigInteger High) Unproved = (-(BigInteger.One << 256), BigInteger.One << 256);
 
         string Where => $"in @{f.Name}";
@@ -136,27 +135,27 @@ public static class Verifier {
         }
 
         void Header() {
-            Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"{Where}: every parameter and result has a binding slot (possibly empty)");
+            Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"Function @{f.Name}: binding count must match parameter and result counts.");
             foreach (var t in f.Params.Select(p => p.Type).Concat(f.Results)) {
                 TypeAllowed(t, "a parameter or result");
             }
             if (f.Stage == Stage.None) {
-                Require.That(f.ParamBindings.All(b => b is null) && f.ResultBindings.All(b => b is null), "PIR10", $"{Where}: only a shader stage's entry has bound parameters and results; remove the bindings or declare a stage");
-                Require.That(f.Push is null, "PIR10", $"{Where}: only a shader stage's entry reads a push block; declare a stage or remove 'push'");
+                Require.That(f.ParamBindings.All(b => b is null) && f.ResultBindings.All(b => b is null), "PIR10", $"Function @{f.Name}: only shader stage entries may bind parameters or results. Remove the bindings or declare a stage.");
+                Require.That(f.Push is null, "PIR10", $"Function @{f.Name}: only shader stage entries may declare a push block. Declare a stage or remove `push`.");
                 return;
             }
-            Require.That(f.Effect == Effect.Gpu, "PIR10", $"{Where}: a stage entry has effect gpu, not {f.Effect.ToString().ToLowerInvariant()}");
-            Require.That(f.ParamBindings.All(b => b is not null) && f.ResultBindings.All(b => b is not null), "PIR10", $"{Where}: every parameter and result of a stage entry is bound (@vertex_index, @location(0), ...); add the binding");
+            Require.That(f.Effect == Effect.Gpu, "PIR10", $"Function @{f.Name}: shader stage entry must have effect `gpu`, found `{f.Effect.ToString().ToLowerInvariant()}`.");
+            Require.That(f.ParamBindings.All(b => b is not null) && f.ResultBindings.All(b => b is not null), "PIR10", $"Function @{f.Name}: every parameter and result of a shader stage entry must have a binding.");
             if (f.Push is { } push) {
-                Require.That(pushes.ContainsKey(push), "PIR10", $"{Where}: push block '{push}' is not declared in this module; declare it with 'push {push} size N {{ ... }}'");
+                Require.That(pushes.ContainsKey(push), "PIR10", $"Function @{f.Name}: push block '{push}' is not declared in this module.");
             }
-            Require.That(f.Stage == Stage.Compute ? f.LocalSize.Count == 3 && f.LocalSize.All(n => n >= 1) : f.LocalSize.Count == 0, "PIR10", $"{Where}: a compute entry declares local(x, y, z), each at least 1, and only a compute entry does");
+            Require.That(f.Stage == Stage.Compute ? f.LocalSize.Count == 3 && f.LocalSize.All(n => n >= 1) : f.LocalSize.Count == 0, "PIR10", $"Function @{f.Name}: only compute entries declare `local(x, y, z)`, with each dimension at least 1.");
             var locations = new HashSet<int>();
             var builtins = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < f.Params.Count; i++) {
                 var b = f.ParamBindings[i]!;
                 Require.That(b.Builtin == "location" || builtins.Add(b.Builtin), "PIR10",
-                    $"{Where}: @{b.Builtin} is bound twice; bind it once and reuse the parameter");
+                    $"Function @{f.Name}: built-in binding @{b.Builtin} is used more than once. Reuse the existing parameter.");
                 var t = f.Params[i].Type;
                 var ok = (f.Stage, b.Builtin) switch {
                     (Stage.Vertex, "vertex_index" or "instance_index") => t == PType.I32,
@@ -165,7 +164,7 @@ public static class Verifier {
                     (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
                     _ => false,
                 };
-                Require.That(ok, "PIR10", $"{Where}: parameter {f.Params[i]} is bound {b} with type {t}, which a {f.Stage.ToString().ToLowerInvariant()} entry does not offer; see spec/pir.md §5's table");
+                Require.That(ok, "PIR10", $"Function @{f.Name}: parameter {f.Params[i]} binding {b} with type {t} is invalid for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
             }
             locations.Clear();
             var positions = 0;
@@ -178,41 +177,41 @@ public static class Verifier {
                     (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
                     _ => false,
                 };
-                Require.That(ok, "PIR10", $"{Where}: result {i} is bound {b} with type {t}, which a {f.Stage.ToString().ToLowerInvariant()} entry does not offer; see spec/pir.md §5's table");
+                Require.That(ok, "PIR10", $"Function @{f.Name}: result {i} binding {b} with type {t} is invalid for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
             }
             if (f.Stage == Stage.Vertex) {
-                Require.That(positions == 1, "PIR10", $"{Where}: a vertex entry returns exactly one float32x4 @position; add it");
+                Require.That(positions == 1, "PIR10", $"Function @{f.Name}: vertex entry must return exactly one `float32x4` `@position` result.");
             }
-            Require.That(f.Stage != Stage.Compute || f.Results.Count == 0, "PIR10", $"{Where}: a compute entry returns nothing; write its outputs to storage (later) or remove the results");
+            Require.That(f.Stage != Stage.Compute || f.Results.Count == 0, "PIR10", $"Function @{f.Name}: compute entry cannot return values. Remove its results.");
         }
 
         void TypeAllowed(PType t, string what) {
-            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"{Where}: {what} is {t}, and a {Named(f.Effect)} function uses no floats, whose bits differ between machines; use fixed64, or give the function an effect with floats");
-            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"{Where}: {what} is {t}, outside the GPU subset (bool, i32, u32, float32, float16 and their vectors); convert it on the CPU before pushing it");
+            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function @{f.Name}: {what} has floating-point type {t}, disallowed under effect `{Named(f.Effect)}`. Use `fixed64` or add a float effect.");
+            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function @{f.Name}: {what} has type {t}, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
         }
 
         void Define(Value v) {
-            Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"{Where}: {v} is defined twice; SSA values are defined once per function, so rename one");
+            Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"Function @{f.Name}: SSA value {v} is defined more than once. Rename one definition.");
             scopes[^1].Add(v.Name);
             TypeAllowed(v.Type, v.ToString());
         }
 
         void Use(Value v) {
-            Require.That(scopes.Any(s => s.Contains(v.Name)), "PIR03", $"{Where}: {v} is used where no definition reaches it (undefined, defined later, or inside another region); define it before this use in this region or an enclosing one");
-            Require.That(names[v.Name] == v.Type, "PIR04", $"{Where}: {v} is defined as {names[v.Name]} but used as {v.Type}; use its declared type or insert a conversion");
+            Require.That(scopes.Any(s => s.Contains(v.Name)), "PIR03", $"Function @{f.Name}: SSA value {v} is not defined on any enclosing path. Define it before use in this or an enclosing region.");
+            Require.That(names[v.Name] == v.Type, "PIR04", $"Function @{f.Name}: {v} was defined as {names[v.Name]}, used as {v.Type}. Use the defined type or insert a conversion.");
         }
 
-        /// <summary>Checks a region whose terminator must be of <paramref name="kind"/>; returns the terminator.</summary>
+        /// <summary>Validates a region and checks that its terminator matches <paramref name="kind"/>.</summary>
         Instr Region(Seq<Instr> body, string kind) {
-            Require.That(body.Count > 0 && body[^1].IsTerminator, "PIR05", $"{Where}: a {kind} region must end with {(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}; add it as the region's last instruction");
+            Require.That(body.Count > 0 && body[^1].IsTerminator, "PIR05", $"Function @{f.Name}: `{kind}` region must end with `{(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}`.");
             for (var i = 0; i < body.Count; i++) {
                 var instr = body[i];
-                Require.That(i == body.Count - 1 || !instr.IsTerminator, "PIR05", $"{Where}: {Name(instr)} ends its region but instructions follow it; remove them or move the terminator last");
+                Require.That(i == body.Count - 1 || !instr.IsTerminator, "PIR05", $"Function @{f.Name}: terminator `{Name(instr)}` is followed by unreachable instructions. Move it last or remove trailing instructions.");
                 Instruction(instr);
             }
             var end = body[^1];
             var ok = kind switch { "function" => end is Return, "if" => end is Yield, "loop" => end is Next, _ => false };
-            Require.That(ok, "PIR05", $"{Where}: a {kind} region must end with {(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}, not {Name(end)}");
+            Require.That(ok, "PIR05", $"Function @{f.Name}: `{kind}` region must end with `{(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}`, found `{Name(end)}`.");
             return end;
         }
 
@@ -229,12 +228,12 @@ public static class Verifier {
             Facts(instr);
             switch (instr) {
                 case Discard:
-                    Require.That(discards, "PIR05", $"{Where}: discard ends a fragment, so it stands alone in the arm of an if that gives nothing");
+                    Require.That(discards, "PIR05", $"Function @{f.Name}: `discard` must be the sole body instruction in the `then` branch of a result-free `if` without `else` in a fragment entry.");
                     break;
                 case If i: {
                     discards = f.Stage == Stage.Fragment && i.Results.Count == 0 && i.Else is null && i.Then.Body is [Discard, Yield];
-                    Require.That(i.Cond.Type == PType.Bool, "PIR04", $"{Where}: if needs a bool condition; compare {i.Cond} with a value first");
-                    Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"{Where}: an if with results needs an else region that yields them; add 'else {{ yield ... }}'");
+                    Require.That(i.Cond.Type == PType.Bool, "PIR04", $"Function @{f.Name}: `if` condition {i.Cond} must have type `bool`, found {i.Cond.Type}.");
+                    Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"Function @{f.Name}: `if` returning values requires an `else` region yielding matching values.");
                     foreach (var r in i.Regions) {
                         scopes.Add([]);
                         var y = (Yield)Region(r.Body, "if");
@@ -244,20 +243,20 @@ public static class Verifier {
                     break;
                 }
                 case Loop l: {
-                    Require.That(l.Bound >= 1 && l.Bound <= uint.MaxValue + (l.Ends ? 1L : 0) || l.Bound == 0 && l.Ends && f.Effect == Effect.Node, "PIR07", $"{Where}: loop bound {l.Bound} is not between 1 and 2^32 - 1, or 2^32 with 'ends'; every loop but node code's has a static bound, which gives its cost; write the bound the loop never exceeds");
+                    Require.That(l.Bound >= 1 && l.Bound <= uint.MaxValue + (l.Ends ? 1L : 0) || l.Bound == 0 && l.Ends && f.Effect == Effect.Node, "PIR07", $"Function @{f.Name}: loop iteration limit {l.Bound} is invalid; expected 1..=(2^32 - 1), 2^32 with `ends`, or 0 with `ends` in `node` code.");
                     var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
-                    Require.That(!l.Index || l.Body.Params[0].Type == PType.U32, "PIR04", $"{Where}: a loop's index is u32");
+                    Require.That(!l.Index || l.Body.Params[0].Type == PType.U32, "PIR04", $"Function @{f.Name}: loop index parameter must have type `u32`.");
                     Matches(l.Inits, carried.Select(c => c.Type), "the loop's initial values");
-                    Require.That(l.Results.Count == carried.Count, "PIR06", $"{Where}: the loop carries {carried.Count} values but has {l.Results.Count} results; a loop's results are its carried values at exit");
+                    Require.That(l.Results.Count == carried.Count, "PIR06", $"Function @{f.Name}: loop carries {carried.Count} {(carried.Count == 1 ? "value" : "values")} but declares {l.Results.Count} {(l.Results.Count == 1 ? "result" : "results")}. Match result count to carried values.");
                     Matches(l.Results, carried.Select(c => c.Type), "the loop's results");
                     scopes.Add([]);
                     foreach (var p in l.Body.Params) {
                         Define(p);
                     }
                     var n = (Next)Region(l.Body.Body, "loop");
-                    Require.That(!l.Ends || n.While is not null, "PIR07", $"{Where}: 'ends' requires a 'while' condition on next");
+                    Require.That(!l.Ends || n.While is not null, "PIR07", $"Function @{f.Name}: loop marked `ends` requires a `while` condition on `next`.");
                     Matches(n.Values, carried.Select(c => c.Type), "next's values");
-                    Require.That(n.While is null || n.While.Type == PType.Bool, "PIR04", $"{Where}: next's 'while' is {n.While?.Type}, not bool");
+                    Require.That(n.While is null || n.While.Type == PType.Bool, "PIR04", $"Function @{f.Name}: `next while` condition must be `bool`, found {n.While?.Type}.");
                     scopes.RemoveAt(scopes.Count - 1);
                     break;
                 }
@@ -270,7 +269,7 @@ public static class Verifier {
             }
         }
 
-        /// <summary>Division, shifts and table reads rest on a proof, which is here or the module is refused (PIR13).</summary>
+        /// <summary>Verifies range proofs required for division, remainder, shifts, <c>sqrt</c>, and table lookups (<c>PIR13</c>).</summary>
         void Facts(Instr instr) {
             (BigInteger Low, BigInteger High, bool NotZero) Known(Value v) => facts.TryGetValue(v.Name, out var f) ? f : (Unproved.Low, Unproved.High, false);
             switch (instr) {
@@ -280,37 +279,37 @@ public static class Verifier {
                     break;
                 }
                 case Prove p:
-                    Require.That(p.Low <= p.High, "PIR04", $"{Where}: prove gives {p.A} a range from {p.Low} to {p.High}, which is empty; give the lower bound first");
+                    Require.That(p.Low <= p.High, "PIR04", $"Function @{f.Name}: `prove` range {p.Low}..={p.High} for {p.A} is empty. Put the lower bound first.");
                     var (low0, high0, _) = Known(p.A);
                     var (least0, most0) = p.A.Type.IsFixed ? (-(BigInteger)Fixed.Max(p.A.Type.Kind) - 1, (BigInteger)Fixed.Max(p.A.Type.Kind)) : (Int.MinOf(p.A.Type.Kind), Int.MaxOf(p.A.Type.Kind));
-                    Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"{Where}: prove gives {p.A} a range from {p.Low} to {p.High}, and {p.A.Type.Element} holds {least0} to {most0}");
-                    Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"{Where}: prove says {p.A} lies from {p.Low} to {p.High}{(p.NotZero ? " and is not zero" : "")}, and it is known to lie from {low0} to {high0}");
+                    Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"Function @{f.Name}: `prove` range {p.Low}..={p.High} for {p.A} exceeds {p.A.Type.Element} bounds {least0}..={most0}.");
+                    Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"Function @{f.Name}: `prove` asserts {p.A} in {p.Low}..={p.High}{(p.NotZero ? " (nonzero)" : "")}, contradicting known range {low0}..={high0}.");
                     facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
                     break;
                 case Unary { Op: UnaryOp.Sqrt } u when u.A.Type.IsFixed:
-                    Require.That(Known(u.A).Low >= 0, "PIR13", $"{Where}: prove {u.A} nonnegative before sqrt");
+                    Require.That(Known(u.A).Low >= 0, "PIR13", $"Function @{f.Name}: `sqrt` operand {u.A} is not proved non-negative.");
                     break;
                 case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
                     var (low, high, notZero) = Known(b.B);
                     Require.That(f.Effect != Effect.Gpu || b.Op != Arith.Rem || !b.A.Type.IsSigned || low > 0 && Known(b.A).Low >= 0, "PIR11",
-                        $"{Where}: a rem below zero is outside the GPU subset (NVIDIA answers it wrongly); prove {b.A} at least 0 and {b.B} above it");
-                    Require.That(notZero, "PIR13", $"{Where}: {Name(instr)} {b.Result} divides by {b.B}, which nothing here proves non-zero; divide by a constant, or by a 'prove {b.B}, low, high, nonzero' of it");
+                        $"Function @{f.Name}: signed `rem` on GPU requires proved non-negative dividend {b.A} and positive divisor {b.B} (NVIDIA miscompiles negative signed remainder).");
+                    Require.That(notZero, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} divides by {b.B}, which is not proved non-zero. Use a non-zero constant or `prove {b.B}, low, high, nonzero`.");
                     if (b.A.Type.IsSigned) {
                         var least = Int.MinOf(b.A.Type.Kind);
-                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least, "PIR13", $"{Where}: {Name(instr)} {b.Result} may divide {b.A.Type.Element}'s least value by -1, which has no answer; prove the divisor above -1, or the dividend above {least}");
+                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} may overflow via {b.A.Type.Element} MIN / -1. Prove divisor != -1 or dividend > {least}.");
                     }
                     break;
                 }
                 case Binary { Op: Arith.Shl or Arith.Shr } b: {
                     var (low, high, _) = Known(b.B);
                     var width = b.Result.Type.Width;
-                    Require.That(low >= 0 && high < width, "PIR13", $"{Where}: {Name(instr)} {b.Result} shifts by {b.B}, which nothing here proves from 0 to {width - 1}; shift by a constant, or by a 'prove {b.B}, 0, {width - 1}' of it");
+                    Require.That(low >= 0 && high < width, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} shift count {b.B} is not proved within 0..={width - 1}. Use a constant or `prove {b.B}, 0, {width - 1}`.");
                     break;
                 }
                 case Lookup l: {
                     var (low, high, _) = Known(l.Index);
                     var count = tables[l.Table].Values.Count;
-                    Require.That(low >= 0 && high < count, "PIR13", $"{Where}: lookup {l.Result} reads @{l.Table} at {l.Index}, which nothing here proves from 0 to {count - 1}; use a constant, or a 'prove {l.Index}, 0, {count - 1}' of it");
+                    Require.That(low >= 0 && high < count, "PIR13", $"Function @{f.Name}: `lookup` {l.Result} index {l.Index} into @{l.Table} is not proved within 0..={count - 1}. Use a constant or `prove {l.Index}, 0, {count - 1}`.");
                     break;
                 }
             }
@@ -319,45 +318,45 @@ public static class Verifier {
         void Matches(IEnumerable<Value> values, IEnumerable<PType> types, string what) {
             var vs = values.ToList();
             var ts = types.ToList();
-            Require.That(vs.Count == ts.Count, "PIR06", $"{Where}: {what} are {ts.Count} values but {vs.Count} are given; give one per result");
+            Require.That(vs.Count == ts.Count, "PIR06", $"Function @{f.Name}: {what} expect {ts.Count} {(ts.Count == 1 ? "value" : "values")}, found {vs.Count}.");
             for (var i = 0; i < vs.Count; i++) {
-                Require.That(vs[i].Type == ts[i], "PIR06", $"{Where}: {what}: value {i} ({vs[i]}) is {vs[i].Type} where {ts[i]} is expected; convert it first");
+                Require.That(vs[i].Type == ts[i], "PIR06", $"Function @{f.Name}: {what} value {i} ({vs[i]}) has type {vs[i].Type}, expected {ts[i]}. Convert it first.");
             }
         }
 
         void Effects(Instr instr) {
             var memory = instr is Load or Store or Offset or Indexed or Atomic or Fault or Stack;
-            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
-            Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
+            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"Function @{f.Name}: `{Name(instr)}` requires effect `node` (or `sim` for table `address`).");
+            Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"Function @{f.Name}: `lookup` reads CPU memory and is disallowed in `gpu` code. Pass values via parameters or push block.");
             switch (f.Effect) {
                 case Effect.Gpu:
-                    Require.That(!memory, "PIR08", $"{Where}: {Name(instr)} is CPU memory access, which gpu code has none of; pass values through parameters or the push block");
+                    Require.That(!memory, "PIR08", $"Function @{f.Name}: `{Name(instr)}` accesses CPU memory and is disallowed in `gpu` code. Pass values via parameters or push block.");
                     break;
                 case Effect.Pure or Effect.Floats:
-                    Require.That(!memory && instr is not (PushLoad or ShownLoad), "PIR08", $"{Where}: {Name(instr)} reads or writes memory, and a pure function touches none; pass the values as parameters, or give the function an effect");
+                    Require.That(!memory && instr is not (PushLoad or ShownLoad), "PIR08", $"Function @{f.Name}: `{Name(instr)}` accesses memory and is disallowed under effect `{Named(f.Effect)}`.");
                     break;
                 default:
-                    Require.That(instr is not (PushLoad or ShownLoad), "PIR08", $"{Where}: only gpu stage entries read push blocks and what the frame shows");
+                    Require.That(instr is not (PushLoad or ShownLoad), "PIR08", $"Function @{f.Name}: `push` and `shown` loads are allowed only in GPU stage entries.");
                     break;
             }
             if (instr is ShownLoad shown) {
-                Require.That(f.Stage != Stage.None && shown.Index.Type == PType.U32 && shown.Result.Type == PType.U32, "PIR08", $"{Where}: shown reads a u32 by a u32, in a stage entry");
+                Require.That(f.Stage != Stage.None && shown.Index.Type == PType.U32 && shown.Result.Type == PType.U32, "PIR08", $"Function @{f.Name}: `shown` requires a shader stage entry, `u32` index, and `u32` result.");
             }
             if (instr is PushLoad p) {
-                Require.That(f.Push == p.Block, "PIR10", $"{Where}: reads push block '{p.Block}' but the entry declares {(f.Push is null ? "none" : $"'{f.Push}'")}; declare 'push {p.Block}' on the entry");
+                Require.That(f.Push == p.Block, "PIR10", $"Function @{f.Name}: reads push block '{p.Block}', but entry declares {(f.Push is null ? "none" : $"'{f.Push}'")}.");
                 var member = pushes[p.Block].Members.FirstOrDefault(x => x.Name == p.Member);
-                Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"{Where}: push block '{p.Block}' has no member '{p.Member}' of type {p.Result.Type}; read a declared member with its type");
+                Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"Function @{f.Name}: push block '{p.Block}' has no member '{p.Member}' of type {p.Result.Type}.");
             }
             if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
-                Require.That(f.Effect.HasFlag(e.Effect) && (f.Effect != Effect.Gpu || e.Convention == Convention.Puck), "PIR09", $"{Where} ({Named(f.Effect)}) calls external @{e.Name} ({Named(e.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Require.That(f.Effect.HasFlag(e.Effect) && (f.Effect != Effect.Gpu || e.Convention == Convention.Puck), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call external @{e.Name} (`{Named(e.Effect)}`, convention `{e.Convention}`).");
                 Matches(x.Args.Take(e.Params.Count), e.Params, $"@{e.Name}'s arguments");
-                Require.That(x.Args.Count == e.Params.Count || e.Variadic, "PIR06", $"{Where}: @{e.Name}'s arguments are {e.Params.Count} values but {x.Args.Count} are given; give one per parameter");
+                Require.That(x.Args.Count == e.Params.Count || e.Variadic, "PIR06", $"Function @{f.Name}: call to @{e.Name} expects {e.Params.Count} {(e.Params.Count == 1 ? "argument" : "arguments")}, found {x.Args.Count}.");
                 Matches(x.Results, e.Results, $"@{e.Name}'s results");
             } else if (instr is Call c) {
-                Require.That(functions.TryGetValue(c.Callee, out var g), "PIR09", $"{Where}: calls @{c.Callee}, which this module does not define; define it or call another");
-                Require.That(g!.Stage == Stage.None, "PIR09", $"{Where}: calls @{g.Name}, a stage entry; entries are called by the pipeline, not by code");
-                Require.That(g.Inbound == Convention.Puck, "PIR09", $"{Where}: calls @{g.Name}, which foreign code enters; take its address for the OS, or call a Puck function");
-                Require.That(f.Effect.HasFlag(g.Effect), "PIR09", $"{Where} ({Named(f.Effect)}) calls @{g.Name} ({Named(g.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Require.That(functions.TryGetValue(c.Callee, out var g), "PIR09", $"Function @{f.Name}: callee @{c.Callee} is not defined in this module.");
+                Require.That(g!.Stage == Stage.None, "PIR09", $"Function @{f.Name}: cannot call shader stage entry @{g.Name} directly.");
+                Require.That(g.Inbound == Convention.Puck, "PIR09", $"Function @{f.Name}: cannot call foreign-inbound function @{g.Name} directly. Take its address or call a Puck function.");
+                Require.That(f.Effect.HasFlag(g.Effect), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call @{g.Name} (`{Named(g.Effect)}`).");
                 Matches(c.Args, g.Params.Select(p => p.Type), $"@{g.Name}'s arguments");
                 Matches(c.Results, g.Results, $"@{g.Name}'s results");
             }
@@ -366,7 +365,7 @@ public static class Verifier {
         static string Named(Effect effect) => effect.ToString().ToLowerInvariant();
 
         void Typecheck(Instr instr) {
-            void Is(bool ok, string why) => Require.That(ok, "PIR04", $"{Where}: {Name(instr)} {why}");
+            void Is(bool ok, string why) => Require.That(ok, "PIR04", $"Function @{f.Name}: `{Name(instr)}` {why}");
             switch (instr) {
                 case Const c:
                     Is(c.Lanes.Count == c.Result.Type.Lanes && (c.Result.Type.Kind != Kind.Ptr || c.Result.Type.Lanes == 1 && c.Lanes[0] == 0), $"gives {c.Lanes.Count} lanes for {c.Result.Type}; give one literal per lane, and no address but null");
@@ -505,7 +504,7 @@ public static class Verifier {
             }
             var (a, b) = (from.Element, to.Element);
             return op switch {
-                // exact or defined: widening integers, fixed32 → fixed, snorm16 → fixed, int → fixed, any numeric → float, float → float
+                // Widening integers, fixed32 -> fixed64, mixed unit64/fixed64, snorm16 -> fixed, int -> fixed, ptr <-> u64, numeric -> float, float -> float.
                 ConvertOp.Convert => a.Kind != b.Kind && (
                     (a.IsInt && b.IsInt && a.Width <= b.Width && (a.IsSigned == b.IsSigned || (!a.IsSigned && a.Width < b.Width)))
                     || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed64)

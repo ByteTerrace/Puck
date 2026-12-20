@@ -2,9 +2,9 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>One instruction over other values: what a pass that copies or renames PIR is made of.</summary>
+/// <summary>Transforms PIR instructions by remapping values and regions for copying or renaming passes.</summary>
 public static class Rewrite {
-    /// <summary>The same operation with each value it uses, each it defines and each of its regions replaced.</summary>
+    /// <summary>Returns a copy of <paramref name="i"/> with used values, defined values, and child regions mapped through the supplied callbacks.</summary>
     public static Instr Map(Instr i, Func<Value, Value> use, Func<Value, Value> define, Func<Region, Region> region) {
         Seq<Value> Uses(Seq<Value> values) => values.Select(use).ToArray();
         Seq<Value> Defines(Seq<Value> values) => values.Select(define).ToArray();
@@ -50,12 +50,12 @@ public static class Rewrite {
         };
     }
 
-    /// <summary>The same operation under names of its own, ending in <paramref name="suffix"/>: what it uses is what <paramref name="now"/> says, which learns what it defines.</summary>
+    /// <summary>Returns <paramref name="i"/> with every defined value suffixed by <paramref name="suffix"/>, updating and reading <paramref name="now"/>.</summary>
     public static Instr Renamed(Instr i, Dictionary<string, Value> now, string suffix) {
         Value Define(Value v) => now[v.Name] = v with { Name = v.Name + suffix };
         return Map(i, v => now.GetValueOrDefault(v.Name, v), Define, r => new Region(r.Params.Select(Define).ToArray(), r.Body.Select(x => Renamed(x, now, suffix)).ToArray()));
     }
 
-    /// <summary>Every instruction of a region, those of its inner regions after the one that holds them.</summary>
+    /// <summary>Enumerates all instructions in <paramref name="r"/> and its nested regions in pre-order.</summary>
     public static IEnumerable<Instr> All(Region r) => r.Body.SelectMany(i => i.Regions.SelectMany(All).Prepend(i));
 }
