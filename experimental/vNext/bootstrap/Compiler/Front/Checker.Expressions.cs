@@ -628,8 +628,11 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState,
         };
+        // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
+        quiet.current.Result = current.Result;
+        quiet.current.Parameters.AddRange(current.Parameters);
         (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }
@@ -651,6 +654,7 @@ public sealed partial class Checker {
         quiet.module.Inputs.AddRange(module.Inputs);
         quiet.module.Numbers.AddRange(module.Numbers);
         quiet.module.Cells.AddRange(module.Cells);
+        quiet.module.Imports.AddRange(module.Imports);
         return quiet;
     }
 
@@ -1346,14 +1350,15 @@ public sealed partial class Checker {
     /// reads. A first operand without a name reads and calls nothing, so it may wait for the second.
     /// </summary>
     (Expr A, Expr B) Backwards(Syntax one, Syntax second, Ty? want, Func<Ty, Expr> first) {
-        if (quietly || Unnamed(one)) {
-            var known = Bind(second, want);
-            return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
+        if (!quietly && !Unnamed(one)) {
+            var quiet = Quiet();
+            quiet.asItIs = new(asItIs);
+            if (quiet.Bind(second, want).Type is { IsUnknown: false } type) {
+                return (first(type), Bind(second, want));
+            }
         }
-        var quiet = Quiet();
-        quiet.asItIs = new(asItIs);
-        var type = quiet.Bind(second, want).Type;
-        return (type.IsUnknown ? UnknownValue : first(type), Bind(second, want));
+        var known = Bind(second, want);
+        return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
     }
 
     static bool Unnamed(Syntax s) => s.Kind != SyntaxKind.Name && s.Nodes.All(Unnamed);
