@@ -141,12 +141,11 @@ public sealed partial class Lowering {
 
         // A shift and a bias, when even the biased sum fits. For an unbounded sum,
         // test whether the high word is just the sign and add the carry *after* shifting.
-        Value ShiftToWord(Value n, int shift, bool held) {
-            if (n.Type == I64) {
+        Value ShiftToWord(Value n, int shift, bool held, bool biasFits) {
+            if (n.Type == I64 && biasFits) {
                 var odd = Op(Arith.And, Op(Arith.Shr, n, shift), 1);
                 return Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, n, (1L << (shift - 1)) - 1), odd), shift);
             }
-            var high = As(Op(Arith.Shr, n, 64), I64);
             var low = As(n, I64);
             var half = 1L << (shift - 1);
             Value Rounded(Value q, Mode mode) {
@@ -155,7 +154,9 @@ public sealed partial class Lowering {
             }
             Value Common() => Rounded(Op(Arith.Shr, low, shift), Mode.Wrap);
             Value WideAnswer() => Rounded(As(Op(Arith.Shr, n, shift), I64), Mode.Sat);
+            if (n.Type == I64) return Common();
             if (!held) return WideAnswer();
+            var high = As(Op(Arith.Shr, n, 64), I64);
             return Chosen(Test(Cmp.Eq, high, Op(Arith.Shr, low, 63)), Ty.I64, () => [Common()], () =>
                 Chosen(Test(Cmp.Gt, Op(Arith.Add, As(high, U64), half), Integer(U64, 2 * half - 1)), Ty.I64,
                     () => [Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)], () => [WideAnswer()]))[0];
@@ -275,14 +276,16 @@ public sealed partial class Lowering {
                     ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
-                    if (bits == 128 && shift == 62) {
+                    if (n.Bits == 128 && shift == 62) {
                         var pair = Resize(n, 128).Low;
                         var odd = Op(Arith.And, Op(Arith.Shr, As(pair, I64), 62), 1);
                         var bias = Op(Arith.Add, odd, (1L << 61) - 1);
-                        var rounded = Op(Arith.Shr, Op(Arith.Add, pair, As(bias, I128)), 62);
+                        // A carry out of the pair already puts the answer past the positive end.
+                        var biased = Op(Arith.Add, pair, As(bias, I128), bits == 128 ? Mode.Wrap : Mode.Sat);
+                        var rounded = Op(Arith.Shr, biased, 62);
                         return FixedWord(As(rounded, I64, held ? ConvertOp.Narrow : ConvertOp.Wrap));
                     }
-                    var answer = ShiftToWord(Resize(n, Math.Min(bits, 128)).Low, shift, held);
+                    var answer = ShiftToWord(n.Low, shift, held, bits == 64);
                     if (!held && t.Kind == Kind.Fixed64) {
                         var range = f.Rounded(scale);
                         return FixedWord(Emit(v => new Prove(v, answer, range.Low, range.High, false), "rounded", I64));
