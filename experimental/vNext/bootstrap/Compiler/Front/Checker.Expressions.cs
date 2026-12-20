@@ -982,6 +982,12 @@ public sealed partial class Checker {
         if (t.IsFixed) {
             if (LongNumber(a, b) is { } error) return error;
             var (x1, y1) = (Formula.Of(a), Formula.Of(b));
+            if (cmp is Cmp.Eq or Cmp.Ne) {
+                var scale = Formats.Fixed.Scale(t.Kind);
+                var why = $"the other value is stored and this formula is not proved to land on a {t} step";
+                if (x1.Op == Form.Read && y1.BetweenSteps(scale)) return NamePart(r.Span, b.Type, why, "R017");
+                if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, a.Type, why, "R017");
+            }
             var step = x1.With(y1);
             if (Formula.Width(x1.At(step)) > 192 || Formula.Width(y1.At(step)) > 192)
                 return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison needs more than 192 bits");
