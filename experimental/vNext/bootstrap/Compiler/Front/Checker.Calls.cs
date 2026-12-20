@@ -1268,7 +1268,7 @@ public sealed partial class Checker {
     // are shader expressions, so neither a live state read nor a CPU address enters one.
     ShownPlace? Sample(Syntax call, Syntax part, ShownPlace root, Syntax? start = null) {
         if (part.Kind == SyntaxKind.Name || part == start) {
-            if (root.Rows is null && !shownAs.ContainsValue(root)) {
+            if (root is { Rows: null, Field.Of: null } && !shownAs.ContainsValue(root)) {
                 Noted(part.Span, "", "state", root.Field.Name, Uses.Reads);
             }
             return root.Type.IsUnknown ? null : root;
@@ -1300,6 +1300,31 @@ public sealed partial class Checker {
         }
         return outer.Type.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane
             ? outer with { Offset = outer.Offset + lane * (outer.Rows is null ? v.Kind.Size : 1), Type = ((Ty.Plain)outer.Type).Lane } : null;
+    }
+
+    /// <summary>The input by which an expression asks an instance above.</summary>
+    Variable? Asking(Syntax s) => s.Kind == SyntaxKind.Name && Find(s.Text) is { Kind: VariableKind.Input, Type: Ty.Owner } input ? input : null;
+
+    /// <summary>A field of the state of an instance that an input asks, as a shader is shown it.</summary>
+    ShownPlace? Owned(Syntax s, Variable input, Moment moment) {
+        var (owner, member) = (((Ty.Owner)input.Type).Module, s.Token(TokenKind.Name)!.Value);
+        Noted(s.Nodes[0].Span, "", input.Name, null, Uses.Reads);
+        if (doors.To(owner) is not { } face) {
+            return null;
+        }
+        if (face.Type("State") is not Ty.Record state) {
+            Error("N010", member.Span, $"'{owner}' does not show its state; write 'export state' there", Stand(s.Span, "0"));
+            return null;
+        }
+        var name = s.TextOf(member);
+        var i = state.Find(name);
+        if (i < 0) {
+            var near = Nearest.To(name, state.Members.Select(m => m.Name));
+            Error("N010", member.Span, $"the state of '{owner}' has no field '{name}'; it has {string.Join(", ", state.Members.Select(m => m.Name))}", near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
+            return null;
+        }
+        Noted(member.Span, state, name, Uses.Reads);
+        return new(new Variable(name, state.Members[i].Type, VariableKind.State, member.Span, i) { Of = input }, 0, Seq<(Expr, int)>.Empty, state.Members[i].Type, moment);
     }
 
     /// <summary>The constant that an expression is, or the element of a table, as a place that a shader can be shown; null where it is neither.</summary>
@@ -1409,12 +1434,19 @@ public sealed partial class Checker {
             : Held(place);
         Expr Held(Syntax place) {
             for (var p = place; ; p = p.Nodes[0]) {
+                if (p.Kind == SyntaxKind.Select && Asking(p.Nodes[0]) is { } input) {
+                    return Owned(p, input, moment) is { } field && Sample(s, place, field, p) is { } there ? ShownAt(s.Span, place.Span, there) : UnknownValue;
+                }
                 if (Constants(p) is { } root) {
                     return Sample(s, place, root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
                 }
                 if (p.Kind is not (SyntaxKind.Select or SyntaxKind.Element)) {
-                    if (p.Kind == SyntaxKind.Name && IsImport(p.Text) && doors.To(p.Text) is null) {
-                        return UnknownValue;  // the import is refused already
+                    if (p.Kind == SyntaxKind.Name && (IsImport(p.Text) && doors.To(p.Text) is null || Find(p.Text) is { Type.IsUnknown: true })) {
+                        return UnknownValue;  // the import or the input is refused already
+                    }
+                    if (Asking(p) is { Type: Ty.Owner { Module: var owner } }) {
+                        return Bad("E007", place.Span, $"'{p.Text}' is a {owner}, whole; show a field of its state", Stand(p.Span,
+                            doors.To(owner)?.Type("State") is Ty.Record { Members: [var first, ..] } ? $"{p.Text}.{first.Name}" : "0"));
                     }
                     return Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
                 }

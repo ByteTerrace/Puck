@@ -364,7 +364,8 @@ instance order and which instances begin.
 
 An [owner input](author.md#give-the-ferry-a-key) such as `input keys: Keys`
 binds an earlier instance and imports its module. Only the owner writes
-its state. `export state` permits direct reads.
+its state. `export state` permits direct reads, and `shown(keys.key)`
+in a pass.
 
 - Calling through an instance supplies the first `&State` argument
   implicitly. The call runs immediately and cannot return a view.
