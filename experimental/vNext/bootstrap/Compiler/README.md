@@ -6,9 +6,11 @@ laws are its callers.
 
 ```
 puckc check <path>... [--fix] [--json]    puckc build <path>... [--out dir]     puckc compose <path>... [--out dir]
-puckc convert <path>...                   puckc format <path>... [--check]          puckc reference <path>... [--and <path>...]... [--out dir] [--all]
+puckc convert <path>...                   puckc format <path>... [--check]      puckc reference <path>... [--and <path>...]... [--out dir] [--all]
 puckc ask <name> [<path>...]              puckc rename <name> <new> [<path>...]
+puckc change <fn> <params> [<path>...]    puckc move <Mod.name>... <Mod> [<path>...]
 puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|windows [--subsystem gui|console] [--out file]
+                                            [--product <name> --company <name> --version <a.b.c.d> [--version-text <t>] [--description <t>]]
 ```
 
 `convert` writes what the language has changed in the sources as it is now, all of it at once: only what the checker knows, so it
@@ -33,12 +35,7 @@ examples and the private things only it uses, and mends every use and import: `p
 Both change what is compiled, so they compare no machine code.
 
 `reference` writes a page for each module of the programs given, each program after an `--and`: what it exports and what is said of it, its effect, what
-each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. From `experimental/vNext`:
-
-```
-puckc reference src/node src/std src/os src/gpu --and src/stub/*.puck src/stub/win src/stub/test-root src/std --and src/stub/*.puck src/stub/linux src/stub/test-root src/std \
-  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win --out out/reference
-```
+each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. `puckc` takes directories or file paths (not shell globs).
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
@@ -74,10 +71,8 @@ Windows thunks save xmm registers above the outgoing arguments. From 1 MiB on th
 XGETBV with ECX zero. It stays behind the source's OSXSAVE guard. The thunks use no AVX, so a machine that lacks it
 can still report the failure and exit.
 
-**Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
-`bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
-`clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.
-So does `crc32`, one instruction whose word may lie in memory.
+**Bits.** A rotate by a constant is `rorx` with an immediate; any other is `rol` or `ror` by `cl`, whose register is saved around it.
+`bswap` of a word just loaded or then stored is one `movbe`. `clmul` uses `pclmulqdq` and leaves flags alone, so a carry chain passes it; so does `crc32`, whose word may lie in memory.
 
 **Division.** For a constant divisor the high word of a product gives the quotient after a shift
 and, when needed, a correction. Remainder uses the same quotient. Unsigned powers of two keep their shift and mask.
@@ -125,8 +120,7 @@ current module count if larger). The managed heap stops at 512 MiB.
 
 **Types between modules** (`spec/lang.md` §10). A struct, enum or set is its home module, its name and its shape (`Front/Types.cs`,
 `Ty.Record` and `Ty.Enum`), so the checker tells two modules' apart and PIR never hears of them: a reference is a `ptr`, an enum its
-number, and the PIR text of a module is what the same offsets and numbers written by hand give. `Products/Interface.cs` writes
-what importers check against: every type the exports rest on, once, then the constants' values. A table taken from another module is
+number, and the PIR text of a module is what the same offsets and numbers written by hand give. A `raw` module or a program that links a `raw` module lists it in `takes`. `Products/Interface.cs` writes what importers check against: every type the exports rest on, once, then the constants' values. A table taken from another module is
 a copy in the importer's image, named `Module.table`, and a program that links both has one.
 
 **A `match`** tries up to 16 names in the order of its arms, as ifs. Past that it finds the number by halving and then the arm by its place,
@@ -173,7 +167,7 @@ For diagnostics, run `front/refused`. Each row in [the table](../Laws/FrontLaws.
 and the expected diagnostic code. The law checks the refusal and applies the suggested fixes until the program checks.
 
 For array state, `front/proofs-hold` compares generated indexed ticks with native code. `node/save-life` plays
-[shoal](../../worlds/shoal/shoal.puck), replays its first recording, resumes and edits the school twice.
+[shoal](../../worlds/shoal/shoal.puck), replays, resumes and edits the school.
 In a checked shader, `PassSymbol.Samples` lists the `Sampled` expressions. The composer copies each distinct `Field` once in state layout
 (`PassSymbol.Shown`). `Lowering.ShownAs` adds `Offset` and each `Index * Stride` to its base, reads `Stored` from the words and makes `Type` of it.
 
