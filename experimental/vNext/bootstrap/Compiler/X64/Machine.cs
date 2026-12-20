@@ -971,6 +971,10 @@ public sealed partial class Selector {
             Mark(turn);
             if (stepped is not null) {
                 Add(new Operation(Code.JumpUnless, [], [One(stepped), Operand.Const(last)]) { Cmp = Cmp.Eq, Kind = stepped.Type.Kind, Number = head });
+            } else if (l.Ends) {
+                // Only the condition ends this loop. Its limit may be 2^32 or none, which the 32-bit counter cannot be compared with.
+                Add(new Operation(Code.Arith, [counter.Register], [counter, Operand.Const(1)]) { Arith = Arith.Add, Mode = Mode.Wrap, Kind = Kind.U32 });
+                Jump(head);
             } else {
                 Add(new Operation(Code.Turn, [counter.Register], counted ? [counter, Operand.Const((ulong)l.Bound)] : [counter]) { Number = head });
             }
