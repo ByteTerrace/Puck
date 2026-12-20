@@ -9,9 +9,13 @@ namespace Puck.Compiler;
 /// ways at each branch, a loop until its turns take alike and then all of them, and a call with what it calls. What it imports takes what its interface says.
 /// </summary>
 public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
+    /// <summary>The code of what is imported, where it is at hand: a call then runs through it as through one of its own.</summary>
+    public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>A stretch that only its end leaves, with the stretches that may follow.</summary>
     sealed record Block(Instruction[] Steps, Form[] Forms, int Jumps, int Falls);
-    sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = []; }
+    sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
+    /// <summary>A jump that leaves a loop, or does not, by a compare of what is not known.</summary>
+    readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves);
     sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops);
 
     /// <summary>A way so far: the processor as it stands, and which lines its time went to.</summary>
@@ -27,17 +31,25 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
-    readonly Dictionary<int, ulong> known = [];
+    readonly Dictionary<(int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
     const int Returned = -1;
     /// <summary>Of a callee that is longer than the processor looks ahead, the time is found once.</summary>
     const ulong Long = 2000;
+    /// <summary>So many turns or more are no count that anybody gave, but a counter's whole range.</summary>
+    const ulong Nobody = uint.MaxValue;
+
+    /// <summary>The turns that a loop is given whose count nobody can know; without it, its bound.</summary>
+    public ulong? Elements { get; init; }
+    /// <summary>Whether the last way gone had such a loop.</summary>
+    public bool IsUnknown { get; private set; }
 
     /// <summary>In picoseconds, at the Deck's 3.5 GHz.</summary>
     public ulong Time(string function) => Picoseconds(Run(function).At.Cycles);
+    PlacedFunction Function(string name) => code.Function(name);
     static ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / 2000 ? ulong.MaxValue : cycles * 2000 / 7;
 
-    Way Run(string function) => Run(GraphOf(code.Function(function).Offset), new(new(), null), null);
+    Way Run(string function) => Run(GraphOf(Function(function).Offset), new(new(), null), null);
 
     /// <summary>The same by line, where its statement starts in the source.</summary>
     public Dictionary<int, double> Lines(string function) {
@@ -98,6 +110,7 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
                 var turns = f.Loops.FirstOrDefault(l => offset + l.At == head).Turns;
                 loops.Add(head, loop = new() { Head = head, Blocks = [head], Turns = turns == 0 ? throw new InvalidOperationException($"nobody has said how often {f.Name} turns at {head - offset:x}; give the label its turns") : turns });
             }
+            loop.Latches.Add(latch);
             var inside = new Stack<int>([latch]);
             while (inside.TryPop(out var at)) {
                 if (loop.Blocks.Add(at)) {
@@ -113,12 +126,12 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
 
     Way Run(Graph g, Way way, int? line) {
         var left = new Dictionary<int, Way>();
-        Walk(g, null, g.Function.Offset, way, left, line);
+        Walk(g, null, g.Function.Offset, way, left, line, []);
         return left.GetValueOrDefault(Returned) ?? way;      // what never returns ends the program
     }
 
     /// <summary>Goes from one block on, once through a loop or through the whole function, and gives the way that is back at the start; the ways out go to <paramref name="left"/>.</summary>
-    Way? Walk(Graph g, Loop? within, int from, Way way, Dictionary<int, Way> left, int? line) {
+    Way? Walk(Graph g, Loop? within, int from, Way way, Dictionary<int, Way> left, int? line, List<Test> tests) {
         var at = new Dictionary<int, Way> { [from] = way };
         Way? back = null;
         void Go(int to, Way w) {
@@ -147,11 +160,17 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
             if (block.Steps[^1].IsReturn) {
                 Go(Returned, here);
             }
-            if (block.Falls != Returned) {
-                Go(block.Falls, block.Jumps == Returned ? here : here.Copy());
+            var last = block.Steps[^1];
+            var goes = last.IsConditional ? here.At.Known.Flags?.Holds(last.Opcode) : null;
+            if (goes is null && within is not null && last.IsConditional && within.Blocks.Contains(block.Jumps) != within.Blocks.Contains(block.Falls) && here.At.Known.Flags is { } flags) {
+                tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps)));
             }
-            if (block.Jumps != Returned) {
-                if (block.Steps[^1].IsConditional) {
+            var jumps = block.Jumps != Returned && goes != false;
+            if (block.Falls != Returned && goes != true) {
+                Go(block.Falls, jumps ? here.Copy() : here);
+            }
+            if (jumps) {
+                if (last.IsConditional) {
                     here.At.Taken();
                 }
                 Go(block.Jumps, here);
@@ -160,15 +179,32 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
         return back;
     }
 
-    /// <summary>A loop's turns: each, until as many as the processor looks ahead over have taken alike, one by one or in twos, threes or fours; then the rest at once, but for the last.</summary>
+    /// <summary>
+    /// A loop's turns: each, until as many as the processor looks ahead over have taken alike, one by one or in twos, threes or fours; then the
+    /// rest at once, but for the last. Its bound is the most; what it compares may say that it ends before.
+    /// </summary>
     void Turn(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line) {
-        var ends = new List<(ulong Cycles, Spent? Spent)>();
+        var (ends, turns, names) = (new List<(ulong Cycles, Spent? Spent)>(), loop.Turns, new Dictionary<long, (long Cell, Past First)>());
         for (ulong turn = 1; ; turn++) {
             left.Clear();
-            if (Walk(g, loop, loop.Head, way, left, line) is not { } back || turn == loop.Turns) {
+            var (start, tests) = (way.At.Known.Copy(), new List<Test>());
+            if (Walk(g, loop, loop.Head, way, left, line, tests) is not { } back) {
+                return;
+            }
+            if (turn == 2) {
+                turns = Math.Min(turns, tests.Where(t => Always(g, loop, t.Block)).Select(t => Zen2.Saturated(2, Until(t, names, back.At.Known))).DefaultIfEmpty(ulong.MaxValue).Min());
+                if (turns >= Nobody) {
+                    IsUnknown = true;
+                    turns = Elements ?? turns;
+                }
+            }
+            if (turn >= turns) {
                 return;
             }
             way = back;
+            if (turn == 1) {
+                names = way.At.Known.Loosen(start);
+            }
             if (ends.Count > 40) {
                 continue;
             }
@@ -179,7 +215,7 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
             }
             bool Alike(int p) => n > 3 * p && ends[^1].Cycles - ends[^(1 + p)].Cycles is var took && ends[^(1 + p)].Cycles - ends[^(1 + 2 * p)].Cycles == took && ends[^(1 + 2 * p)].Cycles - ends[^(1 + 3 * p)].Cycles == took;
             var period = Enumerable.Range(1, 4).FirstOrDefault(Alike, n >= 32 ? 16 : 0);
-            if (period > 0 && (loop.Turns - turn - 1) / (ulong)period is > 0 and var more) {
+            if (period > 0 && turns > turn + 1 && (turns - turn - 1) / (ulong)period is > 0 and var more) {
                 var took = ends[^1].Cycles - ends[^(1 + period)].Cycles;
                 way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Zen2.Saturated(way.At.Past, more * took);
                 way = way with { Spent = new(way.Spent, 0, 0, ends[^(1 + period)].Spent, more) };
@@ -187,6 +223,39 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
                 ends.AddRange(Enumerable.Repeat(ends[^1], 41));
             }
         }
+    }
+
+    /// <summary>Whether every turn comes to a block: without it, no way leads from the head back to it.</summary>
+    static bool Always(Graph g, Loop loop, int block) {
+        var (seen, waiting) = (new HashSet<int> { block }, new Stack<int>([loop.Head]));
+        while (waiting.TryPop(out var at)) {
+            if (!loop.Blocks.Contains(at) || !seen.Add(at)) {
+                continue;
+            }
+            if (loop.Latches.Contains(at)) {
+                return false;
+            }
+            waiting.Push(g.Blocks[at].Jumps);
+            waiting.Push(g.Blocks[at].Falls);
+        }
+        return true;
+    }
+
+    /// <summary>How many more turns a loop has that started this one with these names, before a test ends it: what each turn adds, from where it began, up to the limit.</summary>
+    static ulong Until(Test test, Dictionary<long, (long Cell, Past First)> names, Known after) {
+        // Each side is a first value and a step; a limit's step is none.
+        (Past First, long Step)? Side(Past p) => !names.TryGetValue(p.Of, out var n) ? (p, 0)
+            : after.Cell(n.Cell) is { } next && next.Of == p.Of ? (n.First with { By = n.First.By + p.By }, next.By) : null;
+        if (Side(test.Compared.Left) is not var (left, up) || Side(test.Compared.Right) is not var (right, down) || left.Of != right.Of) {
+            return ulong.MaxValue;
+        }
+        var (apart, step) = (left.By - right.By, up - down);
+        bool Ends(long turn) => (test.Compared with { Left = new(1, apart + turn * step), Right = new(1, 0) }).Holds(test.Opcode) == test.Leaves;
+        if (Ends(0)) {
+            return 0;
+        }
+        var near = step == 0 ? 0 : -apart / step;
+        return near < 0 ? ulong.MaxValue : new[] { near - 1, near, near + 1 }.Where(t => t > 0 && Ends(t)).Select(t => (ulong)t).DefaultIfEmpty(ulong.MaxValue).Min();
     }
 
     Way Through(Graph g, Block b, Way way, int? line) {
@@ -207,21 +276,30 @@ public sealed class Cost(MachineCode code, Func<External, ulong> imports) {
 
     Way Call(in Instruction step, Way way, int line) {
         if (step.Opcode == 0xE8) {
-            var callee = GraphOf(step.Target);
-            if (known.TryGetValue(step.Target, out var time)) {
-                way.At.Wait(time);
-                return way;
-            }
-            var before = way.At.Cycles;
-            way = Run(callee, way with { Spent = null }, line) with { Spent = way.Spent };
-            if (way.At.Cycles - before > Long) {
-                known[step.Target] = way.At.Cycles - before;
-            }
-            return way;
+            return Into(step.Target, way, line);
         }
         // Through a slot: another module's function, or the platform's, whose time nobody knows.
         var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
+        if (import is { Convention: Convention.Puck } && Others(import) is { } other) {
+            way = other.Into(other.Function(import.Symbol).Offset, way, line);
+            IsUnknown |= other.IsUnknown;
+            return way;
+        }
         way.At.Wait(import is { Convention: Convention.Puck } && imports(import) is var picoseconds ? picoseconds == ulong.MaxValue ? picoseconds : picoseconds / 2000 * 7 + picoseconds % 2000 * 7 / 2000 : 0);
+        return way;
+    }
+
+    Way Into(int offset, Way way, int line) {
+        var key = (offset, way.At.Known.Arguments);
+        if (known.TryGetValue(key, out var time)) {
+            way.At.Wait(time);
+            return way;
+        }
+        var before = way.At.Cycles;
+        way = Run(GraphOf(offset), way with { Spent = null }, line) with { Spent = way.Spent };
+        if (way.At.Cycles - before > Long) {
+            known[key] = way.At.Cycles - before;
+        }
         return way;
     }
 

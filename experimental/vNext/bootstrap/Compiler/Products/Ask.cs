@@ -50,13 +50,14 @@ public sealed partial class ReferencePages {
         }
     }
 
-    readonly Dictionary<(Page, string), Cost> priced = [];
+    readonly Dictionary<(Page, string, ulong?), Cost> priced = [];
 
-    /// <summary>What a function costs where it runs, with the functions it imports: of an interface's, the dearest that implements it.</summary>
-    Cost Priced(Page page, string function) {
-        if (!priced.TryGetValue((page, function), out var cost)) {
-            priced.Add((page, function), cost = new(X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false),
-                e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Max(p => Priced(p, e.Symbol).Time(e.Symbol))));
+    /// <summary>What a function takes where it runs, with the functions it imports: of an interface's, the dearest that implements it. A loop whose count nobody can know is given so many <paramref name="elements"/>.</summary>
+    Cost Priced(Page page, string function, ulong? elements = null) {
+        if (!priced.TryGetValue((page, function, elements), out var cost)) {
+            priced.Add((page, function, elements), cost = new(X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false), _ => 0) {
+                Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol)),
+            });
         }
         return cost;
     }
@@ -89,8 +90,13 @@ public sealed partial class ReferencePages {
                 if (calls.Count > 0) say($"  It calls {string.Join(", ", calls)}.");
                 if (!function.Effect.HasFlag(Pir.Effect.Gpu)) {
                     var cost = made.Priced(n.Page, name!);
-                    var of = n.Page.Syntax.Tree.Source;
-                    say($"  At its longest it takes {Told(cost.Time(name!))} on the Steam Deck, by its machine code (spec/budget.md §2). Its dearest lines:");
+                    var (time, of) = (Told(cost.Time(name!)), n.Page.Syntax.Tree.Source);
+                    if (cost.IsUnknown) {
+                        (cost, var more) = (made.Priced(n.Page, name!, 100), made.Priced(n.Page, name!, 200));
+                        var each = (more.Time(name!) - cost.Time(name!)) / 100;
+                        time = $"{Told(cost.Time(name!) - Math.Min(100 * each, cost.Time(name!)))}, and {Told(each)} for each element,";
+                    }
+                    say($"  At its longest it takes {time} on the Steam Deck, by its machine code (spec/budget.md §2). Its dearest lines:");
                     var lines = cost.Lines(name!);
                     foreach (var line in lines.GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
                         say($"    {line.Time / lines.Values.Sum(),4:P0}  {Where(n.Page, line.At)}  {of.Text[line.At..].Split('\n')[0].TrimEnd()}");

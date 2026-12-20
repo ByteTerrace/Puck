@@ -211,21 +211,21 @@ public sealed class Zen2 {
 
     /// <summary>The cycles that a run has been moved on by, beside which all others count.</summary>
     public ulong Past;
-    long now, retired, fresh = 16;
+    long now, retired;
     int started, order, writes, stores;
     readonly long[] ready = new long[34], ended = new long[Under], wrote = new long[Written], queue = new long[64], busy = new long[Window];
-    /// <summary>What each general register holds, as far as one address can be told from another: something nobody knows, and how far past it.</summary>
-    readonly (long Of, long Past)[] holds = [.. Enumerable.Range(0, 16).Select(r => ((long)r, 0L))];
+    /// <summary>What the registers and the stack hold, by which addresses are told apart.</summary>
+    public Known Known { get; private init; } = new();
     /// <summary>When each was last written, so that two addresses by the same writing are known alike before they are reckoned.</summary>
-    readonly long[] wroteTo = [.. Enumerable.Range(0, 16).Select(r => -1L - r)];
-    readonly record struct Place(long Base, long Index, long At, int Size, (long Base, long Index) By, long Disp);
+    readonly long[] wroteTo = [.. Enumerable.Range(1, 16).Select(r => (long)-r)];
+    readonly record struct Place((long Of, long Index, long At) Where, int Size, (long Base, long Index) By, long Disp);
     readonly (Place Place, long Ready)[] kept = new (Place, long)[Kept];
 
     public Zen2() { }
 
     Zen2(Zen2 o) {
-        (taken, Past, now, retired, fresh, started, order, writes, stores) = (o.taken, o.Past, o.now, o.retired, o.fresh, o.started, o.order, o.writes, o.stores);
-        (ready, ended, wrote, queue, busy, holds, wroteTo, kept) = ([.. o.ready], [.. o.ended], [.. o.wrote], [.. o.queue], [.. o.busy], [.. o.holds], [.. o.wroteTo], [.. o.kept]);
+        (Known, taken, Past, now, retired, started, order, writes, stores) = (o.Known.Copy(), o.taken, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores);
+        (ready, ended, wrote, queue, busy, wroteTo, kept) = ([.. o.ready], [.. o.ended], [.. o.wrote], [.. o.queue], [.. o.busy], [.. o.wroteTo], [.. o.kept]);
     }
 
     public Zen2 Copy() => new(this);
@@ -243,12 +243,13 @@ public sealed class Zen2 {
         for (var r = 0; r < a.ready.Length; r++) {
             a.ready[r] = Math.Max(a.ready[r], apart < long.MaxValue ? b.ready[r] - (long)apart : 0);
         }
+        a.Known.Meet(b.Known);
         return a;
     }
 
     /// <summary>Waits until all is done, and then for what a call runs in so many cycles and returns from.</summary>
     public void Wait(ulong cycles) {
-        holds[4].Past += 8;
+        Known.Return();
         Past = Saturated(Past, cycles);
         (now, started) = (retired, 0);
         Array.Fill(ready, retired);
@@ -356,7 +357,7 @@ public sealed class Zen2 {
         if (i.Map == 0 && i.Opcode == 0x8D) {
             (inputs, reads, stored) = (address, false, false);
         }
-        var place = stack != 0 ? At(4, -1, 1, stack < 0 ? -8 : 0, 8) with { Disp = 0 } : i.Memory ? At(i.Base, i.Index, i.Scale, i.Disp, i.Size) : default;
+        var place = stack != 0 ? new((Known[4].Of, -1, Known[4].By + (stack < 0 ? -8 : 0)), 8, default, 0) : i.Memory ? new(Known.Address(i), i.Size, (i.Base < 0 ? 0 : wroteTo[i.Base], i.Index < 0 ? 0 : wroteTo[i.Index]), i.Disp) : default(Place);
         if (reads) {
             inputs = Math.Max(inputs, Load(place, Math.Max(start, address), i.Scale > 1 || uses.HasFlag(Uses.RegVector), uses.HasFlag(Uses.RegVector)));
         }
@@ -382,11 +383,9 @@ public sealed class Zen2 {
             }
             ready[r] = when;
             if (r < 16) {
-                holds[r] = (fresh++, 0);
                 wroteTo[r] = order;
             }
         }
-        var (was, moved) = (holds[i.Rm], i.Wide && !i.Memory);
         Out(Uses.FirstOut, first, done);
         Out(Uses.RegOut, reg, whole);
         Out(Uses.RmOut, rm, done, i.Memory);
@@ -394,18 +393,7 @@ public sealed class Zen2 {
         Out(Uses.DxOut, 2, whole);
         Out(Uses.CarryOut, Carry, done);
         Out(Uses.FlagsOut, Flags, done);
-        if (i.Map == 0) {
-            if (i.Opcode == 0x8B && moved) {
-                holds[i.Reg] = was;
-            } else if (i.Opcode is 0x81 or 0x83 && moved && i.Extension is 0 or 5) {
-                holds[i.Rm] = (was.Of, was.Past + (i.Extension == 0 ? i.Immediate : -i.Immediate));
-            } else if (i.Opcode == 0x8D && i.Index < 0 && i.Base >= 0) {
-                holds[i.Reg] = (was.Of, was.Past + i.Disp);
-            }
-            if (stack != 0) {
-                holds[4] = (holds[4].Of, holds[4].Past + stack);
-            }
-        }
+        Known.Run(i, uses);
         retired = Math.Max(retired, whole);
         ended[order++ % Under] = retired;
         if (writesWhole) {
@@ -425,12 +413,6 @@ public sealed class Zen2 {
     }
     long taken = -1;
 
-    Place At(int from, int index, int scale, long disp, int size) {
-        var of = from < 0 ? (Of: -1L, Past: 0L) : holds[from];
-        var by = index < 0 ? (Of: -1L, Past: 0L) : holds[index];
-        return new(of.Of, by.Of < 0 ? -1 : by.Of << 4 | (uint)scale, of.Past + disp + by.Past * scale, size, (from < 0 ? 0 : wroteTo[from], index < 0 ? 0 : wroteTo[index]), disp);
-    }
-
     /// <summary>
     /// When a word from memory is there. One that was just stored by the same registers and distance is the stored register itself; by other
     /// ones it comes from the stores under way, and where several of those make it, only after all of them.
@@ -439,10 +421,10 @@ public sealed class Zen2 {
         var at = Free(Loads, from, 1) + (vector ? 7 : slower ? 5 : 4);
         for (var k = stores - 1; k >= Math.Max(0, stores - Kept); k--) {
             var (s, there) = kept[k % Kept];
-            if (s.Base != p.Base || s.Index != p.Index || s.At >= p.At + p.Size || p.At >= s.At + s.Size) {
+            if (s.Where.Of != p.Where.Of || s.Where.Index != p.Where.Index || s.Where.At >= p.Where.At + p.Size || p.Where.At >= s.Where.At + s.Size) {
                 continue;
             }
-            return s.At > p.At || s.At + s.Size < p.At + p.Size ? Math.Max(at, there) + 20 : s.By == p.By && s.Disp == p.Disp && stores - k <= 8 && !vector ? Math.Max(from, there) : Math.Max(at, there + (vector ? 8 : 7));
+            return s.Where.At > p.Where.At || s.Where.At + s.Size < p.Where.At + p.Size ? Math.Max(at, there) + 20 : s.By == p.By && s.Disp == p.Disp && stores - k <= 8 && !vector ? Math.Max(from, there) : Math.Max(at, there + (vector ? 8 : 7));
         }
         return at;
     }
