@@ -27,19 +27,18 @@ They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLM
 | MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` lanes clears them before calling or returning to foreign code |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
-A pointer in this ABI gives no permission to use a bare address in source. The compiler supplies the addresses
-for views, references and tick state. Only raw modules use `ptr` expressions (`lang.md` §5). The composer and
-linker check raw modules against the entry's list. The launcher refuses a raw image in a world before assigning
-any bases (`image.md` §5).
+Views, references and tick state use implicit pointers. See
+[raw modules](lang.md#5-node-and-stub-code) for source restrictions and
+[mapping](image.md#5-the-two-phase-map-hostmap) for enforcement.
 
 ### Entry points
 
 | Export | Signature | Meaning |
 |---|---|---|
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the instance's arena block and `env` is its `TickEnv` |
-| `begin` | `fn(ptr,ptr)->()` | as `tick`, once before the instance's first one |
+| `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#4-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
-| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit. The stub treats 1 as a request for `host.next` and passes 2 back to the selector. Any other number is the process's exit code. The scheduler returns 0, 4 where the game cannot be shown, or 5 where it cannot run at all. The last line it logged says why: for 4 to the player, for 5 to us, and the stub tells the player (release.md §4). |
+| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for display and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
 
 ```
@@ -92,8 +91,7 @@ then each world's k switches in world order, 40 bytes each, ticks > 0 ascending 
 ## 2. Foreign thunks
 
 Generated thunks translate between Puck and foreign calls. Only scalar arguments and results from §4 are supported
-(`ABI03`). Programs, modules importing libraries and platform interface implementations may declare fixed conventions
-and use `host.sym` (`E009`). For portable function pointers use `c`. An image embeds System V and Win64 outbound
+(`ABI03`). For portable function pointers use [`foreign c`](lang.md#foreign-calls). An image embeds System V and Win64 outbound
 thunks and calls through a platform slot with the target in `r11`. Mapping selects Win64 on Windows and System V
 on Linux once per slot. Executables resolve `c` at link time. Inbound `c` bodies are refused (`E008`).
 
@@ -201,10 +199,8 @@ mapped binding is unmapped.
 
 ## Example of a fresh start
 
-For `run`, the signature `fn(ptr,ptr,ptr)->u32` puts the pointers in `rdi`, `rsi` and `rdx`, and the result
-in `rax`. The signature hash is `4f78d4b7905f9961a98662c39514c88c6418f1e09fe60e8236607e812ef7126f`.
-The HostTable ends with `saved` at offset `56 + 8 × 28 = 280`. Its size is 288 bytes and its interface hash is
-`d9d676c79900d861bdda8b153a571ff25a3d3bf64fd68445b8443b27c8c3a718`.
+The `run` signature hash is `4f78d4b7905f9961a98662c39514c88c6418f1e09fe60e8236607e812ef7126f`.
+The HostTable interface hash is `d9d676c79900d861bdda8b153a571ff25a3d3bf64fd68445b8443b27c8c3a718`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
-`03 00 00 00 60 00 00 00 01 00 00 00 00 00 00 00` (version 3, 96 bytes, reason 1, ordinal 0).
+`04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.
