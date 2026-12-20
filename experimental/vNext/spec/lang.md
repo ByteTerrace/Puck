@@ -544,3 +544,8 @@ and build keys unchanged and allow live updates.
 applies only meaning-preserving edits, skipping proposals marked
 `standIn`. With both flags each line describes a remaining diagnostic
 in the edited file. Composer errors retain their format codes.
+
+One mistake is told once, where it is. What rests on it is told after
+it is mended, so an empty list is the only proof that nothing else is
+wrong. `also` lists the other places of the same missing name. A
+`remark` stops nothing.

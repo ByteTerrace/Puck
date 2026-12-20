@@ -237,14 +237,14 @@ public abstract record Ty {
         _ => Leaves,
     };
 
-    /// <summary>The layout of a type that state or a command holds (spec/layout.md §2).</summary>
+    /// <summary>The layout of a type that state or a command holds (spec/layout.md §2). What was refused of a struct is a byte there: its other members are still asked for.</summary>
     public LType ToLayout() => this switch {
         _ when this == Stream => new StreamType(),
         // A layout has the ends alone: two of them are compared, and what one of them was written as may be another number in the other.
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
-        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
+        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no layout"),
     };
@@ -257,7 +257,7 @@ public abstract record Ty {
     public LType InMemory() => this switch {
         Plain { Type.Kind: Kind.Ptr } => LType.Of(Kind.U64),
         View { Count: null } => new StructType([new Field("at", LType.Of(Kind.U64)), new Field("length", LType.Of(Kind.U64))]),
-        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.InMemory())).ToArray()),
+        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.InMemory())).ToArray()),
         Array a => new ArrayType(a.Element.InMemory(), a.Count),
         _ => ToLayout(),
     };
