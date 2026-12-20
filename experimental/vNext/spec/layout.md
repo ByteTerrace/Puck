@@ -71,7 +71,7 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended). An enum without numbers is over `u8`, and its names count up from 0. Enums retire nothing: only older ones have a second list.
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
-An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride. Arrays of arrays count as one array. An array inside such an
+An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride, and a run before it ends where it begins. Arrays of arrays count as one array. An array inside such an
 element is written as it lies there.
 State defaults must pass §8 with streams zero. Genesis seeds them by path (`arithmetic.md` §4).
 For canonical bytes (`LAY99`), visit fields in declaration order and emit each structurally distinct type on its

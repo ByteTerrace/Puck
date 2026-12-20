@@ -83,7 +83,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
     if length(run.text) == 0
         or run.count == 0
         or first + u64(run.count - 1) * u64(run.stride) > u64(v.bytes)
-        or (i > 0 and u64(run.offset) <= end) {
+        or (i > 0 and (u64(run.offset) < end or (u64(run.offset) == end and run.count == 1))) {
       return .default_run
     }
     end = first
