@@ -31,30 +31,6 @@ public static class LocalPlayer {
         return [.. Files.Find(new[] { "node", "std", "os", "gpu" }.Select(d => Path.Combine(home, "src", d))).Select(Read)];
     }
 
-    /// <summary>
-    /// What <paramref name="make"/> makes of the engine's sources, kept in the checkout's <c>out/engine</c> under its build key. It is made again when a source
-    /// or the compiler is another, and when the file is damaged.
-    /// </summary>
-    static byte[][] Kept(string home, string name, Source[] sources, Func<IEnumerable<byte[]>> make) {
-        static Digest Hash(string name, string text) => BuildKey.Source(name, Encoding.UTF8.GetBytes(text));
-        var key = BuildKey.Of(Hash(name, ""), CompilerIdentity.Own, BuildKey.Target, "", sources.Select(s => (s.Path, Hash(s.Path, s.Text))));
-        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(home, "out", "engine")).FullName, name);
-        if (File.Exists(file)) {
-            var had = new ByteReader(File.ReadAllBytes(file), "PLN01", "the kept engine");
-            if (had.Length >= 2 * Digest.Size && had.D("the key") == key && had.D("the hash") == Digest.Of(had.Data[had.Position..])) {
-                var parts = new byte[had.U32("the count")][];
-                for (var i = 0; i < parts.Length; i++) parts[i] = had.Bytes(had.I32("a length"), "a part").ToArray();
-                return parts;
-            }
-        }
-        byte[][] made = [.. make()];
-        var body = new ByteWriter().U32(made.Length);
-        foreach (var part in made) body.U32(part.Length).Bytes(part);
-        var bytes = body.ToArray();
-        Files.Whole(file, new ByteWriter().D(key).D(Digest.Of(bytes)).Bytes(bytes).ToArray());
-        return made;
-    }
-
     // A local store has no server. The stub reads this installed manifest directly, as in a replay.
     public static void Install(string root, Plan node, Plan world, InstallRecord record) {
         void Put(byte[] bytes) => Files.Put(Path.Combine(root, "objects"), bytes);
@@ -88,7 +64,7 @@ public static class LocalPlayer {
         }
     }
 
-    public static int Run(List<string> paths, string output, bool fresh, ulong ticks) {
+    public static int Run(List<string> paths, string output, bool fresh, ulong ticks, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -113,7 +89,7 @@ public static class LocalPlayer {
         var saved = Last(root, record);
         Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "the requested tick would overflow");
         var objects = Path.Combine(root, "objects");
-        var session = new Session();
+        var session = new Session(shelf);
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
         var initial = session.Compile([.. snapshot.Values], true);
         if (initial.All.Count != 0) {
@@ -123,14 +99,14 @@ public static class LocalPlayer {
         var world = initial.Worlds.Single(w => w.World == family);
         // The node's plan is the first of its products.
         var nodeSources = NodeSources(home, ticks != 0);
-        var node = Kept(home, ticks == 0 ? "node" : "node-headless", nodeSources, () => {
-            var made = new Session().Compile(nodeSources, true);
+        var node = shelf.Whole("node", nodeSources, () => {
+            var made = new Session(shelf).Compile(nodeSources, true);
             if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
             return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
         });
         var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
         Source[] stub = [.. StubSources(home).Select(f => Files.Read(home, f))];
-        var program = Kept(home, "launcher", stub, () =>
+        var program = shelf.Whole("launcher", stub, () =>
             Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher) == 0
                 ? [File.ReadAllBytes(launcher)] : throw new IOException("the launcher does not link"))[0];
         Files.Program(launcher, program, !Windows);
@@ -146,9 +122,10 @@ public static class LocalPlayer {
         };
         process.Exited += (_, _) => stop.Cancel();
         if (!process.Start()) throw new IOException("could not start the launcher");
+        shelf.Write();
         if (ticks == 0) {
             session.Accept(world);
-            new Serve(paths, root, Console.WriteLine, session, c => {
+            new Serve(paths, root, Console.WriteLine, shelf, session, c => {
                 if (c.Worlds.Count != 1 || c.Worlds[0].World != family) {
                     Console.Error.WriteLine($"Keep world {family} while playing. The running version is unchanged.");
                     return false;

@@ -10,6 +10,15 @@ namespace Puck.Compiler;
 public static class CompilerIdentity {
     static readonly Lazy<Digest> own = new(() => Of(AppContext.BaseDirectory, typeof(CompilerIdentity).Assembly.GetName().Name!));
 
+    static readonly Lazy<Digest> files = new(() => {
+        var all = new ByteWriter();
+        foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "*.dll").Order(StringComparer.Ordinal)) all.D(Digest.Of(File.ReadAllBytes(file)));
+        return Digest.Of(all.ToArray());
+    });
+
+    /// <summary>The hash of all its files as they lie here. It is found in a tenth of the time, and may be another where the compiler is the same.</summary>
+    public static Digest Files => files.Value;
+
     /// <summary>The running compiler's.</summary>
     public static Digest Own => own.Value;
 

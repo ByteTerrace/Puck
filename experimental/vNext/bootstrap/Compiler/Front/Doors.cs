@@ -25,8 +25,18 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
 
     static Digest Answer(string module, string name, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) =>
         name == Exists ? modules.Contains(module) ? Yes : Digest.Zero
-        : name.EndsWith(Body, StringComparison.Ordinal) ? below?.GetValueOrDefault(module) is not { } p ? Digest.Zero : p.Travels ? p.Bodies[name[..^Body.Length]] : Yes
+        : name.EndsWith(Body, StringComparison.Ordinal) ? Called(module, name[..^Body.Length], imports, below)
         : !imports.TryGetValue(module, out var face) ? Digest.Zero : name == Whole ? face.Hash : face.HashOf(name);
+
+    // Where a body travels, its hash is all that a caller rests on. Where it does not, an image binds to the interface besides. One of a declared interface
+    // has no body before a plan chooses the module.
+    static Digest Called(string module, string function, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct>? below) =>
+        below?.GetValueOrDefault(module) is { } p ? p.Bodies.GetValueOrDefault(function) is var body && p.Travels ? body : Bodies.Hash($"{p.Interface.BindingHash} {body}")
+            : imports.GetValueOrDefault(module)?.BindingHash ?? Digest.Zero;
+
+    /// <summary>The questions that a checked module's calls of others put, with their answers: what its code rests on besides what its check asked.</summary>
+    public static (string Question, Digest Answer)[] Calls(ModuleSymbol of, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>
+        [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, imports, below)))];
 
     void Ask(string module, string name) => asked.TryAdd((module, name), Answer(module, name, imports, modules, below));
 
