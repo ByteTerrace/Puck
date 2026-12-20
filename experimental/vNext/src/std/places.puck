@@ -33,7 +33,7 @@ fn cross(a: unit64x3, b: unit64x3) -> unit64x3 {
 export fn way_out(p: Place, d: unit64x3) -> unit64x3 {
   let q = (p.turn.x, p.turn.y, p.turn.z)
   let side = cross(a = q, b = d)
-  return d + (1 + 1) * (side * p.turn.w + cross(a = q, b = side))
+  return d + 2 * (side * p.turn.w + cross(a = q, b = side))
 }
 
 /// A direction of what holds the thing, as the thing has it.

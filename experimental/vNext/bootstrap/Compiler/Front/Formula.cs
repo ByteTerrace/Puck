@@ -105,10 +105,13 @@ public sealed partial class Checker {
         var text = Text(part);
         var hint = $"{why}. Give a part a name to round it first, such as 'let {name}: {type} = {text}'";
         if (statementStart is { } at && at < part.Start && where != Where.Constant) {
-            return Bad("R016", part, hint, Insert(at, $"let {name}: {type} = {text}\n  "), Replace(part, name));
+            return Bad("R016", part, hint, StandAt(at, $"let {name}: {type} = {text}\n  "), Stand(part, name));
         }
         return Bad("R016", part, hint, Stand(part, Zero(type)));
     }
+
+    static Expr Stored(Expr value) => value is Literal ? value with { Exact = null, LongNumber = null }
+        : value.Exact is null ? value : new Retyped(value.Type, value) { Range = value.Range };
 
     Expr? LongNumber(params Expr[] args) {
         foreach (var e in args) {

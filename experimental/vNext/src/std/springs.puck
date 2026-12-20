@@ -48,9 +48,12 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   var y: unit64 = 0
   for i in 0..19 {
     let part = a * shares[i]
-    let next = part * (x - drag * y)
-    x = 1 - part * y
-    y = next
+    // Keep the series in unit64 steps. The two products can round independently each turn.
+    let resistance = drag * y
+    let motion = part * y
+    let slope = x - resistance
+    y = part * slope
+    x = 1 - motion
   }
   let slope = x - drag * y
   let way = 1 - a * y

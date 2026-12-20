@@ -642,7 +642,8 @@ public sealed partial class Checker {
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
-            return edge.Type.Pir == t.Element && t.IsVector && t.IsFixed ? edge : edge.Type.Pir == t.Element && t.IsVector ? Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range }) : Coerce(edge, value.Type, e.Span);
+            if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
+            return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
         }
         var (low, high) = (Edge(lo), Edge(hi));
         if (low.Type.IsUnknown || high.Type.IsUnknown) {
@@ -784,7 +785,8 @@ public sealed partial class Checker {
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
         var scalar = Plains[name].Pir!;
         if (Flexible(inner)) {
-            return Bind(inner, new Ty.Plain(scalar));
+            var literal = Bind(inner, new Ty.Plain(scalar));
+            return scalar.IsFixed ? Stored(literal) : literal;
         }
         var a = Bind(inner, null);
         if (a.Type.IsUnknown) {
@@ -796,7 +798,7 @@ public sealed partial class Checker {
         var t = a.Type.Pir;
         var to = new Ty.Plain(scalar with { Lanes = t?.Lanes ?? 1 });
         if (to == a.Type) {
-            return a;  // a type's name may also just say the type, where context gives another
+            return scalar.IsFixed ? Stored(a) : a;
         }
         if (a.Type == Ty.Bool && scalar.IsInt) {
             return new Choose(to, a, Constant(to, 1), Constant(to, 0)) { Range = new Range(0, 1) };

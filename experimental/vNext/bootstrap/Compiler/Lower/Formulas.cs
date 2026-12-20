@@ -191,6 +191,19 @@ public sealed partial class Lowering {
             return answer;
         }
 
+        Number Shift(Number n, int shift, bool floor) {
+            if (shift == 0) return n;
+            if (!floor) {
+                var word = shift < 64 || n.High is null ? n.Low : n.High;
+                var odd = Op(Arith.And, Op(Arith.Shr, word, shift - (word == n.Low ? 0 : 64)), 1);
+                n = Sum(Sum(n, Num((BigInteger.One << (shift - 1)) - 1, n.Bits)), Resize(new(As(odd, I64)), n.Bits));
+            }
+            if (n.High is null) return new(Op(Arith.Shr, n.Low, shift));
+            if (shift >= 64) return new(Op(Arith.Shr, n.High, shift - 64));
+            var low = Op(Arith.Or, Op(Arith.Shr, n.Low, shift), Op(Arith.Shl, As(n.High, U64), 64 - shift));
+            return new(low, Op(Arith.Shr, n.High, shift));
+        }
+
         Number Quotient(Number n, Number d, BigInteger? divisor, bool floor) {
             var neg = BelowZero(n);
             if (divisor is null) {
@@ -269,13 +282,18 @@ public sealed partial class Lowering {
                         var rounded = Op(Arith.Shr, Op(Arith.Add, pair, As(bias, I128)), 62);
                         return FixedWord(As(rounded, I64, held ? ConvertOp.Narrow : ConvertOp.Wrap));
                     }
-                    return FixedWord(ShiftToWord(Resize(n, Math.Min(bits, 128)).Low, shift, held));
+                    var answer = ShiftToWord(Resize(n, Math.Min(bits, 128)).Low, shift, held);
+                    if (!held && t.Kind == Kind.Fixed64) {
+                        var range = f.Rounded(scale);
+                        return FixedWord(Emit(v => new Prove(v, answer, range.Low, range.High, false), "rounded", I64));
+                    }
+                    return FixedWord(answer);
                 }
                 n = Scale(n, step.N, bits);
                 Number result;
                 if (root) result = Root(n, step.D);
                 else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, false);
-                else if (floor && shift is > 0 && bits <= 128) result = new(Op(Arith.Shr, n.Low, shift));
+                else if (step.D.IsPowerOfTwo) result = Shift(n, (int)step.D.GetBitLength() - 1, floor);
                 else result = Quotient(n, Num(step.D, bits), step.D, floor);
                 if (t.IsInt) {
                     if (mode == Mode.Sat) {

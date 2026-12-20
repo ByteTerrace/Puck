@@ -860,19 +860,26 @@ public sealed partial class Checker {
     (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, bool product = false) {
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
+        Expr Factor(Syntax s, Ty hint) {
+            // A whole coefficient need not fit the unit interval. It is never stored by itself.
+            if (product && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
+                && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
+                return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
+            return Bind(s, hint);
+        }
         if (left != Bare.Typed && right != Bare.Typed) {
             var type = want ?? Default(left == Bare.Whole && right == Bare.Whole);
             return (Bind(l, type), Bind(r, type));
         }
         if (left != Bare.Typed) {
             var b = Bind(r, want);
-            return (b.Type.IsUnknown ? UnknownValue : Bind(l, Hint(b.Type)), b);
+            return (b.Type.IsUnknown ? UnknownValue : Factor(l, Hint(b.Type)), b);
         }
         // A mixed product already has two factors. Its result cannot tell either factor what its literals mean.
         if (product && right == Bare.Typed) want = null;
         var a = Bind(l, want);
-        if (right != Bare.Typed) return (a, a.Type.IsUnknown ? UnknownValue : Bind(r, Hint(a.Type)));
-        return (a, Bind(r, want ?? Entire(a)));
+        if (right != Bare.Typed) return (a, a.Type.IsUnknown ? UnknownValue : Factor(r, Hint(a.Type)));
+        return (a, Bind(r, product ? want : want ?? Entire(a)));
     }
 
     Expr Binary(Syntax s, Ty? want, Mode mode) {
@@ -1219,6 +1226,13 @@ public sealed partial class Checker {
                 var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(b, out var at)
                     ? Insert(at, "=") : Replace(span, p.Limit(Text(span), e.Range));
                 return Bad("R015", span, $"this value is not proved to fit {p}", fix);
+            }
+            // An assignment's else tests what will actually be stored. Keep it once,
+            // even if the formula reads memory or has more than one lane.
+            if (e.Exact is not null) {
+                var (store, read) = Keep(e);
+                ahead!.Add(store);
+                e = read;
             }
             var lane = p.Lane.Bare;
             for (var i = 0; i < p.Type.Lanes; i++) {
