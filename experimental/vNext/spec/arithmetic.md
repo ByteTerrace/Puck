@@ -30,7 +30,8 @@ Each lane stays exact through sums, products, negation, `abs`, `min`,
 `max`, `clamp`, either arm of `if` and division by a constant.
 Decimal literals allow nine fractional digits. Intermediates including
 rounding must fit 192 bits at the finest shared step, using the largest
-magnitude the ranges permit.
+magnitude the ranges permit, and the number 1 too for `floor` and `round`
+(`R016`).
 
 Round at names (including constants), fields (including extracted lanes),
 arguments, results and indices. Apply RNE, then saturate. A `unit64`
