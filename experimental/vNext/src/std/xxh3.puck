@@ -4,6 +4,7 @@
 /// Use `hash` for one view or `begin`, `update` and `finish` for chunks. Lanes wrap modulo 2^64. The 16 output bytes
 /// are big-endian, as printed by xxh128sum.
 module Xxh3
+import Primes
 
 const most: u32 = 0xFFFFFFFF  // max loop iteration limit
 
@@ -19,6 +20,8 @@ export struct Hash {
   held: [u8; 320]
 }
 
+// XXH3's default secret. Arbitrary bytes, taken from the keys of the FARSH hash (bytes 0 to 127 and 180 to 243 of them), which
+// does not say how they were made.
 const secret: [u8; 192] = [
   0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c, 0xde, 0xd4, 0x6d,
   0xe9, 0x83, 0x90, 0x97, 0xdb, 0x72, 0x40, 0xa4, 0xa4, 0xb7, 0xb3, 0x67, 0x1f, 0xcb, 0x79, 0xe6, 0x4e, 0xcc, 0xc0,
@@ -32,15 +35,29 @@ const secret: [u8; 192] = [
   0xd1, 0x7a, 0xd0, 0x31, 0xce, 0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b,
   0x40, 0x7e
 ]
+
+// xxHash's five 32-bit primes. The first is the greatest up to 2^32 divided by the golden ratio. For the others the
+// specification says only that they mix ones and zeros well.
 const prime32_1: u64 = 0x9e3779b1
 const prime32_2: u64 = 0x85ebca77
 const prime32_3: u64 = 0xc2b2ae3d
-const prime64_1: u64 = 0x9e3779b185ebca87
-const prime64_2: u64 = 0xc2b2ae3d27d4eb4f
-const prime64_3: u64 = 0x165667b19e3779f9
-const prime64_4: u64 = 0x85ebca77c2b2ae63
-const prime64_5: u64 = 0x27d4eb2f165667c5
-const prime_mx1: u64 = 0x165667919e3779f9
+const prime32_4: u64 = 0x27d4eb2f
+const prime32_5: u64 = 0x165667b1
+
+// Each 64-bit prime is the next one after two of them side by side.
+fn paired(high: u64, low: u64) -> u64 {
+  let prime = Primes.next_prime(n = (high << 32) | low) else { return 0 }
+  return prime
+}
+const prime64_1: u64 = paired(high = prime32_1, low = prime32_2)
+const prime64_2: u64 = paired(high = prime32_3, low = prime32_4)
+const prime64_3: u64 = paired(high = prime32_5, low = prime32_1)
+const prime64_4: u64 = paired(high = prime32_2, low = prime32_3)
+const prime64_5: u64 = paired(high = prime32_4, low = prime32_5)
+
+// Multipliers of two final mixes. xxHash gives the first without a word. It is prime64_3 without bit 37, and no prime. The
+// second comes with Pelle Evensen's mix rrmxmx.
+const prime_mx1: u64 = prime64_3 ^ (1 << 37)
 const prime_mx2: u64 = 0x9fb21c651e98df25
 
 // XOR of two consecutive 64-bit secret words.
