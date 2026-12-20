@@ -2,8 +2,6 @@
 module Texts
 import Views
 
-const digits: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
-
 /// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
 
@@ -116,6 +114,7 @@ export fn put_number(w: &Writer, value: u64) {
 /// Appends lowercase hex. On overflow, writes the pairs that fit and sets `w.full` without advancing `w.used`. Does
 /// nothing if `w.used > length(w.to)`.
 export fn put_hex(w: &Writer, bytes: [u8]) {
+  let digits = "0123456789abcdef"
   let to = w.to
   let used = w.used
   var room = to[used..] else { return }
