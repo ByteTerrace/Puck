@@ -117,6 +117,9 @@ public sealed partial class Checker {
             ahead!.Add(store);
             var (there, answer) = Answer(name, maybe);
             Fail(there);
+            if (ending.TryGetValue(e, out var end)) {
+                Learn(answer, end.More, end.End);
+            }
             return answer;
         }
         if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {

@@ -152,7 +152,7 @@ public sealed partial class Checker {
             return args is null || f.Result.IsUnknown || diagnostics.Any ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Told(new Invoke(new Callee.Local(f), args), s);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.End, args);
     }
 
     /// <summary>How many instructions the compiler runs for one constant's call.</summary>
@@ -234,7 +234,32 @@ public sealed partial class Checker {
         }
     }
 
-    Expr Told(Invoke call, Syntax s) {
+    /// <summary>What the answer of a call that may give none ends at, for when it is there.</summary>
+    readonly Dictionary<Expr, (int More, Expr End)> ending = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>A call whose function says what its result ends at: the caller knows it of the view or the number that it gave.</summary>
+    Expr Ending(Invoke call, ResultEnd? said, Seq<Expr> args) {
+        if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null) {
+            return call;
+        }
+        if (call.Type is Ty.Maybe) {
+            ending.Add(call, (end.More, last));
+            return call;
+        }
+        var (store, name) = Keep(call);
+        Learn(name, end.More, last);
+        return After(store, name);
+    }
+
+    /// <summary>The length of a view that a call is given, where that has a name or is known.</summary>
+    static Expr? LengthOf(Expr view) => view switch {
+        { Type: Ty.View { Count: { } n } } => Number(n),
+        Read { Type: Ty.View } r => new Read(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }),
+        Build { Type: Ty.View, Parts: [_, var length] } => length,
+        _ => null,
+    };
+
+    Invoke Told(Invoke call, Syntax s) {
         said[call] = s.Span;
         return call;
     }
@@ -311,7 +336,7 @@ public sealed partial class Checker {
             if (!Effect.Sim.HasFlag(export.Effect)) {
                 current.Beyond ??= (s.Span, $"'{symbol.Name}' does more than compute from what it is given");
             }
-            return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
+            return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
         }
         var host = Bind(left, null);
         if (host.Type != Ty.Host) {

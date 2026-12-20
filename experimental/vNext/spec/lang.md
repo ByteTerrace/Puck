@@ -155,6 +155,8 @@ A read gives the ordinary number with the promised bounds. The compiler proves e
 For fixed numbers and vectors, `a + (b - a) * t` stays between `a` and `b` when `t` lies in `0..=1`.
 When a value might fall outside, write `clamp(value, low, high)` or give the assignment an `else` that leaves (§11).
 The fix keeps a whole index inside its range, as in `turn = min(turn + 1, 3)`. For a fixed range missing only its upper end it suggests `..=`.
+A result can end at a parameter: `fn held(items: [Item], by: u32) -> u64 in 0..length(items)?`. The function proves it once at each `return`, and whoever calls it knows it of the view that they gave,
+so `items[at]` needs no `else` after `let at = held(items = items, by = me) else { ... }`. The result is a `u64`, and so is a parameter that is an end itself, as in `u64 in 0..=n`.
 A read-only view can take elements with a tighter range. Writable views and references require the same bounds.
 Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` and foreign code must uphold the promises they make.
 

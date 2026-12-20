@@ -515,7 +515,8 @@ public sealed partial class Checker {
         }
         if (ResultNode(f.Syntax) is { } r) {
             var maybe = r.Kind == SyntaxKind.MaybeType;
-            f.Result = maybe ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : new Ty.Maybe(Ty.Unknown) : Type(r);
+            var plain = Ended(f, maybe ? r.Nodes[0] : r) ?? Type(maybe ? r.Nodes[0] : r);
+            f.Result = maybe ? new Ty.Maybe(plain) : plain;
             var (returned, span) = maybe ? (((Ty.Maybe)f.Result).Of, r.Nodes[0].Span) : (f.Result, r.Span);
             if (returned.InPlace) {
                 Error("T011", span, $"{returned} contains an array or stream, so it is reached in place and not returned; take a reference to where it goes", Stand(span, "u32"));
@@ -532,6 +533,28 @@ public sealed partial class Checker {
         if (functions.TryAdd(f.Name, f)) {
             module.Functions.Add(f);
         }
+    }
+
+    /// <summary><c>u64 in 0..length(items)</c> and <c>u64 in 0..n</c>: a result that ends at a parameter of its own function. Null where it is any other type.</summary>
+    Ty? Ended(FunctionSymbol f, Syntax s) {
+        if (s.Kind != SyntaxKind.RangedType || s.Nodes is not [var number, var first, var last]) {
+            return null;
+        }
+        var length = last.Kind == SyntaxKind.Invoke && last.Nodes[0].Text == "length" && ArgumentsOf(last) is [_];
+        var named = length ? ArgumentsOf(last)[0].Value : last;
+        var at = named.Kind == SyntaxKind.Name ? f.Parameters.FindIndex(p => p.Name == named.Text) : -1;
+        if (at < 0 || constants.ContainsKey(named.Text)) {
+            return null;
+        }
+        if (Type(number) != Ty.U64 || (length ? f.Parameters[at].Type is not Ty.View { Count: null } : f.Parameters[at].Type != Ty.U64)) {
+            Error("T035", s.Span, $"a result ends at a parameter as a u64, at one that is a u64 itself or at the length of a view [T]; {named.Text} is {f.Parameters[at].Type}", Stand(s.Span, number.Text));
+            return Ty.Unknown;
+        }
+        if (ConstantExpression(first, Ty.U64, "a range end") is not Literal { Type.IsUnknown: false } low) {
+            return Ty.Unknown;
+        }
+        f.End = new((byte)at, length, (byte)(s.Token(TokenKind.Inclusive) is null ? 1 : 0));
+        return low.Range.Low.IsZero ? Ty.U64 : new Ty.Plain(PType.Of(Kind.U64), new Bounds(low.Range.Low, ulong.MaxValue) { Written = $" in {first.Text}.." });
     }
 
     internal static Syntax? ResultNode(Syntax s) =>

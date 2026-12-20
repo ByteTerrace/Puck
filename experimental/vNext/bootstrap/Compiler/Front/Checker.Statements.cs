@@ -1007,6 +1007,22 @@ public sealed partial class Checker {
         return new Branch(over, past, Seq<Statement>.Empty);
     }
 
+    /// <summary>The parameter, or its length, that this function's result ends at.</summary>
+    Expr EndOf(ResultEnd end) => current.Parameters[end.Parameter] is var p && end.Length ? new Read(new Place(p, 1, 1, -1, Ty.U64)) : new Read(Whole(p));
+
+    /// <summary>Whether what another function promises of its answer is what this one does: the same end, or one before it.</summary>
+    bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
+
+    /// <summary>Asks that what a function gives lies before the end that it says.</summary>
+    bool Ends(Expr value, Span span) {
+        if (current.End is not { } end || Proves(value, end.More, EndOf(end))) {
+            return true;
+        }
+        var name = current.Parameters[end.Parameter].Name;
+        Error("R015", span, $"this is not proved to lie {(end.More > 0 ? "before" : "at or before")} {(end.Length ? $"length({name})" : name)}, which '{current.Name}' says of its result; ask with an if first", Stand(span, "0"));
+        return false;
+    }
+
     Statement? Give(Syntax s, Ty result) {
         Expr? value = null;
         if (s.Nodes.Count > 0) {
@@ -1018,13 +1034,17 @@ public sealed partial class Checker {
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
                 var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead ? BindPlace(node, maybe.Of) : null;
-                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe)) {
+                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && (current.End is null || ending.TryGetValue(answer, out var known) && Passes(known))) {
                     var passes = new Leave(answer);  // what it calls may give none, and then so does this
                     said[passes] = node.Span;
                     return passes;
                 }
+                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe)) {
+                    Error("R015", node.Span, $"this call does not say of its answer what '{current.Name}' says of its own; take it out by a let, and ask with an if", Stand(node.Span, "none"));
+                    return null;
+                }
                 var given = Coerce(answer is null or { Type: Ty.Maybe } ? Bind(node, maybe.Of) : answer, maybe.Of, node.Span);
-                if (given.Type.IsUnknown) {
+                if (given.Type.IsUnknown || !Ends(given, node.Span)) {
                     return null;
                 }
                 var gives = new Leave(new Build(maybe, maybe.Of is Ty.View ? new[] { given } : [given, Constant(Ty.Bool, 1)]));
@@ -1041,7 +1061,7 @@ public sealed partial class Checker {
             Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", StandAt(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
-        if (value is { Type.IsUnknown: true }) {
+        if (value is { Type.IsUnknown: true } || value is not null && !Ends(value, s.Nodes[^1].Span)) {
             return null;
         }
         var leave = new Leave(value);
