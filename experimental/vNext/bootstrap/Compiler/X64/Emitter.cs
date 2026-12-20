@@ -573,6 +573,14 @@ public sealed partial class Emitter {
             case Code.Carry:
                 Carry(o);
                 break;
+            case Code.Funnel: {
+                var d = Target(o.Defines[0], Rax);
+                if (Is(o.Uses[1], d) && !Is(o.Uses[0], d)) d = Rax;
+                Into(d, o.Uses[0]);
+                a.ShiftRightDouble(d, Read(o.Uses[1], R11), o.Number);
+                Write(o.Defines[0], d);
+                break;
+            }
             case Code.Arith when o.Kind == Kind.Float32:
                 FloatArith(o);
                 break;

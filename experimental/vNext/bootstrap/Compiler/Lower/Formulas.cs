@@ -394,8 +394,7 @@ public sealed partial class Lowering {
                 if (moduloPair) return FixedWord(RoundedPair(Resize(n, 128).Low, shift, false, false));
                 if (!root && divisor is null && !floor && t.IsFixed && shift is > 64 and < 127 && n.High is not null) {
                     // Once a whole word is discarded, it only breaks ties.
-                    var sticky = Bit(Test(Cmp.Ne, n.Low, Integer(U64, 0)), U64);
-                    return FixedWord(RoundedPair(n.High, shift - 64, !wrap && !f.Rounded(scale).Within(Range.Of(t)), false, sticky: sticky));
+                    return FixedWord(RoundedPair(n.High, shift - 64, !wrap && !f.Rounded(scale).Within(Range.Of(t)), false, sticky: n.Low));
                 }
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
@@ -444,8 +443,9 @@ public sealed partial class Lowering {
         }
 
         Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) {
-            var odd = Op(Arith.And, Op(Arith.Shr, As(pair, U64), shift), 1);
-            if (sticky is not null) odd = Op(Arith.Or, odd, sticky);
+            var bottom = As(pair, U64);
+            var odd = sticky is null ? Op(Arith.And, Op(Arith.Shr, bottom, shift), 1)
+                : Bit(Test(Cmp.Ne, Op(Arith.Or, sticky, Op(Arith.And, bottom, 1L << shift)), Integer(U64, 0)), U64);
             if (parity is not null) odd = Op(Arith.Xor, odd, parity);
             var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
             // A carry out of the pair already puts the answer past the positive end.
