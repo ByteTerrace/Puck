@@ -188,6 +188,9 @@ public sealed partial class Checker {
     }
 
     Expr Expression(Syntax s, Ty? want) {
+        if (shownAs.Count > 0 && s.Kind is SyntaxKind.Select or SyntaxKind.Element && RootOf(s) is { Kind: SyntaxKind.Name } of && Find(of.Text) is { } taken && shownAs.TryGetValue(taken, out var from)) {
+            return Sample(s, s, from) is { } part ? ShownAt(s.Span, s.Span, part) : UnknownValue;
+        }
         switch (s.Kind) {
             case SyntaxKind.Number: return Number(s, want, false);
             case SyntaxKind.Text: return String(s, want);
@@ -201,7 +204,7 @@ public sealed partial class Checker {
             case SyntaxKind.Conditional: return Conditional(s, want);
             case SyntaxKind.Instead: return Instead(s, want);
             case SyntaxKind.Dotted: return Dotted(s, want);
-            case SyntaxKind.Select when want is Ty.Enum known && TypeNamed(s.Nodes[0]) == known && s.Token(TokenKind.Name) is { } shorter:
+            case SyntaxKind.Select when want is Ty.Enum known && TypeNamed(s.Nodes[0]) is Ty.Enum named && (named == known || where == Where.Shader && (named.Name, named.Home) == (known.Name, known.Home)) && s.Token(TokenKind.Name) is { } shorter:
                 diagnostics.Rewrite("T037", source, s.Span, $"this is {known} here, so its name stands alone: .{s.TextOf(shorter)}", Replace(s.Span, $".{s.TextOf(shorter)}"));
                 return ValueOf(known, s.TextOf(shorter), shorter.Span, s.Span);
             case SyntaxKind.Select: return Selected(s);
@@ -455,6 +458,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in functions) { quiet.functions[k] = v; }
         foreach (var (k, v) in externals) { quiet.externals[k] = v; }
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
+        foreach (var (k, v) in shownAs) { quiet.shownAs[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
         return quiet;
@@ -528,6 +532,9 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (shownAs.TryGetValue(v, out var place)) {
+            return ShownAt(span, span, place);
+        }
         if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span);
@@ -544,7 +551,7 @@ public sealed partial class Checker {
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", StandAt(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
         }
-        return v.Type is not Ty.Ref r ? ReadPlace(Whole(v)) : module.Raw ? Remembered(r.Target, new Read(Whole(v)), span) : Through(r.Target, new Read(Whole(v)), false);
+        return v.Type is not Ty.Ref r ? ReadPlace(Whole(v)) : new Read(Whole(v)) { At = span } is var at && module.Raw ? Remembered(r.Target, at, span) : Through(r.Target, at, false);
     }
 
     /// <summary>How far past a variable's name its declared type reaches, so a fix can add a value after it.</summary>
@@ -901,6 +908,15 @@ public sealed partial class Checker {
         return value;
     }
 
+    /// <summary>A reference to the struct that a name holds in a place.</summary>
+    HeldPlace Held(Expr at, Ty.Enum of, Ty.Value name, Span span, string text) {
+        ends = true;
+        return new HeldPlace(new Ty.Ref((Ty.Record)name.Of!), Past(at, of.Placed.Room), of, text, span);
+    }
+
+    /// <summary>Whether the code being checked names what an enum holds, so that such names have to be followed to their end.</summary>
+    bool ends;
+
     // ---- operators
 
     Expr Unary(Syntax s, Ty? want, bool saturate = false) {
@@ -926,6 +942,22 @@ public sealed partial class Checker {
                 }
                 Turned(inner, Uses.Addresses);
                 return new Retyped(new Ty.Ref(target), place.At);
+            }
+            if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
+                if (only) {
+                    return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
+                }
+                if (!kept.Optional) {
+                    return Bad("T026", s.Span, $"{kept} is asked by match: 'match &{inner.Text} {{ ... }}', whose arms name what is there", Stand(s.Span, inner.Text));
+                }
+                if (kept.Some.Of is not Ty.Record there) {
+                    return Bad("T026", s.Span, $"what is there is {kept.Some.Of} and no struct, so take it by its value, and assign '{inner.Text}' whole", Replace(s.Span, inner.Text));
+                }
+                Turned(inner, Uses.Addresses);
+                return Once(m.At, at => new Build(new Ty.Maybe(new Ty.Ref(there)), new Expr[] { Held(at, kept, kept.Some, s.Span, inner.Text), new Comparison(Cmp.Ne, m with { Type = kept.Number, At = at }, Constant(kept.Number, 0)) }));
+            }
+            if (held is { Type: Ty.Enum { Holds: true } }) {
+                return Bad("T026", s.Span, $"'{inner.Text}' lies in no array, so take what it holds by its value, and assign {held.Name} whole", Replace(s.Span, inner.Text));
             }
             if (held is { Type: Ty.Record { InPlace: false } }) {
                 return Bad("T026", s.Span, $"'{inner.Text}' is passed by its value, and a function gives the new one back: {held.Name} = ...; only what lies in an array, or has one in it, is changed where it stands", Stand(s.Span, inner.Text));
@@ -1029,6 +1061,9 @@ public sealed partial class Checker {
             return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode);
         }
         if (CompareOf(op.Kind) is { } cmp) {
+            if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
+                return cmp == Cmp.Ne ? Present(asked) : new Apply(Ty.Bool, UnaryOp.Not, Present(asked));
+            }
             // Two that may be none are compared whole, and so is one with none or with a value.
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(l, r, null));
             return Compared(cmp, a, b, l, r, s);
@@ -1057,6 +1092,13 @@ public sealed partial class Checker {
             return Mismatch(a.Type, b.Type, l, r);
         }
         if (a.Type is Ty.Enum e) {
+            if (((a as Sampled)?.Place ?? (b as Sampled)?.Place)?.Type is Ty.Enum { Holds: true } whole) {
+                // Only the names are at hand, and two of one name may hold different things.
+                var name = (a as Literal ?? b as Literal) is { } said ? whole.Values.First(v => v.Number == said.Range.Low) : null;
+                if (name is not { Of: null }) {
+                    return Bad("T039", s.Span, name is null ? $"a name of {whole} holds something, which this does not compare; ask with match" : $"'{name.Name}' holds {name.Of}; ask with match", Stand(s.Span, "false"));
+                }
+            }
             if (cmp is not (Cmp.Eq or Cmp.Ne)) {
                 return Bad("T007", s.Operator!.Value.Span, $"{e} has no order; compare with == or !=, or compare the numbers, {e.Whole}(...)", Stand(s.Operator!.Value.Span, "=="));
             }
@@ -1315,6 +1357,14 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[0], s.Nodes[1]);
         var first = Opened(BindPlace(l, want));
+        if (first is Sampled { Place: { Type: Ty.Enum { Optional: true } optional } at } asked) {
+            var inside = ShownAt(l.Span, l.Span, Inside(at, optional.Some));
+            if (inside is Sampled { Place: not null }) {
+                return Bad("E007", l.Span, $"this holds {optional.Some.Of}; take it out with 'if let'", Stand(s.Span, "0"));
+            }
+            var instead = inside.Type.IsUnknown ? inside : Behind(() => Coerce(Bind(r, inside.Type), inside.Type, r.Span));
+            return instead.Type.IsUnknown ? UnknownValue : new Choose(inside.Type, Present(asked), inside, instead);
+        }
         if (first.Type is not Ty.Maybe maybe) {
             return first.Type.IsUnknown ? first : Bad("T032", s.Span, "this always has a value, so nothing stands in for it; only what may be none has an else", Replace(s.Span, l.Text));
         }
@@ -1425,6 +1475,9 @@ public sealed partial class Checker {
         }
         if (Same(e.Type, want)) {
             return e;
+        }
+        if (e is Sampled { Place: not null }) {
+            return Bad("E007", span, "a shader asks an enum where it is shown, by match, and passes on only what it made of it", Stand(span, Zero(want)));
         }
         if (Fitted(e, want, span) is { } view) {
             return view;

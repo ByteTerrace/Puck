@@ -108,6 +108,9 @@ public sealed partial class Checker {
 
     /// <summary>A value where an <c>else</c> stands after it: what reads, calls or may have no answer happens now, in the order it is written.</summary>
     Expr Settled(Expr e, Span span) {
+        if (e is Sampled { Place: not null }) {
+            return e;  // a match or a let goes on from its place
+        }
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
@@ -482,13 +485,15 @@ public sealed partial class Checker {
 
     /// <summary>Whether two values of a type are the same where their bytes are, and every byte is one of theirs.</summary>
     static bool Bitwise(Ty type) => type switch {
-        Ty.Array a => Bitwise(a.Element), Ty.Record r => r.Members.All(m => Bitwise(m.Type)) && r.Members.Sum(m => Bytes(m.Type)) == Bytes(r), _ => type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr },
+        Ty.Array a => Bitwise(a.Element), Ty.Record r => r.Members.All(m => Bitwise(m.Type)) && r.Members.Sum(m => Bytes(m.Type)) == Bytes(r),
+        Ty.Enum => true,  // what a name does not use of its room is zero
+        _ => type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr },
     };
 
     static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
 
     /// <summary>Whether a copy of its bytes is as good as it: not a stream, which two would draw from, and no view, whose buffer may end.</summary>
-    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), _ => type != Ty.Stream && type.Held is not null };
+    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type != Ty.Stream && type.Held is not null };
 
     /// <summary>What is copied or compared as a whole where it lies: an array, or a struct that holds one.</summary>
     static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
@@ -554,7 +559,7 @@ public sealed partial class Checker {
             code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
         }
         code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
-        return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0)));
+        return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = (target as MemoryRead)?.Type ?? Entire(target) };
     }
 
     /// <summary><c>a == b</c> and <c>a != b</c> for arrays, by eight bytes.</summary>
