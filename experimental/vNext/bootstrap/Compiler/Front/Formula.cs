@@ -335,7 +335,8 @@ public sealed partial class Checker {
     /// A whole number beside a fixed one as the number that it is, so that <c>speed * i</c> needs no conversion. Both stay as they are where it may be more
     /// than a fixed64 holds, and in a shader, whose numbers round.
     /// </summary>
-    (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null) {
+    /// <param name="asItIs">Whether the sides are sums that are worked out as they are. Before an else one that a fixed64 does not hold goes there.</param>
+    (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null, bool asItIs = false) {
         if (where == Where.Shader || a.Type.Pir is not { } ta || b.Type.Pir is not { } tb || !(ta.IsInt && tb.IsFixed || ta.IsFixed && tb.IsInt)) {
             return (a, b);
         }
@@ -344,7 +345,8 @@ public sealed partial class Checker {
         Expr One(Expr e, PType beside, Span at) {
             var most = BigInteger.One << 47;
             if (!e.Range.IsEmpty && !e.Range.Within(new(1 - most, most - 1))) {
-                return e;
+                if (!asItIs || failing is null || e.Type.Pir!.IsVector) return e;
+                e = Within(e, new(1 - most, most - 1));
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
             var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
