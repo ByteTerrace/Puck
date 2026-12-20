@@ -2,7 +2,7 @@
 module Texts
 import Views
 
-const digits: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+const digits: [u8; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
 
 /// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
@@ -53,12 +53,12 @@ export fn word(r: &Cursor) -> u32? {
 /// Parses `text` as a 1-19 digit unsigned decimal integer without leading zeros (except `"0"`), or returns `none`.
 export fn number(text: [u8]) -> u64? {
   if length(text) == 0 or length(text) > 19 { return none }
-  if length(text) > 1 and text[0] == 48 { return none }
+  if length(text) > 1 and text[0] == '0' { return none }
   var v: u64 = 0
   for i in 0..length(text) {
     let c = text[i]
-    if c < 48 or c > 57 { return none }
-    v = sat(sat(v * 10) + u64(c - 48))
+    if c < '0' or c > '9' { return none }
+    v = sat(sat(v * 10) + u64(c - '0'))
   }
   return v
 }
@@ -106,7 +106,7 @@ export fn put_number(w: &Writer, value: u64) {
   var first: u32 in 0..20 = 0
   for i in 0..20 {
     first = 19 - i
-    text[19 - i] = u8(48 + rest % 10)
+    text[19 - i] = u8('0' + rest % 10)
     rest /= 10
     if rest == 0 { break }
   }

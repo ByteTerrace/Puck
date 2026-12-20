@@ -112,7 +112,7 @@ fn path_units(text: ptr, to: ptr) -> u32 {
   let n = u32(min(units, 1024))
   for i in 0..n bound 1024 {
     let at = to + u64(i) * 2
-    if load(u16, at) == 47 { store(u16, at, 92) }
+    if load(u16, at) == '/' { store(u16, at, '\\') }
   }
   return n
 }
@@ -486,8 +486,8 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   if wide(text = library, to = file, room = 256) == null { return null }
   for i in 0..256 {
     let c = load(u16, file + i * 2)
-    if c == 0 { break }
-    if c == 47 or c == 92 or c == 58 { return null }
+    if c == '\0' { break }
+    if c == '/' or c == '\\' or c == ':' { return null }
   }
   let module_handle = LoadLibraryExW(name = file, file = null, flags = 0x800)
   if module_handle == null { return null }
@@ -502,31 +502,31 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   let units = stack(2048)
   var at: u64 = 0
   for which in 0..1024 {
-    while load(u16, line + at) == 32 or load(u16, line + at) == 9 bound 32768 { at = wrap(at + 2) }
-    if load(u16, line + at) == 0 { return none }
+    while load(u16, line + at) == ' ' or load(u16, line + at) == '\t' bound 32768 { at = wrap(at + 2) }
+    if load(u16, line + at) == '\0' { return none }
     var n: u64 = 0
     var quoted = false
-    while load(u16, line + at) != 0 bound 32768 {
+    while load(u16, line + at) != '\0' bound 32768 {
       var c = load(u16, line + at)
-      if (c == 32 or c == 9) and not quoted { break }
+      if (c == ' ' or c == '\t') and not quoted { break }
       var slashes: u64 = 0
-      while which != 0 and c == 92 bound 32768 {
+      while which != 0 and c == '\\' bound 32768 {
         slashes += 1
         at = wrap(at + 2)
         c = load(u16, line + at)
       }
-      let copies = if c == 34 then slashes / 2 else slashes
+      let copies = if c == '"' then slashes / 2 else slashes
       if which == index {
         for j in 0..copies bound 32768 {
           if n >= 1023 { return to[..] }
-          store(u16, units + n * 2, 92)
+          store(u16, units + n * 2, '\\')
           n += 1
         }
       }
-      if c == 0 or ((c == 32 or c == 9) and not quoted) { break }
+      if c == '\0' or ((c == ' ' or c == '\t') and not quoted) { break }
       at = wrap(at + 2)
-      if c == 34 and slashes % 2 == 0 {
-        if which != 0 and quoted and load(u16, line + at) == 34 {
+      if c == '"' and slashes % 2 == 0 {
+        if which != 0 and quoted and load(u16, line + at) == '"' {
           at = wrap(at + 2)
         } else {
           quoted = not quoted
@@ -540,7 +540,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
       }
     }
     if which == index {
-      store(u16, units + min(n, 1023) * 2, 0)
+      store(u16, units + min(n, 1023) * 2, '\0')
       let bytes = narrow(text = units, to = address(to), room = 1024)
       if bytes == 0 or bytes > 1024 { return to[..] }
       return to[0..bytes - 1]
@@ -614,7 +614,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   var at = quote(line = line, from = 0, text = path)
   var rest = arguments
   while length(rest) > 0 and at < 32766 bound 32768 {
-    store(u8, line + at, 32)
+    store(u8, line + at, ' ')
     at = quote(line = line, from = at + 1, text = address(rest))
     rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
@@ -622,7 +622,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
     release(at = line)
     return none
   }
-  store(u8, line + at, 0)
+  store(u8, line + at, '\0')
   let application = stack(2048)
   let command = line + 32768
   if path_units(text = path, to = application) == 0 or wide(text = line, to = command, room = 32767) == null {
@@ -666,24 +666,24 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 fn quote(line: ptr, from: u64, text: ptr) -> u64 {
   let n = min(Bytes.length(text = text, limit = 4096), 4096)
   if n == 4096 or from > 32765 or from + 2 * n + 2 >= 32766 { return 32766 }
-  store(u8, line + from, 34)
+  store(u8, line + from, '"')
   var at = from + 1
   var slashes: u64 = 0
   for i in 0..n + 1 bound 4097 {
     let c = load(u8, text + i)
-    if c == 34 or c == 0 {
+    if c == '"' or c == '\0' {
       for j in 0..slashes bound 4096 {
-        store(u8, line + at, 92)
+        store(u8, line + at, '\\')
         at = wrap(at + 1)
       }
-      if c == 34 {
-        store(u8, line + at, 92)
+      if c == '"' {
+        store(u8, line + at, '\\')
         at = wrap(at + 1)
       }
     }
-    store(u8, line + at, if c == 0 then 34 else c)
+    store(u8, line + at, if c == '\0' then '"' else c)
     at = wrap(at + 1)
-    slashes = if c == 92 then wrap(slashes + 1) else 0
+    slashes = if c == '\\' then wrap(slashes + 1) else 0
   }
   return at
 }
@@ -838,7 +838,7 @@ fn quit_and_wait() {
   if load(u32, ended) == 0 { let _ = WaitOnAddress(at = ended, compare = compare, size = 4, milliseconds = 10000) }
 }
 
-const session_class: [u16; 10] = [80, 117, 99, 107, 32, 113, 117, 105, 116, 0]         // "Puck quit"
+const session_class: [u16; 10] = ['P', 'u', 'c', 'k', ' ', 'q', 'u', 'i', 't', '\0']
 struct WindowClass {
   style: u32 procedure: ptr extra: [i32; 2] instance: ptr icon: ptr cursor: ptr background: ptr menu: ptr name: ptr
 }

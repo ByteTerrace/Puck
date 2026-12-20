@@ -88,7 +88,7 @@ export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
   Texts.put(w = &w, text = Bytes.given(p = root))
   Texts.put(w = &w, text = after)
   Texts.put_hex(w = &w, bytes = name)
-  out[min(w.used, 1023)] = 0
+  out[min(w.used, 1023)] = '\0'
   return address(out)
 }
 
@@ -433,10 +433,10 @@ fn sync_move(root: ptr, path: ptr) -> bool {
   var at = Bytes.length(text = path, limit = 1024)
   while at > n bound 1024 {
     at -= 1
-    if load(u8, path + at) == 47 {
-      store(u8, path + at, 0)
+    if load(u8, path + at) == '/' {
+      store(u8, path + at, '\0')
       let synced = Os.sync_dir(path = path) or note(what = "fsync directory", path = path)
-      store(u8, path + at, 47)
+      store(u8, path + at, '/')
       if not synced { return false }
     }
   }
