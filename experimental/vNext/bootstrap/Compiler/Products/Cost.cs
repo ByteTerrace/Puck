@@ -11,11 +11,11 @@ namespace Puck.Compiler;
 /// Extrapolates loop times and simulates known calls. Longest joins both arms of unresolved branches and uses full quotient widths.
 /// Usual avoids an arm marked by <see cref="Hints.Seldom"/> when the other is unmarked (e.g. a sum rarely needs a second word)
 /// and uses <see cref="Hints.Quotients"/> widths.
-/// Against the Steam Deck clock (fresh inputs each pass), 202 of 228 functions/formulas match usual within 15%.
-/// Charging the iteration limit puts <c>Wholes.gcd</c> and <c>lcm</c> up to 3× too high.
-/// <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
-/// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare.
-/// Estimates for <c>Rotations.between</c>, <c>about</c>, <c>Headings.between</c> and <c>Vectors.unit2</c>/<c>unit3</c>/<c>unit4</c> were 33%–75% high (unexplained).
+/// Usual takes a loop that only the data ends (<see cref="Turns"/>) for as many turns as it is told, and charges one wrong guess where it ends.
+/// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, <c>gcd</c> and <c>lcm</c> at the
+/// turns of the Deck's cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
+/// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare. A 64-bit quotient of 10 bits is narrower than the Deck's cases of <c>align_down</c> and
+/// <c>ceil_divide</c> (about 30% low).
 /// </remarks>
 public sealed class Cost(MachineCode code) {
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
@@ -24,7 +24,8 @@ public sealed class Cost(MachineCode code) {
     sealed record Block(Instruction[] Steps, Timing[] Forms, Timing[] Usual, int Jumps, int Falls);
     sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
     /// <summary>Unresolved loop-exit branch inside a loop.</summary>
-    readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves);
+    /// <param name="Faults">The way out ends in a fault: the check of the iteration limit, which no usual run takes.</param>
+    readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves, bool Faults);
     sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom);
 
     /// <summary>Path carrying pipeline state, cycle log, and longest flag.</summary>
@@ -52,6 +53,13 @@ public sealed class Cost(MachineCode code) {
     public ulong? Elements { get; init; }
     /// <summary>Stays true if a limit remains ≥ <see cref="Nobody"/> after iteration two or an imported estimator reports an unknown count.</summary>
     public bool IsUnknown { get; private set; }
+
+    /// <summary>Usual turns of a loop whose end only the data decides, as Stein's loop in <c>Wholes.gcd</c>; null charges its limit.</summary>
+    /// <remarks>Such a count belongs to the cases. Measured on the Steam Deck, <c>gcd</c> took 12.6 turns over numbers below 2^20 and 43.7 over any <c>u64</c>,
+    /// against its limit of 64.</remarks>
+    public double? Turns { get; init; }
+    /// <summary>True if the usual estimate met a loop whose end only the data decides (<see cref="Turns"/>).</summary>
+    public bool IsTurned { get; private set; }
 
     /// <summary>Assumed misprediction percentage for unresolved data branches (<see cref="Hints.Guessed"/>) excluding loop exits.</summary>
     /// <remarks>
@@ -187,7 +195,8 @@ public sealed class Cost(MachineCode code) {
             var last = block.Steps[^1];
             var goes = last.IsConditional ? here.At.Known.Flags?.Holds(last.Opcode) : null;
             if (goes is null && within is not null && last.IsConditional && within.Blocks.Contains(block.Jumps) != within.Blocks.Contains(block.Falls) && here.At.Known.Flags is { } flags) {
-                tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps)));
+                var outside = within.Blocks.Contains(block.Jumps) ? block.Falls : block.Jumps;
+                tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps), outside != Returned && g.Blocks[outside].Steps[^1].IsFault));
             }
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;
@@ -214,18 +223,26 @@ public sealed class Cost(MachineCode code) {
     /// <remarks>Once iterations × loop size reaches 448 instructions or 32 iterations pass, extrapolate periods of 1–4 iterations.
     /// From iteration 32, use groups of 16 if no period matches. Leave the last iteration to simulate.</remarks>
     void Turn(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line) {
-        var (ends, turns, names) = (new List<(ulong Cycles, Spent? Spent)>(), loop.Turns, new Dictionary<long, (long Cell, Past First)>());
+        var (ends, turns, names, data) = (new List<(ulong Cycles, Spent? Spent)>(), loop.Turns, new Dictionary<long, (long Cell, Past First)>(), false);
         for (ulong turn = 1; ; turn++) {
             left.Clear();
             var (start, tests) = (way.At.Known.Copy(), new List<Test>());
             if (Walk(g, loop, loop.Head, way, left, line, tests) is not { } back) {
                 return;
             }
+            if (data && turn >= turns) {
+                foreach (var w in left.Values) w.At.Missed();
+            }
             if (turn == 2) {
-                turns = Math.Min(turns, tests.Where(t => Always(g, loop, t.Block)).Select(t => Zen2.Saturated(2, Until(t, names, back.At.Known))).DefaultIfEmpty(ulong.MaxValue).Min());
+                var solved = tests.Where(t => Always(g, loop, t.Block)).Select(t => Zen2.Saturated(2, Until(t, names, back.At.Known))).DefaultIfEmpty(ulong.MaxValue).Min();
+                turns = Math.Min(turns, solved);
                 if (turns >= Nobody) {
                     IsUnknown = true;
                     turns = Elements ?? turns;
+                } else if (!way.Longest && !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, t.Block) && Until(t, names, back.At.Known) != ulong.MaxValue))) {
+                    // Only the data ends this loop: its exit is guessed wrong about once, and its count is that of the cases.
+                    (IsTurned, data) = (true, true);
+                    if (Turns is { } usual) turns = Math.Clamp((ulong)Math.Round(usual), 2, turns);
                 }
             }
             if (turn >= turns) {
@@ -271,6 +288,12 @@ public sealed class Cost(MachineCode code) {
         return true;
     }
 
+    /// <summary>True if a side of the exit test steps by a constant each turn, as a counter does even toward an unknown end.</summary>
+    static bool Counts(Test test, Dictionary<long, (long Cell, Past First)> names, Known after) {
+        bool Steps(Past p) => names.TryGetValue(p.Of, out var n) && after.Cell(n.Cell) is { } next && next.Of == p.Of && next.By != 0;
+        return Steps(test.Compared.Left) || Steps(test.Compared.Right);
+    }
+
     /// <summary>Estimates iterations to exit from iteration two (0 for exit now, <c>ulong.MaxValue</c> if unknown).</summary>
     static ulong Until(Test test, Dictionary<long, (long Cell, Past First)> names, Known after) {
         // Map each operand to (value at iteration 2, step per iteration; 0 if invariant).
@@ -313,6 +336,7 @@ public sealed class Cost(MachineCode code) {
         if (import is { Convention: Convention.Puck } && Others(import) is { } other) {
             way = other.Into(other.Function(import.Symbol).Offset, way, line);
             IsUnknown |= other.IsUnknown;
+            IsTurned |= other.IsTurned;
             return way;
         }
         way.At.Wait(0);

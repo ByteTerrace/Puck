@@ -1508,6 +1508,12 @@ public sealed partial class Checker {
             Lay(name, t.Element, [.. (of.IsSeat ? of.SeatLayout.Hash : default).ToString().Chunk(2).Select(b => new UInt128[] { System.Convert.ToByte(new string(b), 16) })]);
             return;
         }
+        if (s.Kind == SyntaxKind.Text) {
+            Error("T016", s.Span, new($"Table `{name}` cannot be written as text") {
+                Help = $"In a function write `let {name} = {s.Text}`, which can be indexed like a table.",
+            }, Stand(s.Span, $"[{string.Join(", ", Enumerable.Repeat("0", t.Count))}]"));
+            return;
+        }
         var parts = s.Kind is SyntaxKind.List or SyntaxKind.Group ? s.Nodes : [s];
         if (s.Kind != SyntaxKind.List) {
             var (open, close) = s.Kind == SyntaxKind.Group ? (new Span(s.Span.Start, s.Span.Start + 1), new Span(s.Span.End - 1, s.Span.End)) : (Span.At(s.Span.Start), Span.At(s.Span.End));
