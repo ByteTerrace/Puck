@@ -142,6 +142,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         }
     }
 
+    /// <summary>The module that an interface is of, whichever version it has: its name stands behind the magic number.</summary>
+    public static string NameIn(ReadOnlySpan<byte> bytes) {
+        var r = new ByteReader(bytes, "PLN01", "interface") { Position = Magic.Length };
+        return r.Str("module", "PLN99");
+    }
+
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
         Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 9; this is not an interface, or it is from a newer compiler");
