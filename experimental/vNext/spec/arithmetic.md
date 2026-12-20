@@ -121,7 +121,8 @@ Use [unit normalization](#vectors) before passing arbitrary quaternions to
 ## 3. Integers
 
 Signed and unsigned integers have width w of 8, 16, 32, 64 or 128 bits.
-For `add`, `sub` and `mul`, plain requires proof of an exact result
+In a comparison, an index or an end of a slice `+ - * / % >> &` give the exact result, in up to
+128 bits. Elsewhere, for `add`, `sub` and `mul`, plain requires proof of an exact result
 in `[MIN, MAX]` (`FIX06`), `wrap` reduces modulo 2^w and `sat` clamps
 to `[MIN, MAX]`.
 
