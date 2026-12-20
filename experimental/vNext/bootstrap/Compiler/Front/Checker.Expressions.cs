@@ -462,9 +462,13 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    /// <summary>Whether a bare number multiplies what has a type: then the product of it and a unit64 is a fixed64 where one is wanted.</summary>
-    static bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
-        && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && parts.Any(Flexible) && !parts.All(Flexible) || parts.Any(Scales));
+    /// <summary>Whether a bare or a whole number multiplies what has another type: then the product of it and a unit64 is a fixed64 where one is wanted.</summary>
+    bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
+        && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && !parts.All(Flexible) && parts.Any(p => Flexible(p) || Counts(p)) || parts.Any(Scales));
+
+    /// <summary>Whether an expression is a whole number by its names.</summary>
+    bool Counts(Syntax s) => s.Kind == SyntaxKind.Name ? Find(s.Text)?.Type.Pir is { IsInt: true }
+        : Alike(s)?.ToList() is { } parts ? parts.Any(Counts) && parts.All(p => Flexible(p) || Counts(p)) : !Flexible(s) && Own(s)?.Pir is { IsInt: true };
 
     /// <summary>Whether something in an expression is a fixed64, which makes all of it one.</summary>
     bool HoldsFixed64(Syntax s) {
@@ -1170,6 +1174,7 @@ public sealed partial class Checker {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
+        var wanted = want;
         if (!product) want = Shared(want, l, r);
         if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
             var (said, name) = Lengthy(r) ? (l, r) : (r, l);
@@ -1186,6 +1191,9 @@ public sealed partial class Checker {
         Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+            // Beside a whole number 0.5 is none, but a fixed one.
+            if (hint is Ty.Plain { IsWhole: true } && Numbers(s) == Bare.Fraction && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
+                hint = wanted is null ? Ty.Fixed64 : ElementOf(wanted);
             if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
                 && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
                 return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
@@ -1218,7 +1226,7 @@ public sealed partial class Checker {
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             var (a, b) = Pair(l, r, want, arith);
-            return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.Contains(s));
+            return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.Contains(s), arith == Arith.Mul ? want : null);
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1293,6 +1301,8 @@ public sealed partial class Checker {
             }
             (a, b) = (In(a, both), In(b, both));
         }
+        (a, b) = Numbered(a, b, l.Span, r.Span);
+        if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
@@ -1423,7 +1433,7 @@ public sealed partial class Checker {
         };
     }
 
-    Expr Arithmetic(Arith op, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false) {
+    Expr Arithmetic(Arith op, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false, Ty? want = null) {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -1458,6 +1468,10 @@ public sealed partial class Checker {
                 return TooWide(a, b, Range.Arith(op, a.Range, b.Range), all);
             }
             (a, b) = (In(a, both), In(b, both));
+        }
+        if (op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
+            (a, b) = Numbered(a, b, left, right, want);
+            if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         }
         var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
         if ((ta.Element != tb.Element && !(op == Arith.Mul && Types.Mixed(ta, tb))) || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {

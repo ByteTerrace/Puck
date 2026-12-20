@@ -117,6 +117,7 @@ public sealed partial class Lowering {
                 case Form.Read: {
                     var x = One(f.Leaf!);
                     Number Raw(Value v) {
+                        if (v.Type.IsInt) return new(As(v, I64, v.Type.Width < 64 ? ConvertOp.Convert : ConvertOp.Wrap));
                         if (v.Type.Kind == Kind.Fixed32) v = As(v, PType.Fixed64, ConvertOp.Convert);
                         return new(As(v, I64, ConvertOp.Raw));
                     }
@@ -438,7 +439,8 @@ public sealed partial class Lowering {
                 return Emit(v => new Construct(v, elements), "vector", type);
             }
             BigInteger scale = t.IsFixed ? Fixed.Scale(t.Kind) : 1;
-            var step = f.To(root || divisor is not null ? scale * scale : scale);
+            var by = divisor is null ? null : divisor.Exact is { WholeLeaf: not null } whole ? whole : Formula.Stored(divisor);
+            var step = f.To(root || by is { WholeLeaf: null } ? scale * scale : scale);
             var wrap = conversion == ConvertOp.Wrap;
             // In a multiply-add with an integral offset, only the low bit of the
             // offset affects the rounding of the product. Postpone the addition
@@ -473,13 +475,13 @@ public sealed partial class Lowering {
             var unsignedWord = !root && !wrap && !floor && divisor is null && t.Kind == Kind.Fixed64 && step.D.IsPowerOfTwo && step.D.GetBitLength() is > 1 and <= 64
                 && f.EndBits(step) > 64 && f.Bounds.Low >= 0 && f.Bounds.High * step.N + step.D / 2 <= ulong.MaxValue;
             var terms = Numerators(f, fast && !unsignedWord, unsignedPair, unsignedWord ? 64 : moduloPair ? 128 : 0);
-            var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
+            var divisors = by is null ? null : Numerators(by);
             var bits = Size(f.EndBits(step));
             var most = BigInteger.Zero;
-            if (divisor is not null) {
-                var by = Formula.Times(divisor.Range, step.D);
-                bits = Math.Max(bits, Size(Formula.Width(by)));
-                most = BigInteger.Max(BigInteger.Abs(by.Low), BigInteger.Abs(by.High));
+            if (by is not null) {
+                var ends = Formula.Times(by.Bounds, step.D);
+                bits = Math.Max(bits, Size(Formula.Width(ends)));
+                most = BigInteger.Max(BigInteger.Abs(ends.Low), BigInteger.Abs(ends.High));
             }
             Value LaneEnd(int i) {
                 var n = terms[i % terms.Length];

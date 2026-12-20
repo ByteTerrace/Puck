@@ -56,6 +56,11 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         return new(Form.Read, new(1, scale), e.Range, e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);
+
+    /// <summary>A whole number in a formula: the number that it is, of which nothing is rounded.</summary>
+    public static Formula Whole(Expr e) => e is Literal ? Number(e.Range.Low, 1) : new(Form.Read, new(1, 1), e.Range, e);
+    /// <summary>The whole number that this is alone, or null.</summary>
+    public Expr? WholeLeaf => Op == Form.Read && Leaf!.Type.Pir!.IsInt ? Leaf : null;
     public int Lanes => Op switch {
         Form.Number => 1, Form.Read => Leaf!.Type.Pir!.Lanes,
         Form.Vector => Parts.Sum(p => p.Lanes),
@@ -290,14 +295,15 @@ public sealed partial class Checker {
             if (!y.Constant) {
                 // The divisor is stored first. The numerator keeps its denominator to the very end.
                 BigInteger scale = Fixed.Scale(type.Type.Kind);
-                var step = x.To(scale * scale);
-                if (x.EndBits(step) > 192 || Formula.Width(Formula.Times(b.Range, step.D)) > 192)
+                var (under, whole) = y.WholeLeaf is { } count ? (count.Range, true) : (b.Range, false);
+                var step = x.To(whole ? scale : scale * scale);
+                if (x.EndBits(step) > 192 || Formula.Width(Formula.Times(under, step.D)) > 192)
                     return NamePart(left, a.Type, "this quotient needs more than 192 bits");
-                if (x.Bounds.IsEmpty || b.Range.IsEmpty) return value with { Range = Range.Nothing };
+                if (x.Bounds.IsEmpty || under.IsEmpty) return value with { Range = Range.Nothing };
                 var full = Range.Of(type.Type.Element);
-                if (b.Range.Low <= 0 && b.Range.High >= 0) return value with { Range = full };
+                if (under.Low <= 0 && under.High >= 0) return value with { Range = full };
                 var ends = from n in new[] { x.Bounds.Low, x.Bounds.High }
-                           from d in new[] { b.Range.Low, b.Range.High }
+                           from d in new[] { under.Low, under.High }
                            select new Step(step.N, step.D * BigInteger.Abs(d)).Round(n * d.Sign);
                 return value with { Range = new Range(ends.Min(), ends.Max()).Saturate(full) };
             }
@@ -309,6 +315,38 @@ public sealed partial class Checker {
         }
         return b.Exact is not null && (a.Exact is null || y.Bits > x.Bits)
             ? Exact(value, plan, right, b.Type) : Exact(value, plan, left, a.Type);
+    }
+
+    /// <summary>
+    /// A whole number beside a fixed one as the number that it is, so that <c>speed * i</c> needs no conversion. Both stay as they are where it may be more
+    /// than a fixed64 holds, and in a shader, whose numbers round.
+    /// </summary>
+    (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null) {
+        if (where == Where.Shader || a.Type.Pir is not { } ta || b.Type.Pir is not { } tb || !(ta.IsInt && tb.IsFixed || ta.IsFixed && tb.IsInt)) {
+            return (a, b);
+        }
+        return ta.IsInt ? (One(a, tb, left), b) : (a, One(b, ta, right));
+
+        Expr One(Expr e, PType beside, Span at) {
+            var most = BigInteger.One << 47;
+            if (!e.Range.IsEmpty && !e.Range.Within(new(1 - most, most - 1))) {
+                return e;
+            }
+            if (Divides(e)) {
+                var parts = Text(at);
+                return Bad("T001", at, $"this is a quotient of whole numbers, which drops what is left over, beside a {beside.Element}; write fixed64({parts}) if that is meant, or fixed64(...) around its first number", Stand(at, $"fixed64({parts})"));
+            }
+            var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
+            var type = new Ty.Plain(t with { Lanes = e.Type.Pir!.Lanes });
+            var plan = Formula.Whole(e);
+            return (e is Literal ? (Expr)Constant(type.Lane, plan.Rounded(Fixed.Scale(t.Kind)).Saturate(Range.Of(t)).Low) : new Cast(type, ConvertOp.Convert, e)) with {
+                Exact = plan, Range = plan.Rounded(Fixed.Scale(t.Kind)).Saturate(Range.Of(t)),
+            };
+        }
+        // Nobody may miss that 1 / 2 is nothing. Behind a name it was said to be a whole number.
+        static bool Divides(Expr e) => e switch {
+            Operate o => o.Op == Arith.Div || Divides(o.A) || Divides(o.B), Cast c => Divides(c.A), Apply a => Divides(a.A), Sequence q => Divides(q.Then), _ => false,
+        };
     }
 
     // a + (b - a) * t. Recognize only the same repeatable read and test t before rounding.
@@ -332,9 +370,11 @@ public sealed partial class Checker {
         LearnSide(a, b, op);
         LearnSide(b, a, op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op });
         void LearnSide(Expr name, Expr other, Cmp relation) {
+            var whole = name.Exact?.WholeLeaf;
+            name = whole ?? name;
             if (name is not Read) return;
             var f = Formula.Of(other);
-            var step = f.To(Fixed.Scale(name.Type.Pir!.Kind));
+            var step = f.To(whole is null ? Fixed.Scale(name.Type.Pir!.Kind) : 1);
             if (f.Bounds.IsEmpty) {
                 Refine(name, Range.Nothing);
                 return;
