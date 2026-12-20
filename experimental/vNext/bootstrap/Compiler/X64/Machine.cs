@@ -304,7 +304,7 @@ public sealed partial class Selector {
     Kind Unsigned(Value a, Value b) => a.Type.Kind is var kind && !Wide(kind) && kind != Kind.Float32 && Signed(kind) && Bound(a).Low >= 0 && Bound(b).Low >= 0
         ? kind.Size switch { 1 => Kind.U8, 2 => Kind.U16, 4 => Kind.U32, _ => Kind.U64 } : kind;
 
-    /// <summary>A compare's operands, what holds of them and their kind, a constant on the right where there is one. The sign of 128 bits is their upper word's.</summary>
+    /// <summary>A compare's operands, what holds of them and their kind, a constant on the right where there is one. Where a 128-bit constant ends at a whole word the upper words alone decide.</summary>
     (Operand[] Uses, Cmp Cmp, Kind Kind) Compared(Compare c) {
         if (tested.TryGetValue(c.Result.Name, out var packed)) {
             return ([One(packed), Operand.Const(0)], c.Op, packed.Type.Kind);
@@ -317,9 +317,21 @@ public sealed partial class Selector {
             if ((p.Low >= 0 && q.Low >= 0 && p.High <= ulong.MaxValue && q.High <= ulong.MaxValue ? Kind.U64 : p.Within(SignedWord) && q.Within(SignedWord) ? Kind.I64 : kind) is var word && word != kind) {
                 return x[0].IsConstant ? ([y[0], x[0]], Mirrored(c.Op), word) : ([x[0], y[0]], c.Op, word);
             }
+            var op = c.Op;
+            if (x[0].IsConstant && x[1].IsConstant) {
+                (x, y, op) = (y, x, Mirrored(op));
+            }
+            if (op is not (Cmp.Eq or Cmp.Ne) && y[0].IsConstant && y[1].IsConstant) {
+                if (op is Cmp.Gt or Cmp.Le && !(y[0].Constant == ulong.MaxValue && y[1].Constant == (Signed(kind) ? long.MaxValue : ulong.MaxValue))) {
+                    (y, op) = (WideSelector.Constant(new UInt128(y[1].Constant, y[0].Constant) + 1), op == Cmp.Gt ? Cmp.Ge : Cmp.Lt);
+                }
+                if (y[0].Constant == 0 && op is Cmp.Lt or Cmp.Ge) {
+                    return ([x[1], y[1]], op, Signed(kind) ? Kind.I64 : Kind.U64);
+                }
+            }
+            return ([.. x, .. y], op, kind);
         }
-        return kind == Kind.I128 && c.Op is Cmp.Lt or Cmp.Ge && Constant(c.B) == 0 ? ([x[1], Operand.Const(0)], c.Op, Kind.I64)
-            : x[0].IsConstant && x.Length == 1 && kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op), kind) : ([.. x, .. y], c.Op, kind);
+        return x[0].IsConstant && x.Length == 1 && kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op), kind) : ([.. x, .. y], c.Op, kind);
     }
 
     /// <summary>

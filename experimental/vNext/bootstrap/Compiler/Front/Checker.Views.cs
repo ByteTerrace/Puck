@@ -111,6 +111,9 @@ public sealed partial class Checker {
         if (e is Sampled { Place: not null }) {
             return e;  // a match or a let goes on from its place
         }
+        if (e is Beyond beyond) {
+            return beyond with { Wide = Settled(beyond.Wide, span) };
+        }
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
@@ -261,12 +264,25 @@ public sealed partial class Checker {
     // ---- inside
 
     /// <summary>An index, a count or an end as a u64 that is proved not to be less than nothing, under a name where an <c>else</c> will ask about it.</summary>
-    Expr? AsCount(Syntax s) {
+    Expr? AsCount(Syntax s, Edit fix) => AsCount(s, fix, out _);
+
+    /// <summary>The same, and where it was a sum, the sum that a name may stand for now.</summary>
+    Expr? AsCount(Syntax s, Edit fix, out Operate? sum) {
         var e = Unwrapped(() => Bind(s, Ty.U64));
+        var past = e is Beyond;
+        if (e is Beyond beyond) {
+            e = beyond.Wide with { Range = beyond.Range };
+        }
+        // Behind an else it has its name already.
+        var value = e is Read { Place.Root: var root } && ahead is [.., Store { Place.Root: var last, Value: var given }] && last == root ? given : e;
+        while (value is Cast c) {
+            value = c.A;
+        }
+        sum = value is Operate { Mode: Mode.Proved, Op: Arith.Add } o ? o : null;
         if (e.Type.IsUnknown) {
             return null;
         }
-        if (e.Type.Scalar is not { IsInt: true, Width: <= 64 } t) {
+        if (e.Type.Scalar is not { IsInt: true } t || t.Width > 64 && !past) {
             Error("T001", s.Span, $"a view is reached by a whole number of at most 64 bits, and this is {e.Type}", e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
             return null;
         }
@@ -275,11 +291,18 @@ public sealed partial class Checker {
             ahead!.Add(store);
             e = name;
         }
-        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Stand(s.Span, $"max({s.Text}, 0)"))) {
+        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start; {Asks(e)}, or give the let or the assignment an else", fix)) {
             return null;
         }
-        return e.Type == Ty.U64 ? e : e is Literal ? Number(BigInteger.Max(0, e.Range.Low)) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = e.Range.Through(n => BigInteger.Max(0, n)) };
+        var most = (BigInteger)ulong.MaxValue;
+        if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => $"this may be {e.Range.High}, and no view has so many elements; {Asks(e)}, or give the let or the assignment an else", fix)) {
+            return null;
+        }
+        return Counted(e);
     }
+
+    /// <summary>A whole number that is proved to lie in a u64, as one.</summary>
+    static Expr Counted(Expr e) => e is Literal ? Number(BigInteger.Max(0, e.Range.Low)) : In(e with { Range = e.Range.Through(n => BigInteger.Clamp(n, 0, ulong.MaxValue)) }, Ty.U64);
 
     /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
     bool Inside(Expr a, int k, Expr b, string code, Span span, Func<string> problem, Edit fix) {
@@ -333,8 +356,9 @@ public sealed partial class Checker {
             ahead!.Add(v.First);
             v = v with { First = null };
         }
-        if (AsCount(s.Nodes[1]) is not { } i
-            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; {Asks(i)}, or give the let or the assignment an else", Stand(s.Span, Zero(v.Type.Element)))) {
+        var fix = Stand(s.Span, Zero(v.Type.Element));
+        if (AsCount(AsItIs(s.Nodes[1]), fix) is not { } i
+            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; {Asks(i)}, or give the let or the assignment an else", fix)) {
             return UnknownValue;
         }
         return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
@@ -381,12 +405,13 @@ public sealed partial class Checker {
             ahead!.Add(before);
             before = null;
         }
-        if (AsCount(s.Nodes[1]) is not { } a) {
+        var (b, empty) = (v.Length, Stand(s.Span, $"{s.Nodes[0].Text}[0..0]"));
+        if (AsCount(AsItIs(s.Nodes[1]), empty) is not { } a) {
             return UnknownValue;
         }
-        var (b, empty) = (v.Length, Stand(s.Span, $"{s.Nodes[0].Text}[0..0]"));
+        Operate? sum = null;
         if (s.Nodes.Count > 2) {
-            if (AsCount(s.Nodes[2]) is not { } end) {
+            if (AsCount(AsItIs(s.Nodes[2]), empty, out sum) is not { } end) {
                 return UnknownValue;
             }
             b = end;
@@ -395,6 +420,7 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             if (inclusive) {
+                sum = null;
                 b = b is Literal ? Number(b.Range.Low + 1) : new Operate(Ty.U64, Arith.Add, Mode.Proved, b, Number(1)) {
                     Range = b.Range.Through(n => n + 1).Meet(new(0, v.Length.Range.High))
                 };
@@ -410,12 +436,19 @@ public sealed partial class Checker {
         if (!a.Eager) {
             (start, a) = Keep(a);
         }
-        var (low, high) = Linear(begin) is var (x, p) && Linear(b) is var (y, q) && x == y ? (q - p, q - p + a.Range.Low)  // both ends count from one name
+        // Where it would end before it begins, an else has left, and no run comes to what is below 0.
+        var (low, high) = Linear(begin) is var (x, p) && Linear(b) is var (y, q) && x == y ? (BigInteger.Max(0, q - p), q - p + a.Range.Low)  // both ends count from one name
             : (BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Min(b.Range.High, v.Length.Range.High));
         var none = a is Literal { Range.High.IsZero: true };
-        var length = none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
-            : a is Literal from && b is Literal to ? Number(to.Range.Low - from.Range.Low)
-            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) };
+        // From a name to it and a count there are so many, under the count's own name.
+        Expr? Beside(Expr side, Expr count) => Proves(side, 0, begin) && Proves(begin, 0, side) && count.Range.Low >= 0 && Linear(count) is not null ? Counted(count) : null;
+        var many = sum is null ? null : Beside(sum.A, sum.B) ?? Beside(sum.B, sum.A);
+        if (many is not null) {
+            Learn(b, 0, v.Length);
+        }
+        var length = many ?? (none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
+            : a is Literal from && b is Literal to ? Number(BigInteger.Max(0, to.Range.Low - from.Range.Low))
+            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) });
         var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
         return After(before, After(start, part));
     }
@@ -462,7 +495,7 @@ public sealed partial class Checker {
         }
         Node(s.Span, "it says what lies at an address");
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
-        if (at.Type.IsUnknown || AsCount(args[2].Value) is not { } n) {
+        if (at.Type.IsUnknown || AsCount(args[2].Value, Stand(args[2].Value.Span, "0")) is not { } n) {
             return UnknownValue;
         }
         var view = new Ty.View(element, writes);

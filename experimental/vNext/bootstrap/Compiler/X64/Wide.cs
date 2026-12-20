@@ -491,8 +491,7 @@ public sealed partial class Emitter {
         if (o.Cmp is Cmp.Gt or Cmp.Le) {
             (xl, xh, yl, yh) = (yl, yh, xl, xh);
         }
-        Into(Rax, xl);
-        With(Alu.Cmp, Rax, yl);
+        With(Alu.Cmp, Read(xl, Rax), yl);
         Into(Rax, xh);
         With(Alu.Sbb, Rax, yh);
         var less = Selector.Signed(o.Compares) ? Cc.Less : Cc.Below;
