@@ -29,6 +29,7 @@ public static class SourcePrograms {
         bool memory;
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type, bool Mutable)> scope = [];
+        readonly List<(string Name, string Type)> counters = [];
         int next, depth, loops;
         // Variable prefix separating fn-local copies from state fields.
         string own = "";
@@ -222,7 +223,20 @@ public static class SourcePrograms {
             Line("}");
         }
 
+        // Declare a variable that only steps inside loops change, so its range follows from the number of turns.
+        void Counter() {
+            var (name, type) = ($"n{next++}", Pick("u32", "i64", "fixed64"));
+            Line($"var {name}: {type} = {Pick("0", "3")}");
+            scope.Add((name, type, false));
+            counters.Add((name, type));
+        }
+
         void Statement() {
+            if (loops > 0 && counters.Count > 0 && rng.Next(4) == 0) {
+                var (name, type) = counters[rng.Next(counters.Count)];
+                Line($"{name} = {name} {(type == "u32" ? "+" : Pick("+", "-"))} {(type == "fixed64" ? $"clamp({Value(type, 1)}, -1, 2) * {Pick("0.625", "1")}" : Pick("1", "2", $"({Value(type, 1)} & 7)"))}");
+                return;
+            }
             if (asks && depth < 3 && rng.Next(12) == 0) {
                 Kept();
                 return;
@@ -266,6 +280,7 @@ public static class SourcePrograms {
                     break;
                 }
                 case 7: {
+                    if (rng.Next(2) == 0) Counter();
                     var n = $"i{next++}";
                     // With two untyped integer endpoints the counter defaults to u32, or i32 if either is negative (spec/lang.md §4).
                     var signed = rng.Next(4) == 0;
@@ -280,6 +295,7 @@ public static class SourcePrograms {
                     break;
                 }
                 case 8:
+                    if (rng.Next(2) == 0) Counter();
                     Line($"while {Value("bool", 2)}{Bound(rng.Next(1, 6))} {{");
                     loops++;
                     Block(rng.Next(1, 4));
@@ -317,6 +333,7 @@ public static class SourcePrograms {
             for (var i = 0; i < n; i++) Statement();
             depth--;
             scope.RemoveRange(kept, scope.Count - kept);
+            counters.RemoveAll(c => !scope.Exists(v => v.Name == c.Name));
             if (counter is not null) scope.RemoveAll(v => v.Name == counter);
         }
         // Returns step's value and whether any match check set fodd.
@@ -338,6 +355,7 @@ public static class SourcePrograms {
             void Code(string name, params (string Name, string Type)[] holds) {
                 own = name;
                 scope.Clear();
+                counters.Clear();
                 scope.AddRange(holds.Select(h => (name + h.Name, h.Type, true)));
                 for (var i = 0; i < 3; i++) Statement();
             }
@@ -361,6 +379,7 @@ public static class SourcePrograms {
             void Code(string name) {
                 own = name;
                 scope.Clear();
+                counters.Clear();
                 scope.AddRange(fields.Where(f => f.Name != "odd").Select(f => (own + f.Name, f.Type, true)));
                 for (var i = 0; i < 8; i++) Statement();
             }

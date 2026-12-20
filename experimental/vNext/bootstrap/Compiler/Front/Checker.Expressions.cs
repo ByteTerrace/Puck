@@ -24,7 +24,7 @@ sealed partial class Flow {
         }
         f.assigned.UnionWith(assigned);
         f.places = new(places);
-        f.Gains = Gains;
+        (f.Gains, f.Changed) = (Gains, Changed);
         return f;
     }
 
@@ -49,8 +49,11 @@ sealed partial class Flow {
     }
 
     /// <summary>Removes all range and difference constraints for <paramref name="v"/> (for example, inside a loop).</summary>
-    public void Forget(Variable v) {
+    public void Forget(Variable v, bool step = false) {
+        var changed = Changed;
+        Changed = step ? null : changed;
         Drop(v);
+        Changed = changed;
         foreach (var k in ranges.Keys.Where(k => k.Root == v).ToList()) {
             ranges.Remove(k);
         }
@@ -75,7 +78,7 @@ sealed partial class Flow {
             }
         }
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
-        f.Gains = Either(a.Gains, b.Gains);
+        (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
         return f;
     }

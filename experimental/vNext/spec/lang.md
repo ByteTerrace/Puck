@@ -173,7 +173,15 @@ which rounds its ends ([arithmetic §2](arithmetic.md)). A vector has one range 
   whose other way leaves. In `for i in a..b`, `i` lies from the lowest end of `a` to
   below the highest of `b`.
 - Assigning a name ends what was known of it. So does a loop that assigns it, from its
-  start on. Where two ways meet, what both know remains.
+  start on, unless it only counts there. Where two ways meet, what both know remains.
+- A whole or fixed-point name only counts in a loop if each assignment to it in the body
+  has the form `n = n + e`, `n = e + n` or `n = n - e`, `e` does not name `n`, and nothing
+  else there can change it. A call that is given `&state` can change every state field. Where a loop
+  has at most N turns and a turn adds at most `s`, `n` lies within `(N - 1) * s` of its start at
+  the top of the body, and within `N * s` after the loop and in the condition of a `while`.
+  Loops in loops multiply. If a turn of a `for` adds at most 1 to a whole number, `n` keeps its
+  distance to the counter too: from `n = 0`, `to[n]` is proved where `to[i]` is, until `n`
+  changes, and `to[0..n]` after the loop.
 - A number in memory is known like a name, as `own.coins` or `v[i]`, where it is
   written the same way again. That ends where something may write there: a store to the
   same place or through another reference or view, a call that is given something to write,

@@ -1236,7 +1236,7 @@ public sealed partial class Checker {
                     root = root.Nodes[0];
                 }
                 if (Find(root.Text) is { } v) {
-                    flow.Forget(v);
+                    flow.Forget(v, step: Steps(n) is not null);
                 }
                 if (Find(root.Text) is not { Type: Ty.Plain }) {
                     flow.Wrote();
@@ -1257,12 +1257,15 @@ public sealed partial class Checker {
         around = (body.Span.Start, all, turns);
         flow = before.Clone();
         turn = flow.Gains = Flow.None;
+        HashSet<Variable>? changed = following is null ? null : [];
+        flow.Changed = changed;
         following = following is null ? null : [.. following, .. all.Select(a => a.Of)];
         loops++;
         var statements = Statements(body, result);
         loops--;
-        if (following is not null) {
-            gains[(chosen, body.Span.Start)] = (flow.Dead ? turn : Flow.Either(turn, flow.Gains)).ToDictionary(g => g.Key.Name, g => g.Value, StringComparer.Ordinal);
+        if (changed is not null) {
+            before.Changed?.UnionWith(changed);
+            gains[(chosen, body.Span.Start)] = (flow.Dead ? turn : Flow.Either(turn, flow.Gains)).Where(g => !changed.Contains(g.Key)).ToDictionary(g => g.Key.Name, g => g.Value, StringComparer.Ordinal);
         }
         (turn, following, around) = outer;
         before.InDoubt.UnionWith(flow.InDoubt);

@@ -11,6 +11,9 @@ sealed partial class Flow {
     public IReadOnlyDictionary<Variable, Range> Gains { get; set; } = None;
     public static readonly IReadOnlyDictionary<Variable, Range> None = new Dictionary<Variable, Range>();
 
+    /// <summary>In a trial, every variable that the current loop body changes in another way than by a step that the trial follows.</summary>
+    public HashSet<Variable>? Changed { get; set; }
+
     static Range Gained(IReadOnlyDictionary<Variable, Range> gains, Variable v) => gains.TryGetValue(v, out var gain) ? gain : Range.Exactly(0);
 
     public void Gain(Variable v, Range step) =>
@@ -53,7 +56,10 @@ public sealed partial class Checker {
         static bool Names(Syntax s, string name) => s.Kind == SyntaxKind.Name && s.Text == name || s.Nodes.Any(n => Names(n, name));
     }
 
-    /// <summary>Returns the accumulators of a loop and the range of each before it. A variable that <see cref="Havoc"/> would forget for any other reason is none.</summary>
+    /// <summary>
+    /// Returns the accumulators of a loop and the range of each before it. A variable is none if the text assigns it in another form or, for a state field, gives
+    /// <c>&amp;state</c> to a call anywhere. The trial strikes off whatever else changes: it can stop at an error before it comes to a call, and the text cannot name every way.
+    /// </summary>
     List<(Variable Of, Range Start)> Accumulators(Syntax body, Syntax? condition = null) {
         var (found, others, given) = (new HashSet<Variable>(), new HashSet<Variable>(), false);
         void Look(Syntax s) {
@@ -99,7 +105,7 @@ public sealed partial class Checker {
             var added = Added(term, v);
             flow.Gain(v, less ? Range.Arith(Arith.Sub, Range.Exactly(0), added) : added);
         }
-        flow.Forget(v);
+        flow.Forget(v, step: true);
         return true;
     }
 
@@ -114,10 +120,14 @@ public sealed partial class Checker {
         if (!gains.ContainsKey((chosen, body.Span.Start)) && all.Any(a => a.Start != a.Of.Type.Domain)) {
             var trial = Quiet(new Diagnostics());
             (trial.loops, trial.gains, trial.following) = (loops, gains, [.. all.Select(a => a.Of)]);
+            trial.flow.Changed = [];
             if (condition is { } asked) {
                 trial.Narrow(trial.Coerce(trial.Bind(asked, Ty.Bool), Ty.Bool, asked.Span), true);
             }
             trial.Loop(body, result, all, 0);
+            foreach (var v in trial.flow.Changed) {
+                gains[(chosen, body.Span.Start)].Remove(v.Name);
+            }
             // What the trial has not come to, after an error that only a trial finds, could have added anything.
             if (!Met(body)) {
                 gains.Clear();
