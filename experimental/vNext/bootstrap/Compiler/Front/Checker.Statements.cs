@@ -254,9 +254,8 @@ public sealed partial class Checker {
 
     void Introduce(Variable v) {
         Local(v, v.Span);
-        if (Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
-            locals.Add(v.Name, v);
-        }
+        Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span);
+        locals[v.Name] = v;  // where the name was taken too: that is told once, and what follows means this one
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
             leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": float32x{leaf.Lanes}" : ": float32");
     }
@@ -264,6 +263,8 @@ public sealed partial class Checker {
     void Retire(Variable v) {
         if (locals.GetValueOrDefault(v.Name) == v) {
             locals.Remove(v.Name);
+        }
+        if (declared.TryGetValue(v.Name, out var d) && d.Span == v.Span) {
             declared.Remove(v.Name);
         }
     }
@@ -587,7 +588,10 @@ public sealed partial class Checker {
         Expr? value = null;
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
             alone = v.Span;
+            var around = nameless;
+            nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && Flexible(v) ? (called.Span, v) : null;
             value = Bind(v, type);
+            nameless = around;
             if (type is not null) {
                 value = Coerce(value, type, v.Span);
             }
@@ -1118,7 +1122,8 @@ public sealed partial class Checker {
             return null;
         }
         Expr first, end;
-        if (type is null && Flexible(parts[0]) && Flexible(parts[1])) {
+        var bare = type is null && Flexible(parts[0]) && Flexible(parts[1]);
+        if (bare) {
             type = EitherNegative(parts[0], parts[1]) ? Ty.I32 : Ty.U32;
         }
         if (type is null) {
@@ -1190,6 +1195,9 @@ public sealed partial class Checker {
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
+        if (bare) {
+            counters[counter] = n.End;
+        }
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);

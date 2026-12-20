@@ -82,7 +82,7 @@ example {
 
 /// -1, 0 or 1 as the bytes at `a` come before those at `b`, are the same, or come after them. Of two that begin alike
 /// the shorter comes first.
-export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 {
+export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
   for i in 0..min(a_count, b_count) bound most {
     let x = load(u8, a + i)
     let y = load(u8, b + i)
@@ -98,7 +98,7 @@ example {
 }
 
 /// The bytes of a text before its zero; `limit` where none of so many is zero.
-export fn length(text: ptr, limit: u64) -> u64 {
+export fn length(text: ptr, limit: u64) -> u64 in 0..=limit {
   for i in 0..limit bound most {
     if load(u8, text + i) == 0 { return i }
   }
@@ -108,7 +108,7 @@ export fn length(text: ptr, limit: u64) -> u64 {
 /// Writes `text` at `to + at`, with its zero, and gives where that zero lies: the `at` of what comes next. Of a longer
 /// text 65,536 bytes go.
 export fn append(to: ptr, at: u32, text: ptr) -> u64 {
-  let n = min(length(text = text, limit = 65536), 65536)
+  let n = length(text = text, limit = 65536)
   copy(to = to + u64(at), from = text, count = n)
   store(u8, to + u64(at) + n, 0)
   return u64(at) + n
@@ -148,9 +148,9 @@ example {
 }
 
 /// Writes a number's decimal, at most 20 digits and a zero, and gives how many digits.
-export fn decimal(to: ptr, value: u64) -> u64 {
+export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   let scratch = stack(24)
-  var n: u64 = 0
+  var n: u64 in 0..=20 = 0
   var v = value
   for i in 0..20 {
     store(u8, scratch + i, u8(48 + v % 10))

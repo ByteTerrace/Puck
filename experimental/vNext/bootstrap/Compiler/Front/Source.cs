@@ -72,8 +72,8 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, string Pr
     /// <summary>Whether nothing is wrong: what it names may go, and stops nothing.</summary>
     public bool Remark { get; init; }
     const int Listed = 8;
-    /// <summary>The name that is not there, where that is what it says.</summary>
-    string? Missing => Code is "N001" or "N004" or "N010" or "D002" or "T021" or "T033" or "W004" && string.Concat(Source.Slice(Span).TakeWhile(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.')).Split('.')[^1] is var name
+    /// <summary>The name that is not there, where that is what it says, or the item's name that others take.</summary>
+    string? Missing => Code == "N002" && !Problem.Contains(" names a local value ", StringComparison.Ordinal) && !Problem.Contains(" names a parameter", StringComparison.Ordinal) ? Problem : Code is "N001" or "N004" or "N010" or "D002" or "T021" or "T033" or "W004" && string.Concat(Source.Slice(Span).TakeWhile(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.')).Split('.')[^1] is var name
         && (Code is "T033" or "W004" ? Problem.Contains($" has no '{name}'", StringComparison.Ordinal) || Problem.Contains($" has no input '{name}'", StringComparison.Ordinal) : Problem.Contains($"'{name}'", StringComparison.Ordinal) || Problem.Contains($".{name}'", StringComparison.Ordinal)) ? name : null;
 
     /// <summary>What is wrong once for each mistake. A name that one place misses and another misses too is missed once.</summary>
@@ -121,6 +121,14 @@ public sealed class Diagnostics {
             Add(code, source, span, problem, [.. fix.Select(e => e with { StandIn = false })]);
         } else {
             Rewritten[(source, span, code)] = fix;
+        }
+    }
+
+    /// <summary>What is wrong nowhere and is better written in another way that means the same.</summary>
+    internal void Remark(string code, Source source, Span span, string problem, params Edit[] fix) {
+        Rewrite(code, source, span, problem, fix);
+        if (Rewritten is null && all.Count > 0 && all[^1] is { } last && last.Code == code && last.Span == span) {
+            all[^1] = last with { Remark = true };
         }
     }
 

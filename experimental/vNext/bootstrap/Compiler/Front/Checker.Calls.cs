@@ -171,12 +171,13 @@ public sealed partial class Checker {
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
     bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false, IReadOnlyList<string?>? names = null) {
         var args = ArgumentsOf(s);
+        more |= name is "min" or "max";
         if (args.Count == need || (more && args.Count > need)) {
             return true;
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
-        var count = name == "clamp" ? "one or three" : need.ToString();
+        var count = name switch { "clamp" => "one or three", "min" or "max" => "two or more", _ => need.ToString() };
         Error("T018", s.Span, $"'{name}' takes {count} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
@@ -648,6 +649,7 @@ public sealed partial class Checker {
                 return Bad("T019", s.Span, $"{name} needs {allowed}, but this expression gives {value.Type}", Replace(s.Span, $"({first.Text})"));
             }
             case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
+            case "min" or "max" when args.Count > 2: return Unwrapped(() => Least(s, name == "min" ? Arith.Min : Arith.Max, args.Select(a => a.Value).ToArray(), want));
             case "min" or "max": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
@@ -1047,6 +1049,19 @@ public sealed partial class Checker {
         var values = Enumerable.Range(0, type.Type.Lanes).Select(i => BigInteger.Clamp(At(value, i),
             low is null ? full.Low : At(low, i), high is null ? full.High : At(high, i))).ToArray();
         return new Literal(type, values.Select(n => Literals.Bits(t, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
+    }
+
+    /// <summary>The least or the greatest of several, one after the other; what has a type by itself gives it to the bare numbers.</summary>
+    Expr Least(Syntax s, Arith op, Seq<Syntax> of, Ty? want) {
+        want = Shared(want, of);
+        var typed = of.FirstOrDefault(x => !Flexible(x) && !Open(x));
+        var type = typed.Tree is null ? want ?? Alone([.. of]) : Own(typed) is { } own ? ElementOf(own) : want;
+        var values = of.Select(x => Bind(x, Flexible(x) || Open(x) ? type : want)).ToList();
+        var least = values[0];
+        for (var i = 1; i < values.Count && !least.Type.IsUnknown; i++) {
+            least = Least(s, op, least, values[i], of[i - 1], of[i]);
+        }
+        return values.Any(v => v.Type.IsUnknown) ? UnknownValue : least;
     }
 
     Expr Least(Syntax s, Arith op, Expr a, Expr b, Syntax l, Syntax r) {
