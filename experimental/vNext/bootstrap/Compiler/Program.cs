@@ -95,6 +95,7 @@ public static class Program {
             Console.Error.WriteLine($"puckc: there is no '{missing}'");
             return 2;
         }
+        if (args[0] != "format") Ahead.Start();
         try {
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, ticks);
             if (args[0] == "ask") {
