@@ -95,42 +95,43 @@ export fn put(w: &Writer, text: [u8]) {
   w.used = used + length(text)
 }
 
-fn add(w: &Writer, c: u8) {
-  let to = w.to
-  let used = w.used
-  to[used] = c else {
-    w.full = true
-    return
-  }
-  w.used = used + 1
-}
-
 /// Adds the low `count` bytes of a number, the lowest first.
 export fn put_low(w: &Writer, value: u64, count: u32) {
-  for i in 0..min(count, 8) { add(w = &w, c = u8((value >> u64(i * 8)) & 255)) }
+  let bytes = stack([u8; 8])
+  store(u64, bytes, value)
+  put(w = &w, text = bytes[0..min(count, 8)])
 }
 
 /// Adds a number in decimal.
 export fn put_number(w: &Writer, value: u64) {
   let text = stack([u8; 20])
   var rest = value
-  var first: u32 = 0
+  var first: u32 in 0..20 = 0
   for i in 0..20 {
     first = 19 - i
     text[19 - i] = u8(48 + rest % 10)
     rest = rest / 10
     if rest == 0 { break }
   }
-  for i in first..20 { add(w = &w, c = text[i]) }
+  put(w = &w, text = text[first..])
 }
 
-/// Adds bytes in lowercase hex.
+/// Adds bytes in lowercase hex, all of them or none.
 export fn put_hex(w: &Writer, bytes: [u8]) {
+  let to = w.to
+  let used = w.used
+  var room = to[used..] else { return }
   for i in 0..length(bytes) bound Views.most {
+    if length(room) < 2 {
+      w.full = true
+      return
+    }
     let b = bytes[i]
-    add(w = &w, c = digits[b >> 4])
-    add(w = &w, c = digits[b & 15])
+    room[0] = digits[b >> 4]
+    room[1] = digits[b & 15]
+    room = room[2..]
   }
+  w.used = used + length(bytes) * 2
 }
 
 /// All that was put; none where some of it did not fit.
