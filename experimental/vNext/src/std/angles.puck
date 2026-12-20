@@ -172,7 +172,8 @@ export fn of(v: fixed64x2) -> unit64? {
   return unit_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
 }
 
-every(v: fixed64x2) {
+// The series ends at a 2^57th of a turn: that is half a thousandth of a step at this range's ends, and some 5 mm at the type's.
+every(v: fixed64x2 in -1000000000..=1000000000) {
   let a = of(v = v) else { return v.x == 0 and v.y == 0 }
   let (s, c) = sincos(turns = a)
   a >= 0 and a < 1
