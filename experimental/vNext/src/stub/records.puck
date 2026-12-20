@@ -1,6 +1,6 @@
 /// Reads and writes the install record (`spec/release.md` §4), which tracks the active launcher, release manifest, and
 /// installed worlds. Only the selector and the launcher change it, through this module. Stored as two in-place
-/// overwritten copies (install-a and install-b), each with its `number` and a trailing SHA-256 digest, so that an
+/// overwritten copies (install-a and install-b), each with its number and a trailing SHA-256 digest, so that an
 /// interrupted change damages at most one. Raw module because records are copied verbatim to and from disk.
 raw module Records
 import Os
