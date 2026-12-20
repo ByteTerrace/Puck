@@ -84,7 +84,7 @@ public sealed partial class Checker {
                 at = Unwrapped(() => Bind(only.Value, Ty.Ptr));
             }
             return at.Type.IsUnknown || r.IsBroken ? UnknownValue
-                : r.HoldsView ? Bad("T031", s.Span, $"{r} holds a view, and nobody made one at this address; claim([{r}], ...) says that somebody did", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span);
+                : r.HoldsView ? Bad("T031", s.Span, $"{r} contains a view; use claim([{r}], p, n) only if the views at p are valid", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span);
         }
         return RecordValue(s, r);
     }
@@ -112,7 +112,7 @@ public sealed partial class Checker {
         foreach (var (a, i) in args.Select((a, i) => (a, i - skip))) {
             if (names is null || i < 0) {
                 if (a.Name is not null) {
-                    Error("T033", a.Node.Span, names is null ? $"'{callee}' takes its arguments by their places, without names" : "a type stands first, without a name", Replace(a.Node.Span, a.Value.Text));
+                    Error("T033", a.Node.Span, names is null ? $"remove the argument name from this positional call to '{callee}'" : "a type stands first, without a name", Replace(a.Node.Span, a.Value.Text));
                 }
             } else if (a.Name is null) {
                 if (each[names[i]].Any()) {
@@ -120,7 +120,7 @@ public sealed partial class Checker {
                     right = false;
                     break;
                 }
-                diagnostics.Rewrite("T033", source, a.Node.Span, $"this argument of '{callee}' is its '{names[i]}'; a call says so", Insert(a.Node.Span.Start, $"{names[i]} = "));
+                diagnostics.Rewrite("T033", source, a.Node.Span, $"name this argument of '{callee}' with '{names[i]} ='", Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
                 var twice = each[a.Name].Count() > 1;
                 var problem = !names.Contains(a.Name) ? $"'{callee}' has no '{a.Name}'; this argument is its '{names[i]}'"
@@ -228,7 +228,7 @@ public sealed partial class Checker {
             Noted(member.Span, left.Text, name, null, Uses.Calls);
             current.OutsideCalls.Add((symbol, s.Span));
             current.Effect |= export.Effect;
-            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
+            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which requires the host" : null;
             if (export.Effect != Effect.Pure) {
                 current.Beyond ??= (s.Span, $"'{symbol.Name}' is not a pure module function");
             }
@@ -274,7 +274,7 @@ public sealed partial class Checker {
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
         if (r.InPlace) {
-            return Bad("T011", s.Span, $"{r} contains an array or stream, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
+            return Bad("T011", s.Span, $"{r} contains an array or stream; assign its members in state or memory", Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];
         var bad = false;
@@ -658,7 +658,7 @@ public sealed partial class Checker {
         }
         var full = Range.Of(t.Element);
         if (t.IsInt && a.Range.Low == full.Low) {
-            return Bad("R001", inner.Span, $"{t.Element}'s least value has no positive twin, and it is not ruled out", Replace(s.Span, $"sat({s.Text})"));
+            return Bad("R001", inner.Span, $"the absolute value of the smallest {t.Element} does not fit; exclude it or use sat", Replace(s.Span, $"sat({s.Text})"));
         }
         var value = new Apply(a.Type, UnaryOp.Abs, a);
         if (t.IsFloat) return value;

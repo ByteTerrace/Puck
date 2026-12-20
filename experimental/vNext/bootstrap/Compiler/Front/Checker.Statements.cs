@@ -398,7 +398,7 @@ public sealed partial class Checker {
             Error("T011", valueNode!.Value.Span, $"{whole} lives in state or memory; use next on a stream or index an array in place", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
-            Error("T026", valueNode!.Value.Span, $"a var may name another place on another way through the code, and {place} names one for good; keep it by let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
+            Error("T026", valueNode!.Value.Span, $"a {place} must keep referring to the same place; use let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
             value = UnknownValue;
         }
         if (value is { Type: var none } && none == Ty.None) {
@@ -512,11 +512,11 @@ public sealed partial class Checker {
     /// <summary>An assignment to a place in memory, through a reference or a struct over an address.</summary>
     Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
         if (place.Only) {
-            Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            Error("N011", left.Span, $"'{left.Text}' comes from a read-only view; pass a writable view with &[T] to change it", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (place.Type == Ty.Stream) {
-            Error("T011", left.Span, $"{place.Type} lives in place; draw with next or assign individual members", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            Error("T011", left.Span, "a stream advances only through next; give each stream its own field", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
@@ -846,7 +846,7 @@ public sealed partial class Checker {
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
-            const string why = "it has a loop without a bound";
+            const string why = "it can wait indefinitely in an unbounded loop";
             if (where != Where.Function) {
                 Error(where == Where.Shader ? "E003" : "E002", s.Nodes[1].Span, "a tick and a shader always end, so each loop of theirs has a bound", Replace(s.Nodes[1].Span, "bound 64"));
             }
