@@ -8,18 +8,27 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Random formulas over fixed numbers, as source, against <see cref="FormulaJudge"/>: as machine code, in the interpreter with every range the
-/// checker believed put to the value, and worked out by the compiler for a constant. Each formula has a twin, one rewriting away.
+/// Checks fixed-point formula compilation against <see cref="FormulaJudge"/> across native x86-64 code, the PIR
+/// interpreters, and constant folding.
 /// </summary>
+/// <remarks>
+/// Generator: <see cref="Maker"/> builds 25 paired <c>fixed64</c>, <c>unit64</c>, <c>fixed32</c>, <c>bool</c>, and
+/// <c>i64</c> expressions per module within 192 intermediate bits, each paired with an algebraic or <c>let</c> rewrite,
+/// and evaluates 12 inputs including secant-found rounding/comparison boundaries. Judge: <see cref="FormulaJudge"/>
+/// versus native x86-64, <see cref="Lowering.Believed"/> interpreter, inlined PIR interpreter, and compile-time
+/// constants; failures shrink with <see cref="Smallest"/>. Excludes expressions over 192 bits (<c>R016</c>),
+/// unrounded-versus-stored equality (<c>R017</c>), constant-only conditional/rounding subexpressions, loops, state, and
+/// <c>float32</c>.
+/// </remarks>
 public static class FormulaLaws {
-    /// <summary>What every formula may name, in the order its function takes them.</summary>
+    /// <summary>Parameters available to every generated formula, in declaration order.</summary>
     static readonly (string Name, Kind Type, int Lanes)[] Names = [
         ("a", Kind.Fixed64, 1), ("b", Kind.Fixed64, 1), ("d", Kind.Fixed64, 1), ("v", Kind.Fixed64, 2), ("u", Kind.Unit64, 1), ("q", Kind.Unit64, 1), ("s", Kind.Fixed32, 1), ("n", Kind.I32, 1), ("m", Kind.U32, 1)];
 
-    /// <summary>A name's range: its ends as they are stored, and as they are written.</summary>
+    /// <summary>Parameter range: stored raw endpoints and their source annotation.</summary>
     sealed record Span(BigInteger Low, BigInteger High, string Text);
 
-    /// <summary>A function: what it names first, and the formula that it gives. <paramref name="Way"/> is how the result ends.</summary>
+    /// <summary>Generated function: parameter ranges, <c>let</c> bindings, return formula, and return form selector <paramref name="Way"/>.</summary>
     sealed record Case(Span[] Ranges, (string Name, Formula Of)[] Lets, Formula Gives, int Way);
 
     static (BigInteger Low, BigInteger High) Ends(Kind k) => k == Kind.I32 ? (int.MinValue, int.MaxValue) : k == Kind.U32 ? (0, uint.MaxValue) : (FormulaJudge.Least(k), FormulaJudge.Most(k));
@@ -33,11 +42,11 @@ public static class FormulaLaws {
 
     sealed class Maker(Random rng, (string Name, string Text)[] constants) {
         int lets;
-        /// <summary>Whether a type is expected here, which a bare number beside a unit64 takes; else it takes a name's.</summary>
+        /// <summary>Whether contextual typing is active so an untyped literal beside <c>unit64</c> adopts <c>unit64</c>.</summary>
         bool expected;
-        /// <summary>Whether no name of the function has a range.</summary>
+        /// <summary>Whether all parameters use unconstrained full-type ranges.</summary>
         bool free;
-        /// <summary>What the function being made named first, or null.</summary>
+        /// <summary>Reference to the leading <c>let</c> binding, or null.</summary>
         Formula? kept;
 
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
@@ -60,7 +69,7 @@ public static class FormulaLaws {
 
         static bool Typed(Formula f) => f.Shape is Shape.Convert or Shape.FromRaw || f.Shape == Shape.Name && f.Type.IsFixed || f.Text is [>= 'a', ..] || (f.Shape == Shape.If ? f.Of.Skip(1) : f.Of).Any(Typed);
 
-        /// <summary>A formula where nothing around it says its type, so that something in it has to.</summary>
+        /// <summary>Generates a sub-formula without contextual typing so an internal node must supply its type.</summary>
         Formula Alone(Kind k, int lanes, int size) {
             var was = expected;
             expected = false;
@@ -89,16 +98,16 @@ public static class FormulaLaws {
             };
         }
 
-        /// <summary>Whether each whole number stands beside a fixed one that has its type from itself.</summary>
+        /// <summary>Returns whether every integer parameter is paired with an explicitly typed fixed-point operand.</summary>
         public static bool Beside(Formula f) => f.Shape == Shape.Raw && f.Of[0].Type == Kind.Unit64 && All(f.Of[0]).Any(g => g.Shape == Shape.Mul && g.Type == Kind.Unit64 && g.Of.Any(IsWhole)) ? false  // raw wants a fixed64
             : f.Shape is not (Shape.Add or Shape.Sub or Shape.Mul or Shape.Div or Shape.Min or Shape.Max or Shape.Less or Shape.AtMost or Shape.If or Shape.Lanes) ? f.Shape == Shape.Convert || !f.Of.Any(IsWhole)
             : !f.Of.Any(IsWhole) || f.Of.Any(g => g.Type.IsFixed && Typed(g));
         static bool IsWhole(Formula f) => f.Shape == Shape.Name && f.Type.IsInt;
 
-        /// <summary>A formula of about so many parts, with a whole number here and there where a fixed one stands beside it.</summary>
+        /// <summary>Generates a formula of roughly <paramref name="size"/> nodes, mixing integer operands where a typed fixed-point operand is present.</summary>
         public Formula Make(Kind k, int lanes, int size) {
             var f = Parted(k, lanes, size);
-            // A product with a unit64 is a fixed64 where one is wanted, so there the place has to say which.
+            // Multiplying by unit64 yields fixed64 when expected, so skip integer mixing unless context is fixed.
             if (f.Of is [var a, var b] && f.Type == k && (k != Kind.Unit64 || expected || f.Shape != Shape.Mul) && rng.Next(5) == 0) {
                 var n = new Formula(Shape.Name, Kind.I32, 1, [], "n");
                 var m = new Formula(Shape.Name, Kind.U32, 1, [], "m");
@@ -109,7 +118,7 @@ public static class FormulaLaws {
                     return f with { Of = [rng.Next(2) == 0 ? m : n, b] };
                 }
             }
-            // An arm and a lane hold it as a fixed one, and a fixed64 holds each of these.
+            // Branches and vector lanes widen integers to fixed64 when a typed fixed64 sibling is present.
             if (f.Shape is Shape.If or Shape.Lanes && k == Kind.Fixed64 && rng.Next(3) == 0) {
                 var places = Enumerable.Range(0, f.Of.Length).Where(i => f.Of[i] is { Lanes: 1, Type: Kind.Fixed64 } && f.Of.Where((g, j) => j != i).Any(g => g.Type == k && Typed(g))).ToArray();
                 if (places.Length > 0) {
@@ -126,7 +135,7 @@ public static class FormulaLaws {
             }
             var (left, rest) = (rng.Next(1, Math.Max(2, size - 1)), size - 1);
             Formula Any(int of, bool mixes = true) => Make(k, mixes && lanes > 1 && rng.Next(4) == 0 ? 1 : lanes, of);
-            // One side of a broadcast keeps the lanes.
+            // Keep vector lane count when one operand broadcasts a scalar.
             Formula Two(Shape shape) => rng.Next(2) == 0 ? F(shape, k, lanes, Any(left, false), Any(rest - left)) : F(shape, k, lanes, Any(left), Any(rest - left, false));
             switch (rng.Next(20)) {
                 case 17 or 18 or 19: return Twice(k, lanes);
@@ -156,7 +165,7 @@ public static class FormulaLaws {
             }
         }
 
-        /// <summary>A lane of a vector whose others are of another kind: a number, a name or a product.</summary>
+        /// <summary>Generates a vector lane expression mixing literals, variables, and products.</summary>
         Formula Mixed(Kind k) => rng.Next(3) switch { 0 => Literal(k), 1 => Stored(k), _ => F(Shape.Mul, k, 1, Stored(k), Stored(k)) };
 
         Formula Part(Kind k, int lanes) {
@@ -166,7 +175,7 @@ public static class FormulaLaws {
             };
         }
 
-        /// <summary>What says the same part twice, or nearly: there the compiler may know more than the ends of each part tell.</summary>
+        /// <summary>Generates expressions that reuse sub-expressions to exercise correlated range inference.</summary>
         Formula Twice(Kind k, int lanes) {
             var (x, y) = (Part(k, lanes), Part(k, lanes));
             Formula Again(Formula f) => f.Shape == Shape.If ? f with { Of = [rng.Next(2) == 0 ? f.Of[0] : Truth(1), f.Of[1], f.Of[2]] } : rng.Next(4) != 0 ? f : Part(k, lanes);
@@ -185,7 +194,7 @@ public static class FormulaLaws {
                 case 4 when k == Kind.Fixed64 && lanes == 1: return Two(Shape.Mul, Two(Shape.Mul, held, held), Two(Shape.Sub, Lit("3"), Two(Shape.Mul, Lit("2"), held)));
                 case 5 when k == Kind.Fixed64: var odd = (2 * rng.Next(-3, 3)) + 1; return Sum(x, new(Shape.Number, k, 1, [], $"(from_raw({odd}) * 0.5)", new Exact(odd, 131072)));
                 case 6 when lanes == 1: return F(Shape.If, k, 1, F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, x, rng.Next(2) == 0 ? Alone(k, 1, 3) : Two(Shape.Mul, y, Lit("0.1", "0.3"))), 
-                        // An arm that only chooses is worked out before its condition is asked, where what the condition says of x may be false.
+                        // Branchless arms execute before testing the condition, so the condition's range fact may not hold inside them.
                         rng.Next(2) == 0 ? Two(Shape.Mul, x, Lit("1", "0.5")) : Two(One(Shape.Min, Shape.Max), x, Lit("0.3", "0.7", "0.1")), rng.Next(3) == 0 ? Again(x) : Lit("0"));
                 default: return lanes == 1 ? Sum(F(Shape.Mul, k, 1, Stored(k), Stored(k)), Stored(k)) : Sum(Two(Shape.Mul, x, y), Again(x));
             }
@@ -224,9 +233,9 @@ public static class FormulaLaws {
                 return rng.Next(3) == 0 ? F(Shape.Not, Kind.Bool, 1, Truth(size - 1)) : F(One(Shape.And, Shape.Or), Kind.Bool, 1, Truth(size / 2), Truth(size / 2));
             }
             var k = One(Kind.Fixed64, Kind.Fixed64, Kind.Unit64);
-            // Something with a name, so that its type is not asked of two numbers.
+            // Include a named operand so type inference does not depend on two literals alone.
             if (rng.Next(3) == 0) {
-                // Whether a formula is the same as a stored number is refused where it can lie between two steps (R017), so here neither side is stored, or both.
+                // Comparing an unrounded formula with a stored value triggers R017, so match both sides.
                 return rng.Next(2) == 0 ? F(One(Shape.Same, Shape.Other), Kind.Bool, 1, Stored(k), Stored(k))
                     : F(One(Shape.Same, Shape.Other), Kind.Bool, 1, F(Shape.Mul, k, 1, Alone(k, 1, Math.Max(1, size / 2)), Halves(k)), F(Shape.Mul, k, 1, Alone(k, 1, Math.Max(1, size / 2)), Halves(k)));
             }
@@ -280,7 +289,7 @@ public static class FormulaLaws {
         static Formula Folded(Formula f, string name, Formula now) => f.Shape == Shape.Name && f.Text == name ? now : f with { Of = [.. f.Of.Select(g => Folded(g, name, now))] };
         public static IEnumerable<Formula> All(Formula f) => f.Of.SelectMany(All).Prepend(f);
 
-        /// <summary>The same function in other words, and whether the page says that it gives the same.</summary>
+        /// <summary>Generates a rewritten twin and indicates whether the spec guarantees identical results.</summary>
         public (Case Twin, bool Same, string How) Rewritten(Case c) {
             var parts = All(c.Gives).ToArray();
             for (var tries = 0; tries < 40; tries++) {
@@ -320,7 +329,7 @@ public static class FormulaLaws {
 
     static Formula Put(Formula f, Formula was, Formula now) => ReferenceEquals(f, was) ? now : f with { Of = [.. f.Of.Select(g => Put(g, was, now))] };
 
-    /// <summary>The bits that the longest of a function's formulas needs by the page.</summary>
+    /// <summary>Returns the peak intermediate bit width required by the function's formulas.</summary>
     static int Bits(Span[] ranges, (string Name, Formula Of)[] lets, Formula gives) {
         var high = new Dictionary<string, Exact>(StringComparer.Ordinal);
         foreach (var (n, r) in Names.Zip(ranges)) {
@@ -356,7 +365,7 @@ public static class FormulaLaws {
         return (c.Way == 5 ? "" : $"fn f{i}({string.Join(", ", wide)}) -> {t} {{ {body} }} ") + $"export fn g{i}({string.Join(", ", flat)}, lane: u32) -> i64 {{ {first} return {Word(lane)} }}";
     }
 
-    /// <summary>The module of these functions, each on a line of its own, and their answers as constants.</summary>
+    /// <summary>Emits the generated module with one function per line and constant-folded <c>c*</c> checks.</summary>
     static string Source((string Name, string Text)[] constants, IReadOnlyList<Case> cases, IReadOnlyList<BigInteger[]> folded) {
         var text = new StringBuilder($"module Formulas struct Holds {{ x: fixed64 }} fn given(x: fixed64) -> fixed64 {{ return x }} {string.Join(" ", constants.Select(k => $"const {k.Name}: fixed64 = {k.Text}"))} const tilt: unit64 = 0.3 const whole: unit64 = 1 const back: unit64 = -1.5\n");
         for (var i = 0; i < cases.Count; i++) {
@@ -401,7 +410,7 @@ public static class FormulaLaws {
         _ => new BigInteger(rng.NextInt64(long.MinValue, long.MaxValue)) >> rng.Next(64),
     }, of);
 
-    /// <summary>Any arguments; often all at an end, or two whose product ends in exactly half a step.</summary>
+    /// <summary>Samples raw arguments, frequently hitting endpoints or products that land on exact half-step ties.</summary>
     static BigInteger[] Some(Random rng, Case c) {
         var ends = Ends(c);
         BigInteger[] args = [.. ends.Select(e => Any(rng, e))];
@@ -420,7 +429,7 @@ public static class FormulaLaws {
         return args;
     }
 
-    /// <summary>Arguments at a place where the answer turns, or a step beside it: by the secant from any, along one of them.</summary>
+    /// <summary>Uses up to three secant steps to move an argument onto or next to a rounding or comparison boundary.</summary>
     static BigInteger[] Turning(Random rng, Case c, BigInteger[] args) {
         var ends = Ends(c);
         var said = Said(c);
@@ -457,7 +466,7 @@ public static class FormulaLaws {
 
     // ---- the law
 
-    /// <summary>What is wrong with one function at these arguments, by its kind and in words, or null; the kind is what a smaller one has to share.</summary>
+    /// <summary>Checks one function at <paramref name="args"/>, returning the failure category (preserved during shrinking) and detail, or null.</summary>
     static (string Kind, string Words)? Wrong((string, string)[] constants, Case c, BigInteger[] args) {
         Compiled made;
         try {
@@ -479,8 +488,8 @@ public static class FormulaLaws {
     }
 
     /// <summary>
-    /// The compiled module, four ways. What the processor runs is interpreted too, where each Prove is put to its value: an arm that is worked out
-    /// before its condition is asked may say nothing of it, and only there that shows.
+    /// Runs the compiled module across native x86-64, constant folding, the <see cref="Lowering.Believed"/> interpreter,
+    /// and the post-inlining PIR interpreter to catch speculative arms that violate a <c>Prove</c>.
     /// </summary>
     sealed class Ran : IDisposable {
         readonly Native native;
@@ -513,7 +522,7 @@ public static class FormulaLaws {
         public void Dispose() => native.Dispose();
     }
 
-    /// <summary>Whether what the language asks to be proved still is, so that shrinking makes no other mistake than the one it follows.</summary>
+    /// <summary>Returns whether required proof preconditions still hold so shrinking preserves the original failure.</summary>
     static bool Guarded(Formula f) => Asked(f) && f.Shape switch {
         Shape.Root => f.Of[0] is { Shape: Shape.Abs } or { Shape: Shape.Max, Of: [_, { Shape: Shape.Number, Worth.N.Sign: >= 0 }] } || Square(f.Of[0]) || (f.Of[0].Shape == Shape.Add && f.Of[0].Of.All(Square)),
         Shape.Div => f.Of[1] is { Text: "d" or "m" } or { Shape: Shape.Max or Shape.Min, Of: [_, { Shape: Shape.Number, Worth.N.IsZero: false }] } or { Shape: Shape.Add, Of: [{ Shape: Shape.Abs }, { Shape: Shape.Number, Worth.N.IsZero: false }] } or { Shape: Shape.Number, Worth.N.IsZero: false },
@@ -522,11 +531,11 @@ public static class FormulaLaws {
         Shape.Clamp => f.Of[1].Constant(0) && f.Of[2].Constant(0) && f.Of[1].Worth.Compare(f.Of[2].Worth) < 0,
         _ => true,
     };
-    /// <summary>Not whether what rounds or chooses is still a number where it names nothing, of which spec/arithmetic.md says nothing.</summary>
+    /// <summary>Excludes constant-only rounding or conditional nodes, which <c>spec/arithmetic.md</c> does not specify.</summary>
     static bool Asked(Formula f) => !(f.Shape is Shape.If or >= Shape.Root && Enumerable.Range(0, f.Lanes).Any(f.Constant));
     static bool Square(Formula f) => f is { Shape: Shape.Mul, Of: [{ Shape: Shape.Name } x, { Shape: Shape.Name } y] } && x.Text == y.Text;
 
-    /// <summary>The smallest function, and the simplest arguments, at which the same is wrong.</summary>
+    /// <summary>Shrinks a failing function and its raw arguments while keeping the same failure category.</summary>
     static (Case, BigInteger[], string) Smallest((string, string)[] constants, Case c, BigInteger[] args, (string Kind, string Words) wrong) {
         bool Still(Case next, BigInteger[] at) {
             if (!Maker.All(next.Gives).Concat(next.Lets.SelectMany(l => Maker.All(l.Of))).All(g => Guarded(g) && Maker.Beside(g)) || Wrong(constants, next, at) is not { } w || w.Kind != wrong.Kind) {
@@ -601,7 +610,7 @@ public static class FormulaLaws {
 
     public static void Formulas() => Check(Random.Shared.Next(1_000_000), 1);
 
-    /// <summary>The functions of a module, each with its twin.</summary>
+    /// <summary>Number of original-plus-twin function pairs generated per module.</summary>
     const int Pairs = 25;
 
     public static void Check(int seed, int modules) {
@@ -662,7 +671,7 @@ public static class FormulaLaws {
                     }
                     if (i % 2 == 1 && twins[i / 2] is var (same, how) && how != "refused") {
                         var was = Judge(cases[i - 1], args).Right;
-                        Assert.True(!same || was.SequenceEqual(right), $"seed {seed}: {how} should change nothing, and the judge says it does:\n{Print(cases[i - 1], 0)}\n{Print(cases[i], 1)}\n{string.Join(", ", args)}");
+                        Assert.True(!same || was.SequenceEqual(right), $"seed {seed}: spec-preserving rewrite '{how}' changed FormulaJudge result:\n{Print(cases[i - 1], 0)}\n{Print(cases[i], 1)}\n{string.Join(", ", args)}");
                         if (!same) {
                             lets++;
                             moved += was.SequenceEqual(right) ? 0 : 1;
@@ -677,7 +686,7 @@ public static class FormulaLaws {
         for (var m = 0; m < modules; m += 10) {
             GenericLaws.Bits(several, seed);
         }
-        Assert.True(refused <= 2 + (Pairs * modules / 10), $"seed {seed}: {refused} of {2 * Pairs * modules} formulas are refused as too long");
-        Console.WriteLine($"front/formulas: seed {seed}, {asked} answers as the page has them; {refused} of {2 * Pairs * modules} formulas too long; a let moved {moved} of {lets} answers, {far} by more than a step");
+        Assert.True(refused <= 2 + (Pairs * modules / 10), $"seed {seed}: {refused} of {2 * Pairs * modules} formulas rejected as too wide (R016/R017)");
+        Console.WriteLine($"front/formulas: seed {seed}, {asked} checks matched FormulaJudge; {refused} of {2 * Pairs * modules} rejected (R016/R017); let-binding changed {moved} of {lets} results ({far} by >1 step)");
     }
 }

@@ -6,33 +6,33 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Random ticks in the language itself, each calling a fn made the same way. Most do not check as written; the compiler's
-// own fixes make them check, and then every proof it carried into PIR is put to the interpreter, which refuses a false one
-// (a divisor that is zero, a plain sum past its type, an index past its table), and the emitted code must leave the same state.
-// Beside each goes node code of the same making over the module's own state, which keeps arrays of structs and numbers and reaches them by index.
-// A second module exports an enum, a set, a struct, constants and two functions, which the first names and calls (spec/lang.md §10).
-// What each match does is asked again with ==, and an answer that differs is left in the state as odd.
+// Differential law for random two-module .puck programs (Kit and Fuzz, spec/lang.md §10).
+// Generator: Generator builds ticks, raw-struct node functions, and array-walking node functions, then applies
+// Diagnostics.Apply iteratively (up to 80 rounds) until they compile. Judge: PIR Interpreter (linked, inlined, and
+// Lowering.Believed) versus native x86-64 code (un-inlined and inlined) over 6 initial states, plus odd == 0 verifying
+// match arms and enum payloads against ==. Excludes shaders/floats, dynamic views/slices, world/node composition,
+// migrations, and programs whose edits fail to converge.
 public static class SourcePrograms {
-    // An enum or a set a program declares: the whole type it counts in, its names' numbers, and whether the source says them.
+    // Enum or flag set definition: underlying integer type, variant/flag values, and whether explicitly numbered.
     sealed record Names(string Whole, (string Name, BigInteger Number)[] Values, bool Said = true);
 
     sealed class Generator(Random rng, bool walks) {
         static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
         static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed64", "fixed64", "fixed32", "bool", "fixed64x2", "u64x4", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
-        // The enums and the set by name: Phase is the module's own, and the others its neighbour's.
+        // Enums and flag set by name: Phase is local to Fuzz; Hue and Mask live in Kit.
         public Dictionary<string, Names> Named { get; } = [];
-        // Whether the code being written is the neighbour's, which names its own types bare and knows no others.
+        // True while generating Kit, which refers to its own declarations unqualified.
         bool kit;
-        // Whether the code being written keeps what is odd about its matches.
+        // True when generated matches assert their chosen arm against == into odd.
         bool asks;
-        // Whether it is node code, over a struct in memory with arrays in it, and not a tick over state.
+        // True for raw node code operating on a pointer-backed Room struct instead of simulation state.
         readonly bool node = !walks && rng.Next(3) == 0;
-        // Whether the code being written has the struct's address.
+        // True when pointer parameter p is in scope.
         bool memory;
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type, bool Mutable)> scope = [];
         int next, depth, loops;
-        // What the names that stand throughout begin with: a fn's are not the state's.
+        // Variable prefix separating fn-local copies from state fields.
         string own = "";
         const int Items = 8, Numbers = 16;
         const string Arrays = "items: [Item; 8] = 0\n  words: [u64; 16] = 0\n  bytes: [u8; 16] = 0";
@@ -40,13 +40,13 @@ public static class SourcePrograms {
 
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
-        // A type or a constant as the code being written names it.
+        // Qualify symbols imported from Kit when emitting Fuzz.
         string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" or "hue_of" or "Case" or "same" or "again" ? "Kit." + name : name;
 
         static BigInteger Low(string whole) => Int.MinOf(Kinds.Named(whole)!.Value);
         static BigInteger High(string whole) => Int.MaxOf(Kinds.Named(whole)!.Value);
 
-        // Names with distinct numbers: some in a row, some the ends of the type, and some anywhere.
+        // Distinct discriminant values covering type endpoints, sequential runs, and random values.
         Names Numbered(int count) {
             if (rng.Next(3) == 0) return new Names("u8", [.. Enumerable.Range(0, count).Select(i => ($"k{i}", (BigInteger)i))], Said: false);
             var whole = Pick("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64");
@@ -61,7 +61,7 @@ public static class SourcePrograms {
             return new Names(whole, [.. numbers.Select((n, i) => ($"k{i}", n))]);
         }
 
-        // A set's bits, none of them first, and a name that is two of them.
+        // Flag set with none, bit 0, top bit, middle bit, and a combined two-bit flag.
         Names Bits() {
             var whole = Pick("i8", "i32", "i64", "u8", "u16", "u32", "u64");
             var width = int.Parse(whole[1..], System.Globalization.CultureInfo.InvariantCulture);
@@ -69,16 +69,16 @@ public static class SourcePrograms {
             return new Names(whole, [("none", 0), ("k0", Bit(0)), ("k1", Bit(width - 1)), ("k2", Bit(width / 2)), ("k3", Bit(1) + Bit(2))]);
         }
 
-        // The function that makes an enum of any number, for an unnamed one gives none.
+        // Helper converting an integer to a numbered enum, defaulting unknown values to .k0.
         string Made(string named) => named == "Hue" ? Said("hue_of") : "phase_of";
         string Maker(string named) => Named[named] is { Said: true } of ? $"fn {named.ToLowerInvariant()}_of(n: {of.Whole}) -> {named} {{ return {named}(n) else .k0 }}\n" : "";
-        // Those whose names have numbers to ask for.
+        // Explicitly numbered enums and flag sets whose values can be converted to/from integers.
         string[] Counted => [.. (kit ? new[] { "Hue", "Mask" } : ["Hue", "Phase", "Mask"]).Where(n => Named[n].Said)];
 
         string Any(string named) => Named[named] is var of && (named != "Mask" || rng.Next(4) != 0) ? $"{Said(named)}.{of.Values[rng.Next(of.Values.Length)].Name}"
             : $"{Said(named)}({Pick("0", "1", "5", $"{High(of.Whole)}", $"{Low(of.Whole)}")})";
 
-        // An index of an array: a loop's counter as it is or moved, or any number held inside. The fixes hold what a proof does not.
+        // Array index using an enclosing loop counter or a masked/clamped u32.
         string Index(int count) {
             var near = scope.Where(v => v.Name[0] == 'i').Select(v => v.Name).ToList();
             if (near.Count > 0 && rng.Next(5) != 0) {
@@ -87,7 +87,7 @@ public static class SourcePrograms {
             }
             return rng.Next(3) switch { 0 => rng.Next(count).ToString(), 1 => $"{Value("u32", 1)} & {count - 1}", _ => $"min({Value(Pick("u32", "u8"), 1)}, {count - 1})" };
         }
-        // An element or a member of one, or null for a type no array has.
+        // Array element or struct member expression, or null if no array holds this type.
         string? Element(string type) => type switch {
             "u32" => $"block.items[{Index(Items)}].{Pick("flags", "value", "step")}", "i64" => $"block.items[{Index(Items)}].score",
             "u64" => $"block.words[{Index(Numbers)}]", "u8" => rng.Next(2) == 0 ? $"block.bytes[{Index(Numbers)}]" : $"block.items[{Index(Items)}].kind", _ => null,
@@ -129,7 +129,7 @@ public static class SourcePrograms {
                     0 or 1 => $"({V("fixed64")}, {V("fixed64")})", 2 => $"({V("fixed64x2")} * {V("fixed64")})", 3 => $"{Pick("min", "max")}({V("fixed64x2")}, {V("fixed64x2")})", 4 => $"clamp({V("fixed64x2")}, (-4, -1), (4, 1))",
                     5 => $"(if {V("bool")} then {V("fixed64x2")} else {V("fixed64x2")})", 6 => Pick($"(-{V("fixed64x2")})", $"abs({V("fixed64x2")})"), 7 => $"({V("fixed64x2")} / {V("fixed64")})", _ => $"({V("fixed64x2")} {Pick("+", "-")} {V("fixed64x2")})",
                 },
-                // What is slow for four u64 is written all the same: the fix writes its lanes.
+                // Emit non-native u64x4 operations too; the compiler edit rewrites them lane by lane.
                 "u64x4" => (rng.Next(12), Value(type, 0), Value(Pick(type, "u64"), 0)) switch {
                     (0, _, _) => $"({V("u64")}, {V("u64")}, {V("u64")}, {V("u64")})", (1, _, _) => $"(if {V("bool")} then {V(type)} else {V(type)})", (2, var a, _) => $"({a} {Pick("<<", ">>")} {Value("u64", 0)})", (3, var a, var b) => $"({a} {Pick("&", "|", "^")} {b})",
                     (4, var a, var b) => Pick($"{Pick("min", "max")}({a}, {b})", $"(~{a})", $"bswap({a})", $"clamp({a}, 1, 100)"), (5, var a, var b) => $"{Pick("sat", "wrap")}({a} {Pick("+", "-", "*")} {b})",
@@ -157,14 +157,14 @@ public static class SourcePrograms {
                     4 => $"(if {V("bool")} then {V("fixed64")} else {V("fixed64")})", 5 => $"{Pick("min", "max")}({V("fixed64")}, {V("fixed64")})", 6 => $"(-{V("fixed64")})", 7 => $"fixed64({V("fixed32")})",
                     _ => $"({V("fixed64")} {Pick("+", "-", "*")} {V("fixed64")})",
                 },
-                // Nothing is computed in a fixed32: it is widened first (T005).
+                // Fixed-point 32-bit arithmetic requires widening to fixed64 first (T005).
                 "fixed32" => rng.Next(6) switch {
                     0 => $"clamp({V("fixed32")}, -4, 4)", 1 => $"{Pick("min", "max")}({V("fixed32")}, {V("fixed32")})", 2 => $"(if {V("bool")} then {V("fixed32")} else {V("fixed32")})", 3 => $"abs({V("fixed32")})",
                     _ => $"fixed32({V("fixed64")})",
                 },
                 _ => rng.Next(18) switch {
                     16 => Pick(Counted) is var of ? Pick($"{type}({V(of)})", $"wrap({type}({V(of)}))", $"sat({type}({V(of)}))") : "",
-                    // An enum's number is an index only where it is proved to be one, and the proof is of the number and not of the names.
+                    // Enum discriminants are valid array indices only when the converted integer is proved in bounds.
                     17 when type == "u32" && scope.Where(v => v.Type is "Hue" or "Phase" && Named[v.Type].Said).Select(v => (v.Name, Named[v.Type].Whole)).ToList() is { Count: > 0 } all && all[rng.Next(all.Count)] is var (n, whole) =>
                         $"(if {whole}({n}) {Pick("<", "<=")} {rng.Next(1, 6)}{(whole[0] == 'i' ? $" and {whole}({n}) >= {rng.Next(-1, 2)}" : "")} then primes[{whole}({n})] else {V(type)})",
                     0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
@@ -179,8 +179,7 @@ public static class SourcePrograms {
             };
         }
 
-        // A match on an enum, which may miss a name until its fix writes the arm. Each arm notes that it ran, and where the code
-        // comes to the end of it, == says which arm should have.
+        // Match statement that may omit a variant until fixed; optionally verifies arm selection against ==.
         void Match() {
             var type = kit || rng.Next(2) == 0 ? "Hue" : "Phase";
             var held = scope.Where(v => v.Type == type).Select(v => v.Name).ToList();
@@ -209,10 +208,10 @@ public static class SourcePrograms {
             }
         }
 
-        // What each name of Case holds, by the name.
+        // Payload variant names and types for Kit.Case.
         static readonly (string Name, string Type)[] Cases = [("small", "i8"), ("half", "i16"), ("whole", "u32"), ("long", "i64"), ("wide", "i128"), ("part", "fixed32"), ("real", "fixed64"), ("spot", "fixed64x2"), ("flag", "bool"), ("tone", "Hue"), ("duo", "Duo")];
 
-        // A value under a name, through a function or not, and out again in that name's arm: each leaf of it as it was.
+        // Round-trips a payload variant through Kit.same/Kit.again and verifies the extracted payload matches.
         void Kept() {
             var (name, type) = Cases[rng.Next(Cases.Length)];
             var n = next++;
@@ -270,10 +269,10 @@ public static class SourcePrograms {
                 }
                 case 7: {
                     var n = $"i{next++}";
-                    // Two bare numbers count in u32, or in i32 when either is negative (spec/lang.md §4).
+                    // Integer ranges default to u32, or i32 when either endpoint is negative (spec/lang.md §4).
                     var signed = rng.Next(4) == 0;
                     var (from, to) = signed ? (Pick("-4", "-1", "1 - 3"), Pick("-1", "2", "5")) : (Pick("0", "1", "2", own + "b"), Pick("3", "5", own + "b", own + "c", "(" + own + "b | 15)"));
-                    // The fix for a missing bound writes 1024, and two nested loops of that keep the interpreter for minutes.
+                    // Missing bounds default to 1024, which makes nested loops slow in the interpreter.
                     Line($"for {n} in {from}..{to}{(signed || (char.IsDigit(from[0]) && char.IsDigit(to[0])) ? Pick("", Bound(4), Bound(7)) : Pick(Bound(4), Bound(7)))} {{");
                     loops++;
                     scope.Add((n, signed ? "i32" : "u32", false));
@@ -322,7 +321,7 @@ public static class SourcePrograms {
             scope.RemoveRange(kept, scope.Count - kept);
             if (counter is not null) scope.RemoveAll(v => v.Name == counter);
         }
-        // What step gives: a number, and whether a match of its own was odd.
+        // Returns step's value and whether any match check set fodd.
         string Gives() => $"Given(value = {Value("i64", 2)}, odd = fodd)";
 
         string Declared(string kind, string name) {
@@ -331,7 +330,7 @@ public static class SourcePrograms {
             return $"{kind} {name}{(of.Said ? $": {of.Whole}" : "")} {{ {string.Join(' ', values)} }}\n";
         }
 
-        // The module beside it, whose types, constants and functions it names.
+        // Emits the imported Kit module defining Hue, Mask, Duo, Case, constants, and helper functions.
         void Neighbour() {
             kit = true;
             sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("set", "Mask"));
@@ -358,7 +357,7 @@ public static class SourcePrograms {
             kit = false;
         }
 
-        // A tick, or node code over a struct at an address; or, where it walks, a node function over state that holds arrays too.
+        // Generates a tick, a pointer-backed node function, or (when walks is true) an array-walking state function.
         public string Program() {
             var fields = Fields;
             void Code(string name) {
@@ -369,7 +368,7 @@ public static class SourcePrograms {
             }
             Named["Hue"] = Numbered(rng.Next(1, 6));
             Named["Mask"] = Bits();
-            // Past 16 names a match looks for its arm by halving.
+            // Use binary search dispatch for Phase enums with more than 16 variants.
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
             sb.Append("raw module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append(Maker("Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
@@ -385,12 +384,12 @@ public static class SourcePrograms {
                 Line($"return {Value("i64", 2)}");
                 return sb.Append("}\n").ToString();
             }
-            // A u64x4 does not go to a function this large (R013), so it has one lane of it.
+            // Pass only one u64x4 lane so step does not trigger the R013 inline-size limit.
             sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {(f.Type == "u64x4" ? "u64" : Said(f.Type))}"))}) -> Given {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = {(f.Type == "u64x4" ? $"(p{f.Name}, 0, 5, p{f.Name})" : "p" + f.Name)}\n"))}");
             Code("f");
             Line($"return {Gives()}");
             if (node) {
-                // The struct's members become variables, and go back at the end; its arrays are used where they lie.
+                // Cache scalar struct members in locals; access arrays in place.
                 sb.Append($"}}\nexport fn work(p: ptr) -> i64 {{\n{string.Concat(fields.Select(f => $"  var m{f.Name} = Room(p).{f.Name}\n"))}");
                 memory = true;
                 Code("m");
@@ -417,7 +416,7 @@ public static class SourcePrograms {
     static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
         ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
-    // Every scalar of a program's state, or of the struct its node code is given, where it lies, and the enum whose name it is.
+    // Enumerates scalar field offsets and types in state or Room, with optional enum metadata.
     static IEnumerable<(int At, PType Type, Names? Names)> Leaves(ModuleProduct product, ModuleProduct kit, Dictionary<string, Names> named, bool ticks) {
         var (pair, duo) = (product.Symbol!.Placement("Pair"), kit.Symbol!.Placement("Duo"));
         IEnumerable<(int, PType, Names?)> Of(int at, string type) => named.TryGetValue(type, out var of) ? Of(at, of.Whole).Select(l => (l.Item1, l.Item2, type == "Mask" ? null : of)) : type switch {
@@ -434,8 +433,7 @@ public static class SourcePrograms {
         return leaves.Concat(Array("seats", "i64", 8, 5)).Concat(Array("pairs", "Pair", pair.Size, 3)).Concat(Array("duos", "Duo", duo.Size, 2)).Concat(Array("phases", "Phase", Of(0, "Phase").Single().Item2.Width / 8, 3));
     }
 
-    // What a field holds when the code begins: a number the program itself names, or one beside it, for its conditions and bounds lie there;
-    // an end of its type; or any.
+    // Picks an initial value near constants appearing in source, at type bounds, or randomly.
     static BigInteger Start(Random rng, PType t, IReadOnlyList<BigInteger> said) {
         var (low, high) = t.Kind == Kind.Bool ? (0, 1) : t.IsFixed ? (-Formats.Fixed.Max(t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32), Formats.Fixed.Max(t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32))
             : (Int.MinOf(t.Kind), Int.MaxOf(t.Kind));
@@ -447,10 +445,10 @@ public static class SourcePrograms {
         return BigInteger.Min(BigInteger.Max(v, low), high);
     }
 
-    // A hundred programs of two modules, each compiled for every round of its fixes.
+    // Runs 200 programs (100 tick/raw-struct and 100 array-walking), iteratively repaired with compiler edits.
     public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
 
-    // The law's body with a count and a seed, so a longer run is one argument away.
+    // Checks 2 * programs generated two-module cases for the given seed.
     public static unsafe Beliefs Check(int programs, int seed) {
         var tried = new Beliefs();
         for (var n = 0; n < 2 * programs; n++) {
@@ -467,29 +465,29 @@ public static class SourcePrograms {
             }
             var c = Compiled();
             for (var round = 0; round < 80 && !c.Succeeded; round++) {
-                // A fix adds a word or two around what it mends, so a repaired program stays near the one it mends.
-                Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: its fixes took it from {first} characters to {text.Length}: {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
+                // Edits should stay local; reject runaway expansion beyond 4x original length.
+                Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: edits grew source from {first} to {text.Length} chars at {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
                 var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
                 if (next == text) break;
                 text = next;
                 c = Compiled();
             }
-            Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
+            Assert.True(c.Succeeded, $"program {p} of seed {seed} did not compile after edits:\n{string.Join("\n", c.Diagnostics)}\n{text}");
             var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
             var entry = walks ? "run" : product.Symbol!.Tick is null ? "work" : "tick";
-            if (entry == "tick") Assert.True(text.Contains("0..length(marks)", StringComparison.Ordinal), "fixes kept the array loop and its bound");
+            if (entry == "tick") Assert.True(text.Contains("0..length(marks)", StringComparison.Ordinal), "edits removed or altered the 0..length(marks) array loop");
             var linked = Compiler.X64.Linker.Merge([product.Pir!, kit.Pir!]);
             using var native = Native.Load(linked, [entry]);
             var inlined = Compiler.Inliner.Run(linked, [entry]);
             using var whole = Native.Load(inlined, [entry]);
-            // The same module with every range the checker believed put to the value itself (Lowering.Believed).
+            // Instrument every inferred range with a runtime check (Lowering.Believed).
             var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
             var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);
             static IEnumerable<Prove> Facts(Module m) => m.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Prove>();
-            // Linking writes each instruction again and keeps their order, which says whose belief each fact is.
+            // Linker preserves instruction order, so zipping maps each linked Prove back to its source expression.
             var beliefs = Facts(own.Module).Concat(Facts(others.Module)).Zip(Facts(believed), (was, now) => (now, Of: own.Beliefs.GetValueOrDefault(was) ?? others.Beliefs.GetValueOrDefault(was)))
                 .Where(x => x.Of is not null).ToDictionary(x => x.now, x => x.Of!, (IEqualityComparer<Prove>)ReferenceEqualityComparer.Instance);
-            Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "every belief is put to its values");
+            Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "linked Prove count does not match unlinked Belief count");
             var leaves = Leaves(product, kit, generator.Named, entry != "work").ToList();
             var bytes = entry != "work" ? (product.State.Size + 15) / 16 * 16 : product.Symbol!.Placement("Room").Size;
             var odd = entry != "work" ? product.State.Locate("odd").Offset : product.Symbol!.Placement("Room").Offsets["odd"];
@@ -498,14 +496,14 @@ public static class SourcePrograms {
             for (var run = 0; run < 6; run++) {
                 var memory = new byte[bytes];
                 if (walks) {
-                    rng.NextBytes(memory);  // the arrays hold whole numbers, so any bytes
+                    rng.NextBytes(memory);  // array fields hold raw integers, so any byte pattern is valid
                 }
                 foreach (var (at, t, names) in leaves) {
                     var bits = names is not null ? Literals.Bits(t, names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number)
                         : run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
                     for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(bits >> (8 * i));
                 }
-                // A tick takes its state and its surroundings, and node code one address; each leaves what it gives beside the memory.
+                // tick passes (state, input); work/run pass (state).
                 BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>
                     new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
                 long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
@@ -529,8 +527,8 @@ Meaning(believed, again, (f, v) => {
                 fixed (byte* m = machine, w = third) {
                     (first_, second) = (Code(native, m), Code(whole, w));
                 }
-                Assert.Equal((byte)0, memory[odd], $"program {p} of seed {seed}, run {run}: each match takes the arm that == says\n{text}");
-                Assert.Equal(((long)gives, (long)gives), (first_, second), $"program {p} of seed {seed}, run {run}: what it gives, as code and inlined\n{text}");
+                Assert.Equal((byte)0, memory[odd], $"program {p} of seed {seed}, run {run}: match arm or payload check failed against ==\n{text}");
+                Assert.Equal(((long)gives, (long)gives), (first_, second), $"program {p} of seed {seed}, run {run}: return value mismatch (interpreter {gives}, native {first_}, inlined {second})\n{text}");
                 Assert.Bytes(memory, again, $"program {p} of seed {seed}, run {run}: the state with every belief checked against without, in the interpreter\n{text}");
                 Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
                 Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");
