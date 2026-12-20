@@ -15,6 +15,7 @@ public static class Runner {
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
+        new("front/accepted", AcceptedLaws.Kept),
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
@@ -60,6 +61,10 @@ public static class Runner {
             return ExampleLaws.Machine(name, directory);
         }
         try {
+            if (args is ["--keep"]) {
+                AcceptedLaws.Keep();
+                return 0;
+            }
             _ = Scratch.Run;
             Puck.Compiler.Lowering.Watched = true;
             return await Run(args);
