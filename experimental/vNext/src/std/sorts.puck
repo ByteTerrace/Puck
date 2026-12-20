@@ -1,4 +1,5 @@
-/// Putting things in order by a number. Things of the same number stay in the order they had.
+/// Putting things in order by a number, by its digits from the lowest up (radix sort). Things of the same number stay
+/// in the order they had.
 module Sorts
 
 // Up to this many a walk for each thing is faster than one for each byte.
@@ -22,23 +23,46 @@ fn insert(keys: &[u64], ids: &[u32]) -> bool {
   return true
 }
 
-fn digit(key: u64, place: u64 in 0..8) -> u64 in 0..256 { return (key >> (place * 8)) & 255 }
+// The bits that decide the order of keys: those that differ, but for one that always goes with the bit one, two or three
+// places above it, or always against it, for keys that differ in it differ above it too. Small numbers on both sides of
+// zero have many of these below their sign, and two or three such numbers in Z-order have them two or three apart.
+fn deciding(keys: [u64]) -> u64 {
+  let n = length(keys)
+  if n < 4 { return 0xFFFFFFFFFFFFFFFF }
+  let first = keys[0]
+  var differ: u64x4 = (0, 0, 0, 0)
+  var one = differ
+  var two = differ
+  var three = differ
+  for i in 0..(n + 3) / 4 bound 4294967295 {
+    let at = min(i * 4, n - 4)  // the last four again, where fewer are left
+    let x = load(u64x4, keys[at..at + 4]) ^ first
+    differ = differ | x
+    one = one | (x ^ (x >> 1))
+    two = two | (x ^ (x >> 2))
+    three = three | (x ^ (x >> 3))
+  }
+  let all = differ & one & two & three
+  return all.x | all.y | all.z | all.w
+}
+
+fn digit(key: u64, first: u64 in 0..64) -> u64 in 0..256 { return (key >> first) & 255 }
 
 // Where each digit's things begin, and then one walk forward, so that what lower digits put in order stays so.
-fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], place: u64 in 0..8) -> bool {
-  let starts = stack([u64; 256])
+fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0..64) -> bool {
+  let starts = stack([u32; 256])
   for i in 0..length(keys) {
-    let d = digit(key = keys[i], place = place)
+    let d = digit(key = keys[i], first = first)
     starts[d] = wrap(starts[d] + 1)
   }
-  var sum: u64 = 0
+  var sum: u32 = 0
   for d in 0..256 {
     let count = starts[d]
     starts[d] = sum
     sum = wrap(sum + count)
   }
   for i in 0..length(keys) {
-    let d = digit(key = keys[i], place = place)
+    let d = digit(key = keys[i], first = first)
     let at = starts[d]
     starts[d] = wrap(at + 1)
     to[at] = keys[i] else { return false }
@@ -49,21 +73,21 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], place: u64 in 0.
 
 /// Sorts `keys` from the least to the greatest and takes `ids` along, the numbers of the things that the keys are of.
 /// Above 16 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
-/// too short. It walks once for each byte in which keys differ, so it costs the same however disordered they are.
+/// too short. It walks twice for every eight bits that decide, so small whole numbers sort fastest, and it costs the
+/// same however disordered they are.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
   if n <= few { return insert(keys = keys, ids = ids) }
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
-  let first = keys[0]
-  var differ: u64 = 0
-  for i in 1..n bound 4294967295 { differ = differ | (keys[i] ^ first) }
+  var left = deciding(keys = keys)
   var away = false
-  for place: u64 in 0..8 {
-    if digit(key = differ, place = place) == 0 { continue }
-    let done = if away then scatter(keys = other, ids = other_ids, to = keys, to_ids = ids, place = place)
-        else scatter(keys = keys, ids = ids, to = other, to_ids = other_ids, place = place)
+  while left != 0 bound 8 {
+    let first = tzcnt(left) & 63
+    left = left & ~(u64(255) << first)
+    let done = if away then scatter(keys = other, ids = other_ids, to = keys, to_ids = ids, first = first)
+        else scatter(keys = keys, ids = ids, to = other, to_ids = other_ids, first = first)
     if not done { return false }
     away = not away
   }

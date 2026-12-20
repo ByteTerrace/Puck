@@ -243,7 +243,7 @@ public sealed partial class ReferencePages {
                 } catch (Refusal) { }  // the sources are the other system's
             }
         } else if (c.Modules.Values.All(x => x.Symbol!.Entry is null)) {
-            var code = X64.Linker.Compile(m.Pir!, [.. m.Pir!.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f.Name)], true, _ => 0, m.Pir.Externals.FirstOrDefault(e => e.Convention != Convention.Puck)?.Convention);
+            var code = X64.Linker.Compile(m.Pir!, [.. m.Pir!.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f.Name)], true, m.Pir.Externals.FirstOrDefault(e => e.Convention != Convention.Puck)?.Convention);
             hash.AppendData(code.Text);
             hash.AppendData(code.Tables);
         }

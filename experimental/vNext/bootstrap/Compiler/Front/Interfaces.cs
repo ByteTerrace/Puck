@@ -4,10 +4,10 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// A declared interface (spec/lang.md §9, spec/plan.md §1): functions with signatures and effects, and the cost bounds every
-/// one keeps. Its interface product is made from the declaration alone, so every module that implements it has the same
-/// interface hash and one importer's image binds to any of them. A <c>platform</c> interface is an OS's services: the
-/// modules that implement it are os modules, which alone (with programs) declare fixed conventions and call host.sym.
+/// A declared interface (spec/lang.md §9, spec/plan.md §1): functions with signatures and effects. Its interface product
+/// is made from the declaration alone, so every module that implements it has the same interface hash and one importer's
+/// image binds to any of them. A <c>platform</c> interface is an OS's services: the modules that implement it are os
+/// modules, which alone (with programs) declare fixed conventions and call host.sym.
 /// </summary>
 public sealed record DeclaredInterface(string Name, bool Platform, ModuleInterface Face, Syntax Syntax);
 
@@ -24,43 +24,16 @@ public static class InterfaceChecker {
             var parameters = f.Parameters.Select(p => p.Type).ToArray();
             // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
             var effect = !f.Syntax.Has("pure") ? Effect.Node : parameters.Append(f.Result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
-            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect, 0, 0) { Names = f.Names });
+            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names });
         }
-        var cost = s.Child(SyntaxKind.Cost);
-        if (cost is null) {
-            d.Add("A009", source, nameToken.Span, $"interface '{name}' states no cost bounds, so no importer can prove its own; add cost {{ picoseconds N, stack N KiB }}", new Edit(Span.At(s.Span.End - 1), "  cost { picoseconds 65536, stack 256 KiB }\n"));
-            return null;
-        }
-        ulong time = 0, stack = 0;
-        foreach (var item in cost.Value.All(SyntaxKind.BudgetItem)) {
-            var word = item.Token(TokenKind.Name) is { } w ? item.TextOf(w) : "";
-            var number = item.Token(TokenKind.Number) is { } num && ulong.TryParse(item.TextOf(num), System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0;
-            if (System.Numerics.BitOperations.RoundUpToPowerOf2(number) is var whole && whole != number && item.Token(TokenKind.Number) is { } odd) {
-                d.Add("A009", source, odd.Span, $"a bound is a power of two, for each cost is proved to one: {number} would let more through", new Edit(odd.Span, $"{whole}"));
-                number = whole;
-            }
-            var unit = item.Has("MiB") ? 1UL << 20 : item.Has("KiB") ? 1UL << 10 : 1;
-            switch (word) {
-                case "picoseconds": time = number; break;
-                case "stack": stack = number * unit; break;
-                default:
-                    d.Add("N010", source, item.Span, $"'{word}' is no cost an interface bounds; they are picoseconds and stack", new Edit(item.Span, "picoseconds 65536"));
-                    break;
-            }
-        }
-        if (time == 0 || stack == 0) {
-            d.Add("A009", source, cost.Value.Span, $"interface '{name}' bounds {(time == 0 ? "no picoseconds" : "no stack")}; state both, picoseconds N and stack N KiB", new Edit(cost.Value.Span, "cost { picoseconds 65536, stack 256 KiB }"));
-            return null;
-        }
-        var (o, st) = (ModuleInterface.Class(time), ModuleInterface.Class(stack));
-        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.Select(e => e with { Time = o, Stack = st }).ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
+        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
         return new DeclaredInterface(name, platform, face, s);
     }
 
     /// <summary>
     /// Checks a module's own interface against the one it implements, and gives the declared one, which becomes the
-    /// module's: the same functions in the same order, each with the same signature and types, an effect the declared one
-    /// allows, and proved costs within the bounds. It exports no type or constant: an importer sees the declaration alone.
+    /// module's: the same functions in the same order, each with the same signature and types, and an effect the declared one
+    /// allows. It exports no type or constant: an importer sees the declaration alone.
     /// </summary>
     public static ModuleInterface Conform(ModuleInterface own, DeclaredInterface declared) {
         var want = declared.Face.Exports;
@@ -75,8 +48,6 @@ public static class InterfaceChecker {
                 $"'{own.Module}.{h.Name}' is {Spelled(h)} but '{declared.Name}' declares {Spelled(w)}; give it the interface's signature");
             Require.That(w.Effect.HasFlag(h.Effect), "E010",
                 $"'{own.Module}.{h.Name}' {(h.Effect == Effect.Node ? "is node code" : "uses floats, and no float in its signature says so")}, and '{declared.Name}' declares it pure; keep it within the interface's effect");
-            Require.That(h.Time <= w.Time && h.Stack <= w.Stack, "R010",
-                $"'{own.Module}.{h.Name}' is proved to 2^{h.Time} picoseconds and 2^{h.Stack} bytes of stack, and '{declared.Name}' bounds them at 2^{w.Time} and 2^{w.Stack}; shorten it, or raise the interface's cost");
         }
         return declared.Face.ForImplementation(own.Raw);
 

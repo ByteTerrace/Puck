@@ -7,9 +7,9 @@ namespace Puck.Compiler;
 /// <summary>
 /// An exported function: its signature as the ABI sees it, which an image's records hash, and its types as the language
 /// does, which tell a <c>fixed64</c> from the <c>i64</c> that carries it and a struct from another at the same kind of
-/// address; its effect, by which each caller asks what matters to it; and its cost classes (the power of two each cost stays under).
+/// address; its effect, by which each caller asks what matters to it.
 /// </summary>
-public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect, byte Time, byte Stack) {
+public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect) {
     /// <summary>What an importer's call names its arguments, in their order; null where it gives them by their places.</summary>
     public Seq<string>? Names { get; init; }
     /// <summary>The parameter that its result ends at, which a caller knows of what it gave.</summary>
@@ -21,14 +21,13 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 06</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
+/// own: <c>PUCKIFC 08</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
-/// whichever declares it, and in no other's. Costs are held as the power of two above them, a sound bound that a small body
-/// edit leaves alone, so such an edit changes no interface hash and rebuilds no importer.
+/// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
 /// </summary>
 public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x07];
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x08];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
@@ -113,7 +112,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             foreach (var p in e.Parameters) {
                 rest.U32(Of(p));
             }
-            rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Time).U8(e.Stack).U8(e.Names is null ? 1 : 0);
+            rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Names is null ? 1 : 0);
             WriteNames(rest, e.Names ?? Seq<string>.Empty);
             rest.U8(e.End is null ? 0 : 1);
             if (e.End is { } end) {
@@ -143,7 +142,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 7; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 8; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var raw = r.U8("raw");
@@ -163,7 +162,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             for (var k = r.U32("parameter count"); k > 0; k--) {
                 parameters.Add(At(ref r, table));
             }
-            var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"), r.U8("time"), r.U8("stack"));
+            var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
             var positional = r.U8("whether it takes its arguments by their places") == 1;
             export = export with { Names = ReadNames(ref r) is var names && positional ? null : names };
             exports.Add(r.U8("whether its result ends at a parameter") == 1 ? export with { End = new(r.U8("parameter"), r.U8("whether at its length") == 1, r.U8("how far before it")) } : export);
@@ -254,7 +253,4 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         }
         return values.ToArray();
     }
-
-    /// <summary>The exponent of the smallest power of two at or above a cost.</summary>
-    public static byte Class(ulong cost) => (byte)(cost <= 1 ? 0 : 64 - BitOperations.LeadingZeroCount(cost - 1));
 }

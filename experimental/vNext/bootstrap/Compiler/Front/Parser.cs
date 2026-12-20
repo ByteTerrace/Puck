@@ -219,8 +219,7 @@ public sealed class Parser {
     }
 
     /// <summary>
-    /// <c>interface Os platform { fn name(params) -> type node; cost { picoseconds N, stack S KiB } }</c>: the functions a
-    /// module that implements it exports, in order, with the bounds every one keeps.
+    /// <c>interface Os platform { fn name(params) -> type node }</c>: the functions a module that implements it exports, in order.
     /// </summary>
     void Interface() {
         var m = Mark();
@@ -240,29 +239,8 @@ public sealed class Parser {
                     Take();
                 }
                 Close(f, SyntaxKind.InterfaceFunction);
-            } else if (Is("cost")) {
-                Take();
-                Expect(TokenKind.OpenBrace, "{");
-                while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
-                    var i = Mark();
-                    if (Kind != TokenKind.Name) {
-                        Stray("a bound (picoseconds N or stack N KiB)");
-                        continue;
-                    }
-                    Take();
-                    Expect(TokenKind.Number, "a number");
-                    if (Is("KiB") || Is("MiB")) {
-                        Take();
-                    }
-                    Close(i, SyntaxKind.BudgetItem);
-                    if (Kind != TokenKind.CloseBrace) {
-                        Expect(TokenKind.Comma, ",");
-                    }
-                }
-                Expect(TokenKind.CloseBrace, "}");
-                Close(f, SyntaxKind.Cost);
             } else {
-                Stray("a function (fn name(...) -> type) or cost { ... }");
+                Stray("a function (fn name(...) -> type)");
                 Close(f, SyntaxKind.Error);
             }
         }
