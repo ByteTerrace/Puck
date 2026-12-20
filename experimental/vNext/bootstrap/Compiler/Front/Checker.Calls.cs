@@ -1266,50 +1266,88 @@ public sealed partial class Checker {
 
     // Keep the storage layout separate from the shader's arithmetic. Only the indices
     // are shader expressions, so neither a live state read nor a CPU address enters one.
-    ShownPlace? Sample(Syntax call, Syntax inner, ShownPlace root) {
-        var offset = root.Offset;
-        var indices = root.Indices.ToList();
-        Ty Path(Syntax part) {
-            if (part.Kind == SyntaxKind.Name) {
-                if (!shownAs.ContainsValue(root)) {
-                    Noted(part.Span, "", "state", root.Field.Name, Uses.Reads);
-                }
-                return root.Type;
+    ShownPlace? Sample(Syntax call, Syntax part, ShownPlace root, Syntax? start = null) {
+        if (part.Kind == SyntaxKind.Name || part == start) {
+            if (root.Rows is null && !shownAs.ContainsValue(root)) {
+                Noted(part.Span, "", "state", root.Field.Name, Uses.Reads);
             }
-            var from = Path(part.Nodes[0]);
-            if (from.IsUnknown) return from;
-            if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && from is Ty.Array a) {
-                var index = Index(part, a.Count);
-                if (index.Type.IsUnknown) return Ty.Unknown;
-                indices.Add((index, new Ty.View(a.Element, false).Stride));
-                return a.Element;
-            }
-            if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member) {
-                var name = part.TextOf(member);
-                if (from is Ty.Record r && r.Find(name) is >= 0 and var i) {
-                    Noted(member.Span, r, name, Uses.Reads);
-                    var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
-                    offset += offsets[i];
-                    return r.Members[i].Type;
-                }
-                if (from.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane) {
-                    offset += lane * v.Kind.Size;
-                    return ((Ty.Plain)from).Lane;
-                }
-            }
-            if (from is Ty.Enum { Optional: true }) {
-                Error("T032", part.Span, $"this is {from}, and may be none; take it out first, as in 'if let x = {(shownAs.ContainsValue(root) ? part.Nodes[0].Text : $"shown({part.Nodes[0].Text})")} {{ ... }}'", Stand(call.Span, "0"));
-                return Ty.Unknown;
-            }
-            Error("E007", part.Span, $"this does not select an element or member of {from}{(from is Ty.Record known ? $"; it has {string.Join(", ", known.Members.Select(m => m.Name))}" : "")}", Stand(call.Span, "0"));
-            return Ty.Unknown;
+            return root.Type.IsUnknown ? null : root;
         }
-        var type = Path(inner);
-        return type.IsUnknown ? null : root with { Offset = offset, Indices = indices.ToArray(), Type = type };
+        if (Sample(call, part.Nodes[0], root, start) is not { } outer) return null;
+        if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Array a) {
+            var index = Index(part, a.Count);
+            return index.Type.IsUnknown ? null : outer with { Indices = outer.Indices.Append((index, new Ty.View(a.Element, false).Stride)).ToArray(), Type = a.Element };
+        }
+        if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {
+            return inside;
+        }
+        if (outer.Type is Ty.Enum { Optional: true }) {
+            Error("T032", part.Span, $"this is {outer.Type}, and may be none; take it out first, as in 'if let x = {(shownAs.ContainsValue(root) ? part.Nodes[0].Text : $"shown({part.Nodes[0].Text})")} {{ ... }}'", Stand(call.Span, "0"));
+        } else {
+            Error("E007", part.Span, $"this does not select an element or member of {outer.Type}{(outer.Type is Ty.Record known ? $"; it has {string.Join(", ", known.Members.Select(m => m.Name))}" : "")}", Stand(call.Span, "0"));
+        }
+        return null;
+    }
+
+    /// <summary>A member of a struct that is shown, or a lane of a vector.</summary>
+    ShownPlace? Inside(ShownPlace outer, string name, Span span) {
+        static int Numbers(Ty type) => type.Leaves.Sum(l => l.Lanes);
+        if (outer.Type is Ty.Record r && r.Find(name) is >= 0 and var i) {
+            Noted(span, r, name, Uses.Reads);
+            return outer with {
+                Offset = outer.Offset + (outer.Rows is null ? Measure.Struct((StructType)r.ToLayout(), LayoutRule.State).Offsets[i] : r.Members.Take(i).Sum(m => Numbers(m.Type))), Type = r.Members[i].Type,
+            };
+        }
+        return outer.Type.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane
+            ? outer with { Offset = outer.Offset + lane * (outer.Rows is null ? v.Kind.Size : 1), Type = ((Ty.Plain)outer.Type).Lane } : null;
+    }
+
+    /// <summary>The constant that an expression is, or the element of a table, as a place that a shader can be shown; null where it is neither.</summary>
+    ShownPlace? Constants(Syntax s) {
+        ShownPlace Of(Ty type, UInt128[][] rows, params (Expr, int)[] at) => new(null!, 0, at, type, Moment.Now) { Rows = rows };
+        if (s.Kind == SyntaxKind.Element && s.Nodes is [var of, _]) {
+            var name = of.Kind == SyntaxKind.Name ? of.Text : "";
+            var (element, rows, named) = (ResolveTable(name, of.Span) ?? ImportedTable(of)) is { } table ? (tableTypes.GetValueOrDefault(table.Name) ?? new Ty.Plain(table.Element), table.Values.Select(v => new[] { v }).ToArray(), table.Name)
+                : ResolveWide(of) is var (its, all) ? (all.Element, Enumerable.Range(0, all.Count).Select(i => all.At(i).ToArray()).ToArray(), its) : (Ty.Unknown, [], "");
+            if (rows.Length == 0) return null;
+            Tabled(of, named, s.Span);
+            var at = Index(s, rows.Length);
+            return Of(at.Type.IsUnknown ? Ty.Unknown : element, rows, (at, 1));
+        }
+        var value = s.Kind == SyntaxKind.Name && !locals.ContainsKey(s.Text) && constants.ContainsKey(s.Text) || s.Kind == SyntaxKind.Select && ModuleNamed(s.Nodes[0]) && doors.To(s.Nodes[0].Text)?.Constant(s.TextOf(s.Token(TokenKind.Name)!.Value)) is not null
+            ? Unshown(() => Expression(s, null)) : null;
+        return value is null ? null : Of(value.Type, [Constants(value, value.Type).SelectMany(l => l).ToArray()]);
+    }
+
+    /// <summary>A leaf of a constant as a shader has it, chosen by the index: a shader's table of its own goes to slow memory on some processors (docs/upstream, NVIDIA).</summary>
+    Expr Among(Span call, ShownPlace place, PType stored, Ty type) {
+        const int most = 256;
+        if (place.Rows!.Length > most) {
+            return Bad("E003", call, $"a shader chooses among at most {most} elements of a table, and this one has {place.Rows.Length}; keep them in state and show them from there", Stand(call, Zero(type)));
+        }
+        var held = (type as Ty.Enum)?.Whole ?? type.Held!;
+        UInt128 Number(UInt128 bits) => stored.IsFixed ? BitConverter.SingleToUInt32Bits((float)((double)Literals.Value(stored.Element, bits) / (double)Formats.Fixed.Scale(stored.Kind)))
+            : stored.IsInt ? Literals.Bits(held.Element, Literals.Value(stored.Element, bits)) : bits;
+        Literal[] all = [.. place.Rows.Select(r => new Literal(type, r.AsSpan(place.Offset, stored.Lanes).ToArray().Select(Number).ToArray()))];
+        if (held.IsInt) {
+            all = [.. all.Select(l => l with { Range = l.Lanes.Select(b => Range.Exactly(Literals.Value(held.Element, b))).Aggregate((a, b) => a.Join(b)) })];
+        }
+        Expr Of(Expr index, int low, int high) {
+            if (all.AsSpan(low, high - low).ToArray().All(l => l.Lanes.SequenceEqual(all[low].Lanes))) {
+                return all[low];
+            }
+            var middle = (low + high) / 2;
+            var (a, b) = (Of(index, low, middle), Of(index, middle, high));
+            return new Choose(type, new Comparison(Cmp.Lt, index, Constant(index.Type, middle)), a, b) { Range = a.Range.Join(b.Range) };
+        }
+        return place.Indices.Count == 0 ? all[0] : Once(place.Indices[0].Index, i => Of(i, 0, all.Length));
     }
 
     /// <summary>What a shader reads at a place. Of an enum it is the number of its name, always of one tick: no name lies between two.</summary>
     Expr ShownAt(Span call, Span part, ShownPlace place) {
+        if (place.Type is Ty.Record) {
+            return new ShownStruct(place);
+        }
         var (leaf, named) = (place.Type, place.Type as Ty.Enum is { Set: false } e ? e : null);
         if ((named is null ? leaf.Held : named.Whole) is not { } stored || !stored.IsFixed && stored.Width > 32) {
             return Bad("E007", part, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits, a vector of them or an enum", Stand(call, "0"));
@@ -1317,6 +1355,12 @@ public sealed partial class Checker {
         var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
         Ty type = named is null ? new Ty.Plain(stored with { Kind = kind })
             : named with { Whole = PType.Of(kind), Optional = false, Values = named.Values.Select(v => new Ty.Value(v.Name, v.Number, v.Was)).ToArray() };
+        if (place.Rows is not null && named is { Holds: true }) {
+            return Bad("E007", part, $"what a name of {named} holds is shown from state only", Stand(call, "0"));
+        }
+        if (place.Rows is not null) {
+            return Among(call, place, stored, type);
+        }
         var read = new Sampled(place.Field, place.Offset, place.Indices, stored, type, call) {
             Range = stored.IsFixed ? Range.Any : named is null ? leaf.Domain : named.Numbers, At = named is not null && place.At == Moment.Between ? Moment.Now : place.At,
             Place = named is null ? null : place,
@@ -1362,13 +1406,27 @@ public sealed partial class Checker {
         var moment = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
         Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
             ? Sample(s, place, new ShownPlace(field, 0, Seq<(Expr, int)>.Empty, field.Type, moment)) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue
-            : Bad("E007", place.Span, $"{name} takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
+            : Held(place);
+        Expr Held(Syntax place) {
+            for (var p = place; ; p = p.Nodes[0]) {
+                if (Constants(p) is { } root) {
+                    return Sample(s, place, root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
+                }
+                if (p.Kind is not (SyntaxKind.Select or SyntaxKind.Element)) {
+                    if (p.Kind == SyntaxKind.Name && IsImport(p.Text) && doors.To(p.Text) is null) {
+                        return UnknownValue;  // the import is refused already
+                    }
+                    return Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
+                }
+            }
+        }
         if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
             return One(inner);
         }
         var (from, less) = (One(inner.Nodes[0]), One(inner.Nodes[1]));
         if (from is not Sampled a || less is not Sampled b) {
-            return UnknownValue;
+            return from.Type.IsUnknown || less.Type.IsUnknown ? UnknownValue
+                : Bad("E007", inner.Span, $"{name} takes one place of state from another; show a constant by itself", Replace(s.Span, $"{name}({inner.Nodes[0].Text}) - {name}({inner.Nodes[1].Text})"));
         }
         return a.Stored == b.Stored && a.Stored.Kind == Kind.Fixed64 ? a with { Less = b }
             : Bad("E007", inner.Span, $"{name} takes one fixed64 from another, or a vector of them from its like, and these are {new Ty.Plain(a.Stored)} and {new Ty.Plain(b.Stored)}",
