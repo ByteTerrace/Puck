@@ -606,6 +606,10 @@ public sealed partial class Checker {
 
     Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
+        if (Flexible(x)) {
+            Syntax? typed = !Flexible(lo) ? lo : !Flexible(hi) ? hi : null;
+            want = typed is null ? want ?? BareType(x, lo, hi) : ElementOf(Probe(typed.Value));
+        }
         var value = Bind(x, want);
         if (value.Type.IsUnknown) {
             return value;
@@ -614,8 +618,7 @@ public sealed partial class Checker {
             return Bad("T006", x.Span, $"clamp takes numbers, and this is {value.Type}", Replace(s.Span, x.Text));
         }
         Expr Edge(Syntax e) {
-            var single = e.Kind != SyntaxKind.Group || e.Nodes.Count == 1;
-            var edge = Bind(e, single ? new Ty.Plain(t.Element) : value.Type);
+            var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
             return edge.Type.Pir == t.Element && t.IsVector ? Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range }) : Coerce(edge, value.Type, e.Span);
         }
         var (low, high) = (Edge(lo), Edge(hi));
