@@ -459,8 +459,9 @@ conditions and operands behind `and`, `or` or `then` require proof.
 ### Proofs and lifetimes
 
 In addition to [ranges](#ranges), the checker tracks `a + k <= b` between
-names of whole numbers, including lengths of named views. Bind memory reads
-and conversions before comparing them.
+names of whole numbers, including lengths of named views. A conversion that
+keeps the value keeps the name: `if u64(i) < length(v)` proves `v[i]`. Bind memory
+reads, products, calls and lanes before comparing them.
 
 - Comparisons establish both branches. `let x = y + k` gives only
   `x <= y + k`. A bound by `min(y, z)` bounds by both operands.

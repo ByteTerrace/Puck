@@ -184,6 +184,7 @@ public sealed partial class Checker {
         Literal l => (default, l.Range.Low),
         Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } => (new Term(root, p.Leaf), 0),
         Sequence q => Linear(q.Then),
+        Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul, A: Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } }, B: Literal by } when by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal by } o when Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Add, A: Literal by } o when Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
@@ -310,12 +311,11 @@ public sealed partial class Checker {
 
     string Said(Expr e) => e.Range.Low == e.Range.High ? $"{e.Range.Low}" : $"from {e.Range.Low} to {e.Range.High}";
 
-    /// <summary>How an author proves what this number is. What was asked of a place in memory is not known at the next look: only a name keeps it.</summary>
-    static string Asks(Expr e) {
-        while (e is Cast c) {
-            e = c.A;
-        }
-        return e is MemoryRead ? "take it out by a let and ask that with an if, or say its range where it is declared" : "ask with an if";
+    /// <summary>How an author proves what these numbers are. What was asked of a place in memory, or of a product, is not known at the next look: only a name keeps it.</summary>
+    static string Asks(params Expr[] of) {
+        static bool InMemory(Expr e) => e is MemoryRead || e is Cast c && InMemory(c.A);
+        return of.Any(InMemory) ? "take it out by a let and ask that with an if, or say its range where it is declared"
+            : of.Any(e => Linear(e) is null) ? "name it with a let and ask that with an if" : "ask with an if";
     }
 
     /// <summary><c>v[i]</c>, by an index proved inside or checked.</summary>

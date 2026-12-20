@@ -127,6 +127,7 @@ public sealed class Zen2 {
         },
         (0, 0xF9) => new(1, Alu, Uses.CarryOut),
         (0, 0xFF) => new(0, Jumps, Uses.RmIn, 1, 2),
+        // Where it goes was foretold, so nothing waits for the address that it loads.
         (0, 0xC3) => new(0, Jumps, Uses.None),
         (0, 0xE8) => new(0, Jumps, Uses.None),
         (0, 0xE9 or 0xEB) => new(0, Jumps, Uses.None),
@@ -224,7 +225,7 @@ public sealed class Zen2 {
     readonly record struct Place((long Of, long Index, long At) Where, int Size, (long Base, long Index) By, long Disp);
     readonly (Place Place, long Ready)[] kept = new (Place, long)[Kept];
 
-    public Zen2() { }
+    public Zen2() => Array.Fill(queue, -1);
 
     Zen2(Zen2 o) {
         (Known, taken, Past, now, retired, started, order, writes, stores) = (o.Known.Copy(), o.taken, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores);
@@ -281,7 +282,7 @@ public sealed class Zen2 {
         }
     }
 
-    /// <summary>Of the integer places that can run an instruction, the one where the fewest still wait, and the first spot to be free there.</summary>
+    /// <summary>Of the integer places that can run an instruction, the one where the fewest wait or start now, and the first spot to be free there.</summary>
     (int Place, int Spot) Queue(int places) {
         var (best, least, spot) = (0, int.MaxValue, 0);
         for (var one = 0; one < 4; one++) {
@@ -290,7 +291,7 @@ public sealed class Zen2 {
             }
             var (wait, first) = (0, one * 16);
             for (var k = one * 16; k < one * 16 + 16; k++) {
-                wait += queue[k] > now ? 1 : 0;
+                wait += queue[k] >= now ? 1 : 0;
                 first = queue[k] < queue[first] ? k : first;
             }
             if (wait < least) {
@@ -350,7 +351,7 @@ public sealed class Zen2 {
             inputs = Math.Max(inputs, ready[Flags] + 1);
         }
         var address = 0L;
-        var (reads, stored) = (i.Memory && uses.HasFlag(Uses.RmIn) || stack == 8, i.Memory && uses.HasFlag(Uses.RmOut) || stack == -8);
+        var (reads, stored) = (i.Memory && uses.HasFlag(Uses.RmIn) || stack == 8 && !i.IsReturn, i.Memory && uses.HasFlag(Uses.RmOut) || stack == -8);
         if (i.Memory || i.Opcode == 0x8D && i.Map == 0) {
             address = Math.Max(i.Base < 0 ? 0 : ready[i.Base], i.Index < 0 ? 0 : ready[i.Index]);
         } else {

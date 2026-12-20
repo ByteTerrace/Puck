@@ -96,8 +96,9 @@ public static class Program {
             return 2;
         }
         if (args[0] != "format") Ahead.Start();
+        var shelf = Shelf.Of(output);
         try {
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, ticks);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, ticks, shelf);
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
             }
@@ -113,22 +114,24 @@ public static class Program {
                     e.Cancel = true;
                     stop.Cancel();
                 };
-                new Serve(paths, output, Console.WriteLine).Run(stop.Token);
+                new Serve(paths, output, Console.WriteLine, shelf).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json);
+            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf);
         } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
+        } finally {
+            shelf.Write();
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json) {
+    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf) {
         var files = verb == "format" ? Files.Given(paths) : Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         if (verb == "check") {
-            return Check(sources, root, fix, json);
+            return Check(sources, root, fix, json, shelf);
         }
         if (verb == "format") {
             var (wrong, other) = (new List<Diagnostic>(), false);
@@ -157,7 +160,7 @@ public static class Program {
         if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);
         }
-        var session = Files.Resume(output);
+        var session = Files.Resume(output, shelf);
         var result = session.Compile(sources, verb == "compose");
         Report(result.Said, json);
         if (result.All.Count > 0) {
@@ -205,12 +208,21 @@ public static class Program {
         }
     }
 
-    static int Check(List<Source> sources, string root, bool fix, bool json) {
-        var result = new Session().Check(sources);
+    static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {
+        var all = Shelf.Of(sources);
+        if (shelf.Take("clean", all) is not null) {
+            return 0;
+        }
+        var session = new Session(shelf);
+        var result = session.Check(sources);
         // What checks is then run: its examples, and each every at its edges.
         IReadOnlyList<Diagnostic> Wrong() => result.All.Count > 0 ? result.All : new Trials().Try(result);
         if (!fix) {
-            return Report(Wrong(), json);
+            var wrong = Wrong();
+            if (wrong.Count == 0) {
+                shelf.Keep("clean", all, () => []);
+            }
+            return Report(wrong, json);
         }
         // One fix can uncover the next, so check again until nothing is left or nothing changes.
         for (var round = 0; round < 20 && result.All.Count > 0; round++) {
@@ -225,7 +237,7 @@ public static class Program {
                 }
             }
             sources = next;
-            result = new Session().Check(sources);
+            result = session.Check(sources);
         }
         return Report(Wrong(), json);
     }
