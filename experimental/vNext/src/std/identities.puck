@@ -1,5 +1,5 @@
-/// World identities, checkpoints and recording headers (spec/input.md). Derive WorldId from the stored identity
-/// so the two cannot disagree.
+/// World identities, checkpoints and recording headers (spec/input.md). Derive WorldId from the stored identity so the
+/// two cannot disagree.
 module Identities
 import Sha256
 import Views

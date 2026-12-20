@@ -108,8 +108,8 @@ every(a: T in 1.., b: T in 1..) {
   m / a == b / d
 }
 
-/// Returns the inverse of odd `n` modulo `2^bits(T)`. For a multiple `x` of `n`,
-/// `wrap(x * inverse(n = n))` is the exact quotient.
+/// Returns the inverse of odd `n` modulo `2^bits(T)`. A wrapping product of a multiple of `n` and this inverse gives
+/// the exact quotient.
 export fn inverse(n: T) -> T where T in unsigned {
   // Seed is accurate to 5 bits (Montgomery); each Newton-Hurchalla step doubles the accurate bits by squaring the error
   // term (Hurchalla, 2022).

@@ -75,8 +75,8 @@ export fn above(x: u64, y: u64) -> bool { return (y & ~x) > x }
 
 every(x: u64, y: u64) { above(x = x, y = y) == (lzcnt(y) < lzcnt(x)) }
 
-/// Returns the prefix XOR from bit 0 upward. Include each opening set bit, exclude the closing one,
-/// and fill through bit 63 if unpaired.
+/// Returns the prefix XOR from bit 0 upward. Include each opening set bit, exclude the closing one, and fill through
+/// bit 63 if unpaired.
 export fn between(marks: u64) -> u64 { return wrap(u64(clmul(marks, all))) }
 
 every(marks: u64) {

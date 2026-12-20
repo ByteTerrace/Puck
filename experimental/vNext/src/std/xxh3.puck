@@ -1,8 +1,8 @@
-/// XXH3-128 with seed 0 and default secret (xxHash v0.8.3, doc/xxhash_spec.md). For trusted input only.
-/// Use Sha256 for content digests and Sha384 for P-384 signatures.
+/// XXH3-128 with seed 0 and default secret (xxHash v0.8.3, doc/xxhash_spec.md). For trusted input only. Use Sha256 for
+/// content digests and Sha384 for P-384 signatures.
 ///
-/// Use `hash` for one view or `begin`, `update` and `finish` for chunks. Lanes wrap modulo 2^64.
-/// The 16 output bytes are big-endian, as printed by xxh128sum.
+/// Use `hash` for one view or `begin`, `update` and `finish` for chunks. Lanes wrap modulo 2^64. The 16 output bytes
+/// are big-endian, as printed by xxh128sum.
 module Xxh3
 
 const most: u32 = 0xFFFFFFFF  // max loop iteration limit

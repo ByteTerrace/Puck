@@ -81,8 +81,8 @@ export fn by_word(words: &[u32; 8], data: [u8]) -> [u8] {
   return rest
 }
 
-/// Compresses whole 64-byte blocks into `words` and returns the tail. Check `Cpu.Features.sha` first.
-/// Executing a SHA instruction on an unsupported CPU faults.
+/// Compresses whole 64-byte blocks into `words` and returns the tail. Check `Cpu.Features.sha` first. Executing a SHA
+/// instruction on an unsupported CPU faults.
 export fn by_instruction(words: &[u32; 8], data: [u8]) -> [u8] {
   // State (f, e, b, a) and (h, g, d, c). Two rounds per rnds2, four per iteration with four schedule words
   // (Gulley et al., Intel SHA Extensions, 2013).

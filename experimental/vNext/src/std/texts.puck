@@ -78,8 +78,8 @@ every(n: u64, text: [u8]) {
   Views.equal(a = same, b = text)
 }
 
-/// Appends `text` using `Views.copy`'s overlap rule. If it won't fit, sets `w.full` without writing bytes.
-/// Does nothing if `w.used > length(w.to)`.
+/// Appends `text` using `Views.copy`'s overlap rule. If it won't fit, sets `w.full` without writing bytes. Does nothing
+/// if `w.used > length(w.to)`.
 export fn put(w: &Writer, text: [u8]) {
   let to = w.to
   let used = w.used
@@ -113,8 +113,8 @@ export fn put_number(w: &Writer, value: u64) {
   put(w = &w, text = text[first..])
 }
 
-/// Appends lowercase hex. On overflow, writes the pairs that fit and sets `w.full` without advancing `w.used`.
-/// Does nothing if `w.used > length(w.to)`.
+/// Appends lowercase hex. On overflow, writes the pairs that fit and sets `w.full` without advancing `w.used`. Does
+/// nothing if `w.used > length(w.to)`.
 export fn put_hex(w: &Writer, bytes: [u8]) {
   let to = w.to
   let used = w.used

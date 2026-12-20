@@ -1,5 +1,5 @@
-/// Unchecked operations on raw pointers. Use Views and Texts for known lengths. Counts are in bytes.
-/// Keep each loop within 2^32 - 1 iterations, including byte scans in `length` and `order`.
+/// Unchecked operations on raw pointers. Use Views and Texts for known lengths. Counts are in bytes. Keep each loop
+/// within 2^32 - 1 iterations, including byte scans in `length` and `order`.
 raw module Bytes
 
 // Max loop iteration limit and broadcast byte mask 0x0101010101010101.
@@ -103,8 +103,8 @@ export fn length(text: ptr, limit: u64) -> u64 in 0..=limit {
   return limit
 }
 
-/// Copies `text` to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from `to`.
-/// Allow room for the terminator and follow `copy`'s overlap rule.
+/// Copies `text` to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from `to`. Allow room for
+/// the terminator and follow `copy`'s overlap rule.
 export fn append(to: ptr, at: u32, text: ptr) -> u64 {
   let n = length(text = text, limit = 65536)
   copy(to = to + u64(at), from = text, count = n)

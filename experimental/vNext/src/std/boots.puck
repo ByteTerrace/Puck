@@ -1,5 +1,5 @@
-/// The stub passes the node a pointer to the header, world entries and switches (spec/abi.md §1).
-/// The record stays read-only until `run` returns.
+/// The stub passes the node a pointer to the header, world entries and switches (spec/abi.md §1). The record stays
+/// read-only until the node returns.
 raw module Boots
 import Identities
 import Views
@@ -13,7 +13,7 @@ export const following: u32 = 2
 export struct Boot {
   version: u32 bytes: u32
   reason: u32          /// 1 fresh start, 2 restart, 3 in-place switch
-  ordinal: u32         /// export ordinal of the node's `run` entry
+  ordinal: u32         /// ordinal of the node's run export
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32
   /// `recording`: record device seats; `following`: first world adopts composer plans

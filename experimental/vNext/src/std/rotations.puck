@@ -50,8 +50,8 @@ fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
   ))
 }
 
-/// Composes unit rotations `a` then `b`. Returns identity if any component of the wrapped Hamilton product
-/// falls outside `-1.125..=1.125`. Does not check input lengths.
+/// Composes unit rotations `a` then `b`. Returns identity if any component of the wrapped Hamilton product falls
+/// outside `-1.125..=1.125`. Does not check input lengths.
 export fn join(a: unit64x4, b: unit64x4) -> unit64x4 {
   // Leave room for the rounding of both inputs and the product. One Newton step restores unit length.
   let q: unit64x4 in -1.125..=1.125 = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }

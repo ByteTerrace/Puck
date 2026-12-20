@@ -1,5 +1,5 @@
-/// ECDSA verification on P-384 with SHA-384 (FIPS 186-5). Variable time, public inputs only.
-/// Keys use 97-byte SEC1 `04 ‖ x ‖ y`, signatures 96-byte `r ‖ s`. Each integer is 48 bytes, big-endian.
+/// ECDSA verification on P-384 with SHA-384 (FIPS 186-5). Variable time, public inputs only. Keys use 97-byte SEC1
+/// (0x04 ‖ x ‖ y), signatures 96-byte (r ‖ s). Each integer is 48 bytes, big-endian.
 module P384
 import Sha384
 

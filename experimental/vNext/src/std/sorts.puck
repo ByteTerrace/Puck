@@ -81,12 +81,12 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
   return true
 }
 
-/// Sorts `keys` in ascending order and moves `ids` with them, preserving ties. Use disjoint views.
-/// `keys` and `ids` need equal lengths. Above 16 keys, `room` and `room_ids` each need at least that many
-/// elements. Returns `false` before writing on a length mismatch, `true` on success.
+/// Sorts `keys` in ascending order and moves `ids` with them, preserving ties. Use disjoint views. `keys` and `ids`
+/// need equal lengths. Above 16 keys, `room` and `room_ids` each need at least that many elements. Returns `false`
+/// before writing on a length mismatch, `true` on success.
 ///
-/// Uses insertion sort through `max(16, 10 + deciding bits)` keys. Each radix pass counts then scatters
-/// on eight bits starting at the lowest remaining deciding bit.
+/// Uses insertion sort through `max(16, 10 + deciding bits)` keys. Each radix pass counts then scatters on eight bits
+/// starting at the lowest remaining deciding bit.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }

@@ -1,4 +1,5 @@
-/// Three slots let tick and frame threads work without waiting (spec/layout.md §10). Keep `count` fixed per half.
+/// Three slots let tick and frame threads work without waiting (spec/layout.md §10). Keep the byte count per half
+/// fixed.
 raw module Presents
 import Wholes
 
@@ -31,8 +32,8 @@ fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + w
 /// Returns `slot`'s `count` pre-tick bytes. Write between `open` and `publish` on the tick thread. Pin for reading.
 export fn before(slot: ptr, count: u32) -> &[u8] { return claim(&[u8], slot + size(Slot), count) }
 
-/// Returns both `count`-byte halves of pinned `slot` with intervening padding, capped at 2^32 - 1 bytes total.
-/// Check the schema first. Release the pin after reading.
+/// Returns both `count`-byte halves of pinned `slot` with intervening padding, capped at 2^32 - 1 bytes total. Check
+/// the schema first. Release the pin after reading.
 export fn halves(slot: ptr, count: u32) -> [u8] {
   return claim([u8], slot + size(Slot), min(wrap(half(count = count) + u64(count)), 0xFFFFFFFF))
 }
@@ -44,8 +45,8 @@ export fn after(slot: ptr, count: u32) -> &[u8] {
 
 // ---- tick thread
 
-/// Claims an unpinned slot other than the newest for the tick thread, or returns `null` to skip publication.
-/// Clears each candidate's publication before checking pins, even if busy.
+/// Claims an unpinned slot other than the newest for the tick thread, or returns `null` to skip publication. Clears
+/// each candidate's publication before checking pins, even if busy.
 export fn open(region: ptr, count: u32) -> ptr {
   let newest = Region(region).latest & 3
   for k in 1..3 {

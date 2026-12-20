@@ -1,4 +1,4 @@
-/// Damped springs track a changing target. Start at rest with `place = target` and zero `drift` and `rest`.
+/// Damped springs track a changing target. Start at rest with equal position and target, zero drift and zero remainder.
 module Springs
 import Angles
 
@@ -124,12 +124,12 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   )
 }
 
-/// Advances `s` one tick at `hz` ticks per second. Keep the result. Controls can change every tick.
-/// `speed` sets frequency in Hz, with a minimum of 0.01 and a step capped just below 2 radians.
-/// `eager` responds to target changes. `0` starts gently, `1` starts faster and negative values can pull back.
+/// Advances `s` one tick at `hz` ticks per second. Keep the result. Controls can change every tick. `speed` sets
+/// frequency in Hz, with a minimum of 0.01 and a step capped just below 2 radians. `eager` responds to target changes.
+/// `0` starts gently, `1` starts faster and negative values can pull back.
 ///
-/// For a step from rest with `eager = 0`, ideal overshoot at `bounce` 0, 0.5 and 0.9 is about 0, 1/6 and 3/4.
-/// With no bounce or speed limiting, about 1/70 of the gap remains after `1 / speed` seconds.
+/// For a step from rest with `eager = 0`, ideal overshoot at `bounce` 0, 0.5 and 0.9 is about 0, 1/6 and 3/4. With no
+/// bounce or speed limiting, about 1/70 of the gap remains after `1 / speed` seconds.
 export fn follow(
   s: Spring,
   target: fixed64,
@@ -173,8 +173,8 @@ example {
   d.place > 7.8 and d.place < 8
 }
 
-/// Advances 2D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01
-/// and a limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
+/// Advances 2D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01 and a
+/// limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
 export fn follow2(
   s: Spring2,
   target: fixed64x2,
@@ -203,8 +203,8 @@ example {
   b.place.x > 3.3 and b.place.y > 4.4
 }
 
-/// Advances 3D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01
-/// and a limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
+/// Advances 3D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01 and a
+/// limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
 export fn follow3(
   s: Spring3,
   target: fixed64x3,
