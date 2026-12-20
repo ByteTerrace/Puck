@@ -193,7 +193,7 @@ public sealed class Values {
         if (Exits.Folded(next, v => constants.TryGetValue(v.Name, out var c) ? [c] : null) is [[var whole]] && next.Defines.First() is { Type.IsVector: false } folded) {
             next = new Const(folded, new[] { Literals.Bits(folded.Type, whole) });
         }
-        if ((next switch { Binary { Result.Type.Kind: Kind.Bool } both => Between(both), Binary plain => Simpler(plain, blocks.Count - 1) ?? Spread(plain), Compare test => Chosen(test), Clamp limit => Held(limit), _ => null }) is var (instead, value)) {
+        if ((next switch { Binary plain => Simpler(plain, blocks.Count - 1) ?? (plain.Result.Type.Kind == Kind.Bool ? Between(plain) : Spread(plain)), Compare test => Chosen(test), Clamp limit => Held(limit), _ => null }) is var (instead, value)) {
             if (value is not null) {
                 now[next.Defines.First().Name] = value;
                 return;
