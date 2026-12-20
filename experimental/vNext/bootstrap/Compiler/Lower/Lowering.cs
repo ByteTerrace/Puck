@@ -120,9 +120,11 @@ public sealed partial class Lowering {
         b.Parameter("env", PType.Ptr);
         b.Old = old;
         b.State = made;
+        // What it returns before assigning keeps what was derived for it, or its default: both stand there already.
+        var returns = f.Body.Any(Body.MayReturn);
         // A field that only the arms of an if or a match assign has a value after them, so it has one before.
-        foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace && !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
-            b.Set(field.Variable, b.Zeros(field.Variable.Type));
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace && (returns || !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable)))) {
+            b.Set(field.Variable, returns ? b.LoadAll(module.State!, field.Variable.Index, field.Variable.Type, made) : b.Zeros(field.Variable.Type));
         }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace)) {
@@ -287,7 +289,7 @@ public sealed partial class Lowering {
         /// <summary>The statements that one holds.</summary>
         static IEnumerable<Statement> Inside(Statement s) => s switch { Branch b => b.Then.Concat(b.Else), Count c => c.Body, Repeat r => r.Body, _ => [] };
 
-        static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
+        internal static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
 
         /// <summary>Whether a statement can leave the block it stands in: a break or a continue inside a loop of its own cannot.</summary>
         static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);

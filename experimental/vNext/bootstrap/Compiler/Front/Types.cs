@@ -343,7 +343,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
             a.High < 0 || b.High < 0 ? -1 : Ones(BigInteger.Max(a.High, b.High)), a.ExcludesZero || b.ExcludesZero),
         Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(BigInteger.Max(a.High, b.High))),
         Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
-        Pir.Arith.Shl when a.Low >= 0 && b.Low >= 0 && b.High < 128 => new(a.Low << (int)b.Low, a.High << (int)b.High),
+        Pir.Arith.Shl when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
         _ => Any,
     };
 
@@ -360,8 +360,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
 
     static Range Remainders(Range a, Range b) {
         var d = BigInteger.Max(BigInteger.Abs(b.Low), BigInteger.Abs(b.High)) - 1;
-        var m = BigInteger.Max(0, BigInteger.Min(d, BigInteger.Max(BigInteger.Abs(a.Low), BigInteger.Abs(a.High))));
-        return new(a.Low < 0 ? -m : 0, a.High > 0 ? m : 0);
+        return new(BigInteger.Min(0, BigInteger.Max(-d, a.Low)), BigInteger.Max(0, BigInteger.Min(d, a.High)));
     }
 
 }

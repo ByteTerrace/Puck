@@ -1075,6 +1075,7 @@ public sealed partial class Checker {
         var ft = t.Kind;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         if (LongNumber(a) is { } error) return error;
+        if (a.Exact is { } plan && plan.EndBits(plan.To(1)) > 192) return NamePart(inner.Span, a.Type, $"this {name} needs more than 192 bits");
         var range = a.Exact?.Rounded(1, floor: name == "floor") ?? a.Range.Through(To);
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
         var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
