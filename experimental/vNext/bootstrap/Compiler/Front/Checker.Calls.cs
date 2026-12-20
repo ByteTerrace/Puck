@@ -228,7 +228,7 @@ public sealed partial class Checker {
             Noted(member.Span, left.Text, name, null, Uses.Calls);
             current.OutsideCalls.Add((symbol, s.Span));
             current.Effect |= export.Effect;
-            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which requires the host" : null;
+            current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
             if (export.Effect != Effect.Pure) {
                 current.Beyond ??= (s.Span, $"'{symbol.Name}' is not a pure module function");
             }

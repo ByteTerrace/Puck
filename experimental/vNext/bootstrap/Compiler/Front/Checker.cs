@@ -540,9 +540,11 @@ public sealed partial class Checker {
         current.OutsideGpu ??= (at, $"a {what}");
     }
 
-    static void Touch(Ty type, Span span, FunctionSymbol f) {
-        // A view answers for the address in it, so that holding one is no node's work.
-        if (type.HoldsView || type is Ty.Maybe { Of.HoldsView: true }) {
+    void Touch(Ty type, Span span, FunctionSymbol f) {
+        // A view answers for the address in it, so that holding one is no node's work, and so does a reference, but in a raw module:
+        // what that reads other threads may write, so it keeps its order (spec/pir.md §3.4).
+        var refers = type is Ty.Ref && !module.Raw;
+        if (refers || type.HoldsView || type is Ty.Maybe { Of.HoldsView: true }) {
             f.Effect |= Effect.Sim;
         }
         var viewed = (type as Ty.Maybe)?.Of ?? type;
@@ -551,7 +553,7 @@ public sealed partial class Checker {
             if (leaf.IsFloat) {
                 f.Effect |= Effect.Floats;
             }
-            if (leaf.Kind == Kind.Ptr && viewed is null) {
+            if (leaf.Kind == Kind.Ptr && viewed is null && !refers) {
                 f.Node ??= "it holds an address";
             }
             if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16)) {
@@ -1033,7 +1035,7 @@ public sealed partial class Checker {
         }
         foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
-                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"the imported function requires the host", c.Span)))) {
+                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code, which reaches raw memory, the host or foreign code", c.Span)))) {
                 if (effect == Effect.Node) {
                     Error("E002", span, $"'{name}' cannot run in {f.Name} because {node}; move that work outside simulation", Stand(span, result == Ty.None ? "" : Zero(result)));
                 } else if (effect.HasFlag(Effect.Floats)) {

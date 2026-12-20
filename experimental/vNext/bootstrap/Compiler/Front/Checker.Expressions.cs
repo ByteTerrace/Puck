@@ -477,7 +477,7 @@ public sealed partial class Checker {
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", Insert(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
         }
-        return v.Type is Ty.Ref r ? Remembered(r.Target, new Read(Whole(v)), span) : ReadPlace(Whole(v));
+        return v.Type is not Ty.Ref r ? ReadPlace(Whole(v)) : module.Raw ? Remembered(r.Target, new Read(Whole(v)), span) : Through(r.Target, new Read(Whole(v)), false);
     }
 
     /// <summary>How far past a variable's name its declared type reaches, so a fix can add a value after it.</summary>
@@ -772,17 +772,21 @@ public sealed partial class Checker {
         }
         if (op.Kind == TokenKind.Ampersand) {
             // Bound once: an index may call something, which an else has run already when it is bound.
-            var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
+            var held = where == Where.Tick && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
+            var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
             if (passed is not null && See(passed) is { } seen) {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }
-            if ((InMemory(inner) || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
+            if ((InMemory(inner) || held is not null || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
                 if (place.Only) {
                     return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
                 }
                 Turned(inner, Uses.Addresses);
                 return new Retyped(new Ty.Ref(target), place.At);
+            }
+            if (held is { Type: Ty.Record { InPlace: false } }) {
+                return Bad("T026", s.Span, $"'{inner.Text}' is passed by its value, and a function gives the new one back: {held.Name} = ...; only what lies in an array, or has one in it, is changed where it stands", Stand(s.Span, inner.Text));
             }
             return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }
