@@ -1,6 +1,6 @@
-/// Right-handed unit quaternions (x, y, z, w), w real. Use about, between, inverse and join to keep unit length.
-/// For (r, 0, 0) turned about (2, 3, 5) at 131,072 equally spaced angles, the largest measured
-/// position error was under 13.2 µm at each of 600 m, 10 km and 6,400 km.
+/// Right-handed unit quaternions (x, y, z, w), w real. Use about, between, inverse and join to keep unit length. For
+/// (r, 0, 0) turned about (2, 3, 5) at 131,072 equally spaced angles, the largest measured position error was under
+/// 13.2 µm at each of 600 m, 10 km and 6,400 km.
 module Rotations
 import Angles
 import Vectors
