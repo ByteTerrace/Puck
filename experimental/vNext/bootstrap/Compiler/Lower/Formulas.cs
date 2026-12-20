@@ -303,6 +303,17 @@ public sealed partial class Lowering {
             BigInteger scale = t.IsFixed ? Fixed.Scale(t.Kind) : 1;
             var step = f.To(root || divisor is not null ? scale * scale : scale);
             var wrap = conversion == ConvertOp.Wrap;
+            // Translating by whole steps commutes with rounding except at a tie.
+            // A fractional constant then needs no run-time division.
+            if (supplied is null && t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
+                && f.A is { Op: Form.Read, Leaf.Type.Pir: var from } && from == type && f.B.Op == Form.Number) {
+                var offset = f.B.To(scale);
+                var rounded = offset.Round(f.B.Bounds.Low);
+                if (offset.D != 2 && rounded >= Fixed.Least(t.Kind) && rounded <= Fixed.Max(t.Kind)) {
+                    var op = f.Op == Form.Add ? Arith.Add : Arith.Sub;
+                    return Op(op, One(f.A.Leaf), Integer(t, rounded), wrap ? Mode.Wrap : Mode.Proved);
+                }
+            }
             var floor = conversion == ConvertOp.Floor;
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
             var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
@@ -319,12 +330,17 @@ public sealed partial class Lowering {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
                     if (n.Bits == 128 && shift == 62) {
                         var pair = Resize(n, 128).Low;
-                        var odd = Op(Arith.And, Op(Arith.Shr, As(pair, I64), 62), 1);
+                        var odd = Op(Arith.And, Op(Arith.Shr, As(pair, U64), 62), 1);
                         var bias = Op(Arith.Add, odd, (1L << 61) - 1);
                         // A carry out of the pair already puts the answer past the positive end.
                         var biased = Op(Arith.Add, pair, As(bias, I128), bits == 128 ? Mode.Wrap : Mode.Sat);
                         var rounded = Op(Arith.Shr, biased, 62);
-                        return FixedWord(As(rounded, I64, held ? ConvertOp.Narrow : ConvertOp.Wrap));
+                        var low = As(rounded, I64);
+                        if (!held) return FixedWord(low);
+                        var high = As(Op(Arith.Shr, biased, 64), I64);
+                        var fits = Test(Cmp.Eq, Op(Arith.Shr, high, 61), Op(Arith.Shr, high, 63));
+                        return FixedWord(Chosen(fits, Ty.I64, () => [low],
+                            () => [Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)])[0]);
                     }
                     var answer = ShiftToWord(n.Low, shift, held, bits == 64);
                     if (!held && t.Kind == Kind.Fixed64) {
