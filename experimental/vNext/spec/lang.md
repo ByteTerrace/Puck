@@ -704,6 +704,8 @@ usual(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
   its draws is refused. `bench`, `benchmark`, `workload`, `typical` and
   `profile` before such a block get "did you mean `usual`".
 - Each block is priced alone. A function with several blocks names each.
+- A block is a claim about real calls: the law `usual/records` holds it to what
+  the worlds' [recorded calls](budget.md#2-the-plans-budget-section) do.
 
 `check` runs `every` and `example`. `build`, `compose` and `link` check without running.
 `serve` and `run` try affected cases after publication. With `--ticks`,
