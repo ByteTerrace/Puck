@@ -26,11 +26,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// <summary>
 /// A compile session: the one path the command line, <c>serve</c> and the laws all take. It keeps each module's products
 /// by the key of its text, so a compile checks the modules whose text changed, or the answer to something that they ask of others, and of what is
-/// made from functions it makes again what has one that changed. It keeps the plans that run, which the next ones migrate from.
+/// made from functions it makes again what has one that changed. It keeps the plans that run, which the next ones migrate from. With a
+/// <paramref name="shelf"/> it begins with what other sessions made, and leaves there what it makes.
 /// </summary>
-public sealed class Session {
-    readonly Digest compiler = CompilerIdentity.Own;
-
+public sealed class Session(Shelf? shelf = null) {
     /// <summary>For a law: into how many pieces a formula's name is cut. With one, ranges are those that spec/lang.md §5 promises.</summary>
     public int? Pieces { get; init; }
 
@@ -47,6 +46,8 @@ public sealed class Session {
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
     readonly Dictionary<Source, (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
+    /// <summary>Whether the sources are the standard modules alone, whose examples are tried only then.</summary>
+    bool ours;
 
     /// <summary>The plans the next compile's worlds may be switched from: what the last accepted one gave.</summary>
     public IReadOnlyDictionary<string, WorldProduct> Running => running;
@@ -145,6 +146,7 @@ public sealed class Session {
             }
         }
         most = Math.Max(MostBuilt, 2 * modules.Count);
+        ours = sources.All(s => s.Standard);
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
@@ -261,14 +263,18 @@ public sealed class Session {
         if (previous is not null) {
             from.Add(("old", previous.Hash));
         }
-        var key = Builder.Key(compiler, text, from);
-        if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Symbol!)) {
+        var key = Builder.Key(default, text, from);
+        if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Asked)) {
             return Standing(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, below: below, before: latest.GetValueOrDefault(name)?.Symbol));
+        if (!unbuilt && shelf?.Take("module", key) is { } kept && Records.Product(kept, Holds) is { } taken) {
+            Changed(taken, latest.GetValueOrDefault(name) ?? taken);
+            return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf)));
+        }
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, below: below, answers: latest.GetValueOrDefault(name)?.Answers));
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
-            Examples(words, previous, symbol);
+            Examples(words, symbol.Answers);
         }
         if (rewritten is not null) {
             faces[name] = Builder.FaceOf(symbol, implemented);
@@ -294,18 +300,22 @@ public sealed class Session {
         return Used(Shown(product));
 
         // What was checked is right while all that it asked has the answer that it had.
-        bool Holds(ModuleSymbol of) => of.Asked.All(q => Doors.Holds(q, imports, names, below));
+        bool Holds(IReadOnlyList<(string, Digest)> asked) => asked.All(q => Doors.Holds(q, imports, names, below));
 
-        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, from.Concat(p.Symbol!.Asked).Concat(Builder.Below(p.Pir!, imports, below)));
+        void Changed(ModuleProduct made, ModuleProduct? before) {
+            if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
+                rebuilt.Add(name);
+            }
+        }
 
         // What was made before stands wherever the functions that it was made from do.
         ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
-                var made = Builder.Build(of, imports, stages, implemented, below, before);
-                made = made with { TextKey = key, BuildKey = Full(made) };
-                if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
-                    rebuilt.Add(name);
-                }
+                var made = Builder.Build(of, imports, stages, implemented, below, before, shelf);
+                var calls = Doors.Calls(of, imports, below);
+                Changed(made, before);
+                made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls)) };
+                shelf?.Keep("module", key, () => Records.Of(made));
                 return made;
             } catch (Refusal r) {
                 d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
@@ -316,15 +326,23 @@ public sealed class Session {
         // Its own text stands, and so does the product unless a function below it or an interface changed.
         ModuleProduct? Standing(ModuleProduct p) {
             p = Placed(p);
-            return p.BuildKey == Full(p) ? p
-                : Made(p.Symbol!, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside }) : null;
+            return Holds(p.Calls) ? p
+                : Made(p.Symbol!, p) is { } again ? Used(Shown(again)) : null;
         }
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines. One of its examples may say what
         // name is near, which any module may change.
-        ModuleProduct Placed(ModuleProduct p) => Used(p.Symbol!.Source != source
-            ? Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, below: below, before: p.Symbol)) })
-            : p.Aside.Count > 0 || p.Examples is { } examples && !Holds(examples) ? Shown(p) : p);
+        ModuleProduct Placed(ModuleProduct p) => Used(p.Source != source ? Shown(Moved(p)) : p.Aside.Count > 0 || !Holds(p.ExamplesAsked) ? Shown(p) : p);
+
+        // The same text in another place: who wants the checked module has it checked again.
+        ModuleProduct Moved(ModuleProduct p) {
+            // Not the product itself: each would hold the one before it.
+            var answers = p.Answers;
+            return p with {
+                Source = source, Symbol = null,
+                LateSymbol = () => stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, previous, platforms, failed, names, below: below, answers: answers)),
+            };
+        }
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
         ModuleProduct Used(ModuleProduct p) {
@@ -338,13 +356,35 @@ public sealed class Session {
         }
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
-        ModuleSymbol? Examples(Diagnostics wrong, LayoutDescriptor? layout, ModuleSymbol whole) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, layout, platforms, failed, names, true, below, whole));
+        ModuleSymbol? Examples(Diagnostics wrong, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers) => syntax.Child(SyntaxKind.Example) is null ? null
+            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, previous, platforms, failed, names, true, below, answers));
 
+        // Examples that were right, and held where they are tried, are so while the module, their text and all that they ask are the same.
         ModuleProduct Shown(ModuleProduct p) {
-            var wrong = new Diagnostics();
-            var examples = Examples(wrong, p.Symbol!.Previous, p.Symbol);
-            return p with { Examples = examples, Aside = p.Symbol.Spent is { } spent ? [spent, .. wrong.All] : wrong.All };
+            p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = Spent() };
+            if (syntax.Child(SyntaxKind.Example) is null) {
+                return p;
+            }
+            var (wrong, right) = (new Diagnostics(), Builder.Key(p.BuildKey, Builder.Source(syntax, name, true), []));
+            if (shelf?.Take("right", right) is { } kept && Right(kept) is { } asked) {
+                return p with { ExamplesAsked = asked };
+            }
+            var examples = Examples(wrong, p.Answers);
+            p = p with { Examples = examples, ExamplesAsked = examples!.Asked, Aside = [.. p.Aside, .. wrong.All] };
+            if (wrong.Any || shelf is null) {
+                return p;
+            }
+            var rests = p.ExamplesAsked.Concat(Doors.Calls(examples, imports, below)).ToList();
+            void Keep(bool held) => shelf.Keep("right", right, () => new ByteWriter().U8(held ? 1 : 0).Questions(rests).ToArray());
+            Keep(false);
+            return p with { Held = () => Keep(true) };
+
+            Diagnostic[] Spent() => migrates && p.Symbol!.Spent is { } spent ? [spent] : [];
+        }
+
+        (string, Digest)[]? Right(byte[] kept) {
+            var r = Records.Reader(kept);
+            return (r.U8("whether they held") != 0 || source.Standard && !ours) && r.Questions() is var asked && Holds(asked) ? asked : null;
         }
     }
 
