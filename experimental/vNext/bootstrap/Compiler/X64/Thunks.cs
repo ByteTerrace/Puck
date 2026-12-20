@@ -4,33 +4,35 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// The thunks between the Puck ABI and the platforms' (spec/abi.md §2), one per signature and direction, generated from
-/// the convention table (<see cref="Abi.Locate"/>), so an argument's place is written once.
-/// The emitter never writes upper YMM lanes. Keep the thunks usable on the refusal path, even without AVX.
+/// Generates ABI adapter thunks between the Puck calling convention and platform conventions (spec/abi.md §2).
 /// </summary>
+/// <remarks>
+/// Derived from <see cref="Abi.Locate"/> so argument placement has a single source of truth. The emitter never touches
+/// upper YMM lanes, keeping thunks safe on CPU-refusal paths even when AVX is unavailable.
+/// </remarks>
 public static class Thunks {
-    // Like "in " and "out ", a name no source identifier can take.
+    // Spaces prevent collision with any valid source identifier (same convention as "in " and "out ").
     public const string ProcessStart = "process start";
     const uint Control = 0x1F80;
 
     public static Symbol Outbound(Signature s) => new(SymbolKind.Function, $"out {s.Text}");
     public static Symbol Inbound(string function) => new(SymbolKind.Function, $"in {function}");
 
-    /// <summary>Brings a value a foreign ABI left with unknown upper bits to its 64-bit form.</summary>
+    /// <summary>Sign- or zero-extends a narrower foreign value in <paramref name="r"/> to 64 bits according to <paramref name="t"/>.</summary>
     static void Extend(Assembler a, Gpr r, Kind t) {
         if (t.Size < 8) {
             a.Extend(r, r, t.Size, t.IsSigned);
         }
     }
 
-    /// <summary>Puck to foreign: entered by a Puck call with the foreign function's address in r11.</summary>
+    /// <summary>Generates a Puck-to-foreign thunk; callers pass the target function pointer in <c>r11</c>.</summary>
     public static FunctionCode MakeOutbound(Signature s) {
         var a = new Assembler();
         var frame = new Frame(a);
         var from = Places.Arguments(Convention.Puck, s.Args);
         var to = Places.Arguments(s.Convention, s.Args);
         var win = s.Convention == Convention.Win64;
-        // At the call, Win64's fifth argument is at [rsp + 32], above the shadow space it always has; System V's seventh at [rsp].
+        // Win64 reserves 32 bytes of shadow space, placing argument 5 at [rsp + 32]; System V places argument 7 at [rsp].
         var stacked = Places.Stacked(to);
         var bytes = Frame.Aligned(8L * (win ? Math.Max(4, stacked) : stacked));
         frame.Link();
@@ -54,10 +56,12 @@ public static class Thunks {
     }
 
     /// <summary>
-    /// Foreign to Puck: what the OS or a driver calls. It keeps what the foreign ABI preserves and Puck does not (rdi,
-    /// rsi and xmm6 to xmm15 on Win64, and MXCSR's control bits), gives the function its arguments and Puck's MXCSR, and
-    /// puts all of it back.
+    /// Generates a foreign-to-Puck thunk for OS or driver callbacks.
     /// </summary>
+    /// <remarks>
+    /// Saves and restores registers preserved by the foreign ABI but clobbered by Puck (<c>rdi</c>, <c>rsi</c>, and
+    /// <c>xmm6</c>–<c>xmm15</c> on Win64), and swaps MXCSR to Puck's control value (<c>0x1F80</c>).
+    /// </remarks>
     public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result) {
         var a = new Assembler();
         var frame = new Frame(a);
@@ -116,8 +120,8 @@ public static class Thunks {
     }
 
     /// <summary>
-    /// A program's first code. Windows calls it with the PEB in rcx; Linux jumps to it with rsp, 16-aligned, at argc. It
-    /// gives <c>entry</c> that value and the exit code to <c>ExitProcess</c> or <c>exit</c>, and never returns.
+    /// Generates the executable entry point, passing the PEB (<c>rcx</c>) on Windows or 16-byte-aligned <c>argc</c> pointer
+    /// (<c>rsp</c>) on Linux to <c>entry</c>, then forwarding the return code to <c>ExitProcess</c> or <c>exit</c>.
     /// </summary>
     public static FunctionCode MakeStart(bool windows, string exit) {
         var a = new Assembler();
@@ -128,7 +132,7 @@ public static class Thunks {
             frame.End();
             a.Move(Gpr.Rdi, Gpr.Rcx);
         } else {
-            a.Zero(Gpr.Rbp);               // the chain of frames ends here
+            a.Zero(Gpr.Rbp);               // Terminate the frame-pointer chain.
             a.Move(Gpr.Rdi, Gpr.Rsp);
         }
         a.Call(new Symbol(SymbolKind.Function, "entry"));

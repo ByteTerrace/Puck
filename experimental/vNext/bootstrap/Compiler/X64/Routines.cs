@@ -4,10 +4,13 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// What a 128-bit operation calls. The division is the processor's own, 128 bits by 64: once or twice for a divisor of one word, and
-/// once for a longer one, whose estimate is then at most one too small (Warren, <i>Hacker's Delight</i>, 2nd ed., §9-5;
-/// compiler-rt's <c>__udivmodti4</c> has the same shape). The rest is PIR, compiled like any function.
+/// Provides runtime helper routines for 128-bit operations and direction normalization.
 /// </summary>
+/// <remarks>
+/// Unsigned 128-bit division uses 128-by-64 hardware <c>div</c> (once or twice for 64-bit divisors, once for wider divisors whose
+/// estimate is at most 1 too low; Warren, <i>Hacker's Delight</i>, 2nd ed., §9-5, matching compiler-rt's <c>__udivmodti4</c>).
+/// The remaining helpers are authored in PIR and compiled through the standard back end.
+/// </remarks>
 public static class Routines {
     const string Prefix = "wide ";
     public const string Divide = "divide";
@@ -28,7 +31,7 @@ public static class Routines {
         return Emitter.Emit(Selector.Select(Written.Value, Written.Value.Functions.First(f => f.Name == name[Prefix.Length..]), true, platform)) with { Name = name };
     }
 
-    /// <summary>rsi:rdi ÷ rcx:rdx, which is not zero: the quotient in rdx:rax, the remainder in r9:r8. It uses only registers a call may change.</summary>
+    /// <summary>Computes unsigned <c>rsi:rdi ÷ rcx:rdx</c> (nonzero divisor), returning quotient in <c>rdx:rax</c> and remainder in <c>r9:r8</c> using only caller-saved registers.</summary>
     static byte[] MakeDivide() {
         var a = new Assembler();
         const Gpr Rax = Gpr.Rax, Rdx = Gpr.Rdx, Rcx = Gpr.Rcx, Rsi = Gpr.Rsi, Rdi = Gpr.Rdi, R8 = Gpr.R8, R9 = Gpr.R9, R10 = Gpr.R10, R11 = Gpr.R11;
@@ -38,7 +41,7 @@ public static class Routines {
         a.Jump(Cc.NotEqual, two);
         a.Arith(Alu.Cmp, Rsi, R8);
         a.Jump(Cc.AboveEqual, more);
-        a.Move(Rax, Rdi);                                              // one word is the whole quotient
+        a.Move(Rax, Rdi);                                              // Quotient fits in 64 bits.
         a.Move(Rdx, Rsi);
         a.Divide(R8, false);
         a.Move(R8, Rdx);
@@ -49,7 +52,7 @@ public static class Routines {
         a.Move(Rax, Rsi);
         a.Zero(Rdx);
         a.Divide(R8, false);
-        a.Move(R10, Rax);                                              // the quotient's high word; rdx is below the divisor
+        a.Move(R10, Rax);                                              // High quotient word; rdx holds remainder < divisor.
         a.Move(Rax, Rdi);
         a.Divide(R8, false);
         a.Move(R8, Rdx);
@@ -57,36 +60,36 @@ public static class Routines {
         a.Move(Rdx, R10);
         a.Return();
         a.Bind(two);
-        a.LeadingZeros(R10, Rcx);                                      // n
+        a.LeadingZeros(R10, Rcx);                                      // Normalization shift n
         a.Move(R11, R10);
-        a.Not(R11);                                                    // 63 - n, as a count
+        a.Not(R11);                                                    // 63 - n (masked shift count)
         a.Move(Rax, R8);
         a.Shifted(Shift.Right, Rax, 1);
         a.Shifted(Shift.Right, Rax, Rax, R11);
         a.Shifted(Shift.Left, R9, Rcx, R10);
-        a.Arith(Alu.Or, R9, Rax);                                      // the top word of the divisor shifted up by n
+        a.Arith(Alu.Or, R9, Rax);                                      // Top 64 bits of divisor shifted left by n
         a.Move(Rax, Rdi);
         a.Move(Rdx, Rsi);
         a.ShiftRightDouble(Rax, Rdx, 1);
-        a.Shifted(Shift.Right, Rdx, 1);                                // half the dividend, so the quotient fits
+        a.Shifted(Shift.Right, Rdx, 1);                                // Halve dividend so trial quotient fits in 64 bits.
         a.Divide(R9, false);
         a.Shifted(Shift.Right, Rax, Rax, R11);
         a.Arith(Alu.Cmp, Rax, 1);
-        a.Arith(Alu.Adc, Rax, -1);                                     // one less, but not below zero: now never too large
+        a.Arith(Alu.Adc, Rax, -1);                                     // Subtract 1 (floor at 0) so estimate never exceeds true quotient.
         a.Move(R10, Rax);
         a.MultiplyWide(R8, false);
         a.Move(R9, R10);
         a.Multiply(R9, Rcx);
         a.Arith(Alu.Add, Rdx, R9);
         a.Arith(Alu.Sub, Rdi, Rax);
-        a.Arith(Alu.Sbb, Rsi, Rdx);                                    // the remainder by that estimate
+        a.Arith(Alu.Sbb, Rsi, Rdx);                                    // Remainder for the trial quotient
         a.Move(Rax, Rdi);
         a.Move(Rdx, Rsi);
         a.Arith(Alu.Sub, Rax, R8);
         a.Arith(Alu.Sbb, Rdx, Rcx);
         a.Select(Cc.AboveEqual, Rdi, Rax);
         a.Select(Cc.AboveEqual, Rsi, Rdx);
-        a.Arith(Alu.Sbb, R10, -1);                                     // one more when it still held the divisor
+        a.Arith(Alu.Sbb, R10, -1);                                     // Add 1 if remainder was still >= divisor.
         a.Move(Rax, R10);
         a.Move(R8, Rdi);
         a.Move(R9, Rsi);
@@ -95,14 +98,14 @@ public static class Routines {
         return a.Finish().Code;
     }
 
-    /// <summary>The routines written in PIR, verified once.</summary>
+    /// <summary>Lazily parsed and verified PIR module containing the helper routines.</summary>
     public static readonly Lazy<Module> Written = new(() => {
         var m = Pir.Parser.Parse(Text);
         Verifier.Verify(m);
         return m;
     });
 
-    /// <summary>A sign and a magnitude each, so the unsigned form does the work.</summary>
+    /// <summary>PIR snippet converting signed inputs to unsigned magnitudes and XORed sign flag.</summary>
     const string Magnitudes = """
           %zero = const i128 0
           %an = lt %a, %zero

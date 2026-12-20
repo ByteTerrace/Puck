@@ -3,30 +3,31 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>What a <see cref="Code.Packed"/> operation does to four u32 in an xmm register, or four u64 in a ymm; <see cref="Operation.Number"/> is its immediate.</summary>
+/// <summary>Sub-operation for <see cref="Code.Packed"/> on <c>u32x4</c> (xmm) or <c>u64x4</c> (ymm); <see cref="Operation.Number"/> carries any immediate.</summary>
 public enum PackedOp : byte {
     Constant, Add, Sub, Mul, And, Or, Xor, Min, Max, ShiftLeft, ShiftRight, Not, SwapBytes, Load, Store,
-    /// <summary>One lane out, one lane in, one value in all four, and four values in order.</summary>
+    /// <summary>Extract lane, insert lane, broadcast scalar to all lanes, and assemble vector from four scalars.</summary>
     Lane, Insert, Broadcast, Build,
-    /// <summary>Any lanes of one register; the lanes a run apart across two; two lanes of each of two.</summary>
+    /// <summary>Permute within one register (<c>pshufd</c>/<c>vpermq</c>), byte-align across two (<c>palignr</c>), or combine two lanes from each (<c>shufps</c>).</summary>
     Shuffle, Align, Halves,
     Select,
-    /// <summary>The SHA extensions' three, and what cpuid leaves in its four registers.</summary>
+    /// <summary>SHA-NI instructions and <c>cpuid</c> (plus pre-SSE4.1 <c>cpuid</c> lane extract).</summary>
     Rnds2, Msg1, Msg2, CpuId, CpuLane,
 }
 
 /// <summary>
-/// A CPU <c>u32x4</c> is one xmm register and a <c>u64x4</c> one ymm (SSE4.1 and AVX2, in x86-64-v3), since the operations
-/// made for them take them whole. Every other vector stays in lanes. Operations without a packed instruction, including
-/// <c>u64x4</c> clamps and integer conversions, run lane by lane (spec/lang.md §5). A vector of four lanes just read from
-/// one or two others is a shuffle, and those reads are never made.
+/// Selects SIMD operations for CPU <c>u32x4</c> (xmm, SSE4.1) and <c>u64x4</c> (ymm, AVX2) in x86-64-v3.
 /// </summary>
+/// <remarks>
+/// Other vector types are scalarized. Operations lacking packed instructions (such as <c>u64x4</c> clamps and integer conversions)
+/// run lane by lane (spec/lang.md §5). Vectors assembled from extracted lanes lower directly to shuffles, avoiding scalar extracts.
+/// </remarks>
 public sealed partial class Selector {
     public static bool Packed(PType t) => t is { Kind: Kind.U32 or Kind.U64, Lanes: 4 };
 
-    /// <summary>Where each lane that was read from a packed value came from.</summary>
+    /// <summary>Source vector and lane index for each <see cref="Extract"/> from a packed value.</summary>
     readonly Dictionary<string, (Value Vector, int Lane)> taken = new(StringComparer.Ordinal);
-    /// <summary>How many of a lane's uses a shuffle takes from the vector itself.</summary>
+    /// <summary>Count of each extracted lane's uses absorbed directly by a shuffle or zero test.</summary>
     readonly Dictionary<string, int> shuffled = new(StringComparer.Ordinal);
 
     void FindShuffles(Region r) {
@@ -55,7 +56,7 @@ public sealed partial class Selector {
         }
     }
 
-    /// <summary>The compares that ask whether any bit of a packed value is set, with that value: its four lanes joined by or, against zero.</summary>
+    /// <summary>Zero-tests on packed vectors matched from OR-reducing all four extracted lanes against zero (<c>ptest</c>/<c>vptest</c>).</summary>
     readonly Dictionary<string, Value> tested = new(StringComparer.Ordinal);
 
     void FindTests(Region r) {
@@ -82,20 +83,20 @@ public sealed partial class Selector {
         }
     }
 
-    /// <summary>What was masked or shifted right by one number, by its name; and those of them that only products read, which read past them.</summary>
+    /// <summary>Single-constant <c>and</c>/<c>shr</c> ops and those bypassed by <c>vpmuludq</c> (<see cref="IsHalves"/>).</summary>
     readonly Dictionary<string, Binary> narrowed = new(StringComparer.Ordinal);
     readonly HashSet<string> unmade = new(StringComparer.Ordinal);
 
-    /// <summary>A value whose low half of each word is the whole of this one's word, or null where none is known: what a mask masks, or itself.</summary>
+    /// <summary>Returns a value whose low 32 bits of each lane hold the full lane value (for <c>vpmuludq</c>), or <see langword="null"/> if not proved &lt; 2^32.</summary>
     Value? Low(Value v) => constants.GetValueOrDefault(v.Name) is { } c ? c.All(x => x <= uint.MaxValue) ? v : null
         : narrowed.GetValueOrDefault(v.Name) is not { } b || Constant(b.B) is not { } by ? null
         : b.Op == Arith.Shr ? by >= 32 ? v : null
         : by == uint.MaxValue ? Low(b.A) ?? b.A : by < uint.MaxValue ? v : null;
 
-    /// <summary>A product of four u64 that are each below 2^32, which is one instruction.</summary>
+    /// <summary>Returns whether <paramref name="b"/> multiplies four <c>u64</c> lanes proved below 2^32, lowering to a single <c>vpmuludq</c>.</summary>
     bool IsHalves(Binary b) => b is { Op: Arith.Mul, Result.Type: { Kind: Kind.U64, Lanes: 4 } } && b.Mode != Mode.Sat && Low(b.A) is not null && Low(b.B) is not null;
 
-    /// <summary>The one instruction that puts these lanes together, or null when it takes more.</summary>
+    /// <summary>Returns a single shuffle/align instruction matching <paramref name="c"/>, or <see langword="null"/> if multiple ops are required.</summary>
     (PackedOp Op, int Immediate, Value A, Value? B)? ShuffleOf(Construct c) {
         if (c.Parts.Any(p => !taken.ContainsKey(p.Name) || taken[p.Name].Vector.Type != c.Result.Type)) {
             return null;
@@ -122,7 +123,7 @@ public sealed partial class Selector {
         return Operand.Reg(d);
     }
 
-    // A processor query and reads of its words have to work before we know whether SSE4.1 is available.
+    // CPUID and reads of its result lanes must work before SSE4.1 availability is confirmed.
     HashSet<int>? cpuResults;
 
     Operand LaneOf(Kind kind, Operand packed, int lane) {
@@ -132,13 +133,13 @@ public sealed partial class Selector {
         return Operand.Reg(d);
     }
 
-    /// <summary>A value's registers one scalar each: what a call, a return and an operation without a packed form take.</summary>
+    /// <summary>Returns <paramref name="v"/> as individual scalar lane operands (extracting from packed vectors for calls, returns, or scalar fallback ops).</summary>
     Operand[] Scalars(Value v) => Packed(v.Type) ? [.. Enumerable.Range(0, 4).Select(k => LaneOf(v.Type.Kind, One(v), k))] : Of(v);
 
-    /// <summary>The scalars that are in all four lanes of a register already, on the way to here.</summary>
+    /// <summary>Cached scalar-to-vector broadcasts in scope.</summary>
     readonly List<(Kind Kind, Operand Scalar, Operand Whole)> spread = [];
 
-    /// <summary>A value as four lanes: its own register, or a scalar in each.</summary>
+    /// <summary>Returns <paramref name="v"/> as a packed vector register, broadcasting a scalar if needed.</summary>
     Operand Whole(Value v) {
         if (Packed(v.Type)) {
             return One(v);
@@ -158,10 +159,10 @@ public sealed partial class Selector {
         Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight, _ => null,
     };
 
-    /// <summary>Selects an instruction that takes or gives a packed value; false leaves it to the scalar selection, which then sees no lane of one.</summary>
+    /// <summary>Lowers a packed PIR instruction; returns <see langword="false"/> to defer to scalar selection.</summary>
     bool SelectPacked(Instr instr) {
         void Give(Value v, Operand packed) => values[v.Name] = [packed];
-        // The way of what has no packed form: a scalar operation for each lane, then all four together.
+        // Scalar fallback: compute each lane independently, then pack all four back together.
         Operand[] Each(Func<int, Operation> one) => [.. Enumerable.Range(0, 4).Select(k => {
             var o = one(k);
             Add(o);
@@ -225,7 +226,7 @@ public sealed partial class Selector {
                 if (Wide(c.A.Type.Kind) || Wide(to.Kind)) {
                     lanes = Enumerable.Range(0, 4).SelectMany(k => wide.Convert(c.Op, c.A.Type.Kind, to.Kind, Wide(c.A.Type.Kind) ? WideLane(c.A, k) : [x[k]]));
                 } else if (c.Op == ConvertOp.Convert && c.A.Type.IsInt && to.IsInt) {
-                    lanes = x;  // A widening keeps its register: it is extended already.
+                    lanes = x;  // Integer widening is a no-op because values are already extended to 64 bits.
                 }
                 values[c.Result.Name] = Packed(c.Result.Type) ? [Pack(to.Kind, PackedOp.Build, 0, [.. lanes])] : [.. lanes];
                 return true;
@@ -273,7 +274,7 @@ public sealed partial class Emitter {
     bool In(Operand o, Xmm r) => o.IsRegister && HomeOf(o) is { InRegister: true } h && (Xmm)h.Number == r;
     void Into(Xmm d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
 
-    /// <summary>One operation on four u64, which takes three operands.</summary>
+    /// <summary>Emits one three-operand AVX2 operation on a <c>u64x4</c> ymm register.</summary>
     void PackedWords(Operation o) {
         var u = o.Uses;
         switch (o.PackedOp) {
@@ -319,7 +320,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], to);
     }
 
-    /// <summary>One operation on four u32. Each makes its result in the register it lives in, unless an operand it still reads is there.</summary>
+    /// <summary>Emits one SSE4.1/SSSE3 operation on a <c>u32x4</c> xmm register (or delegates <c>u64x4</c> to <see cref="PackedWords"/>).</summary>
     void Packed(Operation o) {
         var u = o.Uses;
         if (o.Kind == Kind.U64 && o.PackedOp != PackedOp.Select) {
@@ -342,7 +343,7 @@ public sealed partial class Emitter {
                 return;
             }
         }
-        // What reads several operands after its first write is made in the scratch register.
+        // Multi-operand instructions that overwrite or need fixed registers write into scratch xmm14 first.
         var to = o.PackedOp is PackedOp.Rnds2 or PackedOp.CpuId or PackedOp.Select ? X14 : Target(o.Defines[0], X14);
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadAll(to, At(u[0])); break;
@@ -363,7 +364,7 @@ public sealed partial class Emitter {
                 a.Shuffle(to, to, 0);
                 break;
             case PackedOp.Build: {
-                // Two values in any order are put in once each and then spread.
+                // With at most two distinct lane values, insert once each and shuffle to fill all four lanes.
                 var first = u.Distinct().ToArray();
                 var lanes = first.Length < 3 ? first : u;
                 a.Move(to, Read(lanes[0], Rax));
@@ -376,13 +377,13 @@ public sealed partial class Emitter {
                 break;
             }
             case PackedOp.Rnds2:
-                // It reads its words from xmm0, which no value here lives in.
+                // sha256rnds2 implicitly reads its third operand from xmm0 (reserved by the allocator).
                 Into(Xmm.X0, u[2]);
                 Into(to, u[0]);
                 a.Sha256(0xCB, to, Read(u[1], X15));
                 break;
             case PackedOp.CpuId:
-                // It writes four registers: two are scratch, and the owners of the other two get them back.
+                // cpuid clobbers eax, ebx, ecx, edx; save rbx/rcx in scratch registers and pack results via SSE2.
                 a.Move(R10, Gpr.Rbx);
                 a.Move(R11, Gpr.Rcx);
                 ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
@@ -417,10 +418,10 @@ public sealed partial class Emitter {
         Write(o.Defines[0], to);
     }
 
-    /// <summary>What changes its first operand: where that is made, which is the scratch register where the target holds what is still read.</summary>
+    /// <summary>Emits a destructive two-operand packed operation, redirecting the destination to <c>xmm14</c> if writing it would clobber the second source.</summary>
     Xmm InPlace(Operation o, Xmm to) {
         var u = o.Uses;
-        // An align's first is the later one, whose lanes come out above.
+        // `palignr` puts the upper source operand first.
         var (x, y) = o.PackedOp == PackedOp.Align ? (u[1], u[0]) : (u[0], u.Length > 1 ? u[1] : default);
         if (u.Length > 1 && o.PackedOp != PackedOp.Insert && In(y, to) && !In(x, to)) {
             if (o.PackedOp is PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max) {
@@ -434,7 +435,7 @@ public sealed partial class Emitter {
             case PackedOp.ShiftLeft: a.ShiftLanes(to, o.Number, true); break;
             case PackedOp.ShiftRight: a.ShiftLanes(to, o.Number, false); break;
             case PackedOp.Not:
-                a.Packed(0x76, X15, X15);  // each lane equals itself, so each bit is one
+                a.Packed(0x76, X15, X15);  // pcmpeqd yields all ones for bitwise NOT.
                 a.Packed(0xEF, to, X15);
                 break;
             case PackedOp.SwapBytes:
