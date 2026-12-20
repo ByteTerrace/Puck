@@ -204,6 +204,11 @@ public sealed partial class Checker {
         if (shownAs.Count > 0 && s.Kind is SyntaxKind.Select or SyntaxKind.Element && RootOf(s) is { Kind: SyntaxKind.Name } of && Find(of.Text) is { } taken && shownAs.TryGetValue(taken, out var from)) {
             return Sample(s, s, from) is { } part ? ShownAt(s.Span, s.Span, part) : UnknownValue;
         }
+        // What bare whole numbers make is a number, wherever it stands: only where it goes into a type, that has to hold it.
+        if (s.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary or SyntaxKind.Invoke && want?.Pir is not { IsFixed: true } and not { IsFloat: true } && Numbers(s) == Bare.Whole
+            && Ungroup(s) is not ({ Kind: SyntaxKind.Number } or { Kind: SyntaxKind.Unary, Nodes: [{ Kind: SyntaxKind.Number }] }) && Exactly(s) is { } made) {
+            return Number(s, want, made.Sign < 0, BigInteger.Abs(made).ToString(CultureInfo.InvariantCulture));
+        }
         if (where == Where.Shader && s.Kind is SyntaxKind.Select or SyntaxKind.Element && Asking(RootOf(s)) is { } input) {
             return Bad("E005", s.Span, $"a shader reads state only as it was shown; '{input.Name}' is live state", Replace(s.Span, $"shown({s.Text})"));
         }
@@ -248,6 +253,20 @@ public sealed partial class Checker {
     /// <summary>The numbers in a bare expression that could say its type, which a condition in it cannot.</summary>
     static IEnumerable<Syntax> BareNumbers(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(BareNumbers);
 
+    /// <summary>The name and the value of a let or a var that has no type and only bare numbers.</summary>
+    (Span Name, Syntax Value)? nameless;
+    Span? untyped;
+
+    /// <summary>Whether an expression is a number or a vector made of bare ones, and not what a comparison of them says.</summary>
+    static bool IsBare(Syntax s) => s.Kind == SyntaxKind.Number ? Flexible(s) : Alike(s)?.All(IsBare) == true;
+
+    /// <summary>How many lanes a bare value has.</summary>
+    static int LanesOf(Syntax s) => s.Kind switch {
+        SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Sum(LanesOf),
+        SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(LanesOf),
+        _ => Alike(s)?.Select(LanesOf).DefaultIfEmpty(1).Max() ?? 1,
+    };
+
     /// <summary>Refuses bare numbers whose type nothing says. One that has it written behind it settles the others that it meets.</summary>
     Ty Unsettled(IReadOnlyList<Syntax> terms, Ty? otherwise = null) {
         var likely = InFloats ? Ty.Float32 : otherwise ?? Ty.Fixed64;
@@ -261,6 +280,16 @@ public sealed partial class Checker {
             return likely;
         }
         var at = numbers.FindIndex(n => n.Text.Contains('.')) is >= 0 and var i ? numbers[i] : numbers[0];
+        if (nameless is { } let && numbers.Count > 1 && BareNumbers(let.Value).Select(n => n.Span).ToList() is var its && numbers.TrueForAll(n => its.Contains(n.Span))) {
+            // One type behind the name settles them all.
+            if (untyped != let.Name) {
+                untyped = let.Name;
+                likely = LanesOf(let.Value) is > 1 and <= 4 and var lanes ? new Ty.Plain(PType.Vec(likely.Pir!.Kind, lanes)) : likely;
+                var name = Text(let.Name);
+                Error("T039", let.Name, $"nothing in '{name}' says its type; write that behind the name, as {name}: {likely}", Insert(let.Name.End, $": {likely}"));
+            }
+            return Ty.Unknown;
+        }
         if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32)) {
             Error("T039", at.Span, $"nothing that {at.Text} meets says its type; write that around it, as {c.Name}({at.Text})", Replace(at.Span, $"{c.Name}({at.Text})"));
             return new Ty.Plain(PType.Of(c.Kind));
@@ -337,7 +366,7 @@ public sealed partial class Checker {
         var range = Range.Of(type);
         if (text.Length > 64 || !BigInteger.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
             var limit = BigInteger.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
-            return Bad("T002", s.Span, $"{text} is outside {ty}'s range, {range.Low} to {range.High}", Stand(s.Span, limit));
+            return Bad("T002", s.Span, $"{text} is outside {ty}'s range, {range.Low} to {range.High}", Stand(s.Span, told is not null && negative && !range.Low.IsZero ? "-" + limit : limit));
         }
         return Constant(ty, n);
     }
@@ -492,7 +521,11 @@ public sealed partial class Checker {
                 // What is refused already says none, and the others are not told of it.
                 if (own is { IsUnknown: true }) want = own;
             }
-            element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
+            var lone = element is not null ? element : want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64;
+            if (lone.IsUnknown) {
+                return UnknownValue;
+            }
+            element = (Ty.Plain)lone;
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -1095,6 +1128,9 @@ public sealed partial class Checker {
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
         }
+        if (op.Kind == TokenKind.Tilde && Typeless(s, "~", want) is { } none) {
+            return none;
+        }
         var a = Bind(inner, want);
         if (a.Type.IsUnknown) {
             return a;
@@ -1143,7 +1179,7 @@ public sealed partial class Checker {
     };
 
     /// <summary>Binds two operands, each number taking its type from the other side.</summary>
-    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null) {
+    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null, bool asItIs = false) {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
@@ -1163,6 +1199,16 @@ public sealed partial class Checker {
         Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+            // Beside what is worked out as it is, bare numbers are what they make: 300 beside a u8 is 300.
+            if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
+                var exact = Range.Exactly(made);
+                return (exact.Within(Range.Of(whole.Pir!)) ? whole : Wider(whole.Pir!.Kind.IsSigned, exact)) is { } held ? Constant(held, made)
+                    : Bad("T002", s.Span, $"these numbers make {made}, and 128 bits do not hold it", Stand(s.Span, "0"));
+            }
+            if (asItIs && hint is Ty.Plain { IsWhole: true } && s is { Kind: SyntaxKind.Conditional, Nodes: [_, var one, var two] } && Exactly(one) is { } x && Exactly(two) is { } y) {
+                var ends = Range.Exactly(x).Join(Range.Exactly(y));
+                hint = ends.Within(Range.Of(hint.Pir!)) ? hint : Wider(hint.Pir!.Kind.IsSigned, ends) ?? hint;
+            }
             if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
                 && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
                 return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
@@ -1195,7 +1241,11 @@ public sealed partial class Checker {
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             Expr Made() {
-                var (a, b) = Pair(l, r, want, arith);
+                var (a, b) = Pair(l, r, want, arith, asItIs.ContainsKey(s));
+                if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < 128
+                    && !new Range(a.Range.Low << (int)by, a.Range.High << (int)by).Within(Range.Of(held))) {
+                    return Bad("T002", s.Span, $"these numbers make up to {a.Range.High << (int)by}, and {a.Type} does not hold it", Stand(s.Span, l.Text));
+                }
                 if (asItIs.ContainsKey(s)) {
                     var (x, y) = (Said(l, a), Said(r, b));
                     asItIs[s] = x is null || y is null || x == y ? x ?? y : Ty.Unknown;
@@ -1218,8 +1268,11 @@ public sealed partial class Checker {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
                 return cmp == Cmp.Ne ? Present(asked) : new Apply(Ty.Bool, UnaryOp.Not, Present(asked));
             }
+            if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
+                return UnknownValue;  // what is asked was refused, and that may have been a T?
+            }
             // Two that may be none are compared whole, and so is one with none or with a value.
-            var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null));
+            var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, where != Where.Shader));
             return Compared(cmp, a, b, l, r, s);
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
@@ -1251,6 +1304,44 @@ public sealed partial class Checker {
             e = ReadPlace(name.Place);
         }
         return In(e, type);
+    }
+
+    /// <summary>Refuses what only a type gives a meaning where no operand has one; null where one does, or where these are the names of an enum.</summary>
+    Expr? Typeless(Syntax s, string what, Ty? want) {
+        static bool Dots(Syntax s) => s.Kind == SyntaxKind.Dotted || s.Nodes.Any(Dots);
+        if (Numbers(s) != Bare.Whole || Dots(s)) {
+            return null;
+        }
+        var type = want?.Pir is { IsInt: true } t ? t.Element.ToString() : "u64";
+        var number = BareNumbers(s).First();
+        return Bad("T039", s.Span, $"{what} depends on a type, and no number here has one; write it behind one of them, as {number.Text}{type}", Insert(number.Span.End, type));
+    }
+
+    /// <summary>The number that bare whole numbers make, whatever type they would need; null where a condition decides it, or where they make none.</summary>
+    BigInteger? Exactly(Syntax s) {
+        switch (s.Kind) {
+            case SyntaxKind.Number when Numbers(s) == Bare.Whole:
+                return s.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? UInt128.TryParse(s.Text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? h : null
+                    : s.Text.Length <= 40 && BigInteger.TryParse(s.Text, CultureInfo.InvariantCulture, out var n) ? n : null;
+            case SyntaxKind.Group when s.Nodes.Count == 1:
+                return Exactly(s.Nodes[0]);
+            case SyntaxKind.Unary when s.Nodes.Count == 1 && s.Operator is { Kind: TokenKind.Minus }:
+                return -Exactly(s.Nodes[0]);
+            case SyntaxKind.Binary when s.Nodes.Count == 2 && s.Operator is { } op && ArithOf(op.Kind) is { } arith && !s.Has("and") && !s.Has("or") && !Doubled(s) && Exactly(s.Nodes[0]) is { } a && Exactly(s.Nodes[1]) is { } b:
+                return arith switch {
+                    Arith.Add => a + b, Arith.Sub => a - b, Arith.Mul => a * b, Arith.And => a & b, Arith.Or => a | b, Arith.Xor => a ^ b,
+                    Arith.Div when !b.IsZero => BigInteger.Divide(a, b), Arith.Rem when !b.IsZero => BigInteger.Remainder(a, b),
+                    Arith.Shl when b >= 0 && b < 128 => a << (int)b, Arith.Shr when b >= 0 && b < 128 => a >> (int)b, _ => null,
+                };
+            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }:
+                return Call(s, Ty.I32) is Literal { Range.Low: var width } ? width : null;
+            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "min" or "max" or "abs" or "clamp" } name && Numbers(s) == Bare.Whole:
+                return (name.Text, ArgumentsOf(s).Select(x => x.Name is null ? Exactly(x.Value) : null).ToArray()) switch {
+                    ("min", [{ } x, { } y]) => BigInteger.Min(x, y), ("max", [{ } x, { } y]) => BigInteger.Max(x, y), ("abs", [{ } x]) => BigInteger.Abs(x),
+                    ("clamp", [{ } x, { } low, { } high]) when low <= high => BigInteger.Clamp(x, low, high), _ => null,
+                };
+            default: return null;
+        }
     }
 
     /// <summary>Says that of what a comparison, an index or an end of a part is made of. A name, a field and an argument still take only what they can hold.</summary>
@@ -1370,6 +1461,18 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
+    Edit Cured(Span span, Ty from, Ty to, ref string problem) {
+        var name = Text(span);
+        if (Find(name) is { } v && counters.TryGetValue(v, out var at) && to.Scalar is { IsInt: true } && v.Type.Pir is { } has && has != to.Pir) {
+            problem += $"; a loop counts in what its counter is, as in 'for {name}: {to} in'";
+            return Insert(at, $": {to}");
+        }
+        return Convert(span, from, to, name);
+    }
+
+    /// <summary>The counters of loops that have their type from bare numbers, and where one is written behind each.</summary>
+    readonly Dictionary<Variable, int> counters = [];
+
     static Edit Convert(Span span, Ty from, Ty to, string text) => Named(to, text) is { } name
         ? new Edit(span, name, StandIn: false) : Stand(span, ConvertText(from, to, text));
 
@@ -1756,6 +1859,8 @@ public sealed partial class Checker {
             return Bad("T001", span, $"this is the {named} itself, and {want} is needed here", Insert(span.Start, "&"));
         }
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Fixed64, Kind.Fixed32) ? "T005" : "T001";
-        return Bad(code, span, $"this is {e.Type}, and {want} is needed here", Convert(span, e.Type, want, Text(span)));
+        var problem = $"this is {e.Type}, and {want} is needed here";
+        var cure = Cured(span, e.Type, want, ref problem);
+        return Bad(code, span, problem, cure);
     }
 }

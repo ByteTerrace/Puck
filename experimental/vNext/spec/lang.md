@@ -93,6 +93,11 @@ a literal paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
 `fixed64` is one, as in `q > 0.5 * u`. Without context,
 whole numbers default to `i32`. Decimals and vectors need a type.
 
+What bare whole numbers make is a number, the same wherever it stands: `7 << 45` is
+246290604621824 and `1 - 2` is -1. Only a type that it goes into or meets has to hold it.
+What `~`, `wrap` and `sat` make depends on a type, so one number in them has to have one:
+`~0u32`, `wrap(5u8 - 6)`.
+
 ### Ranges
 
 A whole or fixed field, member, array element, parameter, result or local
@@ -112,9 +117,9 @@ Writable views and references require identical bounds. Atomics, `load` and
 Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
 A comparison, an index and an end of a slice work whole numbers out as they are, in up to
-128 bits and whatever their types: `gold + price > 100`, `v[i - 1]` and, with a `u32`,
-`if i < length(v)` need no proof that a sum fits and no conversion. Only what takes a number
-has to hold it. A shader has no wider numbers and proves each sum.
+128 bits and whatever their types: `gold + price > 100`, `v[i - 1]`, `level + 300 > x` with a
+`u8` and, with a `u32`, `if i < length(v)` need no proof that a sum fits and no conversion. Only
+what takes a number has to hold it. A shader has no wider numbers and proves each sum.
 `wrap` covers its expression, `sat` one integer operation. At the signed
 minimum, `sat(-x)` and `sat(abs(x))` give the maximum and `wrap` the minimum. Only `unit64`
 also accepts wrapping fixed sums and differences.
@@ -134,7 +139,7 @@ It is a lowest and a highest number, and may leave out zero.
 | `a % b` | on `a`'s side of zero, no farther than `a` and nearer than `b`'s farther end |
 | `a & b` | from zero to the highest end of the side that is never negative, the lower one of two |
 | `a \| b`, `a ^ b`, neither negative | from zero to the least 2ⁿ − 1 that is no less than either |
-| `min`, `max`, `clamp(x, a, b)` | end by end, `clamp` as `min(max(x, a), b)` |
+| `min`, `max`, `clamp(x, a, b)` | end by end for two or more, `clamp` as `min(max(x, a), b)` |
 | `abs(a)` | how far `a` may lie from zero |
 | `if c then a else b` | from the lower lowest to the higher highest end, each read where `c` says so |
 | conversion, `floor`, `round`, `raw` | what the two ends become |
@@ -493,7 +498,8 @@ reads, products, calls and lanes before comparing them.
   least `a` and the lowest `b`.
 - With `a` and `b` not below zero, `a / b`, `a % b`, `a >> n`, `a & b` and `a - b` are
   at most `a`. `a % b` is less than `b`, and `a & b` at most `b`. `max(a, b)` is at most
-  what both are.
+  what both are. Where `a` is below 2ⁿ, `(a * b) >> n` is at most `b`, and less where `b` is
+  at least 1.
 - Inside `for k in 0..n / 64`, `k * 64 + 64 <= n` holds. This works with
   `(n - 1) / 64` and other constant block sizes. The [loop bound](#operators-and-loops)
   is a separate check.
@@ -525,7 +531,8 @@ comments. Break outer constructs first. Format `if` arms alike.
 
 ## Documentation
 
-Use `///` on modules, exports, interface functions and exported members.
+Use `///` on modules, exports, interface functions and the members of an
+exported struct, enum or state. Elsewhere it is a remark, which `--fix` mends.
 Backtick names must resolve locally, in an import or in the language.
 Use backticks for names containing underscores. Capitals are exempt.
 
@@ -534,6 +541,9 @@ Each runs alone. Write one condition, assignment, void call or `let`
 per line. Continue inside brackets or before `and` or `or`.
 On failure, `else { return }` fails the example and
 `else { return x == 0 }` tests the condition instead.
+In both, `let own = stack(State)` makes a state of this module as a world begins it:
+its defaults, seeded streams, and what `begin` does with every input at rest.
+A `begin` that reads an owner does not run. Pass it on as `&own`.
 Calls may reach concrete modules in the same sources, excluding
 host, foreign code, cells, interface bindings and optional CPU instructions.
 

@@ -171,12 +171,13 @@ public sealed partial class Checker {
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
     bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false, IReadOnlyList<string?>? names = null) {
         var args = ArgumentsOf(s);
+        more |= name is "min" or "max";
         if (args.Count == need || (more && args.Count > need)) {
             return true;
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
-        var count = name == "clamp" ? "one or three" : need.ToString();
+        var count = name switch { "clamp" => "one or three", "min" or "max" => "two or more", _ => need.ToString() };
         Error("T018", s.Span, $"'{name}' takes {count} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
@@ -646,6 +647,7 @@ public sealed partial class Checker {
                 return new Draw(read.At);
             }
             case "wrap" or "sat": {
+                if (Typeless(s, name, want) is { } none) return none;
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
                 if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true }) return value;
                 if (name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) {
@@ -659,6 +661,7 @@ public sealed partial class Checker {
                 return Bad("T019", s.Span, $"{name} needs {allowed}, but this expression gives {value.Type}", Replace(s.Span, $"({first.Text})"));
             }
             case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
+            case "min" or "max" when args.Count > 2: return Unwrapped(() => Least(s, name == "min" ? Arith.Min : Arith.Max, args.Select(a => a.Value).ToArray(), want));
             case "min" or "max": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
@@ -815,6 +818,7 @@ public sealed partial class Checker {
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
+            case "stack" when first is { Kind: SyntaxKind.Name, Text: "State" } && !module.Declarations.ContainsKey("State"): return Beginning(s, first);
             case "stack" when Buffered(s, first) is { } buffer: return buffer;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
@@ -1058,6 +1062,19 @@ public sealed partial class Checker {
         var values = Enumerable.Range(0, type.Type.Lanes).Select(i => BigInteger.Clamp(At(value, i),
             low is null ? full.Low : At(low, i), high is null ? full.High : At(high, i))).ToArray();
         return new Literal(type, values.Select(n => Literals.Bits(t, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
+    }
+
+    /// <summary>The least or the greatest of several, one after the other; what has a type by itself gives it to the bare numbers.</summary>
+    Expr Least(Syntax s, Arith op, Seq<Syntax> of, Ty? want) {
+        want = Shared(want, of);
+        var typed = of.FirstOrDefault(x => !Flexible(x) && !Open(x));
+        var type = typed.Tree is null ? want ?? Alone([.. of]) : Own(typed) is { } own ? ElementOf(own) : want;
+        var values = of.Select(x => Bind(x, Flexible(x) || Open(x) ? type : want)).ToList();
+        var least = values[0];
+        for (var i = 1; i < values.Count && !least.Type.IsUnknown; i++) {
+            least = Least(s, op, least, values[i], of[i - 1], of[i]);
+        }
+        return values.Any(v => v.Type.IsUnknown) ? UnknownValue : least;
     }
 
     Expr Least(Syntax s, Arith op, Expr a, Expr b, Syntax l, Syntax r) {
@@ -1461,14 +1478,14 @@ public sealed partial class Checker {
                     return Sample(s, place, root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
                 }
                 if (p.Kind is not (SyntaxKind.Select or SyntaxKind.Element)) {
-                    if (p.Kind == SyntaxKind.Name && (IsImport(p.Text) && doors.To(p.Text) is null || Find(p.Text) is { Type.IsUnknown: true })) {
-                        return UnknownValue;  // the import or the input is refused already
+                    if (Nothing(place) || p.Kind == SyntaxKind.Name && (IsImport(p.Text) && doors.To(p.Text) is null || Find(p.Text) is { Type.IsUnknown: true })) {
+                        return UnknownValue;  // the name, the import or the input is refused already
                     }
                     if (Asking(p) is { Type: Ty.Owner { Module: var owner } }) {
                         return Bad("E007", place.Span, $"'{p.Text}' is a {owner}, whole; show a field of its state", Stand(p.Span,
                             doors.To(owner)?.Type("State") is Ty.Record { Members: [var first, ..] } ? $"{p.Text}.{first.Name}" : "0"));
                     }
-                    return Nothing(place) ? UnknownValue : Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
+                    return Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
                 }
             }
         }
