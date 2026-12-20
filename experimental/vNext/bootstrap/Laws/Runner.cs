@@ -9,8 +9,6 @@ public sealed class LawFailure(string message) : Exception(message) {
 }
 
 public static class Runner {
-    static readonly string[] Away = ["names of types", "calls", "views", "vectors", "executor", "launcher"];
-
     static readonly Law[] Quick = [
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
@@ -75,8 +73,6 @@ public static class Runner {
         } catch (Exception e) {
             Console.WriteLine($"FAIL {e.Message}");
             return 1;
-        } finally {
-            if (Away.Length != 0) Console.WriteLine($"tests are away: {Away.Length} of 6 to come back ({string.Join(", ", Away)})");
         }
     }
 

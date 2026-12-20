@@ -298,8 +298,9 @@ public sealed partial class Checker {
         _ => Alike(s)?.Select(LanesOf).DefaultIfEmpty(1).Max() ?? 1,
     };
 
-    /// <summary>Reports T039 for untyped literals whose type cannot be inferred from context.</summary>
+    /// <summary>Reports T039 for untyped literals whose type cannot be inferred from context. In a shader a fraction can only be a <c>float32</c>.</summary>
     Ty Unsettled(IReadOnlyList<Syntax> terms, Ty? otherwise = null) {
+        if (where == Where.Shader && terms.SelectMany(BareNumbers).Any(n => Numbers(n) == Bare.Fraction)) return Ty.Float32;
         var likely = InFloats ? Ty.Float32 : otherwise ?? Ty.Fixed64;
         open = true;
         var numbers = terms.Where(Flexible).SelectMany(BareNumbers).ToList();
@@ -1894,8 +1895,11 @@ public sealed partial class Checker {
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
                     return Bad("R001", all, new(exact.High < 0 ? $"Difference is negative and cannot fit `{t}`" : $"Cannot prove that {Quoted(Text(all), "this difference")} is nonnegative") {
                         Note = $"The inferred difference is {Bounds.Show(kind, exact.Low, exact.High)}. `{t}` starts at `0`.",
-                        Help = where == Where.Shader ? "Guard the subtraction or use `wrap(...)` if wrapping is intended." : vector || exact.High < 0 || where == Where.Constant ? "Change the operands or use `sat(...)` to stop at `0`." : $"Use `sat(...)` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
+                        Help = where == Where.Shader ? "Guard the subtraction or use `wrap(...)` if wrapping is intended." : vector || exact.High < 0 || where == Where.Constant ? "Change the operands or use `sat(...)` to stop at `0`." : $"{Signed()}Use `sat(...)` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
                     }, Stand(all, $"sat({Text(all)})"));
+                    // `sat` and a guard both give up the negative results, which may be what the author wants.
+                    string Signed() => new[] { Ty.I32, Ty.I64 }.FirstOrDefault(s => exact.Within(Range.Of(s.Pir!)) && a.Range.Within(Range.Of(s.Pir!))) is { } s && Quoted(Text(left), "") is { Length: > 0 }
+                        ? $"If it may be negative, write `{s}({Text(left)}) - {Text(right)}`. " : "";
                 }
                 return Bad("R001", all, new(exact.Low > full.High || exact.High < full.Low ? $"The {word} is outside the range of `{t}`" : $"Cannot prove that {Quoted(Text(all), $"this {word}")} fits `{t}`") {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
