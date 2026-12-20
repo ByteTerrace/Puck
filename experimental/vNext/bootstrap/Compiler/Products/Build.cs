@@ -34,7 +34,7 @@ public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend 
 /// products (a channel, a vector) composes the same plan.
 /// </summary>
 public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
-    uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports, ulong Operations, ulong Stack) {
+    uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports, ulong Time, ulong Stack) {
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     public Module? Pir { get; init; }
@@ -113,9 +113,9 @@ public static class Builder {
         Inliner.Refuse(cpu);
         var code = stages.Run("x86-64", () => Linker.Compile(cpu, roots, false, e => ImportCost(e, x => x.Stack)));
         var signatures = cpu.Functions.Select(f => pir.Functions.First(x => x.Name == f.Name) is { Effect: Effect.Gpu } shades ? f with { Effect = shades.Effect } : f).ToDictionary(f => f.Name, StringComparer.Ordinal);
-        ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
+        ulong Time(string f) => new Cost(cpu, f, e => ImportCost(e, x => x.Time)).Time;
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
-            exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack)) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty } : null!).ToArray(),
+            exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Time(e)), ModuleInterface.Class(code.Function(e).Stack)) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty } : null!).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
         // The declaration fixes the binding hash. The module still reports its own raw status.
         if (implemented is not null) {
@@ -146,7 +146,7 @@ public static class Builder {
             var passes = symbol.Passes.Zip(shaders, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
-                symbol.Imports.ToArray(), symbol.Tick is null ? 0 : Operations("tick"), code.Functions.Select(f => f.Stack).DefaultIfEmpty(0UL).Max()) {
+                symbol.Imports.ToArray(), symbol.Tick is null ? 0 : Time("tick"), code.Functions.Select(f => f.Stack).DefaultIfEmpty(0UL).Max()) {
                 Bytes = bytes, Pir = pir, Code = image, Symbol = symbol, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };

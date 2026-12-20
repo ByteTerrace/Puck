@@ -143,27 +143,17 @@ fn temporary_name(name: ptr) -> bool {
   return program and Bytes.unhex(to = scratch, from = name + 5, count = 32)
 }
 
-/// Joins the store at `root`, made first with `create`, for as long as this program runs. False when the disk cannot
-/// keep a save or lock a file, which the player has then been told.
-export fn enter(root: ptr, create: bool) -> bool {
+/// What became of joining a store: its disk cannot keep a save through a power cut, or cannot lock a file.
+export enum Entered: u32 { good = 0 unsynced = 1 unlocked = 2 }
+
+/// Joins the store at `root`, made first with `create`, for as long as this program runs.
+export fn enter(root: ptr, create: bool) -> Entered {
   // Even when another launch holds open, this one must be able to sync the directory. Try it before creating a lock file.
   let fresh = create and Os.create_dir(path = root)
   let unsynced = not Os.sync_dir(path = root) and Os.no_directory_sync()
-  if not unsynced and join(root = root) { return true }
+  if not unsynced and join(root = root) { return Entered.good }
   if fresh { Os.remove_dir(path = root) }
-  let message: ptr = if unsynced
-      then """
-      Puck cannot save safely in this folder. A power loss could undo your saves.
-      Move the whole game folder to your device's internal storage and start the game there.
-
-      """
-      else """
-      Puck could not lock files to protect your saves. Try again.
-      If this keeps happening, move the whole game folder to your device's internal storage and start the game there.
-
-      """
-  Os.report(text = Bytes.given(p = message))
-  return false
+  return if unsynced then Entered.unsynced else Entered.unlocked
 }
 
 // An exclusive lock must exclude both another exclusive lock and a writer's shared one.

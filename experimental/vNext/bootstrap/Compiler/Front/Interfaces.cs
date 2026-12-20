@@ -28,10 +28,10 @@ public static class InterfaceChecker {
         }
         var cost = s.Child(SyntaxKind.Cost);
         if (cost is null) {
-            d.Add("A009", source, nameToken.Span, $"interface '{name}' states no cost bounds, so no importer can prove its own; add cost {{ operations N, stack N KiB }}", new Edit(Span.At(s.Span.End - 1), "  cost { operations 65536, stack 256 KiB }\n"));
+            d.Add("A009", source, nameToken.Span, $"interface '{name}' states no cost bounds, so no importer can prove its own; add cost {{ picoseconds N, stack N KiB }}", new Edit(Span.At(s.Span.End - 1), "  cost { picoseconds 65536, stack 256 KiB }\n"));
             return null;
         }
-        ulong operations = 0, stack = 0;
+        ulong time = 0, stack = 0;
         foreach (var item in cost.Value.All(SyntaxKind.BudgetItem)) {
             var word = item.Token(TokenKind.Name) is { } w ? item.TextOf(w) : "";
             var number = item.Token(TokenKind.Number) is { } num && ulong.TryParse(item.TextOf(num), System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0;
@@ -41,19 +41,19 @@ public static class InterfaceChecker {
             }
             var unit = item.Has("MiB") ? 1UL << 20 : item.Has("KiB") ? 1UL << 10 : 1;
             switch (word) {
-                case "operations": operations = number; break;
+                case "picoseconds": time = number; break;
                 case "stack": stack = number * unit; break;
                 default:
-                    d.Add("N010", source, item.Span, $"'{word}' is no cost an interface bounds; they are operations and stack", new Edit(item.Span, "operations 65536"));
+                    d.Add("N010", source, item.Span, $"'{word}' is no cost an interface bounds; they are picoseconds and stack", new Edit(item.Span, "picoseconds 65536"));
                     break;
             }
         }
-        if (operations == 0 || stack == 0) {
-            d.Add("A009", source, cost.Value.Span, $"interface '{name}' bounds {(operations == 0 ? "no operations" : "no stack")}; state both, operations N and stack N KiB", new Edit(cost.Value.Span, "cost { operations 65536, stack 256 KiB }"));
+        if (time == 0 || stack == 0) {
+            d.Add("A009", source, cost.Value.Span, $"interface '{name}' bounds {(time == 0 ? "no picoseconds" : "no stack")}; state both, picoseconds N and stack N KiB", new Edit(cost.Value.Span, "cost { picoseconds 65536, stack 256 KiB }"));
             return null;
         }
-        var (o, st) = (ModuleInterface.Class(operations), ModuleInterface.Class(stack));
-        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.Select(e => e with { Operations = o, Stack = st }).ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
+        var (o, st) = (ModuleInterface.Class(time), ModuleInterface.Class(stack));
+        var face = new ModuleInterface(name, Seq<(string, Digest)>.Empty, exports.Select(e => e with { Time = o, Stack = st }).ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
         return new DeclaredInterface(name, platform, face, s);
     }
 
@@ -75,8 +75,8 @@ public static class InterfaceChecker {
                 $"'{own.Module}.{h.Name}' is {Spelled(h)} but '{declared.Name}' declares {Spelled(w)}; give it the interface's signature");
             Require.That(w.Effect.HasFlag(h.Effect), "E010",
                 $"'{own.Module}.{h.Name}' {(h.Effect == Effect.Node ? "is node code" : "uses floats, and no float in its signature says so")}, and '{declared.Name}' declares it pure; keep it within the interface's effect");
-            Require.That(h.Operations <= w.Operations && h.Stack <= w.Stack, "R010",
-                $"'{own.Module}.{h.Name}' is proved to 2^{h.Operations} operations and 2^{h.Stack} bytes of stack, and '{declared.Name}' bounds them at 2^{w.Operations} and 2^{w.Stack}; shorten it, or raise the interface's cost");
+            Require.That(h.Time <= w.Time && h.Stack <= w.Stack, "R010",
+                $"'{own.Module}.{h.Name}' is proved to 2^{h.Time} picoseconds and 2^{h.Stack} bytes of stack, and '{declared.Name}' bounds them at 2^{w.Time} and 2^{w.Stack}; shorten it, or raise the interface's cost");
         }
         return declared.Face.ForImplementation(own.Raw);
 
