@@ -1,0 +1,123 @@
+/// Places, views and speeds that follow a target as if on a spring, and come to rest on it exactly. The world keeps the
+/// spring, which stands still from wherever its place and its target are set to the same.
+module Springs
+
+/// A number on a spring.
+export struct Spring {
+  /// Where it is.
+  place: fixed64
+  /// What it followed last.
+  target: fixed64
+  /// How far its motion would still carry it, in 65,536ths.
+  drift: fixed64
+  /// What `place` is too coarse to hold, in 65,536ths.
+  rest: fixed64
+}
+
+/// A place in the plane on a spring, with the members of `Spring`.
+export struct Spring2 { place: fixed64x2 target: fixed64x2 drift: fixed64x2 rest: fixed64x2 }
+
+/// A place in space on a spring, with the members of `Spring`.
+export struct Spring3 { place: fixed64x3 target: fixed64x3 drift: fixed64x3 rest: fixed64x3 }
+
+// What is left after a tick of the way to the target and of the motion, and what each makes of the other. A target that
+// moves gives both a share.
+struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
+
+// With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
+// tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
+// method 1): nothing grows, whatever the arguments.
+fn ticked(speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Tick {
+  let calm = 1 - clamp(bounce, 0, 0.9)
+  let drag = calm + calm
+  // 2 pi * speed / hz, and 2 at most: the number is 2 pi * 2^46.
+  let angle = sat(raw(max(speed, 0.01)) * (442139859501778 / i64(max(hz, 1))))
+  var x: unit64 = 1
+  var y: unit64 = 0
+  for i in 0..19 {
+    let part = unit_raw(angle / (20 - i64(i)))
+    let next = part * (x - drag * y)
+    x = 1 - part * y
+    y = next
+  }
+  let a = unit_raw(angle)
+  let slope = x - drag * y
+  let way = 1 - a * y
+  let cross = a * slope
+  let start = calm * eager
+  return Tick(
+    way = way,
+    cross = cross,
+    motion = way - drag * cross,
+    way_share = start * y,
+    motion_share = start * slope,
+  )
+}
+
+/// Bring `s` one tick nearer to `target`, at `hz` ticks a second.
+///
+/// `speed` is how fast: without `bounce`, what is left after 1 / `speed` seconds is a seventieth of the way. `bounce`
+/// is how far it swings over: 0 not at all, 0.5 by a sixth of the way, 0.9 by three quarters. `eager` is how it starts:
+/// 0 gently, 1 at once, and below 0 it first draws back. All three may change at any tick. A `speed` under 0.01 counts
+/// as 0.01, one too fast for the ticks as the fastest that they can show, and a `bounce` outside 0 to 0.9 as the nearer
+/// of the two.
+export fn follow(s: &[Spring; 1], target: fixed64, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+  let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
+  let way = (s[0].place - target) * 65536 + s[0].rest
+  let moved = (target - s[0].target) * 65536
+  let left = way * t.way + s[0].drift * t.cross + moved * t.way_share
+  let near = left / 65536
+  s[0].drift = s[0].drift * t.motion - way * t.cross + moved * t.motion_share
+  s[0].place = target + near
+  s[0].rest = left - near * 65536
+  s[0].target = target
+}
+
+example {
+  let s = stack([Spring; 1])
+  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  s[0].place > 7.8 and s[0].place < 8
+}
+
+/// Bring `s` one tick nearer to a `target` in the plane. The rest is as in `follow`.
+export fn follow2(s: &[Spring2; 1], target: fixed64x2, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+  let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
+  let way = (s[0].place - target) * 65536 + s[0].rest
+  let moved = (target - s[0].target) * 65536
+  let left = way * t.way + s[0].drift * t.cross + moved * t.way_share
+  let near = left / 65536
+  s[0].drift = s[0].drift * t.motion - way * t.cross + moved * t.motion_share
+  s[0].place = target + near
+  s[0].rest = left - near * 65536
+  s[0].target = target
+}
+
+example {
+  let s = stack([Spring2; 1])
+  follow2(s = s, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
+  follow2(s = s, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
+  // Half a second later it is past.
+  s[0].place.x > 3.3 and s[0].place.y > 4.4
+}
+
+/// Bring `s` one tick nearer to a `target` in space. The rest is as in `follow`.
+export fn follow3(s: &[Spring3; 1], target: fixed64x3, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+  let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
+  let way = (s[0].place - target) * 65536 + s[0].rest
+  let moved = (target - s[0].target) * 65536
+  let left = way * t.way + s[0].drift * t.cross + moved * t.way_share
+  let near = left / 65536
+  s[0].drift = s[0].drift * t.motion - way * t.cross + moved * t.motion_share
+  s[0].place = target + near
+  s[0].rest = left - near * 65536
+  s[0].target = target
+}
+
+example {
+  let s = stack([Spring3; 1])
+  follow3(s = s, target = (1, 0, -1), speed = 1, bounce = 0, eager = -1, hz = 60)
+  s[0].place.x < 0 and s[0].place.y == 0 and s[0].place.z > 0
+}
