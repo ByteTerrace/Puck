@@ -186,7 +186,7 @@ public static class X64Programs {
                 step = stride % 4 == 0 && rng.Next(2) == 0 ? 4 : 1;
                 var by = stride / step;
                 count = BitOperations.IsPow2(by) && rng.Next(2) == 0
-                    ? Def(type, $"shl %{count}, %{Def(type, $"const {type} {BitOperations.Log2((uint)by)}")}") : Def(type, $"{Pick("mul", "mul.wrap")} %{count}, %{Def(type, $"const {type} {by}")}");
+                    ? Def(type, $"{Pick("shl", "shl.wrap")} %{count}, %{Def(type, $"const {type} {BitOperations.Log2((uint)by)}")}") : Def(type, $"{Pick("mul", "mul.wrap")} %{count}, %{Def(type, $"const {type} {by}")}");
             }
             var rest = room - most * stride;
             var at = Def($"stack{rest}", $"index %{p}, %{count}, {step}");
@@ -410,8 +410,10 @@ public static class X64Programs {
             var (mask, edge) = (Def(t, $"const {t} {most}"), Int.MaxOf(it) - (rng.Next(3) == 0 ? most / 2 : most) + rng.Next(-1, 2));
             var low = Def(t, $"and %{x}, %{mask}");
             if (rng.Next(2) == 0) low = Def(t, $"prove %{low}, 0, {most}");
+            // Claim a proof only where the mask leaves room for the shift.
+            var up = rng.Next(1, Int.Width(it));
             string[] all = [low, Def(t, $"{Pick("sub", "sub.wrap")} %{x}, %{low}"), Def(t, $"add.wrap %{low}, %{Def(t, $"const {t} {BigInteger.Min(edge, Int.MaxOf(it))}")}"),
-                Def(t, $"shl %{low}, %{Def(t, $"const {t} {rng.Next(1, Int.Width(it))}")}")];
+                Def(t, $"{(most << up <= Int.MaxOf(it) ? Pick("shl", "shl", "shl.wrap") : "shl.wrap")} %{low}, %{Def(t, $"const {t} {up}")}")];
             for (var n = rng.Next(1, 4); n > 0; n--) {
                 var near = BigInteger.Clamp((rng.Next(3) switch { 0 => 0, 1 => most, _ => edge }) + rng.Next(-1, 2), Int.MinOf(it), Int.MaxOf(it));
                 var (a, b) = (Pick(all), Def(t, $"const {t} {near}"));
@@ -510,7 +512,7 @@ public static class X64Programs {
                     var mask = Def(t, $"const {t} {width - 1}");
                     var low = Def(t, $"and %{Value(t)}, %{mask}");
                     var n = Def(t, $"prove %{low}, 0, {width - 1}");
-                    Def(t, $"{Pick("shl", "shr")} %{Value(t)}, %{n}");
+                    Def(t, $"{Pick("shl.wrap", "shr")} %{Value(t)}, %{n}");
                     break;
                 }
                 case 8: Def(t, $"select %{Value("bool")}, %{Value(t)}, %{Value(t)}"); break;
@@ -546,7 +548,7 @@ public static class X64Programs {
                             Def(v, $"wrap {v}, %{Def(other, $"{(Element(other) is "u8" or "i32" ? "wrap" : Element(other) == "u64" ? "convert" : "wrap")} {other}, %{Value(v)}")}");
                             break;
                         }
-                        case 0: Def(v, $"{Pick("shl", "shr")} %{Value(v)}, %{Def("u32", $"const u32 {rng.Next(32)}")}"); break;
+                        case 0: Def(v, $"{Pick("shl.wrap", "shr")} %{Value(v)}, %{Def("u32", $"const u32 {rng.Next(32)}")}"); break;
                         case 1: Def(v, $"{Pick("bswap", "not")} %{Value(v)}"); break;
                         case 2: Def(v, $"insert %{Value(v)}, {rng.Next(4)}, %{Value("u32")}"); break;
                         default: Def(v, $"{Pick("add.wrap", "sub.wrap", "mul.wrap", "and", "xor", "min")} %{Value(rng.Next(2) == 0 ? v : "u32")}, %{Value(v)}"); break;
@@ -562,7 +564,7 @@ public static class X64Programs {
                         var n => Def(type, $"and %{Value(type)}, %{Def("u64", $"const u64 {(n == 2 ? Pick("4294967296", "65535") : "4294967295")}")}"),
                     };
                     switch (rng.Next(4)) {
-                        case 0: Def(v, $"{Pick("shl", "shr")} %{Value(v)}, %{Def("u64", $"const u64 {rng.Next(64)}")}"); break;
+                        case 0: Def(v, $"{Pick("shl.wrap", "shr")} %{Value(v)}, %{Def("u64", $"const u64 {rng.Next(64)}")}"); break;
                         case 1: Def(v, $"{Pick("add.wrap", "and", "xor")} %{Value(Pick(v, v, "u64"))}, %{Value(v)}"); break;
                         default: Def(v, $"mul.wrap %{Half(Pick(v, v, "u64"))}, %{Half(v)}"); break;
                     }
@@ -829,6 +831,17 @@ public static class X64Programs {
                 var dividend = Def(t, $"select %{sign}, %{Def(t, $"const {t} {extreme}")}, %{Def(t, $"load {t}, %self + 480")}");
                 Line($"store %{Def(t, $"div %{dividend}, %{divisor}")}, %self + 480");
                 Line($"store %{Def(t, $"rem %{dividend}, %{divisor}")}, %self + 488");
+
+                // A multiply by a power of two that loses bits can give less than the least product. Who takes it for proved folds the test.
+                var u = Pick("u8", "u16", "u32", "u64");
+                var width = Int.Width(Kinds.Named(u)!.Value);
+                var up = rng.Next(1, width);
+                var least = (BigInteger.One << rng.Next(1, width - up + 1)) - 1;
+                var some = Def(u, $"max %{Def(u, $"load {u}, %self + 456")}, %{Def(u, $"const {u} {least}")}");
+                var moved = Def(u, $"mul.wrap %{some}, %{Def(u, $"const {u} {BigInteger.One << up}")}");
+                var below = Def("bool", $"lt %{moved}, %{Def(u, $"const {u} {least << up}")}");
+                Line($"store %{moved}, %self + 464");
+                Line($"store %{Def("u32", $"select %{below}, %{Def("u32", "const u32 1")}, %{Def("u32", "const u32 2")}")}, %self + 472");
             }
             Line(End("return", rs));
             sb.Append("}\n");
@@ -866,8 +879,10 @@ public static class X64Programs {
         }
         if (module.Functions.All(f => f.Name != "main" || f.Params.Count != 5)) return null;
         using var native = Native.Load(module, ["main"]);
-        using var inlined = Native.Load(Compiler.Inliner.Run(module, ["main"]), ["main"]);
+        var called = Compiler.Inliner.Run(module, ["main"]);
+        using var inlined = Native.Load(called, ["main"]);
         using var watched = Native.Watched(module, "main");
+        Passes[] passes = [new(module), new(called)];
         var rng = new Random(seed);
         for (var run = 0; run < 4; run++) {
             var memory = new byte[512];
@@ -879,6 +894,9 @@ public static class X64Programs {
                 want = (long)new Interpreter(module, memory).Call("main", [0], [args[0]], [args[1]], [args[2]], [1])[0][0];
             } catch (Refusal r) {
                 return whole ? $"the interpreter refuses it, so it proves nothing: {r.Message}" : null;
+            }
+            foreach (var made in passes) {
+                if (made.Differs("main", before, [[0], [args[0]], [args[1]], [args[2]], [1]], memory, want) is { } wrong) return $"main({string.Join(", ", args)}): {wrong}";
             }
             // Run watched code first because it restores clobbered registers to report which callee failed.
             var second = (byte[])before.Clone();

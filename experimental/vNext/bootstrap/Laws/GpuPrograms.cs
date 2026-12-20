@@ -128,12 +128,12 @@ public static class GpuPrograms {
                 case 6 when Whole(t): {
                     var by = rng.Next(2) == 0 ? t : e;
                     if (rng.Next(2) == 0) {
-                        Def(t, $"{Pick("shl", "shr", "shr")} %{Value(t)}, %{Def(by, $"prove %{Def(by, $"and %{Value(by)}, %{Constant(e, "31")}")}, 0, 31")}");
+                        Def(t, $"{Pick("shl.wrap", "shr", "shr")} %{Value(t)}, %{Def(by, $"prove %{Def(by, $"and %{Value(by)}, %{Constant(e, "31")}")}, 0, 31")}");
                         break;
                     }
                     string Places() => Pick("0", "1", "5", "8", "16", "30", "31");
                     var c = Constant(by, Lanes(by) == 1 ? Places() : $"({string.Join(", ", Enumerable.Range(0, n).Select(_ => Places()))})");
-                    Def(t, $"{Pick("shl", "shr", "shr")} %{Value(t)}, %{c}");
+                    Def(t, $"{Pick("shl.wrap", "shr", "shr")} %{Value(t)}, %{c}");
                     break;
                 }
                 case 7:

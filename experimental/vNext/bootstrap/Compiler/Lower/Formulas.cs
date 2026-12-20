@@ -18,7 +18,7 @@ public sealed partial class Lowering {
         Value As(Value a, PType t, ConvertOp op = ConvertOp.Wrap) => a.Type == t ? a :
             Emit(v => new Conversion(v, op, a), "convert", t);
         Value Op(Arith op, Value a, Value b, Mode mode = Mode.Wrap) =>
-            Emit(v => new Binary(v, op, op is Arith.Add or Arith.Sub or Arith.Mul ? mode : Mode.Proved, a, b), "term", a.Type);
+            Emit(v => new Binary(v, op, op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl ? mode : Mode.Proved, a, b), "term", a.Type);
         Value Op(Arith op, Value a, BigInteger b) => Op(op, a, Integer(a.Type, b));
         Value Test(Cmp op, Value a, Value b) => Emit(v => new Compare(v, op, a, b), "test", PType.Bool);
         Value Take(Value condition, Value a, Value b) => Emit(v => new Pir.Select(v, condition, a, b), "choice", a.Type);

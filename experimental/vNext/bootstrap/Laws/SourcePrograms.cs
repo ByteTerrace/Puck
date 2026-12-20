@@ -463,6 +463,7 @@ public static class SourcePrograms {
     }
 
     // Runs 200 programs (100 tick/raw-struct and 100 array-walking), iteratively repaired with compiler edits.
+    // The interpreter also runs each one after every pass of the back end, which finds a pass that claims an unproved result (Passes).
     public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
 
     // Checks 2 * programs generated two-module cases for the given seed.
@@ -497,6 +498,7 @@ public static class SourcePrograms {
             using var native = Native.Load(linked, [entry]);
             var inlined = Compiler.Inliner.Run(linked, [entry]);
             using var whole = Native.Load(inlined, [entry]);
+            var passes = new Passes(inlined);
             // A build folds calls with constant arguments before it inlines. Nothing above did.
             var (plain, none) = WorkedOut.In(linked, 0);
             Assert.Equal(0, none, $"program {p} of seed {seed}: calls folded without a step");
@@ -532,7 +534,7 @@ public static class SourcePrograms {
                     new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
                 long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
                 var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
-                var (without, with) = ((byte[])memory.Clone(), (byte[])memory.Clone());
+                var (without, with, start) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
                 try {
 Meaning(believed, again, (f, v) => {
                         if (beliefs.TryGetValue(f, out var e)) tried.Add(e, v);
@@ -547,6 +549,9 @@ Meaning(believed, again, (f, v) => {
                     } catch (Refusal r) {
                         throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(pir)}");
                     }
+                }
+                if (passes.Differs(entry, start, entry == "tick" ? [[0], [0]] : [[0]], memory, entry == "tick" ? null : gives) is { } wrong) {
+                    throw new LawFailure($"program {p} of seed {seed}, run {run}: {wrong}\n{text}");
                 }
                 long first_, second;
                 fixed (byte* m = machine, w = third) {

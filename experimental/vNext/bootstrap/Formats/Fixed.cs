@@ -300,10 +300,14 @@ public static class Int {
         }
     }
 
-    public static BigInteger Shl(Kind t, BigInteger a, int n) {
+    /// <summary>Returns the low bits of <c>a × 2^n</c> that fit in <paramref name="t"/>.</summary>
+    public static BigInteger Shl(Kind t, BigInteger a, int n) => Wrap(t, Shifted(t, a, n));
+
+    /// <summary>Returns the exact <c>a × 2^n</c>, which may not fit in <paramref name="t"/>. Refuses a count outside its width (<c>FIX08</c>).</summary>
+    public static BigInteger Shifted(Kind t, BigInteger a, int n) {
         In(t, a);
         Count(t, n);
-        return Wrap(t, a << n);
+        return a << n;
     }
 
     public static BigInteger Shr(Kind t, BigInteger a, int n) {
