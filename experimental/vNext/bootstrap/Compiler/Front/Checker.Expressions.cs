@@ -1594,21 +1594,21 @@ public sealed partial class Checker {
     /// The rule of <c>spec/lang.md §4</c>, "Exact width": whether <paramref name="s"/>, where it is exact itself, takes its operands exactly too.
     /// The operands of everything else have to fit their types. This is the only place that says so.
     /// </summary>
-    bool CarriesExact(Syntax s) => Planned.Value && Widens(s) || s.Kind switch {
+    bool CarriesExact(Syntax s) => !Older.Value && Widens(s) || s.Kind switch {
         SyntaxKind.Group => s.Nodes.Count == 1,
         SyntaxKind.Binary => s is { Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
             && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
         _ => CalleeOf(s) == Called.Sum,
     };
 
-    /// <summary>Tries the wider rule that is planned, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> carry too. For laws, which compare both.</summary>
-    internal static readonly AsyncLocal<bool> Planned = new();
+    /// <summary>For laws, which compare both: the narrower rule of before, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> do not carry.</summary>
+    internal static readonly AsyncLocal<bool> Older = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
         : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
 
     /// <summary>Checks <paramref name="s"/> at exact width where it is the whole value before an <c>else</c>, which is taken if the result does not fit. Null elsewhere.</summary>
     Expr? BeforeElse(Syntax s, Func<Expr> again) {
-        if (!Planned.Value || failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
+        if (Older.Value || failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
             return null;
         }
         var outer = asItIs;

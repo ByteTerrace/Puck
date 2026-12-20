@@ -333,9 +333,9 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
 **Exact width.** Where an integer is compared, is an index or the end of a
-slice, or stands before an `else`, `+ - * / % & >>` and `sum` are exact up to
-128 bits, in parentheses and inside one another too. Any other operator or
-call needs operands that fit their types. Shaders have no exact width.
+slice, or stands before an `else`, `+ - * / % & >>`, `sum`, `min`, `max`,
+`clamp`, `abs` and `if` are exact up to 128 bits, in parentheses and inside one
+another too. Any other operator or call needs operands that fit their types. Shaders have no exact width.
 
 - `sat` holds the result of the one operation or `sum` directly inside it at
   the ends of its type. The operands of that operation must fit.
@@ -594,7 +594,7 @@ Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + fou
 only the final result must fit the operands’ type. In `half * (a + b)`
 with `half: fixed64`, the integer sum must fit `fixed64`.
 Failure takes the `else` branch. Only the whole value may leave its type. A product
-inside a call, as in `min(a * b, 3)`, needs a `let` of its own with an `else`, as
+given to a function, as in `half(v = a * b)`, needs a `let` of its own with an `else`, as
 `let product: i32 = a * b else { return 7 }`, or `sat` or `wrap`, or the whole in a wider type.
 Lanes of a vector still require proof, except inside `sum`.
 

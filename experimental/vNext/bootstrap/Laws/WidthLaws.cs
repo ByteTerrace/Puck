@@ -6,13 +6,13 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks that the wider rule on exact width that is planned gives every program its value of today.
+/// Checks that the rule on exact width gives every program that the narrower rule of before accepted its value of before.
 /// </summary>
 /// <remarks>
-/// Today <c>+ - * / % &amp; &gt;&gt;</c> and <c>sum</c> carry exact width to their operands (<c>spec/lang.md §4</c>, "Exact width"). The planned rule
-/// (<see cref="Session.Wider"/>) adds <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c>. Generator: integer expressions before an <c>else</c>
+/// Before, <c>+ - * / % &amp; &gt;&gt;</c> and <c>sum</c> carried exact width to their operands (<see cref="Session.Older"/>). The rule
+/// (<c>spec/lang.md §4</c>, "Exact width") adds <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c>. Generator: integer expressions before an <c>else</c>
 /// and in comparisons, with parameters of small, large and full ranges. A program that both accept must give one value or take the <c>else</c> in both.
-/// Programs that only the wider rule accepts are counted and not compared. Values come from native code on 24 inputs, many of them at the ends.
+/// Programs that only the rule accepts are counted and not compared. Values come from native code on 24 inputs, many of them at the ends.
 /// </remarks>
 static class WidthLaws {
     const int Functions = 40, Runs = 24;
@@ -50,11 +50,11 @@ static class WidthLaws {
     }
 
     /// <summary>Returns the functions that the compiler accepts under one rule.</summary>
-    static HashSet<int> Accepted(string[] all, bool wider) {
+    static HashSet<int> Accepted(string[] all, bool older) {
         var fit = Enumerable.Range(0, all.Length).ToHashSet();
         while (true) {
             // A line for each function keeps its number. One that is refused leaves an empty line.
-            var made = Compile(all, fit, wider);
+            var made = Compile(all, fit, older);
             if (made.Succeeded) {
                 return fit;
             }
@@ -67,8 +67,8 @@ static class WidthLaws {
         }
     }
 
-    static Compiled Compile(string[] all, HashSet<int> of, bool wider) =>
-        new Session { Wider = wider }.Compile([new Source("width.puck", $"module W\n{string.Join('\n', all.Select((f, i) => of.Contains(i) ? f : ""))}\n")], false);
+    static Compiled Compile(string[] all, HashSet<int> of, bool older) =>
+        new Session { Older = older }.Compile([new Source("width.puck", $"module W\n{string.Join('\n', all.Select((f, i) => of.Contains(i) ? f : ""))}\n")], false);
 
     public static void Check(Random rng, int seed, int modules) {
         var (both, widerOnly, differing, taken, values) = (0, 0, 0, 0, 0);
@@ -76,15 +76,15 @@ static class WidthLaws {
             var maker = new Maker(rng);
             var made = Enumerable.Range(0, Functions).Select(maker.Function).ToArray();
             string[] all = [.. made.Select(f => f.Text)];
-            var (today, planned) = (Accepted(all, false), Accepted(all, true));
-            Assert.True(today.IsSubsetOf(planned), $"seed {seed}: the wider rule refuses what today's accepts:\n{string.Join('\n', today.Except(planned).Take(3).Select(i => all[i]))}");
+            var (today, planned) = (Accepted(all, true), Accepted(all, false));
+            Assert.True(today.IsSubsetOf(planned), $"seed {seed}: the rule refuses what the narrower one of before accepts:\n{string.Join('\n', today.Except(planned).Take(3).Select(i => all[i]))}");
             widerOnly += planned.Count - today.Count;
             if (today.Count == 0) {
                 continue;
             }
             string[] roots = [.. today.Order().Select(i => $"f{i}")];
-            Native Load(bool wider) => Native.Load(Inliner.Run(Compile(all, today, wider).Modules["W"].Pir!, roots), roots);
-            using var pair = new Two(Load(false), Load(true));
+            Native Load(bool older) => Native.Load(Inliner.Run(Compile(all, today, older).Modules["W"].Pir!, roots), roots);
+            using var pair = new Two(Load(true), Load(false));
             var (one, two) = pair;
             foreach (var i in today.Order()) {
                 both++;
@@ -93,15 +93,15 @@ static class WidthLaws {
                 for (var run = 0; run < Runs; run++) {
                     long[] args = [.. made[i].Ends.Select(e => (long)Any(rng, e, run))];
                     var (a, b) = (one.Call($"f{i}", args), two.Call($"f{i}", args));
-                    Assert.True(a == b, $"seed {seed}: both rules accept it, and for a, b, c = {string.Join(", ", args)} today gives {a}, the wider rule {b}:\n{all[i]}");
+                    Assert.True(a == b, $"seed {seed}: both rules accept it, and for a, b, c = {string.Join(", ", args)} the rule of before gives {a}, the rule {b}:\n{all[i]}");
                     taken += a == 77 ? 1 : 0;
                     values++;
                 }
             }
         }
         // One module alone can hold few of a kind.
-        Assert.True(both > 0 && modules < 10 || both > modules * Functions / 8 && differing > modules * Functions / 16 && taken > both && widerOnly > modules, $"seed {seed}: {both} accepted by both, {differing} with a wider carrier, {taken} times the `else`, {widerOnly} by the wider rule alone: too few to compare");
-        Console.WriteLine($"front/formulas: {both} programs accepted under today's and the wider rule on exact width, {differing} with min, max, clamp, abs or if, gave {values} equal values ({taken} times the `else`); {widerOnly} more pass the wider one");
+        Assert.True(both > 0 && modules < 10 || both > modules * Functions / 8 && differing > modules * Functions / 16 && taken > both && widerOnly > modules, $"seed {seed}: {both} accepted by both, {differing} with a wider carrier, {taken} times the `else`, {widerOnly} by the rule alone: too few to compare");
+        Console.WriteLine($"front/formulas: {both} programs accepted under the rule on exact width and the narrower one of before, {differing} with min, max, clamp, abs or if, gave {values} equal values ({taken} times the `else`); {widerOnly} more pass the rule alone");
     }
 
     static BigInteger Any(Random rng, (BigInteger Low, BigInteger High) e, int run) => run switch {
