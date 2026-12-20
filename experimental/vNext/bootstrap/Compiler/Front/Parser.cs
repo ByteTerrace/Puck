@@ -758,6 +758,7 @@ public sealed class Parser {
                 Block();
             }
             Close(f, SyntaxKind.ForeignFunction);
+            Extra();
         }
         column = 0;
         Expect(TokenKind.CloseBrace, "}");
@@ -807,6 +808,7 @@ public sealed class Parser {
                     }
                     Block();
                     Close(p, kind);
+                    Extra();
                     break;
                 case "draw":
                     Take();
