@@ -462,6 +462,11 @@ which must leave by `return`, `break` or `continue`. Success establishes
 the checks for subsequent statements. Call statements, returns,
 conditions and operands behind `and`, `or` or `then` require proof.
 
+Before an `else` a sum, a difference or a product of whole numbers is worked out
+as it is, as [in a comparison](#what-is-always-proved). The block is entered where the
+type of its numbers does not hold the whole: `gold = gold + found - spent else { return }`.
+Then nothing is assigned. Each number of a vector still requires proof.
+
 - A function returning `T?` gives a value or `none`. T may be a scalar,
   vector, view, enum or struct without arrays. Another optional function
   may return the call directly.
