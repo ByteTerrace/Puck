@@ -8,33 +8,36 @@ using Puck.Formats;
 
 namespace Puck.Channel;
 
-/// <summary>puck-channel: the channel server and the publisher, for developer machines (spec/channel.md).</summary>
+/// <summary>Implements the <c>puck-channel</c> CLI for running a channel server, signing releases, and publishing artifacts.</summary>
 public static class Program {
     const string Usage = """
-        puck-channel serve <store directory> <root public key, 194 hex> [<address:port>, default 127.0.0.1:7311]
-            serves the store's channels until Ctrl+C; heads are accepted only if they verify under the root
-        puck-channel root <secret file>
-            makes the owner's root secret (ECDSA P-384) in the file if it has none, and prints its public key
-        puck-channel key <secret file>
-            makes this machine's signing secret (ECDSA P-384) in the file if it has none, and prints its public key
-        puck-channel certify <root secret file> <signer public key file> <channel>[,<channel>...] <not-after, Unix seconds>
-            prints a signer certificate (spec/release.md §2) for the key printed by 'key', signed by the root
-        puck-channel sign build <secret file> <body file> <certificate file>
-        puck-channel sign lease|prepare|report <secret file> <body file>
-            reads the exact signing input and writes the complete record to stdout (lease and prepare are binary)
-        puck-channel sign program <signing settings> <program>...
-            signs Windows programs of a release in place (the selector, which no release carries), and checks that Windows trusts them
-        puck-channel publish <host:port> <channel> <secret file> <certificate file> <product>...
-            publishes the next release: each product is stub:<platform>=<file>, node:<platform>=<file>,
-            world:<family>=<file> or object=<file>; prints the new head's sequence and name
-        puck-channel release <host:port> <channel> <secret file> <certificate file> <products directory> <role>...
-            publishes puckc's products as the next release: each role is stub:<platform>=<file>, node:<platform>=<plan>
-            or world:<family>=<plan>, a plan by its file or its hash in the directory (o/<hash>, as puckc writes it);
-            the closure is every product the plans name, read from the directory; a stub that carries the public
-            test root is refused (REL22), and so is a Windows one with no product and version (REL24). The
-            tool gives the Windows stub the release's version, or keeps the last release's stub where only
-            that differs. With a Windows stub one more argument is needed: signing=<signing settings>, to sign it,
-            or unsigned, for a channel no player uses
+        puck-channel serve <store> <root-public-key> [<ip:port>]
+            Serve until Ctrl+C. The default address is 127.0.0.1:7311.
+            Supply the root key as 194 lowercase hex digits. The server verifies new heads against it.
+        puck-channel root <secret-file>
+            Create the owner's P-384 root key if the file is absent. Print its public key.
+        puck-channel key <secret-file>
+            Create a P-384 signing key if the file is absent. Print its public key.
+        puck-channel certify <root-secret-file> <signer-public-key-file> <channel>[,<channel>...] <expiry>
+            Read the public key printed by `key`. Print the signed certificate (spec/release.md §2).
+            Give the expiry in Unix seconds.
+        puck-channel sign build <secret-file> <body-file> <certificate-file>
+        puck-channel sign lease|prepare|report <secret-file> <body-file>
+            Read the exact signing input and write the signed record to stdout. Leases and prepares are binary.
+        puck-channel sign program <settings-file> <program>...
+            Sign Windows programs in place. Replace each file after Windows verifies it.
+            Sign the selector separately because releases do not carry it.
+        puck-channel publish <host:port> <channel> <secret-file> <certificate-file> <product>...
+            Publish the supplied files and print the new head sequence and content digest.
+            Use stub:<platform>=<file>, node:<platform>=<file>, world:<family>=<file> or object=<file>.
+        puck-channel release <host:port> <channel> <secret-file> <certificate-file> <products-dir> <role>...
+            Publish compiled plans and their dependencies. Use stub:<platform>=<file>,
+            node:<platform>=<plan> or world:<family>=<plan>. A plan is a file or a content digest.
+            The tool reads dependencies and plans named by digest from <products-dir>/o/<digest>.
+            Stubs must omit the public test root (REL22). Windows stubs need a manifest and version (REL24).
+            For Windows add signing=<settings-file> or, for development only, unsigned.
+            The tool stamps the release version unless it can reuse the prior stub. Signing
+            requires a trusted signature for reuse. An unsigned stub cannot replace a signed one.
         """;
 
     public static async Task<int> Main(string[] args) {
@@ -64,7 +67,7 @@ public static class Program {
     }
 
     static async Task<int> Serve(string dir, string rootKey, string at) {
-        var root = rootKey.Length == 2 * P384Signature.PublicKeySize && Hex.IsLower(rootKey) ? rootKey : throw new ArgumentException($"the root public key is {2 * P384Signature.PublicKeySize} lowercase hex digits ({P384Signature.Scheme}), as puck-channel root prints it");
+        var root = rootKey.Length == 2 * P384Signature.PublicKeySize && Hex.IsLower(rootKey) ? rootKey : throw new ArgumentException($"Invalid root key. Expected {2 * P384Signature.PublicKeySize} lowercase hex digits for `{P384Signature.Scheme}` as printed by `puck-channel root`.");
         P384Signature.CheckPoint(Convert.FromHexString(root));
         var server = new ChannelServer(new Store(dir), root, () => (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var bound = server.Start(IPEndPoint.Parse(at));
@@ -109,20 +112,20 @@ public static class Program {
         } else if (kind == "prepare") {
             var prepare = Prepare.DecodeBody(body);
             if (prepare.Node != signer) {
-                return Fail("the prepare names another node", 1);
+                return Fail("Prepare record names a different node from the signing key", 1);
             }
             Console.OpenStandardOutput().Write(prepare.Signed(Signatures.SignRecord(body, secret)));
         } else {
             var report = Report.ParseBody(Encoding.Latin1.GetString(body));
             if (report.Node != signer) {
-                return Fail("the report names another node", 1);
+                return Fail("Report names a different node from the signing key", 1);
             }
             Console.Write(Signatures.Sign(report, secret));
         }
         return 0;
     }
 
-    /// <summary>Signs each program in place, once it is known to say what it is and to carry no test root; one that cannot be signed is left as it was.</summary>
+    /// <summary>Checks identity and rejects the public test root. Replaces each program only after signing succeeds, keeping earlier replacements if a later file fails.</summary>
     static int SignPrograms(SigningSettings settings, string[] programs) {
         foreach (var path in programs) {
             var bytes = File.ReadAllBytes(path);
@@ -145,7 +148,7 @@ public static class Program {
         foreach (var p in products) {
             var eq = p.IndexOf('=', StringComparison.Ordinal);
             if (eq < 0) {
-                return Fail($"'{p}' is not <role>=<file>\n{Usage}", 2);
+                return Fail($"Invalid product `{p}`. Expected `<role>=<file>`\n{Usage}", 2);
             }
             var (role, bytes) = (p[..eq], File.ReadAllBytes(p[(eq + 1)..]));
             var colon = role.IndexOf(':', StringComparison.Ordinal);
@@ -155,7 +158,7 @@ public static class Program {
                 case "node": nodes.Add((name, bytes)); break;
                 case "world": worlds.Add((name, bytes)); break;
                 case "object" when name.Length == 0: objects.Add(bytes); break;
-                default: return Fail($"'{role}' is not stub:<platform>, node:<platform>, world:<family> or object\n{Usage}", 2);
+                default: return Fail($"Unknown product role `{role}`. Expected `stub:<platform>`, `node:<platform>`, `world:<family>` or `object`\n{Usage}", 2);
             }
         }
         await using var client = new ChannelClient(host, port);
@@ -165,37 +168,36 @@ public static class Program {
     }
 
 
-    /// <summary>Refuses a stub that carries the public test root (REL22): a stub trusts the root compiled into it.</summary>
+    /// <summary>Refuses stubs containing the public test root (<c>REL22</c>) or Windows stubs missing version/manifest identity (<c>REL24</c>).</summary>
     public static void CheckStub(string platform, byte[] stub) {
-        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
-        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version");
+        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"Stub '{platform}' embeds the public test root key. Link it with the owner's root key (`src/stub/root.puck`).");
+        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"Cannot read the Windows launcher manifest and version for stub '{platform}'. Link it with `--product`, `--company`, and `--version`.");
     }
 
     /// <summary>
-    /// The identity a release gives its Windows stub (spec/release.md §5): the version is the sequence's high and low 16 bits
-    /// under 0.0, and its text the sequence and its parent, since a manifest names its stubs and so no stub can name its manifest.
+    /// Stamps a Windows stub identity for a release sequence, encoding sequence bits under <c>0.0.&lt;hi16&gt;.&lt;lo16&gt;</c>
+    /// and sequence/parent prefix in <see cref="ProgramIdentity.VersionText"/>. The manifest names the stub, so the stub cannot include that manifest's digest.
     /// </summary>
     public static ProgramIdentity Stamped(ProgramIdentity identity, ulong sequence, Digest parent) {
-        Require.That(sequence <= uint.MaxValue, "REL25", $"sequence {sequence} is past 4294967295, the last a Windows version holds; start a new channel");
+        Require.That(sequence <= uint.MaxValue, "REL25", $"Release sequence {sequence} exceeds the Windows version limit of {uint.MaxValue}. Start a new channel.");
         return identity with { Version = string.Create(CultureInfo.InvariantCulture, $"0.0.{sequence >> 16}.{sequence & 0xFFFF}"), VersionText = string.Create(CultureInfo.InvariantCulture, $"sequence {sequence}, parent {parent.ToString()[..16]}") };
     }
 
     /// <summary>
-    /// The Windows stub of the release after <paramref name="parent"/>: the parent's own where only its version and signature
-    /// differ, for a stub that changes restarts every player (spec/release.md §5), else this one with the release's version,
-    /// signed. A parent's stub that is unsigned, or whose signature Windows no longer trusts, is not kept by a release that signs.
+    /// Returns the Windows stub for the release after <paramref name="parent"/>, reusing the prior stub when only version and signature differ.
     /// </summary>
+    /// <remarks>Changing stub bytes forces every player launcher to restart. Signed releases never reuse an unsigned or untrusted prior stub.</remarks>
     static async Task<byte[]> StubFor(ChannelClient client, Manifest? parent, byte[] stub, SigningSettings? signing) {
         var mine = PeIdentity.Read(stub)!;
         if (parent?.Stubs.FirstOrDefault(s => s.Platform == "win") is { } last) {
             var held = await client.SendAsync("GET", $"/o/{last.Hash}");
-            Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"the channel does not give the last release's stub win {last.Hash} (it answered {held.Head.StartLine}), so whether this one changed is unknown; restore it, then release again");
+            Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"Cannot retrieve verified prior Windows stub `{last.Hash}`. Check HTTP status `{held.Head.StartLine}` and the content digest.");
             var signed = PeSignature.Has(held.Body);
             if (PeIdentity.Read(held.Body) is { } kept && PeIdentity.Stamp(stub, mine with { Version = kept.Version, VersionText = kept.VersionText }).AsSpan().SequenceEqual(PeSignature.Remove(held.Body))
                 && (signing is null || signed && Authenticode.Trust(held.Body) == 0)) {
                 return held.Body;
             }
-            Require.That(signing is not null || !signed, "REL30", "stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>");
+            Require.That(signing is not null || !signed, "REL30", "Refusing to replace a signed Windows stub with an unsigned one. Provide `signing=<settings file>`.");
         }
         var stamped = PeIdentity.Stamp(stub, Stamped(mine, (parent?.Sequence ?? 0) + 1, parent?.Name ?? Digest.Zero));
         return signing is null ? stamped : Authenticode.Sign("stub win", stamped, signing);
@@ -221,7 +223,7 @@ public static class Program {
             var eq = r.IndexOf('=', StringComparison.Ordinal);
             var colon = r.IndexOf(':', StringComparison.Ordinal);
             if (eq < 0 || colon < 0 || colon > eq) {
-                return Fail($"'{r}' is not <role>:<name>=<file or hash>\n{Usage}", 2);
+                return Fail($"Invalid release role `{r}`. Expected `<role>:<name>=<file or digest>`\n{Usage}", 2);
             }
             var (kind, name, value) = (r[..colon], r[(colon + 1)..eq], r[(eq + 1)..]);
             switch (kind) {
@@ -232,15 +234,15 @@ public static class Program {
                     break;
                 case "node": nodes.Add((name, Named(value))); break;
                 case "world": worlds.Add((name, Named(value))); break;
-                default: return Fail($"'{kind}' is not stub, node or world\n{Usage}", 2);
+                default: return Fail($"Unknown release role `{kind}`. Expected `stub`, `node` or `world`\n{Usage}", 2);
             }
         }
         if (stubs.Any(s => s.Item1 == "win") && unsigned == signing is not null) {
-            return Fail("a release with a Windows stub says one of signing=<signing settings>, to sign it, and unsigned, for a channel no player uses", 2);
+            return Fail("Windows stub requires exactly one of `signing=<settings-file>` or `unsigned` (development only)", 2);
         }
         var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2)).ToList();
         if (plans.FirstOrDefault(p => p.Migrations.Any(m => MigrationOp.Cuts(m.Program))) is { } cuts) {
-            return Fail($"the plan of '{cuts.Family}' cuts or holds what a state has too much of, as 'puckc run' makes it for an author alone; compose the world for its players", 1);
+            return Fail($"Plan `{cuts.Family}` contains an author-only `Gone` or `Hold` migration. Compose a release plan.", 1);
         }
         var objects = Closure.Of(plans, Product).Select(Product).ToList();
         await using var client = new ChannelClient(host, port);
@@ -258,7 +260,7 @@ public static class Program {
     static byte[] Secret(string file) {
         const int size = P384Signature.ScalarSize;
         var secret = File.ReadAllBytes(file);
-        return secret.Length == size ? secret : throw new ArgumentException($"{file} holds {secret.Length} bytes, not a {size}-byte secret");
+        return secret.Length == size ? secret : throw new ArgumentException($"Invalid secret file `{file}` (byte count `{secret.Length}`, expected `{size}`)");
     }
 
     static ulong Lines(string number) => ulong.Parse(number, NumberStyles.None, CultureInfo.InvariantCulture);
@@ -267,7 +269,7 @@ public static class Program {
         var colon = at.LastIndexOf(':');
         return colon > 0 && int.TryParse(at[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
             ? (at[..colon], port)
-            : throw new ArgumentException($"'{at}' is not <host>:<port>");
+            : throw new ArgumentException($"Invalid server address `{at}`. Expected `<host>:<port>` with a decimal port.");
     }
 
     static int Fail(string text, int code) {

@@ -30,11 +30,17 @@ Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entr
 
 **Estimated tick time.** The [Deck model](../bootstrap/Compiler/X64/Zen2.cs)
 charges 2/7 ns per cycle on the [worst path](../bootstrap/Compiler/Products/Cost.cs)
-with L1 hits and predicted branches. Follow plan bindings. Use the
+with L1 hits. Of 100 [choices by data](pir.md#3-instructions-and-the-text-form),
+30 are guessed wrong; every other branch is predicted. Follow plan bindings. Use the
 caller’s view length or the iteration limit. Charge foreign and indirect
 calls for the call alone. Saturate at `u64.MAX`.
 
-`puckc prices` compares estimated times with [prices.txt](prices.txt).
+`puckc prices` and `puckc ask` say first what code usually takes, then this longest time.
+The usual time leaves out code that seldom runs, such as the end of a type or the second word
+of a sum, and takes each quotient as wide as most of its kind.
+It still follows both branches of a program's choice and runs a loop to its iteration limit.
+
+`puckc prices` compares the usual times with [prices.txt](prices.txt), and the longest where only that moved.
 Only the landing updates that file with `puckc prices --keep`.
 See [best.txt](best.txt) for per-function comparisons.
 

@@ -4,11 +4,11 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
 
-/// <summary>An HTTP/1.1 message of the channel's subset (spec/channel.md §1, RFC 9112).</summary>
+/// <summary>Represents an HTTP/1.1 message in the channel subset (RFC 9112).</summary>
 public sealed partial record HttpMessage(string StartLine, Seq<(string Name, string Value)> Headers, byte[] Body) {
     public const int MaxHeaderBlock = 8192;
 
-    const string LengthError = "the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length";
+    const string LengthError = "Invalid HTTP body framing. Omit `Transfer-Encoding`. Use a decimal `Content-Length` in `0..=9223372036854775807` for bodies and all `PUT` and `POST` requests.";
 
     public long? ContentLength {
         get {
@@ -51,35 +51,35 @@ public sealed partial record HttpMessage(string StartLine, Seq<(string Name, str
         return [.. Encoding.ASCII.GetBytes(sb.ToString()), .. Body];
     }
 
-    /// <summary>Reads one message. A HEAD response's Content-Length describes a body that is not sent: say so with <paramref name="headResponse"/>.</summary>
+    /// <summary>Decodes one complete HTTP/1.1 message. Set <paramref name="headResponse"/> for responses to <c>HEAD</c> requests, whose Content-Length describes the omitted body.</summary>
     public static HttpMessage Decode(ReadOnlySpan<byte> bytes, bool headResponse = false) {
         var msg = DecodeHead(bytes, out var consumed);
         var rest = bytes[consumed..];
         Require.That(rest.IsEmpty || msg.ContentLength.HasValue, "CHN04", LengthError);
         var length = headResponse && !msg.IsRequest ? 0 : msg.ContentLength ?? 0;
-        Require.That(rest.Length >= length, "CHN01", "the message ends inside its body; read until the blank line and then Content-Length bytes");
-        Require.That(rest.Length == length, "CHN01", $"the message has {rest.Length - length} bytes after its body; one message per vector, so read Content-Length bytes and stop");
+        Require.That(rest.Length >= length, "CHN01", $"HTTP body ended after {rest.Length} {(rest.Length == 1 ? "byte" : "bytes")}, before Content-Length of {length} {(length == 1 ? "byte" : "bytes")}.");
+        Require.That(rest.Length == length, "CHN01", $"Unexpected trailing data in HTTP message: {rest.Length - length} {(rest.Length - length == 1 ? "byte follows" : "bytes follow")} the expected body of {length} {(length == 1 ? "byte" : "bytes")}.");
         return msg with { Body = rest.ToArray() };
     }
 
-    /// <summary>Reads through the first blank line. The caller owns the body and all following messages.</summary>
+    /// <summary>Decodes headers through the terminating CRLF CRLF. The caller reads the body and any subsequent messages.</summary>
     public static HttpMessage DecodeHead(ReadOnlySpan<byte> bytes, out int consumed) {
         var end = bytes.IndexOf("\r\n\r\n"u8);
         if (end < 0) {
-            Require.That(bytes.Length <= MaxHeaderBlock, "CHN07", "the header block is over 8 KiB; send fewer or shorter headers");
-            throw new Refusal("CHN01", "the message ends inside its header block; read until the blank line and then Content-Length bytes");
+            Require.That(bytes.Length <= MaxHeaderBlock, "CHN07", $"HTTP header block exceeds {MaxHeaderBlock} bytes. Send fewer or shorter headers.");
+            throw new Refusal("CHN01", "HTTP message ended before the end of its header block.");
         }
-        Require.That(end + 4 <= MaxHeaderBlock, "CHN07", "the header block is over 8 KiB; send fewer or shorter headers");
+        Require.That(end + 4 <= MaxHeaderBlock, "CHN07", $"HTTP header block exceeds {MaxHeaderBlock} bytes. Send fewer or shorter headers.");
         var head = Encoding.ASCII.GetString(bytes[..end]);
         var lines = head.Split("\r\n");
         var start = lines[0];
         var request = RequestLine().IsMatch(start);
         var response = StatusLine().IsMatch(start);
-        Require.That(request || response, "CHN02", $"'{start}' is not an HTTP/1.1 {(start.StartsWith("HTTP", StringComparison.Ordinal) ? "status" : "request")} line; write '{(start.StartsWith("HTTP", StringComparison.Ordinal) ? "HTTP/1.1 200 OK" : "GET /c/test/head HTTP/1.1")}'");
+        Require.That(request || response, "CHN02", $"Invalid HTTP/1.1 start line (possible {(start.StartsWith("HTTP", StringComparison.Ordinal) ? "status" : "request")} line), `{start}`. Example `{(start.StartsWith("HTTP", StringComparison.Ordinal) ? "HTTP/1.1 200 OK" : "GET /c/test/head HTTP/1.1")}`.");
         var headers = new List<(string, string)>();
         foreach (var line in lines.Skip(1)) {
             var colon = line.IndexOf(':');
-            Require.That(colon > 0 && line[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && (line.Length == colon + 1 || line[colon + 1] == ' '), "CHN03", $"header line '{line}' is not 'Name: value'; write one header per line");
+            Require.That(colon > 0 && line[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && (line.Length == colon + 1 || line[colon + 1] == ' '), "CHN03", $"Invalid HTTP header line '{line}'. Expected 'Name: value'.");
             headers.Add((line[..colon], line[(colon + 1)..].Trim()));
         }
         var msg = new HttpMessage(start, headers.ToArray(), []);
@@ -96,7 +96,7 @@ public sealed partial record HttpMessage(string StartLine, Seq<(string Name, str
     private static partial Regex StatusLine();
 }
 
-/// <summary>The channel's routes (spec/channel.md §2-§6): which endpoint a request is, or CHN05/CHN06.</summary>
+/// <summary>Matches an HTTP request to a channel endpoint, throwing <c>CHN05</c> for unknown paths or <c>CHN06</c> for disallowed methods.</summary>
 public static partial class ChannelRoute {
     public sealed record Route(string Endpoint, string Key);
 
@@ -116,15 +116,15 @@ public static partial class ChannelRoute {
         foreach (var (name, pattern, allow) in routes) {
             var m = pattern.Match(t);
             if (m.Success) {
-                Require.That(allow.Contains(request.Method), "CHN06", $"{request.Method} is not allowed on {t}; use {string.Join(", ", allow)}");
+                Require.That(allow.Contains(request.Method), "CHN06", $"Method `{request.Method}` is not allowed on `{t}` (`POST` requires the bare `/r/<channel>` path); use {string.Join(", ", allow)}");
                 return new Route(name, m.Groups[1].Value);
             }
         }
-        throw new Refusal("CHN05", $"{t} is not a channel path (/c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>, /r/<channel>/<n>); fix the path");
+        throw new Refusal("CHN05", $"Unknown channel path '{t}'. Expected /c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel> optionally with ?after=<n>, or /r/<channel>/<n>.");
     }
 }
 
-/// <summary>A build association (spec/channel.md §5), signed by a publishing machine; bootstrap/Crypto checks it.</summary>
+/// <summary>Represents a build association signed by a publishing machine (signatures are verified by <c>Puck.Crypto</c>).</summary>
 public sealed record BuildAssociation(string Channel, Digest Key, Product Image, Product Interface, Seq<Product> Shaders, Digest Signer, string Signature) {
     public string SigningInput {
         get {
@@ -142,7 +142,7 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
         var c = new Lines.Cursor(Lines.Split(text, "build association"), "build association");
         var b = ReadBody(c) with { Signature = Lines.Signed(c.Take("signature", 2), "the build association's signature") };
         c.End();
-        Require.That(b.Text == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");
+        Require.That(b.Text == text, "REL01", "Build association text is not in canonical form.");
         return b;
     }
 
@@ -150,14 +150,14 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
         var c = new Lines.Cursor(Lines.Split(text, "build association"), "build association");
         var b = ReadBody(c);
         c.End();
-        Require.That(b.SigningInput == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");
+        Require.That(b.SigningInput == text, "REL01", "Build association body is not in canonical form.");
         return b;
     }
 
     static BuildAssociation ReadBody(Lines.Cursor c) {
         c.Exact("puck-build 1");
         var channel = c.Take("channel", 1)[0];
-        Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
+        Require.That(Lines.Channel().IsMatch(channel), "REL05", $"Invalid channel name '{channel}': must be 1..=32 characters of `a-z`, `0-9`, or `-`.");
         var key = Lines.Hash(c.Take("key", 1)[0]);
         var image = c.Take("image", 2);
         var iface = c.Take("interface", 2);

@@ -4,9 +4,12 @@ using System.Numerics;
 namespace Puck.Formats;
 
 /// <summary>
-/// The reference evaluator for <c>fixed64</c> (Q48.16) <c>fixed32</c> (Q16.16) and <c>unit64</c> (Q2.62), spec/arithmetic.md §2. Raw values
-/// travel as <see cref="long"/> for all three types; a <c>fixed32</c> raw is in the i32 range.
+/// Implements reference arithmetic for <c>fixed64</c> (Q48.16), <c>fixed32</c> (Q16.16), and <c>unit64</c> (Q2.62).
 /// </summary>
+/// <remarks>
+/// Raw values travel as <see cref="long"/> for all three types; <c>fixed32</c> values must fit in <see cref="int"/>.
+/// <c>fixed64</c> and <c>fixed32</c> have symmetric ranges excluding <c>MIN</c>; <c>unit64</c> includes <see cref="long.MinValue"/> (<c>[-2, 2)</c>).
+/// </remarks>
 public static class Fixed {
     public const int FractionBits = 16;
     public const long One = 1L << FractionBits;
@@ -16,27 +19,27 @@ public static class Fixed {
     public static long Max(Kind t) => t == Kind.Fixed32 ? int.MaxValue : long.MaxValue;
     public static long Least(Kind t) => t == Kind.Unit64 ? long.MinValue : -Max(t);
 
-    /// <summary>Requires <paramref name="raw"/> to be a value of <paramref name="t"/> (FIX01).</summary>
+    /// <summary>Validates that <paramref name="raw"/> is within the valid raw range of <paramref name="t"/>, throwing <c>FIX01</c> otherwise.</summary>
     public static long Check(Kind t, long raw) {
         var max = Max(t);
         if (raw < Least(t) || raw > max) {
-            throw new Refusal("FIX01", $"{raw} is not a {t.Name} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{(t == Kind.Fixed64 ? 63 : 31)} - 1)");
+            throw new Refusal("FIX01", $"Raw value `{raw}` for `{t.Name}` is outside `{Least(t)}..={max}`");
         }
         return raw;
     }
 
-    /// <summary>S_k: saturates an exact integer to the type's range.</summary>
+    /// <summary>Saturates <paramref name="n"/> to the valid raw range of <paramref name="t"/>.</summary>
     public static long Saturate(Kind t, Int128 n) {
         var max = Max(t);
         return n > max ? max : n < Least(t) ? Least(t) : (long)n;
     }
 
-    /// <summary>RNE(n / d) for d &gt; 0: the nearest integer to the exact quotient, ties to even.</summary>
+    /// <summary>Returns <paramref name="n"/> divided by positive <paramref name="d"/>, rounded to the nearest integer with ties to even.</summary>
     public static Int128 RoundDiv(Int128 n, Int128 d) {
         if (d <= 0) {
-            throw new ArgumentOutOfRangeException(nameof(d), "RNE takes a positive divisor");
+            throw new ArgumentOutOfRangeException(nameof(d), "Rounding a quotient requires a positive divisor");
         }
-        // The floor of the quotient. Most divisors are a scale, and then it is a shift.
+        // Compute the floor quotient; power-of-two divisors use an arithmetic right shift.
         var q = Int128.IsPow2(d) ? n >> (int)Int128.TrailingZeroCount(d) : Int128.DivRem(n, d) is var (tq, tr) && tr < 0 ? tq - 1 : tq;
         var r = n - q * d;                                                   // 0 <= r < d
         var twice = 2 * r;
@@ -51,7 +54,7 @@ public static class Fixed {
     public static long Neg(Kind t, long a) => Saturate(t, -(Int128)Check(t, a));
     public static long Abs(Kind t, long a) => Saturate(t, Int128.Abs(Check(t, a)));
     public static long Sqrt(Kind t, long raw) {
-        if (Check(t, raw) < 0) throw new Refusal("FIX05", "sqrt needs a nonnegative argument; use max(x, 0)");
+        if (Check(t, raw) < 0) throw new Refusal("FIX05", $"Cannot take the square root of a negative `{t.Name}` value (raw `{raw}`)");
         var n = (UInt128)raw << Bits(t);
         var r = Int.Isqrt(n);
         return (long)(n > (UInt128)r * (r + 1) ? r + 1 : r);
@@ -69,7 +72,7 @@ public static class Fixed {
     public static long Rescale(Kind from, Kind to, long a) =>
         Saturate(to, RoundDiv((Int128)Check(from, a) * Scale(to), Scale(from)));
 
-    internal static Refusal ByZero(string op) => new("FIX02", $"division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant");
+    internal static Refusal ByZero(string op) => new("FIX02", $"The divisor of `{op}` is zero. Check for zero before computing the result and handle it separately.");
 
     public static long Div(Kind t, long a, long b) {
         Check(t, a);
@@ -91,7 +94,7 @@ public static class Fixed {
         Check(t, lo);
         Check(t, hi);
         if (lo > hi) {
-            throw new Refusal("FIX04", $"clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds");
+            throw new Refusal("FIX04", $"Lower `clamp` bound `{lo}` exceeds upper bound `{hi}`");
         }
         return Math.Min(Math.Max(x, lo), hi);
     }
@@ -103,12 +106,14 @@ public static class Fixed {
     public static long FloorToInt(Kind t, long a) => Check(t, a) >> Bits(t);
 
     /// <summary>
-    /// snorm16 to a fixed raw value by Vulkan's SNORM rule (value = max(v / 32767, -1)): RNE(v × 65536 / 32767), so
-    /// ±32767 is exactly ±1 and -32768 is -1 too.
+    /// Converts a <c>snorm16</c> value to a fixed-point raw value using Vulkan's SNORM rule (<c>max(v / 32767, -1)</c>).
     /// </summary>
+    /// <remarks>
+    /// Clamps -32768 to -32767 before <c>RNE(v * 65536 / 32767)</c>, mapping both <c>-32767</c> and <c>-32768</c> to <c>-1</c> and <c>32767</c> to <c>+1</c>.
+    /// </remarks>
     public static long FromSnorm16(int v) {
         if (v < short.MinValue || v > short.MaxValue) {
-            throw new ArgumentOutOfRangeException(nameof(v), "a snorm16 is 16 bits");
+            throw new ArgumentOutOfRangeException(nameof(v), "Expected a signed 16-bit input in `-32768..=32767`");
         }
         if (v == short.MinValue) {
             v = -short.MaxValue;
@@ -117,10 +122,10 @@ public static class Fixed {
         return (long)(n < 0 ? -RoundDiv(-n, short.MaxValue) : RoundDiv(n, short.MaxValue));
     }
 
-    /// <summary>A decimal literal (<c>-?[0-9]+(\.[0-9]+)?</c>) as the nearest raw value, ties to even (FIX03 if out of range).</summary>
+    /// <summary>Parses a decimal literal (<c>-?[0-9]+(\.[0-9]+)?</c>) to the nearest raw value (ties to even), throwing <c>FIX03</c> if out of range.</summary>
     public static long Literal(Kind t, string text) {
         if (!IsLiteral(text)) {
-            throw new FormatException($"'{text}' is not a fixed literal: write -?digits[.digits]");
+            throw new FormatException($"Invalid fixed-point literal `{text}`. Expected `-?digits[.digits]`.");
         }
         var negative = text.StartsWith('-');
         var body = negative ? text[1..] : text;
@@ -139,7 +144,7 @@ public static class Fixed {
         }
         if (q < Least(t) || q > Max(t)) {
             var range = t == Kind.Unit64 ? "[-2, 2)" : $"±{Max(t)}";
-            throw new Refusal("FIX03", $"literal {text} is outside {t.Name}'s range {range}; write a smaller literal or use 'fixed64'");
+            throw new Refusal("FIX03", $"Literal `{text}` rounds outside the `{t.Name}` range `{range}`. For `fixed32` and `fixed64`, limits are in units of 1/65536.");
         }
         return (long)q;
     }
@@ -164,14 +169,14 @@ public static class Fixed {
     }
 
     /// <summary>
-    /// The shortest decimal (at most 19 fraction digits) whose literal value is <paramref name="raw"/>: the PIR
-    /// printer's spelling (spec/pir.md §3). 19 digits suffice since 10^-19 &lt; 2^-62.
+    /// Returns the shortest decimal string that parses back to <paramref name="raw"/> (at most 19 fraction digits for <c>unit64</c>, 5 for others).
     /// </summary>
+    /// <remarks>Nineteen digits suffice for <c>unit64</c> because <c>10^-19 &lt; 2^-62</c>.</remarks>
     public static string Shortest(Kind t, long raw) {
         Check(t, raw);
         for (var digits = 0; digits <= (t == Kind.Unit64 ? 19 : 5); digits++) {
             var scale = BigInteger.Pow(10, digits);
-            // nearest multiple of 10^-digits to raw / scale, ties away (any candidate that maps back will do)
+            // Round raw / Scale(t) to nearest 10^-digits (ties away from zero); Maps verifies round-trip equality.
             var n = (BigInteger)raw * scale;
             var q = BigInteger.DivRem(BigInteger.Abs(n), Scale(t), out var r);
             if (2 * r >= Scale(t)) {
@@ -185,14 +190,14 @@ public static class Fixed {
                 return text;
             }
         }
-        throw new InvalidOperationException($"no decimal reaches raw {raw}");
+        throw new InvalidOperationException($"Cannot print raw value `{raw}` as a decimal that rounds back to it");
     }
 
     static bool Maps(Kind t, string text, long raw) {
         try {
             return Literal(t, text) == raw;
         } catch (Refusal) {
-            return false;  // a nearer decimal past the range end; a longer one will do
+            return false;  // Rounded candidate fell outside the range; try more digits.
         }
     }
 
@@ -204,9 +209,9 @@ public static class Fixed {
     }
 }
 
-/// <summary>The reference evaluator for integers (spec/arithmetic.md §3). Values travel as <see cref="BigInteger"/>.</summary>
+/// <summary>Implements reference integer arithmetic using arbitrary-precision <see cref="BigInteger"/> intermediates.</summary>
 public static class Int {
-    // Newton from above. Zero is the only input for which the divisor could vanish.
+    // Newton's method starting above the root; returning early on 0 avoids dividing by zero.
     public static ulong Isqrt(UInt128 n) {
         if (n == 0) return 0;
         var r = (UInt128)1 << (64 - (int)UInt128.LeadingZeroCount(n) / 2);
@@ -226,7 +231,7 @@ public static class Int {
 
     static BigInteger In(Kind t, BigInteger v) {
         if (v < MinOf(t) || v > MaxOf(t)) {
-            throw new ArgumentOutOfRangeException(nameof(v), $"{v} is not an {t.Name}");
+            throw new ArgumentOutOfRangeException(nameof(v), $"Integer `{v}` is outside the range of `{t.Name}`");
         }
         return v;
     }
@@ -243,15 +248,15 @@ public static class Int {
 
     public static BigInteger Sat(Kind t, BigInteger n) => n < MinOf(t) ? MinOf(t) : n > MaxOf(t) ? MaxOf(t) : n;
 
-    /// <summary>A plain (proved) result: refused if it is not in range (FIX06).</summary>
+    /// <summary>Validates that exact integer result <paramref name="n"/> fits in <paramref name="t"/>, throwing <c>FIX06</c> on overflow.</summary>
     public static BigInteger Proved(Kind t, string op, BigInteger n) {
         if (n < MinOf(t) || n > MaxOf(t)) {
-            throw new Refusal("FIX06", $"{op} on {t.Name} overflows: the exact result {n} is outside [{MinOf(t)}, {MaxOf(t)}]; prove the range, or write {op}.wrap or {op}.sat");
+            throw new Refusal("FIX06", $"Result of `{op}` overflows `{t.Name}`. Value `{n}` is outside `{MinOf(t)}..={MaxOf(t)}`.");
         }
         return n;
     }
 
-    /// <summary>Applies <paramref name="op"/> (<c>add sub mul</c>, each with <c>.wrap</c> or <c>.sat</c> or plain).</summary>
+    /// <summary>Applies integer operation <paramref name="op"/> (<c>add</c>, <c>sub</c>, or <c>mul</c>, optionally suffixed with <c>.wrap</c> or <c>.sat</c>).</summary>
     public static BigInteger Arith(Kind t, string op, BigInteger a, BigInteger b) {
         In(t, a);
         In(t, b);
@@ -262,13 +267,13 @@ public static class Int {
             "add" => a + b,
             "sub" => a - b,
             "mul" => a * b,
-            _ => throw new ArgumentException($"unknown integer operation {op}"),
+            _ => throw new ArgumentException($"Unknown integer operation `{op}`"),
         };
         return form switch {
             "" => Proved(t, basic, exact),
             "wrap" => Wrap(t, exact),
             "sat" => Sat(t, exact),
-            _ => throw new ArgumentException($"unknown form {form}"),
+            _ => throw new ArgumentException($"Unknown integer overflow rule `{form}`"),
         };
     }
 
@@ -276,7 +281,7 @@ public static class Int {
         In(t, a);
         In(t, b);
         Divisible(t, "div", a, b);
-        return a / b;  // BigInteger division truncates toward zero
+        return a / b;  // BigInteger division truncates toward zero.
     }
 
     public static BigInteger Rem(Kind t, BigInteger a, BigInteger b) {
@@ -291,7 +296,7 @@ public static class Int {
             throw Fixed.ByZero(op);
         }
         if (Signed(t) && a == MinOf(t) && b == -1) {
-            throw new Refusal("FIX07", $"{t.Name} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN");
+            throw new Refusal("FIX07", $"Signed division {t.Name} MIN / -1 overflows. Prove the divisor is not -1 or the dividend is not MIN.");
         }
     }
 
@@ -304,23 +309,23 @@ public static class Int {
     public static BigInteger Shr(Kind t, BigInteger a, int n) {
         In(t, a);
         Count(t, n);
-        return a >> n;  // an exact arithmetic shift equals the type's own: logical for an unsigned (non-negative) value
+        return a >> n;  // Arithmetic shift matches logical shift for non-negative unsigned values.
     }
 
-    /// <summary>An unsigned word's value, for the operations that read it as bits and not as a number.</summary>
-    static ulong Word(Kind t, BigInteger a) => t is Kind.U16 or Kind.U32 or Kind.U64 ? (ulong)In(t, a) : throw new ArgumentException($"{t.Name} is no word whose bits are turned");
+    /// <summary>Validates <paramref name="a"/> as a 16-, 32-, or 64-bit unsigned word and returns it as <see cref="ulong"/>.</summary>
+    static ulong Word(Kind t, BigInteger a) => t is Kind.U16 or Kind.U32 or Kind.U64 ? (ulong)In(t, a) : throw new ArgumentException($"Expected `u16`, `u32` or `u64` for a word operation, found `{t.Name}`");
 
-    /// <summary>The same of any unsigned number, whose bits are counted.</summary>
-    static UInt128 Unsigned(Kind t, BigInteger a) => Signed(t) ? throw new ArgumentException($"{t.Name} has a sign, and its bits are not counted") : (UInt128)In(t, a);
+    /// <summary>Validates <paramref name="a"/> as an unsigned integer and returns it as <see cref="UInt128"/>.</summary>
+    static UInt128 Unsigned(Kind t, BigInteger a) => Signed(t) ? throw new ArgumentException($"Counting bits requires an unsigned integer, found `{t.Name}`") : (UInt128)In(t, a);
 
-    /// <summary>The bits moved <paramref name="n"/> places up, or down when <paramref name="right"/>, the ones that leave one end entering at the other. The count is taken modulo the width.</summary>
+    /// <summary>Rotates <paramref name="a"/> by a nonnegative count <paramref name="n"/> bits modulo the width of <paramref name="t"/> (right if <paramref name="right"/> is <see langword="true"/>, otherwise left).</summary>
     public static BigInteger Rotate(Kind t, BigInteger a, BigInteger n, bool right) {
         var (x, w) = (Word(t, a), Width(t));
         var up = (int)((right ? w - (n % w) : n) % w);
         return Wrap(t, ((BigInteger)x << up) | (x >> (w - up) % 64 & (up == 0 ? 0 : ulong.MaxValue)));
     }
 
-    /// <summary>The bytes in the other order.</summary>
+    /// <summary>Reverses the byte order of unsigned word <paramref name="a"/>.</summary>
     public static BigInteger SwapBytes(Kind t, BigInteger a) {
         var (x, y) = (Word(t, a), 0UL);
         for (var i = 0; i < Width(t); i += 8) {
@@ -329,7 +334,7 @@ public static class Int {
         return y;
     }
 
-    /// <summary>The product of two 64-bit numbers without carries: each one of b adds a, as far up as it stands, by exclusive or.</summary>
+    /// <summary>Returns the 128-bit carry-less product of two <c>u64</c> values in GF(2)[x].</summary>
     public static BigInteger Carryless(BigInteger a, BigInteger b) {
         var (x, y, r) = ((UInt128)Word(Kind.U64, a), Word(Kind.U64, b), UInt128.Zero);
         for (; y != 0; y >>= 1, x <<= 1) {
@@ -338,7 +343,7 @@ public static class Int {
         return r;
     }
 
-    /// <summary>CRC-32C's state after eight more bytes, the lowest first: the remainder by the polynomial 0x1EDC6F41, written with its bits the other way round. Nothing is turned over before or after.</summary>
+    /// <summary>Updates raw CRC-32C state <paramref name="h"/> with 8 little-endian bytes <paramref name="x"/> without pre- or post-inversion, using reflected polynomial <c>0x82F63B78</c> (<c>0x1EDC6F41</c>).</summary>
     public static BigInteger Crc32(BigInteger h, BigInteger x) {
         var r = Word(Kind.U64, x) ^ Word(Kind.U32, h);
         for (var i = 0; i < 64; i++) {
@@ -347,7 +352,7 @@ public static class Int {
         return r;
     }
 
-    /// <summary>How many bits are one.</summary>
+    /// <summary>Returns the number of set bits in unsigned integer <paramref name="a"/>.</summary>
     public static BigInteger Ones(Kind t, BigInteger a) {
         var n = 0;
         for (var x = Unsigned(t, a); x != 0; x >>= 1) {
@@ -356,10 +361,10 @@ public static class Int {
         return n;
     }
 
-    /// <summary>The zeros above the highest one; the width when there is none.</summary>
+    /// <summary>Returns the count of leading zero bits in <paramref name="a"/>, or the bit width of <paramref name="t"/> when zero.</summary>
     public static BigInteger LeadingZeros(Kind t, BigInteger a) => Width(t) - (int)((BigInteger)Unsigned(t, a)).GetBitLength();
 
-    /// <summary>The zeros below the lowest one; the width when there is none.</summary>
+    /// <summary>Returns the count of trailing zero bits in <paramref name="a"/>, or the bit width of <paramref name="t"/> when zero.</summary>
     public static BigInteger TrailingZeros(Kind t, BigInteger a) {
         var (x, n) = (Unsigned(t, a), 0);
         while (n < Width(t) && (x >> n & 1) == 0) {
@@ -370,12 +375,12 @@ public static class Int {
 
     static void Count(Kind t, int n) {
         if (n < 0 || n >= Width(t)) {
-            throw new Refusal("FIX08", $"shift count {n} is outside [0, {Width(t) - 1}] for {t.Name}; mask the count or prove its range");
+            throw new Refusal("FIX08", $"Shift count `{n}` is outside `0..={Width(t) - 1}` for `{t.Name}`");
         }
     }
 }
 
-/// <summary>PCG32-XSH-RR, spec/arithmetic.md §4: the <c>stream</c> state type's draw and seed rules.</summary>
+/// <summary>Implements the PCG32-XSH-RR generator used by <c>stream</c> state fields.</summary>
 public struct Pcg32(ulong state, ulong inc) {
     public const ulong Multiplier = 6364136223846793005UL;
     public ulong State = state;
@@ -389,7 +394,7 @@ public struct Pcg32(ulong state, ulong inc) {
         return (x >> r) | (x << ((32 - r) & 31));
     }
 
-    /// <summary>The PCG reference's pcg32_srandom_r(initstate, initseq).</summary>
+    /// <summary>Initializes a generator using the PCG reference <c>pcg32_srandom_r(initstate, initseq)</c> algorithm.</summary>
     public static Pcg32 Seed(ulong initstate, ulong initseq) {
         var g = new Pcg32(0, unchecked((initseq << 1) | 1));
         g.Next();
@@ -398,7 +403,7 @@ public struct Pcg32(ulong state, ulong inc) {
         return g;
     }
 
-    /// <summary>Seeds a stream field from the world, its instance key and its field path (spec/arithmetic.md §4).</summary>
+    /// <summary>Seeds a <c>stream</c> state field from the world digest, module instance key, and field path.</summary>
     public static Pcg32 SeedField(Digest world, string instanceKey, string fieldPath) {
         var w = new ByteWriter().D(world).Str(instanceKey).Str(fieldPath);
         var d = Hash.Tagged("puck.stream.v1", w.ToArray());
