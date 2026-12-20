@@ -49,11 +49,23 @@ or `if let` follow the same conversions.
 `check` accepts a draft. Compose into the previous output directory to
 check `old` against the previous plan and layout. Rename a state field
 with `level: fixed64 = 0 from height` or drop it with `retired total`.
+A field that was renamed retires its earlier names too.
 See [key reuse](layout.md#5-field-identity-and-lineage).
 
 Keep `migrate` until every save that matters has crossed the layout change.
 Without it, older saves can silently take [derived values](layout.md#7-zeroing-and-what-migrations-derive).
 Changing units alone leaves the layout unchanged. See [when migration runs](plan.md#6-migration-programs).
+
+Write `migrate` beside `state`. Here a tank that counted whole litres
+counts millilitres from now on.
+
+```puck
+state {
+  millilitres: u64 = 0
+  retired litres
+}
+migrate { millilitres = u64(old.litres) * 1000 }
+```
 
 Read previous state through `old`, using old variant names. Supply missing
 values and override derived ones in order. Unassigned state fields keep
