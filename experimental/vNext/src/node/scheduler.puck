@@ -458,8 +458,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   code = Plans.open(p = &p, bytes = bytes, memory = kit(g = &g) + size(Kit))
   if code != .none { return code }
 
-  // Its seats' types, held as long as it runs. Whether a device fills each is asked only where one has to: a recording has every record.
-  if Views.blank(of = w.recording) {
+  // Its seats' types, held as long as it runs. Whether a device fills each is asked only where one has to: a recording has every
+  // record, and where ticks are counted nobody sits at a device.
+  if Views.blank(of = w.recording) and counted() == 0 {
     code = Devices.reaches(p = &p)
     if code != .none { return code }
   }
