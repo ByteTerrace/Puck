@@ -24,6 +24,7 @@ import Sha256
 import States
 import Texts
 import Views
+import Wholes
 
 // What each state means, and who sets it, is in README.md. State holds the numbers.
 enum GenerationState { free made running retiring }
@@ -227,7 +228,8 @@ fn gap(node: &State, scratched: bool, count: u64) -> u64 {
   for c in 0..25 {
     let at = max(
       first,
-      if c == 0 then 0 else wrap(extent(node = &node, scratched = scratched, i = c - 1, end = true) + 63) & ~63,
+      if c == 0 then 0
+          else Wholes.align_up(x = extent(node = &node, scratched = scratched, i = c - 1, end = true), to = 64),
     )
     if at >= best or count > limit or at > wrap(limit - count) { continue }
     var free = true
@@ -241,10 +243,12 @@ fn gap(node: &State, scratched: bool, count: u64) -> u64 {
   return best
 }
 
+const page: u64 = 4096
+
 // Commits the pages an extent touches, and zeroes it. Those at its ends may be a neighbour's too, and stay as they are.
 fn commit(host: Host, at: ptr, count: u64) -> bool {
-  let first = u64(at) & ~4095
-  let end = wrap(u64(at) + count + 4095) & ~4095
+  let first = Wholes.align_down(x = u64(at), to = page)
+  let end = Wholes.align_up(x = wrap(u64(at) + count), to = page)
   if host.commit(pages = ptr(first), bytes = wrap(end - first)) != 0 { return false }
   Bytes.fill(to = at, value = 0, count = count)
   return true
@@ -254,15 +258,16 @@ fn commit(host: Host, at: ptr, count: u64) -> bool {
 // holds it, so whichever of two neighbours goes last takes the page they shared.
 fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
   if count == 0 { return }
-  var first = at & ~4095
-  var end = wrap(at + count + 4095) & ~4095
-  if scratched and first < fixed_scratch() { first = wrap(fixed_scratch() + 4095) & ~4095 }
+  let begins = Wholes.align_down(x = at, to = page)
+  var first = begins
+  var end = Wholes.align_up(x = wrap(at + count), to = page)
+  if scratched and first < fixed_scratch() { first = Wholes.align_up(x = fixed_scratch(), to = page) }
   for i in 0..24 {
     let low = extent(node = &node, scratched = scratched, i = i, end = false)
     let high = extent(node = &node, scratched = scratched, i = i, end = true)
     if low == high { continue }
-    if low < wrap((at & ~4095) + 4096) and high > at & ~4095 { first = max(first, wrap((at & ~4095) + 4096)) }
-    if low < end and high > wrap(end - 4096) { end = wrap(end - 4096) }
+    if low < wrap(begins + page) and high > begins { first = max(first, wrap(begins + page)) }
+    if low < end and high > wrap(end - page) { end = wrap(end - page) }
   }
   if end > first {
     host.decommit(
@@ -477,10 +482,14 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     let layout = claim(&[Layouts.Layout], at, 1)
     if not Plans.dress(p = &p, i = wrap(u32(i)), view = at, bytes = layout[0].bytes) { return .outside }
     if not layout[0].neutral { return .command_value }
-    at = at + (wrap(Layouts.room(length = length(text)) + 7) & ~7)
+    at = at + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8)
   }
   let most = Plans.input_most(p = &p)
-  k[0].sealed = claim(&[u8], kit(g = &g) + wrap(plain + more - ((most + 7) & ~7)), min(most, 4294967295))
+  k[0].sealed = claim(
+    &[u8],
+    kit(g = &g) + wrap(plain + more - Wholes.align_up(x = most, to = 8)),
+    min(most, 4294967295),
+  )
 
   // Its arena at the defaults, with the present region behind it.
   g.arena = p.arena
@@ -511,7 +520,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     if not Layouts.defaults(v = &layout[0], block = place, world = world, instance = key) {
       return .restored
     }
-    at = at + (wrap(Layouts.room(length = length(text)) + 7) & ~7)
+    at = at + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8)
   }
 
   if length(p.previous) != 0 {
@@ -574,7 +583,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     let why = fetched(host = host, name = name)
     if why != .none { return why }
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    more = wrap(more + (wrap(Layouts.room(length = length(text)) + 7) & ~7))
+    more = wrap(more + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8))
     host.release(object = address(text))
   }
   let seats = p.seats
@@ -583,7 +592,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     let why = fetched(host = host, name = name)
     if why != .none { return why }
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    more = wrap(more + (wrap(Layouts.room(length = length(text)) + 7) & ~7))
+    more = wrap(more + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8))
     if length(text) >= 16 { input = wrap(input + 4 + u64(load(u32, text[12..]))) }
     host.release(object = address(text))
   }
@@ -594,9 +603,9 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   }
   if length(p.previous) != 0 {
     let world = &blocks[0] else { return .block }
-    more = wrap(more + ((u64(world.bytes) + 7) & ~7))
+    more = wrap(more + Wholes.align_up(x = u64(world.bytes), to = 8))
   }
-  k.beside = wrap(more + (wrap(input + 7) & ~7))
+  k.beside = wrap(more + Wholes.align_up(x = input, to = 8))
   return .none
 }
 
@@ -741,8 +750,8 @@ fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   }
   let at = gap(node = &node, scratched = false, count = kept_most)
   let from = u64(world_memory(offset = if at == nowhere then 0 else at))
-  let first = from & ~4095
-  let last = wrap(from + kept_most + 4095) & ~4095
+  let first = Wholes.align_down(x = from, to = page)
+  let last = Wholes.align_up(x = wrap(from + kept_most), to = page)
   // The pages it shares with a neighbour are there already, and the OS gives the others zeroed.
   if at == nowhere or host.commit(pages = ptr(first), bytes = wrap(last - first)) != 0 {
     log_world(host = host, w = &w, text = "its seats are not recorded: the worlds pool has no room for a recording")
@@ -1869,7 +1878,7 @@ fn end_saves(host: Host, node: &State) {
 // Grow and touch the copy space before publishing a plan. A large arena cannot cost a smaller one its saves.
 fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
   let room = node.saver.room
-  let need = wrap(arena_bytes + saved_first + 4095) & ~4095
+  let need = Wholes.align_up(x = wrap(arena_bytes + saved_first), to = page)
   if need <= room { return }
   if saves() == null
       or need > SavePool(address(save_pool)).bytes

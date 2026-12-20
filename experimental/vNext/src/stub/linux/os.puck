@@ -5,6 +5,7 @@
 raw module Os
 import Bytes
 import Gates
+import Wholes
 
 foreign sysv "libc.so.6" {
   fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
@@ -230,7 +231,7 @@ export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or load(i
 
 /// Zeroed pages to read and write, until `release`; null when the system gives none.
 export fn reserve(bytes: u64) -> ptr {
-  let length = wrap(min(bytes, 0xFFFFFFFFFF) + 4096 + 4095) / 4096 * 4096
+  let length = wrap(Wholes.align_up(x = min(bytes, 0xFFFFFFFFFF), to = 4096) + 4096)
   let at = sys_mmap(address = null, length = length, protection = 3, flags = 0x22, fd = -1, offset = 0)
   if u64(at) == 18446744073709551615 { return null }
   store(u64, at, length)
@@ -313,7 +314,7 @@ export fn remove_unwind(rows: ptr) -> bool { return true }
 
 /// Addresses without memory, for a pool that `commit_pages` gives it in; null when the system gives none.
 export fn reserve_space(bytes: u64) -> ptr {
-  let length = wrap(min(bytes, 0xFFFFFFFFFF) + 4096 + 4095) / 4096 * 4096
+  let length = wrap(Wholes.align_up(x = min(bytes, 0xFFFFFFFFFF), to = 4096) + 4096)
   let at = sys_mmap(address = null, length = length, protection = 0, flags = 0x4022, fd = -1, offset = 0)
   if u64(at) == 18446744073709551615 { return null }
   if sys_mprotect(address = at, length = 4096, protection = 3) != 0 { return null }

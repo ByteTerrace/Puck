@@ -186,6 +186,9 @@ public sealed partial class Checker {
             foreach (var (at, note) in one.By.notes) {
                 notes.TryAdd(at, note);
             }
+            foreach (var (at, type) in one.By.module.Decimals) {
+                module.Decimals.TryAdd(at, type);
+            }
             // What lies elsewhere is told there.
             found.AddRange(one.By.diagnostics.All.Where(d => d.Source == source && item.Span.Start <= d.Span.Start && d.Span.End <= item.Span.End).Select(d => (one.Kind, d)));
         }
@@ -261,6 +264,36 @@ public sealed partial class Checker {
     }
 
     /// <summary>
+    /// Whether an expression waits for its type as a bare number does: a call gives T and its arguments do not say which, as <c>low_mask(count = 5)</c>,
+    /// alone or among bare numbers.
+    /// </summary>
+    bool Open(Syntax s) {
+        bool Within(IEnumerable<Syntax> parts) => parts.ToList() is var all && all.Any(Open) && all.All(p => Flexible(p) || Open(p));
+        bool Asks(IReadOnlyList<(Ty[] Parameters, Ty Result)> heads, int skip) {
+            bool Differs(Func<(Ty[] Parameters, Ty Result), Ty> of) => heads.Any(h => !Takes(of(h), of(heads[0])));
+            var args = ArgumentsOf(s);
+            return heads.Count > 1 && args.Count == heads[0].Parameters.Length - skip && Differs(h => h.Result)
+                && args.Select((a, i) => (a.Value, At: i + skip)).All(a => Flexible(a.Value) || !Differs(h => h.Parameters[a.At]) || Open(a.Value));
+        }
+        switch (s.Kind) {
+            case SyntaxKind.Group when s.Nodes.Count == 1: return Open(s.Nodes[0]);
+            case SyntaxKind.Unary when !s.Has("not"): return Within(s.Nodes);
+            case SyntaxKind.Binary when s.Operator is { } op && ArithOf(op.Kind) is not null && !Doubled(s): return Within(s.Nodes);
+            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is var callee:
+                if (callee is { Kind: SyntaxKind.Name, Text: "min" or "max" or "wrap" or "sat" or "abs" }) {
+                    return Within(ArgumentsOf(s).Select(a => a.Value));
+                }
+                if (callee.Kind == SyntaxKind.Name && generics.TryGetValue(callee.Text, out var own)) {
+                    Checked(own);
+                    return Asks([.. own.Heads!.Values], 0);
+                }
+                return callee.Kind == SyntaxKind.Select && callee.Nodes is [{ Kind: SyntaxKind.Name } from] && callee.Token(TokenKind.Name) is { } member && IsImport(from.Text)
+                    && doors.To(from.Text)?.Generic(callee.TextOf(member)) is { } several && Asks([.. several.Versions.Select(v => (v.As.Parameters.ToArray(), v.As.Result))], 0);
+            default: return false;
+        }
+    }
+
+    /// <summary>
     /// The type that a call is for: one that fits the arguments that have a type and the place its result goes to. Bare numbers say nothing, and
     /// are checked against what the others said. Null where none or several are left, with the reason told.
     /// </summary>
@@ -282,8 +315,11 @@ public sealed partial class Checker {
                 wrong ??= (args[i].Value, given);
             }
         }
-        if (left.Count > 1 && want is { IsUnknown: false } && left.Where(k => Takes(want, heads[k].Result)).ToList() is { Count: > 0 } wanted) {
-            left = wanted;
+        // What meets a vector has the type of its lanes.
+        foreach (var to in want is { IsUnknown: false } ? new[] { want, ElementOf(want) } : []) {
+            if (left.Count > 1 && left.Where(k => Takes(to, heads[k].Result)).ToList() is { Count: > 0 } wanted) {
+                left = wanted;
+            }
         }
         if (left.Count == 1) {
             return left[0];  // an argument that does not fit is told of as in any call
