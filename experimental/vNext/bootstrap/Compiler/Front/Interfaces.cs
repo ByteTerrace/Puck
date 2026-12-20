@@ -42,7 +42,7 @@ public static class InterfaceChecker {
                 if (Types.TryGetValue(text, out var t)) {
                     return t;
                 }
-                d.Add("T017", source, node.Span, $"{text} is no type an export passes; an interface's functions pass numbers, bools, float32, ptr and Host", new Edit(node.Span, "ptr"));
+                d.Add("T017", source, node.Span, $"an interface cannot pass {text}; use a whole number of up to 64 bits, bool, float32, ptr or Host", new Edit(node.Span, "u32", StandIn: true));
                 ok = false;
                 return null;
             }
@@ -63,8 +63,7 @@ public static class InterfaceChecker {
                 parameterNames.Add(pname);
                 parameters.Add(TypeOf(p.Nodes[^1]));
             }
-            var resultNode = f.Nodes.LastOrDefault(x => x.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType);
-            var result = resultNode is { Tree: not null } r && r.Span.Start > (f.Child(SyntaxKind.Parameters)?.Span.End ?? 0) ? TypeOf(r) : null;
+            var result = Checker.ResultNode(f) is { } r ? TypeOf(r) : null;
             if (!ok) {
                 continue;
             }

@@ -113,9 +113,8 @@ public sealed partial class WorldChecker {
 
     /// <summary>The record a seat, port or export carries: v1 knows the stick.</summary>
     Ty Record(Syntax s) {
-        var type = s.Child(SyntaxKind.NamedType) ?? s.Child(SyntaxKind.ArrayType);
-        if (type is { } t && t.Text != "Stick") {
-            Error("T009", t.Span, $"a seat, port or export carries a device's record, and {t.Text} is not one; the slice's is Stick", Replace(t.Span, "Stick"));
+        if (Checker.ResultNode(s) is { } t && t.Text != "Stick") {
+            Error("T009", t.Span, $"a seat, port or export requires Stick, but this declares {t.Text}", Replace(t.Span, "Stick"));
         }
         return Ty.Stick;
     }
