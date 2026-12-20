@@ -12,12 +12,6 @@ namespace Puck.Compiler;
 public sealed record DeclaredInterface(string Name, bool Platform, ModuleInterface Face, Syntax Syntax);
 
 public static class InterfaceChecker {
-    static readonly Dictionary<string, Ty> Types = new(StringComparer.Ordinal) {
-        ["bool"] = Ty.Bool, ["i8"] = new Ty.Plain(PType.Of(Kind.I8)), ["i16"] = new Ty.Plain(PType.Of(Kind.I16)), ["i32"] = Ty.I32, ["i64"] = Ty.I64,
-        ["u8"] = new Ty.Plain(PType.Of(Kind.U8)), ["u16"] = new Ty.Plain(PType.Of(Kind.U16)), ["u32"] = Ty.U32, ["u64"] = Ty.U64,
-        ["float32"] = Ty.Float32, ["ptr"] = Ty.Ptr, ["Host"] = Ty.Host,
-    };
-
     public static DeclaredInterface? Check(Syntax s, Diagnostics d) {
         var source = s.Tree.Source;
         if (s.Token(TokenKind.Name, 1) is not { } nameToken) {
@@ -26,51 +20,11 @@ public static class InterfaceChecker {
         var name = s.TextOf(nameToken);
         var platform = s.Has("platform");
         var exports = new List<InterfaceExport>();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var f in s.All(SyntaxKind.InterfaceFunction)) {
-            if (f.Declared is not { } n) {
-                continue;
-            }
-            var fname = f.TextOf(n);
-            if (!names.Add(fname)) {
-                d.Add("N002", source, n.Span, $"the interface already declares '{fname}'; names are distinct", new Edit(f.Span, ""));
-                continue;
-            }
-            var ok = true;
-            Ty? TypeOf(Syntax node) {
-                var text = node.Text;
-                if (Types.TryGetValue(text, out var t)) {
-                    return t;
-                }
-                d.Add("T017", source, node.Span, $"an interface cannot pass {text}; use a whole number of up to 64 bits, bool, float32, ptr or Host", new Edit(node.Span, "u32", StandIn: true));
-                ok = false;
-                return null;
-            }
-            var parameterNodes = (f.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).ToList();
-            var parameters = new List<Ty?>();
-            var parameterNames = new List<string>();
-            foreach (var p in parameterNodes) {
-                if (p.Nodes.Count == 0 || p.Token(TokenKind.Name) is not { } pn) {
-                    ok = false;
-                    continue;
-                }
-                var pname = p.TextOf(pn);
-                if (parameterNames.Contains(pname)) {
-                    var fresh = Enumerable.Range(2, 1000).Select(k => pname + k).First(k => !parameterNames.Contains(k));
-                    d.Add("N002", source, pn.Span, $"'{pname}' already names a parameter of '{fname}'; names are distinct", new Edit(pn.Span, fresh));
-                    ok = false;
-                }
-                parameterNames.Add(pname);
-                parameters.Add(TypeOf(p.Nodes[^1]));
-            }
-            var result = Checker.ResultNode(f) is { } r ? TypeOf(r) : null;
-            if (!ok) {
-                continue;
-            }
+        foreach (var f in Checker.Heads(s, d)) {
+            var parameters = f.Parameters.Select(p => p.Type).ToArray();
             // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
-            var effect = !f.Has("pure") ? Effect.Node : parameters.Append(result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
-            var signature = new Signature(Convention.Puck, parameters.Select(p => Checker.AbiOf(p!)!.Value).ToArray(), result is null ? null : Checker.AbiOf(result));
-            exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0) { Names = f.Positional ? (Seq<string>?)null : parameterNames.ToArray() });
+            var effect = !f.Syntax.Has("pure") ? Effect.Node : parameters.Append(f.Result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
+            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect, 0, 0) { Names = f.Names });
         }
         var cost = s.Child(SyntaxKind.Cost);
         if (cost is null) {
