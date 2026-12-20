@@ -259,7 +259,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let of = &types[part.type] else { return .type_index }
     end = rounded(n = end, align = of.align)
     if u64(part.offset) != end { return .type_size }
-    end = end + u64(of.bytes)
+    end += u64(of.bytes)
     if end > 0x7fffffff { return .type_size }
     align = max(align, of.align)
     one.depth = max(one.depth, of.depth)

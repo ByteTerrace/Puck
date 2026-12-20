@@ -158,7 +158,7 @@ fn tables(image: &Image, text: u64) -> Refusal {
     let at = u64(load(u32, row[8..]))
     let count = u64(load(u32, row[12..]))
     if at % 16 != 0 or count == 0 or at + count > text { return .function }
-    ordinal = ordinal + 1
+    ordinal += 1
   }
   return .none
 }

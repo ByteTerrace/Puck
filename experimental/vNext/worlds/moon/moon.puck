@@ -12,8 +12,8 @@ tick {
   if height == 0 { return }
   pull = Rates.step(rate = pull, per_second = 1620, hz = 60)
   travel = Rates.step(rate = travel, per_second = speed + pull.step / 2, hz = 60)
-  height = height - travel.step
-  speed = speed + pull.step
+  height -= travel.step
+  speed += pull.step
 }
 
 world moon {

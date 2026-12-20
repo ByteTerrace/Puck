@@ -511,7 +511,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
       if (c == 32 or c == 9) and not quoted { break }
       var slashes: u64 = 0
       while which != 0 and c == 92 bound 32768 {
-        slashes = slashes + 1
+        slashes += 1
         at = wrap(at + 2)
         c = load(u16, line + at)
       }
@@ -520,7 +520,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
         for j in 0..copies bound 32768 {
           if n >= 1023 { return to[..] }
           store(u16, units + n * 2, 92)
-          n = n + 1
+          n += 1
         }
       }
       if c == 0 or ((c == 32 or c == 9) and not quoted) { break }
@@ -536,7 +536,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
       if which == index {
         if n >= 1023 { return to[..] }
         store(u16, units + n * 2, c)
-        n = n + 1
+        n += 1
       }
     }
     if which == index {

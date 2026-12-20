@@ -14,7 +14,7 @@ fn near(keys: [u64]) -> bool {
   var down: u64 = 0
   for block in 0..n / 64 + 1 bound 67108864 {
     let part = keys[block * 64..min(block * 64 + 65, n)] else { break }
-    for i in 1..length(part) bound 65 { down = down + (if part[i] < part[i - 1] then 1 else 0) }
+    for i in 1..length(part) bound 65 { down += (if part[i] < part[i - 1] then 1 else 0) }
     if down > n / 8 { return false }
   }
   return true
@@ -34,13 +34,13 @@ fn insert(keys: &[u64], ids: &[u32]) -> bool {
       if left > key {
         keys[free] = left else { return false }
         ids[free] = ids[free - 1] else { return false }
-        free = free - 1
+        free -= 1
         continue
       }
     }
     keys[free] = key else { return false }
     ids[free] = id else { return false }
-    i = i + 1
+    i += 1
     if i >= n { return true }
     key = keys[i]
     id = ids[i] else { return false }
@@ -63,7 +63,7 @@ fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
     for j in 0..i {
       let less = if key < keys[j] then 1u32 else 0
       places[j] = wrap(places[j] + less)
-      later = later + less
+      later += less
     }
     places[i] = wrap(u32(i) - later)
   }

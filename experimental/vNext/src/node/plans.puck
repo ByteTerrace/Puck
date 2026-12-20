@@ -395,7 +395,7 @@ fn sealable(p: &Plan) -> bool {
       }
       if ready {
         codes[i].sealed = 1
-        sealed = sealed + 1
+        sealed += 1
       }
     }
     if sealed == 0 { break }
@@ -600,14 +600,14 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     Env(at).world = world
     Env(at).reads = block.read_count
     Env(at).writes = block.write_count
-    at = at + size(Env)
+    at += size(Env)
     for k in 0..block.read_count bound 4294967295 {
       store(ptr, at, base + word(p = &p, list = block.reads, i = k))
-      at = at + 8
+      at += 8
     }
     for k in 0..block.write_count bound 4294967295 {
       store(ptr, at, base + word(p = &p, list = block.writes, i = k))
-      at = at + 8
+      at += 8
     }
   }
 }

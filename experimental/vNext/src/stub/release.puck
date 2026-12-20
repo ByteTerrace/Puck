@@ -143,7 +143,7 @@ fn roles(r: &Texts.Cursor, key: [u8], platform: [u8], m: &Manifest) -> Refusal {
     let bytes = Texts.number(text = size) else { return .number }
     if not sorted(a = previous, b = name) { return .unsorted }
     previous = name
-    n = n + 1
+    n += 1
     if Views.equal(a = key, b = "stub ") and Views.equal(a = name, b = platform) {
       for i in 0..32 { m.stub[i] = hash[i] }
       m.has_stub = true

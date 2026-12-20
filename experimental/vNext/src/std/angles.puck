@@ -28,7 +28,7 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   for k in 0..40 {
     let term = power / (2 * i128(k) + 1)
     sum = wrap(if k % 2 == 0 then sum + term else sum - term)
-    power = power / (n * n)
+    power /= (n * n)
   }
   return sum
 }

@@ -681,7 +681,7 @@ fn read_display(host: Host, w: &Block) {
     let count = list_crtcs(w = &w, fd = fd, crtcs = crtcs)
     for i in 0..count bound 32 {
       let found = mode_cycle(w = &w, fd = fd, crtc = crtcs[i]) else { continue }
-      active = active + 1
+      active += 1
       if crtcs[i] != want and (named or active != 1) { continue }
       named = named or crtcs[i] == want
       cycle = found
@@ -734,8 +734,8 @@ fn mode_cycle(w: &Block, fd: i32, crtc: u32) -> u64? {
 fn cycle_of(khz: u32, across: u16, down: u16, scans: u16, flags: u32) -> u64 {
   if khz == 0 { return 0 }
   var dots = u64(across) * u64(down) * u64(max(scans, 1))
-  if flags & doubled != 0 { dots = dots * 2 }           // each line twice
-  if flags & interlaced != 0 { dots = dots / 2 }        // two fields a frame
+  if flags & doubled != 0 { dots *= 2 }           // each line twice
+  if flags & interlaced != 0 { dots /= 2 }        // two fields a frame
   return wrap(dots * 1000000) / u64(khz)
 }
 
@@ -786,8 +786,8 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
     e = null,
   )
   if place != null {
-    x = x + i64(PlaceReply(place).x)
-    y = y + i64(PlaceReply(place).y)
+    x += i64(PlaceReply(place).x)
+    y += i64(PlaceReply(place).y)
     libc_free(at = w.fn_free, p = place)
   }
   let wanted = xcb_randr_get_monitors(
@@ -857,7 +857,7 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
 // Returns a slice over the NUL-terminated string at `p`, capped at 31 bytes.
 fn text_at(p: ptr) -> [u8] {
   var count: u64 = 0
-  while count < 31 and load(u8, p + count) != 0 bound 32 { count = count + 1 }
+  while count < 31 and load(u8, p + count) != 0 bound 32 { count += 1 }
   return claim([u8], p, min(count, 31))
 }
 

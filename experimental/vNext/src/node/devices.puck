@@ -153,7 +153,7 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
       if pad.assigned != 0 and (has != 0 or moved(pad = &pad)) { told = true }
     }
     if told {
-      count = count + 1
+      count += 1
       Texts.put_low(w = &w, value = i, count = 2)
       let bytes = if has == 0 then size(Pads.Stick) else size([Pads.Stick?; 1]) * u64(has)
       Texts.put_low(w = &w, value = bytes, count = 2)

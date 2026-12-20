@@ -107,7 +107,7 @@ export fn put_number(w: &Writer, value: u64) {
   for i in 0..20 {
     first = 19 - i
     text[19 - i] = u8(48 + rest % 10)
-    rest = rest / 10
+    rest /= 10
     if rest == 0 { break }
   }
   put(w = &w, text = text[first..])

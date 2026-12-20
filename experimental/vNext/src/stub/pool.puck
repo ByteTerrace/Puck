@@ -74,7 +74,7 @@ export fn in_use() -> u64 {
   var n: u64 = 0
   lock(r = &r)
   let used = claim(&[u8], r.used, r.pages)
-  for page in 0..length(used) bound 1048576 { n = n + u64(used[page]) }
+  for page in 0..length(used) bound 1048576 { n += u64(used[page]) }
   unlock(r = &r)
   return min(n, 1048576) * 4096
 }
