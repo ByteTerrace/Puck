@@ -2,11 +2,9 @@
 module Places
 import Rotations
 
-/// Where a thing's own origin lies in what holds it, and how the thing is turned there.
-export struct Place { at: fixed64x3 turn: unit64x4 }
-
-/// The place at the origin of what holds it, and not turned.
-export fn home() -> Place { return Place(at = (0, 0, 0), turn = (0, 0, 0, 1)) }
+/// Where a thing's own origin lies in what holds it, and how the thing is turned there: at that origin and not turned,
+/// unless it is said.
+export struct Place { at: fixed64x3 = (0, 0, 0) turn: unit64x4 = (0, 0, 0, 1) }
 
 /// A point of the thing, as what holds it has it. What has no place of its own, a speed or an offset, goes out by
 /// `Rotations.turn` alone. A shader writes the same sum itself, with the place shown less the eye's, so that it is

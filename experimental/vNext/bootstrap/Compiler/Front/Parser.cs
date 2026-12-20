@@ -417,14 +417,14 @@ public sealed class Parser {
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
             if (Retired($"a retired {what}")) continue;
             if (Kind != TokenKind.Name) {
-                Stray(state ? "a field (name: type = default)" : "a member (name: type)");
+                Stray(state ? "a field (name: type = default)" : "a member (name: type, or name: type = default)");
                 continue;
             }
             var f = Mark();
             DeclaredName($"the {what}", what);
             Expect(TokenKind.Colon, ":");
             Type();
-            if (state && Accept(TokenKind.Assign)) Expression();
+            if (Accept(TokenKind.Assign)) Expression();
             Lineage($"the {what}'s earlier name");
             Close(f, state ? SyntaxKind.Field : SyntaxKind.Member);
         }

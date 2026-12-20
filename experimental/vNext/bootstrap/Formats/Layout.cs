@@ -136,6 +136,9 @@ public static class Measure {
     }
 }
 
+/// <summary>Bytes of a default image that are not zero, and how often they stand, each a stride after the last; the stride is 0 where they stand once.</summary>
+public readonly record struct DefaultRun(int At, byte[] Bytes, int Count, int Stride);
+
 /// <summary>
 /// A layout descriptor (spec/layout.md §4): a block's rule, its root struct and its default image. Its bytes are a
 /// product; their SHA-256 is the layout hash.
@@ -164,7 +167,7 @@ public sealed class LayoutDescriptor {
     }
 
     /// <summary>The default image as the descriptor stores it: maximal runs of non-zero bytes.</summary>
-    public IReadOnlyList<(int At, byte[] Bytes)> DefaultRuns => LayoutCodec.Runs(Defaults);
+    public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
 
     void Handles(LType t) {
         switch (t) {
@@ -342,7 +345,7 @@ static class LayoutCodec {
             return table.Count - 1;
         }
         var root = Visit(rootType);
-        var runs = Runs(defaults);
+        var runs = Runs(rootType, rule, defaults);
         var w = new ByteWriter().Bytes(Magic).U32((uint)rule).U32(size).U32(align)
             .U32(table.Count).U32(root).U32(runs.Count);
         foreach (var t in table) {
@@ -382,26 +385,62 @@ static class LayoutCodec {
                 case StreamType: w.U8(21).Zeros(3); break;
             }
         }
-        foreach (var (at, bytes) in runs) {
-            w.U32(at).U32(bytes.Length).Bytes(bytes);
+        foreach (var (at, bytes, times, stride) in runs) {
+            w.U32(at);
+            if (stride == 0) {
+                w.U32(bytes.Length).Bytes(bytes);
+            } else {
+                w.U32((uint)bytes.Length | 0x80000000).U32(times).U32(stride).Bytes(bytes);
+            }
         }
         return w.ToArray();
     }
 
-    public static List<(int At, byte[] Bytes)> Runs(byte[] image) {
-        var runs = new List<(int, byte[])>();
-        var i = 0;
-        while (i < image.Length) {
-            if (image[i] == 0) {
-                i++;
-                continue;
+    /// <summary>
+    /// The default image as runs of nonzero bytes. An array whose elements all begin alike, and not as zeros, is said by its first element's
+    /// runs and how often they stand. Arrays of arrays count as one, and an array inside a repeated element is said as it lies there.
+    /// </summary>
+    public static List<DefaultRun> Runs(StructType root, LayoutRule rule, byte[] image) {
+        var repeats = new Queue<(int At, int Stride, int Count)>();
+        void Walk(LType t, int at) {
+            if (t is StructType st) {
+                var (_, _, offsets) = Measure.Struct(st, rule);
+                for (var i = 0; i < st.Fields.Count; i++) {
+                    Walk(st.Fields[i].Type, at + offsets[i]);
+                }
+            } else if (t is ArrayType a) {
+                var (element, count) = (a.Element, a.Count);
+                while (element is ArrayType inner) {
+                    (element, count) = (inner.Element, count * inner.Count);
+                }
+                var (size, align) = Measure.Of(element, rule);
+                var stride = Measure.Round(size, align);
+                var all = image.AsSpan(at, count * stride);
+                if (count > 1 && all[..stride].IndexOfAnyExcept((byte)0) >= 0 && all[stride..].SequenceEqual(all[..^stride])) {
+                    repeats.Enqueue((at, stride, count));
+                }
             }
-            var start = i;
-            while (i < image.Length && image[i] != 0) {
-                i++;
-            }
-            runs.Add((start, image[start..i]));
         }
+        Walk(root, 0);
+        var runs = new List<DefaultRun>();
+        void Plain(int from, int to, int count, int stride) {
+            for (var i = from; i < to; i++) {
+                var start = i;
+                while (i < to && image[i] != 0) {
+                    i++;
+                }
+                if (i > start) {
+                    runs.Add(new DefaultRun(start, image[start..i], count, stride));
+                }
+            }
+        }
+        var done = 0;
+        while (repeats.TryDequeue(out var r)) {
+            Plain(done, r.At, 1, 0);
+            Plain(r.At, r.At + r.Stride, r.Count, r.Stride);
+            done = r.At + (r.Count * r.Stride);
+        }
+        Plain(done, image.Length, 1, 0);
         return runs;
     }
 
@@ -449,10 +488,16 @@ static class LayoutCodec {
         for (var k = 0; k < runCount; k++) {
             var at = (int)r.U32("default run offset");
             var len = (int)r.U32("default run length");
+            var (times, stride) = (1u, 0u);
+            if (len < 0) {
+                (len, times, stride) = (len & int.MaxValue, r.U32("default run's count"), r.U32("default run's stride"));
+            }
             var run = r.Bytes(len, "default run bytes");
-            var canonical = len > 0 && at >= 0 && (long)at + len <= size && run.IndexOf((byte)0) < 0 && at > end;
+            var canonical = len > 0 && at >= 0 && times > 0 && (stride == 0 ? times == 1 : times > 1 && len <= stride) && at + ((long)(times - 1) * stride) + len <= size && run.IndexOf((byte)0) < 0 && at > end;
             Require.That(canonical, "LAY12", $"default run at {at} is not canonical (runs are maximal stretches of non-zero bytes, sorted, inside the block); rewrite it with the descriptor writer");
-            run.CopyTo(image.AsSpan(at));
+            for (var i = 0u; i < times; i++) {
+                run.CopyTo(image.AsSpan((int)(at + (i * stride))));
+            }
             end = at + len;
         }
         r.End("LAY99");
