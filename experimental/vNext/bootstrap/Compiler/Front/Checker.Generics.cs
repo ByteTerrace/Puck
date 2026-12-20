@@ -374,9 +374,9 @@ public sealed partial class Checker {
             }
             : new($"Cannot infer `{type}` in call to `{name}`") {
                 Note = $"Candidate types are {string.Join(", ", left.Select(k => $"`{k.Name}`"))}.",
-                Help = bare.Count > 0 ? "Give a literal of the generic type a matching suffix." : "Specify the result type if it depends on the type parameter, or type an argument that does.",
+                Help = bare.Count > 0 ? bare[0].Kind == SyntaxKind.Number ? "Give a literal of the generic type a matching suffix." : $"Give the constant a type here, for example `{usual.Name}({bare[0].Text})`." : "Specify the result type if it depends on the type parameter, or type an argument that does.",
             },
-            bare.Count > 0 ? StandAt(bare[0].Span.End, usual.Name) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
+            bare.Count > 0 ? WithType(bare[0], usual.Name) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
         return null;
     }
 

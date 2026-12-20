@@ -497,6 +497,13 @@ public static class SourcePrograms {
             using var native = Native.Load(linked, [entry]);
             var inlined = Compiler.Inliner.Run(linked, [entry]);
             using var whole = Native.Load(inlined, [entry]);
+            // A build folds calls with constant arguments before it inlines. Nothing above did.
+            var (plain, none) = WorkedOut.In(linked, 0);
+            Assert.Equal(0, none, $"program {p} of seed {seed}: calls folded without a step");
+            var (worked, calls) = WorkedOut.In(linked, WorkedOut.Patience);
+            tried.Folded += calls;
+            using var unfolded = Native.Load(Compiler.Inliner.Run(plain, [entry]), [entry]);
+            using var folded = Native.Load(Compiler.Inliner.Run(worked, [entry]), [entry]);
             // Add runtime checks for inferred integer and fixed-point ranges (Lowering.Believed).
             var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
             var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);
@@ -525,6 +532,7 @@ public static class SourcePrograms {
                     new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
                 long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
                 var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
+                var (without, with) = ((byte[])memory.Clone(), (byte[])memory.Clone());
                 try {
 Meaning(believed, again, (f, v) => {
                         if (beliefs.TryGetValue(f, out var e)) tried.Add(e, v);
@@ -544,6 +552,13 @@ Meaning(believed, again, (f, v) => {
                 fixed (byte* m = machine, w = third) {
                     (first_, second) = (Code(native, m), Code(whole, w));
                 }
+                long unworked, answered;
+                fixed (byte* m = without, w = with) {
+                    (unworked, answered) = (Code(unfolded, m), Code(folded, w));
+                }
+                Assert.Equal((first_, first_), (unworked, answered), $"program {p} of seed {seed}, run {run}: return value with no call folded, and with {calls}\n{text}");
+                Assert.Bytes(without, with, $"program {p} of seed {seed}, run {run}: the state with {calls} calls folded against without\n{text}");
+                Assert.Bytes(machine, without, $"program {p} of seed {seed}, run {run}: the state after folding without a step\n{text}");
                 Assert.Equal((byte)0, memory[odd], $"program {p} of seed {seed}, run {run}: match arm or payload check failed against ==\n{text}");
                 Assert.Equal(((long)gives, (long)gives), (first_, second), $"program {p} of seed {seed}, run {run}: return value mismatch (interpreter {gives}, native {first_}, inlined {second})\n{text}");
                 Assert.Bytes(memory, again, $"program {p} of seed {seed}, run {run}: the state with every belief checked against without, in the interpreter\n{text}");

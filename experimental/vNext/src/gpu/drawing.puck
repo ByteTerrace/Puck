@@ -271,8 +271,8 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 }
 
 // Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
-fn shown_bytes(fields: u32) -> u64 { return wrap(Presents.half(count = fields) + u64(fields)) }
-fn shown_room(fields: u32) -> u64 { return Wholes.align_up(x = shown_bytes(fields = fields), to = 64) }
+fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return Presents.half(count = fields) + u64(fields) }
+fn shown_room(fields: u32) -> u64 { return Wholes.align_down(x = shown_bytes(fields = fields) + 63, to = 64) }
 
 // Allocates a host-visible, host-coherent storage buffer sized for both frames in flight.
 // Prefers system RAM (avoiding device_local) because direct reads avoid extra staging copies for small present blocks.

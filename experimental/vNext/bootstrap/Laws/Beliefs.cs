@@ -17,6 +17,8 @@ public sealed class Beliefs {
     ];
 
     readonly Dictionary<string, (long Tried, long Low, long High)> rules = new(StringComparer.Ordinal);
+    /// <summary>Calls with constant arguments that the build replaced by their results.</summary>
+    public int Folded { get; set; }
 
     static string Rule(Expr e) {
         var real = e.Type.Held!.IsFixed;
@@ -61,7 +63,7 @@ public sealed class Beliefs {
 
     public override string ToString() {
         static string Share(long n, long all) => $"{100.0 * n / all:0.0}";
-        return $"{Rules.Length - Unseen.Count()} of {Rules.Length} range rules put to a value{(Unseen.Any() ? $" (not: {string.Join(", ", Unseen)})" : "")}, {Rules.Length - Unseen.Count() - Short.Count()} at both ends{(Short.Any() ? $" (not: {string.Join(", ", Short)})" : "")}; " +
+        return $"{Folded} calls folded; {Rules.Length - Unseen.Count()} of {Rules.Length} range rules put to a value{(Unseen.Any() ? $" (not: {string.Join(", ", Unseen)})" : "")}, {Rules.Length - Unseen.Count() - Short.Count()} at both ends{(Short.Any() ? $" (not: {string.Join(", ", Short)})" : "")}; " +
             "tried, and % at the low and the high end: " + string.Join(", ", rules.OrderBy(r => Array.IndexOf(Rules, r.Key)).Select(r => $"{r.Key} {r.Value.Tried} {Share(r.Value.Low, r.Value.Tried)}/{Share(r.Value.High, r.Value.Tried)}"));
     }
 }

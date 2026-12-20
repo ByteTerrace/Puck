@@ -784,7 +784,53 @@ public sealed partial class Checker {
     // The state name being assigned or borrowed for writing.
     Span? writing;
 
+    /// <summary>The compound assignment whose value is checked now. A suggested edit of that value becomes the long form (see <see cref="Lengthened"/>).</summary>
+    Syntax? compound;
+    /// <summary>Whether that value is being checked, and no longer the target.</summary>
+    bool summing;
+    /// <summary>The target of a compound assignment as already reached, read again in its value without a second call.</summary>
+    (Syntax Of, MemoryRead As)? reached;
+
     Statement? Assign(Syntax s) {
+        var outer = (compound, reached, summing);
+        (compound, summing) = (s.Compound is null ? null : s, false);
+        var made = Assigned(s);
+        (compound, reached, summing) = outer;
+        return made;
+    }
+
+    /// <summary>Evaluates a called-for target of <c>x += e</c> once, before its old value is read.</summary>
+    MemoryRead Reached(MemoryRead place, Syntax left) {
+        if (compound is null || !left.Holds(SyntaxKind.Invoke)) {
+            return place;
+        }
+        var (store, at) = Keep(place.At);
+        (ahead ?? (before ??= [])).Add(store);
+        place = place with { At = at };
+        reached = (left, place);
+        return place;
+    }
+
+    /// <summary>
+    /// Rewrites edits of <c>x + e</c>, which stands in no source, to an assignment in its long form. A call in the target would run twice there,
+    /// so such an edit is never applied unseen.
+    /// </summary>
+    Edit[] Lengthened(Syntax s, Edit[] fix) {
+        var (place, value) = (s.Nodes[0], s.Nodes[1]);
+        var right = value.Nodes[^1];
+        if (fix.All(e => e.Span.Start >= right.Span.Start || e.Span.Start == s.Span.Start && e.Text.Length == 0)) {
+            return fix;
+        }
+        if (fix is not [var only]) {
+            return [];
+        }
+        var tail = $" {value.TextOf(value.Operator!.Value)} {(right.Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right.Text})" : right.Text)}";
+        var now = only.Span == value.Span ? only.Text.Replace(value.Text, place.Text + tail, StringComparison.Ordinal)
+            : only.Span.End <= place.Span.End ? place.Text[..(only.Span.Start - place.Span.Start)] + only.Text + place.Text[(only.Span.End - place.Span.Start)..] + tail : null;
+        return now is null ? [] : [new(value.Span, $"{place.Text} = {now}", place.Holds(SyntaxKind.Invoke) && only.Trust == Trust.Fix ? Trust.Suggestion : only.Trust)];
+    }
+
+    Statement? Assigned(Syntax s) {
         if (s.Nodes.Count < 2) {
             return null;
         }
@@ -799,11 +845,11 @@ public sealed partial class Checker {
             var targetState = Storing(s.Span, () => Unwrapped(() => BindPlace(left, null)));
             writing = null;
             Turned(left, Uses.Writes);
-            return targetState is MemoryRead field ? Remember(field, left, right) : null;
+            return targetState is MemoryRead field ? Remember(Reached(field, left), left, right) : null;
         }
         if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
             Turned(left, Uses.Writes);
-            return Remember(memory, left, right);
+            return Remember(Reached(memory, left), left, right);
         }
         if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
             Bind(right, Ty.Unknown);
@@ -811,7 +857,7 @@ public sealed partial class Checker {
         }
         if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref) {
             var destination = BindPlace(left, null);
-            return destination is MemoryRead place ? Remember(place, left, right) : Copied(destination, left, right);
+            return destination is MemoryRead place ? Remember(Reached(place, left), left, right) : Copied(destination, left, right);
         }
         var target = Target(left, s);
         var said = diagnostics.All.Count;

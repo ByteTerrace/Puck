@@ -15,7 +15,10 @@ namespace Puck.Compiler;
 /// </remarks>
 public sealed class WorkedOut {
     /// <summary>Interpreter step budget per call. A refusal or invalid operation leaves the call in place.</summary>
-    const long Patience = 1 << 16;
+    public const long Patience = 1 << 16;
+
+    readonly long patience;
+    int folded;
 
     readonly Dictionary<string, Function> functions;
     readonly Interpreter interpreter;
@@ -23,15 +26,19 @@ public sealed class WorkedOut {
     readonly Dictionary<string, Function?> versions = new(StringComparer.Ordinal);
     readonly List<Function> made = [];
 
-    WorkedOut(Module m) {
+    WorkedOut(Module m, long patience) {
+        this.patience = patience;
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         interpreter = new Interpreter(m, new byte[16]);
     }
 
-    public static Module In(Module m) {
-        var all = new WorkedOut(m);
+    public static Module In(Module m) => In(m, Patience).Folded;
+
+    /// <summary>Folds with at most <paramref name="patience"/> steps per call (0 folds none) and counts the calls replaced by constants.</summary>
+    public static (Module Folded, int Calls) In(Module m, long patience) {
+        var all = new WorkedOut(m, patience);
         var own = m.Functions.Select(f => new Body(all).Run(f)).ToArray();
-        return m with { Functions = own.Concat(all.made).ToArray() };
+        return (m with { Functions = own.Concat(all.made).ToArray() }, all.folded);
     }
 
     /// <summary>Returns a copy of <paramref name="f"/> specialized with the constant arguments in <paramref name="given"/>, or <see langword="null"/> if no call folds.</summary>
@@ -56,7 +63,7 @@ public sealed class WorkedOut {
     }
 
     BigInteger[][]? Answer(Function f, BigInteger[][] args) {
-        interpreter.Steps = Patience;
+        interpreter.Steps = patience;
         try {
             return interpreter.Call(f.Name, args);
         } catch (Exception e) when (e is Refusal or InvalidOperationException) {
@@ -87,6 +94,7 @@ public sealed class WorkedOut {
                 if (given.All(g => g is not null)) {
                     if (f.Results.All(Counts) && owner.Answer(f, given!) is { } answer) {
                         Count++;
+                        owner.folded++;
                         foreach (var (v, value) in call.Results.Zip(answer)) {
                             known[v.Name] = value;
                         }
