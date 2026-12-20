@@ -35,6 +35,29 @@ public sealed partial class Checker {
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
+    /// <summary>What a name before parentheses stands for. The first that applies, in this order.</summary>
+    enum Called { Unknown, Generic, Function, Foreign, Conversion, Type, BuiltIn, Sum, All, Any, Block }
+
+    /// <summary>Words for the lanes of a vector. They are not reserved: a declaration of the module comes first.</summary>
+    static readonly Dictionary<string, Called> LaneWords = new(StringComparer.Ordinal) { ["sum"] = Called.Sum, ["all"] = Called.All, ["any"] = Called.Any };
+
+    /// <summary>Returns whether <paramref name="word"/> belongs to the language, reserved or not.</summary>
+    internal static bool IsWord(string word) => Language.Contains(word) || LaneWords.ContainsKey(word);
+
+    /// <summary>Resolves the callee of <paramref name="call"/> if it is a plain name. Everything that asks what a call means asks here.</summary>
+    Called CalleeOf(Syntax call) => call is not { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: var name }, ..] } ? Called.Unknown
+        : generics.ContainsKey(name) ? Called.Generic
+        : functions.ContainsKey(name) ? Called.Function
+        : externals.ContainsKey(name) ? Called.Foreign
+        : ConversionOf(call) is not null ? Called.Conversion
+        : types.ContainsKey(name) || module.Declarations.ContainsKey(name) || ChosenBy(name) is not null ? Called.Type
+        : BuiltIns.ContainsKey(name) ? Called.BuiltIn
+        : LaneWords.TryGetValue(name, out var word) ? word
+        : name is "tick" or "begin" ? Called.Block : Called.Unknown;
+
+    /// <summary>Names that a misspelled callee may have meant.</summary>
+    IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(LaneWords.Keys).Concat(Conversions).Concat(module.Declarations.Keys);
+
     Expr Call(Syntax s, Ty? want) {
         var callee = s.Nodes[0];
         if (callee.Kind == SyntaxKind.Dotted) {
@@ -62,37 +85,24 @@ public sealed partial class Checker {
         if (Headless.Contains(name)) {
             return UnknownValue;
         }
-        if (generics.TryGetValue(name, out var g)) {
-            return GenericCall(s, g, want);
-        }
-        if (functions.TryGetValue(name, out var f)) {
-            return FunctionCall(s, f, want);
-        }
-        if (externals.TryGetValue(name, out var e)) {
-            return ForeignCall(s, e);
-        }
-        if (ConversionOf(s) is { } number) {
-            return BuiltIn(s, number, want);
+        var kind = CalleeOf(s);
+        switch (kind) {
+            case Called.Generic: return GenericCall(s, generics[name], want);
+            case Called.Function: return FunctionCall(s, functions[name], want);
+            case Called.Foreign: return ForeignCall(s, externals[name]);
+            case Called.Conversion: return BuiltIn(s, ConversionOf(s)!, want);
+            case Called.BuiltIn: return BuiltIn(s, name, want);
+            case Called.Sum or Called.All or Called.Any when !Counted(s, name, 1) || !ByName(s, name, null): return UnknownValue;
+            case Called.Sum: return Summed(s, ArgumentsOf(s)[0].Value, want);
+            case Called.All or Called.Any: return AskedOfLanes(s, name, ArgumentsOf(s)[0].Value, kind == Called.All);
+            case Called.Block: return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
+                Note = $"Only a world or an `example` block can run `{name}`.",
+            }, Stand(s.Span, "0"));
         }
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
             return type is Ty.Plain ? Bad("T001", callee.Span, new($"Unknown conversion `{name}`") {
                 Note = "Use a scalar element type name to convert every lane of a vector.",
             }, Stand(callee.Span, chosen is { Name.Length: > 0 } c ? c.Name : name)) : TypeCall(s, type);
-        }
-        if (BuiltIns.ContainsKey(name)) {
-            return BuiltIn(s, name, want);
-        }
-        if (OverLanes.Contains(name)) {
-            if (!Counted(s, name, 1) || !ByName(s, name, null)) {
-                return UnknownValue;
-            }
-            var of = ArgumentsOf(s)[0].Value;
-            return name == "sum" ? Summed(s, of, want) : AskedOfLanes(s, name, of);
-        }
-        if (name is "tick" or "begin") {
-            return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
-                Note = $"Only a world or an `example` block can run `{name}`.",
-            }, Stand(s.Span, "0"));
         }
         if (declared.TryGetValue(name, out var other) && other.What == "a function") {
             return UnknownValue;  // Function header error already reported.
@@ -102,7 +112,7 @@ public sealed partial class Checker {
                 Note = $"`{name}` is {(other.What is null ? "a value" : other.What)}.",
             }, Stand(s.Span, name));
         }
-        var near = Nearest.To(name, functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(OverLanes).Concat(Conversions).Concat(module.Declarations.Keys));
+        var near = Nearest.To(name, Callable);
         return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
             Name = name,
             Help = near is null || Conversions.Contains(near) || !module.Raw && near is "claim" or "address" or "exchange" or "add" or "swap_if"
@@ -1108,7 +1118,7 @@ public sealed partial class Checker {
             }
             if (inner.Kind == SyntaxKind.Invoke && (inner.Nodes[0].Kind == SyntaxKind.Name || ConversionOf(inner) is not null) && ArgumentsOf(inner) is [var only]) {
                 var name = ConversionOf(inner) ?? inner.Nodes[0].Text;
-                if (name == "sum" && !functions.ContainsKey(name) && !generics.ContainsKey(name)) {
+                if (CalleeOf(inner) == Called.Sum) {
                     ByName(inner, name, null);
                     var of = Summed(inner, only.Value, want, true);
                     return of.Type.IsUnknown || of.Type.Pir is { IsInt: true } ? of

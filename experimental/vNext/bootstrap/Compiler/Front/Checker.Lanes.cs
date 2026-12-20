@@ -12,9 +12,6 @@ namespace Puck.Compiler;
 /// a number or an operation on lanes is evaluated once, ahead of the lanes.
 /// </remarks>
 public sealed partial class Checker {
-    /// <summary>Names that act as built-in functions where a module declares no function of the same name. They are not reserved.</summary>
-    internal static readonly string[] OverLanes = ["sum", "all", "any"];
-
     /// <summary>
     /// True in a comparison inside <c>all</c> or <c>any</c>, and in the argument of <c>sum</c> before an <c>else</c>: integer sums, differences and
     /// products need not fit, because their lanes are rebuilt at exact width, as in a comparison or a sum that is written out.
@@ -26,7 +23,7 @@ public sealed partial class Checker {
         && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr;
 
     /// <summary>Returns whether <paramref name="s"/> adds lanes, rather than calling a function of the module that has the name.</summary>
-    bool IsSum(Syntax s) => s is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: "sum" }, ..] } && !functions.ContainsKey("sum") && !generics.ContainsKey("sum") && !externals.ContainsKey("sum");
+    bool IsSum(Syntax s) => CalleeOf(s) == Called.Sum;
 
     /// <summary>True in a version for one lane, where a vector is a single number.</summary>
     bool OneLane => chosen is { Lanes: 1 };
@@ -99,7 +96,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Asks whether a comparison holds in every lane, or in one.</summary>
-    Expr AskedOfLanes(Syntax s, string name, Syntax inner) {
+    Expr AskedOfLanes(Syntax s, string name, Syntax inner, bool every) {
         var asked = Ungroup(inner);
         if (asked is not { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } || CompareOf(op.Kind) is not { } cmp) {
             return Nothing(inner) ? UnknownValue : Bad("T007", inner.Span, new($"`{name}` expects a comparison of vectors") {
@@ -134,9 +131,9 @@ public sealed partial class Checker {
             if (lane.Type.IsUnknown) {
                 return lane;
             }
-            whole = whole is null ? lane : new Logic(name == "all", whole, lane);
+            whole = whole is null ? lane : new Logic(every, whole, lane);
         }
-        whole = new Lanewise(name == "all", cmp, a, b, whole!);
+        whole = new Lanewise(every, cmp, a, b, whole!);
         return first.Count == 0 ? whole : new Sequence(first.ToArray(), whole);
     }
 
