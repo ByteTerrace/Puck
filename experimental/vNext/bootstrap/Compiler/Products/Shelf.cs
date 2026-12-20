@@ -20,7 +20,7 @@ public sealed class Shelf(string directory) {
     public static Shelf Of(string output) => new(Path.Combine((Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output, "kept"));
 
     // The compiler is in the name, so another finds nothing of this one's, and no key says which it is.
-    string FileOf(string kind, Digest key) => Path.Combine(directory, Hash.Tagged("puck.kept.v1", new ByteWriter().D(CompilerIdentity.Files).D(key).Str(kind).ToArray()).ToString());
+    string FileOf(string kind, Digest key) => Path.Combine(directory, Hash.Tagged("puck.kept.v1", new ByteWriter().D(CompilerIdentity.Running).D(key).Str(kind).ToArray()).ToString());
 
     // The name is in it too: the bytes of another file are as wrong here as broken ones.
     static Digest Seal(string file, ReadOnlySpan<byte> bytes) => Digest.Of(new ByteWriter().Str(Path.GetFileName(file)).Bytes(bytes).ToArray());

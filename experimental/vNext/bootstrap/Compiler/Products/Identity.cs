@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -10,14 +11,21 @@ namespace Puck.Compiler;
 public static class CompilerIdentity {
     static readonly Lazy<Digest> own = new(() => Of(AppContext.BaseDirectory, typeof(CompilerIdentity).Assembly.GetName().Name!));
 
-    static readonly Lazy<Digest> files = new(() => {
-        var all = new ByteWriter();
-        foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "*.dll").Order(StringComparer.Ordinal)) all.D(Digest.Of(File.ReadAllBytes(file)));
+    static readonly Lazy<Digest> running = new(() => {
+        // Not the files, which a build may replace while this runs: each library as it was loaded says which it is. Its id is made from its bytes (Deterministic).
+        var all = new ByteWriter().Str(RuntimeInformation.FrameworkDescription);
+        var libraries = new SortedDictionary<string, Assembly>(StringComparer.Ordinal);
+        void Load(Assembly a) {
+            if (!libraries.TryAdd(a.GetName().Name!, a)) return;
+            foreach (var r in a.GetReferencedAssemblies().Where(r => r.Name!.StartsWith("Puck.", StringComparison.Ordinal))) Load(Assembly.Load(r));
+        }
+        Load(typeof(CompilerIdentity).Assembly);
+        foreach (var (name, library) in libraries) all.Str(name).Bytes(library.ManifestModule.ModuleVersionId.ToByteArray());
         return Digest.Of(all.ToArray());
     });
 
-    /// <summary>The hash of all its files as they lie here. It is found in a tenth of the time, and may be another where the compiler is the same.</summary>
-    public static Digest Files => files.Value;
+    /// <summary>The compiler that runs, and what runs it, for this machine alone. Two builds of the same source in two places may differ in it.</summary>
+    public static Digest Running => running.Value;
 
     /// <summary>The running compiler's.</summary>
     public static Digest Own => own.Value;

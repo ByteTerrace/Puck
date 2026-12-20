@@ -42,8 +42,8 @@ snapshot during a save.
 functions, which examples were right and held, sources that had nothing wrong, the node and the launcher. Nothing
 else is kept, since the rest costs less to make than to read.
 
-The name of a file is the hash of the compiler's files, of what it is and of its key, so another build of puckc finds
-nothing. A file has the hash of its name and bytes in front. One that is damaged, cannot be read or cannot be written is
+The name of a file is the hash of the compiler that runs, of what the file is and of its key, so another build of puckc
+finds nothing. Each library says which it is by the module id that it was loaded with, and .NET its version. A file has the hash of its name and bytes in front. One that is damaged, cannot be read or cannot be written is
 made from the source again without a word. Over 256 MiB, what was used longest ago goes until half is left.
 Delete the folder at any time.
 
