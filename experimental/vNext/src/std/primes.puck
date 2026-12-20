@@ -218,7 +218,8 @@ fn divisor(n: u64) -> u64 {
   return n
 }
 
-/// A prime that divides `n`, the least where that is below 61, or none for 0 and 1. Divide by it and ask again for the rest.
+/// A prime that divides `n`, the least where that is below 61, or none for 0 and 1. Divide by it and ask again for the
+/// rest.
 export fn factor(n: u64) -> u64? {
   if n < 2 { return none }
   if n & 1 == 0 { return 2 }
