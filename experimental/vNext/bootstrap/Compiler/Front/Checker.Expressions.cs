@@ -1203,9 +1203,9 @@ public sealed partial class Checker {
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
-                var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(p, out var at)
-                    ? Insert(at, "=") : Replace(span, p.Clamp(Text(span)));
-                return Bad("R015", span, $"this value is not proved to fit {p}; clamp it or give the assignment an else", fix);
+                var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(b, out var at)
+                    ? Insert(at, "=") : Replace(span, p.Limit(Text(span), e.Range));
+                return Bad("R015", span, $"this value is not proved to fit {p}", fix);
             }
             var lane = p.Lane.Bare;
             for (var i = 0; i < p.Type.Lanes; i++) {

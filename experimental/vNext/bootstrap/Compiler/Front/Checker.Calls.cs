@@ -641,13 +641,19 @@ public sealed partial class Checker {
                     low is Literal && high is Literal ? [Replace(lo.Span, hi.Text), Replace(hi.Span, lo.Text)] : [Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
             }
         }
-        if (where == Where.Constant && !t.IsFloat && value is Literal v && low is Literal l && high is Literal h) {
-            BigInteger At(Literal x, int i) => Literals.Value(t.Element, x.Lanes[i]);
-            var values = Enumerable.Range(0, t.Lanes).Select(i => BigInteger.Clamp(At(v, i), At(l, i), At(h, i))).ToArray();
-            return new Literal(value.Type, values.Select(n => Literals.Bits(t.Element, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
-        }
+        if (where == Where.Constant && !t.IsFloat && value is Literal v && low is Literal l && high is Literal h)
+            return FoldLimits((Ty.Plain)value.Type, v, l, h);
         var limited = new Limit(value.Type, value, low, high);
         return t.IsFloat ? limited : limited with { Range = Range.Arith(Arith.Min, Range.Arith(Arith.Max, value.Range, low.Range), high.Range) };
+    }
+
+    static Literal FoldLimits(Ty.Plain type, Literal value, Literal? low, Literal? high) {
+        var t = type.Type.Element;
+        BigInteger At(Literal x, int i) => Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]);
+        var full = type.Domain;
+        var values = Enumerable.Range(0, type.Type.Lanes).Select(i => BigInteger.Clamp(At(value, i),
+            low is null ? full.Low : At(low, i), high is null ? full.High : At(high, i))).ToArray();
+        return new Literal(type, values.Select(n => Literals.Bits(t, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
     }
 
     Expr Least(Syntax s, Arith op, Expr a, Expr b, Syntax l, Syntax r) {
@@ -661,6 +667,8 @@ public sealed partial class Checker {
             return Mismatch(a.Type, b.Type, l, r);
         }
         var type = new Ty.Plain(Types.Broadcast(ta, b.Type.Pir!));
+        if (where == Where.Constant && !ta.IsFloat && a is Literal x && b is Literal y)
+            return FoldLimits(type, x, op == Arith.Max ? y : null, op == Arith.Min ? y : null);
         var value = new Operate(type, op, Mode.Proved, a, b);
         return ta.IsFloat ? value : value with { Range = Range.Arith(op, a.Range, b.Range) };
     }

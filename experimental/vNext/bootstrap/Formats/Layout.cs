@@ -36,10 +36,14 @@ public abstract record LType {
 
 /// <summary>Inclusive raw lane limits, encoded in the lane's own representation.</summary>
 public sealed record Bounds(BigInteger Low, BigInteger High) {
+    // The spelling belongs to diagnostics. Type identity and both encodings use only the ends.
+    public string? Written { get; init; }
+    public bool Equals(Bounds? other) => other is not null && Low == other.Low && High == other.High;
+    public override int GetHashCode() => HashCode.Combine(Low, High);
     public static Bounds Full(Kind k) => k.IsFixed ? new(Fixed.Least(k), Fixed.Max(k)) : new(Int.MinOf(k), Int.MaxOf(k));
     public bool Contains(Bounds other) => Low <= other.Low && other.High <= High;
     public static string Spell(Kind k, BigInteger n) => k.IsFixed ? Fixed.Shortest(k, (long)n) : n.ToString();
-    public string Text(Kind k) => $" in {Spell(k, Low)}..={Spell(k, High)}";
+    public string Text(Kind k) => Written ?? $" in {Spell(k, Low)}..={Spell(k, High)}";
     public void Write(ByteWriter w, Kind k) {
         foreach (var end in new[] { Low, High }) {
             for (var i = 0; i < k.Size; i++) w.U8((byte)((end >> (8 * i)) & 255));

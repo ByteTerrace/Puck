@@ -717,7 +717,7 @@ public sealed partial class Checker {
         return ownState = new Ty.Record("State", members, "");
     }
 
-    readonly Dictionary<Ty, int> openEnds = new(ReferenceEqualityComparer.Instance);
+    readonly Dictionary<Bounds, int> openEnds = new(ReferenceEqualityComparer.Instance);
 
     Ty Type(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, var first, var last]) {
@@ -738,13 +738,13 @@ public sealed partial class Checker {
                 if (ConstantExpression(last, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
                 high = end.Range.High - (open is null ? 0 : 1);
             }
-            var limits = new Bounds(low.Range.Low, high);
+            var limits = new Bounds(low.Range.Low, high) { Written = $" in {first.Text}{(open is null ? "..=" : "..")}{last.Text}" };
             if (limits.Low > limits.High) {
                 Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
             var ranged = p with { Limits = limits };
-            if (open is { } at && high < lane.Domain.High) openEnds[ranged] = at.End;
+            if (p.Type.IsFixed && open is { } at && high < lane.Domain.High) openEnds[limits] = at.End;
             return ranged;
         }
         if (Viewed(s, false) is { } view) {
