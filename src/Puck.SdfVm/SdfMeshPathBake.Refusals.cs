@@ -27,6 +27,22 @@ public sealed partial class SdfMeshPathBake {
     private long m_workspaceRefusals;
 
     private readonly List<(Group Group, StageJob Stage, long Peak, long Since)> m_waitingStages = [];
+    // The workspace peak each refused rung (its shape and tier) asked, its claim, kept until the rung's refinement holds
+    // its own peak or the rung lands. A rung resumes once its allowance's room holds that peak (ResumeRoomWaits), and its
+    // next attempt ran minutes of sampling and planning before its refinement asked the peak again; holding only its
+    // lattice meanwhile, it found the room taken and was refused again and again (55 refusals over 19 rungs in ten
+    // minutes of the Gallery). Each of its stages now reserves at least the claim (ClaimFloorOf), from the first.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(UInt128 Shape, int Tier), long> m_refusedPeaks = new();
+
+    // The peak each stage of a group's attempt reserves at least: its rung's claim, or zero.
+    private long ClaimFloorOf(Group group) => (m_refusedPeaks.TryGetValue(key: (group.Shape, group.Tier), value: out var peak) ? peak : 0L);
+    // Reserves a stage's peak for a group, never under its rung's claim (ClaimFloorOf): a reservation sets the owner's
+    // slot to the peak asked, so a small stage's would hand the claim back.
+    private bool TryReserveWork(Group group, long peak) => group.Memory.TryReserve(peak: Math.Max(val1: peak, val2: ClaimFloorOf(group: group)));
+    // Narrows a group's reservation to a stage's peak, never under its rung's claim (ClaimFloorOf).
+    private void NarrowWork(Group group, long peak) => group.Memory.Narrow(peak: Math.Max(val1: peak, val2: ClaimFloorOf(group: group)));
+    // Ends a rung's claim once its refinement holds its own peak, or it lands.
+    private void ReleaseClaim(Group group) => _ = m_refusedPeaks.TryRemove(key: (group.Shape, group.Tier), value: out _);
 
     private Group? m_waitingSlab;
     private long m_waitingSlabPeak;
@@ -43,7 +59,7 @@ public sealed partial class SdfMeshPathBake {
     // The stage owns one work reference until it is submitted or discarded. Its inputs
     // stay charged, but the unused portion of the preceding stage's reservation goes back.
     private void ParkStage(Group group, StageJob stage, long peak) {
-        group.Memory.Narrow(peak: group.Memory.Bytes);
+        NarrowWork(group: group, peak: group.Memory.Bytes);
         Publish(group: group, site: BakeGate.Land, apply: () => {
             if (group.Retired || !GroupList.Holds(group: group) || m_unattended) { stage.Discard(); return; }
             m_waitingStages.Add(item: (group, stage, peak, m_preparedFrames));
@@ -61,7 +77,7 @@ public sealed partial class SdfMeshPathBake {
             var (group, stage, peak, since) = m_waitingStages[at];
             var current = (!group.Retired && GroupList.Holds(group: group));
 
-            if (current && group.Memory.TryReserve(peak: peak)) {
+            if (current && TryReserveWork(group: group, peak: peak)) {
                 m_waitingStages.RemoveAt(index: at);
                 SubmitJob(job: stage);
                 continue;
@@ -91,6 +107,7 @@ public sealed partial class SdfMeshPathBake {
     }
     private void RefuseWorkspace(Group group, long peak, bool readback, bool alongsideReadback) {
         m_workspaceRefusals++;
+        if (!readback) { m_refusedPeaks[(group.Shape, group.Tier)] = peak; }
         RefuseHostProduct(group: group, room: new(peak, group.Tier, (readback ? SdfHostRequest.Readback : SdfHostRequest.Workspace),
             AlongsideReadback: alongsideReadback));
     }

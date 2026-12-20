@@ -49,7 +49,6 @@ public sealed class Assembler {
 
     /// <summary>Bytes so far, without the branches, whose size is not yet known.</summary>
     public int Position => code.Count;
-    public bool HasBranches => branches.Count > 0;
 
     public Label NewLabel() {
         labels.Add(-1);
@@ -83,6 +82,17 @@ public sealed class Assembler {
             code.Add(x);
         }
     }
+
+    /// <summary>An instruction's constant, in one byte or in four.</summary>
+    void Immediate(int v, bool small) {
+        if (small) {
+            Byte(v);
+        } else {
+            Int32(v);
+        }
+    }
+
+    static bool Small(int v) => v is >= -128 and <= 127;
 
     void Rex(bool w, int reg, int index, int rm, bool force = false) {
         var b = 0x40 | (w ? 8 : 0) | (reg >> 3 << 2) | (index >> 3 << 1) | (rm >> 3);
@@ -126,8 +136,7 @@ public sealed class Assembler {
     /// <summary>One instruction with a register and an address or register operand.</summary>
     void Op(int prefix, bool w, int escape, int opcode, int reg, Gpr rm, bool force = false) {
         if (Wide && OnVectors(escape, opcode)) {
-            Vex(prefix, w, escape, opcode, reg, opcode is 0x72 or 0x73 ? (int)rm : First(escape, opcode, reg), 0, (int)rm);
-            Direct(reg, (int)rm);
+            Vex(prefix, w, escape, opcode, reg, opcode is 0x72 or 0x73 ? (int)rm : First(escape, opcode, reg), rm);
             return;
         }
         if (prefix != 0) { Byte(prefix); }
@@ -139,8 +148,7 @@ public sealed class Assembler {
 
     void Op(int prefix, bool w, int escape, int opcode, int reg, Mem m, int trailing = 0, bool force = false) {
         if (Wide && OnVectors(escape, opcode)) {
-            Vex(prefix, w, escape, opcode, reg, First(escape, opcode, reg), (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0);
-            Address(reg, m, trailing);
+            Vex(prefix, w, escape, opcode, reg, First(escape, opcode, reg), m, trailing: trailing);
             return;
         }
         if (prefix != 0) { Byte(prefix); }
@@ -251,24 +259,15 @@ public sealed class Assembler {
     public void Arith(Alu op, Gpr d, Mem s, bool wide = true) => Op(0, wide, 0, (int)op << 3 | 3, (int)d, s);
 
     public void Arith(Alu op, Gpr d, int v, bool wide = true) {
-        if (v is >= -128 and <= 127) {
-            Op(0, wide, 0, 0x83, (int)op, d);
-            Byte(v);
-        } else {
-            Op(0, wide, 0, 0x81, (int)op, d);
-            Int32(v);
-        }
+        Op(0, wide, 0, Small(v) ? 0x83 : 0x81, (int)op, d);
+        Immediate(v, Small(v));
     }
 
     /// <summary>A word of 1, 4 or 8 bytes in memory op= a constant, which an 8-byte one takes extended from 32 bits; a compare only reads it.</summary>
     public void Arith(Alu op, Mem d, int v, int size = 8) {
-        var small = size == 1 || v is >= -128 and <= 127;
+        var small = size == 1 || Small(v);
         Op(0, size == 8, 0, size == 1 ? 0x80 : small ? 0x83 : 0x81, (int)op, d, small ? 1 : 4);
-        if (small) {
-            Byte(v);
-        } else {
-            Int32(v);
-        }
+        Immediate(v, small);
     }
 
     /// <summary>The same with a register.</summary>
@@ -282,21 +281,13 @@ public sealed class Assembler {
     /// <summary>The bits a word in memory shares with a constant, which an 8-byte word takes extended from 32 bits.</summary>
     public void Test(Mem a, int bits, int size) {
         Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 ? 1 : 4);
-        if (size == 1) {
-            Byte(bits);
-        } else {
-            Int32(bits);
-        }
+        Immediate(bits, size == 1);
     }
 
     /// <summary>The same of a register: its low byte, its low half, or all of it with the constant extended.</summary>
     public void Test(Gpr a, int bits, int size) {
         Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 && a >= Gpr.Rsp);
-        if (size == 1) {
-            Byte(bits);
-        } else {
-            Int32(bits);
-        }
+        Immediate(bits, size == 1);
     }
     /// <summary>Reads four bytes and sets flags: a stack probe's touch.</summary>
     public void Touch(Mem m) => Op(0, false, 0, 0x85, 0, m);
@@ -304,13 +295,8 @@ public sealed class Assembler {
     public void Multiply(Gpr d, Gpr s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
     public void Multiply(Gpr d, Mem s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
     public void Multiply(Gpr d, Gpr s, int v, bool wide = true) {
-        var small = v is >= -128 and <= 127;
-        Op(0, wide, 0, small ? 0x6B : 0x69, (int)d, s);
-        if (small) {
-            Byte(v);
-        } else {
-            Int32(v);
-        }
+        Op(0, wide, 0, Small(v) ? 0x6B : 0x69, (int)d, s);
+        Immediate(v, Small(v));
     }
     /// <summary>rdx:rax = rax × s.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
@@ -335,13 +321,7 @@ public sealed class Assembler {
     }
 
     /// <summary>Shifts by a register without touching flags or rcx (BMI2: shlx, shrx, sarx).</summary>
-    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) {
-        Byte(0xC4);
-        Byte((d < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 2);
-        Byte((wide ? 0x80 : 0) | (~(int)count & 15) << 3 | op switch { Shift.Left => 1, Shift.Right => 3, _ => 2 });
-        Byte(0xF7);
-        Direct((int)d, (int)s);
-    }
+    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) => Vex(op switch { Shift.Left => 0x66, Shift.Right => 0xF2, _ => 0xF3 }, wide, 0x38, 0xF7, (int)d, (int)count, s);
 
     /// <summary>d = low 64 bits of high:d shifted right (shrd).</summary>
     public void ShiftRightDouble(Gpr d, Gpr high, int count) {
@@ -356,21 +336,8 @@ public sealed class Assembler {
     }
 
     /// <summary>high:low = rdx × s, unsigned, leaving the flags alone (BMI2's mulx), so a carry can pass it.</summary>
-    public void MultiplyWide(Gpr high, Gpr low, Gpr s) {
-        Byte(0xC4);
-        Byte((high < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 2);
-        Byte(0x80 | (~(int)low & 15) << 3 | 3);
-        Byte(0xF6);
-        Direct((int)high, (int)s);
-    }
-
-    public void MultiplyWide(Gpr high, Gpr low, Mem s) {
-        Byte(0xC4);
-        Byte((high < Gpr.R8 ? 0x80 : 0) | (s.Index is null or < Gpr.R8 ? 0x40 : 0) | (s.Symbol is not null || s.Base < Gpr.R8 ? 0x20 : 0) | 2);
-        Byte(0x80 | (~(int)low & 15) << 3 | 3);
-        Byte(0xF6);
-        Address((int)high, s);
-    }
+    public void MultiplyWide(Gpr high, Gpr low, Gpr s) => Vex(0xF2, true, 0x38, 0xF6, (int)high, (int)low, s);
+    public void MultiplyWide(Gpr high, Gpr low, Mem s) => Vex(0xF2, true, 0x38, 0xF6, (int)high, (int)low, s);
 
     /// <summary>The zeros above a word's highest one, its width for zero (lzcnt).</summary>
     public void LeadingZeros(Gpr d, Gpr s, int size = 8) => Op(0xF3, size == 8, 1, 0xBD, (int)d, s);
@@ -380,11 +347,7 @@ public sealed class Assembler {
 
     /// <summary>d = a 4 or 8 byte word turned right by a constant, leaving the flags alone (BMI2's rorx).</summary>
     public void RotateRight(Gpr d, Gpr s, int count, int size) {
-        Byte(0xC4);
-        Byte((d < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 3);
-        Byte((size == 8 ? 0x80 : 0) | 0x7B);
-        Byte(0xF0);
-        Direct((int)d, (int)s);
+        Vex(0xF2, size == 8, 0x3A, 0xF0, (int)d, 0, s);
         Byte(count);
     }
 
@@ -515,18 +478,27 @@ public sealed class Assembler {
     public bool Wide { get; init; }
 
     /// <summary>An instruction's VEX form: its prefix and escape in three bytes, a further operand, and 16 bytes or 32.</summary>
-    void Vex(int prefix, bool w, int escape, int opcode, int reg, int first, int index, int rm, bool whole = false) {
+    void Vex(int prefix, bool w, int escape, int opcode, int reg, int first, int index, int rm, bool whole) {
         Byte(0xC4);
         Byte((reg < 8 ? 0x80 : 0) | (index < 8 ? 0x40 : 0) | (rm < 8 ? 0x20 : 0) | escape switch { 1 => 1, 0x38 => 2, _ => 3 });
         Byte((w ? 0x80 : 0) | (~first & 15) << 3 | (whole ? 4 : 0) | prefix switch { 0 => 0, 0x66 => 1, 0xF3 => 2, _ => 3 });
         Byte(opcode);
     }
 
+    void Vex(int prefix, bool w, int escape, int opcode, int reg, int first, Gpr rm, bool whole = false) {
+        Vex(prefix, w, escape, opcode, reg, first, 0, (int)rm, whole);
+        Direct(reg, (int)rm);
+    }
+
+    void Vex(int prefix, bool w, int escape, int opcode, int reg, int first, Mem m, bool whole = false, int trailing = 0) {
+        Vex(prefix, w, escape, opcode, reg, first, (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0, whole);
+        Address(reg, m, trailing);
+    }
+
     /// <summary>Whether an opcode is one of SSE's that has a VEX form; SHA's have none.</summary>
     static bool OnVectors(int escape, int opcode) => escape switch {
         1 => opcode is 0x10 or 0x11 or >= 0x28 and <= 0x2F or >= 0x50 and <= 0x7F or 0xC6 or >= 0xD0,
-        0x38 => opcode < 0xC0,
-        0x3A => opcode < 0xC0,
+        0x38 or 0x3A => opcode < 0xC0,
         _ => false,
     };
 
@@ -534,17 +506,10 @@ public sealed class Assembler {
     static int First(int escape, int opcode, int reg) => (escape, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (0x3A, >= 0x14 and <= 0x17) ? 0 : reg;
 
     /// <summary>A 0F instruction by its opcode, or a 0F 38 one by 38 and its opcode.</summary>
-    public void Whole(int opcode, Xmm d, Xmm x, Xmm y) {
-        Vex(0x66, false, opcode > 0xFF ? 0x38 : 1, opcode & 0xFF, (int)d, (int)x, 0, (int)y, true);
-        Direct((int)d, (int)y);
-    }
-    void Whole(int opcode, Xmm r, Mem m) {
-        Vex(0x66, false, 1, opcode, (int)r, 0, (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0, true);
-        Address((int)r, m);
-    }
+    public void Whole(int opcode, Xmm d, Xmm x, Xmm y) => Vex(0x66, false, opcode > 0xFF ? 0x38 : 1, opcode & 0xFF, (int)d, (int)x, (Gpr)y, true);
+    void Whole(int opcode, Xmm r, Mem m) => Vex(0x66, false, 1, opcode, (int)r, 0, m, true);
     void Whole(int escape, int opcode, int reg, int first, Xmm rm, int immediate, bool w = false) {
-        Vex(0x66, w, escape, opcode, reg, first, 0, (int)rm, true);
-        Direct(reg, (int)rm);
+        Vex(0x66, w, escape, opcode, reg, first, (Gpr)rm, true);
         Byte(immediate);
     }
     public void LoadWhole(Xmm d, Mem m) => Whole(0x10, d, m);
@@ -625,21 +590,14 @@ public sealed class Assembler {
             output.AddRange(BitConverter.GetBytes(distance));
         }
         output.AddRange(code.GetRange(at, code.Count - at));
-        // A position moves by the branches that came before it; one right after a branch follows it.
-        int Place(int p) {
+        // A position moves by the branches before it, and one right after a branch by that too; a fixup there is the branch's own neighbour, and comes first.
+        int Moved(int p, bool after) {
             var n = 0;
-            while (n < branches.Count && branches[n].At <= p) {
+            while (n < branches.Count && (branches[n].At < p || after && branches[n].At == p)) {
                 n++;
             }
             return p + starts[n];
         }
-        int PlaceInside(int p) {
-            var n = 0;
-            while (n < branches.Count && branches[n].At < p) {
-                n++;
-            }
-            return p + starts[n];
-        }
-        return ([.. output], [.. fixups.Select(f => f with { At = PlaceInside(f.At), Next = PlaceInside(f.At) + (f.Next - f.At) })], Place);
+        return ([.. output], [.. fixups.Select(f => f with { At = Moved(f.At, false), Next = Moved(f.At, false) + (f.Next - f.At) })], p => Moved(p, true));
     }
 }
