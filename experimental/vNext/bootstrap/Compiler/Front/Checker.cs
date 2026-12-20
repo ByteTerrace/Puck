@@ -328,9 +328,6 @@ public sealed partial class Checker {
         foreach (var f in module.Functions.ToList()) {
             Function(f);
         }
-        if (examples) {
-            Examples(items);
-        }
         Once(items, SyntaxKind.Entry, "entry", Entry);
         foreach (var field in module.Fields) {
             declared.Add(field.Variable.Name, ("a state field visible", field.Variable.Span));
@@ -345,6 +342,13 @@ public sealed partial class Checker {
             module.Begin = Simulated(s, "begin");
         });
         Once(items, SyntaxKind.Tick, "tick", s => module.Tick = Simulated(s, "tick"));
+        if (examples) {
+            // An example sees neither state nor inputs, and what it makes of them begins as the begin has it.
+            var seen = declared.Where(d => module.Fields.Any(f => f.Variable.Name == d.Key) || module.Inputs.Any(i => i.Name == d.Key)).ToList();
+            seen.ForEach(d => declared.Remove(d.Key));
+            Examples(items);
+            seen.ForEach(d => declared[d.Key] = d.Value);
+        }
         Once(items, SyntaxKind.Migrate, "migrate", Migrate);
         foreach (var pass in items.Where(i => i.Kind == SyntaxKind.Pass)) {
             Pass(pass);

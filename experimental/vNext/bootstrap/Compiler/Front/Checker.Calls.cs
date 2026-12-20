@@ -806,6 +806,7 @@ public sealed partial class Checker {
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
+            case "stack" when first is { Kind: SyntaxKind.Name, Text: "State" } && !module.Declarations.ContainsKey("State"): return Beginning(s, first);
             case "stack" when Buffered(s, first) is { } buffer: return buffer;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");

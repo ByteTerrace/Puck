@@ -515,6 +515,9 @@ Each runs alone. Write one condition, assignment, void call or `let`
 per line. Continue inside brackets or before `and` or `or`.
 On failure, `else { return }` fails the example and
 `else { return x == 0 }` tests the condition instead.
+In both, `let own = stack(State)` makes a state of this module as a world begins it:
+its defaults, seeded streams, and what `begin` does with every input at rest.
+A `begin` that reads an owner does not run. Pass it on as `&own`.
 Calls may reach concrete modules in the same sources, excluding
 host, foreign code, cells, interface bindings and optional CPU instructions.
 
