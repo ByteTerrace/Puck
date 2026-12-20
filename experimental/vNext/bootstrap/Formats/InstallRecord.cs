@@ -1,6 +1,6 @@
 namespace Puck.Formats;
 
-/// <summary>The launcher's paired install record (spec/release.md §4).</summary>
+/// <summary>Represents the launcher's paired install record (<c>install-a</c> and <c>install-b</c>).</summary>
 public sealed record InstallRecord {
     public sealed record World(Identity Of, Digest Newer = default, Digest Older = default, Digest Aside = default);
 
@@ -31,14 +31,14 @@ public sealed record InstallRecord {
         return w.D(Digest.Of(w.ToArray())).ToArray();
     }
 
-    /// <summary>The record in these bytes, or null where they are not one, whole.</summary>
+    /// <summary>Decodes an install record from <paramref name="bytes"/>, returning <see langword="null"/> if size or trailing digest is invalid.</summary>
     public static InstallRecord? Read(byte[]? bytes) {
         if (bytes?.Length != Size || Digest.Of(bytes.AsSpan(..^32)) != new Digest(bytes.AsSpan(^32..))) return null;
         var r = new ByteReader(bytes, "REL17", "install record");
-        Require.That(r.Bytes(16, "tag").SequenceEqual(Hash.Tag("puck.install.v2")), "REL17", "unsupported install record version");
+        Require.That(r.Bytes(16, "tag").SequenceEqual(Hash.Tag("puck.install.v2")), "REL17", "Unsupported install record format tag (expected `puck.install.v2`). Update the launcher.");
         var (number, sequence, tried, attempts, count) = (r.U64("number"), r.U64("sequence"), r.U64("tried"), r.U32("attempts"), r.U32("count"));
         string Text(ref ByteReader from, int room) => System.Text.Encoding.ASCII.GetString(from.Bytes(room, "text")).TrimEnd('\0');
-        Require.That(count <= Most, "REL17", "too many worlds in the record");
+        Require.That(count <= Most, "REL17", $"Install record lists {count} worlds, exceeding the limit of {Most}.");
         var channel = Text(ref r, 40);
         var server = Text(ref r, 64);
         var (active, previous, trial, manifest, triedName) = (r.D("active"), r.D("previous"), r.D("trial"), r.D("manifest"), r.D("tried"));
@@ -51,19 +51,19 @@ public sealed record InstallRecord {
         };
     }
 
-    /// <summary>The newer of two copies, where one is whole.</summary>
+    /// <summary>Returns the newer valid copy from <paramref name="a"/> and <paramref name="b"/>, refusing conflicting records with the same sequence number.</summary>
     public static InstallRecord? Newest(byte[]? a, byte[]? b) {
         var x = Read(a);
         var y = Read(b);
         if (x == null) return y;
         if (y == null) return x;
-        Require.That(x.Number != y.Number || a.AsSpan().SequenceEqual(b), "REL17", "conflicting copies of the install record");
+        Require.That(x.Number != y.Number || a.AsSpan().SequenceEqual(b), "REL17", $"Install record copies disagree at record number {x.Number}. Remove or restore the corrupted copy.");
         return x.Number >= y.Number ? x : y;
     }
 
     public static string[] Files(string store) => [.. Copies.Select(c => Path.Combine(store, c))];
 
-    /// <summary>One file's bytes as they lie there, beside a program that has it open; null where there is none.</summary>
+    /// <summary>Reads <paramref name="file"/> with shared access so concurrent writers are tolerated, returning <see langword="null"/> if missing.</summary>
     public static byte[]? Bytes(string file) {
         if (!File.Exists(file)) return null;
         using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -72,7 +72,7 @@ public sealed record InstallRecord {
         return bytes;
     }
 
-    public static InstallRecord Of(string store) => Files(store).Select(Bytes).ToArray() is var both && Newest(both[0], both[1]) is { } r ? r : throw new Refusal("REL17", $"no whole install record in {store}");
+    public static InstallRecord Of(string store) => Files(store).Select(Bytes).ToArray() is var both && Newest(both[0], both[1]) is { } r ? r : throw new Refusal("REL17", $"No valid install record found in '{store}'.");
 
     public void Write(string store) {
         foreach (var file in Files(store)) File.WriteAllBytes(file, Encode());
