@@ -63,11 +63,12 @@ record image, interface and shader digests. Products embed neither
 
 **[Interface](../bootstrap/Compiler/Products/Interface.cs).** In `PUCKIFC`
 version 13 the module name precedes a flags byte (1 raw, 2 implements a
-contract, 4 raw contract, 8 number inputs). Include dependent types and
+contract, 4 raw contract, 8 number inputs, 16 lane parameters). Include dependent types and
 their defining modules, inputs, ordered signatures, effects, shader
 restrictions and exported constants. Number inputs come last with their
 defaults. Export position gives the ordinal. [Functions for several types](lang.md#functions-for-several-types)
 have a group and per-type signatures and effects instead of an ordinal.
+With flag 16 each adds the name of its lane parameter and the lanes of each version.
 
 An implementation has its own inputs but binds by the declared interface
 hash, including the interface name. Match function order, signatures and

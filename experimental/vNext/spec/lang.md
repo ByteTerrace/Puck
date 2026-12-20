@@ -292,6 +292,24 @@ In a plain function it needs an expected type, as in
 - Use these types like `T` for conversions and vectors, as in
   `wide(T)(a)` and `unit(T)x2`.
 
+**Lanes.** `N in 1..=4` lets a function take vectors of any of these sizes.
+`TxN`, `fixed64xN` and `unit(T)xN` have `N` lanes, and one lane is the number itself.
+
+```puck
+fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
+  let f = clamp(t, 0, 1)
+  return a * (1 - f) + b * f
+}
+```
+
+- The arguments and the expected result give `N`. Bare numbers show
+  theirs, so `(1, 2, 3)` has three lanes. The arguments must agree.
+- In the body `N` is a whole number without a type. `sum`, `all` and `any`
+  take a single number there too, for `N` may be 1.
+- A shader overload may have lanes of its own, as in
+  `fn unit(v: float32xN) -> float32xN? where N in 2..=4`. The function
+  before it then lists its fixed-point types.
+
 Only modules whose [bodies travel](plan.md#1-products-and-their-keys)
 can export such functions. Callers copy the selected version, so signatures
 can include types such as `u128` that cannot cross module boundaries.
