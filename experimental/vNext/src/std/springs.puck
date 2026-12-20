@@ -12,7 +12,7 @@ export struct Spring {
   drift: fixed64xN = fixed64xN(0)
   /// Sub-step position remainder, scaled by 65,536.
   rest: fixed64xN = fixed64xN(0)
-where
+} where N in 1..=3
 
 // Discrete per-tick transition matrix coefficients for position error, velocity, and target delta.
 struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
