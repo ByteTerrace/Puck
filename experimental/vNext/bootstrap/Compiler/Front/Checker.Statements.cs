@@ -18,12 +18,13 @@ public sealed partial class Checker {
         }
     }
 
-    void Tick(Syntax s) {
-        var f = new FunctionSymbol("tick", s) { Effect = Effect.Sim };
-        module.Tick = f;
+    /// <summary>A module's tick, or its begin, which runs once before the first one and sees what a tick sees.</summary>
+    FunctionSymbol Simulated(Syntax s, string name) {
+        var f = new FunctionSymbol(name, s) { Effect = Effect.Sim };
         if (s.Child(SyntaxKind.Block) is { } b) {
             Code(f, b, Where.Tick);
         }
+        return f;
     }
 
     void Entry(Syntax s) {

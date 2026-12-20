@@ -257,6 +257,11 @@ Name repeated instances separately, as in `left: Lift(lever = pad)`.
 A renamed instance preserves identity with `Elevator(lever = pad) from Lift`.
 Instances tick in the order the block lists them ([plan §4](plan.md#4-one-tick-in-order)).
 
+`begin { ... }` sets a module up. It sees what a tick sees and runs once for each instance, in the order of the block:
+before any module's first tick, or before its own where an edit adds the instance. A load, a rename with `from` and a
+`begin` or a field added to an instance that already runs do not start it. Where a round begins again, put the work in a
+function and call it from both, as in `begin { deal(own = &state) }`.
+
 **Owners.** Only a module writes its state. Another asks it through an input named after the module,
 and the world binds an instance that stands above the one that asks.
 

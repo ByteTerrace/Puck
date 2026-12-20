@@ -5,20 +5,20 @@ import Reader
 import Sha256
 
 /// What an op does.
-export enum Act: u32 { copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 }
+export enum Act: u32 { copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 begin = 8 }
 
 /// An op. What its act has no use for is zero.
 export struct Op {
   act: Act
   from: u32            /// where it reads in the old arena
   to: u32              /// where it writes in the new
-  count: u32           /// how many bytes of a copy or a call, and how many numbers, slots or handles of the others
+  count: u32           /// how many bytes of a copy or a call, how many numbers, slots or handles, or a begin's ordinal
   narrow: u32          /// a number's bytes before
   wide: u32            /// and after
   rest: u32            // zero in the bytes too
   stride: u32          /// from handle to handle
   limit: u32           /// how many slots the pool has now
-  block: u32           /// whose `migrate` a call runs
+  block: u32           /// whose `migrate` a call runs, or which begins
   instance: [u8] path: [u8]    /// whose stream is seeded, and which field it is
 }
 
@@ -57,6 +57,10 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.instance = Reader.string(r = &r)
       op.path = Reader.string(r = &r)
     }
+    begin {
+      op.block = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+    }
     call {
       op.block = Reader.word(r = &r)
       op.from = Reader.word(r = &r)
@@ -85,7 +89,7 @@ export fn writes(op: &Op, arena: u32) -> bool {
       return op.stride >= 8 and (count == 0 or wrap(to + (count - 1) * u64(op.stride) + 8) <= u64(arena))
     }
     seed { return to + 16 <= u64(arena) }
-    call { return true }
+    call, begin { return true }
   }
   return false
 }
@@ -102,7 +106,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
       copy, call { bytes = u64(op.count) }
       sext, zext { bytes = wrap(u64(op.count) * u64(op.narrow)) }
       shrink { bytes = (u64(op.count) + 63) / 64 * 8 }
-      nullh, seed { }
+      nullh, seed, begin { }
     }
     if wrap(u64(op.from) + bytes) > u64(arena) { return false }
   }

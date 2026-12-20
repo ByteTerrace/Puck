@@ -122,7 +122,8 @@ At tick `t` the node follows this order.
    (`spec/input.md` §6).
 2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
-4. In schedule order call `tick(self, env)` where present. `puckc` schedules instances as the world's block lists them.
+4. At tick 1 call `begin(self, env)` in schedule order for every instance that has one, and at a switch for those that
+   the program's `begin` ops name. Then in schedule order call `tick(self, env)` where present. `puckc` schedules instances as the world's block lists them.
    A recording keeps the order of the plan that each of its ticks ran. A read comes after its writer (`PLN07`).
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
@@ -146,10 +147,14 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 5 `nullh` | `u32 first, u32 count, u32 stride, u32 limit` | zeroes handles at `first + k × stride` (`0 ≤ k < count`, `stride ≥ 8`) whose index is `≥ limit` |
 | 6 `seed` | `u32 to, str instance_key, str field_path` | seeds a newly added stream (`spec/arithmetic.md` §4) |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
+| 8 `begin` | `u32 new_block, u32 ordinal` | the block's instance begins in this tick, by the function at `ordinal` of its image |
 
 Derive steps per block (`layout.md` §7). Emit any required `call` after that block's derived writes and handle
 clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
 For node arena reuse see [ABI §6](abi.md).
+
+The entry from the zero digest lists a `begin` for each instance that has one, in block order. The node takes the functions
+from it and runs it at tick 1. Every other entry has those of its added instances, behind their seeds.
 
 ## 7. What compose refuses
 Compose against the running predecessor. Without a migration from that arena the switch fails (`PLN10`).

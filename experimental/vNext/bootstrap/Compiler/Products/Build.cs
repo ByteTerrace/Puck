@@ -49,6 +49,8 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     public ModuleSymbol? Examples { get; init; }
     /// <summary>What is wrong with the examples.</summary>
     public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
+    /// <summary>The ordinal of its begin in the image.</summary>
+    public uint Begin { get; init; } = Block.None;
     public bool Migrates => Migrate != Block.None;
     /// <summary>The declared interface this module implements, or null: it binds by the declared hash.</summary>
     public string? Implements { get; init; }
@@ -108,7 +110,9 @@ public static class Builder {
         var pir = stages.Run("lower", () => Lowering.Lower(symbol));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
-        string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        // The composer's alone, behind the exports: no importer sees a begin, or a migrate, which stands between two versions of one module.
+        string[] hidden = [.. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        string[] roots = [.. exported, .. hidden];
         // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
         var cpu = stages.Run("inline", () => Inliner.Run(pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() }, roots));
         Inliner.Refuse(cpu);
@@ -133,10 +137,7 @@ public static class Builder {
             }
             bytes[face.Hash] = face.Encode();
             var exports = exported.Select(e => (e, Linker.SignatureOf(signatures[e]))).ToList();
-            if (symbol.Migrate is not null) {
-                // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
-                exports.Add(("migrate", Linker.SignatureOf(signatures["migrate"])));
-            }
+            exports.AddRange(hidden.Select(h => (h, Linker.SignatureOf(signatures[h]))));
             var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
                 var target = imports[e.Library];
                 return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
@@ -147,7 +148,7 @@ public static class Builder {
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, Symbol = symbol, Implements = implemented?.Name,
+                Begin = symbol.Begin is null ? Block.None : (uint)exported.Count, Bytes = bytes, Pir = pir, Code = image, Machine = code, Symbol = symbol, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });

@@ -10,6 +10,8 @@ public abstract record MigrationOp {
     public sealed record NullHandles(uint First, uint Count, uint Stride, uint Limit) : MigrationOp;
     public sealed record Seed(uint To, string Instance, string Path) : MigrationOp;
     public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
+    /// <summary>The instance begins, by the function of its image at the ordinal: before the world's first tick, or before its own where an edit adds it.</summary>
+    public sealed record Begin(uint Block, uint Ordinal) : MigrationOp;
 
     public static void Write(ByteWriter w, Seq<MigrationOp> program) {
         w.U32(program.Count);
@@ -20,6 +22,7 @@ public abstract record MigrationOp {
                 case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity); break;
                 case NullHandles n: w.U8(5).Zeros(3).U32(n.First).U32(n.Count).U32(n.Stride).U32(n.Limit); break;
                 case Seed s: w.U8(6).Zeros(3).U32(s.To).Str(s.Instance).Str(s.Path); break;
+                case Begin b: w.U8(8).Zeros(3).U32(b.Block).U32(b.Ordinal); break;
                 case Call c: w.U8(7).Zeros(3).U32(c.Block).U32(c.OldOffset).U32(c.OldSize); break;
             }
         }
@@ -39,6 +42,7 @@ public abstract record MigrationOp {
                 5 => new NullHandles(r.U32("nullh first"), r.U32("nullh count"), r.U32("nullh stride"), r.U32("nullh limit")),
                 6 => new Seed(r.U32("seed to"), r.Str("seed instance", "PLN11"), r.Str("seed path", "PLN11")),
                 7 => new Call(r.U32("call block"), r.U32("call old offset"), r.U32("call old size")),
+                8 => new Begin(r.U32("begin block"), r.U32("begin ordinal")),
                 _ => throw new Refusal("PLN11", $"migration op {i} is {code}, which is not an op or has bytes outside an arena; recompose the plan"),
             });
         }
@@ -61,6 +65,7 @@ public abstract record MigrationOp {
                 Shrink s => s.NewCapacity < s.OldCapacity,
                 NullHandles n => n.Stride >= 8 && (ulong)n.First + (n.Count == 0 ? 0 : (ulong)(n.Count - 1) * n.Stride + 8) <= plan.ArenaSize,
                 Seed s => (ulong)s.To + 16 <= plan.ArenaSize,
+                Begin b => b.Block > 0 && b.Block < plan.Blocks.Count,
                 Call c => c.Block < plan.Blocks.Count && plan.Blocks[(int)c.Block].Migrate != Block.None,
                 _ => false,
             };
@@ -225,6 +230,7 @@ public static class Derive {
                 foreach (var (path, at) in Arena.Streams(nd)) {
                     ops.Add(new MigrationOp.Seed((uint)(nb.Offset + at), nb.Key, path));
                 }
+                ops.AddRange(next.Begins.Where(b => b.Block == bi));
                 continue;
             }
             matched.Add(oi);

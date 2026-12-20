@@ -201,7 +201,13 @@ public sealed partial class Checker {
         foreach (var input in module.Inputs) {
             declared.Add(input.Name, ("an input visible", input.Span));
         }
-        Once(items, SyntaxKind.Tick, "tick", Tick);
+        Once(items, SyntaxKind.Begin, "begin", s => {
+            if (functions.TryGetValue("begin", out var taken)) {
+                Error("N002", taken.Syntax.Declared!.Value.Span, "'begin' names this module's begin block; names are distinct", Replace(taken.Syntax.Declared!.Value.Span, Fresh("begin")));
+            }
+            module.Begin = Simulated(s, "begin");
+        });
+        Once(items, SyntaxKind.Tick, "tick", s => module.Tick = Simulated(s, "tick"));
         Once(items, SyntaxKind.Migrate, "migrate", Migrate);
         foreach (var pass in items.Where(i => i.Kind == SyntaxKind.Pass)) {
             Pass(pass);
@@ -1249,7 +1255,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
+        foreach (var f in new[] { module.Begin, module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
                 .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code, which reaches raw memory, the host or foreign code", c.Span)))) {
                 if (effect == Effect.Node) {

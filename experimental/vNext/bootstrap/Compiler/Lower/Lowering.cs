@@ -49,8 +49,8 @@ public sealed partial class Lowering {
 
     Module Module() {
         var all = new List<Function>();
-        if (module.Tick is { } tick) {
-            all.Add(Simulation(tick));
+        foreach (var simulated in new[] { module.Tick, module.Begin }.OfType<FunctionSymbol>()) {
+            all.Add(Simulation(simulated));
         }
         foreach (var f in module.Functions) {
             all.Add(Plain(f));
@@ -108,7 +108,7 @@ public sealed partial class Lowering {
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
             b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
         }
-        return b.Finish("tick", Seq<PType>.Empty, Effect.Sim, []);
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []);
     }
 
     /// <summary>migrate(old, new, env) -> u32: every field from the old block into the new one; 0 accepts.</summary>

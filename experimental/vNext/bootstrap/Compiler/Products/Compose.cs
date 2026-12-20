@@ -159,6 +159,10 @@ public static class Composer {
             blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray(), Seq<uint>.Empty));
             end = offset + (uint)m.State.Size;
         }
+        if (world.Node is not null && world.Instances.FirstOrDefault(i => modules[i.Module].Begin != Block.None) is { } begun) {
+            diagnostics.Add("W010", world.Source, begun.Span, $"'{begun.Module}' has a begin, which only a world gives; instance it in a world", new Edit(begun.Span, "", StandIn: true));
+            return null;
+        }
         if (unbound) {
             return null;
         }
@@ -181,11 +185,15 @@ public static class Composer {
                 world.Instances.Select(i => modules[i.Module]).SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });
+        var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
+        if (begins.Length > 0) {
+            plan = plan with { Migrations = new[] { new MigrationEntry(Digest.Zero, begins) } };
+        }
         var all = new Dictionary<Digest, LayoutDescriptor>(layouts);
         foreach (var (d, l) in predecessors.SelectMany(p => p.Layouts)) {
             all[d] = l;
         }
-        var migrations = new List<MigrationEntry>();
+        var migrations = plan.Migrations.ToList();
         var dropped = new List<string>();
         foreach (var old in predecessors.Where(p => p.Plan.ArenaDigest != plan.ArenaDigest).DistinctBy(p => p.Plan.ArenaDigest)) {
             try {
