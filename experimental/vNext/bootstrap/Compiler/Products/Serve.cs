@@ -109,7 +109,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
     readonly Session session = Files.Resume(output);
     // A wake-up always scans all inputs. Only one more scan can be pending.
     readonly BlockingCollection<long> changes = new(1);
-    readonly Dictionary<string, Source> sources = new(StringComparer.Ordinal);
+    Dictionary<string, Source> sources = new(StringComparer.Ordinal);
     string root = "";
 
     static string Ms(double ms) => ms.ToString("0.00", CultureInfo.InvariantCulture);
@@ -129,13 +129,6 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             foreach (var w in watchers) {
                 w.Dispose();
             }
-        }
-    }
-
-    /// <summary>Compiles what is there a few times and throws it away, so the first save meets compiled code, not the JIT.</summary>
-    static void Warm(List<Source> all) {
-        for (var i = 0; i < 30; i++) {
-            new Session().Compile(all, true);
         }
     }
 
@@ -163,18 +156,15 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
                 // Read the whole snapshot before recording any changes. A failed read must leave
                 // edits in the earlier files visible to the next scan.
                 var snapshot = Files.Find(paths).ToDictionary(f => f, f => Files.Read(root, f), StringComparer.Ordinal);
-                foreach (var gone in sources.Keys.Except(snapshot.Keys).ToList()) {
-                    sources.Remove(gone);
-                    changed.Add(gone);
-                }
+                changed.AddRange(sources.Keys.Except(snapshot.Keys));
                 foreach (var (f, now) in snapshot) {
                     if (!sources.TryGetValue(f, out var was) || was.Text != now.Text) {
-                        sources[f] = now;
                         changed.Add(f);
                         var written = File.GetLastWriteTimeUtc(f);
                         saved = written > saved ? written : saved;
                     }
                 }
+                sources = snapshot;
                 return 0;
             });
         } catch (FileNotFoundException) {
@@ -196,18 +186,13 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         var inputs = sources.Values.ToList();
         if (seen == 0) {
             stages.Run("warm", () => {
-                Warm(inputs);
+                for (var i = 0; i < 30; i++) new Session().Compile(inputs, true);
                 return 0;
             });
         }
         var result = session.Compile(inputs, true, stages);
-        foreach (var d in result.Words) {
-            log(d.ToString());
-        }
+        foreach (var d in result.Words.Concat(result.Diagnostics)) log(d.ToString());
         if (!result.Succeeded) {
-            foreach (var d in result.Diagnostics) {
-                log(d.ToString());
-            }
             log($"{names}: {result.Diagnostics.Count} error{(result.Diagnostics.Count == 1 ? "" : "s")}, {stages}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
             return;
         }

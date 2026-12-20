@@ -70,7 +70,8 @@ public sealed partial class ReferencePages {
     List<(Page, Reference, Dictionary<string, List<Page>>)> Read(List<Source> sources, Compiled c) {
         var (names, told) = (new Dictionary<string, List<Page>>(StringComparer.Ordinal), new List<(Page, Reference, Dictionary<string, List<Page>>)>());
         var faces = c.Modules.ToDictionary(m => m.Key, m => (ModuleInterface?)m.Value.Interface, StringComparer.Ordinal);
-        foreach (var top in sources.SelectMany(s => Parser.Parse(s, new Diagnostics()).Root.Nodes)) {
+        var trees = sources.Select(s => Parser.Parse(s, new Diagnostics())).ToList();
+        foreach (var top in trees.SelectMany(t => t.Root.Nodes)) {
             tops.Add(top);
             if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
                 var key = (top.Tree.Source.Path, Checker.NameOf(top, 1)!);
@@ -95,7 +96,7 @@ public sealed partial class ReferencePages {
                 names.GetValueOrDefault(Checker.NameOf(entry, entry.Token(TokenKind.Colon) is null ? 0 : 1)!)?.ForEach(p => p.Entered.Add("run"));
             }
         }
-        foreach (var tree in sources.Select(s => Parser.Parse(s, new Diagnostics()))) {
+        foreach (var tree in trees) {
             Words.Check(tree, faces, new Diagnostics(), (module, name) => told.Add((pages[(tree.Source.Path, module)], name, names)));
         }
         return told;
