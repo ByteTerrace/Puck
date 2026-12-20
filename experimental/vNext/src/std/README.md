@@ -11,13 +11,9 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | [Headings](headings.puck) | `about`, `inverse`, `join`, `turn` and `between` in the plane. A heading is a `unit64x2`: a unit vector and the rotation that leads to it from positive x, so `Vectors.unit` gives one. |
 | `Bits` | Fermat and every-third-block masks, two- and three-way spreading and gathering, leading-bit comparison, spans between marks and power-of-two capacities |
 | `Chance` | `hash2` and `hash3` key signed lattice coordinates by a seed. Give `below`, `between` or `chance` a word from either hash or a tick's `next(sea)` (spec/arithmetic.md §4). |
-<<<<<<< HEAD
 | [Noise](noise.puck) | `value` from −1 to 1 and `slope`, which has the value and how steeply it rises along each axis, in the plane; append `3` for space. The words are `Chance`'s, so a tick and a shader get the same hills: the tick's value is within 6·10⁻⁵ of the exact one and its slopes within 1.2·10⁻⁴, a shader's within 2·10⁻⁶. `at` counts from `cell`: far out a shader gives the eye's cell whole and the rest as a float. Add several for finer ground, each with its own seed. |
-| `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
-=======
 | `Views` | copies, comparisons and order of bytes whose view says how many they are |
 | `Bytes` | the same at bare addresses, and text with a zero behind it, for the modules that take what a system or the launcher gives |
->>>>>>> origin/pair-desktop-4070
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |
 | `Identities` | what a world's name is made of, and the checkpoint and recording that begin with it (`spec/input.md` §1, §2 and §4) |
