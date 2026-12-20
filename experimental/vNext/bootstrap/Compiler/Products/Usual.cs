@@ -141,7 +141,13 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
                 if (p.Type.Kind != Kind.Ptr) {
                     args[i] = shape.First(x => x.Param == i && x.Through is null).Name is var n ? Given(n) : [0];
                 } else if (p.Name.EndsWith("'0", StringComparison.Ordinal) && i + 1 < ps.Count && ps[i + 1].Name == p.Name[..^1] + "1") {
-                    args[i] = [4096 + Take((long)Given(p.Name[..^2] + ".length")[0])];
+                    var stem = p.Name[..^2];
+                    var length = (long)Given(stem + ".length")[0];
+                    var width = shape.FirstOrDefault(x => x.Param == i && x.Through is null && x.Type.Kind == Kind.Ptr)?.Width ?? 1;
+                    var start = Take(length * width);
+                    args[i] = [4096 + start];
+                    // A view of whole numbers that the record describes is filled as described: in order or not, within the bits its values differ in.
+                    if (place.ContainsKey(stem + ".sorted") && at <= bytes.Length) Fill(bytes, start, length * width, (int)Given(stem + ".width")[0], (int)Given(stem + ".span")[0], Given(stem + ".sorted")[0] == 1, values);
                 } else {
                     var through = shape.Where(x => x.Param == i && x.Through is not null).ToList();
                     var start = Take(through.Select(x => (long)x.Through!.Value + x.Type.Kind.Size * x.Type.Lanes).DefaultIfEmpty(16).Max());
@@ -170,7 +176,12 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole * scale, p / w));
             if (i is Loop) loops.Add((part / whole, p / w));
         }
-        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules).Time(call, false), calls, replayed, written, null);
+            var mine = Rewrite.All(fn.Body).ToHashSet(ReferenceEqualityComparer.Instance);
+        var seen = again.Seen.Where(s => mine.Contains(s.Key)).ToList();
+        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules).Time(call, false), calls, replayed, written, null) {
+            Asks = seen.Where(s => s.Key is If { Answers: not Answers.Mostly }).GroupBy(s => s.Key.Mark.At).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
+            Turned = seen.Where(s => s.Key is Loop).GroupBy(s => s.Key.Mark.At).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
+        };
     }
 
     /// <summary>A function's price by the calls that the worlds make: alone, and with the arguments that its callers write in written into it.</summary>
@@ -272,6 +283,17 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         return m;
     }
 
+    /// <summary>Fills a view of whole numbers of <paramref name="width"/> bytes: ascending within <paramref name="span"/> bits if it came sorted, else drawn within them.</summary>
+    static void Fill(byte[] bytes, long start, long length, int width, int span, bool sorted, string seed) {
+        var count = Math.Min(length / Math.Max(width, 1), (bytes.Length - start) / Math.Max(width, 1));
+        var top = span >= 64 ? ulong.MaxValue : (1UL << span) - 1;
+        var random = Pcg32.Seed(Seed(seed), 2);
+        for (var k = 0L; k < count; k++) {
+            var v = sorted ? (ulong)((System.UInt128)top * (ulong)k / (ulong)Math.Max(count - 1, 1)) : ((ulong)random.Next() << 32 | random.Next()) & top;
+            for (var b = 0; b < width; b++) bytes[start + k * width + b] = (byte)(v >> (8 * b));
+        }
+    }
+
     /// <summary>Writes a value of <paramref name="t"/> lane by lane, little-endian, as the interpreter reads it.</summary>
     static void Poke(byte[] bytes, long at, PType t, BigInteger[] lanes) {
         var size = t.Kind.Size;
@@ -300,7 +322,39 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// <param name="Replayed">The calls that ran; a tuple whose views do not fit the interpreter's memory does not.</param>
     /// <param name="Written">Names of the record's arguments that the block writes into its call, so that the copy does not take them.</param>
     public sealed record Replay(IReadOnlyList<(double Block, double Calls)> Questions, IReadOnlyList<(double Block, double Calls)> Loops, ulong Usual, ulong Calls,
-        ulong Replayed, IReadOnlyList<string> Written, string? Why);
+        ulong Replayed, IReadOnlyList<string> Written, string? Why) {
+        /// <summary>Each question of the called function's own code, by source position: the calls in which it held and in which it was asked, weighed.</summary>
+        public IReadOnlyDictionary<int, (double Held, double Asked)> Asks { get; init; } = new Dictionary<int, (double, double)>();
+        /// <summary>Each loop of the called function's own code, by source position: its turns and its runs, weighed.</summary>
+        public IReadOnlyDictionary<int, (double Turns, double Runs)> Turned { get; init; } = new Dictionary<int, (double, double)>();
+    }
+
+    /// <summary>
+    /// Where a replay of the recorded calls parts from the run that recorded them, for <paramref name="function"/> of <paramref name="module"/>, both
+    /// compiled as <see cref="CallRecords.Compiled"/> compiles them: a question that one asks and the other never does, a question whose share differs by
+    /// more than 0.2, or a loop whose turns differ by more than a quarter (and one turn). Questions the run asked fewer than 20 times are not judged on
+    /// their share. Empty when the replay is faithful.
+    /// </summary>
+    public static IReadOnlyList<string> Departures(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, CallRecords.Pool pool, ISet<string> standard) {
+        var linked = Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir);
+        var replay = Replayed(CallRecords.Compiled(linked, [function], standard), function, modules, pool.Names, pool.Tuples);
+        if (replay.Why is { } why) return [$"it is not run again: {why}"];
+        var said = new List<string>();
+        var calls = Math.Max(replay.Replayed, 1);
+        foreach (var (at, (held, asked)) in pool.Asks) {
+            var (h, a) = replay.Asks.GetValueOrDefault(at);
+            if (asked == 0 && a > 0) said.Add($"the question at {at} is never asked in the run, and {a / calls:0.00} times a call in the replay");
+            else if (asked >= 20 && a == 0) said.Add($"the question at {at} is asked {asked} times in the run and never in the replay");
+            else if (asked >= 20 && Math.Abs((double)held / asked - h / a) > 0.2) said.Add($"the question at {at} holds in {(double)held / asked:0.00} of the run and {h / a:0.00} of the replay");
+        }
+        foreach (var (at, (turns, runs)) in pool.Loops) {
+            var (t, r) = replay.Turned.GetValueOrDefault(at);
+            if (runs == 0 && r > 0) said.Add($"the loop at {at} never runs in the run, and runs in the replay");
+            else if (runs >= 20 && r == 0) said.Add($"the loop at {at} runs {runs} times in the run and never in the replay");
+            else if (runs >= 20 && Math.Abs((double)turns / runs - t / r) > Math.Max(1, (double)turns / runs / 4)) said.Add($"the loop at {at} turns {(double)turns / runs:0.0} times in the run and {t / r:0.0} in the replay");
+        }
+        return said;
+    }
 
     /// <summary>Rebuilds a module with <paramref name="f"/> applied to each instruction, which it sees as it was, before its regions are rebuilt.</summary>
     static Module Mapped(Module m, Func<Instr, Instr> f) {
