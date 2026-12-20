@@ -2017,7 +2017,8 @@ public sealed partial class Checker {
                     return null;
                 }
                 string? One(Span of) => Text(of) is var text && text.All(char.IsAsciiDigit) ? text : System.Text.RegularExpressions.Regex.IsMatch(text, @"^[\w.]+(\[\w+\])?$") ? $"{wide}({text})" : null;
-                return One(left) is { } x && One(right) is { } y ? $"{x} {Text(new Span(left.End, right.Start)).Trim()} {y}" : null;
+                // Lanes and folded steps pass one span for both sides; then there are no two operands to write.
+                return left.End <= right.Start && One(left) is { } x && One(right) is { } y ? $"{x} {(op == Arith.Add ? "+" : op == Arith.Sub ? "-" : "*")} {y}" : null;
             }
         }
         if (exact.Within(full)) {
