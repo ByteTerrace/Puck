@@ -9,9 +9,11 @@ public sealed partial class Checker {
 
     // ---- the blocks that hold code
 
+    /// <summary>The functions whose bodies are read: a constant that calls one has it read before the others.</summary>
+    readonly HashSet<FunctionSymbol> read = [];
+
     void Function(FunctionSymbol f) {
-        var body = f.Syntax.Child(SyntaxKind.Block);
-        if (body is { } b) {
+        if (f.Syntax.Child(SyntaxKind.Block) is { } b && read.Add(f)) {
             Code(f, b, Where.Function);
         }
     }

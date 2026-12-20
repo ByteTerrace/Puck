@@ -12,7 +12,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed class Unroll {
     /// <summary>The turns that are written out, and the operations they may come to together.</summary>
-    const int Turns = 8, Written = 96;
+    const int Turns = 12, Written = 96;
     /// <summary>The operations of a turn that is taken twice, and the turns from which that is worth a second copy.</summary>
     const int Short = 16, Many = 16;
 
