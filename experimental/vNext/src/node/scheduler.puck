@@ -320,6 +320,19 @@ fn report_tick(host: Host, w: &World, plan: [u8; 32], good: bool, t: u64) {
   write_report(host = host, w = &w, plan = plan, outcome = text_of(w = &outcome))
 }
 
+// What a switch cut or held, a line for each field.
+fn log_notes(host: Host, w: &World) {
+  let r = stack(Texts.Cursor)
+  r.rest = w.candidate.reason[0..min(w.candidate.reason_length, 256)]
+  while length(r.rest) > 0 bound 257 else { return } {
+    let line = Texts.until(r = &r, stop = 10) else {
+      log_world(host = host, w = &w, text = r.rest)
+      return
+    }
+    log_world(host = host, w = &w, text = line)
+  }
+}
+
 // world <family> <the start of its id>: <text>
 fn log_world(host: Host, w: &World, text: [u8]) {
   let line = stack(Texts.Writer)
@@ -908,7 +921,10 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
     )
     w.candidate.reason_length = min(env.length, 256)
   }
-  if done { done = valid_state(g = &b) and shadows(g = &b) }
+  if done and not (valid_state(g = &b) and shadows(g = &b)) {
+    done = false
+    w.candidate.reason_length = 0
+  }
   w.candidate.at = t
   if not done {
     if not shadows(g = &a) {
@@ -1046,6 +1062,7 @@ fn collect(host: Host, node: &State, w: &World) {
     let good = w.candidate.state == .switched
     if good { w.accepted = w.candidate.at }
     report_tick(host = host, w = &w, plan = g.plan, good = good, t = w.candidate.at)
+    if good { log_notes(host = host, w = &w) }
     if not good { discard(host = host, node = &node, w = &w, g = &g) }
     w.candidate.state = .none
   }
@@ -1927,6 +1944,8 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     }
     let woken = host.wait(word = address(node.work), expected = rung, timeout = pause)
   }
+  // What the last tick switched is said before the end.
+  for i in 0..worlds_most { collect(host = host, node = &node, w = &node.worlds[i]) }
   let done = add(u32, address(node.ended), 1)
   ring_ticks(host = host, node = &node)
   return 0

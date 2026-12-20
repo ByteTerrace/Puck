@@ -132,7 +132,9 @@ by matching each new instance and field to its old key, directly or through `was
   its default from the first plan that adds it to that save. Record dropped blocks and field paths
   once in `Derive.Result.Dropped`. Retire removed fields’ keys that no field has
   again, except in `_world` (`LAY07`).
-- Carry a range into any containing range. Narrowing requires an authored migration (`LAY08`).
+- Carry a range into any containing range. Narrowing it or shortening an array requires an authored migration
+  (`LAY08`). Under `puckc run` a number goes to the nearest end of its range instead, an array keeps its
+  first elements, and the log says what that changed ([hold and gone](plan.md#6-migration-programs)).
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
   to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - A seat that changes type starts empty.

@@ -99,6 +99,9 @@ public static class Files {
         try {
             File.WriteAllBytes(part, bytes);
             File.Move(part, path, true);
+        } catch (UnauthorizedAccessException e) {
+            File.Delete(part);
+            throw new IOException($"cannot write {path}, which another program may hold: {e.Message}", e);
         } catch {
             File.Delete(part);
             throw;
@@ -106,7 +109,8 @@ public static class Files {
     }
 
     internal static void Program(string path, byte[] bytes, bool unix) {
-        Whole(path, bytes);
+        // Windows may still look through one that ran a moment ago, and then nobody can replace it.
+        if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) Whole(path, bytes);
         if (unix && !OperatingSystem.IsWindows()) {
             File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
         }

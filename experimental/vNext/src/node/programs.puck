@@ -8,6 +8,7 @@ import Wholes
 /// What an op does.
 export enum Act: u32 {
   none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
+  hold = 12 gone = 13
 }
 
 /// An op. What its act has no use for is zero.
@@ -20,16 +21,20 @@ export struct Op {
   wide: u32            /// and after
   rest: u32            // zero in the bytes too
   stride: u32          /// from handle to handle
-  limit: u32           /// how many slots the pool has now
+  limit: u32           /// how many slots the pool has now, or elements the array
   number: u64          /// what the old arena has where the next ops are not skipped
-  bytes: [u8]          /// what a put writes
+  bytes: [u8]          /// what a put writes, or an element that is gone began as
+  signed: bool         /// whether the numbers that are held have a sign
+  whole: bool          /// and whether they are whole
+  low: [u8] high: [u8]    /// the ends that they are held at
+  within: [u8]         /// those as their author reads them
   ops: u32             /// how many ops an unless skips, or a repeat runs again
   turns: u64           /// how many more times the op runs in the repeat it stands in
   under: u32           // how many more ops stand in that repeat
   from_step: u32       /// how far each turn goes on in the old arena
   to_step: u32         /// and in the new one
   block: u32           /// whose `migrate` a call runs, or which begins
-  instance: [u8] path: [u8]    /// whose stream is seeded, and which field it is
+  instance: [u8] path: [u8]    /// whose stream is seeded, and which field it is; the path alone of what is held or gone
 }
 
 /// Reads the next op.
@@ -93,6 +98,26 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.under = op.ops
       op.turns = u64(sat(op.count - 1))
     }
+    hold {
+      op.to = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+      op.narrow = Reader.byte(r = &r)
+      let flags = Reader.byte(r = &r)
+      op.signed = flags & 1 != 0
+      op.whole = flags & 2 != 0
+      Reader.skip(r = &r, count = 2)
+      op.low = Reader.take(r = &r, count = u64(op.narrow))
+      op.high = Reader.take(r = &r, count = u64(op.narrow))
+      op.path = Reader.string(r = &r)
+      op.within = Reader.string(r = &r)
+    }
+    gone {
+      op.from = Reader.word(r = &r)
+      op.count = Reader.word(r = &r)
+      op.limit = Reader.word(r = &r)
+      op.path = Reader.string(r = &r)
+      op.bytes = Reader.take(r = &r, count = u64(Reader.word(r = &r)))
+    }
     call {
       op.block = Reader.word(r = &r)
       op.from = Reader.word(r = &r)
@@ -126,6 +151,11 @@ export fn writes(op: &Op, arena: u32) -> bool {
     unless { return op.ops > 0 and (count == 1 or count == 2 or count == 4 or count == 8) }
     put { return sat(to + length(op.bytes)) <= u64(arena) }
     repeat { return op.count > 0 and op.ops > 0 }
+    hold {
+      let n = op.narrow
+      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16) and sat(to + count * u64(n)) <= u64(arena)
+    }
+    gone { return length(op.bytes) > 0 }
   }
 }
 
@@ -141,10 +171,11 @@ export fn reads(program: [u8], arena: u32) -> bool {
       copy, call { bytes = u64(op.count) }
       sext, zext { bytes = wrap(u64(op.count) * u64(op.narrow)) }
       shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
-      none, nullh, seed, begin, put, repeat { }
+      gone { bytes = sat(u64(op.count) * length(op.bytes)) }
+      none, nullh, seed, begin, put, repeat, hold { }
       unless { bytes = u64(op.count) }
     }
-    if wrap(u64(op.from) + op.turns * u64(op.from_step) + bytes) > u64(arena) { return false }
+    if sat(wrap(u64(op.from) + op.turns * u64(op.from_step)) + bytes) > u64(arena) { return false }
   }
   return not r.cut
 }

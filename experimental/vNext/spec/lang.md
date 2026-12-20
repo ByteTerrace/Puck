@@ -60,6 +60,9 @@ so assign what you work out anew, as in `area = old.w * old.h`, and what nothing
 The rest keeps its derived value or its default. Assign a field without arrays at most once, and
 write array elements in place. Match old enums by their old names.
 
+`puckc run` also takes a narrower range and a shorter array, and says what it held or cut. For a world
+that others play, `compose` asks for a migrate that says it.
+
 A new unit alone changes no layout, so it takes a new name: `cm: fixed64 = 0 from m` with `cm = old.m * 100`.
 
 ## 3. Ports

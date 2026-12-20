@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 
 namespace Puck.Formats;
 
@@ -17,6 +18,16 @@ public abstract record MigrationOp {
     public sealed record Put(uint To, Seq<byte> Bytes) : MigrationOp;
     /// <summary>The next ops run so many times, each time a stride further in both arenas: an array's elements. None of them is another repeat.</summary>
     public sealed record Repeat(uint Count, uint FromStride, uint ToStride, uint Ops) : MigrationOp;
+    /// <summary>Numbers of the new arena that lie outside their range go to its nearest end, and the node says how many of which field did.</summary>
+    public sealed record Hold(uint To, uint Count, Kind Kind, Bounds Within, string Path) : MigrationOp {
+        public bool Whole => Kind.IsInt;
+        public bool Signed => Kind.IsFixed || Int.Signed(Kind);
+    }
+    /// <summary>The node says how many of an array's elements that have no place now were other than they began. It changes nothing.</summary>
+    public sealed record Gone(uint From, uint Count, uint Kept, string Path, Seq<byte> Began) : MigrationOp;
+
+    /// <summary>Whether a program cuts or holds what an author plays, which no release does to its players.</summary>
+    public static bool Cuts(Seq<MigrationOp> program) => program.Any(op => op is Hold or Gone);
 
     public static void Write(ByteWriter w, Seq<MigrationOp> program) {
         w.U32(program.Count);
@@ -30,6 +41,12 @@ public abstract record MigrationOp {
                 case Unless u: w.U8(9).Zeros(3).U32(u.From).U32(u.Size).U64(u.Number).U32(u.Skip); break;
                 case Put p: w.U8(10).Zeros(3).U32(p.To).U32(p.Bytes.Count).Bytes(p.Bytes.ToArray()); break;
                 case Repeat a: w.U8(11).Zeros(3).U32(a.Count).U32(a.FromStride).U32(a.ToStride).U32(a.Ops); break;
+                case Hold h:
+                    w.U8(12).Zeros(3).U32(h.To).U32(h.Count).U8(h.Kind.Size).U8((h.Signed ? 1 : 0) | (h.Whole ? 2 : 0)).U8((int)h.Kind).U8(0);
+                    h.Within.Write(w, h.Kind);
+                    w.Str(h.Path).Str($"{Bounds.Spell(h.Kind, h.Within.Low)}..={Bounds.Spell(h.Kind, h.Within.High)}");
+                    break;
+                case Gone g: w.U8(13).Zeros(3).U32(g.From).U32(g.Count).U32(g.Kept).Str(g.Path).U32(g.Began.Count).Bytes(g.Began.ToArray()); break;
                 case Begin b: w.U8(8).Zeros(3).U32(b.Block).U32(b.Ordinal); break;
                 case Call c: w.U8(7).Zeros(3).U32(c.Block).U32(c.OldOffset).U32(c.OldSize); break;
             }
@@ -54,10 +71,22 @@ public abstract record MigrationOp {
                 10 => new Put(r.U32("put to"), r.Bytes(checked((int)Math.Min(r.U32("put length"), int.MaxValue)), "put bytes").ToArray()),
                 11 => new Repeat(r.U32("repeat count"), r.U32("repeat from stride"), r.U32("repeat to stride"), r.U32("repeat ops")),
                 8 => new Begin(r.U32("begin block"), r.U32("begin ordinal")),
+                12 => ReadHold(ref r),
+                13 => new Gone(r.U32("gone from"), r.U32("gone count"), r.U32("gone kept"), r.Str("gone path", "PLN11"), r.Bytes(checked((int)Math.Min(r.U32("gone length"), int.MaxValue)), "gone bytes").ToArray()),
                 _ => throw new Refusal("PLN11", $"migration op {i} is {code}, which is not an op or has bytes outside an arena; recompose the plan"),
             });
         }
         return ops.ToArray();
+    }
+
+    static Hold ReadHold(ref ByteReader r) {
+        var (to, count, size, flags, kind) = (r.U32("hold to"), r.U32("hold count"), r.U8("hold size"), r.U8("hold flags"), (Kind)r.U8("hold kind"));
+        r.Zeros(1, "hold's reserved byte", "PLN11");
+        Require.That(Enum.IsDefined(kind) && (kind.IsInt || kind.IsFixed), "PLN11", $"a number of kind {kind} has no range");
+        var h = new Hold(to, count, kind, Bounds.Read(ref r, kind), r.Str("hold path", "PLN11"));
+        var said = r.Str("hold range", "PLN11");
+        Require.That(size == kind.Size && flags == ((h.Signed ? 1 : 0) | (h.Whole ? 2 : 0)) && said.Length > 0, "PLN11", "a hold's numbers are not those of its kind");
+        return h;
     }
 
     static Extend ReadExtend(ref ByteReader r, bool signed) {
@@ -85,6 +114,8 @@ public abstract record MigrationOp {
                 Unless u => u.Size is 1 or 2 or 4 or 8 && Holds(u.Skip),
                 Put p => Within(p.To, (ulong)p.Bytes.Count),
                 Repeat a => i >= repeats && a.Count > 0 && Holds(a.Ops),
+                Hold h => Within(h.To, (ulong)h.Count * (ulong)h.Kind.Size),
+                Gone g => g.Began.Count > 0,
                 _ => false,
             };
             Require.That(ok, "PLN11", $"migration op {i} is {op}, which is not an op or has bytes outside an arena; recompose the plan");
@@ -176,6 +207,7 @@ public static class Arena {
                 case MigrationOp.Repeat a: (repeats, reach) = (i + 1 + (int)a.Ops, (ulong)(a.Count - 1) * a.FromStride); break;
                 case MigrationOp.Shrink s: In(old, s.Pool, 8 * ((s.OldCapacity + 63UL) / 64)); break;
                 case MigrationOp.Call c: In(old, c.OldOffset, c.OldSize); break;
+                case MigrationOp.Gone g: In(old, g.From + reach, (ulong)g.Count * (ulong)g.Began.Count); break;
             }
         }
         var arena = Defaults(next, layouts);
@@ -213,6 +245,13 @@ public static class Arena {
                         var dst = arena.AsSpan((int)(e.To + i * e.ToSize) + to, e.ToSize);
                         src.CopyTo(dst);
                         dst[e.FromSize..].Fill(e.Signed && src[^1] >= 0x80 ? (byte)0xFF : (byte)0);  // little-endian: the sign is in the last byte
+                    }
+                    break;
+                case MigrationOp.Hold h:
+                    for (var i = 0; i < h.Count; i++) {
+                        var lane = arena.AsSpan((int)h.To + to + (i * h.Kind.Size), h.Kind.Size);
+                        var n = BigInteger.Clamp(new BigInteger(lane, !h.Signed), h.Within.Low, h.Within.High);
+                        for (var k = 0; k < lane.Length; k++) lane[k] = (byte)((n >> (8 * k)) & 255);
                     }
                     break;
                 case MigrationOp.Shrink s:
@@ -269,7 +308,8 @@ public static class Derive {
         }
     }
 
-    public static Result Program(Plan old, Plan next, Func<Digest, LayoutDescriptor> layouts) {
+    /// <param name="cuts">Whether what is smaller now is cut, as where authors play their own world.</param>
+    public static Result Program(Plan old, Plan next, Func<Digest, LayoutDescriptor> layouts, bool cuts = false) {
         var ops = new List<MigrationOp>();
         var dropped = new List<string>();
         var matched = new HashSet<int>();
@@ -293,7 +333,7 @@ public static class Derive {
                 continue;
             }
             var od = layouts(ob.Layout);
-            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0);
+            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0) { Cuts = cuts && nb.Migrate == Block.None, Begins = (od.Defaults, (int)ob.Offset) };
             // The world block's fields are the composer's, one per seat, port and prev copy: one that is gone is dropped.
             var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
@@ -324,6 +364,9 @@ public static class Derive {
     sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule, bool world) {
         /// <summary>The fields whose default stays until the instance's migrate assigns them.</summary>
         public HashSet<string> Open { get; } = [];
+        public bool Cuts { get; init; }
+        /// <summary>What the place that is looked at began as, and where in the old arena that stands.</summary>
+        public (Seq<byte> Bytes, int At) Begins { get; set; } = (Seq<byte>.Empty, 0);
         readonly List<(string Pool, uint Limit)> shrunk = [];
 
         static string Join(string path, string key) => path.Length == 0 ? key : $"{path}/{key}";
@@ -413,6 +456,18 @@ public static class Derive {
                 return;
             }
             switch (o, n) {
+                case (ArrayType oa, ArrayType na) when Cuts && na.Count < oa.Count: {
+                    Value(oa with { Count = na.Count }, oAt, n, nAt, path, dropped);
+                    var (size, align) = Measure.Of(oa.Element, rule);
+                    var stride = Measure.Round(size, align);
+                    byte[] Began(int i) => [.. Enumerable.Range(oAt + (i * stride) - Begins.At, stride).Select(at => at < Begins.Bytes.Count ? Begins.Bytes[at] : (byte)0)];
+                    for (int i = na.Count, next; i < oa.Count; i = next) {
+                        var began = Began(i);
+                        for (next = i + 1; next < oa.Count && began.SequenceEqual(Began(next)); next++) { }
+                        ops.Add(new MigrationOp.Gone((uint)(oAt + (i * stride)), (uint)(next - i), (uint)na.Count, $"{instance}/{path}", began));
+                    }
+                    return;
+                }
                 case (not EnumType { Optional: true }, EnumType { Optional: true } maybe): {
                     // What was always there is there, over what a value begins as.
                     var (size, _, room) = Measure.Named(maybe, rule);
@@ -439,7 +494,7 @@ public static class Derive {
                 }
                 case (ScalarType or EnumType { Set: true }, ScalarType or EnumType { Set: true }) when Numbers(o, oAt, n, nAt, 1, path):
                     return;
-                case (ArrayType { Element: EnumType { Set: true } or ScalarType } oa, ArrayType { Element: EnumType { Set: true } or ScalarType } na) when na.Count >= oa.Count && (oa.Element, na.Element) is not (ScalarType, ScalarType)
+                case (ArrayType { Element: EnumType { Set: true } or ScalarType } oa, ArrayType { Element: EnumType { Set: true } or ScalarType } na) when na.Count >= oa.Count
                     && Numbers(oa.Element, oAt, na.Element, nAt, oa.Count, path):
                     return;
                 case (VecType ov, VecType nv) when ov.Count == nv.Count && Numbers(ov.Lane, oAt, nv.Lane, nAt, ov.Count, path):
@@ -550,7 +605,10 @@ public static class Derive {
                 becomes.Start.ToArray().CopyTo(all, nRoom);
                 ops.Add(new MigrationOp.Put((uint)nAt, all));
                 if (was.Of is { } held && becomes.Of is { } holds && !becomes.Bare.Contains(was.Key)) {
+                    var around = Begins;
+                    Begins = (was.Start, oAt + oRoom);
                     Value(held, oAt + oRoom, holds, nAt + nRoom, n.Optional ? path : Join(path, becomes.Key), dropped);
+                    Begins = around;
                 }
                 ops[start] = new MigrationOp.Unless((uint)oAt, (uint)bytes, bytes == 8 ? number : number & ((1UL << (8 * bytes)) - 1), (uint)(ops.Count - start - 1));
             }
@@ -563,12 +621,14 @@ public static class Derive {
         bool Numbers(LType o, int oAt, LType n, int nAt, int count, string path) {
             static Kind Whole(LType t) => t is EnumType e ? e.Whole : ((ScalarType)t).Kind;
             var (from, to) = (Whole(o), Whole(n));
-            if (n is ScalarType { Limits: { } limits } && !limits.Contains((o as ScalarType)?.Limits ?? Bounds.Full(from))) return false;
+            var within = n is ScalarType { Limits: { } limits } && !limits.Contains((o as ScalarType)?.Limits ?? Bounds.Full(from)) ? limits : null;
+            if (within is not null && !(Cuts && o is ScalarType)) return false;
             var widens = Widening(from, to);
             if ((o is EnumType a && n is EnumType b && (!Renamed(a, b, path) || a.Set != b.Set)) || (from != to && widens is null)) {
                 return false;
             }
             ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * to.Size)));
+            if (within is not null) ops.Add(new MigrationOp.Hold((uint)nAt, (uint)count, to, within, $"{instance}/{path}"));
             return true;
         }
 
