@@ -163,6 +163,9 @@ public sealed partial class Checker {
                 module.Declarations.Add(s.TextOf(n), s);
             }
         }
+        if (module.Declarations.GetValueOrDefault("State") is { Tree: not null } named && module.Syntax.Child(SyntaxKind.State) is not null) {
+            Error("N002", named.Declared!.Value.Span, "State is what this module keeps in its state block, for others that ask it too; give the struct another name", Replace(named.Declared!.Value.Span, "State2"));
+        }
         foreach (var s in items.Where(i => i.Kind == SyntaxKind.Constant)) {
             if (s.Declared is { } n && Declare(s.TextOf(n), "a constant", n.Span)) {
                 constants.Add(s.TextOf(n), s);
@@ -334,12 +337,16 @@ public sealed partial class Checker {
         if (m.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is not { } value || type.IsBroken) {
             return null;
         }
-        if (type.InPlace || type.Held is null && type is not Ty.Record) {
+        if (type.InPlace || type.Held is null && type is not (Ty.Record or Ty.Enum)) {
             Error("A004", value.Span, type.InPlace ? $"{type} holds an array or a stream, which begins as its elements do" : $"{type} names memory, which no default has", Stand(new Span(m.Nodes[0].Span.End, value.Span.End), ""));
             return null;
         }
         return ConstantExpression(value, type, $"the default of '{name}'") is { Type.IsUnknown: false } known ? new Seq<Seq<UInt128>>(Constants(known, type)) : null;
     }
+
+    /// <summary>The earlier names with empty brackets behind them.</summary>
+    Seq<string> BareNames(Syntax item) => item.Child(SyntaxKind.Lineage) is { } l
+        ? l.All(SyntaxKind.Name).Where(x => x.Text.Length > 0 && Text(new Span(x.Span.End, l.Span.End)).TrimStart().StartsWith('(')).Select(x => x.Text).ToArray() : Seq<string>.Empty;
 
     static Seq<string> EarlierNames(Syntax item) => item.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : Seq<string>.Empty;
 
@@ -456,7 +463,10 @@ public sealed partial class Checker {
                 Gone(v, text);
                 continue;
             }
-            if (v.Nodes.Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is { } number) {
+            var value = new Ty.Value(text, values.Count, EarlierNames(v)) { Bare = BareNames(v) };
+            if (v.Nodes.Where(x => IsType(x.Kind)).Select(x => (Syntax?)x).FirstOrDefault() is { } typed) {
+                value = Holding(value, v, typed, name);
+            } else if (v.Nodes.Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is { } number) {
                 Error("T028", number.Span, $"the names of '{name}' have no numbers; where something outside gives them, say their type, 'enum {name}: u32'", Stand(new Span(n.End, number.Span.End), ""));
             }
             if (values.Any(x => x.Name == text)) {
@@ -465,7 +475,7 @@ public sealed partial class Checker {
                 Error("T010", n.Span, $"enum '{name}' has more than 256 names", Stand(v.Span, ""));
                 break;
             } else {
-                values.Add(new Ty.Value(text, values.Count, EarlierNames(v)));
+                values.Add(value);
             }
         }
         if (values.Count == 0) {
@@ -474,6 +484,21 @@ public sealed partial class Checker {
         }
         Lineages(s, SyntaxKind.EnumValue, values.Select(v => v.Name), "a value");
         return new Ty.Enum(name, PType.Of(Kind.U8), false, values.ToArray(), Seq<Ty.Value>.Empty, "");
+    }
+
+    /// <summary>A name with what it holds, <c>deck(u8 in 0..4 = 1)</c>: one value of a kind that state can have.</summary>
+    Ty.Value Holding(Ty.Value value, Syntax v, Syntax typed, string name) {
+        var of = Stored(typed, field: true);
+        if (of.IsBroken) {
+            return value;
+        }
+        if (of.InPlace || of.HoldsView || of.IsPlace || of is Ty.Maybe || of.Parts.Any(l => l.IsFloat || l.Kind is Kind.Ptr or Kind.Snorm16)) {
+            Error("T039", typed.Span, $"'{value.Name}' holds one value of a kind that state can have, a number, a vector, a bool, an enum or a struct of them, and this is {of}", Stand(typed.Span, "u32"));
+            return value;
+        }
+        var given = v.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
+        var start = given is { } g && ConstantExpression(g, of, $"what '{value.Name}' begins with") is { Type.IsUnknown: false } known ? new Seq<Seq<UInt128>>(Constants(known, of)) : of.Starts.ToArray();
+        return value with { Of = of, Start = start, Begins = given is not null || of.Begins };
     }
 
     /// <summary>A name that an enum no longer has: what holds it has to be something.</summary>
@@ -493,9 +518,6 @@ public sealed partial class Checker {
             module.Types[name] = made.Homed(module.Name);
         }
         if (module.Syntax.Child(SyntaxKind.State) is { Exported: true } block && OwnState() is { IsBroken: false } state) {
-            if (module.Declarations.ContainsKey("State")) {
-                Error("N002", block.Span, "a struct is named State, and so is the state that this module exports", Stand(block.Operator!.Value.Span, ""));
-            }
             foreach (var f in block.All(SyntaxKind.Field).Where(f => f.Nodes.Count > 0)) {
                 Rests(Quiet().Stored(f.Nodes[0], field: true), f.Nodes[0].Span, "state is exported, and its field");
             }
@@ -736,9 +758,10 @@ public sealed partial class Checker {
     public static Kind[]? Crossing(Ty type) => type switch {
         Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
         Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
-        Ty.Maybe { Of: Ty.Record { InPlace: false, HoldsView: false } r } => Crossing(r) is { } parts ? [.. parts, Kind.Bool] : null,
+        Ty.Maybe { Of: Ty.Record { InPlace: false, HoldsView: false } or Ty.Enum { Holds: true } } m => Crossing(m.Of) is { } parts ? [.. parts, Kind.Bool] : null,
         Ty.Record { InPlace: false, HoldsView: false } r => r.Members.Select(m => Crossing(m.Type)).ToList() is var all && all.Any(p => p is null) ? null : [.. all.SelectMany(p => p!)],
         Ty.Maybe { Of.Held: { } t } when AbiOf(t) is { } k and not Kind.Float32 => [.. Enumerable.Repeat(k, t.Lanes), Kind.Bool],
+        Ty.Enum { Holds: true } e => [.. e.WordTypes.Select(w => AbiOf(w)!.Value)],
         Ty.Plain { Type: { IsVector: true } v } when AbiOf(v) is { } lane => [.. Enumerable.Repeat(lane, v.Lanes)],
         _ => AbiOf(type) is { } single ? [single] : null,
     };
@@ -1070,11 +1093,17 @@ public sealed partial class Checker {
         if (type is Ty.Record r) {
             return new Build(r, r.Members.Select(m => Rebuilt(m.Type, numbers)).ToArray());
         }
+        if (type is Ty.Enum { Holds: true } e) {
+            return Worded(e, [.. e.WordTypes.Select(_ => numbers.Dequeue())]);
+        }
         var held = type.Held!;
         var lanes = Enumerable.Range(0, held.Lanes).Select(_ => numbers.Dequeue()).ToArray();
         var literal = new Literal(type, lanes);
         return held.IsFloat || held.Kind == Kind.Bool ? literal : literal with { Range = lanes.Select(v => Range.Exactly(Literals.Value(held.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
+
+    /// <summary>A value of an enum that holds something, from its words: one number, or several in a row.</summary>
+    static Expr Worded(Ty.Enum e, UInt128[] words) => words.Length == 1 ? new Literal(e, words) { Range = Range.Exactly(words[0]) } : new Build(e, words.Select(w => (Expr)new Literal(Ty.U64, new[] { w }) { Range = Range.Exactly(w) }).ToArray());
 
     /// <summary>The name that stands for a number in <c>[for k in 0..12 { ... }]</c>, and the number it is now.</summary>
     (string Name, BigInteger Now)? counting;
@@ -1125,7 +1154,7 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.InPlace => "0",
-        Ty.Enum e => $".{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
+        Ty.Enum e => (e.Values.FirstOrDefault(v => v.Of is null && v.Number.IsZero) ?? e.Values.FirstOrDefault(v => v.Of is null) ?? e.Values[0]) is var v ? $".{v.Name}{(v.Of is null ? "" : $"({Zero(v.Of)})")}" : "",
         Ty.Maybe => "none",
         Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
@@ -1222,6 +1251,7 @@ public sealed partial class Checker {
     /// <summary>A constant value's lanes, leaf by leaf.</summary>
     static Seq<UInt128>[] Constants(Expr value, Ty type) => value switch {
         Literal { Type.IsUnknown: false } l => [l.Lanes],
+        Build { Type: Ty.Enum } b => [.. b.Parts.Select(p => ((Literal)p).Lanes)],
         Build { Type: Ty.Record r } b => [.. b.Parts.Zip(r.Members, (p, m) => Constants(p, m.Type)).SelectMany(x => x)],
         _ => [.. type.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]))],
     };
@@ -1242,7 +1272,7 @@ public sealed partial class Checker {
                 for (var i = 0; i < r.Members.Count; i++) {
                     var (member, from) = (r.Members[i], at + offsets[i]);
                     if (member.Start is { } start && member.Type is not Ty.Record) {
-                        Put(member.Type.Held!, start[0], from);
+                        Ty.Image(member.Type, start).CopyTo(image, from);
                     } else {
                         Begin(member.Start is { } given ? Said((Ty.Record)member.Type, new(given)) : member.Type, from);
                     }
@@ -1251,37 +1281,21 @@ public sealed partial class Checker {
         }
         // A struct that begins as the member which holds it says.
         static Ty.Record Said(Ty.Record r, Queue<Seq<UInt128>> given) => r with {
-            Members = r.Members.Select(m => m.Type is Ty.Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = new Seq<UInt128>[] { given.Dequeue() } }).ToArray(),
+            Members = r.Members.Select(m => m.Type is Ty.Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = m.Type.Leaves.Select(_ => given.Dequeue()).ToArray() }).ToArray(),
         };
-        // A value that the state block writes out, from its leaves.
-        void Write(Ty type, Queue<Seq<UInt128>> leaves, int at) {
-            if (type is not Ty.Record r) {
-                Put(type.Held!, leaves.Dequeue(), at);
-                return;
-            }
-            var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
-            for (var i = 0; i < r.Members.Count; i++) {
-                Write(r.Members[i].Type, leaves, at + offsets[i]);
-            }
-        }
-        void Put(PType leaf, Seq<UInt128> lanes, int at) {
-            for (var lane = 0; lane < leaf.Lanes; lane++) {
-                BitConverter.GetBytes(lanes[lane]).AsSpan(0, leaf.Width / 8).CopyTo(image.AsSpan(at + (lane * leaf.Width / 8)));
-            }
-        }
+        var starts = Measure.Struct(root, LayoutRule.State).Offsets;
         for (var i = 0; i < module.Fields.Count; i++) {
             if (module.Fields[i].Variable.Type is { InPlace: true, BeginsApart: true } placed) {
-                Begin(placed, Measure.Struct(root, LayoutRule.State).Offsets[i]);
+                Begin(placed, starts[i]);
             }
             if (module.Fields[i] is { Elements: { } elements, Variable.Type: Ty.Array array }) {
                 var (size, align) = Measure.Of(array.Element.ToLayout(), LayoutRule.State);
                 for (var k = 0; k < elements.Length; k++) {
-                    Write(array.Element, new(elements[k]), Measure.Struct(root, LayoutRule.State).Offsets[i] + (k * Measure.Round(size, align)));
+                    Ty.Image(array.Element, elements[k]).CopyTo(image, starts[i] + (k * Measure.Round(size, align)));
                 }
             }
-            var leaves = module.Fields[i].Variable.Type is { InPlace: false } type ? type.Leaves.ToList() : [];
-            for (var k = 0; k < leaves.Count; k++) {
-                Put(leaves[k], module.Fields[i].Default[k], ModuleSymbol.OffsetOf(bare, i, k));
+            if (module.Fields[i].Variable.Type is { InPlace: false } type) {
+                Ty.Image(type, module.Fields[i].Default).CopyTo(image, starts[i]);
             }
         }
         return new LayoutDescriptor(LayoutRule.State, root, image);

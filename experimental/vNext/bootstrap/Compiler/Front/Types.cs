@@ -86,7 +86,14 @@ public abstract record Ty {
     }
 
     /// <summary>A name an enum gives a number.</summary>
-    public sealed record Value(string Name, BigInteger Number, Seq<string> Was);
+    public sealed record Value(string Name, BigInteger Number, Seq<string> Was) {
+        /// <summary>What it holds, or null; the leaves that begins as, and whether they may be left out.</summary>
+        public Ty? Of { get; init; }
+        public Seq<Seq<UInt128>> Start { get; init; } = Seq<Seq<UInt128>>.Empty;
+        public bool Begins { get; init; }
+        /// <summary>The earlier names that are meant without what they held.</summary>
+        public Seq<string> Bare { get; init; } = Seq<string>.Empty;
+    }
 
     /// <summary>
     /// Named numbers over a whole type, or with <see cref="Set"/> named bits (spec/lang.md §10), in the order of their
@@ -95,6 +102,21 @@ public abstract record Ty {
     public sealed record Enum(string Name, PType Whole, bool Set, Seq<Value> Values, Seq<Value> Retired, string? Home) : Ty {
         /// <summary>Whether its source gives the numbers, because something outside has them: only then do they turn into names and back.</summary>
         public bool Numbered { get; init; }
+        /// <summary>Whether a name of it holds something. Then a value of it is words: its number in the first byte, and what it holds behind it.</summary>
+        public bool Holds => Values.Any(v => v.Of is not null);
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Enum, int[]> Measured = [];
+        /// <summary>The bytes it takes, and where in them what a name holds lies.</summary>
+        public (int Size, int Room) Placed => Measured.GetValue(this, e => Measure.Named((EnumType)e.ToLayout(), LayoutRule.State) is var (size, _, room) ? [size, room] : []) is [var size, var room] ? (size, room) : default;
+        public IEnumerable<PType> WordTypes => Placed.Size is var size && size > 8 ? Enumerable.Repeat(PType.Of(Kind.U64), size / 8) : [PType.Of(size switch { 1 => Kind.U8, 2 => Kind.U16, 4 => Kind.U32, _ => Kind.U64 })];
+        /// <summary>The words of a value whose parts are all known.</summary>
+        public UInt128[] Worded(Value name, IReadOnlyList<Seq<UInt128>> holds) {
+            var bytes = new byte[Placed.Size];
+            bytes[0] = (byte)name.Number;
+            if (name.Of is { } of) {
+                Image(of, holds).CopyTo(bytes, Placed.Room);
+            }
+            return [.. bytes.Chunk(Math.Min(8, bytes.Length)).Select(c => c.Reverse().Aggregate(UInt128.Zero, (n, b) => n << 8 | b))];
+        }
         public override string ToString() => Spell(Home, Name);
         public Value? Find(string name) => Values.FirstOrDefault(v => v.Name == name);
         public Value? Successor(string key) => Values.FirstOrDefault(v => v.Name == key || v.Was.Contains(key));
@@ -105,12 +127,27 @@ public abstract record Ty {
         public Range Numbers => new(Values.Min(v => v.Number), Values.Max(v => v.Number));
     }
 
+    /// <summary>The bytes of a value in memory, from what its leaves hold.</summary>
+    public static byte[] Image(Ty type, IReadOnlyList<Seq<UInt128>> leaves) {
+        var laid = type.ToLayout();
+        var bytes = new byte[Measure.Of(laid, LayoutRule.State).Size];
+        foreach (var (t, i) in type.Leaves.Select((t, i) => (t, i))) {
+            var at = ModuleSymbol.LeafOffset(laid, i, LayoutRule.State, out _);
+            foreach (var bits in leaves[i]) {
+                for (var k = 0; k < t.Kind.Size; k++) {
+                    bytes[at++] = (byte)(bits >> (8 * k) & 255);
+                }
+            }
+        }
+        return bytes;
+    }
+
     static string Spell(string? home, string name) => string.IsNullOrEmpty(home) ? name : $"{home}.{name}";
 
     /// <summary>The type as other modules see it: what this module declares has its name for a home.</summary>
     public Ty Homed(string module) => this switch {
         Record { Home: "" } r => r with { Home = module, Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
-        Enum { Home: "" } e => e with { Home = module },
+        Enum { Home: "" } e => e with { Home = module, Values = e.Values.Select(v => v with { Of = v.Of?.Homed(module) }).ToArray() },
         Array a => a with { Element = a.Element.Homed(module) },
         Table t => t with { Element = t.Element.Homed(module) },
         Ref r => new Ref((Record)r.Target.Homed(module)),
@@ -134,13 +171,13 @@ public abstract record Ty {
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;
     public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
     /// <summary>The PIR type that holds one value of it, an enum's number among them: what code and an ABI carry.</summary>
-    public PType? Held => this is Enum e ? e.Whole : Pir;
+    public PType? Held => this is Enum e ? !e.Holds ? e.Whole : e.Placed.Size <= 8 ? e.WordTypes.First() : null : Pir;
     public bool IsUnknown => this == Unknown;
 
     /// <summary>The scalar leaves and vectors a value is made of, in order: one PIR value each.</summary>
     public IEnumerable<PType> Leaves => this switch {
         Plain p => [p.Type],
-        Enum e => [e.Whole],
+        Enum e => e.Holds ? e.WordTypes : [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
         _ when this == Host || this is Ref or Owner => [PType.Ptr],
         View { Count: not null } => [PType.Ptr],
@@ -197,7 +234,9 @@ public abstract record Ty {
         _ => throw new InvalidOperationException($"{this} has no layout"),
     };
 
-    static Seq<EnumValue> Laid(Seq<Value> values) => values.Select(v => new EnumValue(v.Name, (Int128)v.Number, v.Was)).ToArray();
+    static Seq<EnumValue> Laid(Seq<Value> values) => values.Select(v => new EnumValue(v.Name, (Int128)v.Number, v.Was) {
+        Bare = v.Bare, Of = v.Of?.ToLayout(), Begins = v.Begins, Start = v.Of is null ? Seq<byte>.Empty : Image(v.Of, v.Start),
+    }).ToArray();
 
     /// <summary>The same for any memory of node code's, where a struct may also hold addresses, as the u64 each is.</summary>
     public LType InMemory() => this switch {
@@ -214,12 +253,12 @@ public abstract record Ty {
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
-        EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null) { Numbered = true },
+        EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null) { Numbered = !e.Holds },
         StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
         _ => Unknown,
     };
 
-    static Seq<Value> Named(Seq<EnumValue> values) => values.Select(v => new Value(v.Key, v.Number, v.Was)).ToArray();
+    static Seq<Value> Named(Seq<EnumValue> values) => values.Select(v => v.Of is null ? new Value(v.Key, v.Number, v.Was) : FromLayout(v.Of) is var of ? new Value(v.Key, v.Number, v.Was) { Of = of, Start = of.Starts.ToArray() } : null!).ToArray();
 }
 
 /// <summary>

@@ -155,7 +155,9 @@ world and save hashes and the graphics card.
 
 ### Installed worlds and replays
 
-The stub draws a nonce for each new device family and records its identity before `run`. Its federation is the SHA-256 of the root key in the stub, and its maker is zero, since nobody has a key yet. A same-stub update writes
+Before `run`, record each new device family's
+[identity](input.md#1-identities) with the stub's root and maker zero.
+A same-stub update writes
 new identities with the release so a full disk cannot separate them. No identity is evicted. At 120 worlds a new
 family blocks the update or, for an already installed release, the launch (`REL33`). Updates count every family,
 including those replaced by recordings for this launch.
@@ -197,11 +199,11 @@ once per played family (up to 16). The stub substitutes the recording's identity
 that world and records nothing of it. The recording and checkpoint lie in `saves/`. Check them and the named plans before launch, and refuse
 a recording from another federation, for no world crosses between two. List up to 16
 switches per family at strictly increasing positive ticks. A checkpoint must match the world and have its plan and
-snapshot in the store. Resume after its tick, skipping switches up to that tick. `--record` captures device worlds.
-`puckc run` adds `--follow`, for the plans it writes to `w/`, and `--ticks <n>` to end after so many.
+snapshot in the store. See [recording](input.md#2-tickinput) for
+`--record` and [resume](input.md#4-lease-and-checkpoint) for switch handling.
 
-A world that plays a recording waits before the tick of a switch until the plan is ready or refused, since it has no clock to keep. One that is
-played live goes on without it: the node refuses the switch (`NOD15`) and continues on the old plan.
+Replay waits at a scheduled switch until preparation succeeds or fails.
+Live play continues on the old plan if preparation misses the tick (`NOD15`).
 
 ### Selection and trial
 
@@ -232,7 +234,7 @@ because the new node may depend on the new stub.
 
 Link production stubs with the owner's `src/stub/root.puck` (`puck-channel root`). `puck-channel release` refuses
 the public test key anywhere in a stub (`REL22`) or a Windows stub lacking PE identity (`REL24`).
-Use subsystem 2 for Windows GUI releases, 3 for console tools and reserve 10 for EFI ([executables §3](executables.md)).
+See [PE subsystems and identity](executables.md#3-pe32-windows-and-uefi).
 
 1. For each parent fetch its Windows stub if listed (`REL26` on failure). Compare after matching version fields and
    removing the signature. `PeSignature.cs` excludes only CheckSum, directory 4 and the complete certificate table
