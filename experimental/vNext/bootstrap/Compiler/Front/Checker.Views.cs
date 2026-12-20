@@ -217,6 +217,13 @@ public sealed partial class Checker {
         };
     }
 
+    /// <summary>What a number is at least, and by how much it is more at least: itself, and each side of a sum, by the least that the other side adds.</summary>
+    static IEnumerable<(Expr At, BigInteger More)> Under(Expr e) => e switch {
+        Sequence q => Under(q.Then),
+        Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add } o => [(e, 0), (o.A, o.B.Range.Low), (o.B, o.A.Range.Low)],
+        _ => [(e, 0)],
+    };
+
     /// <summary>Whether <c>a + k &lt;= b</c> is proved, by the two ranges alone or by what is known of their names. What has no name is at most the end of its range.</summary>
     bool Proves(Expr a, BigInteger k, Expr b) {
         if (a.Range.IsEmpty || b.Range.IsEmpty || a.Range.High + k <= b.Range.Low) {
@@ -226,15 +233,17 @@ public sealed partial class Checker {
         if (a is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
         }
-        var (y, q) = Linear(b) ?? (default, b.Range.Low);
-        return Over(a).Any(o => (Linear(o.At) ?? (default, o.At.Range.High)) is var (x, p) && flow.Proves(x, k + p - q - o.Less, y));
+        return Under(b).Any(u => (Linear(u.At) ?? (default, u.At.Range.Low)) is var (y, q)
+            && Over(a).Any(o => (Linear(o.At) ?? (default, o.At.Range.High)) is var (x, p) && flow.Proves(x, k + p - q - o.Less - u.More, y)));
     }
 
     /// <summary>Learns <c>a + k &lt;= b</c> from code that was gone past where it holds.</summary>
     void Learn(Expr a, BigInteger k, Expr b) {
-        foreach (var o in Over(b)) {
-            if (Linear(a) is var (x, p) && Linear(o.At) is var (y, q)) {
-                flow.Learn(x, k + p - q + o.Less, y);
+        foreach (var u in Under(a)) {
+            foreach (var o in Over(b)) {
+                if (Linear(u.At) is var (x, p) && Linear(o.At) is var (y, q)) {
+                    flow.Learn(x, k + p - q + o.Less + u.More, y);
+                }
             }
         }
     }

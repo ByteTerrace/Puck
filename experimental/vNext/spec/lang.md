@@ -464,8 +464,11 @@ names of whole numbers, including lengths of named views. A conversion that
 keeps the value keeps the name: `if u64(i) < length(v)` proves `v[i]`. Bind memory
 reads, products, calls and lanes before comparing them.
 
-- Comparisons establish both branches. `let x = y + k` gives only
-  `x <= y + k`. A bound by `min(y, z)` bounds by both operands.
+- Comparisons establish both branches. After `let x = y + k`, `x` is
+  `y + k`. A bound by `min(y, z)` bounds by both operands.
+- `a + b` is at least `a` where `b` is not below zero, so `v[a..a + b]`
+  does not end before it begins. In general it is at least `a` and the
+  lowest `b`.
 - With `a` and `b` not below zero, `a / b`, `a % b`, `a >> n`, `a & b` and `a - b` are
   at most `a`. `a % b` is less than `b`, and `a & b` at most `b`. `max(a, b)` is at most
   what both are.
