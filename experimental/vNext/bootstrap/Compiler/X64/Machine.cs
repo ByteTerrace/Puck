@@ -176,6 +176,8 @@ public sealed partial class Selector {
     readonly Dictionary<string, Instr> deferred = new(StringComparer.Ordinal);
     readonly HashSet<string> conditions = new(StringComparer.Ordinal);
     readonly Dictionary<string, Value> squares = new(StringComparer.Ordinal);
+    /// <summary>Pairs shifted right by 2 to 63, each used once, by the conversion that holds the rest in a word: it does both.</summary>
+    readonly Dictionary<string, Binary> cuts = new(StringComparer.Ordinal);
     readonly Dictionary<string, Range> ranges = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
     readonly Function function;
@@ -383,6 +385,7 @@ public sealed partial class Selector {
     /// <summary>What is used once, by a jump, or by choices alone; and what joins such conditions, with each that only it uses.</summary>
     void FindConditions(Region body) {
         var made = new Dictionary<string, Instr>(StringComparer.Ordinal);
+        var shifts = new Dictionary<string, Binary>(StringComparer.Ordinal);
         var jumps = new Stack<string>();
         var moves = new Dictionary<string, int>(StringComparer.Ordinal);
         string? chosen = null;
@@ -395,6 +398,12 @@ public sealed partial class Selector {
                 case Conversion { Op: ConvertOp.Raw, Result.Type.Kind: Kind.Fixed64 or Kind.Unit64 } c
                     when squares.TryGetValue(c.A.Name, out var n) && useCounts.GetValueOrDefault(c.Result.Name) == 1:
                     squares[c.Result.Name] = n;
+                    break;
+                case Binary { Op: Arith.Shr, Result.Type: { Kind: Kind.I128, IsVector: false } } b when useCounts.GetValueOrDefault(b.Result.Name) == 1 && Constant(b.B) is { } by && by > 1 && by < 64:
+                    shifts[b.Result.Name] = b;
+                    break;
+                case Conversion { Op: ConvertOp.Narrow, Result.Type.Kind: Kind.I64 } c when shifts.TryGetValue(c.A.Name, out var shift):
+                    cuts[c.A.Name] = shift;
                     break;
                 case Compare c: made[c.Result.Name] = c; break;
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
@@ -586,6 +595,15 @@ public sealed partial class Selector {
                 break;
             case Binary { Op: Arith.Add or Arith.Sub, Result.Type: { Kind: Kind.I128, IsVector: false } } b when Bound(b.Result).Within(SignedWord):
                 values[b.Result.Name] = wide.Extended(wide.Word(b.Op, Kind.I64, Of(b.A)[0], Of(b.B)[0]));
+                break;
+            case Binary b when cuts.ContainsKey(b.Result.Name):
+                break;  // its conversion shifts
+            case Conversion c when cuts.TryGetValue(c.A.Name, out var cut):
+                if (Bound(c.A).Within(SignedWord)) {
+                    values[c.Result.Name] = [wide.Arithmetic(Arith.Shr, Mode.Proved, Kind.I128, WideLane(cut.A, 0), Of(cut.B))[0]];
+                } else {
+                    Add(new Operation(Code.Convert, [Define(c.Result)[0].Register], [.. WideLane(cut.A, 0), Of(cut.B)[0]]) { ConvertOp = c.Op, From = Kind.I128, Kind = Kind.I64 });
+                }
                 break;
             case Binary b when Wide(b.Result.Type.Kind):
                 PerWide(b.Result, k => wide.Arithmetic(b.Op, b.Mode, b.Result.Type.Kind, WideLane(b.A, k), WideLane(b.B, k)));
