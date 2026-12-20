@@ -384,6 +384,9 @@ public sealed partial class Checker {
         if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return No($"Constant call to {FunctionSymbol.Said(called)} cannot return `{result}`");
         }
+        if (args.FirstOrDefault(a => !a.Type.IsUnknown && a.Type.Leaves.Any(l => l.Kind == Kind.Ptr)) is { } viewed) {
+            return No($"Constant call to {FunctionSymbol.Said(called)} cannot take `{viewed.Type}`");
+        }
         args = args.Select(a => IsConstant(a) ? a : Folded(a) ?? a).ToArray();
         if (args.Any(a => !IsConstant(a))) {
             return No($"Arguments to constant call {FunctionSymbol.Said(called)} must be compile-time constants");
