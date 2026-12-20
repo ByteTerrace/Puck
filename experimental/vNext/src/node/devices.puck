@@ -8,7 +8,9 @@ import Texts
 import Views
 
 /// What an event tells (spec/input.md §7).
-export enum Kind: u16 { axis = 1 button = 2 key = 3 text = 4 pointer = 5 pointer_button = 6 window = 7 }
+export enum Kind: u16 {
+  none = 0 axis = 1 button = 2 key = 3 text = 4 pointer = 5 pointer_button = 6 window = 7 pad = 8
+}
 /// What a window tells, the code of its events.
 export enum Told: u16 { size = 1 close = 2 }
 
@@ -17,12 +19,12 @@ export struct Event {
   kind: Kind
   code: u16            /// an axis: 0 x, 1 y; a button: its evdev key, from 0x130; the window: Told
   device: u32          /// the platform's name for the device, any number
-  value: i32           /// an axis: -32767 to 32767; a button: 1 down, 0 up
+  value: i32           /// an axis: -32767 to 32767; a button: 1 down, 0 up; a pad: 1 where it comes, 0 where it leaves
   time: u32            /// milliseconds, which only figures on latency read
 }
 /// The platform writes `written` and the events, and the tick thread `read`.
 export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] events: [Event; 1024] }
-/// Pads by number, each a device's for good once it had one.
+/// Pads by number, each a device's as long as that is there.
 export struct Pads { entries: [Pad; 4] }
 export struct Pad { x: i16 y: i16 buttons: u16 assigned: u16 device: u32 }
 
@@ -43,67 +45,133 @@ export fn take(ring: &Ring, state: &Pads) -> bool {
   while ring.read != ring.written bound 1024 else { return closing } {
     let event = &ring.events[ring.read & 1023]
     if event.kind == .window and event.code == u16(Told.close) { closing = true }
-    if event.kind == .axis or event.kind == .button { turn(state = &state, event = &event) }
+    if event.kind == .axis or event.kind == .button or event.kind == .pad { turn(state = &state, event = &event) }
     ring.read = wrap(ring.read + 1)
   }
   return closing
 }
 
-// Gives an event to the pad its device has, or to the first that none has had yet. A fifth device has none.
+// Gives an event to the pad its device has, or to the first that none has. A fifth device has none.
 fn turn(state: &Pads, event: &Event) {
+  var free: u32 = 4
   for i in 0..4 {
     let pad = &state.entries[i]
     if pad.assigned == 0 {
-      pad.device = event.device
-      pad.assigned = 1
+      free = min(free, u32(i))
+    } else if pad.device == event.device {
+      changed(pad = &pad, event = &event)
+      return
     }
-    if pad.device != event.device { continue }
-    let code = u32(event.code)
-    if event.kind == .axis {
-      // One deflection has one encoding, and none is -32768 (spec/arithmetic.md §2).
-      let axis = i16(clamp(event.value, -32767, 32767))
-      if code == 0 { pad.x = axis }
-      if code == 1 { pad.y = axis }
-    } else if code >= 0x130 and code < 0x140 and event.value <= 1 {
-      let bit = u16(1) << u16(code & 15)
-      pad.buttons = if event.value == 1 then pad.buttons | bit else pad.buttons & ~bit
-    }
-    return
+  }
+  if free < 4 and not leaves(event = &event) {
+    let pad = &state.entries[free]
+    pad.assigned = 1
+    pad.device = event.device
+    changed(pad = &pad, event = &event)
   }
 }
 
-// The name of the Stick's descriptor: the one layout a pad fills.
-const stick: [u8; 32] = [
+example {
+  let pads = stack([Pads; 1])
+  let ring = stack([Ring; 1])
+  put(ring = &ring[0], kind = .pad, code = 0, device = 7, value = 1, time = 0)
+  put(ring = &ring[0], kind = .pad, code = 0, device = 8, value = 1, time = 0)
+  put(ring = &ring[0], kind = .pad, code = 0, device = 9, value = 1, time = 0)
+  put(ring = &ring[0], kind = .pad, code = 0, device = 8, value = 0, time = 0)
+  put(ring = &ring[0], kind = .button, code = 0x131, device = 9, value = 1, time = 0)
+  put(ring = &ring[0], kind = .pad, code = 0, device = 12, value = 1, time = 0)
+  not take(ring = &ring[0], state = &pads[0])
+  // The others keep their places, and who comes takes the free one.
+  pads[0].entries[0].device == 7
+  pads[0].entries[1].device == 12
+  pads[0].entries[2].device == 9
+  pads[0].entries[2].buttons == 2
+  pads[0].entries[3].assigned == 0
+}
+
+fn leaves(event: &Event) -> bool { return event.kind == .pad and event.value == 0 }
+
+fn changed(pad: &Pad, event: &Event) {
+  if leaves(event = &event) {
+    pad = Pad(x = 0, y = 0, buttons = 0, assigned = 0, device = 0)
+    return
+  }
+  let code = u32(event.code)
+  if event.kind == .axis {
+    // One deflection has one encoding, and none is -32768 (spec/arithmetic.md §2).
+    let axis = i16(clamp(event.value, -32767, 32767))
+    if code == 0 { pad.x = axis }
+    if code == 1 { pad.y = axis }
+  } else if event.kind == .button and code >= 0x130 and code < 0x140 and event.value <= 1 {
+    let bit = u16(1) << u16(code & 15)
+    pad.buttons = if event.value == 1 then pad.buttons | bit else pad.buttons & ~bit
+  }
+}
+
+// The names of the layouts that pads fill: of a Stick, and of 1 to 4 places, [Stick?; n].
+const filled: [u8; 160] = [
   0xdd, 0xbd, 0x11, 0xf0, 0x76, 0x0b, 0x91, 0x5d, 0x4a, 0x2a, 0xd5, 0xf3, 0x2d, 0x43, 0xc8, 0xaa, 0x06, 0x91, 0xbd,
-  0xab, 0xcf, 0x40, 0x02, 0xd8, 0xf6, 0x5d, 0x25, 0x23, 0xbd, 0x6b, 0x68, 0x72
+  0xab, 0xcf, 0x40, 0x02, 0xd8, 0xf6, 0x5d, 0x25, 0x23, 0xbd, 0x6b, 0x68, 0x72, 0x14, 0xe7, 0xba, 0x34, 0xdc, 0xee,
+  0x23, 0x01, 0xdc, 0x54, 0xb4, 0x6f, 0xe0, 0x81, 0xe7, 0xbc, 0xe3, 0x67, 0x39, 0xcc, 0xa5, 0x26, 0xe1, 0xee, 0x11,
+  0x28, 0xd2, 0xaf, 0x25, 0xc5, 0xab, 0xe0, 0x12, 0x9d, 0xd0, 0xa3, 0x93, 0x59, 0x51, 0x00, 0xcb, 0x1a, 0xbc, 0xce,
+  0x7e, 0xe1, 0xfa, 0x58, 0x95, 0x44, 0xb2, 0x33, 0x3b, 0x77, 0x08, 0xb8, 0xce, 0xf3, 0xb9, 0x80, 0x18, 0x01, 0x56,
+  0x8a, 0x36, 0x93, 0xec, 0x77, 0xc5, 0xbe, 0xa7, 0x7d, 0xd6, 0xce, 0x53, 0xb4, 0x3e, 0x79, 0x3d, 0x9c, 0xfe, 0x8c,
+  0x5d, 0xdb, 0xc9, 0x74, 0x95, 0x93, 0x64, 0xad, 0xe2, 0x55, 0xac, 0x93, 0x92, 0xbf, 0xde, 0x0f, 0x29, 0x24, 0x0b,
+  0x02, 0xbc, 0x0d, 0x2d, 0xea, 0x2f, 0xcd, 0xc7, 0xcd, 0x2b, 0x3c, 0xa6, 0xc2, 0xcc, 0x29, 0x70, 0x14, 0x9e, 0x65,
+  0x0f, 0x27, 0xe9, 0xc1, 0xc9, 0xa6, 0xc7, 0x0a
 ]
+
+// How many places a seat has, where a device reaches it; 0 is a Stick.
+fn places(p: &Plans.Plan, layout: u32) -> u32 in 0..=4? {
+  let name = Plans.name(p = &p, at = layout)
+  for n in 0..5 {
+    let from = filled[n * 32..]
+    if Views.equal(a = name, b = from[0..32]) { return u32(n) }
+  }
+  return none
+}
 
 /// Whether a device can reach every seat of a plan.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   let seats = p.seats
-  for i in 0..length(seats) {
-    if not Views.equal(a = Plans.name(p = &p, at = seats[i].layout), b = stick) { return .seat }
-  }
+  for i in 0..length(seats) { let _ = places(p = &p, layout = seats[i].layout) else { return .seat } }
   return .none
 }
 
-/// Writes the commands of an input, how many they are first. Seat n takes pad n, and one at rest is left out (INP05).
+/// Writes the commands of an input, how many they are first. The seats take the pads in their order, a Stick one and a
+/// seat with places as many as it has. A seat at rest, or without anybody, is left out (INP05).
 export fn commands(w: &Texts.Writer, state: &Pads, p: &Plans.Plan) {
-  let seats = min(length(p.seats), 4)
+  let seats = p.seats
+  let before = w.used
+  Texts.put_low(w = &w, value = 0, count = 2)
   var count: u64 = 0
-  for i in 0..seats {
-    if moved(pad = &state.entries[i]) { count = wrap(count + 1) }
+  var first: u32 = 0
+  for i in 0..length(seats) {
+    if first >= 4 { break }
+    let has = places(p = &p, layout = seats[i].layout) else 0
+    let end = min(sat(first + max(has, 1)), 4)
+    var told = false
+    for k in first..end bound 4 {
+      let pad = &state.entries[min(k, 3)]
+      if pad.assigned != 0 and (has != 0 or moved(pad = &pad)) { told = true }
+    }
+    if told {
+      count = wrap(count + 1)
+      Texts.put_low(w = &w, value = i, count = 2)
+      Texts.put_low(w = &w, value = if has == 0 then 6 else u64(has * 8), count = 2)
+      for k in 0..max(has, 1) bound 4 {
+        let pad = &state.entries[min(first + k, 3)]
+        let there = pad.assigned != 0 and first + k < 4
+        // A place is the byte that says whether somebody sits there, at two bytes' alignment, and then the Stick.
+        if has != 0 { Texts.put_low(w = &w, value = if there then 1 else 0, count = 2) }
+        Texts.put_low(w = &w, value = if there then wrap(u64(pad.x)) else 0, count = 2)
+        Texts.put_low(w = &w, value = if there then wrap(u64(pad.y)) else 0, count = 2)
+        Texts.put_low(w = &w, value = if there then u64(pad.buttons) else 0, count = 2)
+      }
+    }
+    first = end
   }
-  Texts.put_low(w = &w, value = count, count = 2)
-  for i in 0..seats {
-    let pad = &state.entries[i]
-    if not moved(pad = &pad) { continue }
-    Texts.put_low(w = &w, value = i, count = 2)
-    Texts.put_low(w = &w, value = 6, count = 2)
-    Texts.put_low(w = &w, value = wrap(u64(pad.x)), count = 2)
-    Texts.put_low(w = &w, value = wrap(u64(pad.y)), count = 2)
-    Texts.put_low(w = &w, value = u64(pad.buttons), count = 2)
-  }
+  w.to[before] = u8(min(count, 4)) else { return }
 }
 
 fn moved(pad: &Pad) -> bool { return pad.x != 0 or pad.y != 0 or pad.buttons != 0 }

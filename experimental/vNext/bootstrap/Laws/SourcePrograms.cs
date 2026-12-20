@@ -41,7 +41,7 @@ public static class SourcePrograms {
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
         // A type or a constant as the code being written names it.
-        string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" or "hue_of" or "Case" or "same" ? "Kit." + name : name;
+        string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" or "hue_of" or "Case" or "same" or "again" ? "Kit." + name : name;
 
         static BigInteger Low(string whole) => Int.MinOf(Kinds.Named(whole)!.Value);
         static BigInteger High(string whole) => Int.MaxOf(Kinds.Named(whole)!.Value);
@@ -217,7 +217,7 @@ public static class SourcePrograms {
             var (name, type) = Cases[rng.Next(Cases.Length)];
             var n = next++;
             Line($"let w{n}: {Said(type)} = {Value(type, 1)}");
-            Line($"let k{n}: {Said("Case")} = {Pick($".{name}(w{n})", $"{Said("same")}(of = .{name}(w{n}))")}");
+            Line($"let k{n}: {Said("Case")} = {Pick($".{name}(w{n})", $"{Said("same")}(of = .{name}(w{n}))", $"{Said("again")}(of = .{name}(w{n})) else .none")}");
             Line($"if k{n} != .{name}(w{n}) or k{n} == .none {{ {own}odd = true }}");
             Line($"match k{n} {{");
             Line($"  {name}(v{n}) {{ if {(type switch { "fixed64x2" => $"v{n}.x != w{n}.x or v{n}.y != w{n}.y", "Duo" => $"v{n}.hue != w{n}.hue or v{n}.n != w{n}.n or v{n}.mask != w{n}.mask", _ => $"v{n} != w{n}" })} {{ {own}odd = true }} }}");
@@ -335,7 +335,7 @@ public static class SourcePrograms {
         void Neighbour() {
             kit = true;
             sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("set", "Mask"));
-            sb.Append($"export struct Duo {{ hue: Hue n: i32 mask: Mask }}\nexport enum Case {{ none {string.Join(' ', Cases.Select(c => $"{c.Name}({c.Type})"))} }}\nexport fn same(of: Case) -> Case {{ return of }}\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
+            sb.Append($"export struct Duo {{ hue: Hue n: i32 mask: Mask }}\nexport enum Case {{ none {string.Join(' ', Cases.Select(c => $"{c.Name}({c.Type})"))} }}\nexport fn same(of: Case) -> Case {{ return of }}\nexport fn again(of: Case?) -> Case? {{ return of }}\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
             sb.Append($"export const hues: [Hue; 3] = [{Any("Hue")}, {Any("Hue")}, {Any("Hue")}]\nconst primes: [u32; 5] = [2, 3, 5, 7, 11]\nfn none(v: i32) {{ let same = v }}\n");
             if (Named["Hue"].Said) sb.Append("export ").Append(Maker("Hue"));
             void Code(string name, params (string Name, string Type)[] holds) {

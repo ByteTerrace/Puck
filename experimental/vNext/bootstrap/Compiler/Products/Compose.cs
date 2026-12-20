@@ -28,7 +28,7 @@ public static class Composer {
         plan.CheckLayouts(made.Layout);
         try {
             if (world.Node is null) {
-                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), made.Layout);
+                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), d => predecessors.Prepend(made).First(p => p.Layouts.ContainsKey(d)).Layout(d));
                 Budgets.CheckGpu(world.Name, plan);
             }
         } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
@@ -41,7 +41,7 @@ public static class Composer {
         return made;
     }
 
-    static readonly LayoutDescriptor StickLayout = new(LayoutRule.State, (StructType)Ty.Stick.ToLayout());
+    static readonly LayoutDescriptor StickLayout = Ty.Stick.SeatLayout;
 
     static uint Align(uint x, uint a) => (x + a - 1) / a * a;
 
@@ -178,7 +178,7 @@ public static class Composer {
         var plan = new Plan(node is null ? PlanKind.World : PlanKind.Node, node?.Os ?? PlanOs.Any, node is null ? world.Name : "node", world.Rate, Align(end, StateHash.BlockSize),
             node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
-            seats.Select(s => new Seat(s.Name, stick, (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
+            seats.Select(s => new Seat(s.Name, Keep(s.Type.SeatLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
             ports.Select(p => new Port(p.Name, PortKind.SampledIn, stick, (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)StickLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, stick, (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)StickLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },

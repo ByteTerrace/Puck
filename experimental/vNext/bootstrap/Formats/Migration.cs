@@ -290,7 +290,7 @@ public static class Derive {
                 continue;
             }
             var od = layouts(ob.Layout);
-            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule);
+            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0);
             // The world block's fields are the composer's, one per seat, port and prev copy: one that is gone is dropped.
             var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
@@ -307,7 +307,7 @@ public static class Derive {
         return new Result(ops.ToArray(), dropped.ToArray());
     }
 
-    sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule) {
+    sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule, bool world) {
         public bool NeedsCall { get; private set; }
         readonly List<(string Pool, uint Limit)> shrunk = [];
 
@@ -328,6 +328,9 @@ public static class Derive {
                     continue;
                 }
                 used.Add(j);
+                if (world && f.Type != o.Fields[j].Type && f.Key.StartsWith("seat_", StringComparison.Ordinal)) {
+                    continue;  // each tick brings its command, so a seat of another kind begins empty
+                }
                 foreach (var alias in o.Fields[j].Was)
                     Lineage(f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
@@ -393,7 +396,17 @@ public static class Derive {
                 return;
             }
             switch (o, n) {
-                case (EnumType { Set: false } oe, EnumType { Set: false } ne):
+                case (not EnumType { Optional: true }, EnumType { Optional: true } maybe): {
+                    // What was always there is there, over what a value begins as.
+                    var (size, _, room) = Measure.Named(maybe, rule);
+                    var (all, some) = (new byte[size], maybe.Values[1]);
+                    all[0] = (byte)some.Number;
+                    some.Start.ToArray().CopyTo(all, room);
+                    ops.Add(new MigrationOp.Put((uint)nAt, all));
+                    Value(o, oAt, some.Of!, nAt + room, path, dropped);
+                    return;
+                }
+                case (EnumType { Set: false } oe, EnumType { Set: false } ne) when oe.Optional == ne.Optional:
                     Names(oe, oAt, ne, nAt, path, dropped);
                     return;
                 case (ArrayType oa, ArrayType na) when na.Count >= oa.Count && oa.Count > 1 && oa.Element != na.Element && !repeating && Changes(oa.Element, na.Element): {
@@ -460,7 +473,7 @@ public static class Derive {
 
         /// <summary>Whether the elements of an array are told in a repeat, and not in a piece of it: one is in no other.</summary>
         bool repeating;
-        static bool Changes(LType o, LType n) => (o, n) is (EnumType { Set: false }, EnumType { Set: false }) or (StructType, StructType);
+        static bool Changes(LType o, LType n) => (o, n) is (EnumType { Set: false }, EnumType { Set: false }) or (StructType, StructType) or (_, EnumType { Optional: true });
 
         /// <summary>
         /// Each name that the old enum had, as the one that has its key now, or says that it came from it (spec/layout.md §7): two may become
@@ -482,6 +495,7 @@ public static class Derive {
                 }
                 var (to, bare) = (heir!, heir!.Bare.Contains(v.Key));
                 if (v.Of is not null && to.Of is null) {
+                    // Under the same name a save could not tell the value that went from one that the name is given again later.
                     Said(to.Key != v.Key, to, $"{v.Key}!", $"'{Join(path, v.Key)}' holds nothing now, and the world that runs may hold a value in it; give it a new name, which says that the value goes: 'from {v.Key}()'");
                     Said(bare, to, $"{v.Key}()", $"'{Join(path, to.Key)}' holds nothing, and '{v.Key}' held {v.Of}; write 'from {v.Key}()' where that may go");
                 }
@@ -514,7 +528,7 @@ public static class Derive {
                 becomes.Start.ToArray().CopyTo(all, nRoom);
                 ops.Add(new MigrationOp.Put((uint)nAt, all));
                 if (was.Of is { } held && becomes.Of is { } holds && !becomes.Bare.Contains(was.Key)) {
-                    Value(held, oAt + oRoom, holds, nAt + nRoom, Join(path, becomes.Key), dropped);
+                    Value(held, oAt + oRoom, holds, nAt + nRoom, n.Optional ? path : Join(path, becomes.Key), dropped);
                 }
                 ops[start] = new MigrationOp.Unless((uint)oAt, (uint)bytes, bytes == 8 ? number : number & ((1UL << (8 * bytes)) - 1), (uint)(ops.Count - start - 1));
             }

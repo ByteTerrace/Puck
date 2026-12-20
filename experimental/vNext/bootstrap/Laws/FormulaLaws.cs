@@ -34,6 +34,8 @@ public static class FormulaLaws {
         int lets;
         /// <summary>Whether a type is expected here, which a bare number beside a unit64 takes; else it takes a name's.</summary>
         bool expected;
+        /// <summary>Whether no name of the function has a range.</summary>
+        bool free;
         /// <summary>What the function being made named first, or null.</summary>
         Formula? kept;
 
@@ -63,7 +65,7 @@ public static class FormulaLaws {
             expected = false;
             var f = Make(k, lanes, size);
             expected = was;
-            return Typed(f) ? f : new(Shape.Name, k, lanes, [], k == Kind.Unit64 ? "u" : lanes == 2 ? "v" : "a") { Lanes = lanes > 2 ? 1 : lanes };
+            return Typed(f) ? f : lanes == 1 ? Stored(k) : F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Stored(k))]);
         }
 
         public static Formula Known(string name, string text) => new(Shape.Number, Kind.Fixed64, 1, [], name, new Exact(Exact.Nearest(Number(Kind.Fixed64, text).Worth * 65536), 65536));
@@ -95,11 +97,12 @@ public static class FormulaLaws {
             Formula Any(int of, bool mixes = true) => Make(k, mixes && lanes > 1 && rng.Next(4) == 0 ? 1 : lanes, of);
             // One side of a broadcast keeps the lanes.
             Formula Two(Shape shape) => rng.Next(2) == 0 ? F(shape, k, lanes, Any(left, false), Any(rest - left)) : F(shape, k, lanes, Any(left), Any(rest - left, false));
-            switch (rng.Next(17)) {
+            switch (rng.Next(20)) {
+                case 17 or 18 or 19: return Twice(k, lanes);
                 case 0 or 1 or 2: return Two(Shape.Add);
                 case 3 or 4: return Two(Shape.Sub);
                 case 16 when lanes == 1 && rng.Next(3) == 0: return F(Shape.Field, k, 1, Alone(k, 2, rest)) with { Text = One("x", "y") };
-                case 5 when lanes > 1: return F(Shape.Mul, k, lanes, F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Mixed(k))]), Any(rest, false));
+                case 5 when lanes > 1: return F(Shape.Mul, k, lanes, F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Mixed(k))]), rng.Next(2) == 0 ? F(Shape.Mul, k, 1, Stored(k), Stored(k)) : Any(rest));
                 case 5 or 6 or 7: return Two(Shape.Mul);
                 case 8: return rng.Next(2) == 0 ? F(Shape.Mul, k, lanes, Any(rest, false), Literal(k)) : F(Shape.Mul, k, lanes, Literal(k), Any(rest, false));
                 case 9 when k == Kind.Fixed64:
@@ -125,6 +128,36 @@ public static class FormulaLaws {
         /// <summary>A lane of a vector whose others are of another kind: a number, a name or a product.</summary>
         Formula Mixed(Kind k) => rng.Next(3) switch { 0 => Literal(k), 1 => Stored(k), _ => F(Shape.Mul, k, 1, Stored(k), Stored(k)) };
 
+        Formula Part(Kind k, int lanes) {
+            var (x, y) = lanes == 1 ? (Stored(k), Stored(k)) : (Leaf(k, lanes), Leaf(k, lanes));
+            return rng.Next(8) switch {
+                0 => F(Shape.Clamp, k, lanes, x, Number(k, "0"), Number(k, "1")), 1 => F(Shape.Sub, k, lanes, x, y), 2 or 3 => F(Shape.If, k, lanes, Truth(1), x, y), _ => x,
+            };
+        }
+
+        /// <summary>What says the same part twice, or nearly: there the compiler may know more than the ends of each part tell.</summary>
+        Formula Twice(Kind k, int lanes) {
+            var (x, y) = (Part(k, lanes), Part(k, lanes));
+            Formula Again(Formula f) => f.Shape == Shape.If ? f with { Of = [rng.Next(2) == 0 ? f.Of[0] : Truth(1), f.Of[1], f.Of[2]] } : rng.Next(4) != 0 ? f : Part(k, lanes);
+            Formula Lit(params string[] of) => k == Kind.Unit64 ? One(Units) : Number(k, One(of));
+            Formula Two(Shape s, Formula a, Formula b) => F(s, k, Math.Max(a.Lanes, b.Lanes), a, b);
+            var held = F(Shape.Clamp, k, 1, Stored(k), Number(k, "0"), Number(k, "1"));
+            var t = rng.Next(3) == 0 ? held : Stored(Kind.Unit64);
+            var plus = rng.Next(2) == 0;
+            Formula Sum(params Formula[] of) => of.Aggregate((a, b) => Two(plus ? Shape.Add : One(Shape.Add, Shape.Sub), a, b));
+            switch (rng.Next(10)) {
+                case 7: return Two(Shape.Mul, x, Again(x));
+                case 8 or 9: return Sum(Two(Shape.Mul, x, Again(x)), Two(Shape.Mul, y, y), Two(Shape.Mul, x, y), Two(Shape.Mul, y, x));
+                case 0 or 1: return Two(Shape.Add, x, Two(Shape.Mul, Two(Shape.Sub, y, Again(x)), t));
+                case 2: return Two(Shape.Mul, x, Two(Shape.Sub, Lit("1", "0.5", "3"), Again(x)));
+                case 3: return Sum(Two(Shape.Mul, x, Again(x)), Two(Shape.Mul, y, Again(y)));
+                case 4 when k == Kind.Fixed64 && lanes == 1: return Two(Shape.Mul, Two(Shape.Mul, held, held), Two(Shape.Sub, Lit("3"), Two(Shape.Mul, Lit("2"), held)));
+                case 5 when k == Kind.Fixed64: var odd = (2 * rng.Next(-3, 3)) + 1; return Sum(x, new(Shape.Number, k, 1, [], $"(from_raw({odd}) * 0.5)", new Exact(odd, 131072)));
+                case 6 when lanes == 1: return F(Shape.If, k, 1, F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, x, rng.Next(2) == 0 ? Alone(k, 1, 3) : Two(Shape.Mul, y, Lit("0.1", "0.3"))), Two(Shape.Mul, x, Lit("1", "0.5")), rng.Next(3) == 0 ? Again(x) : Lit("0"));
+                default: return lanes == 1 ? Sum(F(Shape.Mul, k, 1, Stored(k), Stored(k)), Stored(k)) : Sum(Two(Shape.Mul, x, y), Again(x));
+            }
+        }
+
         Formula Divisor(int size) => rng.Next(4) switch {
             0 => F(Shape.Max, Kind.Fixed64, 1, Make(Kind.Fixed64, 1, size), Number(Kind.Fixed64, One("0.01", "1", "0.3"))),
             1 => F(Shape.Min, Kind.Fixed64, 1, Make(Kind.Fixed64, 1, size), Number(Kind.Fixed64, One("-0.01", "-1", "-0.3"))),
@@ -134,8 +167,9 @@ public static class FormulaLaws {
 
         Formula Positive(Kind k, int size) {
             Formula Square() => new Formula(Shape.Name, k, 1, [], k == Kind.Unit64 ? One("u", "q") : One("a", "b", "d")) is var x ? F(Shape.Mul, k, 1, x, x) : null!;
-            return rng.Next(4) switch {
+            return rng.Next(5) switch {
                 0 => F(Shape.Add, k, 1, Square(), Square()),
+                4 => F(Shape.Mul, k, 1, Square(), k == Kind.Unit64 ? Units[0] : Number(k, One("0.25", "2.25", "0.01"))),
                 1 => F(Shape.Max, k, 1, Alone(k, 1, size), Number(k, "0")),
                 2 => F(Shape.Abs, k, 1, Alone(k, 1, size)),
                 _ => Square(),
@@ -163,17 +197,21 @@ public static class FormulaLaws {
                 return rng.Next(2) == 0 ? F(One(Shape.Same, Shape.Other), Kind.Bool, 1, Stored(k), Stored(k))
                     : F(One(Shape.Same, Shape.Other), Kind.Bool, 1, F(Shape.Mul, k, 1, Alone(k, 1, Math.Max(1, size / 2)), Halves(k)), F(Shape.Mul, k, 1, Alone(k, 1, Math.Max(1, size / 2)), Halves(k)));
             }
+            if (rng.Next(6) == 0) {
+                var apart = F(Shape.Abs, k, 1, F(Shape.Sub, k, 1, Stored(k), Stored(k)));
+                return F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, rng.Next(2) == 0 ? [Stored(k), apart] : [apart, Stored(k)]);
+            }
             return F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, Alone(k, 1, Math.Max(1, size / 2)), Alone(k, 1, Math.Max(1, size / 2)));
         }
 
         Span Range(string name, Kind k) {
             var (least, most) = k == Kind.I32 ? (int.MinValue, int.MaxValue) : (FormulaJudge.Least(k), FormulaJudge.Most(k));
             var one = k switch { Kind.I32 => 1, Kind.Unit64 => BigInteger.One << 62, _ => 65536 };
-            var (low, high) = k == Kind.Unit64 ? One((-1, 1), (0, 1)) : One((-1, 1), (0, 1), (0, 10), (-300, 300), (-4096, 4096), (-32000, 32000), (5, 6));
+            var (low, high) = k == Kind.Unit64 ? One((-1, 1), (0, 1)) : One((-1, 1), (0, 1), (0, 10), (-300, 300), (-4096, 4096), (-32000, 32000), (5, 6), (3, 3));
             if (name == "d") {
                 return rng.Next(3) switch { 0 => new(one, most, " in 1.."), 1 => new(-100 * one, -one, " in -100..=-1"), _ => new(1966, 655360, " in 0.03..=10") };
             }
-            return rng.Next(3) == 0 ? new(least, most, "") : rng.Next(4) == 0 ? new(low * one, most, $" in {low}..") : rng.Next(3) == 0 ? new(low * one, (high * one) - 1, $" in {low}..{high}") : new(low * one, high * one, $" in {low}..={high}");
+            return free ? new(least, most, "") : rng.Next(4) == 0 ? new(low * one, most, $" in {low}..") : low < high && rng.Next(3) == 0 ? new(low * one, (high * one) - 1, $" in {low}..{high}") : new(low * one, high * one, $" in {low}..={high}");
         }
 
         public Case Function() {
@@ -187,6 +225,7 @@ public static class FormulaLaws {
                 named.Add(("t", Alone(of, wide, rng.Next(2, 7))));
                 kept = new(Shape.Name, of, wide, [], "t");
             }
+            free = rng.Next(3) == 0;
             Span[] ranges = [.. Names.Select(n => Range(n.Name, n.Type))];
             var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => Make(k, lanes, size) };
             if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(Asked)) {
@@ -198,7 +237,6 @@ public static class FormulaLaws {
             return new(ranges, [.. named], gives, rng.Next(5));
         }
 
-        static Formula Put(Formula f, Formula was, Formula now) => ReferenceEquals(f, was) ? now : f with { Of = [.. f.Of.Select(g => Put(g, was, now))] };
         static Formula Folded(Formula f, string name, Formula now) => f.Shape == Shape.Name && f.Text == name ? now : f with { Of = [.. f.Of.Select(g => Folded(g, name, now))] };
         public static IEnumerable<Formula> All(Formula f) => f.Of.SelectMany(All).Prepend(f);
 
@@ -313,6 +351,7 @@ public static class FormulaLaws {
     // ---- where to ask
 
     static (BigInteger Low, BigInteger High)[] Ends(Case c) => [.. Names.Zip(c.Ranges).SelectMany(p => Enumerable.Repeat((p.Second.Low, p.Second.High), p.First.Lanes))];
+    static HashSet<string?> Said(Case c) => [.. Maker.All(c.Gives).Concat(c.Lets.SelectMany(l => Maker.All(l.Of))).Select(f => f.Text)];
     static BigInteger Within(BigInteger v, (BigInteger Low, BigInteger High) of) => BigInteger.Min(BigInteger.Max(v, of.Low), of.High);
 
     static BigInteger Any(Random rng, (BigInteger Low, BigInteger High) of) => Within(rng.Next(7) switch {
@@ -322,10 +361,34 @@ public static class FormulaLaws {
         _ => new BigInteger(rng.NextInt64(long.MinValue, long.MaxValue)) >> rng.Next(64),
     }, of);
 
+    /// <summary>Any arguments; often all at an end, or two whose product ends in exactly half a step.</summary>
+    static BigInteger[] Some(Random rng, Case c) {
+        var ends = Ends(c);
+        BigInteger[] args = [.. ends.Select(e => Any(rng, e))];
+        var kind = rng.Next(5);
+        if (kind == 0) {
+            var high = rng.Next(3);
+            return [.. ends.Select(e => high == 0 || high == 1 && rng.Next(2) == 0 ? e.High : e.Low)];
+        }
+        if (kind < 3) {
+            // a * b, u * q, or one of each
+            var (i, j, half) = rng.Next(3) switch { 0 => (0, 1, 15), 1 => (5, 6, 61), _ => (rng.Next(2), 5, 61) };
+            var zeros = rng.Next(3) switch { 0 => 0, 1 => half, _ => rng.Next(half) };
+            BigInteger Odd(int by) => ((2 * rng.Next(-5, 5)) + 1) * (BigInteger.One << by);
+            (args[i], args[j]) = (Within(Odd(zeros), ends[i]), Within(Odd(half - zeros), ends[j]));
+        }
+        return args;
+    }
+
     /// <summary>Arguments at a place where the answer turns, or a step beside it: by the secant from any, along one of them.</summary>
     static BigInteger[] Turning(Random rng, Case c, BigInteger[] args) {
         var ends = Ends(c);
-        var (found, which, along) = (args, -1, rng.Next(args.Length));
+        var said = Said(c);
+        int[] moves = [.. Names.SelectMany(n => Enumerable.Repeat(said.Contains(n.Name), n.Lanes)).Index().Where(x => x.Item).Select(x => x.Index)];
+        if (moves.Length == 0) {
+            return args;
+        }
+        var (found, which, along) = (args, -1, moves[rng.Next(moves.Length)]);
         for (var round = 0; round < 3; round++) {
             var here = Judge(c, found).Turns;
             if (here.Count == 0) {
@@ -344,7 +407,7 @@ public static class FormulaLaws {
             }
             var rise = (there[which] - here[which]) / (next[along] - found[along]);
             if (rise.N.IsZero) {
-                along = rng.Next(args.Length);
+                along = moves[rng.Next(moves.Length)];
                 continue;
             }
             found = With(Exact.Nearest(0 - (here[which] / rise)));
@@ -483,7 +546,7 @@ public static class FormulaLaws {
     }
 
     static LawFailure Failure(int seed, (string Name, string Text)[] constants, Case c, BigInteger[] args, string words) {
-        var said = Maker.All(c.Gives).Concat(c.Lets.SelectMany(l => Maker.All(l.Of))).Select(f => f.Text).ToHashSet();
+        var said = Said(c);
         var at = 0;
         var given = string.Join(", ", Names.SelectMany(n => Enumerable.Range(0, n.Lanes).Select(l => (n.Name, Text: $"{n.Name}{(n.Lanes > 1 ? l : "")} = {args[at++]}"))).Where(x => said.Contains(x.Name)).Select(x => x.Text));
         return new($"seed {seed}: {words}\n{string.Join(" ", constants.Where(k => said.Contains(k.Name)).Select(k => $"const {k.Name}: fixed64 = {k.Text}"))}\n{Print(c, 0)}\nraw arguments: {given}");
@@ -508,7 +571,7 @@ public static class FormulaLaws {
                 cases.AddRange([c, twin]);
                 twins.Add((same, how));
             }
-            List<BigInteger[]> folded = [.. cases.Select(c => Turning(rng, c, [.. Ends(c).Select(e => Any(rng, e))]))];
+            List<BigInteger[]> folded = [.. cases.Select(c => Turning(rng, c, Some(rng, c)))];
             Compiled made;
             while (true) {
                 try {
@@ -535,7 +598,7 @@ public static class FormulaLaws {
             using var ran = new Ran(made, cases.Count);
             for (var i = 0; i < cases.Count; i++) {
                 for (var run = 0; run < 12; run++) {
-                    var args = run == 0 ? folded[i] : [.. Ends(cases[i]).Select(e => Any(rng, e))];
+                    var args = run == 0 ? folded[i] : Some(rng, cases[i]);
                     if (run > 4) {
                         args = Turning(rng, cases[i], args);
                     }
