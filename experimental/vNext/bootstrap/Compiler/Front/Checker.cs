@@ -490,13 +490,16 @@ public sealed partial class Checker {
         return new Ty.Enum(name, PType.Of(Kind.U8), false, values.ToArray(), Seq<Ty.Value>.Empty, "");
     }
 
+    /// <summary>Whether a name of an enum can hold it, or a <c>T?</c> be it.</summary>
+    static bool Holdable(Ty of) => !of.InPlace && !of.HoldsView && !of.IsPlace && of is not Ty.Maybe && !of.Parts.Any(l => l.IsFloat || l.Kind is Kind.Ptr or Kind.Snorm16);
+
     /// <summary>A name with what it holds, <c>deck(u8 in 0..4 = 1)</c>: one value of a kind that state can have.</summary>
     Ty.Value Holding(Ty.Value value, Syntax v, Syntax typed, string name) {
         var of = Stored(typed, field: true);
         if (of.IsBroken) {
             return value;
         }
-        if (of.InPlace || of.HoldsView || of.IsPlace || of is Ty.Maybe || of.Parts.Any(l => l.IsFloat || l.Kind is Kind.Ptr or Kind.Snorm16)) {
+        if (!Holdable(of)) {
             Error("T039", typed.Span, $"'{value.Name}' holds one value of a kind that state can have, a number, a vector, a bool, an enum or a struct of them, and this is {of}", Stand(typed.Span, "u32"));
             return value;
         }
@@ -518,6 +521,9 @@ public sealed partial class Checker {
             }
             foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
                 Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"struct '{name}' is exported, and its member");
+            }
+            foreach (var held in (made as Ty.Enum)?.Values.Where(v => v.Of is not null) ?? []) {
+                Rests(held.Of!, s.Declared!.Value.Span, $"enum '{name}' is exported, and what its '{held.Name}' holds");
             }
             module.Types[name] = made.Homed(module.Name);
         }
@@ -551,8 +557,8 @@ public sealed partial class Checker {
 
     /// <summary>Refuses an export that rests on a type of this module's that is not exported.</summary>
     void Rests(Ty type, Span span, string what) {
-        while (type is Ty.Array or Ty.Table or Ty.View or Ty.Maybe) {
-            type = type switch { Ty.Array a => a.Element, Ty.Table t => t.Element, Ty.View v => v.Element, _ => ((Ty.Maybe)type).Of };
+        while (type is Ty.Array or Ty.Table or Ty.View or Ty.Maybe or Ty.Enum { Optional: true }) {
+            type = type switch { Ty.Enum e => e.Some.Of!, Ty.Array a => a.Element, Ty.Table t => t.Element, Ty.View v => v.Element, _ => ((Ty.Maybe)type).Of };
         }
         var name = type switch { Ty.Record { Home: "" } r => r.Name, Ty.Enum { Home: "" } e => e.Name, _ => null };
         if (name is not null && module.Declarations.TryGetValue(name, out var s) && !s.Exported) {
@@ -906,8 +912,15 @@ public sealed partial class Checker {
             return view;
         }
         if (s.Kind == SyntaxKind.MaybeType) {
-            Error("T032", s.Span, "only a function result can use '?'; pass a separate bool to indicate whether a value is present", Stand(s.Span, s.Nodes[0].Text));
-            return Ty.Unknown;
+            var kept = Type(s.Nodes[0]);
+            if (kept.IsBroken) {
+                return Ty.Unknown;
+            }
+            if (!Holdable(kept)) {
+                Error("T032", s.Span, $"what is kept as {kept}? is a number, a vector, a bool, an enum or a struct of them, and only a function's result may be another", Stand(s.Span, s.Nodes[0].Text));
+                return Ty.Unknown;
+            }
+            return Ty.Enum.Perhaps(kept);
         }
         if (s.Kind == SyntaxKind.ReferenceType) {
             var named = s.Nodes.Count > 0 ? s.Nodes[0].Text : "ptr";
@@ -1155,7 +1168,7 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.InPlace => "0",
         Ty.Enum e => (e.Values.FirstOrDefault(v => v.Of is null && v.Number.IsZero) ?? e.Values.FirstOrDefault(v => v.Of is null) ?? e.Values[0]) is var v ? $".{v.Name}{(v.Of is null ? "" : $"({Zero(v.Of)})")}" : "",
-        Ty.Maybe => "none",
+        Ty.Maybe or Ty.Enum { Optional: true } => "none",
         Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
@@ -1202,7 +1215,7 @@ public sealed partial class Checker {
         Seq<UInt128>[] defaults;
         Seq<UInt128>[][]? elements = null;
         // An enum has no zero that goes without saying: each says which of its names it begins as.
-        var filled = type is Ty.Array { Element: Ty.Enum { Set: false } };
+        var filled = type is Ty.Array { Element: Ty.Enum { Set: false } each0 } && (!each0.Optional || value is not null and not { Kind: SyntaxKind.List });
         if (filled && value is null && (!module.Raw || !type.CanStart)) {
             Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(((Ty.Array)type).Element)}"));
         } else if (type.InPlace && !filled && !module.Raw && Unsaid(type) is var (owner, member, names)) {
@@ -1242,7 +1255,7 @@ public sealed partial class Checker {
     /// <summary>A member of an enum that says nothing of what it begins as, in a struct or in what lies in it.</summary>
     static (Ty.Record Of, string Name, Ty.Enum Names)? Unsaid(Ty type) => type switch {
         Ty.Array a => Unsaid(a.Element),
-        Ty.Record r => r.Members.Where(m => m.Start is null).Select(m => m.Type is Ty.Enum { Set: false } e ? (r, m.Name, e) : Unsaid(m.Type)).FirstOrDefault(x => x is not null),
+        Ty.Record r => r.Members.Where(m => m.Start is null).Select(m => m.Type is Ty.Enum { Set: false, Optional: false } e ? (r, m.Name, e) : Unsaid(m.Type)).FirstOrDefault(x => x is not null),
         _ => null,
     };
 
