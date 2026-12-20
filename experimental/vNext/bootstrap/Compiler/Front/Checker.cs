@@ -126,8 +126,10 @@ public sealed partial class Checker {
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
-    /// <summary>True if any imported module failed to check or exposes only a partial interface.</summary>
-    bool IsBeside => module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
+    /// <summary>True if any imported module failed to check, exposes only a partial interface or has no code for a constant that needs it.</summary>
+    bool IsBeside => codeless || module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
+    /// <summary>Whether a constant needs a function of a module that has no code because of its own errors, which are reported there.</summary>
+    bool codeless;
     /// <summary>Deferred callback that reports the first suppressed diagnostic if checking produced no other error.</summary>
     Action? unsaid;
     /// <summary>Spans whose meaning is broken due to an earlier error in this or an imported module.</summary>

@@ -369,7 +369,7 @@ public sealed partial class Checker {
         }
         var said = diagnostics.All.Count;
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
-        if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(x => x is Store kept && Gives(kept.Value))) {
+        if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(Gives)) {
             var fixedSum = value is Operate { Type.Pir.IsFixed: true } && ahead!.Count == 0 ? value.Type : null;
             Error("T032", idle.Span, fixedSum is null ? new("This expression has no check that can branch to `else`") {
                     Help = "Remove the `else` branch.",

@@ -1345,7 +1345,7 @@ public sealed partial class Checker {
     /// under an active <c>else</c> so both evaluate in source order).
     /// </summary>
     (Expr A, Expr B) Backwards(Syntax second, Ty? want, Func<Ty, Expr> first) {
-        if (failing is null || quietly) {
+        if (ahead is null || quietly) {
             var known = Bind(second, want);
             return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
         }
@@ -1922,11 +1922,12 @@ public sealed partial class Checker {
         }
         var condition = Unwrapped(() => Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span));
         Doubt(s.Nodes[0]);
+        List<Statement>? ifTrue = ahead is null ? null : [], ifFalse = ahead is null ? null : [];
         Expr Arm(Syntax arm, bool truth, Ty? type) {
             var saved = flow;
             flow = flow.Clone();
             Narrow(condition, truth);
-            var value = Behind(() => Bind(arm, type));
+            var value = Behind(() => Bind(arm, type), truth ? ifTrue : ifFalse);
             flow = saved.Past(flow);
             return value;
         }
@@ -1954,6 +1955,7 @@ public sealed partial class Checker {
             return Mismatch(a.Type, b.Type, l, r);
         }
         if (where == Where.Constant && a.Type.Pir is { IsFixed: true } && condition is Literal test) return test.Range.Low == 0 ? b : a;
+        if (ifTrue is { Count: > 0 } || ifFalse is { Count: > 0 }) condition = InTurn(condition, ifTrue!, ifFalse!);
         var chosen = new Choose(a.Type, condition, a, b);
         if (a.Type.Pir is { IsFixed: true }) return LongNumber(a, b)
             ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), l.Span, a.Type);

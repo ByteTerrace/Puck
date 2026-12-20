@@ -43,8 +43,7 @@ example {
 // Lemire's multiply-high scaling without rejection; bucket counts differ by at most 1.
 /// Scales `draw` into `low..high` with bucket counts differing by at most one. Returns `low` if `high <= low`.
 export fn between(draw: u32, low: i32, high: i32) -> i32 {
-  if high <= low { return low }
-  let width = wrap(u32(high - low))
+  let width = if high <= low then 0 else wrap(u32(high - low))
   let offset = (u64(draw) * u64(width)) >> 32
   return wrap(low + i32(offset))
 }

@@ -32,6 +32,14 @@ public sealed partial class Checker {
         _ => false,
     };
 
+    /// <summary>Returns whether a statement only computes values and stores them in locals.</summary>
+    static bool Gives(Statement s) => s switch {
+        Declare { } => true,
+        Store kept => Gives(kept.Value),
+        Branch b => Gives(b.Condition) && b.Then.All(Gives) && b.Else.All(Gives),
+        _ => false,
+    };
+
     /// <summary>Bounds facts proved for the access currently being constructed, attached via <see cref="Vouch"/>.</summary>
     readonly List<(Expr A, BigInteger Plus, Expr B)> proved = [];
 
@@ -159,12 +167,36 @@ public sealed partial class Checker {
             }
             return answer;
         }
-        if (failing is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
+        if (ahead is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace || failing is null && Still(e)) {
             return e;
         }
         var (kept, read) = Keep(e);
         ahead!.Add(kept);
         return read;
+    }
+
+    /// <summary>Returns whether an expression can be evaluated at any time, because it computes from locals only: no call, random draw or memory read.</summary>
+    static bool Still(Expr e) => (e.Eager || e is Operate or Apply or Comparison or Logic or Choose or Limit or Cast or TableRead) && Escapes.Children(e).All(Still);
+
+    /// <summary>
+    /// Moves the calls, random draws and memory reads of both arms of a conditional expression ahead of it, as one branch that stores their results
+    /// in locals. Left in the arm, they would run after a call that follows the conditional in the source. Returns the condition, kept in a local,
+    /// for the branch and the conditional to share.
+    /// </summary>
+    Expr InTurn(Expr condition, List<Statement> ifTrue, List<Statement> ifFalse) {
+        if (!condition.Eager) {
+            (var store, condition) = Keep(condition);
+            ahead!.Add(store);
+        }
+        var (one, other) = (Within(ahead!, ifTrue), Within(ahead!, ifFalse));
+        ahead!.Add(new Branch(condition, one.ToArray(), other.ToArray()));
+        return condition;
+    }
+
+    /// <summary>Declares in <paramref name="before"/> the locals that a branch stores to, so that they are in scope after it. Returns the statements left for the branch.</summary>
+    static List<Statement> Within(List<Statement> before, List<Statement> behind) {
+        before.AddRange(behind.Select(s => s is Store kept ? new Declare(kept.Place.Root) : s).OfType<Declare>());
+        return [.. behind.Where(s => s is not Declare { })];
     }
 
     /// <summary>Tests presence and extracts the value. An absent view uses <c>u64</c> maximum as its length instead of a separate flag.</summary>
@@ -183,12 +215,12 @@ public sealed partial class Checker {
         var steps = ahead!;
         // Repeat simple exits. Share a larger failure branch and run intervening stores only if earlier checks passed.
         if (failing is not ([Break or Continue or Leave { Value: null or { Eager: true } }])
-            && steps.FindLastIndex(s => s is Branch) is >= 0 and var i) {
+            && steps.FindLastIndex(s => s is Branch b && b.Else == failing) is >= 0 and var i) {
             var (store, passed) = Keep(((Branch)steps[i]).Condition);
             var between = steps.GetRange(i + 1, steps.Count - i - 1);
             steps.RemoveRange(i, steps.Count - i);
             steps.Add(store);
-            steps.AddRange(between.Cast<Store>().Select(s => new Declare(s.Place.Root)));
+            between = Within(steps, between);
             between.Add(new Store(passed.Place, condition));
             steps.Add(new Branch(passed, between.ToArray(), Seq<Statement>.Empty));
             condition = passed;
@@ -197,9 +229,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>Checks a conditionally executed subexpression without letting its guards attach to an enclosing <c>else</c>.</summary>
-    T Behind<T>(Func<T> bind) {
+    /// <param name="turn">Collects the statements that must run before the expression, for <see cref="InTurn"/>; null if they stay in place.</param>
+    T Behind<T>(Func<T> bind, List<Statement>? turn = null) {
         var saved = (ahead, failing, fallback);
-        (ahead, failing, fallback) = (null, null, null);
+        (ahead, failing, fallback) = (turn, null, null);
         behind++;
         var made = bind();
         behind--;
