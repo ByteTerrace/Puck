@@ -61,7 +61,7 @@ Headings.between             74.3
 Headings.inverse             1.4
 Headings.join                6.6
 Headings.turn                7.7
-Identities.before            14.3
+Identities.before            14.9
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
 Identities.family            20.0
@@ -117,7 +117,7 @@ Sha384.begin                 2.9
 Sha384.finish                376.6 + 309.2 each
 Sha384.hash                  788.3 + 616.7 each
 Sha384.update                367.7 + 309.2 each
-Sorts.by_key                 6484.3 + 1.3 each
+Sorts.by_key                 5554.6 + 1.3 each
 Springs.follow               164.0
 Springs.follow2              182.0
 Springs.follow3              200.9
@@ -147,7 +147,7 @@ Vectors.unit3                42.9
 Vectors.unit4                52.3
 Vectors.within               6.6
 Vectors.within3              8.0
-Views.before                 12.3 + 1.1 each
+Views.before                 13.7 + 1.0 each
 Views.blank                  9.4 + 0.6 each
 Views.clear                  5.1 + 0.6 each
 Views.copy                   1.7 + 0.6 each
