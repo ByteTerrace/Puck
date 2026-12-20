@@ -290,7 +290,7 @@ public static class Derive {
                 continue;
             }
             var od = layouts(ob.Layout);
-            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule);
+            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0);
             // The world block's fields are the composer's, one per seat, port and prev copy: one that is gone is dropped.
             var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
@@ -307,7 +307,7 @@ public static class Derive {
         return new Result(ops.ToArray(), dropped.ToArray());
     }
 
-    sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule) {
+    sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule, bool world) {
         public bool NeedsCall { get; private set; }
         readonly List<(string Pool, uint Limit)> shrunk = [];
 
@@ -328,6 +328,9 @@ public static class Derive {
                     continue;
                 }
                 used.Add(j);
+                if (world && f.Type != o.Fields[j].Type && f.Key.StartsWith("seat_", StringComparison.Ordinal)) {
+                    continue;  // each tick brings its command, so a seat of another kind begins empty
+                }
                 foreach (var alias in o.Fields[j].Was)
                     Lineage(f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
