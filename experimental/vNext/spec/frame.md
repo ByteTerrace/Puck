@@ -190,7 +190,7 @@ mean handoff alone.
   to that target and adjust its successors as needed.
 - **Variable refresh.** Space starts by the shortest cycle plus 0.3 ms.
 - **Queue.** With present waits (100 ms limit), wait individually for
-  each chain’s first four presents to measure lag on an empty queue.
+  each chain’s first four presents to recalibrate lag on an empty queue.
   Then after present `n` wait for `n − 2`, one earlier per whole cycle
   of lag up to four earlier. Waiting for `n − 1` here could delay the
   start of `n + 1`. Without present waits, acquisition limits the queue.
@@ -201,5 +201,5 @@ mean handoff alone.
 
 **What a frame shows.** Tick `t` is due at `origin + t / rate`. The chosen
 display time is frame start minus one tick and 3 ms for publication.
-`execute` selects the [newest slot or its predecessor](layout.md#10-present-blocks-and-snapshot-tags)
-and computes alpha from the selected tick in units of 2⁻¹⁶ ticks.
+In units of 2⁻¹⁶ ticks, `execute` selects the [newest slot or its predecessor](layout.md#10-present-blocks-and-snapshot-tags)
+and computes alpha from the selected tick.
