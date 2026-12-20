@@ -7,8 +7,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 
 The composer enforces `cpu` (§3, `BUD01`) and `gpu` (§4, `BUD02`).
-`bake` caps tiles in flight × tile bytes. Tick and frame targets
-never block admission.
+The plan records `bake`, tick and frame targets without enforcing them.
 
 ## 2. The plan's budget section
 
@@ -25,30 +24,29 @@ u32  max retiring        node plans: retiring generation limit; world plans: 0
 u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; world plans: none
 ```
 
-Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entry's state declares `worlds: [T; N]`,
-`N` equals `max worlds` (`W011`). World plans with node limits or pools are refused (`BUD06`).
+Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero. An entry’s
+`worlds: [T; N]` must match `max worlds` (`W011`). World plans cannot set node limits or pools (`BUD06`).
 
-**Estimated tick time.** The [Deck model](../bootstrap/Compiler/X64/Zen2.cs)
-charges 2/7 ns per cycle on the [worst path](../bootstrap/Compiler/Products/Cost.cs)
-with L1 hits. Of 100 [choices by data](pir.md#3-instructions-and-the-text-form),
-30 are guessed wrong; every other branch is predicted. Follow plan bindings. Use the
-caller’s view length or the iteration limit. Charge foreign and indirect
-calls for the call alone. Saturate at `u64.MAX`.
+**Tick time.** The plan uses the [longest estimate](../bootstrap/Compiler/Products/Cost.cs),
+including rare paths and full-width quotients. The usual estimate skips
+rare paths and uses typical quotient widths. Both follow plan bindings
+and the caller’s view length or iteration limit. Foreign and indirect
+calls count for the call alone.
 
-`puckc prices` and `puckc ask` say first what code usually takes, then this longest time.
-The usual time leaves out code that seldom runs, such as the end of a type or the second word
-of a sum, and takes each quotient as wide as most of its kind.
-It still follows both branches of a program's choice and runs a loop to its iteration limit.
+The [Deck model](../bootstrap/Compiler/X64/Zen2.cs) assumes L1 hits and
+correct predictions, then adds 30% of the extra cycles for mispredicting
+all unresolved [`guessed` branches](pir.md#3-instructions-and-the-text-form)
+except loop exits. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
 
-`puckc prices` compares the usual times with [prices.txt](prices.txt), and the longest where only that moved.
-Only the landing updates that file with `puckc prices --keep`.
-See [best.txt](best.txt) for per-function comparisons.
+`puckc prices` compares usual times with [prices.txt](prices.txt) and
+lists changes to the longest alone separately. Only the landing updates
+the file with `puckc prices --keep`. See [best.txt](best.txt) for comparisons.
 
-**Frame operations.** Count five per pass (begin, bind, push, draw, end).
+**Frame operations.** Five per pass (begin, bind, push, draw, end).
 
-**Stack.** Add each frame, including return address and saved `rbp`,
-to its deepest callee under the plan's bindings. Charge foreign and
-indirect calls 8 MiB to allow for driver compilation.
+**Stack.** Each frame, including return address and saved `rbp`, adds
+to its deepest callee under the plan’s bindings. Foreign and indirect
+calls count as 8 MiB to allow for driver compilation.
 
 ## 3. The CPU need
 
@@ -71,12 +69,12 @@ max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (event ports) + 2 + Σ seats (4 + comm
 ```
 
 `P_X` is the present payload size. A ticks until the switch. B reuses
-A’s ring and environments if they fit. Otherwise reserve both.
+A’s ring and environments if they fit. Otherwise both need space.
 
 ## 4. The GPU need and the driver's check
 
-Reserve `4 × round(round(P, 8) + P, 64)` bytes for two frames in flight
-and two programs during replacement. This excludes [slot headers](layout.md#10-present-blocks-and-snapshot-tags)
+Two frames in flight and two programs during replacement need
+`4 × round(round(P, 8) + P, 64)` bytes. This excludes [slot headers](layout.md#10-present-blocks-and-snapshot-tags)
 and the swapchain. See [pipeline checks](frame.md#2-the-gpu-subset).
 
 ## 5. Node pools and admission

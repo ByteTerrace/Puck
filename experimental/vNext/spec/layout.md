@@ -5,7 +5,6 @@ Layouts are machine-independent. Blocks contain no pointers, code addresses or O
 ## 1. Blocks and rules
 
 The layout hash is the [content digest](README.md#conventions) of a block’s `PUCKLAY` descriptor (§4).
-Choose one layout rule.
 
 - **`state` (1)** covers CPU state, `_world`, seat commands, export records and present blocks.
   It allows every type except `float16` and `float32` (`LAY04`).
@@ -24,8 +23,8 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | `Tx2` / `Tx3` / `Tx4`, rule `gpu` | `2s` / `3s` / `4s` | `2a` / `4a` / `4a` (a following scalar packs into `Tx3`'s fourth slot, as in std430) |
 | `[T; N]` (`N ≥ 1`) | `N × round(s, a)` | `a` |
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
-| `pool<T, N>` (state only) | §3 | `max(8, a)` |
-| `handle<pool>` (state only) | 8 (`u32 index`, `u32 generation`) | 4 |
+| `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
+| `handle<pool>` (state format only) | 8 (`u32 index`, `u32 generation`) | 4 |
 | enum with payloads or optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 | `stream` (state only; forbidden inside arrays or pools, `LAY14`) | 16 (`u64 state`, `u64 inc`, `spec/arithmetic.md` §4) | 8 |
@@ -38,7 +37,8 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 
 ## 3. Pools, handles, generations
 
-`pool<T, N>` holds up to `N` values of `T`, with `W = ceil(N / 64)` and slot stride `round(s, a)`:
+The node refuses state pools and handles (`NOD02`). The [layout format](../bootstrap/Formats/Layout.cs)
+defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
 
 | Offset | Field |
 |---|---|
@@ -46,14 +46,19 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 | `8W` | `generation: [u32; N]` |
 | `round(8W + 4N, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
-Insert into the lowest free slot whose generation is below `0xFFFFFFFF`.
-Set its bit, increment its generation and return both index and generation.
-A full pool returns `none`. Removal clears the bit and slot bytes but keeps the generation, retiring the slot at `0xFFFFFFFF`.
-Generations start at zero. A handle `(i, g)` is live only in its named pool when slot `i` is occupied and has generation
-`g ≠ 0`. The null handle is `(0, 0)`. The pool path must resolve within the block (`LAY13`).
-Growing a pool zero-extends it. Shrinking to `M` refuses at the switch if any slot from `M` on is live. Clear handles
-into the discarded range so stale handles cannot revive on regrowth.
-Keep handles out of ports and exports (`LAY09`). The node refuses pools and handles (`NOD02`).
+Generations start at zero. The allocation rule picks the lowest free slot
+below generation `0xFFFFFFFF`, sets its bit, increments its generation
+and returns the index and new generation. With no eligible slot it returns
+`none`. Removal clears the bit and slot bytes but keeps the generation,
+retiring the slot at `0xFFFFFFFF`.
+
+A live handle `(i, g)` names an occupied slot `i` of generation `g ≠ 0`
+in its own pool. `(0, 0)` is null. The pool path resolves within the
+block (`LAY13`). Ports and exports exclude handles (`LAY09`).
+
+Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
+refuses to discard live slots (`shrink`) and clears handles into the
+removed range (`nullh`) so they cannot revive on regrowth.
 
 ## 4. The layout descriptor
 
@@ -125,10 +130,12 @@ each module instance’s key and `was` list.
 
 ## 6. The world arena
 
-A world's arena holds values and handles only, sized to a multiple of 4096 bytes with zeroed gaps:
-1. At offset zero, `_world` holds seats by key, ports by key, then `prev` shadows in plan order. Prefix keys
-   with `seat_` or `port_` but keep the unprefixed display name. A seat holds its command. Use the [port layouts](input.md#5-ports).
-   Shadow `prev_<i>` takes its source field’s path as name and its type. Default all bytes to zero except outbound `next_seq = 1`.
+The arena size is a multiple of 4096 bytes. Gaps are zero.
+
+1. At offset zero, `_world` holds seat commands by key, [port states](input.md#5-ports)
+   by key, then `prev` shadows in plan order. Only the keys carry `seat_` or `port_`
+   prefixes. Display names stay unchanged. Each `prev_<i>` takes its source field’s
+   path as name and its type. All defaults are zero except outbound `next_seq = 1`.
 2. Module instance blocks follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive

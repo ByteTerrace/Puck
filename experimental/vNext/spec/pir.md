@@ -68,7 +68,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = push block.member : T` | load member of the entry's push block |
 | `%x = shown %i` | word `%i` (`u32`) of the [snapshot](frame.md#3-what-a-shader-reads) in a stage entry |
 | `%r = call @f(%a) -> (T)` | function call ([GPU restrictions](frame.md#2-the-gpu-subset)) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen branch yields the results. Only a resultless `if` can omit `else`. `if guessed %c` says that the data may choose either branch, `if mostly %c` that the first nearly always runs. Both count only for the [estimated time](budget.md#2-the-plans-budget-section). |
+| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen branch yields the results. Only a resultless `if` can omit `else`. For [timing](budget.md#2-the-plans-budget-section) alone, `if guessed %c` marks a data-dependent choice and `if mostly %c` a rare second branch. |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | bounded loop (§3.1) |
 | `discard` | ends a fragment without a colour: alone before the `yield` of an `if` in a fragment entry that has no results and no `else` (`PIR05`) |
 
@@ -185,10 +185,11 @@ The interface records exported functions’ effects.
 
 Foreign externals require `node`. All code reachable from `gpu` must satisfy the GPU restrictions after inlining.
 
-Check operand and result types and counts, including terminators.
-Forbid recursion and calls to entries or inbound functions.
-Keep push names unique. Functions and externals share one namespace.
-Tables, cells and CPU functions share another. See [negative fixtures](../bootstrap/Pir/fixtures/refuse).
+The verifier checks operand and result types and counts, including
+terminators. It [rejects](../bootstrap/Pir/fixtures/refuse) recursion,
+calls to entries or inbound functions and duplicate push names.
+Functions and externals share one namespace. Tables, cells and CPU
+functions share another.
 
 ## 5. GPU entries, bindings and push blocks
 
@@ -204,10 +205,9 @@ Push blocks use [std430](layout.md#2-sizes-and-alignment). `puckc` emits the [fr
 
 ## 6. Lowering to SPIR-V
 
-Target 1 lowers [the GPU subset](frame.md#2-the-gpu-subset) to SPIR-V 1.6.
-Use numeric types across entry interfaces and in push blocks. Reject
-`float16`, saturating integer arithmetic and `bool` ordering (`PIR11`).
-Keep a signed divisor on one side of zero.
+[Target 1](frame.md#2-the-gpu-subset) requires numeric entry interfaces
+and push blocks. It rejects `float16`, saturating integer arithmetic and
+`bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
 
 | PIR | SPIR-V |
 |---|---|

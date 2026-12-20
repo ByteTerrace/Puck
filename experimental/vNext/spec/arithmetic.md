@@ -37,15 +37,14 @@ operand in a fixed-point formula contributes its exact value. Its range
 must fit within ±(2^47 − 1). Integer subexpressions follow [§3](#3-integers).
 See [implicit conversions](lang.md#types-and-literals).
 
-Round at names (including constants with a type), state fields, members,
-extracted lanes, arguments, results and indices. Apply RNE, then saturate. A `unit64`
-`wrap` keeps the low 64 bits instead.
+Round at names (except [untyped constants](lang.md#types-and-literals)),
+state fields, members, extracted lanes, arguments, results and indices
+with RNE, then saturate. A `unit64` `wrap` keeps the low 64 bits instead.
 
-- A `const` divisor is constant, and so is a divisor of constants alone,
-  through `raw` and conversions too. A constant without a type is exact,
-  also as a divisor. A `let` divisor is variable even when
-  initialized with a literal. Round a variable divisor and require it
-  to remain nonzero. Keep the numerator exact until the quotient rounds.
+- A divisor made of constants stays constant through `raw` and conversions.
+  A `let` divisor is variable even when initialized with a literal.
+  A variable divisor rounds first and must remain nonzero. The numerator
+  stays exact until the quotient rounds.
 - Conversions, `floor`, `round` and `sqrt` take exact inputs. Their
   results, like those of `wrap` and `raw`, end the formula. For a root
   between steps q and q+1 compare the input in squared steps with
@@ -134,8 +133,9 @@ for expressions before `else`.
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to
-`[MIN, MAX]`. Source `<<` keeps the low bits. PIR writes it as `shl` where
-the exact result is proved to fit and as `shl.wrap` elsewhere.
+`[MIN, MAX]`. At the signed minimum, `sat(-x)` and `sat(abs(x))` give
+`MAX` and wrapping gives `MIN`. Source `<<` keeps the low bits. PIR writes
+it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 
 | Operation | Result |
 |---|---|

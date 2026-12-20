@@ -1,14 +1,17 @@
 # Agreement between worlds
 
-Join at the authority's accepted plan. Retain every plan and dependency
-needed to replay [sealed inputs](../spec/input.md). Equal state hashes
-can hide different histories.
+The local node has no replicas or crossings. These decisions govern
+agreement between machines.
 
-For a switch, every replica must be ready for the same predecessor and
-candidate. At the prepare deadline a lagging replica leaves and rejoins
-by snapshot. Only the authority seals the switch.
+Replicas join at the authority’s accepted plan. Replay needs every plan
+and dependency behind the [sealed inputs](../spec/input.md). Equal state
+hashes can hide different histories.
 
-For a crossing, only the source can commit or abort. The destination must
-hold a reservation until that decision arrives, even across a timeout.
-Activate before acknowledging. Use [event ports](../spec/input.md#5-ports)
-because a sample may skip a tick.
+Only the authority seals a switch. Replicas must be ready for the same
+predecessor and candidate. A replica unready at the prepare deadline leaves
+and rejoins by snapshot.
+
+Only the source can commit or abort a crossing. The destination holds
+its reservation until that decision arrives, even through timeouts, and
+activates before acknowledging.
+Crossings need [events](../spec/input.md#5-ports) because samples can skip ticks.
