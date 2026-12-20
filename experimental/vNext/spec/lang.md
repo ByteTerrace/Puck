@@ -47,7 +47,8 @@ for geometry, bindings and storage.
 For composition keep the previous plan and layout in the same output directory.
 Use [lineage](layout.md#5-field-identity-and-lineage) for renames and removals
 (`level: fixed64 = 0 from height`, `retired total`). For incompatible edits,
-put a `migrate` block in the module for that transition. Remove it on the next edit.
+put a `migrate` block in the module for that transition. Remove it on the next edit:
+once its work is done, `F004` says so and the module is built without it.
 
 Read previous state through `old`. Assign each field without arrays once.
 Write array elements in place. Stores override [derived values](layout.md#7-zeroing-and-what-migrations-derive)
