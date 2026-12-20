@@ -137,6 +137,11 @@ sealed class WideSelector(MachineFunction made) {
 
     /// <summary>A value held in another type's range, so its low word is that type's value. An end that it is proved not to pass costs nothing.</summary>
     Operand[] Held(Kind from, Kind to, Operand[] x, Range of) {
+        if ((from, to) == (Kind.I128, Kind.I64) && !of.Within(Range.Of(PType.Of(to)))) {
+            var d = New(to);
+            made.Operations.Add(new Operation(Code.Convert, [d.Register], x) { ConvertOp = ConvertOp.Narrow, From = from, Kind = to });
+            return [d];
+        }
         if (of.Low < Int.MinOf(to)) {
             x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(to)));
         }
