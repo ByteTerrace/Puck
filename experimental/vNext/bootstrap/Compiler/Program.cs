@@ -58,12 +58,10 @@ public static class Program {
             }
         }
         var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] switch { "ask" => 1, "move" => programs[0].TakeWhile(p => !Directory.Exists(p) && !File.Exists(p)).Count(), _ => 2 })] : [];
-        if (asked.Count > 0) {
-            programs[0].RemoveRange(0, asked.Count);
-            if (programs[0].Count == 0 && Programs.Home() is { } home) {
-                programs = [.. Programs.All(home).Select(p => p.ToList())];
-                paths = [.. programs[0]];
-            }
+        programs[0].RemoveRange(0, asked.Count);
+        if ((asked.Count > 0 || args is ["reference", ..]) && programs[0].Count == 0 && Programs.Home() is { } home) {
+            programs = [.. Programs.All(home).Select(p => p.ToList())];
+            paths = [.. programs[0]];
         }
         if (args.Length == 0 || args[0] is not ("ask" or "rename" or "change" or "move" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);

@@ -151,6 +151,17 @@ holds on NTFS, ReFS, ext4, btrfs and exFAT.
 Other files are renamed into place from a flushed temporary one. Linux syncs the directories. Windows sets the name through the
 file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileRenameInfo`).
 
+### What the player is told, and the log
+
+When a launch ends for a reason, one message says so: plain words and what to do, where the log is, and last the line for us
+with its code. It goes to standard output, or to a message box where Windows gives the program none (Linux: standard error). The launcher
+tells its own refusals and the node's, the selector its own and a crash. A trial says nothing, for the launcher before it may go on.
+
+What the selector, the stub and the node say is also appended to `log.txt` in the store, whole lines, by every copy that
+runs. When it has over 128 KiB as a program starts, it becomes `log-before.txt` in place of the one before. At 256 KiB only how a
+run ended still goes in. So both files have about half a MiB at most, which is the last few dozen runs or more. The store's
+path, which may name the player, is written `<game>`. The log names the channel's addresses, worlds and saves by their hashes, and the graphics card.
+
 ### Installed worlds and replays
 
 The stub draws a nonce for each new device family and records its identity before `run`. Its federation is the SHA-256 of the root key in the stub, and its maker is zero, since nobody has a key yet. A same-stub update writes

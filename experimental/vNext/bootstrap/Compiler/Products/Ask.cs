@@ -1,25 +1,27 @@
-using System.Text.RegularExpressions;
-
 namespace Puck.Compiler;
 
-/// <summary>Which sources make a program here, so that nobody types them: the lists of <c>puckc reference</c> in this compiler's README, and each world.</summary>
-public static partial class Programs {
-    [GeneratedRegex(@"^puckc reference (?<lists>(?:.*\\\r?\n)*.*?)(?: --out \S+)?\s*$", RegexOptions.Multiline)] private static partial Regex Listed();
+/// <summary>Which sources make a program here, so that nobody types them: ours, and each world. A <c>*</c> stands for the files of a directory.</summary>
+public static class Programs {
+    static readonly string[] Ours = [
+        "src/node src/std src/os src/gpu",
+        "src/stub/*.puck src/stub/win src/stub/test-root src/std",
+        "src/stub/*.puck src/stub/linux src/stub/test-root src/std",
+        "src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win",
+    ];
 
     /// <summary>The directory that holds <c>src</c> and <c>bootstrap</c>, from here upwards; null outside of it.</summary>
     public static string? Home() {
         for (var at = new DirectoryInfo(Environment.CurrentDirectory); at is not null; at = at.Parent) {
             foreach (var d in new[] { at.FullName, Path.Combine(at.FullName, "experimental", "vNext") }) {
-                if (File.Exists(Path.Combine(d, "bootstrap", "Compiler", "README.md"))) return d;
+                if (File.Exists(Path.Combine(d, "bootstrap", "Compiler", "Compiler.csproj"))) return d;
             }
         }
         return null;
     }
 
     public static List<IReadOnlyList<string>> All(string home) {
-        var lists = Listed().Match(File.ReadAllText(Path.Combine(home, "bootstrap", "Compiler", "README.md"))).Groups["lists"].Value.Replace("\\", " ", StringComparison.Ordinal);
         IEnumerable<string> Found(string path) => !path.Contains('*') ? [Path.Combine(home, path)] : Directory.GetFiles(Path.Combine(home, Path.GetDirectoryName(path)!), Path.GetFileName(path));
-        return [.. lists.Split("--and").Select(l => (IReadOnlyList<string>)[.. l.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).SelectMany(Found)]),
+        return [.. Ours.Select(l => (IReadOnlyList<string>)[.. l.Split(' ').SelectMany(Found)]),
             .. Directory.GetDirectories(Path.Combine(home, "worlds")).Select(w => (IReadOnlyList<string>)[w, Path.Combine(home, "src", "std")])];
     }
 }
