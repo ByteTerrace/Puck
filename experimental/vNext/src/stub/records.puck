@@ -1,7 +1,7 @@
-/// The install record (`spec/release.md` §4): which launcher runs, from which release, and the worlds this machine has.
-/// The selector and the launcher change it here and nowhere else. It is kept twice, as install-a and install-b, each
-/// with its number and its digest, and each is written over in place: what cuts a change short costs one of the two.
-/// Bare addresses, for a record goes to the disk as it lies in memory.
+/// Reads and writes the install record (`spec/release.md` §4), which tracks the active launcher, release manifest, and
+/// installed worlds. Only the selector and the launcher change it, through this module. Stored as two in-place
+/// overwritten copies (install-a and install-b), each with its `number` and a trailing SHA-256 digest, so that an
+/// interrupted change damages at most one. Raw module because records are copied verbatim to and from disk.
 raw module Records
 import Os
 import Bytes
@@ -12,19 +12,19 @@ import Terminal
 import Texts
 import Views
 
-/// As many worlds as an install can have: none leaves the record, not even one whose family the release lacks.
+/// Maximum number of worlds stored in an install record. Entries remain even if the current release omits their family.
 export const worlds_most: u32 = 120
 
-/// A world, and the checkpoints that it goes on from, zeros for one that it lacks.
+/// Tracks one installed world and its checkpoint content digests (all zeros when absent).
 export struct World {
   identity: Identities.Identity
   newer: [u8; 32]
-  older: [u8; 32]      /// what `newer` continued
-  aside: [u8; 32]      /// what was newer once, and was refused
+  older: [u8; 32]      /// checkpoint digest that `newer` resumed from
+  aside: [u8; 32]      /// previous `newer` checkpoint digest displaced during recovery
 }
 
-/// An install. A digest is zeros where there is none, and a text ends with a zero. `tried` is the release that came
-/// with `trial`, or with one that was rolled back, while `manifest` stays that of `active`.
+/// On-disk install record (tag "puck.install.v2"). Missing digests are all zeros and text fields are NUL-terminated.
+/// `tried` holds the manifest digest paired with `trial` or a rolled-back trial, while `manifest` stays with `active`.
 export struct Record {
   tag: [u8; 16] number: u64 sequence: u64 tried_sequence: u64 attempts: u32 count: u32
   channel: [u8; 40] server: [u8; 64]
@@ -33,17 +33,16 @@ export struct Record {
   digest: [u8; 32]
 }
 
-// What a copy is: whole, not there, bytes that are not one, a file that the OS does not give now, or one that a newer Puck wrote. found is the worst
-// of the two where no record was read.
+// Classification of one copy; the global found holds the highest severity across both copies when reading fails.
 enum Found: u32 { whole = 0 missing = 1 damaged = 2 unreadable = 3 newer = 4 conflict = 5 }
 cell found
 
-/// What became of a change.
+/// Outcome of replacing the install record.
 export enum Replaced {
   kept
   refused
-  changed          /// another program has changed the record since it was read
-  unsure           /// the disk did not say that it was kept, nor let it be taken back
+  changed          /// another process modified the record since it was read
+  unsure           /// disk durability failed and the copy could not be invalidated
 }
 
 fn path_of(root: ptr, copy: u32, out: &[u8; 1024]) -> ptr {
@@ -65,13 +64,15 @@ fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
   }
 }
 
-// Nothing in a copy is believed before its digest, which every version of the record has at its end.
+// Verify the trailing SHA-256 digest, which every version of the record has, before inspecting any field.
 fn read_bytes(bytes: [u8], to: &Record) -> Found {
   let end = length(bytes)
   if end < 48 { return .damaged }
   if not Cas.hashes(bytes = bytes[0..end - 32], name = bytes[end - 32..end]) { return .damaged }
   let tag = bytes[0..16]
   if not Views.equal(a = tag[0..14], b = "puck.install.v") { return .damaged }
+  // No version before 2 was ever written, so any other is newer. Whoever raises the number has to decide here what
+  // becomes of a record with the old one: as it stands, its player would be told to start the newer Puck.
   if tag[14] != 50 or tag[15] != 0 { return .newer }
   let record = address(bytes)
   if length(bytes) != size(Record) or Record(record).count > worlds_most { return .damaged }
@@ -79,8 +80,9 @@ fn read_bytes(bytes: [u8], to: &Record) -> Found {
   return .whole
 }
 
-// The newest whole copy, into to, and which of the two it is. None when neither is whole, and none when one cannot be read now or is a newer
-// Puck's: the other says then what was true before, and a world that went on from there would lose what was played since.
+// Copies the newest valid install record into to and returns its slot (0 or 1).
+// Returns none if neither copy is valid, both have one number and differ, or either is unreadable or from a newer Puck:
+// the other copy may then be out of date, and a world resumed from it would lose later play.
 fn newest(root: ptr, to: &Record) -> u32? {
   let other = stack(Record)
   let first = read_copy(root = root, copy = 0, to = &to)
@@ -113,10 +115,11 @@ fn take_lock(root: ptr) -> u64 {
   return lock
 }
 
-/// Reads the record; where that gives none, `may_begin` and `refuse` know why.
+/// Reads the newest valid install record under `root` into `to`. Returns `false` if unavailable; call `may_begin` or
+/// `refuse` to inspect the failure reason.
 export fn read(root: ptr, to: &Record) -> bool {
   if have(root = root, to = &to) { return true }
-  // A record that is being changed has a whole copy at every moment, and yet a reader can come to each while it is written.
+  // Retry under the lock in case a concurrent writer temporarily caught both copies mid-write.
   let lock = take_lock(root = root)
   if lock == 0 {
     store(u32, address(found), u32(Found.unreadable))
@@ -127,23 +130,23 @@ export fn read(root: ptr, to: &Record) -> bool {
   return again
 }
 
-// Whether the store has saves. Only an empty directory can be removed, and no save is lost with that.
+// Only an empty directory can be removed, so testing removal never deletes saves.
 fn has_saves(root: ptr) -> bool {
   let path = Cas.path_of(root = root, after = "/saves", name = "", out = stack([u8; 1024]))
   return not Os.remove_dir(path = path) and not Os.absent()
 }
 
-/// Whether a first record may be written, after `read` gave none: nothing that could still be one is there, and no save
-/// that would lose its world.
+/// Returns `true` if creating a new install record at `root` is safe after `read` returned `false`. Requires no
+/// unreadable, newer, or conflicting copy and no existing files in `saves/`.
 export fn may_begin(root: ptr) -> bool {
   return load(u32, address(found)) < u32(Found.unreadable) and not has_saves(root = root)
 }
 
-// Writes bytes over the start of a copy, and has the disk keep them: kept, refused before a byte changed, or unsure.
+// Overwrites the start of a copy and flushes file and directory; returns kept, refused (unchanged), or unsure.
 fn write_copy(root: ptr, copy: u32, bytes: [u8]) -> Replaced {
   let path = path_of(root = root, copy = copy, out = stack([u8; 1024]))
   var file = Cas.open_over(path = path)
-  // Writing over a longer, damaged copy would leave its tail after the digest. Only that copy needs new space.
+  // Recreate a longer damaged copy so stale trailing bytes do not remain past the digest.
   if file != 0 and length(bytes) == size(Record) {
     let held = Os.file_size(file = file) else {
       let _ = Cas.note(what = "size", path = path)
@@ -172,13 +175,15 @@ fn write_copy(root: ptr, copy: u32, bytes: [u8]) -> Replaced {
   return .unsure
 }
 
-// What a failed flush leaves can be read back and still not be on the disk, so a copy that was not kept is spoiled, for nobody to take it for whole.
+// Overwrites the header with zeros so a failed flush cannot leave an un-durable copy looking valid.
 fn spoil(root: ptr, copy: u32) -> bool {
   let nothing = stack([u8; 16])
   return write_copy(root = root, copy = copy, bytes = nothing) == .kept
 }
 
-/// Puts `r` in the place of the record that it was read from, or where there is none for number 0.
+/// Replaces the install record at `root` with `r` if its `r.number` and `r.digest` still match disk (or writes the
+/// first record when `r.number == 0` and `may_begin` is `true`). Increments `r.number` (saturating) and writes
+/// `r.digest`.
 export fn replace(root: ptr, r: &Record) -> Replaced {
   let lock = take_lock(root = root)
   if lock == 0 { return .refused }
@@ -192,11 +197,11 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
   let relied = newest(root = root, to = &now) else {
     return if r.number == 0 and may_begin(root = root) then write_both(root = root, r = &r, first = 0) else .refused
   }
-  // A backup or a change seen before a failed flush can have the same number.
+  // Compare digest as well as number because backups or un-flushed writes can have the same number.
   if now.number != r.number or now.digest != r.digest {
     return .changed
   }
-  // A writer killed before its flush can have left this copy in memory alone, and the other is about to be written over.
+  // Fsync the relied-on copy before overwriting the other copy, in case a prior writer crashed before flushing.
   let path = path_of(root = root, copy = relied, out = stack([u8; 1024]))
   let file = Cas.open_over(path = path)
   if file == 0 {
@@ -209,7 +214,7 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
   return if safe then write_both(root = root, r = &r, first = relied ^ 1) else .refused
 }
 
-// The copy not relied on goes first. Once it is kept, the change is made, and the other follows so that there are two again.
+// Writes the inactive copy first; once durable, updates the second copy to restore redundancy.
 fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
   Bytes.copy(to = address(r.tag), from = "puck.install.v2", count = 16)
   r.number = sat(r.number + 1)
@@ -224,7 +229,7 @@ fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
   return .kept
 }
 
-/// Where the record has the world of this id.
+/// Returns the index of world `id` in `r.worlds`, or `none` if not present.
 export fn find(r: &Record, id: [u8; 32]) -> u32? {
   for i in 0..min(r.count, worlds_most) {
     if Identities.is_world(of = &r.worlds[i].identity, id = id) { return i }
@@ -232,7 +237,7 @@ export fn find(r: &Record, id: [u8; 32]) -> u32? {
   return none
 }
 
-/// Whether the record has a world of the family.
+/// Returns `true` if `r.worlds` contains any world with the given `family`.
 export fn has_family(r: &Record, family: [u8; 64]) -> bool {
   for i in 0..min(r.count, worlds_most) {
     if r.worlds[i].identity.family == family { return true }
@@ -240,12 +245,12 @@ export fn has_family(r: &Record, family: [u8; 64]) -> bool {
   return false
 }
 
-/// Says that a change was not made, why, and what follows, in one write, for the node logs beside it.
+/// Logs that the install record could not be replaced, appending `consequence` in a single write.
 export fn refuse_change(consequence: [u8]) {
   Terminal.say_failure(text = "refused REL23: the install record could not be replaced", after = consequence)
 }
 
-/// Says why `read` gave no record, and gives the program's exit code.
+/// Logs why `read` failed, records a player-facing explanation via `Terminal.explain`, and returns exit code `1`.
 export fn refuse(root: ptr) -> u32 {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])

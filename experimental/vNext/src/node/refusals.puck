@@ -1,5 +1,5 @@
-/// Why this node refuses a plan, a layout, an input or a checkpoint, and what it says then. The number is what a log
-/// and a report print: its family times a thousand, and the code in it, so 4004 is BUD04 and 6001 is NOD01.
+/// Defines numeric refusal codes and formats log descriptions for plans, layouts, inputs, images, and node failures.
+/// Numeric values equal family index * 1000 + code (for example, 4004 is BUD04 and 6001 is NOD01).
 module Refusals
 import Texts
 
@@ -20,18 +20,18 @@ export enum Why: u32 {
   image_function = 5006 image_kind = 5007 image_cell = 5008 image_unwind = 5009 image_padding = 5010
   image_trailing = 5011 image_extent = 5012 image_thunk = 5013 unverified = 5020 image_slot = 5021
   image_interface = 5022 image_signature = 5023 image_raw = 5024
-  // NOD, this node's own (README.md)
+  // NOD: node-specific refusals and fatal display errors.
   links = 6001 pools = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
   pages = 6012 dormant = 6013 unacknowledged = 6014 missed = 6015 checkpoint = 6016 snapshot = 6017 unkept = 6018
   busy = 6020 unfollowed = 6021
-  // and why the game cannot be shown, for which the node ends
+  // Fatal display errors that stop the node.
   no_thread = 6011 no_window = 6022 no_vulkan = 6023 no_instance = 6024 no_surface = 6025 no_gpu = 6026
   gpu_refused = 6027
   no_swapchain = 6028 gpu_lost = 6029
 }
 
-/// Adds the code and a sentence on it, in printable ASCII: "PLN04 the rate does not divide 50400; choose a rate such as
-/// 30, 60 or 120".
+/// Appends the formatted refusal code and ASCII explanation for `why` to `w` (for example, "PLN04 the rate does not
+/// divide 50400; choose a rate such as 30, 60 or 120").
 export fn explain(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"
   let number = u32(why)
