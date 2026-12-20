@@ -1,6 +1,8 @@
 /// Vector operations in the plane, in space with a trailing 3 and in four dimensions with a trailing 4.
 module Vectors
 
+const tolerance: unit64 = 0.000000000001
+
 /// The planar dot product, rounded once.
 export fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.x + a.y * b.y }
 
@@ -73,8 +75,6 @@ fn root(n: u128) -> u64 {
 
 /// The length of a spatial vector, rounded once.
 export fn magnitude3(v: fixed64x3) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
-
-const tolerance: unit64 = 0.000000000001
 
 every(v: fixed64x3) {
   let m = magnitude3(v = v)
@@ -231,8 +231,6 @@ export fn unit3(v: fixed64x3) -> unit64x3? {
   let d = normalize(v = (raw(v.x), raw(v.y), raw(v.z), 0)) else { return none }
   return (d.x, d.y, d.z)
 }
-
-const tolerance: unit64 = 0.000000000001
 
 every(v: fixed64x3) {
   let d = unit3(v = v) else { return v.x == 0 and v.y == 0 and v.z == 0 }

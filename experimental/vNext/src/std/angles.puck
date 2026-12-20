@@ -1,6 +1,8 @@
 /// Angles in turns, measured counterclockwise from positive x.
 module Angles
 
+const tolerance: unit64 = 0.000000000001
+
 const sine_21: unit64 = 0.00000000000000025714228
 const sine_19: unit64 = 0.00000000000004377065467
 const sine_17: unit64 = 0.00000000000606693573110
@@ -80,8 +82,6 @@ export fn cos(turns: float32) -> float32 { return shade_cos(turns) }
 /// The sine and cosine of an angle in turns, in that order.
 export fn sincos(turns: unit64) -> unit64x2 { return (sin(turns = turns), cos(turns = turns)) }
 
-const tolerance: unit64 = 0.000000000001
-
 every(turns: unit64) {
   let (s, c) = sincos(turns = turns)
   let half = sincos(turns = wrap(turns + 0.5))
@@ -105,8 +105,6 @@ export fn sincos_half(turns: unit64) -> unit64x2 {
   let phase = raw(turns) & 4611686018427387903
   return (wave(phase = phase), wave(phase = phase + 2305843009213693952))
 }
-
-const tolerance: unit64 = 0.000000000001
 
 every(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)
