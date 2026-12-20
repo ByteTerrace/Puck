@@ -14,6 +14,8 @@ public static class Program {
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   say what a name is, what is said of it, what it calls and what uses it, by line: Bytes.copy, copy, a type, a
                                                   field, a module; over all of src and worlds where no path is given
+        puckc prices [--keep]                     say what each function of std and each world's tick takes on the Steam Deck, and what became
+                                                  dearer or cheaper than on the board in spec/prices.txt, which --keep replaces
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   give a module, a function, a type, a field, a constant or a parameter (Bytes.copy.count) another name, or a
                                                   local (File.puck:12:7), wherever it stands; nothing is written where the machine code would change
@@ -60,6 +62,7 @@ public static class Program {
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--all" when args[0] == "reference": fix = true; break;
                 case "--check" when args[0] == "format": fix = false; break;
+                case "--keep" when args[0] == "prices": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
                     Console.Error.WriteLine($"puckc: '{option}' is not an option of {args[0]}\n{Usage}");
@@ -72,6 +75,9 @@ public static class Program {
         if ((asked.Count > 0 || args is ["reference", ..]) && programs[0].Count == 0 && Programs.Home() is { } home) {
             programs = [.. Programs.All(home).Select(p => p.ToList())];
             paths = [.. programs[0]];
+        }
+        if (args is ["prices", ..] && paths.Count == 0) {
+            return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("run from the vNext checkout, whose functions these are");
         }
         if (args.Length == 0 || args[0] is not ("run" or "ask" or "rename" or "change" or "move" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
