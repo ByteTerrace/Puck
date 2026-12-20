@@ -396,7 +396,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             var gone = item == SyntaxKind.EnumValue ? new[] { r.Token(TokenKind.Name, 1)?.Span ?? default } : r.All(SyntaxKind.Name).Select(n => n.Span);
             foreach (var span in gone.Where(n => n.Length > 0)) {
                 if (keys.TryGetValue(Text(span), out var other)) {
-                    Error("F002", span, $"'{Text(span)}' is retired and also {other}; a retired name is never used again", Stand(r.Span, ""));
+                    Error("F002", span, $"'{Text(span)}' is retired and also {other}; what takes a retired name again is the same one again, so leave 'retired {Text(span)}' out", Stand(r.Span, ""));
                 } else {
                     keys.Add(Text(span), "a retired name");
                     retired.Add((Text(span), span));

@@ -260,6 +260,9 @@ public static class Arena {
 public static class Derive {
     public sealed record Result(Seq<MigrationOp> Program, Seq<string> Dropped);
 
+    /// <summary>What is new has a name that something else had before it.</summary>
+    static string Taken(string key, string by) => $"'{key}' was the name of '{by}' before, and an older save holds its value under it; what is new here takes another name";
+
     static void Lineage(bool kept, string path, string key, string text) {
         if (!kept) {
             throw new Refusal("LAY07", text) { Path = path, Key = key };
@@ -284,7 +287,7 @@ public static class Derive {
             matched.Add(oi);
             var ob = old.Blocks[oi];
             foreach (var alias in ob.Was)
-                Lineage(nb.Key == alias || nb.Was.Contains(alias), nb.Key, alias, $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
+                Lineage(nb.Key == alias || nb.Was.Contains(alias), nb.Key, alias, next.Blocks.Any(b => b.Key == alias) ? Taken(alias, nb.Key) : $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
             if (ob.Layout == nb.Layout) {
                 ops.Add(new MigrationOp.CopyBytes(ob.Offset, nb.Offset, nb.Size));
                 continue;
@@ -317,7 +320,7 @@ public static class Derive {
             var (_, _, oOff) = Measure.Struct(o, rule);
             var (_, _, nOff) = Measure.Struct(n, rule);
             // A name that a field has again is that field's, as it is in a save that held it under that name.
-            bool Again(string key) => n.Fields.Any(f => f.Key == key);
+            bool Again(string key) => n.Fields.Any(f => f.Key == key || f.Was.Contains(key));
             foreach (var r in o.Retired) {
                 Lineage(n.Retired.Contains(r) || Again(r), $"{instance}/{Join(path, r)}", r, $"field '{Join(path, r)}' disappeared but its key is not retired; add '{r}' to the struct's retired keys, or keep the field");
             }
@@ -334,7 +337,7 @@ public static class Derive {
                     continue;  // each tick brings its command, so a seat of another kind begins empty
                 }
                 foreach (var alias in o.Fields[j].Was)
-                    Lineage(f.Key == alias || f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                    Lineage(f.Key == alias || f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, n.Fields.Any(x => x.Key == alias) ? Taken(alias, Join(path, f.Key)) : $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
@@ -493,7 +496,7 @@ public static class Derive {
                 var heir = n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key));
                 Lineage(heir is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"'{Join(path, v.Key)}' is gone, and the world that runs may hold it; say what it is now, 'from {v.Key}' behind the name that takes its place");
                 foreach (var alias in v.Was.Where(w => heir!.Key != w && !heir.Was.Contains(w))) {
-                    Lineage(false, $"{instance}/{Join(path, heir!.Key)}", alias, $"'{Join(path, heir.Key)}' lost the earlier name '{alias}'; keep it behind 'from'");
+                    Lineage(false, $"{instance}/{Join(path, heir!.Key)}", alias, n.Values.Any(x => x.Key == alias) ? Taken(alias, Join(path, heir.Key)) : $"'{Join(path, heir.Key)}' lost the earlier name '{alias}'; keep it behind 'from'");
                 }
                 var (to, bare) = (heir!, heir!.Bare.Contains(v.Key));
                 if (v.Of is not null && to.Of is null) {
@@ -502,6 +505,11 @@ public static class Derive {
                     Said(bare, to, $"{v.Key}()", $"'{Join(path, to.Key)}' holds nothing, and '{v.Key}' held {v.Of}; write 'from {v.Key}()' where that may go");
                 }
                 foreach (var alias in v.Was) {
+                    if (alias == to.Key) {
+                        // Its own first name again: what an older save holds under it comes along, where there is room for it.
+                        Said(to.Of is not null || !bare && !v.Bare.Contains(alias), to, $"{alias}!", $"'{alias}' held a value before it became '{v.Key}', and holds nothing here, so an older save of '{alias}' would not fit; give it another name");
+                        continue;
+                    }
                     var without = bare || v.Bare.Contains(alias);
                     Said(without == to.Bare.Contains(alias), to, without ? $"{alias}()" : alias, without ? $"what '{alias}' held went when it became '{v.Key}'; write '{alias}()' behind 'from', so that an older save goes the same way"
                         : $"'{v.Key}' has what '{alias}' held; write '{alias}' behind 'from', without brackets");
@@ -557,7 +565,7 @@ public static class Derive {
             var same = true;
             void Number(EnumValue old, EnumValue now, bool retired) {
                 foreach (var alias in old.Was) {
-                    Lineage(now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, $"value '{Join(path, now.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                    Lineage(now.Key == alias || now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, n.Values.Any(x => x.Key == alias) ? Taken(alias, Join(path, now.Key)) : $"value '{Join(path, now.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
                 }
                 if (old.Number == now.Number) {
                     return;
@@ -573,9 +581,10 @@ public static class Derive {
             }
             EnumValue? Retired(string key) => n.Retired.FirstOrDefault(v => v.Key == key);
             foreach (var r in o.Retired) {
-                var still = Retired(r.Key);
+                var again = n.Values.FirstOrDefault(v => v.Key == r.Key || v.Was.Contains(r.Key));
+                var still = again ?? Retired(r.Key);
                 Lineage(still is not null, $"{instance}/{Join(path, r.Key)}", r.Key, $"value '{Join(path, r.Key)}' is no longer retired; keep 'retired {r.Key} = {r.Number}', since live state may hold it");
-                Number(r, still!, retired: true);
+                Number(r, still!, retired: again is null);
             }
             foreach (var v in o.Values) {
                 if (n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key)) is { } now) {

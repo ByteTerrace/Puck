@@ -51,7 +51,8 @@ for geometry, bindings and storage.
 `check` accepts a draft without typing `old` against a predecessor.
 For composition keep the previous plan and layout in the same output directory.
 Use [lineage](layout.md#5-field-identity-and-lineage) for renames and removals
-(`level: fixed64 = 0 from height`, `retired total`). For incompatible edits,
+(`level: fixed64 = 0 from height`, `retired total`). A name that is taken again,
+as in `height: fixed64 = 0 from level`, is the same field again. For incompatible edits,
 put a `migrate` block in the module for that transition. Remove it on the next edit:
 once its work is done, `F004` says so and the module is built without it.
 
