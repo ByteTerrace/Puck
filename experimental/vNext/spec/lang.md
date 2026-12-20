@@ -74,7 +74,8 @@ All inputs bound to `seat pad` share one record type, a state struct
 without arrays that admits all zeros at rest, or an array of optional
 records for several players. See [device mappings](input.md#7-device-events).
 
-The node accepts seats but refuses [ports and world exports](input.md#5-ports).
+`export drive = pad` publishes a seat and `port link from Pilot.drive`
+binds it like a seat, though the node refuses [ports and world exports](input.md#5-ports).
 
 ## 4. Values and control
 
@@ -195,10 +196,11 @@ facts survive. An empty range makes a path unreachable and proves everything the
   and `b - a`. The bound holds for vectors once proved for each lane.
 
 **Writes.** Assignment cancels prior facts about a name. Repeated reads
-of the same place (`own.coins`, `v[i]`) count as one name until a possible
-write there, including through another reference, view or writable argument,
-or a change to `i`. Writing another member preserves the facts. Raw modules
-know nothing about repeated reads because other threads may write.
+of a number in memory written the same way (`own.coins`, `v[i]`) count
+as one name until a store to that place or through another reference or
+view, a call with a writable argument, or a change to `i`. Writing another
+member preserves the facts. Raw modules know nothing about repeated reads
+because other threads may write.
 
 **Loops.** In `for i in a..b`, `i` is at least the lower end of `a`
 and below the upper end of `b`. On entry a loop cancels prior facts about
