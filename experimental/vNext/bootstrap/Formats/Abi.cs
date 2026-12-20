@@ -13,6 +13,9 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
     /// <summary>Gets extra return components (remaining vector lanes, view length, or optional presence flag) in ABI order.</summary>
     public Seq<Kind> More { get; init; } = Seq<Kind>.Empty;
 
+    /// <summary>Gets every return component in ABI order.</summary>
+    public IReadOnlyList<Kind> Results => Result is { } first ? [first, .. More] : [];
+
     public static Signature Of(IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) => new(Convention.Puck, args.ToArray(), results.Count > 0 ? results[0] : null) { More = results.Skip(1).ToArray() };
 
     public static Signature Puck(Kind? result, params Kind[] args) => new(Convention.Puck, args, result);
@@ -35,8 +38,12 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
         }
     }
 
-    public Digest Hash => Hash_(Text);
-    static Digest Hash_(string text) => Formats.Hash.Tagged("puck.sig.v1", Encoding.ASCII.GetBytes(text));
+    /// <summary>Gets the hash that an import and its export must share (spec/abi.md §4).</summary>
+    /// <remarks>
+    /// A Puck signature also hashes where its values lie and which registers a call preserves, so images from compilers with
+    /// different rules refuse each other (<c>PKM23</c>) instead of reading the wrong registers. Platforms own the foreign rules.
+    /// </remarks>
+    public Digest Hash => Formats.Hash.Tagged("puck.sig.v2", Encoding.ASCII.GetBytes(Convention == Convention.Puck ? $"{Text} = {Abi.Described(this)}" : Text));
 
     public override string ToString() => Text;
 
@@ -95,38 +102,43 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
 }
 
 /// <summary>Maps calling-convention arguments, results, and gate classes to ABI locations.</summary>
+/// <remarks>The only table of the Puck ABI: the back end, signature hashes and <c>spec/vectors/abi</c> all read it.</remarks>
 public static class Abi {
     static readonly string[] PuckInts = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+    static readonly string[] PuckResults = ["rax", "rdx", "rcx", "rsi", "rdi", "r8", "r9"];
     static readonly string[] Win64Ints = ["rcx", "rdx", "r8", "r9"];
 
-    /// <summary>
-    /// Returns callee-entry argument locations (register or <c>[rsp+N]</c> with return address at <c>[rsp]</c>) and the result register (<c>-</c> for void).
-    /// </summary>
-    public static (string[] Args, string Result) Locate(Convention c, IReadOnlyList<Kind> args, Kind? result) {
+    /// <summary>Gets the general registers a Puck function preserves.</summary>
+    public static IReadOnlyList<string> Preserved { get; } = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+
+    /// <summary>Returns argument and result locations: a register, or <c>[rsp+N]</c> on callee entry with the return address at <c>[rsp]</c>.</summary>
+    /// <remarks>Puck results past the registers use caller-allocated slots above the stack arguments. Foreign conventions return at most one value.</remarks>
+    public static (string[] Args, string[] Results) Locate(Convention c, IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) {
         if (c == Convention.C) {
             throw new ArgumentException("Resolve `c` to `win64` or `sysv` with `On(platform)` before locating arguments");
         }
-        var locs = new string[args.Count];
-        if (c == Convention.Win64) {
-            for (var i = 0; i < args.Count; i++) {
-                locs[i] = i < 4
-                    ? (args[i] == Kind.Float32 ? $"xmm{i}" : Win64Ints[i])
-                    : $"[rsp+{8 + 32 + 8 * (i - 4)}]";
-            }
-        } else {
-            int ints = 0, floats = 0, stack = 0;
-            for (var i = 0; i < args.Count; i++) {
-                if (args[i] == Kind.Float32 && floats < 8) {
-                    locs[i] = $"xmm{floats++}";
-                } else if (args[i] != Kind.Float32 && ints < 6) {
-                    locs[i] = PuckInts[ints++];
-                } else {
-                    locs[i] = $"[rsp+{8 + 8 * stack++}]";
-                }
-            }
+        if (c != Convention.Puck && results.Count > 1) {
+            throw new ArgumentException("A foreign convention returns at most one value", nameof(results));
         }
-        var r = result is null ? "-" : result == Kind.Float32 ? "xmm0" : "rax";
-        return (locs, r);
+        var stack = 0;
+        if (c == Convention.Win64) {
+            return ([.. args.Select((a, i) => i >= 4 ? $"[rsp+{8 + 32 + 8 * (i - 4)}]" : a == Kind.Float32 ? $"xmm{i}" : Win64Ints[i])], In(results, PuckResults));
+        }
+        return (In(args, PuckInts), In(results, PuckResults));
+
+        string[] In(IReadOnlyList<Kind> values, string[] registers) {
+            var (ints, floats) = (0, 0);
+            return [.. values.Select(v => v == Kind.Float32
+                ? floats < 8 ? $"xmm{floats++}" : $"[rsp+{8 + 8 * stack++}]"
+                : ints < registers.Length ? registers[ints++] : $"[rsp+{8 + 8 * stack++}]")];
+        }
+    }
+
+    /// <summary>Returns the rules that <paramref name="s"/> relies on: <c>arguments ; results ; preserved registers</c>, with <c>-</c> for none.</summary>
+    public static string Described(Signature s) {
+        var (args, results) = Locate(s.Convention, s.Args, s.Results);
+        static string Listed(IReadOnlyList<string> places) => places.Count == 0 ? "-" : string.Join(' ', places);
+        return $"{Listed(args)} ; {Listed(results)} ; {Listed(Preserved)}";
     }
 
     /// <summary>Returns the <c>al</c> value for a System V variadic call: the count of <c>xmm</c> registers used (capped at 8).</summary>
