@@ -286,6 +286,16 @@ public sealed partial class Emitter {
             a.MoveWord(Xmm.X15, Read(o.Uses[1], R11));
             a.MultiplyCarryless(Xmm.X14, Xmm.X15);
         }
+        if (o.Defines.Length == 1) {
+            var d = Target(o.Defines[0], Rax);
+            if (o.Number == 1) {
+                a.HighWord(d, Xmm.X14);
+            } else {
+                a.MoveWord(d, Xmm.X14);
+            }
+            Write(o.Defines[0], d);
+            return;
+        }
         var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
         a.MoveWord(low, Xmm.X14);
         a.HighWord(high, Xmm.X14);

@@ -770,6 +770,17 @@ public sealed partial class Emitter {
         }
         // A 32-bit instruction clears the upper half of what it writes, which is how a u32 is held, whether it may wrap or not.
         var wide = k != Kind.U32;
+        if (o is { Arith: Arith.And, Number: 1 }) {
+            // Joins.Without: what y has and x has not.
+            var not = Read(x, R11);
+            if (y.IsMemory) {
+                a.AndNot(d, not, At(y), wide);
+            } else {
+                a.AndNot(d, not, Read(y, R10), wide);
+            }
+            Write(o.Defines[0], d);
+            return;
+        }
         if (o.Arith is Arith.Shl or Arith.Shr) {
             var op = o.Arith == Arith.Shl ? Shift.Left : Selector.Signed(k) ? Shift.ArithmeticRight : Shift.Right;
             if (op == Shift.Left && y is { IsConstant: true, Constant: 1 } && Held(x) && !Is(x, d)) {
