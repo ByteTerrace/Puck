@@ -166,6 +166,15 @@ public abstract record Ty {
         ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
     ]);
 
+    /// <summary>The most places that a seat has: the pads that a node knows (spec/input.md §7).</summary>
+    public const int MostPlaces = 4;
+    /// <summary>A seat with places, <c>[Stick?; 4]</c>: one is none while nobody sits there.</summary>
+    public static Array Places(int count) => new(Enum.Perhaps(Stick), count);
+    /// <summary>Whether a device can fill it: a stick, or places for several.</summary>
+    public bool IsSeat => this == Stick || this is Array { Count: >= 1 and <= MostPlaces } a && a == Places(a.Count);
+    /// <summary>The layout of a seat's command, which names it in a plan. What is no struct lies alone in one.</summary>
+    public LayoutDescriptor SeatLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field("places", ToLayout())));
+
     /// <summary>What one step of a long sum gives, and of a long difference (spec/lang.md §4): the word, and whether it carries on.</summary>
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);

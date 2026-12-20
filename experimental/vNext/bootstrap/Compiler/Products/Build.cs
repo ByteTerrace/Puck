@@ -166,7 +166,7 @@ public static class Builder {
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
 
     static Seq<(string, Digest, string)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => i.Type is Ty.Owner o ? (i.Name, Digest.Zero, o.Module)
-        : (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash, "")).ToArray();
+        : (i.Name, i.Type.SeatLayout.Hash, "")).ToArray();
 
     /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
     static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>

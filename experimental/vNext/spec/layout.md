@@ -113,6 +113,7 @@ by matching each new instance and field to its old key, directly or through `was
 - Carry a range into any containing range. Narrowing requires an authored migration (`LAY08`).
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
   to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
+- A seat whose type changed begins empty, since each tick brings its command.
 - `T` becomes `T?` as a value that is there, over what a value of it begins as. The other way is authored (`LAY08`).
 - Between two enums, each name that the old one has or had retired becomes the one that has its key or names it in
   `was`, whatever the numbers, and two may become one. A name that becomes none is `LAY07`. What it held goes along by
