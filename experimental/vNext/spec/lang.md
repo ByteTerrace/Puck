@@ -147,7 +147,8 @@ example {
 }
 ```
 
-A read gives the ordinary number with the promised bounds. The compiler proves each write, including arguments and returns.
+A read gives the ordinary number with the promised bounds. The compiler proves each write, including arguments and returns, after rounding. Empty ranges are errors.
+For fixed numbers and vectors, `a + (b - a) * t` stays between `a` and `b` when `t` lies in `0..=1`.
 When a value might fall outside, write `clamp(value, low, high)` or give the assignment an `else` that leaves (§11).
 The fix keeps a whole index inside its range, as in `turn = min(turn + 1, 3)`. For a fixed range missing only its upper end it suggests `..=`.
 A read-only view can take elements with a tighter range. Writable views and references require the same bounds.

@@ -1055,7 +1055,22 @@ public sealed partial class Checker {
                 return op switch { Arith.Add => Formats.Fixed.Add(ft, p, q), Arith.Sub => Formats.Fixed.Sub(ft, p, q), Arith.Mul => mixed ? Formats.Fixed.Mixed(p, q) : Formats.Fixed.Mul(ft, p, q), _ => Formats.Fixed.Div(ft, p, q) };
             }));
         }
-        return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Fixed(op, ft, a.Range, b.Range, mixed) };
+        var range = Range.Fixed(op, ft, a.Range, b.Range, mixed);
+        if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull) range = range.Meet(hull);
+        return new Operate(type, op, Mode.Proved, a, b) { Range = range };
+    }
+
+    // a + (b - a) * t. Saturation can only shorten the step, and rounding cannot take it past b.
+    // Only repeatable reads can stand for a twice. The interval between nonzero ends may include zero.
+    static Range? Between(Expr a, Expr product) {
+        if (!a.Eager || product is not Operate { Op: Arith.Mul } m) return null;
+        return Step(m.A, m.B) ?? Step(m.B, m.A);
+
+        Range? Step(Expr delta, Expr t) {
+            if (delta is not Operate { Op: Arith.Sub, Mode: Mode.Proved } d || d.B != a
+                || !t.Range.Within(new Range(0, Formats.Fixed.Scale(t.Type.Pir!.Kind)))) return null;
+            return a.Range.Join(d.A.Range) with { NotZero = false };
+        }
     }
 
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode) {
