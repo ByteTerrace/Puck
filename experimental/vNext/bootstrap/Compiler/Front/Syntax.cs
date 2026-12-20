@@ -15,30 +15,32 @@ public enum SyntaxKind : byte {
 }
 
 /// <summary>
-/// A lossless syntax tree as flat arrays (choice 19): the tokens, the nodes, and one child list. A child at or above
-/// zero is a token's index; below zero it is <c>~node</c>. Every token is under exactly one node, so the tokens' texts
-/// with their trivia give the file back.
+/// Lossless syntax tree stored as flat arrays: tokens, nodes, and one child list.
 /// </summary>
+/// <remarks>
+/// A non-negative child entry is a token index; a negative entry is <c>~nodeIndex</c>. Every token belongs to exactly
+/// one node, so concatenating tokens with their leading trivia reconstructs the source file.
+/// </remarks>
 public sealed class Tree(Source source, Token[] tokens) {
     internal record struct Node(SyntaxKind Kind, int Children, int Count, int First, int End);
     internal readonly List<Node> Nodes = [];
     internal readonly List<int> Children = [];
 
     public Source Source { get; } = source;
-    /// <summary>Where the parser lost its way, each from the statement or the item that a syntax error is in to the place where it went on surely.</summary>
+    /// <summary>Spans affected by parser recovery, including individual malformed numeric tokens.</summary>
     internal readonly List<Span> Lost = [];
-    /// <summary>The words that misspelt ones were meant to be and are read as, by where they begin.</summary>
+    /// <summary>Corrected keywords substituted for misspelled tokens, keyed by token start offset.</summary>
     internal readonly Dictionary<int, string> Meant = [];
-    /// <summary>Where code stands that cannot be meant as it is written: of what is wrong in one of these only the first is told.</summary>
+    /// <summary>Spans of malformed code where only the first diagnostic is reported.</summary>
     internal readonly List<Span> Muddled = [];
-    /// <summary>The tokens that are there twice: a node has them in its text and says nothing of them.</summary>
+    /// <summary>Token indices skipped by <see cref="Syntax.Token"/> and <see cref="Syntax.Operator"/> but retained in the source.</summary>
     internal readonly HashSet<int> Doubled = [];
     public IReadOnlyList<Token> Tokens => tokens;
     internal Token TokenAt(int i) => tokens[i];
     public Syntax Root => new(this, Nodes.Count - 1);
     public int NodeCount => Nodes.Count;
 
-    /// <summary>The file's text, rebuilt by walking the tree.</summary>
+    /// <summary>Reconstructs the original source text by walking the tree.</summary>
     public string ToText() {
         var sb = new System.Text.StringBuilder();
         void Walk(int node) {
@@ -58,23 +60,23 @@ public sealed class Tree(Source source, Token[] tokens) {
     }
 }
 
-/// <summary>A node of a tree, read by the kinds of its children.</summary>
+/// <summary>Lightweight handle to a node inside a <see cref="Compiler.Tree"/>.</summary>
 public readonly record struct Syntax(Tree Tree, int Id) {
     Tree.Node Node => Tree.Nodes[Id];
     public SyntaxKind Kind => Node.Kind;
-    /// <summary>Its first token, and the one after its last.</summary>
+    /// <summary>First token index and exclusive end token index.</summary>
     internal int First => Node.First;
     internal int End => Node.End;
     internal ReadOnlySpan<int> ChildIds => CollectionsMarshal.AsSpan(Tree.Children).Slice(Node.Children, Node.Count);
 
-    /// <summary>From its first token to its last, without the trivia before it; empty for a missing node.</summary>
+    /// <summary>Span from the first token to the last, excluding leading trivia; empty for missing nodes.</summary>
     public Span Span => Node.First == Node.End
         ? Span.At(Node.First == 0 ? 0 : Tree.TokenAt(Node.First - 1).End)
         : new Span(Tree.TokenAt(Node.First).Start, Tree.TokenAt(Node.End - 1).End);
 
     public string Text => Tree.Source.Slice(Span);
 
-    /// <summary>The child nodes, in order.</summary>
+    /// <summary>Gets the direct child nodes in source order.</summary>
     public List<Syntax> Nodes {
         get {
             var list = new List<Syntax>();
@@ -98,7 +100,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
         return null;
     }
 
-    /// <summary>The <paramref name="nth"/> token of a kind among the direct children.</summary>
+    /// <summary>Returns the <paramref name="nth"/> direct token child of <paramref name="kind"/>, skipping duplicates.</summary>
     public Token? Token(TokenKind kind, int nth = 0) {
         foreach (var c in ChildIds) {
             if (c >= 0 && Tree.TokenAt(c).Kind == kind && !Tree.Doubled.Contains(c) && nth-- == 0) {
@@ -108,7 +110,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
         return null;
     }
 
-    /// <summary>The first direct token: an operator's, in a unary or binary node.</summary>
+    /// <summary>Gets the first non-duplicate direct token child, such as an operator in a unary or binary node.</summary>
     public Token? Operator {
         get {
             foreach (var c in ChildIds) {
@@ -122,16 +124,16 @@ public readonly record struct Syntax(Tree Tree, int Id) {
 
     public string TextOf(Token t) => Tree.Meant.Count > 0 && Tree.Meant.TryGetValue(t.Start, out var meant) ? meant : Tree.Source.Slice(t.Span);
 
-    /// <summary>Whether it is written with <c>export</c> before it.</summary>
+    /// <summary>Gets whether this declaration begins with <c>export</c>.</summary>
     public bool Exported => Operator is { Kind: TokenKind.Name } first && TextOf(first) == "export";
 
-    /// <summary>The name a module's item declares: the one after its word.</summary>
+    /// <summary>Gets the name token declared by this module item.</summary>
     public Token? Declared => Token(TokenKind.Name, (Exported ? 2 : 1) + (Positional ? 1 : 0));
 
-    /// <summary>Whether a function takes its arguments by their places: <c>positional fn max(...)</c>.</summary>
+    /// <summary>Gets whether this function is declared <c>positional</c>.</summary>
     public bool Positional => Token(TokenKind.Name, Exported ? 1 : 0) is { } t && TextOf(t) == "positional";
 
-    /// <summary>Whether a direct child is the word <paramref name="word"/>.</summary>
+    /// <summary>Returns whether a direct name token spells <paramref name="word"/> after keyword correction.</summary>
     public bool Has(string word) {
         foreach (var c in ChildIds) {
             if (c >= 0 && Tree.TokenAt(c) is { Kind: TokenKind.Name } t && TextOf(t) == word) {
