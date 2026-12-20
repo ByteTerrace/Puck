@@ -332,13 +332,14 @@ public sealed partial class Checker {
     /// <summary>A scalar constant from its value (an integer, a fixed's raw value, a bool's 0 or 1).</summary>
     static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
 
-    /// <summary>The address of a text's bytes, kept once for the module; an empty text has none.</summary>
+    /// <summary>The address of a text's bytes, kept once for the module; an empty text has none. What it says names it, so that another text changes nothing of what uses this one.</summary>
     Expr Text(string text) {
         if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
         if (!strings.TryGetValue(text, out var name)) {
-            name = $"{FunctionSymbol.Made}text{strings.Count}";
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
             strings.Add(text, name);
-            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text).Select(b => (UInt128)b).ToArray()));
+            module.Tables.Add(new Table(name, PType.Of(Kind.U8), bytes.Select(b => (UInt128)b).ToArray()));
         }
         return new SymbolAddress(name);
     }
