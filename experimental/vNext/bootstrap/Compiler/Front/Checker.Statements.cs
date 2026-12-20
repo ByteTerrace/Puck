@@ -11,13 +11,20 @@ public sealed partial class Checker {
 
     /// <summary>The functions whose bodies are read: a constant that calls one has it read before the others.</summary>
     readonly HashSet<FunctionSymbol> read = [];
+    /// <summary>Those whose bodies are being read now: one that looks aside from there does not begin with them again.</summary>
+    readonly HashSet<FunctionSymbol> reading = [];
 
     void Function(FunctionSymbol f) {
         if (f.Syntax.Child(SyntaxKind.Block) is { } b && read.Add(f)) {
+            // One that looked aside for a type may have read it before, and made versions of its own for what it calls.
+            f.Calls.Clear();
+            f.OutsideCalls.Clear();
+            reading.Add(f);
             Aside(() => {
                 chosen = f.Chosen;
                 Code(f, b, Where.Function);
             });
+            reading.Remove(f);
         }
     }
 
