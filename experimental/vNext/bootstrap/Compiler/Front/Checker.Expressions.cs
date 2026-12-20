@@ -837,6 +837,7 @@ public sealed partial class Checker {
                 return c.Element.IsFloat || c.Element.Kind == Kind.Bool ? read : read with { Range = c.Values.Select(v => Range.Exactly(Literals.Value(c.Element, v))).Aggregate((a, b) => a.Join(b)) };
             }
             Expr Whole(Ty type) => type switch {
+                { IsUnknown: true } => UnknownValue,  // refused where it is named, and without a column
                 Ty.Record r => new Build(r, r.Members.Select(m => Whole(m.Type)).ToArray()),
                 Ty.Plain { Type.IsVector: true } v => Enumerable.Range(0, v.Type.Lanes).Select(_ => Number(v.Lane)).ToArray() is var lanes
                     ? new Build(v, lanes) { Range = v.Type.IsFloat ? default : lanes.Select(l => l.Range).Aggregate((a, b) => a.Join(b)) } : UnknownValue,
