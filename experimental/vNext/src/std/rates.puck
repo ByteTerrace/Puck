@@ -2,6 +2,7 @@
 /// step toward zero and carry the signed remainder to avoid drift.
 module Rates
 
+/// Carries the last tick's change `step` and the remainder `rest` for the next tick.
 export struct Rate {
   /// Change applied during the last tick.
   step: fixed64 = 0

@@ -80,7 +80,8 @@ export fn hold(region: ptr, i: u64, n: u64, count: u32) -> ptr {
   return null
 }
 
-/// Pins a slot seen as newest. Call `unpin` after reading. Returns `null` before publication or after three misses.
+/// Pins and returns the slot seen as newest in `region`, or `null` before publication or after three misses.
+/// Call `unpin` after reading.
 export fn pin(region: ptr, count: u32) -> ptr {
   for attempt in 0..3 {
     let newest = Region(region).latest
