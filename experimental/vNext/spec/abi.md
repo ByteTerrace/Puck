@@ -1,7 +1,6 @@
 # ABI
 
-Windows and Linux share the Puck ABI for each instruction set. [One table](../bootstrap/Formats/Abi.cs)
-gives its registers to the compiler, the signature hashes and the [vectors](vectors/abi/locate.txt).
+Windows and Linux share the [Puck ABI](../bootstrap/Formats/Abi.cs) for each instruction set.
 
 ## 1. The Puck ABI
 
@@ -12,13 +11,13 @@ They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLM
 
 | Rule | Puck ABI |
 |---|---|
-| Integer and pointer arguments | `rdi rsi rdx rcx r8 r9`, in argument order among integer and pointer arguments |
-| `float32` arguments | `xmm0`–`xmm7`, in order among floating-point arguments (non-`sim` code only) |
+| Integer and pointer arguments | `rdi rsi rdx rcx r8 r9` in order |
+| `float32` arguments | `xmm0`–`xmm7` in order (non-`sim` only) |
 | `i128` and `u128` | two integer arguments or results each, low word first; module-internal only (absent from §4 signatures) |
 | [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return address in `rax` and length in `rdx`. |
 | Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, `rdx` holds the presence flag (`bool`). |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
-| Results | `rax rdx rcx rsi rdi r8 r9`, in order among integers and pointers; `xmm0`–`xmm7`, in order among `float32` values; further results take 8-byte caller-allocated slots above the stack arguments |
+| Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
 | Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); Windows exception dispatch can overwrite bytes below `rsp`, so there is no red zone |
@@ -112,15 +111,17 @@ OS libraries only through the HostTable and `os`-module thunks over `host.sym` a
 
 ## 4. Signatures and their hashes
 
-Write `fn(ptr,u64)->u32` or `fn()->()`, using comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool float32 ptr`
-and no internal spaces. Flatten vectors in lane order and structs in member
-order. List results in order, with any optional value’s presence flag last.
-Prefix foreign signatures with the convention and one space. Variadic lists
-end with `...` (`sysv fn(ptr,...)->i32`). Hash canonical text (`ABI02`) as
-`SHA-256(tag("puck.sig.v2") ‖ ASCII text)`. For Puck signatures append
-` = <arguments> ; <results> ; <preserved registers>`, the places that §1 gives
-them ([examples](vectors/abi/locate.txt)). Images built under different rules
-then refuse to link (`PKM23`).
+Canonical text (`ABI02`) uses comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool float32 ptr`
+without spaces, as in `fn(ptr,u64)->u32` or `fn()->()`. Flatten vectors
+in lane order and structs in member order. Results follow in order,
+optional presence flag last. Foreign signatures start with the convention
+and one space. Variadic lists end in `...` (`sysv fn(ptr,...)->i32`).
+
+For Puck alone, append ` = <arguments> ; <results> ; <preserved registers>`
+using [§1 locations](vectors/abi/locate.txt) separated by single spaces,
+`-` for an empty list. Hash the resulting text as
+[`SHA-256(tag("puck.sig.v2") ‖ ASCII text)`](vectors/abi/signatures.txt).
+A mismatch [prevents linking](image.md#6-what-the-stub-refuses) (`PKM23`).
 
 ## 5. The HostTable, v1
 
@@ -173,8 +174,8 @@ Hash all 29 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 27 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
 | 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 
-Store the snapshot and checkpoint before calling `checkpoint`. For quit, read the bell before the quit word each turn
-so that a simultaneous wake cannot be missed. Try each world's checkpoint before returning 0.
+For quit, read the bell before the quit word each turn to catch a simultaneous wake.
+Try each world’s checkpoint before returning 0.
 
 ## 6. Gates and retirement epochs
 
@@ -184,12 +185,15 @@ others are zero. Each entry, including a nested callback, pins the generation be
 A closed or unregistered gate unpins and returns its closed value. Otherwise call the Puck target, unpin and
 restore foreign state (§2).
 
-Returning 1 from a worker parks it in the stub without a return address into the node. When `run` returns 1 the
-stub closes the gates, drains callback pins and waits for workers to leave the starting and running states.
-It maps the next plan and checks its arena fits the first reservation. It reuses the bytes without migration,
-resets gates for registration and wakes parked workers at their old ordinals (missing exports end the thread).
-It then unmaps the old node and enters `run` with reason 3. The scheduler refuses that reason (`NOD09`).
-Require workers to park or end before unmapping a node. A worker in `host.wait` retains a return address into it.
+The scheduler refuses node takeover (boot reason 3, `NOD09`). The stub
+supports it when `run` returns 1. It closes gates, drains callback pins
+and waits for workers to park or end. Returning 1 parks a worker in the
+stub without a node return address. A worker in `host.wait` still holds one.
+
+The stub maps the next plan, checks that its arena fits the first reservation
+and reuses those bytes without migration. It resets gates for registration,
+wakes parked workers at their old ordinals (missing exports end the thread),
+unmaps the old node and enters `run` with reason 3.
 
 For world code the node waits out GPU use before `unmap`. The stub advances the retirement epoch. Each running
 worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
@@ -203,7 +207,6 @@ mapped binding is unmapped.
 
 ## Example of a fresh start
 
-The `run` signature hash is `4f78d4b7905f9961a98662c39514c88c6418f1e09fe60e8236607e812ef7126f`.
 The HostTable interface hash is `d9d676c79900d861bdda8b153a571ff25a3d3bf64fd68445b8443b27c8c3a718`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
