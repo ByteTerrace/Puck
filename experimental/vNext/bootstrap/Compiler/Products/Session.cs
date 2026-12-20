@@ -31,6 +31,9 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 public sealed class Session {
     readonly Digest compiler = CompilerIdentity.Own;
 
+    /// <summary>For a law: into how many pieces a formula's name is cut. With one, ranges are those that spec/lang.md §5 promises.</summary>
+    public int? Pieces { get; init; }
+
     /// <summary>
     /// How many modules' products a session holds, or twice what its sources have when that is more: a resident one meets a
     /// new build key with every save.
@@ -83,6 +86,7 @@ public sealed class Session {
     Dictionary<(Source, Span, string), Edit[]>? rewritten;
 
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
+        Formula.Asked.Value = Pieces;
         stages ??= new Stages();
         var errors = new Diagnostics();
         var words = new Diagnostics { Rewritten = rewritten };
