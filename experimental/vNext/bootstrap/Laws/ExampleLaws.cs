@@ -54,19 +54,22 @@ public static class ExampleLaws {
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");
         string[] system = [.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
-        var count = 0;
-        var ran = new HashSet<string>();
-        foreach (var sources in new[] { MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), MappedModules.Sources(system) }) {
-            var wrong = Run(sources, out var some, ran);
-            Assert.Equal("", string.Join(' ', wrong), "one or more example assertions failed");
-            count += some;
+        var (count, spread) = (0, 0);
+        // Once as written, and once with something run before every part, as lowering may put it there: a proof must not hang on that.
+        foreach (var scattered in new[] { false, true }) {
+            var ran = new HashSet<string>();
+            foreach (var sources in new[] { MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), MappedModules.Sources(system) }) {
+                var wrong = Run(sources, out var some, ran, scattered);
+                Assert.Equal("", string.Join(' ', wrong), scattered ? "with something run before each part, one or more examples failed" : "one or more example assertions failed");
+                if (scattered) spread += some; else count += some;
+            }
         }
-        Console.WriteLine($"examples: {count} held, each in the interpreter and as machine code");
+        Console.WriteLine($"examples: {count} held, each in the interpreter and as machine code, and {spread} again with something run before each part");
     }
 
     // Returns failing example locations from both the interpreter and native execution.
-    static List<string> Run(Source[] sources, out int count, HashSet<string> ran) {
-        var c = new Session().Compile(sources, false);
+    static List<string> Run(Source[] sources, out int count, HashSet<string> ran, bool scattered = false) {
+        var c = new Session { Scattered = scattered }.Compile(sources, false);
         Assert.True(c.All.Count == 0, string.Join('\n', c.All));
         var examples = new List<(Module Pir, string Name, string Path)>();
         foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add($"{m.Source.Path}:{m.Name}"))) {

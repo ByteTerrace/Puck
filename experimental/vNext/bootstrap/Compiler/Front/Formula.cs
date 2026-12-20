@@ -52,10 +52,14 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         }
         // A converted integer that cannot saturate counts whole numbers, so that `fixed64(n) / 32768` needs no rounding.
         // Wider ones stay: before a guard narrows them they may span their type and exceed formula precision.
-        if (e is Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, Width: <= 32 } } n } && Times(n.Range, scale).Within(Range.Of(e.Type.Pir.Element))) return Whole(n);
+        // What lowering runs first stays with the leaf, and the proof reads through it.
+        if (Checker.Unled(e) is Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, Width: <= 32 } } n } && Times(n.Range, scale).Within(Range.Of(e.Type.Pir.Element))) return Whole(Led(e, n));
         return new(Form.Read, new(1, scale), e.Range, e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);
+
+    /// <summary>Puts <paramref name="inner"/> behind the statements that run before <paramref name="e"/>.</summary>
+    static Expr Led(Expr e, Expr inner) => e is Sequence q ? q with { Then = Led(q.Then, inner), Range = inner.Range, Exact = null } : inner;
 
     /// <summary>Returns an exact integer formula without rounding.</summary>
     public static Formula Whole(Expr e) => e is Literal ? Number(e.Range.Low, 1) : new(Form.Read, new(1, 1), e.Range, e);
