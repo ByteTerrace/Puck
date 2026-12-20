@@ -57,14 +57,14 @@ public sealed partial class WorldChecker {
     }
 
     /// <summary>Where the parser was lost nothing is told, and nothing is missed that may be written there.</summary>
-    void Error(string code, Span span, string problem, params Edit[] fix) {
+    void Error(string code, Span span, Message message, params Edit[] fix) {
         if (!syntax.Tree.Lost.Any(l => l.Start <= syntax.Span.End && syntax.Span.Start <= l.End && (code is "W001" or "W003" or "W005" or "W006" || l.Start <= span.End && span.Start <= l.End))) {
-            diagnostics.Add(code, syntax.Tree.Source, span, problem, fix);
+            diagnostics.Add(code, syntax.Tree.Source, span, message, fix);
         }
     }
     bool Told(Span within) => diagnostics.All.Any(d => d.Source == syntax.Tree.Source && within.Start <= d.Span.Start && d.Span.End <= within.End);
     static Edit Replace(Span span, string text) => new(span, text);
-    static Edit Stand(Span span, string text) => new(span, text, true);
+    static Edit Stand(Span span, string text) => new(span, text, Trust.Placeholder);
     static Edit Insert(int at, string text) => new(Span.At(at), text);
     /// <summary>What a diagnostic calls the thing it checks.</summary>
     string What => syntax.Kind == SyntaxKind.Node ? "node" : "world";
@@ -115,7 +115,7 @@ public sealed partial class WorldChecker {
         }
         if (!uint.TryParse(rates[0].TextOf(n), NumberStyles.None, CultureInfo.InvariantCulture, out var rate) || rate == 0 || 50400 % rate != 0) {
             var near = Enumerable.Range(1, 50400).Where(r => 50400 % r == 0).MinBy(r => Math.Abs((long)r - rate));
-            Error("W002", n.Span, $"rate {rates[0].TextOf(n)} does not divide 50400; choose a rate such as 30, 60 or 120", Replace(n.Span, near.ToString(CultureInfo.InvariantCulture)));
+            if (!Told(n.Span)) Error("W002", n.Span, $"rate {rates[0].TextOf(n)} does not divide 50400; choose a rate such as 30, 60 or 120", Replace(n.Span, near.ToString(CultureInfo.InvariantCulture)));
             return;
         }
         world.Rate = rate;
@@ -155,13 +155,13 @@ public sealed partial class WorldChecker {
         var (sender, name) = (p.TextOf(from), p.TextOf(export));
         if (!worlds.TryGetValue(sender, out var other)) {
             var near = Nearest.To(sender, worlds.Keys);
-            Error("N001", from.Span, $"no world is named '{sender}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(from.Span, near));
+            Error("N001", from.Span, new($"no world is named '{sender}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = sender }, near is null ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(from.Span, near));
             return;
         }
         var exports = other.All(SyntaxKind.Export).Select(e => Checker.NameOf(e, 1)).OfType<string>().ToList();
         if (!exports.Contains(name)) {
             var near = Nearest.To(name, exports);
-            Error("N010", export.Span, $"world '{sender}' exports no '{name}'" + (exports.Count == 0 ? "" : $"; it has {string.Join(", ", exports)}"), exports.Count == 0 ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(export.Span, near ?? exports[0]));
+            Error("N010", export.Span, new($"world '{sender}' exports no '{name}'" + (exports.Count == 0 ? "" : $"; it has {string.Join(", ", exports)}")) { Name = name }, exports.Count == 0 ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(export.Span, near ?? exports[0]));
             return;
         }
         var type = Given(p.TextOf(n), p);
@@ -194,7 +194,7 @@ public sealed partial class WorldChecker {
         var module = i.TextOf(moduleToken);
         if (!modules.TryGetValue(module, out var face)) {
             var near = Nearest.To(module, modules.Keys);
-            Error("N004", moduleToken.Span, $"no module is named '{module}'" + (near is null ? Checker.Further : $"; did you mean '{near}'?"), near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
+            Error("N004", moduleToken.Span, new($"no module is named '{module}'" + (near is null ? Checker.Further : $"; did you mean '{near}'?")) { Name = module }, near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
             return;
         }
         if (declared.ContainsKey(i.TextOf(key)) && !aliased) {
@@ -216,7 +216,7 @@ public sealed partial class WorldChecker {
             if (name is not { } n || !takes.Contains(a.TextOf(n))) {
                 var given = name is { } g ? a.TextOf(g) : "";
                 var near = name is null ? takes.FirstOrDefault(x => !bound.ContainsKey(x)) : Nearest.To(given, takes) ?? takes.FirstOrDefault();
-                Error("W004", a.Span, name is null ? $"'{module}' takes its inputs by name" : $"'{module}' has no input '{given}'",
+                Error("W004", a.Span, new(name is null ? $"'{module}' takes its inputs by name" : $"'{module}' has no input '{given}'") { Name = name is null ? null : given },
                     near is null ? Replace(list!.Value.Span, "()") : name is { } wrong ? Replace(wrong.Span, near) : Insert(a.Span.Start, $"{near} = "));
                 continue;
             }
