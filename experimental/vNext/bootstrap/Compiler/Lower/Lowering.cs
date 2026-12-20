@@ -146,9 +146,14 @@ public sealed class Lowering {
         }
         b.Run(f.Body);
         b.Discard();
-        return b.Finish(f.Name, f.Result.Leaves.ToArray(), Effect.Gpu, b.Returned()) with {
+        var (gives, types) = (b.Returned(), f.Result.Leaves.ToArray());
+        if (stage == Stage.Fragment && pass.Placed) {
+            bindings.Add(new Binding("frag_coord"));
+            (gives, types) = ([gives[0], b.Behind(gives[1], b.Parameter("own", types[1]))], [types[0], PType.Float32]);
+        }
+        return b.Finish(f.Name, types, Effect.Gpu, gives) with {
             ParamBindings = bindings.ToArray(),
-            ResultBindings = stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : new Binding?[] { Binding.At(0) },
+            ResultBindings = stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : types.Select((_, i) => i == 0 ? Binding.At(0) : new Binding("frag_depth")).ToArray(),
             Stage = stage,
             Push = Pushes(pass) ? Frame.Name : null,
         };
@@ -245,6 +250,16 @@ public sealed class Lowering {
             if (Written(function.Body).Contains(discarded)) {
                 Add(new If(Seq<Value>.Empty, now[discarded][0], new Region(Seq<Value>.Empty, new Instr[] { new Discard(), new Yield(Seq<Value>.Empty) }), null));
             }
+        }
+
+        /// <summary>
+        /// How near a fragment is that says where it lies: as a vertex's position has it, z over w. It is held at or behind its triangle, which
+        /// the card is told: then it need not run a fragment whose triangle is hidden already.
+        /// </summary>
+        public Value Behind(Value place, Value own) {
+            Value Of(Arith op, Value x, Value y) => Emit(v => new Binary(v, op, Mode.Proved, x, y), "near", PType.Float32);
+            var near = Of(Arith.Div, Lane(place, 2), Of(Arith.Max, Lane(place, 3), Constant(PType.Float32, Bits(1e-20f))));
+            return Of(Arith.Max, Of(Arith.Min, near, Lane(own, 2)), Constant(PType.Float32, 0));
         }
 
         public Value[] Returned() => function.Result == Ty.None ? [] : now[result];

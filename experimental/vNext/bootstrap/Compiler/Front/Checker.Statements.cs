@@ -1098,8 +1098,16 @@ public sealed partial class Checker {
                 symbol.Between.Add(new Variable(p.TextOf(n), Passed(p.Nodes[0]), VariableKind.Parameter, n.Span, symbol.Between.Count));
             }
         }
+        if (kind == SyntaxKind.Fragment && s.Token(TokenKind.Name, 2) is { } place) {
+            symbol.Placed = true;
+            if (s.TextOf(place) != "position") {
+                Error("N005", place.Span, $"a fragment gives its colour and, where it lies elsewhere than its triangle, its position, not '{s.TextOf(place)}'", Replace(place.Span, "position"));
+            } else if (!symbol.Depth) {
+                Error("T018", place.Span, "a fragment's position says only how near it is, and nothing asks that in a pass without depth: graphics(screen, depth)", Stand(place.Span, "position"));
+            }
+        }
         var f = new FunctionSymbol($"{symbol.Name}_{word}", s) {
-            Effect = Effect.Gpu, Result = kind == SyntaxKind.Fragment || symbol.Between.Count == 0 ? Position : new Ty.Record(Given, [("position", Position), .. symbol.Between.Select(v => (v.Name, v.Type))]),
+            Effect = Effect.Gpu, Result = kind == SyntaxKind.Fragment ? symbol.Placed ? new Ty.Record(Given, [("color0", Position), ("position", Position)]) : Position : symbol.Between.Count == 0 ? Position : new Ty.Record(Given, [("position", Position), .. symbol.Between.Select(v => (v.Name, v.Type))]),
         };
         set(f);
         var taken = 0;
