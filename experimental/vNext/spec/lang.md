@@ -107,6 +107,9 @@ Writable views and references require identical bounds. Atomics, `load` and
 
 Bind a memory read to narrow it further. Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
+A comparison, an index and an end of a slice work whole numbers out as they are, in up to
+128 bits: `gold + price > 100` and `v[i - 1]` need no proof that the sum fits its type.
+Only what takes a number has to hold it. A shader has no wider numbers and proves each sum.
 `wrap` covers its expression, `sat` one integer operation. At the signed
 minimum, `sat(-x)` and `sat(abs(x))` give the maximum and `wrap` the minimum. Only `unit64`
 also accepts wrapping fixed sums and differences.
@@ -470,8 +473,8 @@ reads, products, calls and lanes before comparing them.
 - Comparisons establish both branches. After `let x = y + k`, `x` is
   `y + k`. A bound by `min(y, z)` bounds by both operands.
 - `a + b` is at least `a` where `b` is not below zero, so `v[a..a + b]`
-  does not end before it begins. In general it is at least `a` and the
-  lowest `b`.
+  does not end before it begins, and has `b` elements. In general it is at
+  least `a` and the lowest `b`.
 - With `a` and `b` not below zero, `a / b`, `a % b`, `a >> n`, `a & b` and `a - b` are
   at most `a`. `a % b` is less than `b`, and `a & b` at most `b`. `max(a, b)` is at most
   what both are.
