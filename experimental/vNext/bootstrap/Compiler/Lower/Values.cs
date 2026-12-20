@@ -61,7 +61,7 @@ public sealed class Values {
 
     public static Function Run(Module module, Function f) {
         var v = new Values(module);
-        return f with { Body = Sweep.Run(v.Make(f.Body, 0)) };
+        return Optimizer.Clean(f with { Body = v.Make(f.Body, 0) });
     }
 
     // ---- what is known of a value
@@ -278,7 +278,7 @@ public sealed class Values {
             || b.Op == Arith.And && by == (type.IsSigned ? BigInteger.MinusOne : type.IsInt ? (BigInteger.One << type.Width) - 1 : BigInteger.One)) {
             return (null, x);
         }
-        if (b.Op == Arith.Rem && type is { IsInt: true, Width: 64 } && !by.IsZero && (type.IsSigned || !by.IsPowerOfTwo)) {
+        if (b.Op == Arith.Rem && type is { IsInt: true, Width: <= 64 } && !by.IsZero && (type.IsSigned || !by.IsPowerOfTwo)) {
             // Share the quotient with a division of the same operands, as in decimal output.
             var q = Number(new Binary(Fresh(type), Arith.Div, Mode.Proved, x, b.B), block)[0];
             var product = Number(new Binary(Fresh(type), Arith.Mul, Mode.Proved, q, b.B), block)[0];
@@ -476,38 +476,31 @@ public sealed class Values {
 }
 
 /// <summary>
-/// Removes what nothing reads, in one walk from the end: an expression, an arm's result, and a value a loop carries only for itself.
+/// Removes what nothing reads, in one walk from the end: an instruction that only gives results, such as the load of a field a tick never
+/// reads, an arm's result, and a value a loop carries only for itself.
 /// </summary>
-static class Sweep {
-    public static Region Run(Region body) {
-        var used = new HashSet<string>(StringComparer.Ordinal);
-        return Of(body, used);
-    }
+public static class Optimizer {
+    public static Module Run(Module m) => m with { Functions = m.Functions.Select(Clean).ToArray() };
+    public static Function Clean(Function f) => f with { Body = Of(f.Body, new(StringComparer.Ordinal)) };
 
     static Region Of(Region r, HashSet<string> used) {
         var kept = new List<Instr>();
         for (var k = r.Body.Count - 1; k >= 0; k--) {
             var i = r.Body[k];
+            if (Pure(i) && !i.Defines.Any(d => used.Contains(d.Name))) {
+                continue;
+            }
             switch (i) {
                 case If x: {
                     var results = Wanted(x.Results, used);
                     // An arm reads nothing the other makes, so one set serves both.
                     var other = x.Else is null ? null : Of(Ending(x.Else, results), used);
                     var then = Of(Ending(x.Then, results), used);
-                    if (results.Length == 0 && then.Body.Count == 1 && (other is null || other.Body.Count == 1)) {
-                        continue;
-                    }
                     i = x with { Results = Pick(x.Results, results), Then = then, Else = other is not null && results.Length == 0 && other.Body.Count == 1 ? null : other };
                     break;
                 }
-                case Loop l: {
+                case Loop l:
                     i = Of(l, used);
-                    break;
-                }
-                default:
-                    if (!i.IsTerminator && Pure(i) && !i.Defines.Any(d => used.Contains(d.Name))) {
-                        continue;
-                    }
                     break;
             }
             foreach (var u in i.Uses) {
@@ -545,5 +538,6 @@ static class Sweep {
         Body = new Seq<Instr>([.. r.Body.Take(r.Body.Count - 1), r.Body[^1] switch { Yield y => new Yield(Pick(y.Values, which)), Next n => n with { Values = Pick(n.Values, which) }, var other => other }]),
     };
 
-    static bool Pure(Instr i) => i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Pir.Fault or If or Loop);
+    /// <summary>An instruction whose only effect is its results; an atomic's is also its write and its order. A proved division cannot trap.</summary>
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard or Pir.Fault) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }

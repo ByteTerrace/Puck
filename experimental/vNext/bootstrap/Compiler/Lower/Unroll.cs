@@ -56,13 +56,8 @@ public sealed class Unroll {
         foreach (var (p, v) in l.Body.Params.Zip(l.Index ? given.Prepend(index) : given)) {
             now[p.Name] = v;
         }
-        Value Use(Value v) => now.GetValueOrDefault(v.Name, v);
-        Value Define(Value v) => now[v.Name] = v with { Name = v.Name + suffix };
-        Region Copy(Region r) => new(r.Params.Select(Define).ToArray(), r.Body.Select(i => Rewrite.Map(i, Use, Define, Copy)).ToArray());
-        foreach (var i in l.Body.Body.Take(l.Body.Body.Count - 1)) {
-            made.Add(Rewrite.Map(i, Use, Define, Copy));
-        }
-        return [.. ((Next)l.Body.Body[^1]).Values.Select(Use)];
+        made.AddRange(l.Body.Body.Take(l.Body.Body.Count - 1).Select(i => Rewrite.Renamed(i, now, suffix)));
+        return [.. ((Next)l.Body.Body[^1]).Values.Select(v => now.GetValueOrDefault(v.Name, v))];
     }
 
     /// <summary>The loop with half the turns, each two of its own: an index is then carried, and steps by two.</summary>

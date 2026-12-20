@@ -256,7 +256,7 @@ public sealed partial class Selector {
     Operand[] Of(Value v) => values[v.Name];
     Operand One(Value v) => values[v.Name][0];
 
-    /// <summary>A bool the machine needs as a value, though its compare was held back for a branch.</summary>
+    /// <summary>New registers for a value: one for each lane, two for each of 128 bits, or one for a packed vector.</summary>
     Operand[] Define(Value v) {
         if (Packed(v.Type)) {
             return values[v.Name] = [Operand.Reg(made.NewPacked(v.Type.Kind))];
@@ -489,13 +489,6 @@ public sealed partial class Selector {
             case Unary u when Wide(u.Result.Type.Kind):
                 PerWide(u.Result, k => wide.Unary(u.Op, WideLane(u.A, k)));
                 break;
-            case Select s when Wide(s.Result.Type.Kind): {
-                var (c, x, y, d) = (One(s.Cond), Of(s.A), Of(s.B), Define(s.Result));
-                for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Select, [d[k].Register], [c, Operand.Const(0), x[k], y[k]]) { Cmp = Cmp.Ne, From = Kind.Bool, Kind = Kind.U64 });
-                }
-                break;
-            }
             case Clamp c when Wide(c.Result.Type.Kind): {
                 var kind = c.Result.Type.Kind;
                 PerWide(c.Result, k => wide.Arithmetic(Arith.Min, Mode.Proved, kind, wide.Arithmetic(Arith.Max, Mode.Proved, kind, WideLane(c.X, k), WideLane(c.Lo, k)), WideLane(c.Hi, k)));
@@ -544,14 +537,12 @@ public sealed partial class Selector {
             case Select s when IsBit(s):
                 values[s.Result.Name] = Of(s.Cond);
                 break;
-            case Select s when IsMove(s): {
-                var (uses, cmp, kind) = deferred.GetValueOrDefault(s.Cond.Name) is Compare c && Compared(c) is var held ? (held.Uses, held.Cmp, c.A.Type.Kind) : ([One(s.Cond), Operand.Const(0)], Cmp.Ne, Kind.Bool);
-                Add(new Operation(Code.Select, [Define(s.Result)[0].Register], [.. uses, One(s.A), One(s.B)]) { Cmp = cmp, From = kind, Kind = s.Result.Type.Kind });
-                break;
-            }
             case Select s: {
-                var (c, x, y, d) = (One(s.Cond), Of(s.A), Of(s.B), Define(s.Result));
-                Lanes(s.Result, k => new Operation(Code.Select, [d[k].Register], [c, Operand.Const(0), x[k], y[k]]) { Cmp = Cmp.Ne, From = Kind.Bool, Kind = s.Result.Type.Kind });
+                var (x, y, d) = (Of(s.A), Of(s.B), Define(s.Result));
+                var (uses, cmp, kind) = deferred.GetValueOrDefault(s.Cond.Name) is Compare c && Compared(c) is var held ? (held.Uses, held.Cmp, c.A.Type.Kind) : ([One(s.Cond), Operand.Const(0)], Cmp.Ne, Kind.Bool);
+                for (var k = 0; k < d.Length; k++) {
+                    Add(new Operation(Code.Select, [d[k].Register], [.. uses, x[k], y[k]]) { Cmp = cmp, From = kind, Kind = Part(s.Result.Type.Kind) });
+                }
                 break;
             }
             case Clamp c: {

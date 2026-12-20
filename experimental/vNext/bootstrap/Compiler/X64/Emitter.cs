@@ -116,6 +116,8 @@ public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Cons
     public static Spot Of(Gpr r) => new(0, (int)r, default, 0);
     public static Spot Of(Xmm r) => new(1, (int)r, default, 0);
     public static Spot At(Mem m) => new(2, 0, m, 0);
+    /// <summary>One of the ABI's places: coming in to a function, or going out to what it calls.</summary>
+    public static Spot Of(Place p, bool incoming) => p.Kind switch { PlaceKind.Gpr => Of((Gpr)p.Number), PlaceKind.Xmm => Of((Xmm)p.Number), _ => At(Frame.Argument(p.Number, incoming)) };
     public static Spot Const(ulong v) => new(3, 0, default, v);
     /// <summary>Sixteen bytes of memory, which only an xmm register reads or writes.</summary>
     public static Spot AllOf(Mem m) => new(4, 0, m, 0);
@@ -405,12 +407,6 @@ public sealed partial class Emitter {
         return !h.InRegister ? f.Slots[register] switch { 1 => Spot.At(Slot(h.Number)), 2 => Spot.AllOf(Slot(h.Number)), _ => Spot.WholeOf(Slot(h.Number)) } : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
     }
 
-    Spot SpotOf(Place p, bool incoming) => p.Kind switch {
-        PlaceKind.Gpr => Spot.Of((Gpr)p.Number),
-        PlaceKind.Xmm => Spot.Of((Xmm)p.Number),
-        _ => Spot.At(Frame.Argument(p.Number, incoming)),
-    };
-
     bool Held(Operand o) => o.IsRegister && HomeOf(o).InRegister;
     bool Is(Operand o, Gpr r) => Held(o) && (Gpr)HomeOf(o).Number == r;
     /// <summary>Whether reading an operand reads this register.</summary>
@@ -460,6 +456,7 @@ public sealed partial class Emitter {
 
     /// <summary>Where a result is made: its own register, or a scratch one that <see cref="Write"/> then stores.</summary>
     Gpr Target(int define, Gpr scratch) => homes.Homes[define].InRegister ? (Gpr)homes.Homes[define].Number : scratch;
+    Xmm Target(int define, Xmm scratch) => homes.Homes[define].InRegister ? (Xmm)homes.Homes[define].Number : scratch;
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
     void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
 
@@ -483,7 +480,7 @@ public sealed partial class Emitter {
         if (Held(o)) {
             return (Xmm)HomeOf(o).Number;
         }
-        ParallelMove.Emit(a, [(Spot.Of(scratch), SpotOf(o))]);
+        Into(scratch, o);
         return scratch;
     }
 
@@ -531,10 +528,10 @@ public sealed partial class Emitter {
                 ParallelMove.Emit(a, o.Defines.Zip(o.Uses, (d, u) => (SpotOf(d), SpotOf(u))), flagsDead: !o.KeepCarry);
                 break;
             case Code.Parameters:
-                ParallelMove.Emit(a, o.Defines.Zip(o.Call!.Arguments, (d, p) => (SpotOf(d), SpotOf(p, true))));
+                ParallelMove.Emit(a, o.Defines.Zip(o.Call!.Arguments, (d, p) => (SpotOf(d), Spot.Of(p, true))));
                 break;
             case Code.Return:
-                ParallelMove.Emit(a, o.Uses.Zip(o.Call!.Results, (u, p) => (SpotOf(p, true), SpotOf(u))), flagsDead: true);
+                ParallelMove.Emit(a, o.Uses.Zip(o.Call!.Results, (u, p) => (Spot.Of(p, true), SpotOf(u))), flagsDead: true);
                 Epilogue();
                 break;
             case Code.Call:
@@ -585,10 +582,10 @@ public sealed partial class Emitter {
                     FloatCompare(o);
                     break;
                 }
-                var c = Compared(o);
+                var (c, d) = (Compared(o), Target(o.Defines[0], Rax));
                 a.SetByte(c, Rax);
-                a.Extend(Target(o.Defines[0], Rax), Rax, 1, false);
-                Write(o.Defines[0], Target(o.Defines[0], Rax));
+                a.Extend(d, Rax, 1, false);
+                Write(o.Defines[0], d);
                 break;
             }
             case Code.Select:
@@ -600,7 +597,7 @@ public sealed partial class Emitter {
             case Code.Load: {
                 var at = At(o.Uses[0]);
                 if (o.Kind == Kind.Float32) {
-                    var x = homes.Homes[o.Defines[0]].InRegister ? (Xmm)homes.Homes[o.Defines[0]].Number : Xmm.X15;
+                    var x = Target(o.Defines[0], Xmm.X15);
                     a.Load(x, at);
                     Write(o.Defines[0], x);
                 } else {
@@ -684,7 +681,7 @@ public sealed partial class Emitter {
 
     void Call(Operation o) {
         var call = o.Call!;
-        var moves = call.Arguments.Select((p, i) => (SpotOf(p, false), SpotOf(o.Uses[i]))).ToList();
+        var moves = call.Arguments.Select((p, i) => (Spot.Of(p, false), SpotOf(o.Uses[i]))).ToList();
         if (o.Uses.Length > call.Arguments.Length) {
             moves.Add((Spot.Of(R11), SpotOf(o.Uses[^1])));
         }
@@ -706,7 +703,7 @@ public sealed partial class Emitter {
             a.Call(target);
             callees.Add(target.Name);
         }
-        ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), SpotOf(p, false))));
+        ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), Spot.Of(p, false))));
     }
 
     /// <summary>A frame buffer, zeroed each time its place in the code runs.</summary>
@@ -871,7 +868,7 @@ public sealed partial class Emitter {
     /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
     void Divide(Operation o) {
         var (signed, wide) = (Selector.Signed(o.Kind), o.Kind.Size == 8);
-        if (wide && o.Arith == Arith.Div && o.Uses[1] is { IsConstant: true, Constant: > 0 } c) {
+        if (o.Arith == Arith.Div && o.Uses[1] is { IsConstant: true, Constant: > 0 } c) {
             DivideConstant(o, c.Constant, signed);
             return;
         }
@@ -890,7 +887,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], from);
     }
 
-    /// <summary>Granlund and Montgomery (1994). Scale the reciprocal up until the error in x/d is below 1/d.</summary>
+    /// <summary>Granlund and Montgomery (1994), on 64 bits whatever the kind: each word is held extended to them. Scale the reciprocal up until the error in x/d is below 1/d.</summary>
     void DivideConstant(Operation o, ulong by, bool signed) {
         var negative = signed && (long)by < 0;
         var d = negative ? 0UL - by : by;
@@ -929,16 +926,15 @@ public sealed partial class Emitter {
         Write(o.Defines[0], Rdx);
     }
 
-    static (long Low, ulong High) Limits(Kind k) => k switch {
-        Kind.I8 => (sbyte.MinValue, (ulong)sbyte.MaxValue), Kind.I16 => (short.MinValue, (ulong)short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue),
-        Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue), _ => (long.MinValue, long.MaxValue),
-    };
+    static (long Low, ulong High) Limits(Kind k) => ((long)Int.MinOf(k), (ulong)Int.MaxOf(k));
 
     void Saturate(Operation o) {
         var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
         var (low, high) = Limits(k);
-        // A 128-bit product is made in rdx:rax, and what y still reads is not written first.
-        var d = k == Kind.U64 && o.Arith == Arith.Mul || In(y, Target(o.Defines[0], Rax)) && !Is(x, Target(o.Defines[0], Rax)) ? Rax : Target(o.Defines[0], Rax);
+        var d = Target(o.Defines[0], Rax);
+        if (k == Kind.U64 && o.Arith == Arith.Mul || In(y, d) && !Is(x, d)) {
+            d = Rax;  // a 128-bit product is made in rdx:rax, and what y still reads is not written first
+        }
         Into(d, x);
         if (k.Size == 8 && Selector.Signed(k)) {
             // On overflow the exact result has the sign of x for + and -, and of x × y for ×.
@@ -1067,7 +1063,7 @@ public sealed partial class Emitter {
             return;
         }
         if (o.Kind == Kind.Float32) {
-            ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(o.Uses[0]))]);
+            Into(Rax, o.Uses[0]);
             if (o.UnaryOp == UnaryOp.Neg) {
                 a.Move(R10, 0x80000000);
                 a.Arith(Alu.Xor, Rax, R10);
@@ -1184,11 +1180,7 @@ public sealed partial class Emitter {
             }
             case Arith.Mul: {
                 Into(Rax, x);                                          // rdx:rax = the exact product
-                if (y.IsMemory) {
-                    a.MultiplyWide(At(y), true);
-                } else {
-                    a.MultiplyWide(Read(y, R11), true);
-                }
+                MultiplyRax(y);
                 RoundHalfToEven(Rax, bits);
                 a.Arith(Alu.Adc, Rdx, 0);
                 var high = o.Fits == Operation.FixedFit.Check ? R11 : Rdx;
@@ -1433,19 +1425,19 @@ public sealed partial class Emitter {
             a.Convert(x, Read(o.Uses[0], Rax));
             var scale = o.From.IsFixed ? 1f / Fixed.Scale(o.From) : 1f;
             if (o.From == Kind.Snorm16) {
-                a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(32767f));
-                a.Move(Xmm.X14, Rax);
-                a.Arith(Sse.Div, x, Xmm.X14);
-                a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(-1f));
-                a.Move(Xmm.X14, Rax);
-                a.Arith(Sse.Max, x, Xmm.X14);
+                By(Sse.Div, 32767f);
+                By(Sse.Max, -1f);
             } else if (scale != 1f) {
-                a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(scale));
-                a.Move(Xmm.X14, Rax);
-                a.Arith(Sse.Mul, x, Xmm.X14);
+                By(Sse.Mul, scale);
             }
         }
         Write(o.Defines[0], x);
+
+        void By(Sse op, float constant) {
+            a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(constant));
+            a.Move(Xmm.X14, Rax);
+            a.Arith(op, x, Xmm.X14);
+        }
     }
 
     // ---- comparisons and choices
@@ -1578,13 +1570,13 @@ public sealed partial class Emitter {
     // ---- floats
 
     void FloatArith(Operation o) {
-        var d = homes.Homes[o.Defines[0]].InRegister ? (Xmm)homes.Homes[o.Defines[0]].Number : Xmm.X15;
+        var d = Target(o.Defines[0], Xmm.X15);
         var y = Read(o.Uses[1], Xmm.X14);
         if (y == d) {
             a.Move(Xmm.X14, y);
             y = Xmm.X14;
         }
-        ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o.Uses[0]))]);
+        Into(d, o.Uses[0]);
         a.Arith(o.Arith switch { Arith.Add => Sse.Add, Arith.Sub => Sse.Sub, Arith.Mul => Sse.Mul, Arith.Div => Sse.Div, Arith.Min => Sse.Min, _ => Sse.Max }, d, y);
         Write(o.Defines[0], d);
     }

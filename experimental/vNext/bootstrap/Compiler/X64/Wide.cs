@@ -124,11 +124,10 @@ sealed class WideSelector(MachineFunction made) {
 
     /// <summary>A value held in another type's range, so its low word is that type's value.</summary>
     Operand[] Held(Kind from, Kind to, Operand[] x) {
-        var t = to;
         if (Selector.Signed(from)) {
-            x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(t)));
+            x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(to)));
         }
-        return Arithmetic(Arith.Min, Mode.Proved, from, x, Literal(Int.MaxOf(t)));
+        return Arithmetic(Arith.Min, Mode.Proved, from, x, Literal(Int.MaxOf(to)));
     }
 
     public Operand[] Convert(ConvertOp op, Kind from, Kind to, Operand[] x) {
@@ -196,9 +195,8 @@ static class Flags {
 
     /// <summary>Whether the emitter makes an operation without an instruction that writes the flags.</summary>
     static bool Keeps(Operation o) => o.Code switch {
-        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address => true,
+        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
-        Code.MultiplyCarryless or Code.Checksum => true,
         _ => false,
     };
 }
@@ -234,15 +232,20 @@ public sealed partial class Emitter {
         WritePair(o, d, R10);
     }
 
+    /// <summary>rdx:rax = rax × y, signed.</summary>
+    void MultiplyRax(Operand y) {
+        if (y.IsMemory) {
+            a.MultiplyWide(At(y), true);
+        } else {
+            a.MultiplyWide(Read(y, R11), true);
+        }
+    }
+
     void MultiplyWide(Operation o) {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         if (Selector.Signed(o.Kind)) {
             Into(Rax, x);
-            if (y.IsMemory) {
-                a.MultiplyWide(At(y), true);
-            } else {
-                a.MultiplyWide(Read(y, R11), true);
-            }
+            MultiplyRax(y);
             WritePair(o, Rax, Rdx);
             return;
         }
