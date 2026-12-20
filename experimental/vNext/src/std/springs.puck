@@ -5,20 +5,24 @@ module Springs
 /// A number on a spring.
 export struct Spring {
   /// Where it is.
-  place: fixed64
+  place: fixed64 = 0
   /// What it followed last.
-  target: fixed64
+  target: fixed64 = 0
   /// How far its motion would still carry it, in 65,536ths.
-  drift: fixed64
+  drift: fixed64 = 0
   /// What `place` is too coarse to hold, in 65,536ths.
-  rest: fixed64
+  rest: fixed64 = 0
 }
 
 /// A place in the plane on a spring, with the members of `Spring`.
-export struct Spring2 { place: fixed64x2 target: fixed64x2 drift: fixed64x2 rest: fixed64x2 }
+export struct Spring2 {
+  place: fixed64x2 = (0, 0) target: fixed64x2 = (0, 0) drift: fixed64x2 = (0, 0) rest: fixed64x2 = (0, 0)
+}
 
 /// A place in space on a spring, with the members of `Spring`.
-export struct Spring3 { place: fixed64x3 target: fixed64x3 drift: fixed64x3 rest: fixed64x3 }
+export struct Spring3 {
+  place: fixed64x3 = (0, 0, 0) target: fixed64x3 = (0, 0, 0) drift: fixed64x3 = (0, 0, 0) rest: fixed64x3 = (0, 0, 0)
+}
 
 // What is left after a tick of the way to the target and of the motion, and what each makes of the other. A target that
 // moves gives both a share.
@@ -54,70 +58,76 @@ fn ticked(speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Tick {
   )
 }
 
-/// Bring `s` one tick nearer to `target`, at `hz` ticks a second.
+/// `s` one tick later, nearer to `target`, at `hz` ticks a second. The world keeps what this gives.
 ///
 /// `speed` is how fast: without `bounce`, what is left after 1 / `speed` seconds is a seventieth of the way. `bounce`
 /// is how far it swings over: 0 not at all, 0.5 by a sixth of the way, 0.9 by three quarters. `eager` is how it starts:
 /// 0 gently, 1 at once, and below 0 it first draws back. All three may change at any tick. A `speed` under 0.01 counts
 /// as 0.01, one too fast for the ticks as the fastest that they can show, and a `bounce` outside 0 to 0.9 as the nearer
 /// of the two.
-export fn follow(s: &[Spring; 1], target: fixed64, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+export fn follow(s: Spring, target: fixed64, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Spring {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s[0].place - target) * 65536 + s[0].rest
-  let moved = (target - s[0].target) * 65536
-  let left = way * t.way + s[0].drift * t.cross + moved * t.way_share
+  let way = (s.place - target) * 65536 + s.rest
+  let moved = (target - s.target) * 65536
+  let left = way * t.way + s.drift * t.cross + moved * t.way_share
   let near = left / 65536
-  s[0].drift = s[0].drift * t.motion - way * t.cross + moved * t.motion_share
-  s[0].place = target + near
-  s[0].rest = left - near * 65536
-  s[0].target = target
+  return Spring(
+    place = target + near,
+    target = target,
+    drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
+    rest = left - near * 65536,
+  )
 }
 
 example {
-  let s = stack([Spring; 1])
-  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
-  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
-  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
-  follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
-  s[0].place > 7.8 and s[0].place < 8
+  let s = Spring()
+  let a = follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  let b = follow(s = a, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  let c = follow(s = b, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  let d = follow(s = c, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
+  d.place > 7.8 and d.place < 8
 }
 
-/// Bring `s` one tick nearer to a `target` in the plane. The rest is as in `follow`.
-export fn follow2(s: &[Spring2; 1], target: fixed64x2, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+/// `follow` for a place in the plane.
+export fn follow2(s: Spring2, target: fixed64x2, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Spring2 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s[0].place - target) * 65536 + s[0].rest
-  let moved = (target - s[0].target) * 65536
-  let left = way * t.way + s[0].drift * t.cross + moved * t.way_share
+  let way = (s.place - target) * 65536 + s.rest
+  let moved = (target - s.target) * 65536
+  let left = way * t.way + s.drift * t.cross + moved * t.way_share
   let near = left / 65536
-  s[0].drift = s[0].drift * t.motion - way * t.cross + moved * t.motion_share
-  s[0].place = target + near
-  s[0].rest = left - near * 65536
-  s[0].target = target
+  return Spring2(
+    place = target + near,
+    target = target,
+    drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
+    rest = left - near * 65536,
+  )
 }
 
 example {
-  let s = stack([Spring2; 1])
-  follow2(s = s, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
-  follow2(s = s, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
+  let s = Spring2()
+  let a = follow2(s = s, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
+  let b = follow2(s = a, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
   // Half a second later it is past.
-  s[0].place.x > 3.3 and s[0].place.y > 4.4
+  b.place.x > 3.3 and b.place.y > 4.4
 }
 
-/// Bring `s` one tick nearer to a `target` in space. The rest is as in `follow`.
-export fn follow3(s: &[Spring3; 1], target: fixed64x3, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) {
+/// `follow` for a place in space.
+export fn follow3(s: Spring3, target: fixed64x3, speed: fixed64, bounce: unit64, eager: unit64, hz: u32) -> Spring3 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s[0].place - target) * 65536 + s[0].rest
-  let moved = (target - s[0].target) * 65536
-  let left = way * t.way + s[0].drift * t.cross + moved * t.way_share
+  let way = (s.place - target) * 65536 + s.rest
+  let moved = (target - s.target) * 65536
+  let left = way * t.way + s.drift * t.cross + moved * t.way_share
   let near = left / 65536
-  s[0].drift = s[0].drift * t.motion - way * t.cross + moved * t.motion_share
-  s[0].place = target + near
-  s[0].rest = left - near * 65536
-  s[0].target = target
+  return Spring3(
+    place = target + near,
+    target = target,
+    drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
+    rest = left - near * 65536,
+  )
 }
 
 example {
-  let s = stack([Spring3; 1])
-  follow3(s = s, target = (1, 0, -1), speed = 1, bounce = 0, eager = -1, hz = 60)
-  s[0].place.x < 0 and s[0].place.y == 0 and s[0].place.z > 0
+  let s = Spring3()
+  let a = follow3(s = s, target = (1, 0, -1), speed = 1, bounce = 0, eager = -1, hz = 60)
+  a.place.x < 0 and a.place.y == 0 and a.place.z > 0
 }
