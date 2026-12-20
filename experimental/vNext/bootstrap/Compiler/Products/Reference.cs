@@ -294,7 +294,7 @@ public sealed partial class ReferencePages {
         foreach (var (to, note) in p.Out.Where(o => o.Name.Use == Uses.Mentions && o.Name.At.Start >= line.Start && o.Name.At.End <= line.End)
             .OrderBy(o => o.Name.At.Start)) {
             if (note.At.Start < start || !declarations.ContainsKey((to, note.Name))) continue;
-            var link = Destination(folder, (to, note.Name));
+            var link = Destination(folder, (to, note.Name), note.Member);
             var label = source.Slice(note.At);
             if (to != p && !label.StartsWith(to.Name + ".", StringComparison.Ordinal)) label = $"{to.Name}.{label}";
             var before = source.Slice(new Span(start, note.At.Start));
@@ -307,13 +307,18 @@ public sealed partial class ReferencePages {
         return text.Append(source.Slice(new Span(start, line.End))).ToString();
     });
 
-    string Destination(string folder, (Page Page, string Name) key) {
+    string Destination(string folder, (Page Page, string Name) key, string? member = null) {
         var to = key.Page;
         if (exported.TryGetValue(key, out var entry)) {
             return Url(Relative(folder, to.PathName)) + entry.Anchor;
         }
         var file = Url(Relative(Path.Combine(output, folder), Path.Combine(home, to.File)));
-        return $"{file}#L{to.Line(declarations[key].Span.Start)}";
+        var target = declarations[key];
+        if (member != null && target.Nodes.FirstOrDefault(n => n.Kind is SyntaxKind.Member or SyntaxKind.Field or SyntaxKind.EnumValue
+            && Checker.NameOf(n, 0) == member) is { Tree: not null } field) {
+            target = field;
+        }
+        return $"{file}#L{to.Line(target.Span.Start)}";
     }
 
     string Relations(Page page, string name) {
