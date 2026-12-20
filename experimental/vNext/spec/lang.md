@@ -386,6 +386,9 @@ and conversions before comparing them.
 
 - Comparisons establish both branches. `let x = y + k` gives only
   `x <= y + k`. A bound by `min(y, z)` bounds by both operands.
+- `for k in 0..n / 64` gives `k * 64 + 64 <= n`, so that `v[k * 64..k * 64 + 64]`
+  needs no question where `n` is `length(v)`. The same holds for `(n - 1) / 64` and
+  for other constants.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name, as in
   `v[n - 8..n]`.
