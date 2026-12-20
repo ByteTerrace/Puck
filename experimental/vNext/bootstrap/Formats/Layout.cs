@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
@@ -33,12 +34,32 @@ public abstract record LType {
     public static LType Of(Kind s) => new ScalarType(s);
 }
 
-public sealed record ScalarType(Kind Kind) : LType {
-    public override string ToString() => Kind.Name;
+/// <summary>Inclusive raw lane limits, encoded in the lane's own representation.</summary>
+public sealed record Bounds(BigInteger Low, BigInteger High) {
+    public static Bounds Full(Kind k) => k.IsFixed ? new(Fixed.Least(k), Fixed.Max(k)) : new(Int.MinOf(k), Int.MaxOf(k));
+    public bool Contains(Bounds other) => Low <= other.Low && other.High <= High;
+    public static string Spell(Kind k, BigInteger n) => k.IsFixed ? Fixed.Shortest(k, (long)n) : n.ToString();
+    public string Text(Kind k) => $" in {Spell(k, Low)}..={Spell(k, High)}";
+    public void Write(ByteWriter w, Kind k) {
+        foreach (var end in new[] { Low, High }) {
+            for (var i = 0; i < k.Size; i++) w.U8((byte)((end >> (8 * i)) & 255));
+        }
+    }
+    public static Bounds Read(ref ByteReader r, Kind k) {
+        Require.That(k.IsInt || k.IsFixed, "LAY04", "only whole and fixed numbers take a range");
+        var b = new Bounds(new(r.Bytes(k.Size, "lower bound"), !Int.Signed(k)), new(r.Bytes(k.Size, "upper bound"), !Int.Signed(k)));
+        Require.That(b.Low <= b.High && Full(k).Contains(b), "LAY04", $"invalid range for {k.Name}");
+        return b;
+    }
 }
 
-public sealed record VecType(Kind Element, int Count) : LType {
-    public override string ToString() => $"{Element.Name}x{Count}";
+public sealed record ScalarType(Kind Kind, Bounds? Limits = null) : LType {
+    public override string ToString() => Kind.Name + Limits?.Text(Kind);
+}
+
+public sealed record VecType(Kind Element, int Count, Bounds? Limits = null) : LType {
+    public ScalarType Lane => new(Element, Limits);
+    public override string ToString() => $"{Element.Name}x{Count}" + Limits?.Text(Element);
 }
 
 public sealed record ArrayType(LType Element, int Count) : LType {
@@ -329,7 +350,7 @@ static class LayoutCodec {
                 return have;
             }
             switch (t) {
-                case VecType v: Visit(LType.Of(v.Element)); break;
+                case VecType v: Visit(v.Lane); break;
                 case ArrayType a: Visit(a.Element); break;
                 case PoolType p: Visit(p.Element); break;
                 case EnumType e: Visit(LType.Of(e.Whole)); break;
@@ -350,8 +371,9 @@ static class LayoutCodec {
             .U32(table.Count).U32(root).U32(runs.Count);
         foreach (var t in table) {
             switch (t) {
+                case ScalarType { Limits: { } b } s: b.Write(w.U8(26).U8((int)s.Kind).Zeros(2), s.Kind); break;
                 case ScalarType s: w.U8((byte)s.Kind).Zeros(3); break;
-                case VecType v: w.U8(16).Zeros(3).U32(index[LType.Of(v.Element)]).U32(v.Count); break;
+                case VecType v: w.U8(16).Zeros(3).U32(index[v.Lane]).U32(v.Count); break;
                 case ArrayType a: w.U8(17).Zeros(3).U32(index[a.Element]).U32(a.Count); break;
                 case StructType st:
                     w.U8(18).Zeros(3).U32(st.Fields.Count);
@@ -463,9 +485,11 @@ static class LayoutCodec {
         }
         for (var k = 0; k < count; k++) {
             var kind = r.U8("type kind");
-            r.Zeros(3, "type record's reserved bytes", "LAY99");
+            var bounded = kind == 26 ? (Kind)r.U8("bounded kind") : default;
+            r.Zeros(kind == 26 ? 2 : 3, "type record's reserved bytes", "LAY99");
             LType t = kind switch {
                 >= 1 and <= 14 or 22 or 23 or 25 => LType.Of((Kind)kind),
+                26 => new ScalarType(bounded, Bounds.Read(ref r, bounded)),
                 16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
                 17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
                 18 => ReadStruct(ref r, rule, Ref),
@@ -515,13 +539,14 @@ static class LayoutCodec {
 
     static VecType Vector(LType element, int count) {
         Require.That(element is ScalarType, "LAY03", "a vector's element must be a scalar type record; list types children first");
-        return new VecType(((ScalarType)element).Kind, count);
+        var lane = (ScalarType)element;
+        return new VecType(lane.Kind, count, lane.Limits);
     }
 
     delegate LType Refer(uint index, string what);
 
     static EnumType ReadEnum(ref ByteReader r, LType whole) {
-        Require.That(whole is ScalarType { Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
+        Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
         Require.That(form <= 1, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (values) or 1 (a set); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
