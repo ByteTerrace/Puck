@@ -76,9 +76,8 @@ fn wave(phase: i64) -> unit64 {
 }
 
 example {
-  isqrt(26) == 5
-  sqrt(2) == 1.41421
-  sqrt(fixed32(4)) == 2
+  wave(phase = quarter_phase) == 1
+  wave(phase = -quarter_phase) == -1
 }
 
 /// The sine of an angle in turns.

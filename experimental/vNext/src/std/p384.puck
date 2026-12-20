@@ -136,7 +136,7 @@ fn add(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
 }
 
 fn take(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
-  if subtract(a = a, b = b, out = out) { sum(a = out, b = p_words, out = out) }
+  if subtract(a = a, b = b, out = out) { let _ = sum(a = out, b = p_words, out = out) }
 }
 
 // a to the power e, from its highest bit down.

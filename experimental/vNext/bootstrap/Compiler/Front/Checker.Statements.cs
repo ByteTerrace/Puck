@@ -496,8 +496,11 @@ public sealed partial class Checker {
         if (typed is { } spelled) {
             declaredTypes[variable] = spelled.Span.End;
         }
-        Introduce(variable);
-        mine.Add(variable);
+        // `let _ = f()` runs f and keeps nothing, however often.
+        if (variable.Name != "_") {
+            Introduce(variable);
+            mine.Add(variable);
+        }
         if (value is null) {
             return variable.Type.IsUnknown ? null : new Declare(variable);
         }
@@ -1096,6 +1099,9 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         var bound = Bind(call, null);
+        if (bound is Invoke { Type: var answer, Callee: not Callee.Outside { External.Convention: not Convention.Puck } } && answer == Ty.Bool) {
+            Error("T022", call.Span, $"'{call.Nodes[0].Text}' answers with a bool, and nothing asks it; ask, or write let _ = to pass over it", Stand(Span.At(call.Span.Start), "let _ = "));
+        }
         if (bound is Invoke or AtomicUpdate) {
             return new Do(bound);
         }
@@ -1127,14 +1133,8 @@ public sealed partial class Checker {
         Settings(s, pass);
         (where, current, floats) = (Where.Shader, new FunctionSymbol(pass.Name, s), true);
         foreach (var d in s.All(SyntaxKind.Draw)) {
-            int Count(int nth, string what) {
-                if (d.Token(TokenKind.Number, nth) is not { } n || int.TryParse(d.TextOf(n), out var count) && count > 0) {
-                    return d.Token(TokenKind.Number, nth) is { } given ? int.Parse(d.TextOf(given), System.Globalization.CultureInfo.InvariantCulture) : 1;
-                }
-                Error("R008", n.Span, $"draw takes a whole number of {what}, at least 1", Stand(n.Span, "3"));
-                return 1;
-            }
-            (pass.Draw, pass.Instances) = (Count(0, "vertices"), Count(1, "instances"));
+            int Count(int nth, string what) => d.Nodes.Count > nth && Whole(d.Nodes[nth], what) is { } n ? (int)Math.Min(n, int.MaxValue) : 1;
+            (pass.Draw, pass.Instances) = (Count(0, "what draw takes"), Count(1, "how many instances"));
             if (d.Token(TokenKind.Name, 1) is { } name && d.TextOf(name) != "instances") {
                 Error("N005", name.Span, $"draw takes instances, not '{d.TextOf(name)}'", Replace(name.Span, "instances"));
             }

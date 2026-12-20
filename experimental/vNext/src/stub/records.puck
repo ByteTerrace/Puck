@@ -110,7 +110,7 @@ fn take_lock(root: ptr) -> u64 {
   let until = Cas.waits_until()
   var lock = Os.lock_file(path = path)
   while lock == 0 and Cas.again(until = until) unbounded { lock = Os.lock_file(path = path) }
-  if lock == 0 { Cas.note(what = "lock", path = path) }
+  if lock == 0 { let _ = Cas.note(what = "lock", path = path) }
   return lock
 }
 
@@ -147,29 +147,29 @@ fn write_copy(root: ptr, copy: u32, bytes: [u8]) -> Replaced {
   // Writing over a longer, damaged copy would leave its tail after the digest. Only that copy needs new space.
   if file != 0 and length(bytes) == size(Record) {
     let held = Os.file_size(file = file) else {
-      Cas.note(what = "size", path = path)
+      let _ = Cas.note(what = "size", path = path)
       Os.close(file = file)
       return Replaced.refused
     }
     if held > length(bytes) {
       Os.close(file = file)
       if not Os.remove(path = path) {
-        Cas.note(what = "remove", path = path)
+        let _ = Cas.note(what = "remove", path = path)
         return Replaced.refused
       }
       file = Cas.open_over(path = path)
     }
   }
   if file == 0 {
-    Cas.note(what = "open", path = path)
+    let _ = Cas.note(what = "open", path = path)
     return Replaced.refused
   }
   let written = Os.write(file = file, bytes = bytes) and Os.sync(file = file)
-  if not written { Cas.note(what = "write and fsync", path = path) }
+  if not written { let _ = Cas.note(what = "write and fsync", path = path) }
   Os.close(file = file)
   if not written { return Replaced.unsure }
   if Os.sync_dir(path = root) { return Replaced.kept }
-  Cas.note(what = "fsync directory", path = root)
+  let _ = Cas.note(what = "fsync directory", path = root)
   return Replaced.unsure
 }
 
@@ -202,11 +202,11 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
   let path = path_of(root = root, copy = relied, out = stack([u8; 1024]))
   let file = Cas.open_over(path = path)
   if file == 0 {
-    Cas.note(what = "open", path = path)
+    let _ = Cas.note(what = "open", path = path)
     return Replaced.refused
   }
   let safe = Os.sync(file = file)
-  if not safe { Cas.note(what = "fsync", path = path) }
+  if not safe { let _ = Cas.note(what = "fsync", path = path) }
   Os.close(file = file)
   return if safe then write_both(root = root, r = &r, first = relied ^ 1) else Replaced.refused
 }
@@ -221,7 +221,7 @@ fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
     return if made == Replaced.refused or spoil(root = root, copy = first) then Replaced.refused else Replaced.unsure
   }
   if write_copy(root = root, copy = first ^ 1, bytes = claim([u8], address(r), size(Record))) == Replaced.unsure {
-    spoil(root = root, copy = first ^ 1)
+    let _ = spoil(root = root, copy = first ^ 1)
   }
   return Replaced.kept
 }
