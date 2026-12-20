@@ -1445,7 +1445,7 @@ public sealed partial class Checker {
                     if (Nothing(place) || p.Kind == SyntaxKind.Name && IsImport(p.Text) && doors.To(p.Text) is null) {
                         return UnknownValue;  // the name or the import is refused already
                     }
-                    return Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
+                    return Nothing(place) ? UnknownValue : Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
                 }
             }
         }
