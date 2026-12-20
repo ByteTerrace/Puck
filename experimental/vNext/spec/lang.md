@@ -261,11 +261,10 @@ See [plan §4](plan.md#4-one-tick-in-order) for scheduling.
 
 Import a declared interface by name. A module names it after `implements`.
 See [Os](../src/os/os.puck) for a platform contract and
-[plan §1](plan.md#1-products-and-their-keys) for binding and cost checks.
+[plan §1](plan.md#1-products-and-their-keys) for binding.
 Neither side exports types or constants. Interface signatures exclude structs
 and enums. Functions default to node effect. A `pure` implementation may use
-scratch. Floats require a float in the signature. The `cost` block bounds
-picoseconds and stack per function ([budget §2](budget.md)).
+scratch. Floats require a float in the signature.
 
 ## 10. Exports, enums and sets
 

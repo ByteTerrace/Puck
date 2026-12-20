@@ -5,8 +5,10 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>A function in the text: where it lies, its unwind data, and the most stack a call of it takes.</summary>
+/// <summary>A function in the text: where it lies, its unwind data, and the most stack a call of it takes, but for what it imports.</summary>
 public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack, IReadOnlyList<int> Epilogues) {
+    /// <summary>The functions of other modules that it comes to, each with the stack that is taken when the call is made.</summary>
+    public IReadOnlyDictionary<External, ulong> Outside { get; init; } = new Dictionary<External, ulong>();
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
@@ -23,8 +25,11 @@ public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<Place
 }
 
 public static class Linker {
-    /// <summary>What code outside our sight is charged of the stack: a foreign function, or an entry of the host.</summary>
-    public const ulong ForeignStack = 64 * 1024;
+    /// <summary>
+    /// What code outside our sight may take of the stack: what Linux gives a thread by default (<c>ulimit -s</c>), where the drivers compile
+    /// pipelines on it. Windows gives 1 MiB. It is reserved, and no memory until it is used.
+    /// </summary>
+    public const ulong ForeignStack = 8 * 1024 * 1024;
 
     /// <summary>
     /// The modules an executable links, as one: the first module's names stand as they are, another's are
@@ -67,7 +72,7 @@ public static class Linker {
     /// (<see cref="Merge"/>); an image reaches another module through a binding slot.
     /// </summary>
     /// <param name="platform">An executable's platform convention, for its <c>c</c> calls (this host's when not given).</param>
-    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Func<External, ulong>? importStack = null, Convention? platform = null) {
+    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null) {
         var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
         var functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
         var imports = module.Externals.Where(e => !executable || e.Convention != Convention.Puck).ToList();
@@ -125,7 +130,7 @@ public static class Linker {
         var placed = new List<PlacedFunction>();
         var fixups = new List<Fixup>();
         var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
-        var stacks = new Dictionary<string, ulong>(StringComparer.Ordinal);
+        var stacks = new Dictionary<string, (ulong Own, Dictionary<External, ulong> Outside)>(StringComparer.Ordinal);
         foreach (var name in order) {
             while (text.Count % 16 != 0) {
                 text.Add(0xCC);
@@ -133,7 +138,7 @@ public static class Linker {
             var code = made[name];
             offsets.Add(name, text.Count);
             fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name), code.Epilogues) { Loops = code.Loops, Lines = code.Lines });
+            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Lines = code.Lines });
             text.AddRange(code.Code);
         }
         // Calls inside the text are final: both ends move together.
@@ -154,22 +159,28 @@ public static class Linker {
         }
         return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
 
-        ulong StackOf(string name) {
+        (ulong Own, Dictionary<External, ulong> Outside) StackOf(string name) {
             if (stacks.TryGetValue(name, out var known)) {
                 return known;
             }
             var code = made[name];
-            var deepest = code.Callees.Where(made.ContainsKey).Select(StackOf).DefaultIfEmpty(0UL).Max();
+            var (frame, deepest, outside) = ((ulong)code.FrameBytes, 0UL, new Dictionary<External, ulong>());
+            foreach (var (own, theirs) in code.Callees.Where(made.ContainsKey).Select(StackOf)) {
+                deepest = Math.Max(deepest, own);
+                foreach (var (e, before) in theirs) {
+                    outside[e] = Math.Max(outside.GetValueOrDefault(e), frame + before);
+                }
+            }
             if (functions.TryGetValue(name, out var f)) {
                 foreach (var i in Rewrite.All(f.Body)) {
-                    if (i is CallPointer) {
+                    if (i is Call c && module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { Convention: Convention.Puck } import) {
+                        outside[import] = Math.Max(outside.GetValueOrDefault(import), frame);
+                    } else if (i is CallPointer || i is Call d && module.Externals.Any(e => e.Name == d.Callee)) {
                         deepest = Math.Max(deepest, ForeignStack);
-                    } else if (i is Call c && module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { } e) {
-                        deepest = Math.Max(deepest, e.Convention == Convention.Puck ? importStack?.Invoke(e) ?? ForeignStack : ForeignStack);
                     }
                 }
             }
-            return stacks[name] = (ulong)code.FrameBytes + deepest;
+            return stacks[name] = (frame + deepest, outside);
         }
     }
 

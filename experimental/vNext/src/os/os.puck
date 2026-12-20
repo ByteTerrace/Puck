@@ -25,5 +25,4 @@ interface Os platform {
   fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool
   /// Reads one local file into the worker's buffer. The path is zero-terminated ASCII.
   fn read_file(host: Host, path: ptr, to: &[u8]) -> bool
-  cost { picoseconds 4503599627370496, stack 512 KiB }
 }
