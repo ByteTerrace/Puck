@@ -684,7 +684,7 @@ public static class FormulaLaws {
     const int Pairs = 25;
 
     public static void Check(int seed, int modules) {
-        var (asked, moved, far, refused, lets) = (0, 0, 0, 0, 0);
+        var (asked, moved, far, refused, lets, spreads) = (0, 0, 0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var rng = new Random((seed * 1009) + m);
             (string Name, string Text)[] constants = [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
@@ -725,6 +725,13 @@ public static class FormulaLaws {
                 twins[line / 2] = (false, "refused");
             }
             using var ran = new Ran(made, cases.Count);
+            // The same formulas with something run before each part must be accepted alike and give the same bits.
+            var spread = FrontLaws.Compile(Source(constants, cases, folded), scattered: true);
+            if (!spread.Succeeded) {
+                throw new LawFailure($"seed {seed}: with something run before each part the checker refuses what it accepts without: {spread.Diagnostics[0]}");
+            }
+            using var scattered = new Ran(spread, cases.Count);
+            spreads++;
             for (var i = 0; i < cases.Count; i++) {
                 for (var run = 0; run < 12; run++) {
                     var args = run == 0 ? folded[i] : Some(rng, cases[i]);
@@ -734,7 +741,7 @@ public static class FormulaLaws {
                     var right = Judge(cases[i], args).Right;
                     for (var lane = 0; lane < right.Length; lane++) {
                         asked++;
-                        if (ran.Differs(i, args, lane, right[lane], run == 0) is { } words) {
+                        if ((ran.Differs(i, args, lane, right[lane], run == 0) ?? (scattered.Differs(i, args, lane, right[lane], run == 0) is { } apart ? $"with something run before each part: {apart}" : null)) is { } words) {
                             var (c, at, why) = Smallest(constants, cases[i], args, ("differs", words));
                             throw Failure(seed, (m * 2 * Pairs) + i + 1, constants, c, at, why);
                         }
@@ -753,10 +760,12 @@ public static class FormulaLaws {
         }
         var several = new Random(seed);
         GenericLaws.Check(several, seed, 12 * modules);
+        LaneLaws.Check(several, seed, 4 * modules);
+        WidthLaws.Check(several, seed, modules);
         for (var m = 0; m < modules; m += 10) {
             GenericLaws.Bits(several, seed);
         }
         Assert.True(refused <= 2 + (Pairs * modules / 10), $"seed {seed}: {refused} of {2 * Pairs * modules} formulas rejected (R016/R017), exceeding the refusal limit");
-        Console.WriteLine($"front/formulas: seed {seed}, {asked} checks matched FormulaJudge; {refused} of {2 * Pairs * modules} rejected (R016/R017); let-binding changed {moved} of {lets} results ({far} by >1 step)");
+        Console.WriteLine($"front/formulas: seed {seed}, {asked} checks matched FormulaJudge, also with something run before each part in {spreads} modules; {refused} of {2 * Pairs * modules} rejected (R016/R017); let-binding changed {moved} of {lets} results ({far} by >1 step)");
     }
 }

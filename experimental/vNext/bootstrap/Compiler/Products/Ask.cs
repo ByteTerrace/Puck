@@ -110,7 +110,8 @@ public sealed partial class ReferencePages {
     }
 
     string Version(Page page, FunctionSymbol f) {
-        var kind = f.Chosen!.Value.Kind.Name;
+        var chosen = f.Chosen!.Value;
+        var kind = chosen.Name.Length > 0 || chosen.Kind == Kind.Float32 ? new Choice(chosen.Kind, chosen.Lanes).Name : $"{chosen.Lanes} lanes";
         return f.Effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, f.Name).Time})";
     }
 
@@ -128,7 +129,7 @@ public sealed partial class ReferencePages {
     /// <summary>Returns sentences of the language specification that show the built-in <paramref name="word"/> in code or as a link, with their lines.</summary>
     static List<string> Described(string word) {
         var told = new List<(bool Opens, string Text)>();
-        if (!Checker.Language.Contains(word) && !Checker.OverLanes.Contains(word) || Programs.Home() is not { } home) {
+        if (!Checker.IsWord(word) || Programs.Home() is not { } home) {
             return [];
         }
         var shown = new System.Text.RegularExpressions.Regex($@"`{word}(\([^`]*)?`|\[{word}s?\]");
