@@ -217,7 +217,8 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             session.Accept(w);
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        var sinceSave = seen == 0 || saved == DateTime.MinValue ? "" : $", {Ms((DateTime.UtcNow - saved).TotalMilliseconds)} ms from the save";
+        var elapsed = DateTime.UtcNow - saved;
+        var sinceSave = seen == 0 || saved == DateTime.MinValue || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms from the save";
         log($"{names}: rebuilt {(result.Rebuilt.Count == 0 ? "nothing" : string.Join(", ", result.Rebuilt))} in {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
             log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $", dropping {string.Join(", ", w.Dropped)}")}");
