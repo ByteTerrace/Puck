@@ -76,6 +76,9 @@ public sealed partial class Checker {
         if (BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
         }
+        if (name is "tick" or "begin") {
+            return showing ? Played(s, name) : Bad("N001", callee.Span, $"a world runs each module's {name}, and besides it only an example does", Stand(s.Span, "0"));
+        }
         if (declared.TryGetValue(name, out var other) && other.What == "a function") {
             return UnknownValue;  // its head was refused, and that is told there
         }
@@ -524,7 +527,8 @@ public sealed partial class Checker {
         // The input stands for the state that the function takes first.
         var asks = !module.Raw && export.Parameters.FirstOrDefault() == new Ty.Owner(from);
         if (asks != (own is not null)) {
-            return Bad("T036", callee.Span, asks ? $"'{from}.{name}' is asked of an instance; take it as an input, 'input {from.ToLowerInvariant()}: {from}', and write {from.ToLowerInvariant()}.{name}(...)"
+            return Bad("T036", callee.Span, asks && showing ? $"'{from}.{name}' is asked of a state: let {from.ToLowerInvariant()} = stack({from}.State), and then {from.ToLowerInvariant()}.{name}(...)"
+                : asks ? $"'{from}.{name}' is asked of an instance; take it as an input, 'input {from.ToLowerInvariant()}: {from}', and write {from.ToLowerInvariant()}.{name}(...)"
                 : $"'{name}' takes no state of '{from}'; call it as {from}.{name}(...)", asks ? Stand(s.Span, Zero(export.Result)) : Replace(callee.Nodes[0].Span, from));
         }
         var types = export.Parameters.Skip(asks ? 1 : 0).ToList();
@@ -809,7 +813,7 @@ public sealed partial class Checker {
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
-            case "stack" when first is { Kind: SyntaxKind.Name, Text: "State" } && !module.Declarations.ContainsKey("State"): return Beginning(s, first);
+            case "stack" when StateOf(first) is { } of: return Beginning(s, first, of);
             case "stack" when Buffered(s, first) is { } buffer: return buffer;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
