@@ -122,8 +122,8 @@ public sealed class Zen2 {
         (0, 0xF6 or 0xF7) => i.Extension switch {
             0 => new(1, Alu, Uses.RmIn | Set), 2 => new(1, Alu, Uses.RmIn | Uses.RmOut), 3 => new(1, Alu, Uses.Changes),
             4 or 5 => new(3, One, Uses.RmIn | Uses.AxIn | Uses.AxOut | Uses.DxOut | Uses.Later | Set, 1, 2),
-            // Fourteen cycles and one for each two bits of the quotient: this is for one of 16 bits. One of 62 takes 44.
-            _ => new(22, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 22, 2),
+            // For the widest quotient.
+            _ => Divided(new(0, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 0, 2), i.Wide ? 64 : 32),
         },
         (0, 0xF9) => new(1, Alu, Uses.CarryOut),
         (0, 0xFF) => new(0, Jumps, Uses.RmIn, 1, 2),
@@ -194,6 +194,18 @@ public sealed class Zen2 {
         _ => throw new InvalidOperationException($"nobody has said how long the instruction {i.Map}/{i.Opcode:x2} takes; give it a row in {nameof(Zen2)}.{nameof(Of)}"),
     };
 
+    /// <summary>
+    /// The bits that a quotient mostly has, of two whole numbers of 32 bits, of two of 64, and of 128 bits by a word. Nothing is known of the numbers, so any
+    /// length is as likely as another, and the first two then have a sixth of their bits; the last is what the Deck's clock gives for the divisions of std.
+    /// </summary>
+    public const int HalfQuotient = 5, WholeQuotient = 10, LongQuotient = 32;
+
+    /// <summary>
+    /// A division whose quotient has so many bits: 12 cycles and one for each two bits, whatever the width, the sign and the divisor, and the next may start two
+    /// cycles after it. Measured on the Deck for quotients of 0 to 62 bits: 12 to 43 cycles.
+    /// </summary>
+    public static Timing Divided(in Timing f, int bits) => f with { Latency = 12 + bits / 2, Holds = 14 + bits / 2 };
+
     /// <summary>The forms of a stretch. A compare or a test and the jump after it are one to the processor, and run where jumps do.</summary>
     public static Timing[] Of(ReadOnlySpan<Instruction> steps) {
         var forms = new Timing[steps.Length];
@@ -215,7 +227,7 @@ public sealed class Zen2 {
 
     /// <summary>The cycles that a run has been moved on by, beside which all others count.</summary>
     public ulong Past;
-    long now, retired, taken = -1;
+    long now, retired, judged, taken = -1;
     int started, order, writes, stores;
     readonly long[] ready = new long[34], ended = new long[Under], wrote = new long[Written], queue = new long[64], busy = new long[Window];
     /// <summary>What the registers and the stack hold, by which addresses are told apart.</summary>
@@ -228,7 +240,7 @@ public sealed class Zen2 {
     public Zen2() => Array.Fill(queue, -1);
 
     Zen2(Zen2 o) {
-        (Known, taken, Past, now, retired, started, order, writes, stores) = (o.Known.Copy(), o.taken, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores);
+        (Known, Fooled, taken, judged, Past, now, retired, started, order, writes, stores) = (o.Known.Copy(), o.Fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores);
         (ready, ended, wrote, queue, busy, wroteTo, kept) = ([.. o.ready], [.. o.ended], [.. o.wrote], [.. o.queue], [.. o.busy], [.. o.wroteTo], [.. o.kept]);
     }
 
@@ -397,6 +409,9 @@ public sealed class Zen2 {
         Out(Uses.CarryOut, Carry, done);
         Out(Uses.FlagsOut, Flags, done);
         Known.Run(i, uses);
+        if (i.IsConditional) {
+            judged = done;
+        }
         retired = Math.Max(retired, whole);
         ended[order++ % Under] = retired;
         if (writesWhole) {
@@ -404,6 +419,18 @@ public sealed class Zen2 {
         }
         if (i.IsJump && !i.IsConditional || i.IsCall || i.IsReturn) {
             Taken();
+        }
+    }
+
+    /// <summary>Whether it guesses each jump wrong that it has to guess, or each right.</summary>
+    public bool Fooled { get; init; }
+    /// <summary>The cycles from when a jump is found to have been guessed wrong until what follows starts: with it the model loses as much as the Deck did, 23 cycles a guess over nine probes of std.</summary>
+    const int Again = 20;
+
+    /// <summary>After a jump that was guessed wrong nothing starts until it is known where it goes, and then what follows is fetched anew.</summary>
+    public void Guess() {
+        if (Fooled) {
+            Held(judged + Again, 0);
         }
     }
 

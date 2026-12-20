@@ -245,8 +245,19 @@ public sealed record Call(Seq<Value> Results, string Callee, Seq<Value> Args) : 
     public override IEnumerable<Value> Uses => Args;
 }
 
+/// <summary>How predictable the condition of an <see cref="If"/> is. It affects only the estimated time, never the result.</summary>
+public enum Answers {
+    /// <summary>The processor predicts it correctly.</summary>
+    Learnt,
+    /// <summary>The program chooses by its data between two paths that both continue, so the processor may mispredict.</summary>
+    Guessed,
+    /// <summary>The compiler added the check, for example whether a sum fits one word, and the first branch nearly always runs.</summary>
+    Mostly,
+}
+
 /// <summary>Branches on <see cref="Cond"/>; <see cref="Results"/> receive the values yielded by the executed region.</summary>
 public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Else) : Instr {
+    public Answers Answers { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => [Cond];
     public override IEnumerable<Region> Regions => Else is null ? [Then] : [Then, Else];

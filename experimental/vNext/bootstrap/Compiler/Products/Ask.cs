@@ -65,12 +65,13 @@ public sealed partial class ReferencePages {
         if (!priced.TryGetValue((page, function, elements), out var cost)) {
             // A function that the module's image has is priced there, as whoever calls it runs it. One that went into its callers is compiled alone.
             priced.Add((page, function, elements), cost = new(page.Machine is { } image && image.Functions.Any(f => f.Name == function) ? image : X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false)) {
-                Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol)),
+                Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol, false)),
             });
         }
         return cost;
     }
 
+    static string Told(ulong usual, ulong longest) => $"{Told(usual)}, at the longest {Told(Math.Max(usual, longest))}";
     static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "any time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
 
     /// <summary>Says what is known of a name: where it stands and its line, its words, what it does and calls, what it takes, and what uses it. Any end of its path will do.</summary>
@@ -99,7 +100,7 @@ public sealed partial class ReferencePages {
                     .Concat(made.pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
                 var versions = several.Functions.Where(f => f.Of?.Name == name && called.Contains(f.Name)).ToList();
                 say(versions.Count == 0 ? "  Nothing calls it for any type." : $"  It is called for {string.Join(", ", versions.Select(f => f.Effect.HasFlag(Pir.Effect.Gpu) || made.Priced(n.Page, f.Name) is not { IsUnknown: false } cost ? f.Chosen!.Value.Kind.Name
-                    : $"{f.Chosen!.Value.Kind.Name} ({Told(cost.Time(f.Name))})"))}.");
+                    : $"{f.Chosen!.Value.Kind.Name} ({Told(cost.Time(f.Name, false), cost.Time(f.Name, true))})"))}.");
             }
             if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).Append(n.Page.Symbol.Begin).FirstOrDefault(f => f?.Name == name) is { } function) {
                 say($"  It {Does(function.Effect)}.");
@@ -107,14 +108,17 @@ public sealed partial class ReferencePages {
                 if (calls.Count > 0) say($"  It calls {string.Join(", ", calls)}.");
                 if (!function.Effect.HasFlag(Pir.Effect.Gpu)) {
                     var cost = made.Priced(n.Page, name!);
-                    var (time, of) = (Told(cost.Time(name!)), n.Page.Syntax.Tree.Source);
+                    var of = n.Page.Syntax.Tree.Source;
+                    ulong Time(bool longest) => cost.Time(name!, longest);
+                    var time = Told(Time(false), Time(true));
                     if (cost.IsUnknown) {
                         (cost, var more) = (made.Priced(n.Page, name!, 100), made.Priced(n.Page, name!, 200));
-                        var each = (more.Time(name!) - cost.Time(name!)) / 100;
-                        if (each > 0) time = $"{Told(cost.Time(name!) - Math.Min(100 * each, cost.Time(name!)))}, and {Told(each)} for each element,";
+                        ulong Each(bool longest) => (more.Time(name!, longest) - Time(longest)) / 100;
+                        ulong Call(bool longest) => Time(longest) - Math.Min(100 * Each(longest), Time(longest));
+                        time = Each(true) > 0 ? $"{Told(Call(false), Call(true))}, and for each element {Told(Each(false), Each(true))}" : Told(Time(false), Time(true));
                     }
-                    if (n.Page.Symbol.Numbers.Count > 0 && name is "tick" or "begin") time += " with what its numbers begin as, and 'puckc compose' says it of each instance,";
-                    say($"  At its longest it takes {time} on the Steam Deck, by its machine code (spec/budget.md §2). Its dearest lines:");
+                    if (n.Page.Symbol.Numbers.Count > 0 && name is "tick" or "begin") time += ", with what its numbers begin as, and 'puckc compose' says it of each instance";
+                    say($"  It usually takes {time}, on the Steam Deck, by its machine code (spec/budget.md §2). Its dearest lines:");
                     var lines = cost.Lines(name!);
                     foreach (var line in lines.Select(l => l.Key == 0 ? new(n.Item.Span.Start, l.Value) : l)  // what comes before the first statement
                         .GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
