@@ -22,6 +22,11 @@ The selector and stub call `Cpu.lacks` before reading arguments. On failure they
 output and exit 1. If the write fails, a Windows GUI launch shows a message box and Linux tries standard error.
 Laws `std/processor-probe`, `x86/processor-baseline` and `stub/processor-refusal` exercise the checks and the report.
 
+## Endings and the log
+
+`Terminal` keeps the last line that began with `refused`, and the plain words that `explain` gave for it. `tell_end` makes the
+player's message of the two, and `enter` opens the log ([release §4](../../spec/release.md#what-the-player-is-told-and-the-log)).
+
 ## Disk check
 
 Before sweeping temporary files or publishing anything, the selector and stub try the store's own locks and, on Linux,
