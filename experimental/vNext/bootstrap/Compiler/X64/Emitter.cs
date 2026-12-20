@@ -598,9 +598,14 @@ public sealed partial class Emitter {
                     break;
                 }
                 var d = Target(o.Defines[0], Rax);
+                // A register cleared first needs no widening after. Where it is one that is compared, rax is, and the move out of it costs no time.
                 if (d != Rax && !o.Uses.Any(u => In(u, d))) {
-                    a.Zero(d);  // and then only its low byte is written
+                    a.Zero(d);
                     a.SetByte(Compared(o), d);
+                } else if (d != Rax && o.Uses is [var x, var y] && !o.Tests && Held(x) && !f.IsFloat[x.Register] && (Held(y) || y.IsConstant && Small(y.Constant))) {
+                    a.Zero(Rax);
+                    a.SetByte(Compared(o), Rax);
+                    a.Move(d, Rax);
                 } else {
                     a.SetByte(Compared(o), Rax);
                     a.Extend(d, Rax, 1, false);
@@ -813,11 +818,11 @@ public sealed partial class Emitter {
         if (In(y, d) && !Is(x, d)) {
             if (Commutes(o.Arith)) {
                 (x, y) = (y, x);
-            } else if (o.Arith == Arith.Sub && Is(y, d) && x.IsConstant && Small(x.Constant)) {
+            } else if (o.Arith == Arith.Sub && Is(y, d) && x is { IsConstant: true, Constant: 0 }) {
                 a.Negate(d);
                 (o, x, y) = (o.With([y, x], arith: Arith.Add), y, x);
             } else {
-                d = Rax;
+                d = Rax;  // the move out of it costs no time
             }
         }
         if (o.Arith is Arith.Min or Arith.Max) {

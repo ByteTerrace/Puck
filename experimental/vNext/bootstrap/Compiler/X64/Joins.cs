@@ -175,20 +175,26 @@ static class Joins {
             }
         }
 
-        // A 32-bit instruction reads the lower half alone, whatever lies above it: no word is cut to a u32 for it first.
+        // What gives 32 bits of its own reads the lower halves alone, whatever lies above them: no word is cut or extended for it first.
         void Halved(int at) {
-            if (ops[at] is not { Code: Code.Arith, Kind: Kind.U32, Mode: not Mode.Sat, Arith: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor } o) {
+            static bool Adds(Operation o) => o is { Code: Code.Arith, Mode: not Mode.Sat, Arith: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor };
+            static bool Half(Kind k) => k is Kind.U32 or Kind.I32;
+            static bool Cuts(Operation o) => o is { Code: Code.Convert, ConvertOp: ConvertOp.Wrap } && Half(o.Kind) && o.From is Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64;
+            if (!Cuts(ops[at]) && !(Adds(ops[at]) && (ops[at].Kind == Kind.U32 || ops[at] is { Kind: Kind.I32, Mode: Mode.Wrap }))) {
                 return;
             }
-            for (var slot = 0; slot < 2; slot++) {
-                if (Giver(at, ops[at].Uses[slot]) is { } i && ops[i] is { Code: Code.Convert, ConvertOp: ConvertOp.Wrap, Kind: Kind.U32, From: Kind.I32 or Kind.I64 or Kind.U64 } cut && cut.Uses[0].IsRegister
-                    && !ops.Skip(i + 1).Take(at - i - 1).Any(x => x.Defines.Contains(cut.Uses[0].Register))) {
-                    gone.Add(cut);
-                    var uses = ops[at].Uses.ToArray();
-                    uses[slot] = cut.Uses[0];
-                    var number = ops[at].Number;
+            for (var slot = 0; slot < ops[at].Uses.Length; slot++) {
+                if (Giver(at, ops[at].Uses[slot]) is not { } i) {
+                    continue;
+                }
+                if (Cuts(ops[i]) && ops[i].Uses[0].IsRegister && !ops.Skip(i + 1).Take(at - i - 1).Any(x => x.Defines.Contains(ops[i].Uses[0].Register))) {
+                    gone.Add(ops[i]);
+                    var (uses, number) = (ops[at].Uses.ToArray(), ops[at].Number);
+                    uses[slot--] = ops[i].Uses[0];
                     ops[at] = ops[at].With(uses);
                     ops[at].Number = number;
+                } else if (Adds(ops[i]) && ops[i] is { Kind: Kind.I32, Mode: Mode.Wrap, Number: 0 } sum) {
+                    ops[i] = new Operation(Code.Arith, sum.Defines, sum.Uses) { Kind = Kind.I64, Arith = sum.Arith, Mode = Mode.Wrap, At = sum.At };
                 }
             }
         }
