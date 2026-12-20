@@ -162,6 +162,8 @@ two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
 
 A constant can call a function, also one of another module that is not raw.
+Elsewhere a simulation call that is given only constants is worked out too when
+the module compiles, if it takes fewer than 65,536 steps.
 Evaluation allows no floats and at most 4,194,304 steps. Use an array
 comprehension for a computed table as in [Angles](../src/std/angles.puck).
 Constants and table elements can also be vectors or structs, as in
