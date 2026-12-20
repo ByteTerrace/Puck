@@ -681,7 +681,7 @@ public sealed partial class Checker {
             return Remember(memory, left, right);
         }
         if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
-            Bind(right, null);
+            Bind(right, Ty.Unknown);
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
         if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref) {
@@ -689,7 +689,7 @@ public sealed partial class Checker {
             return destination is MemoryRead place ? Remember(place, left, right) : Copied(destination, left, right);
         }
         var target = Target(left, s);
-        var value = Bind(right, target?.Type);
+        var value = Bind(right, target?.Type ?? Ty.Unknown);
         if (target is not { } p) {
             return null;
         }

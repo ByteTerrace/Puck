@@ -125,7 +125,7 @@ static partial class GenericLaws {
             foreach (var k in right) {
                 var called = FrontLaws.Compile($"raw module M\n{fit}{Called(body, "f", k)}\n");
                 Same(called.Succeeded, $"called for {k.Name}: {string.Join('\n', called.Diagnostics)}");
-                var (a, b) = (Code(called).Replace($"@f.{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g.{k.Name}", "@g", StringComparison.Ordinal), Code(hand[k]!));
+                var (a, b) = (Code(called).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal), Code(hand[k]!));
                 // By hand g stands in the module whether it is called or not.
                 b = a.Contains("@g(", StringComparison.Ordinal) ? b : string.Concat(hand[k]!.Modules.Values.Single().Pir!.Functions.Where(f => f.Name != "g").OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
                 Same(a == b, $"for {k.Name} it comes to other code than by hand:\n{a}\n{b}");

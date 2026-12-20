@@ -44,8 +44,11 @@ public sealed partial class Lowering {
     /// <summary>Some functions of a module that is still being checked, for the compiler to run.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
-        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray() };
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
     }
+
+    External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
+        e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect))];
 
     Module Module() {
         var all = new List<Function>();
@@ -75,8 +78,7 @@ public sealed partial class Lowering {
         return new Module(module.Name, pushes.ToArray(), all.ToArray()) {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
-            Externals = module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
-                e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect)).ToArray(),
+            Externals = Externals(),
         };
     }
 
