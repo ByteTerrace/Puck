@@ -87,6 +87,13 @@ public sealed partial class Selector {
             return ([q], [wide.Word(Arith.Sub, kind, x, wide.Word(Arith.Mul, kind, q, y))]);
         }
         var (quotient, rest) = (made.New(kind), made.New(kind));
+        // For 1 / y with y positive the quotient is the bit y == 1 and the
+        // remainder its complement. Unused results drop out independently.
+        if (x is { IsConstant: true, Constant: 1 } && by.Low > 0) {
+            Add(new Operation(Code.Compare, [quotient], [y, x]) { Kind = kind, Cmp = Cmp.Eq });
+            Add(new Operation(Code.Compare, [rest], [y, x]) { Kind = kind, Cmp = Cmp.Ne });
+            return ([Operand.Reg(quotient)], [Operand.Reg(rest)]);
+        }
         Add(new Operation(Code.Divide, [quotient, rest], [x, y]) { Kind = kind });
         return ([Operand.Reg(quotient)], [Operand.Reg(rest)]);
     }
