@@ -58,9 +58,13 @@ public static class Usuals {
     static Priced One(FunctionSymbol block, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules) {
         var (function, name) = Beside(block.Name);
         var call = block.Name + FunctionSymbol.Copy;
-        var cases = new List<BigInteger[][]>();
+        var cases = new List<(BigInteger[][] Args, (byte[], int) Stacked)>();
         BigInteger[][]? caught = null;
-        var draws = new Interpreter(prepare, new byte[ExampleReport.Size]) { MemoryBase = 4096, Calling = (to, args) => { if (to == call) caught = args; } };
+        var stacked = (Array.Empty<byte>(), 0);
+        // One memory for both: views and references that the lines make point into it, and the copy reads them there.
+        var memory = new byte[1 << 16];
+        Interpreter? draws = null;
+        draws = new Interpreter(prepare, memory) { MemoryBase = 4096, Calling = (to, args) => { if (to == call) (caught, stacked) = (args, draws!.Stacked); } };
         var parameters = block.Parameters.SkipLast(1).ToList();
         var random = Pcg32.Seed(Seed(block.Name), 1);
         var (drawn, redrawn) = (0, 0);
@@ -74,7 +78,7 @@ public static class Usuals {
                 redrawn++;
                 continue;
             }
-            cases.Add(caught);
+            cases.Add((caught, stacked));
         }
         var redraws = drawn == 0 ? 0 : (double)redrawn / drawn;
         if (cases.Count < Cases) {
@@ -85,7 +89,7 @@ public static class Usuals {
         var (truths, valued) = (new Dictionary<Instr, int>(ReferenceEqualityComparer.Instance), new Dictionary<Instr, int>(ReferenceEqualityComparer.Instance));
         var (held, asked, turned, loops) = (new Dictionary<If, int>(ReferenceEqualityComparer.Instance), new Dictionary<If, int>(ReferenceEqualityComparer.Instance),
             new Dictionary<Loop, long>(ReferenceEqualityComparer.Instance), new Dictionary<Loop, int>(ReferenceEqualityComparer.Instance));
-        var run = new Interpreter(copy, new byte[64]) {
+        var run = new Interpreter(copy, memory) {
             MemoryBase = 4096,
             Chose = (i, holds) => { asked[i] = asked.GetValueOrDefault(i) + 1; if (holds) held[i] = held.GetValueOrDefault(i) + 1; },
             Turned = (l, n) => { turned[l] = turned.GetValueOrDefault(l) + n; loops[l] = loops.GetValueOrDefault(l) + 1; },
@@ -95,8 +99,10 @@ public static class Usuals {
         };
         var none = 0;
         var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && block.Syntax is var _ && Returns(copy, call);
-        foreach (var c in cases) {
+        foreach (var (c, buffers) in cases) {
             run.Steps = 10_000_000;
+            // The lines' `stack` buffers, as they were when the call was made: views among the arguments point into them.
+            run.Stacked = buffers;
             var results = run.Call(call, c);
             if (maybe && results[^1][0].IsZero) none++;
         }

@@ -43,6 +43,15 @@ public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, int> symbols = new(StringComparer.Ordinal);
     byte[] frames = [];
     int top;
+
+    /// <summary>The live `stack` buffers, to hand to another interpreter that reads them through the addresses this one gave out.</summary>
+    public (byte[] Bytes, int Top) Stacked {
+        get => ([.. frames.AsSpan(0, top)], top);
+        set {
+            frames = [.. value.Bytes];
+            top = value.Top;
+        }
+    }
     /// <summary>Maps each active <c>stack</c> instruction name to its frame byte offset, reused on each loop iteration.</summary>
     Dictionary<string, int> buffers = new(StringComparer.Ordinal);
 

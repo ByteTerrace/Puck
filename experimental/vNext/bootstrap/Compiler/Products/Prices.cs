@@ -61,7 +61,13 @@ public static class Prices {
                         continue;
                     }
                     var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
-                    now.Add(line, new(new(Nanoseconds(b.Usual), 0), new(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0)));
+                    // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
+                    // longest, so much for each element, where the copy's longest would run to the bound of a view.
+                    var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
+                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null) && Of(made.Modules, m, m.Machine!, b.Function).Longest is { Each: > 0 } each) {
+                        longest = each;
+                    }
+                    now.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));
                     shares[line] = b.Shares;
                 }
                 bool Usual(string name) => blocks.Any(b => b.Function == name);
