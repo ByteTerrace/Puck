@@ -14,7 +14,7 @@ import Views
 /// What --play asks for. `family` has zeros after its name, and `from`, the checkpoint it resumes after, is zeros for
 /// none. Of `schedule` the first `switches` count.
 export struct Play {
-  family: [u8; 64] recording: [u8; 32] from: [u8; 32] switches: u32 schedule: [Boots.Scheduled; 16]
+  family: [u8; 64] recording: [u8; 32] from: [u8; 32] switches: u32 in 0..=16 schedule: [Boots.Scheduled; 16]
 }
 
 /// Whether one of them is of the family.
@@ -44,7 +44,7 @@ export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
     to.identity = identity
     to.recording = play.recording
     to.newer = play.from
-    to.switches = min(play.switches, 16)
+    to.switches = play.switches
   }
   Cas.drop(view = address(opened.rest))
   return good
@@ -88,7 +88,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
       return false
     }
   }
-  for i in 0..min(play.switches, 16) {
+  for i in 0..play.switches {
     let next = &play.schedule[i]
     if Cas.has(root = root, folder = Cas.Folder.objects, name = next.plan) { continue }
     Terminal.say_number(before = "refused: the switch at tick ", number = next.at, after = "")
