@@ -97,6 +97,15 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     public Range At(Step step) => Times(Bounds, Count(step));
     public static Range Times(Range range, BigInteger n) => Range.Arith(Arith.Mul, range, Range.Exactly(n));
     public Step To(BigInteger scale) => Unit.Times(new(scale, 1));
+    public bool BetweenSteps(BigInteger scale) {
+        var d = To(scale).D;
+        return !d.IsOne && (Bounds.Low != Bounds.High || Bounds.Low % d != 0);
+    }
+
+    // A local known to hold one value costs no more bits as a coefficient than
+    // that value written out. Never elide an access through memory or a call.
+    public Formula Coefficient() => Leaf is Read && Op == Form.Read && Lanes == 1 && Bounds.Low == Bounds.High
+        ? Number(Bounds.Low, Unit.D) : this;
 
     public Range Rounded(BigInteger scale, bool floor = false, bool root = false) {
         var s = To(root ? scale * scale : scale);
@@ -175,14 +184,14 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 public sealed partial class Checker {
     int? statementStart;
 
-    Expr NamePart(Span part, Ty type, string why) {
+    Expr NamePart(Span part, Ty type, string why, string code = "R016") {
         var name = Fresh("part");
         var text = Text(part);
-        var hint = $"{why}. Give a part a name to round it first, such as 'let {name}: {type} = {text}'";
-        if (statementStart is { } at && at < part.Start && where != Where.Constant) {
-            return Bad("R016", part, hint, StandAt(at, $"let {name}: {type} = {text}\n  "), Stand(part, name));
+        var hint = $"{why}. Round it first with 'let {name}: {type} = {text.ReplaceLineEndings(" ")}'";
+        if (statementStart is { } at && at <= part.Start && where != Where.Constant) {
+            return Bad(code, part, hint, StandAt(at, $"let {name}: {type} = {text}\n  "), Stand(part, name));
         }
-        return Bad("R016", part, hint, Stand(part, Zero(type)));
+        return Bad(code, part, hint, Stand(part, Zero(type)));
     }
 
     static Expr Stored(Expr value) => value is Literal ? value with { Exact = null, LongNumber = null }
@@ -226,6 +235,7 @@ public sealed partial class Checker {
             }
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
+            if (op == Arith.Mul) (x, y) = (x.Coefficient(), y.Coefficient());
             plan = Formula.Binary(op, x, y);
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
