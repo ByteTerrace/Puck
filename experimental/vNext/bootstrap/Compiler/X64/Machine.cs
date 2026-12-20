@@ -301,6 +301,9 @@ public sealed partial class Selector {
 
     /// <summary>A compare's operands and what holds of them, a constant on the right where there is one.</summary>
     (Operand[] Uses, Cmp Cmp) Compared(Compare c) {
+        if (tested.TryGetValue(c.Result.Name, out var packed)) {
+            return ([One(packed), Operand.Const(0)], c.Op);
+        }
         var (x, y) = (Of(c.A), Of(c.B));
         return x[0].IsConstant && x.Length == 1 && c.A.Type.Kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op)) : ([.. x, .. y], c.Op);
     }
@@ -411,7 +414,7 @@ public sealed partial class Selector {
     // ---- instructions
 
     void Region(Region r) {
-        var known = divided.Count;
+        var known = (divided.Count, spread.Count);
         foreach (var i in r.Body) {
             if (!i.IsTerminator) {
                 Instruction(i);
@@ -421,7 +424,7 @@ public sealed partial class Selector {
                 Add(new Operation(Code.Return, [], [.. ret.Values.SelectMany(Scalars)]) { Call = new CallShape(null, false, null, [], Places.Results(shape, stack)) });
             }
         }
-        divided.RemoveRange(known, divided.Count - known);
+        Forget(known);
     }
 
     void Lanes(Value result, Func<int, Operation> make) {
@@ -940,7 +943,7 @@ public sealed partial class Selector {
     /// <summary>What a condition is, where the operands it is made of are constants, or null.</summary>
     bool? Known(Value condition) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
-            case Compare c when c.A.Type.Kind != Kind.Float32 && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
+            case Compare c when c.A.Type.Kind != Kind.Float32 && !tested.ContainsKey(c.Result.Name) && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
                 var order = Signed(c.A.Type.Kind) ? ((long)x.Constant).CompareTo((long)y.Constant) : x.Constant.CompareTo(y.Constant);
                 return c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, _ => order >= 0 };
             }
@@ -959,13 +962,13 @@ public sealed partial class Selector {
     /// to a test at the bottom. An arm that always leaves stands after the loop, so that what stays runs straight through.
     /// </summary>
     void Ending(Region r, Value? goesOn, Outcome outcome, Queue<Action> leaving, Action<Instr> end) {
-        var known = divided.Count;
+        var known = (divided.Count, spread.Count);
         if (Split(r, goesOn, outcome) is not var (at, x)) {
             foreach (var i in r.Body.Take(r.Body.Count - 1)) {
                 Instruction(i);
             }
             end(r.Body[^1]);
-            divided.RemoveRange(known, divided.Count - known);
+            Forget(known);
             return;
         }
         foreach (var i in r.Body.Take(at)) {
@@ -1001,6 +1004,6 @@ public sealed partial class Selector {
         } else {
             Other();
         }
-        divided.RemoveRange(known, divided.Count - known);
+        Forget(known);
     }
 }

@@ -18,6 +18,12 @@ public sealed partial class Selector {
     /// <summary>What makes each value. It is gathered once a division asks for a range.</summary>
     Dictionary<string, Instr>? makers;
 
+    /// <summary>At the end of a region: what was made in it is not there after it.</summary>
+    void Forget((int Divided, int Spread) known) {
+        divided.RemoveRange(known.Divided, divided.Count - known.Divided);
+        spread.RemoveRange(known.Spread, spread.Count - known.Spread);
+    }
+
     /// <summary>A quotient or a rest, lane by lane; the lanes of four words together are taken out of their register first.</summary>
     Operand[] Divide(Binary b) {
         var (kind, parts) = (b.Result.Type.Kind, Parts(b.Result.Type.Kind));
