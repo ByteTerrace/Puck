@@ -36,7 +36,6 @@ Describe each `rbp` prologue and epilogue and mark the entry's return address un
 ## 3. PE32+ (Windows and UEFI)
 
 Subsystem 2 selects Windows GUI, 3 selects the console and 10 selects an EFI application.
-Open: verify that UEFI loads a PE without `.reloc` away from its preferred base.
 
 | Property | Encoding |
 |---|---|

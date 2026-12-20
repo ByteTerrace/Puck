@@ -1,6 +1,7 @@
 # Channel
 
 The bootstrap server (`bootstrap/Channel`) serves HTTP/1.1 over plain sockets. Clients verify SHA-256 names and P-384 signatures.
+Keep this transport on a trusted LAN.
 
 ## 1. Messages
 
@@ -60,6 +61,7 @@ The stub uses these rules when fetching into its local store. What it keeps of i
   and again on launching a stored stub, since copying can lose the mode.
 - On Linux the stub syncs `tmp` then the destination directory up through the store root. The bootstrap store
   syncs each newly created directory's parent and, after a move, the destination directory then `tmp`.
+  Sync even on a verified duplicate. Another writer may have died immediately after rename.
 
 ## 5. Build associations: `/d/<build_key>`
 
@@ -80,8 +82,6 @@ signature ecdsa-p384-sha384 <192 hex>
 The server verifies the signature over all preceding bytes through the signer's LF under a root-certified key for
 the channel (`REL11`–`REL13`). A consumer must also match the key it computed from trusted inputs.
 
-Open: `puckc` does not query `/d/`. Composition also needs state layouts and pass metadata ([plan §1](plan.md)).
-
 ## 6. Reports: `/r/<channel>`
 
 `POST` stores one report (`spec/input.md` §6) and returns `201` with `Location: /r/<channel>/<n>` (1-based arrival
@@ -89,33 +89,6 @@ order); `GET /r/<channel>/<n>` returns report `n`; `GET /r/<channel>?after=<n>` 
 `report <number> <length>\n<bytes>` entries, or holds up to 25 s under `Prefer: wait=25` and returns `204` when none
 arrive.
 
-## 7. Open
-
-- Open: transport for `TickInput` streams, prepare acknowledgements and cross-world event deliveries.
-- Open: TLS before any channel leaves a trusted LAN.
-
-## Refusals
-
-| Code | Text |
-|---|---|
-| `CHN02` | `'{line}' is not an HTTP/1.1 {kind} line; write '{expected}'` |
-| `CHN03` | `header line '{line}' is not 'Name: value'; write one header per line` |
-| `CHN05` | `{target} is not a channel path (/c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>, /r/<channel>/<n>); fix the path` |
-| `CHN06` | `{method} is not allowed on {target}; use {allow}` |
-| `CHN07` | `the header block is over 8 KiB; send fewer or shorter headers` |
-
 `HttpMessage.Decode` reports `CHN01` for a truncated message or bytes after one complete message and `CHN04` for a framing error (§1).
-
-## Example of a range
-
-For a 208-byte object, `Range: bytes=0-95` requests the image header. The server sends these lines,
-each with CRLF, then an empty CRLF line and the first 96 bytes of the object.
-
-```http
-HTTP/1.1 206 Partial Content
-Content-Type: application/octet-stream
-Content-Range: bytes 0-95/208
-Content-Length: 96
-```
 
 See also the [build association for this object](release.md#example-of-a-signing-input).

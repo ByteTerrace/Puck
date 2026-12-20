@@ -49,15 +49,15 @@ public static class Files {
     /// Writes products to <c>o/&lt;hash&gt;</c> and each world's plan hash to <c>w/&lt;world&gt;</c>, the channel's own paths
     /// (spec/channel.md §3). A product present is never written again, and one that appears is whole: it is renamed in.
     /// </summary>
-    public static void Write(string directory, Compiled c) {
-        var objects = Directory.CreateDirectory(Path.Combine(directory, "o")).FullName;
+    public static void Write(string directory, Compiled c, string folder = "o", bool publish = true) {
+        var objects = Directory.CreateDirectory(Path.Combine(directory, folder)).FullName;
         foreach (var (hash, bytes) in c.Products) {
             var path = Path.Combine(objects, hash.ToString());
             if (!File.Exists(path)) {
                 Whole(path, bytes);
             }
         }
-        if (c.Worlds.Count > 0) {
+        if (publish && c.Worlds.Count > 0) {
             var worlds = Directory.CreateDirectory(Path.Combine(directory, "w")).FullName;
             foreach (var w in c.Worlds) {
                 Whole(Path.Combine(worlds, w.World), Encoding.ASCII.GetBytes(w.Plan.Hash + "\n"));
@@ -65,7 +65,7 @@ public static class Files {
         }
     }
 
-    static void Whole(string path, byte[] bytes) {
+    internal static void Whole(string path, byte[] bytes) {
         File.WriteAllBytes(path + ".part", bytes);
         File.Move(path + ".part", path, true);
     }
@@ -90,11 +90,15 @@ public static class Files {
         if (!File.Exists(head)) {
             return null;
         }
+        return LoadPlan(Path.Combine(directory, "o"), world, File.ReadAllText(head).Trim());
+    }
+
+    internal static WorldProduct LoadPlan(string objects, string world, string name) {
         byte[] Object(string hash) {
-            var bytes = File.ReadAllBytes(Path.Combine(directory, "o", hash));
+            var bytes = File.ReadAllBytes(Path.Combine(objects, hash));
             return Digest.Of(bytes).ToString() == hash ? bytes : throw new Refusal("PKM20", $"the bytes of {hash} hash to {Digest.Of(bytes)}; they were not verified against the name the plan gives, so fetch them again");
         }
-        var plan = Plan.Decode(Object(File.ReadAllText(head).Trim()));
+        var plan = Plan.Decode(Object(name));
         var layouts = plan.Blocks.Select(b => b.Layout).Concat(plan.Seats.Select(s => s.Layout)).Concat(plan.Ports.Select(p => p.Layout)).Concat(plan.Exports.Select(e => e.Layout)).Distinct()
             .ToDictionary(d => d, d => LayoutDescriptor.Decode(Object(d.ToString())));
         return new WorldProduct(world, plan, null, new Dictionary<Digest, byte[]>(), layouts);
@@ -105,8 +109,8 @@ public static class Files {
 /// The resident compiler (choice 19): it watches the sources, and each save goes through one session to new products and
 /// plans, with every stage's time in the log. A save that does not compile leaves what ran running.
 /// </summary>
-public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log) {
-    readonly Session session = Files.Resume(output);
+public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Session? active = null, Func<Compiled, bool>? publish = null) {
+    readonly Session session = active ?? Files.Resume(output);
     readonly Trials trials = new();
     // A wake-up always scans all inputs. Only one more scan can be pending.
     readonly BlockingCollection<long> changes = new(1);
@@ -115,15 +119,19 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
 
     static string Ms(double ms) => ms.ToString("0.00", CultureInfo.InvariantCulture);
 
-    public void Run(CancellationToken stop) {
+    public void Run(CancellationToken stop, Dictionary<string, Source>? initial = null) {
+        if (initial != null) sources = initial;
         var files = Files.Find(paths);
         root = Files.Root(files);
         var watchers = paths.Select(p => Directory.Exists(p) ? Path.GetFullPath(p) : Path.GetDirectoryName(Path.GetFullPath(p))!).Distinct().Select(Watch).ToList();
         try {
             Rebuild(0);
             log($"watching {files.Count} file{(files.Count == 1 ? "" : "s")} under {root}");
-            foreach (var seen in changes.GetConsumingEnumerable(stop)) {
-                Rebuild(seen);
+            // A mounted source tree can miss change notifications (notably WSL's Windows drives).
+            // Still watch for immediate edits, but reconcile the snapshot even after a lost wake-up.
+            while (!stop.IsCancellationRequested) {
+                var notified = changes.TryTake(out var seen, OperatingSystem.IsLinux() ? 500 : Timeout.Infinite, stop);
+                Rebuild(notified ? seen : Stopwatch.GetTimestamp());
             }
         } catch (OperationCanceledException) {
         } finally {
@@ -185,7 +193,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         }
         var names = string.Join(", ", changed.Select(c => Path.GetRelativePath(root, c).Replace('\\', '/')));
         var inputs = sources.Values.ToList();
-        if (seen == 0) {
+        if (seen == 0 && publish is null) {
             stages.Run("warm", () => {
                 for (var i = 0; i < 30; i++) new Session().Compile(inputs, true);
                 return new Trials().Try(new Session().Compile(inputs, true)).Count;
@@ -197,15 +205,20 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             log($"{names}: {result.Diagnostics.Count} error{(result.Diagnostics.Count == 1 ? "" : "s")}, {stages}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
             return;
         }
-        stages.Run("write", () => {
-            Files.Write(output, result);
-            return 0;
-        });
+        if (publish != null) {
+            if (!publish(result)) return;
+        } else {
+            stages.Run("write", () => {
+                Files.Write(output, result);
+                return 0;
+            });
+        }
         foreach (var w in result.Worlds) {
             session.Accept(w);
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        var sinceSave = seen == 0 || saved == DateTime.MinValue ? "" : $", {Ms((DateTime.UtcNow - saved).TotalMilliseconds)} ms from the save";
+        var elapsed = DateTime.UtcNow - saved;
+        var sinceSave = seen == 0 || saved == DateTime.MinValue || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms from the save";
         log($"{names}: rebuilt {(result.Rebuilt.Count == 0 ? "nothing" : string.Join(", ", result.Rebuilt))} in {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
             log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $", dropping {string.Join(", ", w.Dropped)}")}");

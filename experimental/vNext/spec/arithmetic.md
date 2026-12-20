@@ -1,10 +1,8 @@
 # Arithmetic
 
-Every value that reaches simulation state is computed by these exact, machine-independent rules, bit for bit across
-operating systems, instruction sets and back ends. The reference evaluator (`bootstrap/Formats/Fixed.cs`:
-`Puck.Formats.Fixed`, `Int`, `Pcg32`) is also the compiler's constant folder and the oracle for emitted code. Floats
-(`float32`, `float16`) are IEEE 754, never enter simulation or state hashes, and follow `spec/pir.md` §6 on the GPU. Rounding
-is IEEE 754 `roundTiesToEven` on exact rationals; streams are O'Neill's PCG32-XSH-RR.
+Simulation results must agree bit for bit across machines and back ends.
+[Fixed.cs](../bootstrap/Formats/Fixed.cs) supplies constant folding and reference results.
+Floats stay outside simulation and state hashes. See [GPU precision](pir.md#6-lowering-to-spir-v).
 
 ## 1. Notation
 
@@ -13,7 +11,10 @@ is IEEE 754 `roundTiesToEven` on exact rationals; streams are O'Neill's PCG32-XS
   Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
 - `S_k(n)` saturates to `[-2^k + 1, 2^k - 1]` for the metre types. `unit64` includes the additional negative endpoint.
 
-A declared range bounds each stored lane. Evaluate both constant ends in the lane type and exclude an open upper end by subtracting one raw step. An exclusive end may name the first step past the maximum, as in `u8 in 0..256`. Check the stored result after rounding and saturation. For example, if `a: fixed64 in 0..10`, then `a * 0.25 + 7.5` can round to 10. A proof that a fixed product and its rounding bias fit a word lets the processor use one word.
+Range endpoints are constants in the lane type. Subtract one raw step from an
+exclusive upper end, which may itself be one step past the maximum (`u8 in 0..256`).
+Check each stored lane after rounding and saturation. With `a: fixed64 in 0..10`,
+`a * 0.25 + 7.5` can round to 10.
 
 ## 2. Fixed point
 
@@ -83,10 +84,7 @@ Truncate this t toward zero to `unit64`. Add to the base the polynomial with coe
 1/2 if x < 0, then negate if y < 0. Keep the fractional part.
 
 Both polynomials use nearest `unit64` constants and Horner evaluation in t² followed by
-multiplication by t, rounding each product. These rules define the bits. Absolute error is
-below 2^-46. The omitted terms are bounded by (π/2)^25/25! and (1/4)^25/(50π).
-On |t| ≤ 1 each rounding propagates by at most one, and the sum of the absolute
-derivatives with respect to t² is below 2, so 32 raw steps cover the rounding errors.
+multiplication by t, rounding each product. Absolute error stays below 2^-46.
 
 ### Vectors
 
@@ -127,13 +125,11 @@ the rounded results they produce.
 ### Headings
 
 In `Headings` a rotation of the plane is a unit vector (x, y), the direction that positive x is turned to. `join` and `turn` are the complex product as it stands,
-with each of its products rounded, so a component is less than one step off. `join` does not normalize: after a million joins the length is 1 within 2·10⁻¹³.
+rounding each product. `join` leaves the length unnormalized.
 
 ### Places
 
 A `Places.Place` is a point and a unit quaternion. `point_out` turns and then adds, `point_in` subtracts and then turns back, each with the one rounding of `Rotations.turn`.
-Out and in again is at most 1.5 steps of 2⁻¹⁶ off, whatever the distance from the origin. Ten thousand times through one place stays within one step, and through a thousand
-different ones within 40 (0.6 mm), as measured from 1 m to 10¹² m out. Two places joined and one after the other differ by 2.3 steps at most.
 
 ## 3. Integers
 
@@ -181,19 +177,6 @@ Seed the field once, at genesis or on addition by migration. Use the path in `la
 inc   = (initseq << 1) | 1
 state = ((0 × M + inc) + initstate) × M + inc
 ```
-
-## Refusals
-
-| Code | Text |
-|---|---|
-| `FIX01` | `{raw} is not a {type} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{k} - 1)` |
-| `FIX02` | `division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant` |
-| `FIX03` | `literal {text} is outside {type}'s range {range}; write a smaller literal or use 'fixed64'` |
-| `FIX04` | `clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds` |
-| `FIX05` | `sqrt needs a nonnegative argument` |
-| `FIX06` | `{op} on {type} overflows: the exact result {n} is outside [{min}, {max}]; prove the range, or write {op}.wrap or {op}.sat` |
-| `FIX07` | `{type} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN` |
-| `FIX08` | `shift count {n} is outside [0, {w - 1}] for {type}; mask the count or prove its range` |
 
 ## Reference results
 
