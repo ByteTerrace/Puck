@@ -73,8 +73,8 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, string Pr
     public bool Remark { get; init; }
     const int Listed = 8;
     /// <summary>The name that is not there, where that is what it says.</summary>
-    string? Missing => Code is "N001" or "N004" or "N010" or "D002" or "T021" or "T033" && Source.Slice(Span).Split('.')[^1] is var name
-        && (Problem.Contains($"'{name}'", StringComparison.Ordinal) || Problem.Contains($".{name}'", StringComparison.Ordinal)) ? name : null;
+    string? Missing => Code is "N001" or "N004" or "N010" or "D002" or "T021" or "T033" or "W004" && string.Concat(Source.Slice(Span).TakeWhile(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.')).Split('.')[^1] is var name
+        && (Code is "T033" or "W004" ? Problem.Contains($" has no '{name}'", StringComparison.Ordinal) || Problem.Contains($" has no input '{name}'", StringComparison.Ordinal) : Problem.Contains($"'{name}'", StringComparison.Ordinal) || Problem.Contains($".{name}'", StringComparison.Ordinal)) ? name : null;
 
     /// <summary>What is wrong once for each mistake. A name that one place misses and another misses too is missed once.</summary>
     public static IEnumerable<Diagnostic> Once(IEnumerable<Diagnostic> all) => all.GroupBy(d => d.Missing ?? (object)d, (_, same) => (Of: same.First(), Others: same.Skip(1).ToList()))

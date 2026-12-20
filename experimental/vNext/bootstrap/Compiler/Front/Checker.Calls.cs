@@ -56,9 +56,6 @@ public sealed partial class Checker {
         }
         var name = callee.Text;
         if (Headless.Contains(name)) {
-            foreach (var a in ArgumentsOf(s)) {
-                Bind(a.Value, null);
-            }
             return UnknownValue;
         }
         if (generics.TryGetValue(name, out var g)) {
@@ -597,7 +594,7 @@ public sealed partial class Checker {
                 parts[i] = Began(r.Members[i].Type, new(r.Members[i].Start ?? r.Members[i].Type.Starts));
             }
         }
-        var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null).Select(i => r.Members[i]).ToList();
+        var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null && !r.Members[i].Type.IsBroken).Select(i => r.Members[i]).ToList();
         if (missing.Count > 0) {
             var list = s.Child(SyntaxKind.Arguments)!.Value;
             return Bad("T021", s.Span, $"{r} needs a value for {string.Join(", ", missing.Select(m => $"'{m.Name}'"))}",
@@ -607,7 +604,7 @@ public sealed partial class Checker {
             return Bad("T033", wrong.First.Node.Span, $"{r} takes '{wrong.Second.Name}' here and '{wrong.First.Name}' elsewhere; its members stand in the order it declares: {string.Join(", ", r.Members.Select(m => m.Name))}",
                 Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
         }
-        return bad ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
+        return bad || parts.Contains(null) ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
     }
 
     /// <summary>The constant that a type begins as.</summary>

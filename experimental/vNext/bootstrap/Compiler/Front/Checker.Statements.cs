@@ -384,6 +384,9 @@ public sealed partial class Checker {
             // An example may put a question to the every before it.
             var of = !every && i > 1 && Asks(items[i - 1]) ? i - 2 : i - 1;
             if (of < 0 || items[of].Kind != SyntaxKind.Function || items[of].Declared is not { } n || s.Child(SyntaxKind.Block) is not { } block) {
+                if (of >= 0 && Lost(new Span(items[of].Span.Start, s.Span.Start))) {
+                    continue;  // what stands before it was not read
+                }
                 Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }

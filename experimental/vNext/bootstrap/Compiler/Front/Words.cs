@@ -147,7 +147,7 @@ public sealed partial class Words {
         }
         if (Checker.ImportsOf(p.Module).Any(i => i.Name == first)) {
             return path.Length == 1 || !faces.TryGetValue(first, out var face) || face is null
-                || (path.Length == 2 ? face.Names.Contains(path[1]) : Holds(face.Type(path[1]), path.AsSpan(2)));
+                || face.Untold.Contains(path[1]) || (path.Length == 2 ? face.Names.Contains(path[1]) : Holds(face.Type(path[1]), path.AsSpan(2)));
         }
         var at = first == Checker.NameOf(p.Module, 1) ? 1 : 0;
         if (at == path.Length || path.Length == 1 && Checker.Language.Contains(first)) {

@@ -100,6 +100,8 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         /// <summary>A function for several types: for which it is, and what it takes and gives for each. Where its body stands it was checked for all of them.</summary>
         public InterfaceGeneric? Generic(string name) => For(name).Generics.FirstOrDefault(g => g.Name == name);
         public IEnumerable<Ty> Types => For(Whole).Types;
+        /// <summary>Whether the module has such a name and refused what it is.</summary>
+        public bool Refused(string name) => face.Untold.Contains(name);
         /// <summary>What its exports are near to.</summary>
         public IEnumerable<string> Names => For(Whole).Names.Where(n => n != "tick" && !n.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal));
         /// <summary>Whether an instance of it can be asked: it shows its state, or has a function that takes that.</summary>

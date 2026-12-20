@@ -57,10 +57,11 @@ public sealed partial class WorldChecker {
 
     /// <summary>Where the parser was lost nothing is told, and nothing is missed that may be written there.</summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!syntax.Tree.Lost.Any(l => l.Start <= syntax.Span.End && syntax.Span.Start <= l.End && (code is "W001" or "W003" or "W006" || l.Start <= span.End && span.Start <= l.End))) {
+        if (!syntax.Tree.Lost.Any(l => l.Start <= syntax.Span.End && syntax.Span.Start <= l.End && (code is "W001" or "W003" or "W005" or "W006" || l.Start <= span.End && span.Start <= l.End))) {
             diagnostics.Add(code, syntax.Tree.Source, span, problem, fix);
         }
     }
+    bool Told(Span within) => diagnostics.All.Any(d => d.Source == syntax.Tree.Source && within.Start <= d.Span.Start && d.Span.End <= within.End);
     static Edit Replace(Span span, string text) => new(span, text);
     static Edit Stand(Span span, string text) => new(span, text, true);
     static Edit Insert(int at, string text) => new(Span.At(at), text);
@@ -244,7 +245,7 @@ public sealed partial class WorldChecker {
         }
         var unbound = face.Inputs.Where(x => !bound.ContainsKey(x.Name)).Select(x => x.Name).ToList();
         if (unbound.Count > 0) {
-            if (!diagnostics.Any) {
+            if (!Told(i.Span)) {
                 var source = sources.FirstOrDefault();
                 string? Asks(string u) => face.Inputs.First(x => x.Name == u).Type is Ty.Owner { Module: var owner } ? world.Instances.FirstOrDefault(x => x.Module == owner)?.Key ?? owner : null;
                 var text = string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}").Concat(unbound.Select(u => $"{u} = {Asks(u) ?? source ?? "pad"}")));
@@ -340,7 +341,7 @@ public sealed partial class WorldChecker {
             }
         }
         foreach (var missing in new[] { ("cpu", "64 KiB"), ("gpu", "1 MiB") }.Where(m => !seen.Contains($"{m.Item1}@"))) {
-            if (!diagnostics.Any) {
+            if (!Told(budgets[0].Span)) {
                 var some = budgets[0].All(SyntaxKind.BudgetItem).Any();
                 Error("W006", budgets[0].Span, $"the budget states no {missing.Item1}", Insert(budgets[0].Token(TokenKind.OpenBrace)?.End ?? budgets[0].Span.End, $" {missing.Item1} {missing.Item2}{(some ? "," : "")}"));
             }

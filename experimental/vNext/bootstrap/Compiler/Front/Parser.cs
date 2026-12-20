@@ -159,9 +159,9 @@ public sealed class Parser {
             return;
         }
         diagnostics.Add(code, source, span, problem, fix);
-        // A line that stands further in goes on from the one before it.
+        // A line that stands further in goes on from the one before it. Within a line only what the block has that is open there is in question.
         var first = unit;
-        while (first > item && !(BeginsLine(first) && Column(first) <= column)) {
+        while (first > item && !(BeginsLine(first) && Column(first) <= column) && (BeginsLine(unit) || tokens[first - 1].Kind != TokenKind.OpenBrace)) {
             first--;
         }
         (lostUnit, hushed, lostFrom) = (unit, 0, tokens[first].Start);
@@ -608,7 +608,7 @@ public sealed class Parser {
         DeclaredName("the calling convention (win64, sysv or puck)", "win64");
         Accept(TokenKind.String);
         Expect(TokenKind.OpenBrace, "{");
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
+        while (Kind != TokenKind.End && (Kind != TokenKind.CloseBrace || Lost && Column(at) > 0)) {
             if (!Is("fn") && !Is("positional")) {
                 if (StartsItem()) {
                     break;
@@ -617,6 +617,7 @@ public sealed class Parser {
                 continue;
             }
             var f = Mark();
+            Resume(2);
             Fn("the foreign function", "Function");
             Parameters();
             Result();
@@ -633,6 +634,7 @@ public sealed class Parser {
             }
             Close(f, SyntaxKind.ForeignFunction);
         }
+        column = 0;
         Expect(TokenKind.CloseBrace, "}");
         Close(m, SyntaxKind.Foreign);
     }
@@ -891,15 +893,24 @@ public sealed class Parser {
 
     void Block() {
         var m = Mark();
+        var (open, told) = (Kind == TokenKind.OpenBrace ? at : -1, Lost);
         if (!Expect(TokenKind.OpenBrace, "{")) {
+            if (!told && BeginsLine(at)) {
+                lostFrom = AfterPrevious;  // the line before it was read as it stands
+            }
             if (skew >= 0 || StartsItem()) {
                 Close(m, SyntaxKind.Block);
                 return;
             }
             skew++;
         }
+        var line = !BeginsLine(open < 0 ? at : open + 1);
         column += 2;
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem() && !Outdented) {
+        while (Kind != TokenKind.End && (Kind != TokenKind.CloseBrace || Astray(line)) && !StartsItem() && !Outdented && !(line && Lost && BeginsLine(at))) {
+            if (Astray(line)) {
+                Rest();
+                continue;
+            }
             Resume(column);
             Statement();
         }
@@ -908,12 +919,39 @@ public sealed class Parser {
         Close(m, SyntaxKind.Block);
     }
 
+    /// <summary>Whether the parser was lost in the line that it stands in, so that nothing in it, a brace neither, means what it says. <paramref name="line"/>: the block stands in it whole.</summary>
+    bool Astray(bool line) => Lost && !line && !BeginsLine(at);
+
+    /// <summary>Passes over the rest of a line. What it opens at its end is read as the block that it is, so that a mistake in it is told.</summary>
+    void Rest() {
+        var m = Mark();
+        var arms = false;
+        do {
+            for (; Kind != TokenKind.End && !BeginsLine(at) && !(Kind == TokenKind.OpenBrace && BeginsLine(at + 1)); Take()) {
+                arms |= Is("match");
+            }
+            if (Kind != TokenKind.OpenBrace || BeginsLine(at)) {
+                break;
+            }
+            if (arms) {
+                Arms();
+            } else {
+                Block();
+            }
+        } while (Is("else"));
+        Close(m, SyntaxKind.Error);
+    }
+
     void EndBlock() {
         if (!Outdented) {
             Expect(TokenKind.CloseBrace, "}");
             return;
         }
+        var lost = Lost;
         Missing("'}'", "}");
+        if (!lost) {
+            lostFrom = AfterPrevious;  // all in it was read as it stands
+        }
         skew--;
     }
 
@@ -1091,6 +1129,11 @@ public sealed class Parser {
     void Match(int m) {
         Take();
         Expression();
+        Arms();
+        Close(m, SyntaxKind.Match);
+    }
+
+    void Arms() {
         if (Expect(TokenKind.OpenBrace, "{")) {
             column += 2;
             while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !(StartsItem() && KindAt(1) == TokenKind.Name) && !BeginsItem(at) && !Outdented) {
@@ -1119,7 +1162,6 @@ public sealed class Parser {
             EndBlock();
             column -= 2;
         }
-        Close(m, SyntaxKind.Match);
     }
 
     // ---- expressions
@@ -1208,6 +1250,9 @@ public sealed class Parser {
     readonly List<Span> unclear = [];
     void Parenthesized(Span operand) => unclear.Add(operand);
     void Clear() {
+        if (!Lost && Kind != TokenKind.End && !BeginsLine(at)) {
+            return;  // what follows in the line may say that it was read wrong
+        }
         if (!Lost) unclear.ForEach(Told);
         unclear.Clear();
     }

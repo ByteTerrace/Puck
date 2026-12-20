@@ -63,6 +63,14 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     public Ty? Type(string name) => (typesByName ??= types.ToDictionary(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name, StringComparer.Ordinal)).GetValueOrDefault(name);
     public InterfaceConstant? Constant(string name) => (constantsByName ??= constants.ToDictionary(c => c.Name, StringComparer.Ordinal)).GetValueOrDefault(name);
+    /// <summary>Names of a module that did not check, which others find nothing out about: what they are was refused there, and that is told there.</summary>
+    public IReadOnlySet<string> Untold { get; init; } = System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+    /// <summary>What is left of it without such names.</summary>
+    public ModuleInterface Without(IReadOnlySet<string> untold) => new(module, inputs, exports.Where(e => !untold.Contains(e.Name.Split(FunctionSymbol.Made)[0])).ToArray(),
+        types.Where(t => !untold.Contains(t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).ToArray(), constants.Where(c => !untold.Contains(c.Name)).ToArray(), raw) {
+        contract = contract, Untold = untold, Generics = Generics.Where(g => !untold.Contains(g.Name)).ToArray(),
+    };
+
     /// <summary>Every name it exports: what a slip is near.</summary>
     public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(Generics.Select(g => g.Name)).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
     public Digest Hash => hash ??= Digest.Of(Encode());
