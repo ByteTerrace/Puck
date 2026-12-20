@@ -47,6 +47,10 @@ public sealed partial class ReferencePages {
         }
         // What an interface declares, every module that implements it has by the same name, and the other way round.
         var also = of.Path.Length < 2 ? [] : made.pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
+        if (of.Path.Length == 3 && made.Saved(of) && of.Page.In.Any(u => Is(of, u.Name) && u.From.Syntax.Child(SyntaxKind.Migrate) is { } m && m.Span.Start <= u.Name.At.Start && u.Name.At.End <= m.Span.End)) {
+            say($"a migrate says '{of.Text}'. With another name in it, it is another migrate, and would run once more on a world that has gone through it; take it out first");
+            return 1;
+        }
         foreach (var n in found) made.Renamed(n, now);
         if (of.Path.Length == 2) {
             foreach (var n in made.Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) made.Renamed(n, now);

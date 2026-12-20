@@ -134,7 +134,7 @@ public sealed partial class WorldChecker {
             node.Pools.Add(new NodePool(name, bytes));
         }
         var missing = Pools.Where(p => node.Pools.All(x => x.Name != p.Name)).ToList();
-        if (missing.Count > 0 && !diagnostics.Any) {
+        if (missing.Count > 0 && !Told(budget.Span)) {
             Error("W006", budget.Span, $"the budget states no {string.Join(", ", missing.Select(m => m.Name))}", Insert(budget.Token(TokenKind.OpenBrace)?.End ?? budget.Span.End,
                 $" {string.Join(", ", missing.Select(m => $"{m.Name} {m.Size}"))}{(budget.All(SyntaxKind.BudgetItem).Any() ? "," : "")}"));
         }

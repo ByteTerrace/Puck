@@ -25,7 +25,7 @@ Boots.switches_of            4.6
 Boxes.around                 3.4
 Boxes.around3                5.1
 Boxes.crossed                46.3
-Boxes.crossed3               44.9
+Boxes.crossed3               45.4
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
 Boxes.grown                  3.4
@@ -105,7 +105,7 @@ Rates.step2                  16.9
 Rates.step3                  24.0
 Rates.turn                   9.7
 Rotations.about              109.7
-Rotations.between            277.7
+Rotations.between            278.3
 Rotations.inverse            1.1
 Rotations.join               24.6
 Rotations.turn               24.6
@@ -178,7 +178,7 @@ Zorder.level3                2.3
 Zorder.next2                 9.7
 Zorder.next3                 13.7
 world cells                  5323.4
-world court                  181.1
+world court                  174.9
 world marks                  6.3
 world moon                   12.3
 world shoal                  80.9
