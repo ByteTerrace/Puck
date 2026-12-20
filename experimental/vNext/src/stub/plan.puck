@@ -33,8 +33,7 @@ fn text(r: &Texts.Cursor) -> [u8]? {
   let rest = r.rest
   let count = load(u16, rest) else { return none }
   r.rest = rest[2..]
-  let name = Texts.take(r = &r, count = u64(count)) else { return none }
-  return name
+  return Texts.take(r = &r, count = u64(count))
 }
 
 /// Passes the next code of a plan; false where there is none. The image's name is empty where none is for this

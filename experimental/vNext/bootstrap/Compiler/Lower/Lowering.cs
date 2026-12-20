@@ -41,6 +41,12 @@ public sealed partial class Lowering {
         return made;
     }
 
+    /// <summary>Some functions of a module that is still being checked, for the compiler to run.</summary>
+    internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
+        var l = new Lowering(module);
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray() };
+    }
+
     Module Module() {
         var all = new List<Function>();
         if (module.Tick is { } tick) {

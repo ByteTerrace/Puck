@@ -168,6 +168,7 @@ public sealed class Formatter {
             }
             case SyntaxKind.Binary: return new Group(Operators(s), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Conditional: return new Group(Join(Of(parts[0]), Space, Of(parts[1]), new Inner(4, Choice(parts))), Commented(parts[0].First, parts[^1].Last));
+            case SyntaxKind.Instead: return new Group(Join(Of(parts[0]), new Inner(4, Join(Between, Of(parts[1]), Space, Of(parts[2])))), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
                 return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // wrap(x) and Slot(p) are no calls
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);

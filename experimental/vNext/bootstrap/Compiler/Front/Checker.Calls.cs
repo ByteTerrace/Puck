@@ -140,9 +140,6 @@ public sealed partial class Checker {
 
     Expr FunctionCall(Syntax s, FunctionSymbol f) {
         f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s) ? twin : f;
-        if (where == Where.Constant) {
-            return Bad("A004", s.Span, "a constant is known when the module compiles, and a function runs later", Stand(s.Span, Zero(f.Result)));
-        }
         if (f.Inbound != Convention.Puck) {
             return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
         }
@@ -150,9 +147,73 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
-        current.Calls.Add((f, s.Span));
         Noted(s.Nodes[0].Span, "", f.Name, null, Uses.Calls);
+        if (where == Where.Constant) {
+            return args is null || f.Result.IsUnknown || diagnostics.Any ? UnknownValue : Known(s, f, args);
+        }
+        current.Calls.Add((f, s.Span));
         return args is null || f.Result.IsUnknown ? UnknownValue : Told(new Invoke(new Callee.Local(f), args), s);
+    }
+
+    /// <summary>How many instructions the compiler runs for one constant's call.</summary>
+    const long Patience = 1 << 22;
+
+    /// <summary>The functions that constants have called, each with all that it comes to, ready to run again: a table calls one for every element.</summary>
+    readonly Dictionary<FunctionSymbol, Interpreter> ran = [];
+
+    /// <summary>What a function of this module gives a constant: the compiler runs it, by the interpreter that the language is defined by.</summary>
+    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) {
+        Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(f.Result)));
+        if (f.Result.Leaves.ToArray() is not [{ IsFloat: false, Kind: not Kind.Ptr } leaf] || f.Result.HoldsView) {
+            return No($"a constant is a number, bool or vector without floats, and '{f.Name}' gives {f.Result}");
+        }
+        if (args.Any(a => !IsConstant(a))) {
+            return No($"a constant is worked out when the module compiles, so what '{f.Name}' is given has to be known then");
+        }
+        if (!ran.TryGetValue(f, out var run)) {
+            // All that it may come to: the constants first, since none may wait for another while a body is read.
+            var (all, named) = (new List<FunctionSymbol>(), new HashSet<string>(StringComparer.Ordinal));
+            void Reach(FunctionSymbol g) {
+                all.Add(g);
+                foreach (var name in Names(g.Syntax).Where(named.Add).ToList()) {
+                    if (constants.ContainsKey(name)) {
+                        Constant(name, s.Span);
+                    } else if (functions.TryGetValue(name, out var next) && !all.Contains(next)) {
+                        Reach(next);
+                    }
+                }
+            }
+            static IEnumerable<string> Names(Syntax n) => n.Kind == SyntaxKind.Name ? [n.Text] : n.Nodes.SelectMany(Names);
+            var outside = (wrapping, counting);
+            (wrapping, counting) = (false, null);
+            Reach(f);
+            foreach (var g in all) {
+                Function(g);
+            }
+            (wrapping, counting) = outside;
+            if (diagnostics.Any) {
+                return UnknownValue;
+            }
+            foreach (var g in all) {
+                if (g.OutsideCalls.Count > 0 || g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) {
+                    return No($"a constant is worked out from this module alone, and '{g.Name}' {(g.OutsideCalls is [var (far, _), ..] ? $"calls '{far.Name}'" : g.Node is { } why ? $"is node code: {why}" : "uses floats")}");
+                }
+            }
+            ran.Add(f, run = new Interpreter(Lowering.Only(module, all), new byte[16]));
+        }
+        static IEnumerable<BigInteger[]> Given(Expr e) => e switch {
+            Literal l => [[.. l.Lanes.Select(x => Literals.Value(e.Type.Held!.Element, x))]],
+            Build { Type: Ty.Record } b => b.Parts.SelectMany(Given),
+            Build b => [[.. b.Parts.SelectMany(Given).SelectMany(x => x)]],
+            _ => throw new InvalidOperationException($"{e.GetType().Name} is no constant"),
+        };
+        try {
+            run.Steps = Patience;
+            var lanes = run.Call(f.Name, [.. args.SelectMany(Given)])[0];
+            return new Literal(f.Result, lanes.Select(x => Literals.Bits(leaf.Element, x)).ToArray()) { Range = leaf.Kind == Kind.Bool ? f.Result.Domain : lanes.Select(x => Range.Exactly(x)).Aggregate((a, b) => a.Join(b)) };
+        } catch (Exception e) when (e is Refusal or InvalidOperationException) {
+            return No($"the compiler cannot work this constant out by '{f.Name}': {e.Message}");
+        }
     }
 
     Expr Told(Invoke call, Syntax s) {

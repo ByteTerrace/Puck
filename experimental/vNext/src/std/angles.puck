@@ -3,49 +3,78 @@ module Angles
 
 const tolerance: unit64 = 0.000000000001
 
-const sine_21: unit64 = 0.00000000000000025714228
-const sine_19: unit64 = 0.00000000000004377065467
-const sine_17: unit64 = 0.00000000000606693573110
-const sine_15: unit64 = 0.00000000066880351098114
-const sine_13: unit64 = 0.00000005692172921967926
-const sine_11: unit64 = 0.00000359884323521208534
-const sine_9: unit64 = 0.00016044118478735982187
-const sine_7: unit64 = 0.00468175413531868810068
-const sine_5: unit64 = 0.07969262624616704512050
-const sine_3: unit64 = 0.64596409750624625365575
-const sine_1: unit64 = 1.57079632679489661923132
-const atan_21: unit64 = 0.00757880681389977789375
-const atan_19: unit64 = 0.00837657595220501767204
-const atan_17: unit64 = 0.00936205547599384328052
-const atan_15: unit64 = 0.01061032953945968905125
-const atan_13: unit64 = 0.01224268793014579505914
-const atan_11: unit64 = 0.01446863119017230325171
-const atan_9: unit64 = 0.01768388256576614841876
-const atan_7: unit64 = 0.02273642044169933368126
-const atan_5: unit64 = 0.03183098861837906715377
-const atan_3: unit64 = 0.05305164769729844525629
-const atan_1: unit64 = 0.15915494309189533576888
+// ---- the series, worked out once by the compiler
 
-// One phase step is half a unit64 step, so even half angles keep every input bit.
-// Fold to a quarter and evaluate sin(pi*t/2) through degree 23.
+// Their numbers are whole here, in parts of 2^80. That is finer than unit64's 2^62, so each is rounded once, at its end.
+const half: i128 = pi_bits / 2
+const spare: i128 = pi_bits - 62
+const fine: i128 = 1 << pi_bits
+
+// a * b and a / b of such parts, in two halves, since 128 bits do not hold the whole product.
+fn times(a: i128, b: i128) -> i128 {
+  let low = b & ((1 << half) - 1)
+  return wrap(((a * low) >> half) + a * (b >> half)) >> half
+}
+fn over(a: i128, b: i128 in 1..=8 * fine) -> i128 {
+  let shifted = wrap(a * (1 << half))
+  return wrap((shifted / b) * (1 << half) + ((shifted % b) * (1 << half)) / b)
+}
+fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64((x + (1 << (spare - 1))) >> spare))) }
+
+// The angle in radians whose tangent is 1/n: 1/n - 1/3n^3 + 1/5n^5 - ... (Gregory). At 1/2 forty terms leave less than 2^-80.
+fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
+  var power = fine / n
+  var sum: i128 = 0
+  for k in 0..40 {
+    let term = power / (2 * i128(k) + 1)
+    sum = wrap(if k % 2 == 0 then sum + term else sum - term)
+    power = power / (n * n)
+  }
+  return sum
+}
+/// Pi in parts of 2^`pi_bits`: a quarter of it is 4 arctan(1/5) - arctan(1/239) (Machin, 1706).
+export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
+
+/// How many bits `pi` has behind the point.
+export const pi_bits: i128 = 80
+
+const terms: u32 = 12
+
+// sin(x) = x - x^3/3! + x^5/5! - ..., of x = pi/2 * t: what stands before t, t^3, t^5 and so on.
+fn sine_term(k: u32 in 0..terms) -> unit64 {
+  var term = pi / 2
+  for i in 1..=k {
+    let n = 2 * i128(i)
+    term = wrap(-times(a = times(a = term, b = pi / 2), b = pi / 2)) / (n * (n + 1))
+  }
+  return rounded(x = term)
+}
+const sine: [unit64; terms] = [for k in 0..terms { sine_term(k = k) }]
+
+// arctan(t) = t - t^3/3 + t^5/5 - ..., in turns, so over 2 pi.
+fn turns_term(k: u32 in 0..terms) -> unit64 {
+  let term = over(a = fine, b = 2 * pi) / (2 * i128(k) + 1)
+  return rounded(x = if k % 2 == 0 then term else wrap(-term))
+}
+const arctan: [unit64; terms] = [for k in 0..terms { turns_term(k = k) }]
+// The angles of the slopes 1/2 and 1, in turns.
+const slope_half: unit64 = rounded(x = over(a = arctan_of_one_over(n = 2), b = 2 * pi))
+const slope_one: unit64 = 0.125
+
+// ---- sine and cosine
+
+// A whole turn as a unit64 holds it. A phase counts half of its steps, so that half an angle loses nothing: there this is half a turn.
+const turn: i64 = raw(unit64(1))
+const quarter_phase: i64 = turn / 2
+
+// The sine at a phase: of t, the part of a quarter turn to the nearer zero, and turned over in the second half.
 fn wave(phase: i64) -> unit64 {
-  let k = 2305843009213693952 - abs((phase & 4611686018427387903) - 2305843009213693952)
-  let t = unit_raw(k << 1)
+  let t = unit_raw((quarter_phase - abs((phase & (turn - 1)) - quarter_phase)) << 1)
+  if t == 1 { return if phase & turn == 0 then 1 else -1 }
   let square = t * t
-  var p: unit64 = -0.00000000000000000125389
-  p = p * square + sine_21
-  p = p * square - sine_19
-  p = p * square + sine_17
-  p = p * square - sine_15
-  p = p * square + sine_13
-  p = p * square - sine_11
-  p = p * square + sine_9
-  p = p * square - sine_7
-  p = p * square + sine_5
-  p = p * square - sine_3
-  p = p * square + sine_1
-  let value = if t == 1 then unit64(1) else p * t
-  return if phase & 4611686018427387904 == 0 then value else -value
+  var p: unit64 = 0
+  for k in 0..terms { p = p * square + sine[terms - 1 - k] }
+  return if phase & turn == 0 then p * t else -(p * t)
 }
 
 example {
@@ -68,7 +97,7 @@ example {
 export fn sin(turns: float32) -> float32 { return shade_sin(turns) }
 
 /// The cosine of an angle in turns.
-export fn cos(turns: unit64) -> unit64 { return wave(phase = wrap((raw(turns) << 1) + 2305843009213693952)) }
+export fn cos(turns: unit64) -> unit64 { return wave(phase = wrap((raw(turns) << 1) + quarter_phase)) }
 
 example {
   let phase: unit64 = 1.5
@@ -84,10 +113,10 @@ export fn sincos(turns: unit64) -> unit64x2 { return (sin(turns = turns), cos(tu
 
 every(turns: unit64) {
   let (s, c) = sincos(turns = turns)
-  let half = sincos(turns = wrap(turns + 0.5))
+  let opposite = sincos(turns = wrap(turns + 0.5))
   let twice = sin(turns = wrap(turns + turns))
   abs(s * s + c * c - 1) < tolerance
-  half.x == -s and half.y == -c
+  opposite.x == -s and opposite.y == -c
   abs(twice - wrap(s * c + s * c)) < tolerance
 }
 
@@ -102,8 +131,8 @@ export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_
 
 /// The sine and cosine of half the fractional part of `turns`, retaining the half step.
 export fn sincos_half(turns: unit64) -> unit64x2 {
-  let phase = raw(turns) & 4611686018427387903
-  return (wave(phase = phase), wave(phase = phase + 2305843009213693952))
+  let phase = raw(turns) & (turn - 1)
+  return (wave(phase = phase), wave(phase = phase + quarter_phase))
 }
 
 every(turns: unit64) {
@@ -120,28 +149,19 @@ example {
 /// The sine and cosine of half the fractional part, in a shader.
 export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract(turns) * 0.5) }
 
-// atan(y/x) for 0 <= y <= x. Subtract the angle of slope 0, 1/2 or 1 to leave |t| <= 1/4.
+// ---- the angle of a direction
+
+// arctan(y/x) in turns for 0 <= y <= x. The angle of the nearest slope of 0, 1/2 and 1 is taken off first, which leaves a t of at most 1/4.
 fn octant(y: i128, x: i128) -> unit64 {
   let low = wrap(4 * y) <= x
   let high = wrap(4 * y) >= wrap(3 * x)
-  let middle: unit64 = 0.07379180882521663708770
-  let base: unit64 = if low then 0 else if high then 0.125 else middle
+  let base = if low then 0 else if high then slope_one else slope_half
   let top = if low then y else if high then wrap(y - x) else wrap(2 * y - x)
   let bottom = if low then x else if high then wrap(x + y) else wrap(2 * x + y)
-  let t = unit_raw(wrap(i64((top << 62) / max(bottom, 1))))
+  let t = unit_raw(wrap(i64(wrap(top * i128(turn)) / max(bottom, 1))))
   let square = t * t
-  var p: unit64 = -0.00691978013443023198995
-  p = p * square + atan_21
-  p = p * square - atan_19
-  p = p * square + atan_17
-  p = p * square - atan_15
-  p = p * square + atan_13
-  p = p * square - atan_11
-  p = p * square + atan_9
-  p = p * square - atan_7
-  p = p * square + atan_5
-  p = p * square - atan_3
-  p = p * square + atan_1
+  var p: unit64 = 0
+  for k in 0..terms { p = p * square + arctan[terms - 1 - k] }
   return base + p * t
 }
 
@@ -153,10 +173,11 @@ export fn of(v: fixed64x2) -> unit64? {
   let a = octant(y = i128(min(x, y)), x = i128(max(x, y)))
   let b = if y > x then 0.25 - a else a
   let c = if v.x < 0 then 0.5 - b else b
-  return unit_raw(raw(if v.y < 0 then -c else c) & 4611686018427387903)
+  return unit_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
 }
 
-every(v: fixed64x2) {
+// The series ends at a 2^57th of a turn, which is far below a step at the ends of this range and some 5 mm at the ends of the type.
+every(v: fixed64x2 in -1000000000..=1000000000) {
   let a = of(v = v) else { return v.x == 0 and v.y == 0 }
   let (s, c) = sincos(turns = a)
   a >= 0 and a < 1

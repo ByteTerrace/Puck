@@ -15,6 +15,7 @@ export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 = (0, 0, 0) }
 /// A rate in turns, with the members of `Rate`.
 export struct Turn { step: unit64 = 0 rest: i64 = 0 }
 
+
 struct Share { whole: i64 rest: i64 }
 
 // Widen before adding, even a small remainder can carry past either end of i64.
@@ -30,7 +31,7 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
   return Rate(step = from_raw(s.whole), rest = s.rest)
 }
 
-every(per_second: fixed64, hz: u32 in 1..=4294967295) {
+every(per_second: fixed64, hz: u32 in 1..) {
   // Nothing is lost: the steps of a second and what is left are the rate.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
   i128(raw(a.step)) * i128(hz) + i128(a.rest) == i128(raw(per_second))
@@ -78,6 +79,6 @@ export fn turn(rate: Turn, per_second: unit64, hz: u32 in 1..) -> Turn {
 
 example {
   // One turn in a day at 60 ticks per second.
-  let a = turn(rate = Turn(), per_second = 1, hz = 5184000)
+  let a = turn(rate = Turn(), per_second = 1, hz = 24 * 60 * 60 * 60)
   raw(a.step) == 889599926394 and a.rest == 891904
 }

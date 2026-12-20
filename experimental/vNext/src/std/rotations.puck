@@ -39,6 +39,9 @@ example {
 /// The rotation that undoes `q`, in a shader.
 export fn inverse(q: float32x4) -> float32x4 { return (-q.x, -q.y, -q.z, q.w) }
 
+// 1 as unit64 holds it, with 62 bits behind the point.
+const one: i128 = i128(raw(unit64(1)))
+
 // The third factor in coordinate needs the unrounded raw products of two unit quaternions.
 fn products(a: unit64x4, b: unit64x4) -> i128 {
   let xy = wrap(mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y)))
@@ -84,7 +87,7 @@ fn coordinate(q: unit64x4, v: fixed64x3, norm: i128) -> fixed64 {
   let xx = products(a = q, b = (q.x, -q.y, -q.z, q.w))
   let xy = products(a = q, b = (q.y, q.x, -q.w, -q.z))
   let xz = products(a = q, b = (q.z, q.w, q.x, q.y))
-  let mask: i128 = 4611686018427387903
+  let mask = one - 1
   let low = wrap(mul_wide(i64(xx & mask), raw(v.x))
       + mul_wide(i64(xy & mask), raw(v.y))
       + mul_wide(i64(xz & mask), raw(v.z)))
