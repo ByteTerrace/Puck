@@ -7,6 +7,8 @@
         <OutputType>Exe</OutputType>
         <!-- A save is tried on every core at once, and the other collector lets only one of them allocate freely. -->
         <ServerGarbageCollection>true</ServerGarbageCollection>
+        <!-- Counting how each method runs, to compile it better later, costs every start a tenth and has gained a resident one nothing. -->
+        <TieredPGO>false</TieredPGO>
     </PropertyGroup>
 
     <ItemGroup>

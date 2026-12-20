@@ -162,8 +162,8 @@ public static class Composer {
         if (unbound) {
             return null;
         }
-        // Instances read only seats and ports in v1, so the order is the keys' (spec/plan.md §4).
-        var schedule = Enumerable.Range(1, blocks.Count - 1).OrderBy(i => blocks[i].Key, StringComparer.Ordinal).Select(i => (uint)i).ToArray();
+        // The world's block is the order of time (spec/plan.md §4).
+        var schedule = Enumerable.Range(1, blocks.Count - 1).Select(i => (uint)i).ToArray();
         var (frame, present, presentSize) = Frame(world, modules, blocks);
         if (frame is not null) {
             bytes[frame.Hash] = frame.Encode();

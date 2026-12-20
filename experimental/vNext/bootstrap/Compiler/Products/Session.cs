@@ -339,7 +339,8 @@ public sealed class Session {
         }
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
-        ModuleProduct Placed(ModuleProduct p) => Used(ReferenceEquals(p.Symbol!.Source, source) ? p
+        // One of its examples may say what name is near, which any module may change.
+        ModuleProduct Placed(ModuleProduct p) => Used(ReferenceEquals(p.Symbol!.Source, source) && p.Aside.Count == 0 ? p
             : Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) }));
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.

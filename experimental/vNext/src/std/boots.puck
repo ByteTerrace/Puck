@@ -6,7 +6,10 @@ import Identities
 import Views
 
 /// The record's version; a node reads no other.
-export const version: u32 = 3
+export const version: u32 = 4
+/// The bits of its flags.
+export const recording: u32 = 1
+export const following: u32 = 2
 /// How the record begins.
 export struct Boot {
   version: u32 bytes: u32
@@ -14,7 +17,9 @@ export struct Boot {
   ordinal: u32         /// the first of the node's thread entries
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32
-  flags: u32           /// bit 0: each world of devices keeps what its seats do
+  /// `recording`: each world of devices keeps what its seats do; `following`: the first takes what a composer writes
+  flags: u32
+  ticks: u64           /// how many ticks the first world takes, with no clock, before the node ends; 0 until it is quit
 }
 /// A world to run.
 export struct Entry {
@@ -49,7 +54,9 @@ export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
 
 /// Whether the record is one this node reads, whole and in order (ABI06).
 export fn good(boot: &Boot) -> bool {
-  if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags > 1 { return false }
+  if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags & ~(recording | following) != 0 {
+    return false
+  }
   let all = switches(boot = &boot)
   if size(Boot) + u64(boot.worlds) * size(Entry) + length(all) * size(Scheduled) != u64(boot.bytes) { return false }
   let worlds = entries(boot = &boot)
@@ -71,4 +78,7 @@ export fn good(boot: &Boot) -> bool {
 }
 
 /// Whether each world of devices is to keep what its seats do.
-export fn record(boot: &Boot) -> bool { return boot.flags & 1 == 1 }
+export fn record(boot: &Boot) -> bool { return boot.flags & recording != 0 }
+
+/// Whether the first world takes each plan that a composer writes beside it.
+export fn follow(boot: &Boot) -> bool { return boot.flags & following != 0 }

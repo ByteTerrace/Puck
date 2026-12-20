@@ -135,8 +135,8 @@ At tick `t` the node follows this order.
    (`spec/input.md` §6).
 2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
-4. In schedule order call `tick(self, env)` where present. Schedule writers before readers and break ties by key.
-   A same-tick cycle needs a `prev` read (`PLN07`). `puckc` currently binds only seats and sampled inputs, so sorts by key.
+4. In schedule order call `tick(self, env)` where present. `puckc` schedules instances as the world's block lists them.
+   A recording keeps the order of the plan that each of its ticks ran. A read comes after its writer (`PLN07`).
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
