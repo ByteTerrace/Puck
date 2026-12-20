@@ -635,6 +635,11 @@ public sealed partial class Checker {
         if (TypeNamed(callee) is { } type) {
             return TypeCall(s, type);
         }
+        if (ModuleNamed(left) && IsImport(left.Text) && doors.To(left.Text) is { } door && door.Type(name) is null && door.Function(name) is null
+            && Imported(left.Text, left.Span, Stand(s.Span, "0")) is { } face && LanedBuilt(s, name, face.Types, want) is { } built) {
+            Noted(member.Span, left.Text, name, null, Uses.Types);
+            return built;
+        }
         if (ModuleNamed(left)) {
             if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {
                 return UnknownValue;

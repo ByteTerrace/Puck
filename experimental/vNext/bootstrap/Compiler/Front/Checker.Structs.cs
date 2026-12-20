@@ -100,26 +100,40 @@ public sealed partial class Checker {
     }
 
     /// <summary>Builds a struct with lanes from its members: the expected type, or the one number of lanes whose members take the arguments.</summary>
-    Expr LanedBuilt(Syntax s, string name, Syntax declared, (string Span, List<int> Counts) laned, Ty? want) {
-        var called = laned.Counts.Select(k => $"{name}({k})").ToList();
-        if (want is Ty.Record { Name: var asked } && called.Contains(asked)) {
-            return TypeCall(s, Instance(name, declared, laned.Span, int.Parse(asked[(name.Length + 1)..^1], System.Globalization.CultureInfo.InvariantCulture)));
+    Expr LanedBuilt(Syntax s, string name, Syntax declared, (string Span, List<int> Counts) laned, Ty? want) =>
+        LanedBuilt(s, name, [.. laned.Counts.Select(k => (k, (Func<Checker, Ty>)(c => c.Instance(name, declared, laned.Span, k))))], want);
+
+    /// <summary>The same for a struct of another module, whose versions its interface lists as <c>Box(2)</c> and <c>Box(3)</c>.</summary>
+    Expr? LanedBuilt(Syntax s, string name, IEnumerable<Ty> types, Ty? want) {
+        var versions = types.OfType<Ty.Record>().Select(r => (Record: r, Lanes: r.Name.StartsWith(name + "(", StringComparison.Ordinal) && r.Name.EndsWith(')')
+            && int.TryParse(r.Name[(name.Length + 1)..^1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var k) ? k : 0))
+            .Where(v => v.Lanes > 0).OrderBy(v => v.Lanes).ToList();
+        return versions.Count == 0 ? null : LanedBuilt(s, name, [.. versions.Select(v => (v.Lanes, (Func<Checker, Ty>)(_ => v.Record)))], want);
+    }
+
+    Expr LanedBuilt(Syntax s, string name, IReadOnlyList<(int Lanes, Func<Checker, Ty> Of)> versions, Ty? want) {
+        if (want is Ty.Record asked && versions.FirstOrDefault(v => v.Of(this) is Ty.Record r && r.Name == asked.Name) is { Of: not null } meant) {
+            return TypeCall(s, meant.Of(this));
         }
-        var fits = laned.Counts.Where(k => Quiet() is var q && q.TypeCall(s, q.Instance(name, declared, laned.Span, k)) is { Type.IsUnknown: false } && !q.diagnostics.Any).ToList();
+        var fits = versions.Where(v => Quiet() is var q && q.TypeCall(s, v.Of(q)) is { Type.IsUnknown: false } && !q.diagnostics.Any).ToList();
         if (fits is [var one]) {
-            return TypeCall(s, Instance(name, declared, laned.Span, one));
+            return TypeCall(s, one.Of(this));
         }
-        // Propose giving the first member with lanes a value of them, which tells the lanes.
-        var k = fits.Count > 0 ? fits[0] : laned.Counts[0];
-        var told = declared.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0 && m.Nodes[0].Kind == SyntaxKind.NamedType && Spans(m.Nodes[0], laned.Span)).Select(m => (Name: NameOf(m, 0), Type: m.Nodes[0].Text)).FirstOrDefault(m => m.Name is not null && m.Type.EndsWith("x" + laned.Span, StringComparison.Ordinal));
+        var counts = versions.Select(v => v.Lanes).ToList();
+        // Propose giving the first member whose type differs by lanes a value of known lanes, which tells them.
+        var pick = fits.Count > 0 ? fits[0] : versions[0];
+        var (first, second) = (versions[0].Of(this) as Ty.Record, versions[^1].Of(this) as Ty.Record);
+        var told = first?.Members.Zip(second!.Members).Where(p => p.First.Type != p.Second.Type).Select(p => p.First.Name).FirstOrDefault();
+        var chosenType = told is null ? null : (pick.Of(this) as Ty.Record)?.Members.First(m => m.Name == told).Type;
         var inside = s.Text[(s.Text.IndexOf('(') + 1)..s.Text.LastIndexOf(')')].Trim();
-        var edit = told.Name is null || ArgumentsOf(s).Any(a => a.Name == told.Name) ? Stand(s.Span, $"{name}({inside})")
-            : Stand(s.Span, $"{s.Nodes[0].Text}({told.Name} = {told.Type[..^laned.Span.Length]}{k}(0){(inside.Length > 0 ? ", " + inside : "")})");
+        var edit = told is null || chosenType is null || ArgumentsOf(s).Any(a => a.Name == told) ? Stand(s.Span, s.Text)
+            : Stand(s.Span, $"{s.Nodes[0].Text}({told} = {chosenType}(0){(inside.Length > 0 ? ", " + inside : "")})");
+        var said = fits.Select(v => $"{name}({v.Lanes})").ToList();
         return Bad("T041", s.Nodes[0].Span, fits.Count == 0 ? new($"No number of lanes of `{name}` takes these members") {
-            Note = $"`{name}` has {laned.Counts[0]}..={laned.Counts[^1]} lanes.",
+            Note = $"`{name}` has {counts[0]}..={counts[^1]} lanes.",
         } : new($"Cannot tell the lanes of `{name}` from its members") {
-            Note = $"It could have {string.Join(" or ", fits)}.",
-            Help = $"Give a member a vector of known lanes, or bind it with a type, as in `let b: {name}({fits[0]}) = ...`.",
+            Note = $"It could have {string.Join(" or ", said)}.",
+            Help = $"Give a member a vector of known lanes, or bind it with a type, as in `let b: {said[0]} = ...`.",
         }, edit);
     }
 }
