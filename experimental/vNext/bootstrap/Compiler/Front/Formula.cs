@@ -35,13 +35,14 @@ internal readonly record struct Step(BigInteger N, BigInteger D) {
     }
 }
 
-internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Vector, Factor }
+internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Vector }
 
-// Bounds count whole steps, before rounding or holding. Degree is syntactic, even for a
-// variable whose interval happens to be a point. Only a stored leaf asks for a rounded value.
-internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Expr? Leaf = null, params Formula[] Parts) {
+// Bounds count whole steps before rounding or holding.
+internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = null, params Formula[] Parts) {
+    public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
+
     public static Formula Number(BigInteger n, BigInteger d) =>
-        new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign), 0);
+        new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign));
 
     public static Formula Stored(Expr e) {
         var scale = Fixed.Scale(e.Type.Pir!.Kind);
@@ -49,68 +50,40 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
             var lane = e.Type.Pir.Element;
             return Pack([.. l.Lanes.Select(x => Number(Literals.Value(lane, x), scale))]);
         }
-        return new(Form.Read, new(1, scale), e.Range, 1, e);
+        return new(Form.Read, new(1, scale), e.Range, e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);
     public int Lanes => Op switch {
         Form.Number => 1, Form.Read => Leaf!.Type.Pir!.Lanes,
-        Form.Vector => Parts.Sum(p => p.Lanes), Form.Factor => FactorLanes,
+        Form.Vector => Parts.Sum(p => p.Lanes),
         _ => Parts.Max(p => p.Lanes),
     };
 
-    // A constructor can mix products, affine expressions and coefficients. Even a
-    // broadcast product can need both its exact and its stored value in one use.
-    int FactorLanes { get; init; }
-    int RoundMask { get; init; }
-    public bool Rounds(int lane) => (RoundMask & (1 << lane)) != 0;
-
-    (int Degree, Range Bounds) Lane(int lane) {
-        if (Op == Form.Read || Lanes == 1) return (Degree, Bounds);
-        (int Degree, Range Bounds) Aligned(Formula part) {
-            var (degree, bounds) = part.Lane(lane);
-            return (degree, Times(bounds, part.Count(Unit)));
-        }
+    Range Lane(int lane) {
+        if (Op == Form.Read || Lanes == 1) return Bounds;
+        Range Aligned(Formula part) => Times(part.Lane(lane), part.Count(Unit));
         if (Op == Form.Vector) {
             foreach (var part in Parts) {
                 if (lane < part.Lanes) return Aligned(part);
                 lane -= part.Lanes;
             }
         }
-        if (Op == Form.Factor) return Aligned(Rounds(lane) ? B : A);
-        if (Op == Form.Product) {
-            var (x, y) = (A.Lane(lane), B.Lane(lane));
-            return (x.Degree + y.Degree, Range.Arith(Arith.Mul, x.Bounds, y.Bounds).Meet(Bounds));
-        }
-        var (a, left) = Aligned(A);
-        if (Op is Form.Neg or Form.Abs) return (a, UnaryBounds(left, Op == Form.Abs));
-        var (b, right) = Aligned(B);
-        if (Op == Form.If) return (Math.Max(1, Math.Max(a, b)), left.Join(right));
+        if (Op == Form.Product) return Range.Arith(Arith.Mul, A.Lane(lane), B.Lane(lane)).Meet(Bounds);
+        var left = Aligned(A);
+        if (Op is Form.Neg or Form.Abs) return UnaryBounds(left, Op == Form.Abs);
+        var right = Aligned(B);
+        if (Op == Form.If) return left.Join(right);
         var op = Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Min => Arith.Min, _ => Arith.Max };
-        return (Math.Max(a, b), Range.Arith(op, left, right).Meet(Bounds));
+        return Range.Arith(op, left, right).Meet(Bounds);
     }
 
     public bool AtMost(Formula upper) {
         var step = With(upper);
         if (At(step).High <= upper.At(step).Low) return true;
         for (var i = 0; i < Math.Max(Lanes, upper.Lanes); i++) {
-            if (Lane(i).Bounds.High * Count(step) > upper.Lane(i).Bounds.Low * upper.Count(step)) return false;
+            if (Lane(i).High * Count(step) > upper.Lane(i).Low * upper.Count(step)) return false;
         }
         return true;
-    }
-
-    public Formula Factor(Expr e, Formula other) {
-        if (Degree < 2 || other.Degree == 0) return this;
-        int lanes = Math.Max(Lanes, other.Lanes), mask = 0;
-        for (var i = 0; i < lanes; i++)
-            if (Lane(i).Degree == 2 && other.Lane(i).Degree != 0) mask |= 1 << i;
-        if (mask == 0) return this;
-        var stored = Stored(e);
-        if (mask == (1 << lanes) - 1) return stored;
-        var unit = With(stored);
-        var factor = new Formula(Form.Factor, unit, default, 2, e, this, stored) {
-            FactorLanes = lanes, RoundMask = mask,
-        };
-        return factor with { Bounds = Across(lanes, i => factor.Lane(i).Bounds) };
     }
 
     static Range Across(int lanes, Func<int, Range> lane) =>
@@ -131,22 +104,21 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
         return new(End(Bounds.Low), End(Bounds.High), Bounds.ExcludesZero && End(1) != 0);
     }
 
-    // A constant vector contributes a separate coefficient in each lane and no
-    // variable factors. Flatten nested constructors before broadcasting a scalar.
+    // Flatten constant constructors before broadcasting a scalar.
     public Formula[] Numbers => Op == Form.Vector ? Parts : [this];
     static Formula Pack(Formula[] lanes) => lanes.Length == 1 ? lanes[0] : Join(null, lanes);
     public Formula Reciprocal() => Pack([.. Numbers.Select(p => Number(p.Bounds.Low * p.Unit.D, p.Unit.N))]);
 
-    // A repeated affine expression made only from names and numbers is a square
+    // A repeated expression made only from names and numbers is a square
     // when multiplied by itself. Calls and reads through addresses can differ.
     bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
         Form.Read => Leaf is Read && Leaf == other.Leaf,
-        Form.If or Form.Factor => false,
+        Form.If => false,
         _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
     };
 
     public static Formula Binary(Arith op, Formula a, Formula b) {
-        if (a.Degree == 0 && b.Degree == 0) {
+        if (a.Constant && b.Constant) {
             var (x, y) = (a.Numbers, b.Numbers);
             return Pack([.. Enumerable.Range(0, Math.Max(x.Length, y.Length)).Select(i => {
                 var (p, q) = (x[i % x.Length], y[i % y.Length]);
@@ -157,8 +129,8 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
         }
         if (op == Arith.Mul) {
             // A product in one lane and a large coefficient in another never multiply each other.
-            var product = a.Op == Form.Factor || b.Op == Form.Factor
-                ? Across(Math.Max(a.Lanes, b.Lanes), i => Range.Arith(op, a.Lane(i).Bounds, b.Lane(i).Bounds))
+            var product = a.Lanes > 1 && b.Lanes > 1
+                ? Across(a.Lanes, i => Range.Arith(op, a.Lane(i), b.Lane(i)))
                 : Range.Arith(op, a.Bounds, b.Bounds);
             if (product.Low < 0 && a.SameValue(b)) product = product with { Low = 0 };
             // x(c - x) = c²/4 - (x - c/2)², in the two factors' common steps.
@@ -166,16 +138,16 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
                 var c = b.A.At(b.Unit).Low;
                 product = product with { High = BigInteger.Min(product.High, c * c / 4) };
             }
-            return new(Form.Product, a.Unit.Times(b.Unit), product, Math.Min(2, a.Degree + b.Degree), null, a, b);
+            return new(Form.Product, a.Unit.Times(b.Unit), product, null, a, b);
         }
         var step = a.With(b);
         var kind = op switch { Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, _ => Form.Max };
-        return new(kind, step, Range.Arith(op, a.At(step), b.At(step)), Math.Max(a.Degree, b.Degree), null, a, b);
+        return new(kind, step, Range.Arith(op, a.At(step), b.At(step)), null, a, b);
     }
 
     public Formula Unary(bool abs) {
-        if (Degree == 0) return Pack([.. Numbers.Select(p => Number((abs ? BigInteger.Abs(p.Bounds.Low) : -p.Bounds.Low) * p.Unit.N, p.Unit.D))]);
-        return new(abs ? Form.Abs : Form.Neg, Unit, UnaryBounds(Bounds, abs), Degree, null, this);
+        if (Constant) return Pack([.. Numbers.Select(p => Number((abs ? BigInteger.Abs(p.Bounds.Low) : -p.Bounds.Low) * p.Unit.N, p.Unit.D))]);
+        return new(abs ? Form.Abs : Form.Neg, Unit, UnaryBounds(Bounds, abs), null, this);
     }
 
     static Range UnaryBounds(Range bounds, bool abs) {
@@ -185,15 +157,14 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
     }
 
     public static Formula Join(Expr? condition, params Formula[] parts) {
-        var degree = Math.Max(condition is null ? 0 : 1, parts.Max(p => p.Degree));
-        if (degree == 0) parts = [.. parts.SelectMany(p => p.Numbers)];
+        if (condition is null && parts.All(p => p.Constant)) parts = [.. parts.SelectMany(p => p.Numbers)];
         var step = parts.Where(p => !p.Zero).Select(p => p.Unit).DefaultIfEmpty(new Step(1, 1)).Aggregate((a, b) => a.Common(b));
         var bounds = parts.Select(p => p.At(step)).Aggregate((a, b) => a.Join(b));
-        return new(condition is null ? Form.Vector : Form.If, step, bounds, degree, condition, parts);
+        return new(condition is null ? Form.Vector : Form.If, step, bounds, condition, parts);
     }
 
     public static int Width(Range r) => (int)Math.Max(r.Low.GetBitLength(), r.High.GetBitLength()) + 1;
-    public int Bits => Op is Form.Product or Form.Factor || Parts.Length == 0 ? Width(Bounds)
+    public int Bits => Op == Form.Product || Parts.Length == 0 ? Width(Bounds)
         : Math.Max(Width(Bounds), Parts.Max(p => Width(p.At(Unit))));
     public int EndBits(Step step) {
         var n = Times(Bounds, step.N);
@@ -228,7 +199,7 @@ public sealed partial class Checker {
         var t = expression.Type.Pir!;
         var scale = Fixed.Scale(t.Kind);
         if (plan.EndBits(plan.To(scale)) > 192) return NamePart(part, type, "this formula needs more than 192 bits");
-        if (plan.Degree == 0) {
+        if (plan.Constant) {
             var values = plan.Numbers.Select(p => (long)p.Rounded(scale).Saturate(Range.Of(t.Element)).Low);
             return Fixeds(expression.Type, values) with { Exact = plan };
         }
@@ -240,7 +211,7 @@ public sealed partial class Checker {
         var value = new Operate(type, op, Mode.Proved, a, b);
         Formula plan;
         if (op == Arith.Div) {
-            if (y.Degree != 0) {
+            if (!y.Constant) {
                 // The divisor is stored first. The numerator keeps its denominator to the very end.
                 BigInteger scale = Fixed.Scale(type.Type.Kind);
                 var step = x.To(scale * scale);
@@ -255,24 +226,23 @@ public sealed partial class Checker {
             }
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
-            if (op == Arith.Mul) (x, y) = (x.Factor(a, y), y.Factor(b, x));
             plan = Formula.Binary(op, x, y);
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }
-        return Exact(value, plan, left, a.Type);
+        return b.Exact is not null && (a.Exact is null || y.Bits > x.Bits)
+            ? Exact(value, plan, right, b.Type) : Exact(value, plan, left, a.Type);
     }
 
-    // a + (b - a) * t. Recognize only the same repeatable read and a genuinely affine
-    // difference, and test t before rounding. Return the hull in the sum's own units.
+    // a + (b - a) * t. Recognize only the same repeatable read and test t before rounding.
     static Range? Between(Expr a, Expr product) {
         if (a is not Read || product is not Operate { Op: Arith.Mul } m) return null;
         return Interpolate(m.A, m.B) ?? Interpolate(m.B, m.A);
 
         Range? Interpolate(Expr delta, Expr t) {
-            if (delta is not Operate { Op: Arith.Sub } d || d.B != a || Formula.Of(delta).Degree > 1) return null;
+            if (delta is not Operate { Op: Arith.Sub } d || d.B != a) return null;
             var f = Formula.Of(t);
-            if (f.Degree > 1 || f.Bounds.Low < 0 || f.Bounds.High * f.Unit.N > f.Unit.D) return null;
+            if (f.Bounds.Low < 0 || f.Bounds.High * f.Unit.N > f.Unit.D) return null;
             var step = Formula.Of(a).With(Formula.Of(product));
             var end = Formula.Of(d.A);
             var units = end.Unit.Times(new(step.D, step.N));
