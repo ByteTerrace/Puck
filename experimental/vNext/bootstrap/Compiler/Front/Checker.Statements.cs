@@ -1123,6 +1123,7 @@ public sealed partial class Checker {
             bound = (long)BigInteger.Max(1, trips);
         }
         List<Statement>? asked = null;
+        var blocks = end;
         if (trips > bound) {
             // One question before the first turn. Their distance may fit no signed type, so it asks whether the end lies past the last it may have.
             (var one, first) = Keep(first);
@@ -1137,6 +1138,11 @@ public sealed partial class Checker {
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
         Become(Whole(stop), end);
+        // Up to x / 64 there are blocks of 64 in x, and the last one ends in it too.
+        var block = blocks is Operate { Op: Arith.Div, B: Literal { Range.Low: var per } } && per > 1 && per <= int.MaxValue ? (int)per : 0;
+        if (block > 0 && Linear(((Operate)blocks).A) is var (whole, past)) {
+            flow.Learn(new Term(stop, -block), -past, whole);
+        }
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
@@ -1146,6 +1152,9 @@ public sealed partial class Checker {
         var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
+        if (block > 0) {
+            flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
+        }
         var statements = Loop(body, result);
         flow = before;
         Retire(counter);
