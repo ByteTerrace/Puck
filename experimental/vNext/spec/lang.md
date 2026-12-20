@@ -225,6 +225,8 @@ Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` a
   `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has
   the bytes in the other order: `bswap(load(u32, p))` reads a big-endian word and `store(u32, p, bswap(x))` writes one.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
+- **A constant may be worked out:** `const half_slope: unit64 = turns_of(slope = 0.5)` calls a function of its own module, which the compiler runs. So a table holds what a formula says, and the
+  formula stands beside it: `const sine: [unit64; 12] = [for k in 0..12 { sine_term(k = k) }]` ([Angles](../src/std/angles.puck)). Such a function uses no floats, no other module and at most 4,194,304 steps.
 - A field removed from state leaves its name behind: `retired total`. A struct's members take `from` and `retired` too, since state
   holds them. State holds no pools or handles yet.
 - **Streams:** Give each generator its own field, as in `state { sea: stream wave: u32 = 0 }`.
@@ -648,8 +650,10 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
   there an access is proved.
 - **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, vector, view, enum or struct without an array; `return x` gives `x`.
-  Such a call stands in a `let`, `var` or assignment with `else`. To pass `none` on, write
-  `let x = until(r = &line, stop = 10) else { return none }`. Nothing else has that type.
+  Such a call stands in a `let`, `var` or assignment with `else`, in an `if let`, or in a `return` of a function that may have no answer either and passes it on. Nothing else has that type.
+- **If it is there:** `if let word = until(r = &line, stop = 32) { ... } else { ... }` runs its first block with the value, and only then. Accesses ask in it as before an `else`:
+  `if let x = v[i] { total = wrap(total + x) }`. `find(k = a) else find(k = b)` after a `let`, an assignment or a `return` takes the second where the first gives none, and works it out only then.
+  The last may be a plain value, `find(k = a) else 0`.
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
