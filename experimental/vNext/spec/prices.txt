@@ -5,10 +5,13 @@ Angles.sincos                14.3
 Angles.sincos_half           14.6
 Bits.above                   1.4
 Bits.between                 3.7
-Bits.ceil_power              1.7
+Bits.bit_length for u64      1.1
+Bits.ceil_power for u64      1.7
 Bits.fermat                  7.4
 Bits.gather2                 4.6
 Bits.gather3                 4.6
+Bits.low_mask for u64        1.4
+Bits.lowest_bit for u64      1.1
 Bits.reverse                 3.4
 Bits.spread2                 3.4
 Bits.spread3                 4.6
@@ -83,20 +86,20 @@ Places.point_in              32.9
 Places.point_out             31.7
 Places.way_in                30.9
 Places.way_out               27.4
-Presents.after               1.4
+Presents.after               3.1
 Presents.before              1.1
-Presents.half                1.1
-Presents.halves              2.0
-Presents.hold                14.3
-Presents.open                16.3
-Presents.pin                 36.6
-Presents.publish             10.3
-Presents.room                2.6
+Presents.half                2.6
+Presents.halves              4.0
+Presents.hold                18.6
+Presents.open                19.4
+Presents.pin                 40.3
+Presents.publish             14.9
+Presents.room                6.6
 Presents.unpin               6.0
-Primes.factor                66002031.1
-Primes.is_prime              3476.9
-Primes.next_prime            2689397.1
-Primes.nth                   14222568.3
+Primes.factor                65942135.7
+Primes.is_prime              3483.1
+Primes.next_prime            2723541.1
+Primes.nth                   14259999.1
 Rates.step                   12.0
 Rates.step2                  18.6
 Rates.step3                  25.4
@@ -152,6 +155,14 @@ Views.blank                  9.4 + 0.6 each
 Views.clear                  5.1 + 0.6 each
 Views.copy                   1.7 + 0.6 each
 Views.equal                  5.4 + 0.9 each
+Wholes.align_down for u64    6.9
+Wholes.align_up for u64      8.9
+Wholes.ceil_divide for i64   7.4
+Wholes.floor_divide for i64  7.4
+Wholes.floor_modulo for i64  6.9
+Wholes.gcd for u64           155.7
+Wholes.inverse for u64       9.7
+Wholes.lcm for u64           169.7
 Xxh3.begin                   4.0
 Xxh3.finish                  16.3 + 3.5 each
 Xxh3.hash                    19.1 + 3.5 each
