@@ -161,9 +161,9 @@ Zorder.level3                2.3
 Zorder.next2                 412.6
 Zorder.next3                 410.0
 world cells                  8810.0
-world court                  399.4
+world court                  400.0
 world marks                  7.7
 world moon                   58.6
-world shoal                  180.3
+world shoal                  177.7
 world slice                  18.6
 world stroll                 415.7
