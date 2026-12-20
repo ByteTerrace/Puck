@@ -34,7 +34,7 @@ options     = ""   (v1)
   bind by that hash and must match function order and signatures, permitted effects and cost bounds. Composition
   binds to the unique instanced implementation (`W012`), and mapping checks the interface hash (`PKM22`).
 
-Open: `puckc` does not fetch `/d/<build_key>`. Composing from cached outputs also needs state layouts and pass metadata.
+Composition also needs state layouts and pass metadata.
 
 ## 2. The plan's bytes
 
@@ -127,8 +127,6 @@ At tick `t` the node follows this order.
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
-Open: the node refuses ports and exports (`NOD01`). Publish sampled exports after the tick when supported.
-
 ## 5. Present fields
 
 Each field that a pass shows copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
@@ -151,18 +149,11 @@ Each op begins with a `u8` opcode and three zero bytes.
 
 Derive steps per block (`layout.md` §7). Emit any required `call` after that block's derived writes and handle
 clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
-Open: migrate the node arena. The stub reuses it in place (`abi.md` §6).
+For node arena reuse see [ABI §6](abi.md).
 
 ## 7. What compose refuses
-
-| Code | Text |
-|---|---|
-| `PLN02` | `magic is not PUCKPLN version 1; this is not a plan, or it is from a newer composer` |
-| `PLN04` | `rate {rate} does not divide 50400; choose a rate such as 30, 60 or 120` |
-| `PLN10` | `no migration from arena {from}; the predecessor was not given to compose, so recompose against the running plan` |
-
+Compose against the running predecessor. Without a migration from that arena the switch fails (`PLN10`).
 A truncated plan gives `PLN01` and noncanonical bytes give `PLN99`. An invalid code index or cycle gives `PLN06`.
-Open: reserved codes `PLN12` (unbound import), `PLN13` (wrong interface), `PLN14` (duplicate export) and `PLN15` (port type mismatch) are not emitted.
 
 ## Example of a build key
 
