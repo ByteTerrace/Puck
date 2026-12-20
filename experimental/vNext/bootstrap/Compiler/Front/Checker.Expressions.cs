@@ -297,7 +297,7 @@ public sealed partial class Checker {
             }
             return Ty.Unknown;
         }
-        if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32)) {
+        if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32) && (otherwise is null || otherwise.Pir?.Kind == c.Kind)) {
             Error("T039", at.Span, $"nothing that {at.Text} meets says its type; write that around it, as {c.Name}({at.Text})", Replace(at.Span, $"{c.Name}({at.Text})"));
             return new Ty.Plain(PType.Of(c.Kind));
         }
