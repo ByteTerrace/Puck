@@ -4,9 +4,9 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// What PIR's GPU subset means (spec/pir.md §3), one May a lane. Whole numbers are the reference interpreter's own arithmetic
-// (Interpreter.Evaluate), so the two back ends answer to one reference; floats are what Vulkan promises of them.
-// Where a condition is open, both ways are taken and what they agree on is kept.
+// Reference interpreter for PIR's GPU subset (spec/pir.md §3), returning one May interval per lane.
+// Integer operations reuse Interpreter.Evaluate so CPU and GPU back ends share one reference; floating-point
+// operations use Vulkan's precision intervals. Unknown branch conditions merge both paths.
 public sealed class GpuMeaning(Module module) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
 
@@ -17,7 +17,7 @@ public sealed class GpuMeaning(Module module) {
         return Region(f.Body.Body, env);
     }
 
-    // Runs a region's instructions and gives what its terminator does; a next with a condition gives it last.
+    // Return terminator values, appending a next instruction's continue condition only when present.
     May[][] Region(Seq<Instr> body, Dictionary<string, May[]> env) {
         foreach (var i in body) {
             switch (i) {
@@ -84,7 +84,7 @@ public sealed class GpuMeaning(Module module) {
             }
             case Loop l: {
                 var carried = l.Inits.Select(V).ToArray();
-                May[][]? left = null;  // what it may have ended with already, where a condition was open
+                May[][]? left = null;  // accumulated exit values from iterations with unknown continue conditions
                 var ended = false;
                 for (long iteration = 0; iteration < l.Bound && !ended; iteration++) {
                     var inner = new Dictionary<string, May[]>(env, StringComparer.Ordinal);
@@ -111,7 +111,7 @@ public sealed class GpuMeaning(Module module) {
 
     static May[] Whole(Instr i, Func<Value, BigInteger[]> operand) => [.. Interpreter.Evaluate(i, operand)[0].Select(May.Of)];
 
-    // The instruction on one lane of its operands.
+    // Projects a vector instruction to its scalar element types for lane-wise evaluation.
     static Instr Lane(Instr i) {
         static Value E(Value v) => v with { Type = v.Type.Element };
         return i switch {

@@ -15,7 +15,7 @@ never block admission.
 ```
 u64  cpu declared        u64  cpu need          (§3)
 u64  gpu declared        u64  gpu need          (§4)
-u64  tick time           sum of scheduled instances' worst-path picoseconds
+u64  tick time           sum of scheduled module instances’ worst-path picoseconds
 u64  frame ops           CPU frame-program recording operations
 u64  stack bytes         deepest proved entry-point stack (sizes worker stacks)
 u64  bake declared
@@ -28,15 +28,21 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entry's state declares `worlds: [T; N]`,
 `N` equals `max worlds` (`W011`). World plans with node limits or pools are refused (`BUD06`).
 
-**Tick time.** The [Deck model](../bootstrap/Compiler/X64/Zen2.cs)
-estimates [worst-path time](../bootstrap/Compiler/Products/Cost.cs) at
-2/7 ns per cycle with L1 hits and predicted branches. Follow the plan's
-bindings and use the caller's view length or the loop bound. Charge
-foreign and indirect calls for the call alone. Saturate at `u64.MAX`.
+**Estimated tick time.** The [Deck model](../bootstrap/Compiler/X64/Zen2.cs)
+charges 2/7 ns per cycle on the [worst path](../bootstrap/Compiler/Products/Cost.cs)
+with L1 hits. Of 100 [choices by data](pir.md#3-instructions-and-the-text-form),
+30 are guessed wrong; every other branch is predicted. Follow plan bindings. Use the
+caller’s view length or the iteration limit. Charge foreign and indirect
+calls for the call alone. Saturate at `u64.MAX`.
 
-Run `puckc prices` to compare with [the last landing](prices.txt). How far each function is
-from the best known way, and why, stands in [best.txt](best.txt).
-Only the landing updates it with `puckc prices --keep`.
+`puckc prices` and `puckc ask` say first what code usually takes, then this longest time.
+The usual time leaves out code that seldom runs, such as the end of a type or the second word
+of a sum, and takes each quotient as wide as most of its kind.
+It still follows both branches of a program's choice and runs a loop to its iteration limit.
+
+`puckc prices` compares the usual times with [prices.txt](prices.txt), and the longest where only that moved.
+Only the landing updates that file with `puckc prices --keep`.
+See [best.txt](best.txt) for per-function comparisons.
 
 **Frame operations.** Count five per pass (begin, bind, push, draw, end).
 
@@ -46,7 +52,7 @@ indirect calls 8 MiB to allow for driver compilation.
 
 ## 3. The CPU need
 
-For plan `B` composed against predecessors `P` (`spec/plan.md` §6):
+For plan `B` composed against predecessors `P` ([migration programs](plan.md#6-migration-programs)):
 
 ```
 cpu need(B)      = max over A in P ∪ {none} of (arena(A) + slots(A) + beside(A, B))
@@ -64,15 +70,14 @@ max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (event ports) + 2 + Σ seats (4 + comm
                  + 2 + 10 × (outbound event ports)
 ```
 
-Here `P_X` is the present payload size. A ticks until the switch. If B's ring and environments fit in A's allocation,
-B takes it over at the switch. Otherwise both allocations must stand together.
+`P_X` is the present payload size. A ticks until the switch. B reuses
+A’s ring and environments if they fit. Otherwise reserve both.
 
 ## 4. The GPU need and the driver's check
 
-For each of two frames in flight reserve the [present slot](layout.md#10-present-blocks-and-snapshot-tags)
-without its 64-byte header. Allow a second program during replacement.
-GPU need is `4 × round(round(P, 8) + P, 64)`, zero if nothing is shown.
-The swapchain counts as outside memory.
+Reserve `4 × round(round(P, 8) + P, 64)` bytes for two frames in flight
+and two programs during replacement. This excludes [slot headers](layout.md#10-present-blocks-and-snapshot-tags)
+and the swapchain. See [pipeline checks](frame.md#2-the-gpu-subset).
 
 ## 5. Node pools and admission
 

@@ -12,7 +12,7 @@ public static partial class StubLaws {
     internal static void Install(string root, Plan node, Plan world) =>
         LocalPlayer.Install(root, node, world, new InstallRecord { Active = Digest.Of("the active stub"u8) });
 
-    // 'puck run <store> --play slice' with these options, until the node says the recording is played: its tick lines of the world, and the first of what else it said.
+    // Collects this world's tick lines and up to 8 other lines. Stops at playback completion, EOF or 20 s without a line.
     internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
         using var p = Start(Linked.Value, ["run", root, "--play", "slice", .. options]);
         List<string> ticks = [], others = [];
@@ -31,7 +31,7 @@ public static partial class StubLaws {
         return (ticks, string.Join(" | ", others.Take(8)));
     }
 
-    // A store installed at the channel's head as it is now, with the server in its record and this machine's stub under stubs/.
+    // Seeds the store with the channel's objects, head and server address, and this machine's stub under stubs/.
     static string StoreAt(string name, TestChannel channel, (string Hex, byte[] Bytes) stub) {
         var store = Path.Combine(Fresh(name), "store");
         foreach (var b in channel.Objects) Put(store, b);
@@ -47,7 +47,7 @@ public static partial class StubLaws {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, stub.Bytes);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-    }    // Each step of the os module's that changes the disk, what it gives when the disk refuses it, and the paths it is given.
+    }    // Stub OS disk-mutating functions, their failure return values, and path argument bindings.
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
         ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path = path, to = null"), ("export fn open_over(path: ptr) -> u64 {", "over", "0", "path = path, to = null"),
         ("export fn write(file: u64, bytes: [u8]) -> bool {", "write", "false", "path = null, to = null"),
@@ -68,14 +68,14 @@ public static partial class StubLaws {
 
     static string OsText => File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
 
-    // The text with one place in it changed.
+    // Replaces one unique substring in text.
     static string Once(string text, string from, string to) {
-        Assert.Equal(2, text.Split(from).Length, $"'{from}' is in the module once");
+        Assert.Equal(2, text.Split(from).Length, $"expected '{from}' to appear exactly once in module");
         return text.Replace(from, to, StringComparison.Ordinal);
     }
 
-    // This machine's os module for a stub in the laws' own process: whoever's address is in the cell 'watcher' is asked before each of those calls, and answers
-    // 0 to go on, 1 for the disk to refuse it, 3 for half of a write. It hears what the stub says.
+    // Ask the watcher before the listed OS calls and stdout writes. Zero proceeds. Nonzero suppresses stdout
+    // as if written or fails the disk call. On write, 3 first attempts half the bytes (at most 1 MiB on Windows).
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
@@ -106,7 +106,7 @@ public static unsafe partial class NodeLaws {
         return new Boot(BootReason.Fresh, ordinal, 1, Release, Product.Plan.Hash, worlds);
     }
 
-    // Offers a world a plan, as the channel's poller does.
+    // Returns whether the scheduler accepted the offer for world index world. The switch can still fail.
     static bool Offer(NodeHost h, int world, Digest plan, ulong at) {
         Span<byte> bytes = stackalloc byte[64];
         plan.Bytes.CopyTo(bytes);
@@ -119,13 +119,13 @@ public static unsafe partial class NodeLaws {
 
     static Digest Running(NodeHost h, int world) => h.Digest($"worlds[{world}]/generations[{h.Number($"worlds[{world}]/current")}]/plan");
 
-    // A plan the world runs from a tick on, with its shape's constant.
+    // One plan generation in a replay, starting at tick From with acceleration Accel.
     internal sealed record Leg(ulong From, WorldProduct World, string Accel) {
-        // The number of ticks per turn at full stick to the right.
+        // Ticks per full turn at full right stick input.
         public int? TicksPerTurn { get; init; }
     }
 
-    // spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.
+    // Reference model of slice playback and migrations per spec/plan.md §4, §6 and spec/input.md §3.
     internal static List<Seen> Model(Digest world, Recording recording, params Leg[] legs) {
         var layouts = legs.SelectMany(l => l.World.Layouts).DistinctBy(l => l.Key).ToDictionary(l => l.Key, l => l.Value);
         var leg = legs[0];
@@ -170,9 +170,9 @@ public static unsafe partial class NodeLaws {
     }
 }
 
-// The slice (worlds/slice) and its edits, each composed after the first as a session does it.
+// Each slice edit compiles in a fresh Session seeded with the previous world.
 public static class Slices {
-    /// <summary>What the slice takes from its seat is a struct of std's.</summary>
+    /// <summary>Source module defining the input struct used by <c>worlds/slice</c>.</summary>
     public static Source Pads { get; } = Files.Read(Paths.Root, Path.Combine("src", "std", "pads.puck"));
     public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
 
@@ -182,38 +182,39 @@ public static class Slices {
     static Compiled Compile(string text, Compiled? prior = null) {
         var session = new Session();
         if (prior is not null) {
-            Assert.True(Text != text, "the edit changed the slice");
+            Assert.True(Text != text, "edit did not modify slice source");
             session.Accept(prior.Worlds.Single());
         }
         var c = session.Compile([new Source("slice.puck", text), Pads], true);
-        Assert.True(c.Succeeded, $"the slice composes:\n{string.Join("\n", c.Diagnostics)}");
+        Assert.True(c.Succeeded, $"slice failed to compose:\n{string.Join("\n", c.Diagnostics)}");
         return c;
     }
 }
 
 public static class MappedModules {
-    // Compile the node once.
+    // Compiles the full node once.
     public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
-    // The installed node with the same scheduler and a platform that never opens a display.
+    // Compiled node paired with a headless platform module that opens no display.
     public static Lazy<(Compiled Node, WorldProduct Product)> Headless { get; } = new(() => {
         var node = LocalPlayer.Node(Paths.Root, headless: true);
-        Assert.True(node.Succeeded, $"the node composes without a display:\n{string.Join("\n", node.Diagnostics)}");
+        Assert.True(node.Succeeded, $"headless node failed to compose:\n{string.Join("\n", node.Diagnostics)}");
         var product = node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"));
-        Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "its plan has the headless platform");
+        Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "headless node plan must include the Headless module image");
         return (node, product);
     });
-    // Every source under directories of vNext, named from its root.
+    // Loads all source files under the given directories relative to experimental/vNext.
     public static Source[] Sources(params string[] directories) =>
         [.. Files.Find(directories.Select(d => Path.Combine(Paths.Root, d))).Select(f => Files.Read(Paths.Root, f))];
 }
 
 public static class Slice {
-    // The world that a replay is of (spec/input.md §1): the test root's federation, no maker, the family 'slice', its nonce zero.
+    // Replay identity for worlds/slice (spec/input.md §1): test root federation, no maker, family 'slice', zero nonce.
     public static Identity Of { get; } = new(Digest.Of(Convert.FromHexString(Releases.Root)), default, "slice", new string('0', 32));
     public static Digest World { get; } = Of.World;
 
-    // shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
-    // every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).
+    // Reference fixed-point step for shape.tick: vel = vel * drag + dir * accel - clamp(vel, -unit, unit)
+    // With no input, one raw step of friction per tick brings velocity to rest.
+    // Round and saturate vel once, then clamp pos + vel to -1..=1.
     public static void Tick(Span<long> pos, Span<long> vel, long right, long down, string accel) {
         var f = Kind.Fixed64;
         var a = Fixed.Literal(f, accel);

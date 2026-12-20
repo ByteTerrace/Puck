@@ -1,8 +1,8 @@
-/// Choices made from a word that the caller draws, and words that belong to a place and a seed.
+/// Deterministic sampling helpers for caller-supplied random draws and seeded 2D/3D lattice hashes.
 module Chance
 
-// Jarzynski and Olano, PCG3D, "Hash Functions for GPU Rendering", 2020: a step of the generator of Numerical Recipes in each
-// lane, then the lanes into each other. Only the first lane of the last round contributes to X.
+// PCG3D (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020). Each lane takes one Numerical Recipes
+// LCG step before mixing. Only the first update of the last round contributes to x.
 const factor: u32 = 1664525
 const summand: u32 = 1013904223
 fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
@@ -18,7 +18,7 @@ fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
   return wrap(x + y * z)
 }
 
-// Four at once.
+// Vectorized 4-wide PCG3D hash.
 fn pcg3d_four(a: u32x4, b: u32x4, c: u32x4) -> u32x4 {
   var x = wrap(a * factor + summand)
   var y = wrap(b * factor + summand)
@@ -32,7 +32,7 @@ fn pcg3d_four(a: u32x4, b: u32x4, c: u32x4) -> u32x4 {
   return wrap(x + y * z)
 }
 
-/// Scales a uniform draw into n buckets with counts differing by at most one.
+/// Scales `draw` into `0..n`. Across all draws the bucket counts differ by at most one.
 export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return u32((u64(draw) * u64(n)) >> 32) }
 
 example {
@@ -40,11 +40,10 @@ example {
   below(draw = 0, n = 7) == 0
 }
 
-// Lemire's multiply-high scaling without rejection, with at most one word of imbalance between buckets.
-/// Chooses an integer from low inclusive to high exclusive, giving low for an empty interval.
+// Lemire's multiply-high scaling without rejection; bucket counts differ by at most 1.
+/// Scales `draw` into `low..high` with bucket counts differing by at most one. Returns `low` if `high <= low`.
 export fn between(draw: u32, low: i32, high: i32) -> i32 {
-  if high <= low { return low }
-  let width = wrap(u32(high - low))
+  let width = if high <= low then 0 else wrap(u32(high - low))
   let offset = (u64(draw) * u64(width)) >> 32
   return wrap(low + i32(offset))
 }
@@ -62,7 +61,7 @@ example {
 const sixteen_bits: fixed64 = 65536  // 2^16
 
 // Inverse transform for a Bernoulli draw. The high 16 bits cover every Q48.16 fraction equally often.
-/// Succeeds with probability p for a uniform draw, clamping p to the unit interval.
+/// Returns `true` with probability `p` (effectively clamped to `0..=1`) for a uniform `draw`.
 export fn chance(draw: u32, p: fixed64) -> bool {
   return fixed64(draw >> 16) < p * sixteen_bits
 }
@@ -73,8 +72,7 @@ example {
   chance(draw = 0xFFFFFFFF, p = 1)
 }
 
-// What tells the axes apart: the part of 2^32 that the golden ratio cuts off, which neighbours in Fibonacci's row near, and a prime
-// of xxHash.
+// Axis salts: 2^32 / phi (computed from Fibonacci ratios) and an xxHash prime.
 fn golden() -> u32 {
   var a: u128 = 1
   var b: u128 = 1
@@ -88,7 +86,7 @@ fn golden() -> u32 {
 const y_salt: u32 = golden()
 const z_salt: u32 = 0x85EBCA77
 
-/// Hashes a three-dimensional lattice point using the axis salts of Puck's terrain noise.
+/// Returns a deterministic `u32` hash for 3D lattice point (`x`, `y`, `z`) and `seed`.
 export fn hash3(seed: u32, x: i32, y: i32, z: i32) -> u32 {
   return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ seed ^ y_salt, c = wrap(u32(z)) ^ seed ^ z_salt)
 }
@@ -98,17 +96,17 @@ example {
   hash3(seed = 3, x = -1, y = 2, z = 4) == 316431373
 }
 
-/// The same for four lattice points, whose coordinates are given as words.
+/// Returns deterministic `u32` hashes for four 3D lattice points (`x`, `y`, `z` as `u32x4`) and `seed`.
 export fn hash3_four(seed: u32, x: u32x4, y: u32x4, z: u32x4) -> u32x4 {
   return pcg3d_four(a = x ^ seed, b = y ^ (seed ^ y_salt), c = z ^ (seed ^ z_salt))
 }
 
-/// Gives the same unsigned word at a two-dimensional lattice point for each visit with this seed.
+/// Returns a deterministic `u32` hash for 2D lattice point (`x`, `y`) and `seed`.
 export fn hash2(seed: u32, x: i32, y: i32) -> u32 {
   return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = seed)
 }
 
-/// The same for four lattice points, whose coordinates are given as words.
+/// Returns deterministic `u32` hashes for four 2D lattice points (`x`, `y` as `u32x4`) and `seed`.
 export fn hash2_four(seed: u32, x: u32x4, y: u32x4) -> u32x4 {
   return pcg3d_four(a = x, b = y, c = (seed, seed, seed, seed))
 }

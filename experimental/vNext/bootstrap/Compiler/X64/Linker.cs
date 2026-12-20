@@ -10,6 +10,7 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
     /// <summary>Imported Puck callees mapped to maximum stack bytes already in use at the call.</summary>
     public IReadOnlyDictionary<External, ulong> Outside { get; init; } = new Dictionary<External, ulong>();
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
+    public Hints Hints { get; init; } = Hints.None;
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
 
@@ -142,7 +143,7 @@ public static class Linker {
             }
             offsets.Add(name, text.Count);
             fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Lines = code.Lines });
+            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Hints = code.Hints, Lines = code.Lines });
             text.AddRange(code.Code);
         }
         // Intra-section function relocations are final once placed because sender and target move together.

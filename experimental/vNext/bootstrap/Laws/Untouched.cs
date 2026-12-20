@@ -2,28 +2,28 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-// A page of memory that says whether anything has read or written it. The system gives a process's memory its pages when they are first
-// reached, and tells which have one: so code that reaches here leaves a trace and no fault, and the law can name it.
+// An ordinary readable, writable page used to detect unexpected loads or stores in dead branches.
+// Residency is evidence of access. An access followed by eviction can go unnoticed.
 public sealed unsafe partial class Untouched : IDisposable {
     const int Page = 4096;
 
     public nint At { get; private set; } = Native.Memory.Allocate(Page);
 
-    // Whether something has reached the page since it was made.
+    // Check current residency via the Windows working set or Linux mincore.
     public bool IsReached {
         get {
             if (OperatingSystem.IsWindows()) {
                 var one = new WorkingSet { Address = At };
-                Assert.True(K32QueryWorkingSetEx(-1, &one, (uint)sizeof(WorkingSet)) != 0, "Windows says which pages are in memory");
+                Assert.True(K32QueryWorkingSetEx(-1, &one, (uint)sizeof(WorkingSet)) != 0, "K32QueryWorkingSetEx failed");
                 return (one.Attributes & 1) != 0;
             }
             byte there;
-            Assert.Equal(0, mincore(At, Page, &there), "Linux says which pages are in memory");
+            Assert.Equal(0, mincore(At, Page, &there), "mincore failed");
             return (there & 1) != 0;
         }
     }
 
-    // Another page that nothing has reached.
+    // Replaces the current page with a fresh untouched allocation.
     public void Renew() {
         Dispose();
         At = Native.Memory.Allocate(Page);

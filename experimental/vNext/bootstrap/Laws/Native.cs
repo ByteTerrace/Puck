@@ -5,8 +5,8 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Emitted code, mapped and called: text RX, tables R, and the slots and cells an image or executable would have. A
-// function is entered through the compiler's own inbound thunk for this platform, so each call also tests one.
+// Map emitted x86-64 code (text RX, tables R), binding slots and data cells until Dispose.
+// Call uses a generated platform thunk. Puck enters the function body through a shared trampoline.
 public sealed unsafe partial class Native : IDisposable {
     public static Convention Platform => OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
 
@@ -14,7 +14,6 @@ public sealed unsafe partial class Native : IDisposable {
     public nint Base { get; }
     public MachineCode Code { get; }
     readonly int slots;
-    // How many arguments each function takes.
     readonly IReadOnlyDictionary<string, int> takes;
 
     static Dictionary<string, int> Takes(Module module) => module.Functions.ToDictionary(f => f.Name, f => f.Params.Count, StringComparer.Ordinal);
@@ -43,7 +42,7 @@ public sealed unsafe partial class Native : IDisposable {
         if (slots > tables) Memory.Protect(Base + tables, (nuint)(slots - tables), false);
     }
 
-    // Compiles and maps a module whose named functions this platform's C# will call, or code of the convention given.
+    // Compiles and maps a module, generating inbound thunks for the functions listed in called.
     public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
         var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
         return new Native(Takes(module), Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true), imports ?? new Dictionary<string, nint>());
@@ -55,7 +54,7 @@ public sealed unsafe partial class Native : IDisposable {
         return Load(module, called, imports);
     }
 
-    // Link once, map a fresh set of cells for each node.
+    // Links modules once and returns a factory that maps a fresh set of data cells per instance.
     public static Func<Native> Linked(IReadOnlyList<Module> modules, string[] roots) {
         var whole = Linker.Merge(modules);
         var code = Linker.Compile(whole, roots, true);
@@ -63,7 +62,7 @@ public sealed unsafe partial class Native : IDisposable {
         return () => new Native(takes, code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
     }
 
-    // Links modules as puckc link does, calls inlined, and maps them so that this platform's C# can call the first module's named functions.
+    // Links and inlines modules as puckc link does, exposing the listed functions via inbound thunks.
     public static Native Enter(IReadOnlyList<Module> modules, string[] called) {
         var whole = Compiler.Inliner.Run(Linker.Merge(modules), called);
         return Load(whole, called);
@@ -71,7 +70,6 @@ public sealed unsafe partial class Native : IDisposable {
 
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
     public nint Body(string function) => Base + Code.Function(function).Offset;
-    // The address of a cell.
     public nint Cell(string name) => Base + slots + ((8 * Code.Imports.Count + 63) / 64 * 64) + (64 * Code.Cells.ToList().IndexOf(name));
 
     public long Call(string function, params long[] a) {
@@ -79,12 +77,12 @@ public sealed unsafe partial class Native : IDisposable {
         return Call(Entry(function), a);
     }
 
-    // Calls a function that has no thunk for this platform's convention, by Puck's own.
+    // Calls a function directly using Puck's calling convention instead of an inbound thunk.
     public ulong Puck(string function, params long[] a) {
         Laws.Enter.Fits(function, takes[function], a.Length);
         return Laws.Enter.Puck(Body(function), a);
     }
-    // Calls through the platform's convention; every argument is passed as 64 bits.
+    // Call through the platform ABI with up to eleven 64-bit arguments.
     public static long Call(nint f, long[] a) => a.Length switch {
         0 => ((delegate* unmanaged<long>)f)(),
         1 => ((delegate* unmanaged<long, long>)f)(a[0]),
@@ -112,7 +110,7 @@ public sealed unsafe partial class Native : IDisposable {
     public static partial class Memory {
         public static nint Allocate(nuint size) {
             var p = OperatingSystem.IsWindows() ? VirtualAlloc(0, size, 0x3000, 0x04) : mmap(0, size, 3, 0x22, -1, 0);
-            Assert.True(p != 0 && p != -1, "the code could not be given memory");
+            Assert.True(p != 0 && p != -1, "failed to allocate memory for native code");
             return p;
         }
 
@@ -120,7 +118,7 @@ public sealed unsafe partial class Native : IDisposable {
             var ok = OperatingSystem.IsWindows()
                 ? VirtualProtect(at, size, executable ? 0x20u : 0x02u, out _) != 0
                 : mprotect(at, size, executable ? 5 : 1) == 0;
-            Assert.True(ok, "the code could not be protected");
+            Assert.True(ok, "failed to set memory protection for native code");
         }
 
         public static void Free(nint at, nuint size) {

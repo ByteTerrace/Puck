@@ -3,12 +3,21 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
+/// <summary>Byte offsets that <see cref="Cost"/> needs to estimate a function's time.</summary>
+/// <param name="Guessed">Branches that the program's own data decides, so that the processor may mispredict them.</param>
+/// <param name="Seldom">Starts of code that seldom runs.</param>
+/// <param name="Quotients">Divisions, each with the usual size of its quotient in bits.</param>
+public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Quotients) {
+    public static readonly Hints None = new([], [], []);
+}
+
 /// <summary>Emitted function code, unresolved relocations, Windows unwind data (<see langword="null"/> for frameless leaves), and frame size.</summary>
 public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
     /// <summary>Offsets of <c>ret</c> instructions after frame teardown, used by unwinders past the prologue.</summary>
     public IReadOnlyList<int> Epilogues { get; init; } = [];
     /// <summary>Loop-entry byte offsets and iteration limits, with <c>ulong.MaxValue</c> for unbounded loops.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
+    public Hints Hints { get; init; } = Hints.None;
     /// <summary>Required function alignment in bytes (64 when a short loop must fit one cache line, otherwise 16).</summary>
     public int Line { get; init; } = 16;
     /// <summary>Maps byte offsets in the function to statement starts in UTF-16 code units.</summary>
@@ -289,7 +298,7 @@ public sealed partial class Emitter {
                 }
             } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump, Number: var there } && (Follows(j, o.Number) || a.Bound(labels[there]))) {
                 // Branch directly to `there` when true. Keep a second jump if the false target does not follow.
-                a.Jump(Compared(now = o), labels[there]);
+                a.Jump(Compared(now = o), labels[there], o.Guessed);
                 if (!Follows(j, o.Number)) {
                     a.Jump(labels[o.Number]);
                 }
@@ -298,12 +307,13 @@ public sealed partial class Emitter {
                 One(o);
             }
         }
+        a.Seldom = true;
         foreach (var c in cold) {
             c();
         }
         var (code, fixups, place) = a.Finish();
         return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
-            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
+            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Hints = a.Hints, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
         };
     }
 
@@ -511,7 +521,7 @@ public sealed partial class Emitter {
                 if (o.Loops) {
                     a.Align();
                 }
-                a.Bind(labels[o.Number], o.Turns);
+                a.Bind(labels[o.Number], o.Turns, o.Seldom);
                 break;
             case Code.JumpUnless:
                 JumpUnless(o);
@@ -1142,7 +1152,7 @@ public sealed partial class Emitter {
     // For 2^31 <= sqrt(n) < MAX, estimate error < 2 + sqrt(n)*2^-49, so Newton excess (g - sqrt(n))^2/(2g) < 1/2;
     // rounding the mean half-up gives nearest or nearest + 1.
     void Newton() {
-        a.Divide(R11, false);
+        a.Divide(R11, false, Zen2.WholeQuotient + Fixed.FractionBits);
         a.Address(R11, new Mem(Rax, 1, R11));
         a.Shifted(Shift.Right, R11, 1);
     }
@@ -1395,7 +1405,7 @@ public sealed partial class Emitter {
             a.Arith(Alu.Cmp, Rdx, R11);
             a.Jump(Cc.AboveEqual, over);               // Quotient >= 2^64 would trap div; saturate instead.
         }
-        a.Divide(R11, false);
+        a.Divide(R11, false, bits);
         if (!narrow) {
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, over);
@@ -1733,20 +1743,20 @@ public sealed partial class Emitter {
     void JumpUnless(Operation o) {
         var label = labels[o.Number];
         if (o.Kind != Kind.Float32) {
-            a.Jump(Not(Compared(o)), label);
+            a.Jump(Not(Compared(o)), label, o.Guessed);
             return;
         }
         var c = FloatCompared(o);
         if (o.Cmp == Cmp.Eq) {
             a.Jump(Cc.Parity, label);
-            a.Jump(Cc.NotEqual, label);
+            a.Jump(Cc.NotEqual, label, o.Guessed);
         } else if (o.Cmp == Cmp.Ne) {
             var differs = a.NewLabel();
             a.Jump(Cc.Parity, differs);
-            a.Jump(Cc.Equal, label);
+            a.Jump(Cc.Equal, label, o.Guessed);
             a.Bind(differs);
         } else {
-            a.Jump(Not(c), label);
+            a.Jump(Not(c), label, o.Guessed);
         }
     }
 

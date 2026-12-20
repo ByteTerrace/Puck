@@ -4,16 +4,17 @@ using Binding = Puck.Pir.Binding;
 
 namespace Puck.SpirV;
 
-/// <summary>An entry's interface after lowering: its stage, inputs, outputs, push block and workgroup size.</summary>
+/// <summary>Captures the lowered shader entry interface: stage, inputs, outputs, optional push block, and compute workgroup size.</summary>
 public sealed record EntryInterface(Stage Stage, IReadOnlyList<(Binding Binding, PType Type)> Inputs, IReadOnlyList<(Binding Binding, PType Type)> Outputs, PushBlock? Push, IReadOnlyList<int> LocalSize);
 
 /// <summary>
-/// Lowers one verified PIR stage entry to a structured <see cref="Cfg"/> (spec/pir.md §6): regions become blocks,
-/// region parameters φs, <c>if</c> a selection construct, <c>loop</c> a loop construct whose continue target tests
-/// whether the next index is below the bound and the <c>while</c> holds, and every call is inlined (choice 17; spec/frame.md §2). It refuses what the GPU
-/// subset forbids and the verifier does not ask (<c>PIR11</c>): saturating integer arithmetic and <c>float16</c>, which v1 does not lower.
-/// That a divisor is not zero and a count of places below 32, without which SPIR-V gives no answer, the verifier has seen proved.
+/// Lowers a verified PIR shader stage entry into a structured <see cref="Cfg"/>, inlining all helper calls.
 /// </summary>
+/// <remarks>
+/// Regions become basic blocks, parameters become phi nodes, <c>if</c> becomes a selection construct, and <c>loop</c>
+/// checks the iteration limit capped at 2^32 - 1 and any <c>while</c> condition in its continue block. Rejects saturating integer arithmetic
+/// and <c>float16</c> with <c>PIR11</c>.
+/// </remarks>
 sealed class Lowering {
     readonly Cfg cfg = new();
     readonly Dictionary<string, Function> functions;
@@ -36,7 +37,7 @@ sealed class Lowering {
             l.push, [.. entry.LocalSize]);
         foreach (var t in iface.Inputs.Select(x => x.Type).Concat(iface.Outputs.Select(x => x.Type)).Concat(l.push?.Members.Select(m => m.Type) ?? [])) {
             l.Subset(t, "an interface or push value");
-            Require.That(t.Kind != Kind.Bool, "PIR11", $"@{entry.Name}: a bool cannot cross a shader interface or sit in a push block (SPIR-V gives bool no size); pass a u32");
+            Require.That(t.Kind != Kind.Bool, "PIR11", $"Function @{entry.Name}: `bool` cannot cross a shader interface or push block (SPIR-V assigns no layout size to `bool`). Pass a `u32` instead.");
         }
         var env = new Dictionary<string, Val>(StringComparer.Ordinal);
         for (var i = 0; i < entry.Params.Count; i++) {
@@ -53,9 +54,9 @@ sealed class Lowering {
     }
 
     void Subset(PType t, string what) =>
-        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"@{entry.Name}: {what} is {t}; the GPU back end lowers bool, i32, u32 and float32 and their vectors (float16 is a door: it needs the Float16 capability and a device feature)");
+        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"Function @{entry.Name}: {what} has type {t}; GPU lowering supports only `bool`, `i32`, `u32`, `float32`, and their vectors (`float16` is not supported).");
 
-    /// <summary>Lowers a region's instructions in <see cref="current"/>; returns the values its terminator gives.</summary>
+    /// <summary>Lowers a region's instructions into <see cref="current"/> and returns the values supplied to its terminator.</summary>
     List<Val> Body(Seq<Instr> body, Dictionary<string, Val> env, Function f) {
         foreach (var instr in body) {
             foreach (var d in instr.Defines) {
@@ -73,7 +74,7 @@ sealed class Lowering {
                     break;
             }
         }
-        throw new BackEndDefect($"@{f.Name}: a region ended without its terminator; the verifier should have refused it");
+        throw new BackEndDefect($"Internal error in `@{f.Name}`. A verified region has no terminator");
     }
 
     Val Emit(PType type, ushort op, params Val[] args) {
@@ -91,7 +92,7 @@ sealed class Lowering {
     Val Min(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMin : x.Type.IsSigned ? Glsl450.SMin : Glsl450.UMin, x, y);
     Val Max(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMax : x.Type.IsSigned ? Glsl450.SMax : Glsl450.UMax, x, y);
 
-    /// <summary>A vector of <paramref name="lanes"/> copies of a scalar: a constant composite when it is constant.</summary>
+    /// <summary>Broadcasts scalar <paramref name="s"/> into a vector of <paramref name="lanes"/> elements (constant composite when <paramref name="s"/> is constant).</summary>
     Val Splat(Val s, int lanes) {
         var t = PType.Vec(s.Type.Kind, lanes);
         if (s.IsConstant) {
@@ -111,14 +112,14 @@ sealed class Lowering {
 
     Val U32(uint v) => cfg.Constant(PType.U32, [v]);
 
-    /// <summary>SPIR-V has no rotate, and a shift by the width is undefined there, so both counts are kept below it.</summary>
+    /// <summary>Emits a 32-bit rotate using shifts masked to <c>0..=31</c> because SPIR-V has no rotate op and shift counts &gt;= 32 are undefined.</summary>
     Val Rotate(Val x, Val n, bool right) {
         var (by, back) = n.IsConstant ? (U32((uint)n.Lanes![0] & 31), U32((32 - ((uint)n.Lanes[0] & 31)) & 31))
             : (Emit(PType.U32, Ops.BitwiseAnd, n, U32(31)), Emit(PType.U32, Ops.BitwiseAnd, Emit(PType.U32, Ops.ISub, U32(0), n), U32(31)));
         return Emit(PType.U32, Ops.BitwiseOr, Emit(PType.U32, right ? Ops.ShiftRightLogical : Ops.ShiftLeftLogical, x, by), Emit(PType.U32, right ? Ops.ShiftLeftLogical : Ops.ShiftRightLogical, x, back));
     }
 
-    /// <summary>The outer bytes by one rotate and the inner by another: x turned left by 8 has bytes 3 and 1 in place, and by 24 bytes 2 and 0.</summary>
+    /// <summary>Reverses the bytes of a <c>u32</c>: rotating left by 8 aligns bytes 3 and 1, and rotating left by 24 aligns bytes 2 and 0.</summary>
     Val SwapBytes(Val x) => Emit(PType.U32, Ops.BitwiseOr,
         Emit(PType.U32, Ops.BitwiseAnd, Rotate(x, U32(8), false), U32(0x00FF00FF)), Emit(PType.U32, Ops.BitwiseAnd, Rotate(x, U32(24), false), U32(0xFF00FF00)));
 
@@ -139,14 +140,14 @@ sealed class Lowering {
                     by = Divisor(by, proved[(f, b.B.Name)], $"{where}: {b.Result}");
                 }
                 var (x, y) = Broadcast(Get(b.A), by);
-                Require.That(b.Mode != Mode.Sat, "PIR11", $"{where}: {b.Result} = {b.Op.ToString().ToLowerInvariant()}.sat has no GPU lowering in v1; prove the result in range and write it plain, or .wrap");
+                Require.That(b.Mode != Mode.Sat, "PIR11", $"Function @{f.Name}: saturating `{b.Op.ToString().ToLowerInvariant()}.sat` ({b.Result}) has no GPU lowering. Prove the range or use `.wrap`.");
                 env[b.Result.Name] = b.Op switch {
                     Arith.Add => Emit(t, e.IsFloat ? Ops.FAdd : Ops.IAdd, x, y),
                     Arith.Sub => Emit(t, e.IsFloat ? Ops.FSub : Ops.ISub, x, y),
                     Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
                     Arith.Div => Emit(t, e.IsFloat ? Ops.FDiv : e.IsSigned ? Ops.SDiv : Ops.UDiv, x, y),
                     Arith.Rem when e.Kind == Kind.U32 => Emit(t, Ops.UMod, x, y),
-                    Arith.Rem => Emit(t, Ops.Bitcast, Emit(Unsigned(x).Type, Ops.UMod, Unsigned(x), Unsigned(y))),  // neither is below zero (PIR11)
+                    Arith.Rem => Emit(t, Ops.Bitcast, Emit(Unsigned(x).Type, Ops.UMod, Unsigned(x), Unsigned(y))),  // Operands are proved non-negative (PIR11).
                     Arith.Min => Min(x, y),
                     Arith.Max => Max(x, y),
                     Arith.And => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalAnd : Ops.BitwiseAnd, x, y),
@@ -155,7 +156,7 @@ sealed class Lowering {
                     Arith.Shl => Emit(t, Ops.ShiftLeftLogical, x, y),
                     Arith.Rotl or Arith.Rotr => Rotate(x, y, b.Op == Arith.Rotr),
                     Arith.Shr => Emit(t, e.IsSigned ? Ops.ShiftRightArithmetic : Ops.ShiftRightLogical, x, y),
-                    _ => throw new BackEndDefect($"{where}: no lowering for {b.Op}"),
+                    _ => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{b.Op}`"),
                 };
                 break;
             }
@@ -169,10 +170,10 @@ sealed class Lowering {
                     UnaryOp.Not => Emit(u.Result.Type, e.Kind == Kind.Bool ? Ops.LogicalNot : Ops.Not, a),
                     UnaryOp.Bswap => SwapBytes(a),
                     UnaryOp.Popcount => Emit(u.Result.Type, Ops.BitCount, a),
-                    // Both find no one in zero and say -1, which is 2^32 - 1 here: 31 less that is 32, and so is the lesser of it and 32.
+                    // The zero sentinel -1 is UINT_MAX. Both 31 - UINT_MAX (wrapping) and unsigned min(UINT_MAX, 32) give 32.
                     UnaryOp.Lzcnt => Emit(u.Result.Type, Ops.ISub, U32(31), Ext(u.Result.Type, Glsl450.FindUMsb, a)),
                     UnaryOp.Tzcnt => Min(Ext(u.Result.Type, Glsl450.FindILsb, a), U32(32)),
-                    _ => throw new BackEndDefect($"{where}: no lowering for {u.Op}"),
+                    _ => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{u.Op}`"),
                 };
                 break;
             }
@@ -185,7 +186,7 @@ sealed class Lowering {
                     : t.IsSigned
                     ? c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.SLessThan, Cmp.Le => Ops.SLessThanEqual, Cmp.Gt => Ops.SGreaterThan, _ => Ops.SGreaterThanEqual }
                     : c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.ULessThan, Cmp.Le => Ops.ULessThanEqual, Cmp.Gt => Ops.UGreaterThan, _ => Ops.UGreaterThanEqual };
-                Require.That(op != 0, "PIR11", $"{where}: {c.Result} orders two bools; bools compare by eq and ne only");
+                Require.That(op != 0, "PIR11", $"Function @{f.Name}: ordering comparison on `bool` ({c.Result}) is unsupported; use `eq` or `ne`.");
                 env[c.Result.Name] = Emit(PType.Bool, op, Get(c.A), Get(c.B));
                 break;
             }
@@ -193,7 +194,7 @@ sealed class Lowering {
                 env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
                 break;
             case Shade { Op: ShadeOp.Floor or ShadeOp.Nearest } s: {
-                // A float past the integers has no meaning to OpConvertFTo*, so it is first held to the last that fits; NaN goes to the least.
+                // OpConvertFTo* needs an in-range operand. NClamp maps NaN to the lower end and caps at the last float32 that fits.
                 var (type, to) = (s.Args[0].Type, s.Result.Type);
                 Val Every(float v) => cfg.Constant(type, [.. Enumerable.Repeat((ulong)BitConverter.SingleToUInt32Bits(v), type.Lanes)]);
                 var whole = Ext(type, s.Op == ShadeOp.Floor ? Glsl450.Floor : Glsl450.RoundEven, Get(s.Args[0]));
@@ -243,7 +244,7 @@ sealed class Lowering {
                 break;
             }
             case Call c: {
-                // inlined: the callee's body runs here with its parameters bound to the arguments
+                // Inline callee body directly with parameters bound to argument values.
                 var g = functions[c.Callee];
                 var inner = new Dictionary<string, Val>(StringComparer.Ordinal);
                 for (var i = 0; i < g.Params.Count; i++) {
@@ -266,19 +267,19 @@ sealed class Lowering {
                 LowerLoop(l, env, f);
                 break;
             default:
-                throw new Refusal("PIR11", $"{where}: {instr.GetType().Name.ToLowerInvariant()} has no GPU lowering; gpu code has no CPU memory");
+                throw new Refusal("PIR11", $"Function @{f.Name}: `{instr.GetType().Name.ToLowerInvariant()}` has no GPU lowering.");
         }
     }
 
-    /// <summary>What was proved of each value, by its function and name: the same wherever the function is inlined.</summary>
+    /// <summary>Records the <see cref="Prove"/> instruction for each value name per function, preserved across inlining.</summary>
     readonly Dictionary<(Function, string), Prove> proved = [];
 
     Val Every(PType type, int lane) => cfg.Constant(type, [.. Enumerable.Repeat((ulong)(uint)lane, type.Lanes)]);
     Val Unsigned(Val v) => v.Type with { Kind = Kind.U32 } is var t && v.IsConstant ? cfg.Constant(t, v.Lanes!) : Emit(t, Ops.Bitcast, v);
 
-    /// <summary>A divisor with what is proved of it said in the code, where <see cref="GpuRules"/> sees it: on the one side of zero that it lies.</summary>
+    /// <summary>Clamps <paramref name="y"/> explicitly to its proven non-zero side so <see cref="GpuRules"/> can verify division safety.</summary>
     Val Divisor(Val y, Prove p, string where) => p.Low > 0 ? Max(y, Every(y.Type, 1)) : p.High < -1 ? Min(y, Every(y.Type, -2))
-        : throw new Refusal("PIR11", $"{where} divides by {p.A}, which may lie on either side of zero, and a GPU rule has to see in the code that it is not zero; prove it above 0 or below -1");
+        : throw new Refusal("PIR11", $"Divisor {p.A} at {where} is not proved strictly positive or strictly below -1, as required by GPU division rules. Prove it `> 0` or `< -1`.");
 
     Val Convert(Conversion c, Val a, string where) {
         var from = c.A.Type.Element;
@@ -298,7 +299,7 @@ sealed class Lowering {
                 return Emit(t, Ops.Bitcast, Ext(c.A.Type, Glsl450.UMin, a, max));
             }
             default:
-                throw new Refusal("PIR11", $"{where}: {c.Op.ToString().ToLowerInvariant()} {c.A.Type} to {c.Result.Type} has no GPU lowering in v1");
+                throw new Refusal("PIR11", $"Function {where}: conversion `{c.Op.ToString().ToLowerInvariant()}` from {c.A.Type} to {c.Result.Type} has no GPU lowering.");
         }
     }
 
@@ -345,7 +346,7 @@ sealed class Lowering {
         pre.Exit = new Jump(header);
         header.Merge = new LoopMerge(merge, cont);
         header.Exit = new Jump(body);
-        // the iteration index (always kept: it enforces the bound) and the carried values
+        // Even loops without a named index use the counter in the continue block.
         var index = new Phi(cfg.NewVal(PType.U32));
         header.Phis.Add(index);
         var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
@@ -363,12 +364,14 @@ sealed class Lowering {
         bodyEnd.Exit = new Jump(cont);
         var values = next.Take(carried.Count).ToList();
         var more = next.Count > carried.Count ? next[^1] : null;
-        // continue target: i + 1 < bound (&& while)
+        // Continue target: i + 1 < bound, and the loop's own condition. After 2^32 iterations i + 1 wraps to 0, and no
+        // 32-bit bound can express that count, so that loop tests i + 1 != 0.
         current = cont;
         var one = cfg.Constant(PType.U32, [1]);
-        var bound = cfg.Constant(PType.U32, [(ulong)Math.Min(l.Bound, uint.MaxValue)]);
+        var all = l.Bound > uint.MaxValue;
+        var bound = cfg.Constant(PType.U32, [all ? 0 : (ulong)l.Bound]);
         var i1 = Emit(PType.U32, Ops.IAdd, index.Result, one);
-        var inBound = Emit(PType.Bool, Ops.ULessThan, i1, bound);
+        var inBound = Emit(PType.Bool, all ? Ops.INotEqual : Ops.ULessThan, i1, bound);
         var go = more is null ? inBound : Emit(PType.Bool, Ops.LogicalAnd, inBound, more);
         cont.Exit = new Branch(go, header, merge);
         index.Incoming.Add((cfg.Constant(PType.U32, [0]), pre));
@@ -384,7 +387,7 @@ sealed class Lowering {
     }
 }
 
-/// <summary>GLSL.std.450's instruction numbers (Khronos, GLSL.std.450 rev. 9, table 1).</summary>
+/// <summary>Instruction numbers from Khronos <c>GLSL.std.450</c> rev. 9, Table 1.</summary>
 public static class Glsl450 {
     public const uint RoundEven = 2, Floor = 8, Fract = 10, Sin = 13, Cos = 14, Atan2 = 25, Pow = 26, Exp = 27, Sqrt = 31, SmoothStep = 49, NClamp = 81;
     public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FindILsb = 73, FindUMsb = 75;

@@ -6,46 +6,45 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// What an example does with a memory (spec/lang.md, Documentation): <c>stack(State)</c> is a state as a world begins it, and <c>tick</c> and <c>begin</c>
-/// are the module's own, called as the player calls them.
+/// Checks memory operations inside <c>example</c> blocks, including <c>stack(State)</c> initialization and direct
+/// calls to <c>tick</c> and <c>begin</c>.
 /// </summary>
 public sealed partial class Checker {
-    /// <summary>The functions that make of a buffer of zeros what a state begins as: of each module, with its begin and without.</summary>
+    /// <summary>Cached helper functions that initialize a zeroed buffer to a module's initial state, with or without running <c>begin</c>.</summary>
     readonly Dictionary<(string Module, bool Begins), FunctionSymbol> begun = [];
 
     static bool Reads(Syntax of, string name) => of.Kind == SyntaxKind.Name && of.Text == name || of.Nodes.Any(n => Reads(n, name));
     static bool Calls(Syntax of, string name) => of.Kind == SyntaxKind.Invoke && of.Nodes[0] is { Kind: SyntaxKind.Name } f && f.Text == name || of.Nodes.Any(n => Calls(n, name));
 
-    /// <summary>The module whose state <c>stack</c> takes: "" for the own one, and null where its argument is no state.</summary>
+    /// <summary>Returns the module name whose <c>State</c> is passed to <c>stack(...)</c> (empty for the current module), or null otherwise.</summary>
     string? StateOf(Syntax s) => s is { Kind: SyntaxKind.Name, Text: "State" } && !module.Declarations.ContainsKey("State") ? ""
         : !module.Raw && s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } of] } && s.Token(TokenKind.Name) is { } n && s.TextOf(n) == "State" && IsImport(of.Text) && doors.To(of.Text) is { } door && (door.IsOwner || door.Type("State") is null) ? of.Text : null;
 
     /// <summary>
-    /// A state in a buffer, as a world begins it: its defaults, its streams seeded, and its begin run with inputs at rest. What a begin asks of another
-    /// instance is known to the example alone, so one that does is run there, by <c>begin(own = &amp;own, keys = &amp;keys)</c>.
+    /// Initializes stack storage with defaults and seeded streams. Runs <c>begin</c> with inputs at rest unless it needs an owner or the example calls it explicitly.
     /// </summary>
     Expr Beginning(Syntax s, Syntax first, string of) {
         var own = of == "";
         if (own && OwnState() is null) {
-            return Bad("T026", first.Span, "this module has no state", Stand(s.Span, "0"));
+            return Bad("T026", first.Span, "This module has no `state` block", Stand(s.Span, "0"));
         }
         if (!showing) {
-            return Bad("T026", first.Span, own ? "only an example makes a state of its own; a function takes one, as own: &State"
-                : $"only an example makes a state of '{of}'; a module asks the instance that its world has, as input {of.ToLowerInvariant()}: {of}", Stand(s.Span, "0"));
+            return Bad("T026", first.Span, own ? new("Cannot construct `State` outside an `example` block") { Help = "Take a state parameter instead, for example `own: &State`." }
+                : new($"Cannot construct `{of}.State` outside an `example` block") { Help = $"Use an owner input to access an instance in a tick." }, Stand(s.Span, "0"));
         }
         if (module.Raw) {
-            return Bad("T026", first.Span, "a raw module's state is begun by what loads it, and no example does that", Stand(s.Span, "0"));
+            return Bad("T026", first.Span, "Cannot construct state for a `raw` module in an example", Stand(s.Span, "0"));
         }
         if (!own && doors.To(of) is { IsOwner: false }) {
-            return Bad("T036", first.Span, $"'{of}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "0"));
+            return Bad("T036", first.Span, new($"Module `{of}` cannot be used as an owner input") { Note = $"Module `{of}` exports neither its state nor a function taking `&State` first." }, Stand(s.Span, "0"));
         }
         Doors.Start? start = own ? module.State is { } mine ? new(mine, [.. module.Inputs.Select(i => (i.Name, i.Type))], [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], module.Begin) : null : doors.Begins(of);
         if (start is not { } from) {
             return own || doors.Has(of) && interfaces?.ContainsKey(of) != true && !doors.Keeps(of) ? UnknownValue
-                : Bad("X002", first.Span, $"an example runs alone, and {(doors.Keeps(of) ? $"'{of}' is raw or calls what is" : $"'{of}' is an interface, whose module the plan chooses")}", Stand(s.Span, "0"));
+                : Bad("X002", first.Span, new($"Cannot construct state for `{of}` in an example") { Note = doors.Keeps(of) ? $"`{of}` keeps its code behind its interface." : $"`{of}` has no available initialization code." }, Stand(s.Span, "0"));
         }
         if (from.State.Size > 1 << 20) {
-            return Bad("R008", first.Span, $"this state has {from.State.Size} bytes, and a buffer holds at most 1048576", Stand(s.Span, "0"));
+            return Bad("R008", first.Span, new($"State size {from.State.Size} bytes exceeds the stack buffer limit of 1048576 bytes"), Stand(s.Span, "0"));
         }
         if (from.Begin is { } begins && WithoutDefault(own ? module.Name : of, from.Numbers, begins.Syntax, s.Span) is { } no) {
             return no;
@@ -55,8 +54,8 @@ public sealed partial class Checker {
         if (asks.Count > 0 && !later) {
             var one = asks[0];
             diagnostics.Remark("X005", source, s.Span, own
-                ? $"this state has its defaults alone: begin reads '{one.Name}', so it runs where that is given: {string.Join(", ", asks.Select(a => $"let {a.Name} = stack({((Ty.Owner)a.Type).Module}.State)"))}, and then begin({string.Join(", ", asks.Select(a => $"{a.Name} = &{a.Name}").Prepend("own = &own"))})"
-                : $"this state has its defaults alone: the begin of '{of}' reads '{one.Name}', which a world gives it");
+                ? new($"`stack(State)` skips `begin` because it needs an owner input") { Note = $"`begin` reads owner input `{one.Name}`.", Help = $"Initialize {string.Join(", ", asks.Select(a => $"`let {a.Name} = stack({((Ty.Owner)a.Type).Module}.State)`"))}, then call `begin({string.Join(", ", asks.Select(a => $"{a.Name} = &{a.Name}").Prepend("own = &own"))})`." }
+                : new($"`{of}.State` is initialized without running `{of}.begin`") { Note = $"`{of}.begin` reads owner input `{one.Name}`, which only a world supplies." });
         }
         var make = Begun(of, from, from.Begin is not null && asks.Count == 0 && !later);
         current.Calls.Add((make, s.Span));
@@ -64,10 +63,10 @@ public sealed partial class Checker {
         return new Sequence(new[] { store, new Do(new Invoke(new Callee.Local(make), new Expr[] { at })) }, new Retyped(own ? new Ty.Ref(OwnState()!) : new Ty.Owner(of), at));
     }
 
-    /// <summary>An example has no world that gives a number, so each one that its code reads needs a default; null where they have.</summary>
+    /// <summary>Returns an error if code read by an example references a module input number without a default value.</summary>
     Expr? WithoutDefault(string of, IReadOnlyList<(string Name, bool HasDefault)> numbers, Syntax code, Span span) =>
         numbers.FirstOrDefault(n => !n.HasDefault && Reads(code, n.Name)).Name is not { } name ? null
-            : Bad("T018", span, $"input '{name}' of '{of}' has no default value. A world passes it, and an example runs without one. Declare a default: input {name}: <type> = <value>", Stand(span, "0"));
+            : Bad("T018", span, new($"Input `{name}` of `{of}` has no default value") { Note = "Examples run without a world to supply input numbers.", Help = $"Declare a default value: `input {name}: <type> = <value>`." }, Stand(span, "0"));
 
     FunctionSymbol Begun(string of, Doors.Start start, bool begins) {
         if (begun.TryGetValue((of, begins), out var known)) {
@@ -112,7 +111,7 @@ public sealed partial class Checker {
         return f;
     }
 
-    /// <summary>The block that a tick is called with (spec/abi.md §1): where each of its inputs lies. One that is not given is at rest, which is zeros.</summary>
+    /// <summary>Builds the input block for a tick or <c>begin</c>. Omitted inputs share one zeroed buffer.</summary>
     Expr Env(IReadOnlyList<(string Name, Ty Type)> inputs, IReadOnlyDictionary<string, Expr> given, List<Statement> first) {
         static int Room(Ty t) => t is Ty.Owner ? 8 : Math.Max(8, Measure.Of(t.InMemory(), LayoutRule.State).Size);
         Expr Kept(Expr e) {
@@ -138,22 +137,24 @@ public sealed partial class Checker {
         return env;
     }
 
-    /// <summary><c>tick(own = &amp;own, pad = Pads.Stick(dir = (1, 0)))</c> in an example: the module's own, with each input by its name.</summary>
+    /// <summary>Checks an example call to the module's own <c>tick</c> or <c>begin</c> block with named arguments.</summary>
     Expr Played(Syntax s, string name) {
         if ((name == "tick" ? module.Tick : module.Begin) is not { } f) {
-            return Bad("N001", s.Nodes[0].Span, $"this module has no {name}", Stand(s.Span, ""));
+            return Bad("N001", s.Nodes[0].Span, $"This module has no `{name}` block", Stand(s.Span, ""));
         }
         if (module.Raw) {
-            return Bad("T026", s.Nodes[0].Span, $"a raw module's {name} is called by what loads it, and by no example", Stand(s.Span, ""));
+            return Bad("T026", s.Nodes[0].Span, $"Cannot call `{name}` of a `raw` module in an example", Stand(s.Span, ""));
         }
         var (args, bad) = (ArgumentsOf(s), false);
         string[] all = ["own", .. module.Inputs.Select(i => i.Name)];
         foreach (var a in args) {
-            var problem = a.Name is null ? $"name this argument of '{name}': own for the state, or an input"
-                : !all.Contains(a.Name) ? $"'{name}' has no '{a.Name}'; it takes {string.Join(", ", all)}"
-                : args.First(b => b.Name == a.Name).Node.Span != a.Node.Span ? $"'{a.Name}' is given twice" : null;
+            var problem = a.Name is null ? $"Missing argument name in call to `{name}`"
+                : !all.Contains(a.Name) ? $"`{name}` has no parameter `{a.Name}`"
+                : args.First(b => b.Name == a.Name).Node.Span != a.Node.Span ? $"Argument `{a.Name}` is given twice in call to `{name}`" : null;
             if (problem is not null) {
-                Error("T033", a.Node.Span, problem, Stand(a.Node.Span, "own = &own"));
+                Error("T033", a.Node.Span, a.Name is null ? new(problem) { Help = "Use `own = &own` for state, or name an input." }
+                    : !all.Contains(a.Name) ? new(problem) { Note = $"Valid parameters are {string.Join(", ", all.Select(n => $"`{n}`"))}." }
+                    : new(problem) { Places = args.First(b => b.Name == a.Name).Node.Span.Length > 0 ? [(args.First(b => b.Name == a.Name).Node.Span, "first given here")] : [] }, Stand(a.Node.Span, "own = &own"));
                 bad = true;
             }
         }
@@ -161,10 +162,10 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (args.All(a => a.Name != "own")) {
-            return Bad("T018", s.Span, $"'{name}' takes the state that it runs on first: {name}(own = &own), with let own = stack(State) before it", Stand(s.Span, ""));
+            return Bad("T018", s.Span, new($"Call to `{name}` is missing required argument `own`") { Help = $"Declare `let own = stack(State)` and pass `own = &own` first." }, Stand(s.Span, ""));
         }
         if (OwnState() is not { } state) {
-            return Bad("T026", s.Span, "this module has no state", Stand(s.Span, ""));
+            return Bad("T026", s.Span, "This module has no `state` block", Stand(s.Span, ""));
         }
         var given = new Dictionary<string, Expr>(StringComparer.Ordinal);
         var first = new List<Statement>();
@@ -178,7 +179,7 @@ public sealed partial class Checker {
         }
         foreach (var i in module.Inputs.Where(i => i.Type is Ty.Owner && !given.ContainsKey(i.Name) && Reads(f.Syntax, i.Name))) {
             var owner = ((Ty.Owner)i.Type).Module;
-            return Bad("T018", s.Span, $"{name} reads '{i.Name}', so give it one: {i.Name} = &{i.Name}, with let {i.Name} = stack({owner}.State) before it", Stand(s.Span, ""));
+            return Bad("T018", s.Span, new($"Call to `{name}` is missing owner input `{i.Name}`") { Note = $"`{name}` reads `{i.Name}`.", Help = $"Declare `let {i.Name} = stack({owner}.State)` and pass `{i.Name} = &{i.Name}`." }, Stand(s.Span, ""));
         }
         if (WithoutDefault(module.Name, [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], f.Syntax, s.Span) is { } no) {
             return no;
@@ -190,18 +191,19 @@ public sealed partial class Checker {
         var (kept, at) = Keep(new Retyped(Ty.Ptr, own));
         first.Add(kept);
         var env = Env([.. module.Inputs.Select(i => (i.Name, i.Type))], given, first);
-        // The state is passed as a bare address, so no argument's type tells the call that it is written.
+        // The state pointer is opaque, so conservatively invalidate tracked memory locations.
         flow.Wrote();
         return new Sequence(first.ToArray(), Told(new Invoke(new Callee.Local(f), new Expr[] { at, env }) { Writes = state }, s));
 
-        // What an input is given: a seat's struct by its value, and places for several and an owner by where they are.
+        // Pass seat structs by value; pass arrays and owner states by address.
         Expr Put(Syntax value, Ty type) {
             if (type is Ty.Owner o) {
                 var inner = value is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand } ? value.Nodes[0] : value;
                 var bound = Bind(inner, null);
                 return bound.Type.IsUnknown ? UnknownValue : bound.Type == o && inner != value ? Held(bound)
-                    : Bad("T036", value.Span, bound.Type == o ? $"pass '{inner.Text}' on as &{inner.Text}" : $"this input is the state of '{o.Module}': let {o.Module.ToLowerInvariant()} = stack({o.Module}.State), and then &{o.Module.ToLowerInvariant()}",
-                        bound.Type == o ? Insert(value.Span.Start, "&") : Stand(value.Span, "0"));
+                    : Bad("T036", value.Span, bound.Type == o ? new($"Expected `&{o.Module}`, but `{inner.Text}` is `{o.Module}`") { Help = $"Write `&` before `{inner.Text}` to pass it by reference." }
+                        : new($"Owner input expects `&{o.Module}`") { Help = $"Declare `let {o.Module.ToLowerInvariant()} = stack({o.Module}.State)` and pass `&{o.Module.ToLowerInvariant()}`." },
+                        bound.Type == o ? StandAt(value.Span.Start, "&") : Stand(value.Span, "0"));
             }
             if (type is Ty.Array many) {
                 var view = new Ty.View(many.Element, false, (uint)many.Count);

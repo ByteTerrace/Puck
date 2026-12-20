@@ -4,10 +4,12 @@ Layouts are machine-independent. Blocks contain no pointers, code addresses or O
 
 ## 1. Blocks and rules
 
-Each block's layout is described by a `PUCKLAY` product (§4) whose SHA-256 is its layout hash, under one of two rules:
-- **`state` (1):** CPU state, `_world`, seat commands, export records and present blocks; allows every type except
-  `float16` and `float32` (`LAY04`).
-- **`gpu` (2):** push and uniform blocks (std430); allows `i32`, `u32`, `float32`, `float16` and their
+The layout hash is the [content digest](README.md#conventions) of a block’s `PUCKLAY` descriptor (§4).
+Choose one layout rule.
+
+- **`state` (1)** covers CPU state, `_world`, seat commands, export records and present blocks.
+  It allows every type except `float16` and `float32` (`LAY04`).
+- **`gpu` (2)** covers push and uniform blocks (std430). It allows `i32`, `u32`, `float32`, `float16` and their
   vectors, arrays and structs (`LAY04`).
 
 ## 2. Sizes and alignment
@@ -21,14 +23,14 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | `TxN` (`N = 2, 3, 4`), rule `state` | `N × s` | `a` |
 | `Tx2` / `Tx3` / `Tx4`, rule `gpu` | `2s` / `3s` / `4s` | `2a` / `4a` / `4a` (a following scalar packs into `Tx3`'s fourth slot, as in std430) |
 | `[T; N]` (`N ≥ 1`) | `N × round(s, a)` | `a` |
-| struct | fields in declaration order at `round(previous end, field alignment)`; size `round(end, alignment)` | largest field alignment (1 if empty) |
+| struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state only) | §3 | `max(8, a)` |
 | `handle<pool>` (state only) | 8 (`u32 index`, `u32 generation`) | 4 |
-| enum with values or `T?` (state only) | below | below |
-| enum or set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
+| enum with payloads or optional value `T?` (state only) | below | below |
+| payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 | `stream` (state only; forbidden inside arrays or pools, `LAY14`) | 16 (`u64 state`, `u64 inc`, `spec/arithmetic.md` §4) | 8 |
 
-For an enum with values, store the one-byte tag at offset 0. Let `a` and
+For enums with payloads and optional values, store the one-byte tag at offset 0. Let `a` and
 `s` be the largest alignment and largest size among the payloads.
 Reserve `s` bytes at `round(1, a)`. For an end offset up to 8, size and
 alignment are the smallest power of two covering it. Otherwise align
@@ -44,9 +46,9 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 | `8W` | `generation: [u32; N]` |
 | `round(8W + 4N, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
-The occupancy bits and generations determine allocation without a free list. Insert into the lowest free slot whose
-generation is below `0xFFFFFFFF`. Set its bit, increment its generation and return both index and generation. A full
-pool returns none. Removal clears the bit and slot bytes but keeps the generation, retiring the slot at `0xFFFFFFFF`.
+Insert into the lowest free slot whose generation is below `0xFFFFFFFF`.
+Set its bit, increment its generation and return both index and generation.
+A full pool returns `none`. Removal clears the bit and slot bytes but keeps the generation, retiring the slot at `0xFFFFFFFF`.
 Generations start at zero. A handle `(i, g)` is live only in its named pool when slot `i` is occupied and has generation
 `g ≠ 0`. The null handle is `(0, 0)`. The pool path must resolve within the block (`LAY13`).
 Growing a pool zero-extends it. Shrinking to `M` refuses at the switch if any slot from `M` on is live. Clear handles
@@ -70,12 +72,12 @@ off  size  field
 
 Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
 - `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `21`: `stream`; `22, 23`: `u128`, `i128`; `25`: `unit64`.
-- `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the whole or fixed kind’s representation. Bounds apply per vector lane. They change layout and interface hashes but preserve size and alignment. Unrestricted scalars keep their encoding. Interface form 11 uses form 1’s kind and lane count followed by both bounds.
+- `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment. Interface form 11 uses form 1’s kind and lane count followed by both bounds.
 - `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
-- `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
+- `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
-- `24` enum or set has `u32 element` (type index for `u8` through `i64`), then
-  `u32 form` (0 enum, 1 set, 2 enum with values, 3 `T?`). Implicit numbers
+- `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
+  `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
   count from zero in declaration order as `u8`.
 
 Kind 24 has two lists, live then retired, each `u32 count` followed by
@@ -100,57 +102,70 @@ Flatten nested arrays. If all elements are identical, nonzero and number at leas
 end any preceding run at the array boundary and encode the first element’s runs with
 count and stride. Encode arrays inside an element literally.
 State defaults must pass §8 with streams zero. Genesis seeds them by path (`arithmetic.md` §4).
-For canonical bytes (`LAY99`), visit fields in declaration order and emit each structurally distinct type on its
+For canonical bytes (`LAY99`), visit members in declaration order and emit each structurally distinct type on its
 first post-order visit. Every type index points backward (`LAY03`). Sort each enum list by number and use §2's
 sizes, alignments and offsets (`LAY05`).
 
 ## 5. Field identity and lineage
 
-Keys are `1..64` ASCII characters of `[A-Za-z0-9_]` (`LAY11`). A rename (`level: fixed64 = 0 from height`) retains prior
-keys in `was`, and removing a field records its key and lineage in `retired`. Within a struct or enum, live keys, `was`
-entries and retired keys are pairwise distinct (`LAY06`), and live and retired enum numbers are pairwise distinct and in
-range (`LAY15`). Keep all earlier aliases across edits, including those of retired values. The name is the field: who takes
-a key again, after a rename or a retirement, has the same one again. An older save brings its value, and a world that had
-let it go begins at the default. So what is new never takes a key that another one had. A field path joins keys
-from the root with `/` (`body/vel`). Array elements share a path, so they cannot seed distinct streams.
-For source fields the display name equals the key. Instances have their own key and `was` in the plan.
+Keys contain 1 to 64 ASCII characters from `[A-Za-z0-9_]` (`LAY11`).
+Keep every earlier key in `was` on rename. On removal record the key
+and its lineage in `retired`. Within a struct, enum or flag set, live,
+earlier and retired keys must be distinct (`LAY06`). Live and retired
+numbers must be distinct and in range (`LAY15`).
+
+Reusing a key restores the same state field or member. A save that
+still has it supplies the old value. A save that dropped it uses the
+default. Give new data a new key.
+
+Join keys from the root with `/` (`body/vel`). Array elements share
+a path, so they cannot seed distinct streams. Source display names
+equal their keys. The [plan](plan.md#the-sim-section-in-order) records
+each module instance’s key and `was` list.
 
 ## 6. The world arena
 
 A world's arena holds values and handles only, sized to a multiple of 4096 bytes with zeroed gaps:
 1. At offset zero, `_world` holds seats by key, ports by key, then `prev` shadows in plan order. Prefix keys
-   with `seat_` or `port_` but keep the unprefixed display name. A seat holds its command. Sampled port members
-   are `sender: [u8; 32]`, `sender_tick: u64` and `record` in order. Event ports follow `input.md` §5. Defaults
-   are zero except outbound `next_seq = 1`. Shadow `prev_<i>` has its source field's path as name and its type.
-2. Instance blocks follow in plan order at 64-byte boundaries.
+   with `seat_` or `port_` but keep the unprefixed display name. A seat holds its command. Use the [port layouts](input.md#5-ports).
+   Shadow `prev_<i>` takes its source field’s path as name and its type. Default all bytes to zero except outbound `next_seq = 1`.
+2. Module instance blocks follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive
 
-Padding, gaps, free slots and unused occupancy bits are zero at tick boundaries. Derive migrations (`plan.md` §6)
-by matching each new instance and field to its old key, directly or through `was`.
-- Copy unchanged values even when moved. Seed added streams. A field missing from a save takes
-  its default from the first plan that adds it to that save. Record dropped blocks and field paths
-  once in `Derive.Result.Dropped`. Retire removed fields’ keys that no field has
-  again, except in `_world` (`LAY07`).
-- Carry a range into any containing range. Narrowing it or shortening an array requires an authored migration
-  (`LAY08`). Under `puckc run` a number goes to the nearest end of its range instead, an array keeps its
-  first elements, and the log says what that changed ([hold and gone](plan.md#6-migration-programs)).
-- Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
-  to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
+Zero padding, gaps, free slots and unused occupancy bits at tick boundaries.
+Derive [migration steps](plan.md#6-migration-programs) by matching module
+instances, state fields and members by key or `was`.
+
+- Copy unchanged values even when moved. Seed added streams. Missing
+  fields take defaults from the first plan that adds them to that save.
+  Report dropped blocks and field paths once. Retire removed keys unless reused or in `_world` (`LAY07`).
+- Carry values into a containing range. Narrowing a range or shortening
+  an array requires an authored migration (`LAY08`). For local play,
+  [`puckc run`](plan.md#6-migration-programs) can clamp values and keep
+  the array prefix.
+- Widen integers through 128 bits, keeping signedness or going unsigned
+  to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
+  structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - A seat that changes type starts empty.
-- To migrate T to `T?`, initialize `some` and migrate the old value into it. The reverse needs
-  an authored migration (`LAY08`).
-- Match every live or retired enum name by key or alias, ignoring numbers. Several may map to one.
-  A missing name gives `LAY07`. Initialize the new payload, then migrate the old one recursively
-  unless its key is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
-- A direct upgrade must agree with every intermediate edit. These changes fail with `LAY08`.
-  - A name loses its payload without changing key or without a bare alias.
-  - For an earlier alias, the new `bare` flag differs from the logical OR of its old flag
-    and the new flag for the old key.
-  - A payload is added or replaces a discarded one without a default or authored migration.
-- Between an integer and a set, copy or widen the number. Between two sets also preserve each value by key or alias,
-  or retire it. Lost lineage is `LAY07`. Retired numbers stay reserved because live state can hold them. A changed
-  live number or other nonderivable change needs an authored migration (`LAY08`).
+- From T to `T?`, initialize `some` and migrate into its payload.
+  The reverse requires an authored migration (`LAY08`).
+- Match live and retired variants by key or alias, ignoring numbers.
+  Several may map to one. A missing variant gives `LAY07`. Initialize
+  the new payload, then migrate the old one recursively unless its key
+  is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
+- Direct upgrades must agree with every intermediate edit. Reject
+  these changes with `LAY08`.
+  - A variant loses its payload without changing key or without a bare alias.
+  - An earlier alias’s new `bare` flag differs from the logical OR of its
+    old flag and the new flag for the old key.
+  - A variant gains a payload or replaces a discarded one without a
+    default or authored migration.
+- Between an integer and a flag set, copy or widen the number. Between
+  flag sets, also preserve each flag by key or alias, or retire it.
+  Lost lineage gives `LAY07`. Retired numbers stay reserved because live
+  state can hold them. Changing a live number or making another change
+  that cannot be derived requires an authored migration (`LAY08`).
 
 ## 8. Restore
 
@@ -160,7 +175,7 @@ Seats must accept all zeros.
 
 - A `bool` is 0 or 1. `fixed64` and `fixed32` exclude `MIN`, `unit64`
   admits all bits and `snorm16` excludes −32768.
-- A set admits every number. An enum requires a live or retired number.
+- A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
 - Enforce §7’s zeros, including padding inside live slots. Occupied slots
   require nonzero generation. Live streams require odd `inc` even when

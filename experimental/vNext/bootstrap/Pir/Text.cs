@@ -5,7 +5,7 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>Literal bits to and from text, by type (spec/pir.md §3).</summary>
+/// <summary>Converts typed PIR literal values between text and <see cref="UInt128"/> bit representations.</summary>
 public static class Literals {
     public static string Print(PType t, UInt128 bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
@@ -15,10 +15,10 @@ public static class Literals {
         Kind.Float32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
         Kind.Float16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
         _ when t.IsInt || t.Kind == Kind.Snorm16 => Value(t, bits).ToString(CultureInfo.InvariantCulture),
-        _ => throw new ArgumentException($"no literal of type {t}"),
+        _ => throw new ArgumentException($"Cannot print a PIR literal of type `{t}`"),
     };
 
-    /// <summary>The value behind an integer's, fixed's, snorm16's or bool's bits: what ranges are made of.</summary>
+    /// <summary>Decodes integer, fixed-point (raw), <c>snorm16</c>, or <c>bool</c> bits into a signed or unsigned <see cref="BigInteger"/> value.</summary>
     public static BigInteger Value(PType t, UInt128 bits) {
         if (t.Kind == Kind.Bool) {
             return bits & 1;
@@ -27,20 +27,20 @@ public static class Literals {
         return (t.IsSigned || t.IsFixed || t.Kind == Kind.Snorm16) && !(low >> (t.Width - 1)).IsZero ? low - (BigInteger.One << t.Width) : low;
     }
 
-    /// <summary>A value's bits: its two's complement, in its type's width.</summary>
+    /// <summary>Encodes <paramref name="value"/> as two's-complement bits masked to the width of <paramref name="t"/>.</summary>
     public static UInt128 Bits(PType t, BigInteger value) => (UInt128)(value & ((BigInteger.One << t.Width) - 1));
 
     static string Float(float f) => float.IsPositiveInfinity(f) ? "inf" : float.IsNegativeInfinity(f) ? "-inf"
         : f.ToString("R", CultureInfo.InvariantCulture).Replace("E", "e", StringComparison.Ordinal);
 
-    /// <summary>The bits of a literal of type <paramref name="t"/>, or null if the text is not one.</summary>
+    /// <summary>Parses a literal of type <paramref name="t"/> into its bit representation, or returns <see langword="null"/> for invalid syntax. An out-of-range fixed-point literal throws <c>FIX03</c>.</summary>
     public static UInt128? Parse(PType t, string text) {
         var inv = CultureInfo.InvariantCulture;
         switch (t.Kind) {
             case Kind.Bool:
                 return text == "true" ? UInt128.One : text == "false" ? UInt128.Zero : null;
             case Kind.Ptr:
-                return text == "null" ? UInt128.Zero : null;  // the one address that code may write down, which nothing lies at
+                return text == "null" ? UInt128.Zero : null;  // Only pointer literal permitted in PIR text.
             case Kind.Unit64 or Kind.Fixed64 or Kind.Fixed32:
                 if (!Formats.Fixed.IsLiteral(text)) {
                     return null;
@@ -62,7 +62,7 @@ public static class Literals {
     }
 }
 
-/// <summary>Prints a module in PIR's canonical text form (spec/pir.md §3): two spaces per region, no comments.</summary>
+/// <summary>Prints a PIR module in canonical text form (2-space indentation, no comments).</summary>
 public static class Printer {
     public static string Print(Module m) {
         var sb = new StringBuilder();
@@ -261,7 +261,7 @@ public static class Printer {
                 if (i.Results.Count > 0) {
                     sb.Append(Names(i.Results)).Append(" = ");
                 }
-                sb.Append("if ").Append(i.Cond);
+                sb.Append(i.Answers switch { Answers.Guessed => "if guessed ", Answers.Mostly => "if mostly ", _ => "if " }).Append(i.Cond);
                 if (i.Results.Count > 0) {
                     sb.Append(" -> (").Append(string.Join(", ", i.Results.Select(r => r.Type))).Append(')');
                 }

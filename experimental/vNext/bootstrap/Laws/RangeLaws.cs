@@ -7,15 +7,20 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// What spec/lang.md §5 promises of ranges, written here from that page alone and from nothing of the compiler's. Random functions promise
-/// just what the page proves, and are accepted. Others promise less than that, and then a compiler that proves more accepts no fewer.
+/// Checks the range-proof rules in <c>spec/lang.md §5</c> against an independent interval evaluator.
 /// </summary>
+/// <remarks>
+/// With 1, 64 and 128 pieces, require acceptance of model-proved functions and inferred bounds within
+/// the model's bounds. More pieces must never widen a tracked range or add diagnostic lines in stress cases.
+/// This checks precision without executing the functions. Generation covers <c>u8</c>, 32- and 64-bit integers
+/// and <c>fixed64</c>, excluding vectors, views, while loops and user calls.
+/// </remarks>
 public static class RangeLaws {
     static readonly int[] Precisions = [1, 64, 128];
 
-    // ---- the page
+    // Independent interval model from spec/lang.md §5.
 
-    /// <summary>From the least to the greatest, and whether zero is left out between them.</summary>
+    /// <summary>Closed interval from <paramref name="Low"/> to <paramref name="High"/>, optionally excluding zero.</summary>
     readonly record struct Ends(Exact Low, Exact High, bool NotZero = false) {
         public bool Empty => Low.Compare(High) > 0;
         public bool NoZero => NotZero || Low.N.Sign > 0 || High.N.Sign < 0;
@@ -49,7 +54,7 @@ public static class RangeLaws {
 
     static Ends Absolute(Ends a) => new(a.Low.N.Sign > 0 ? a.Low : a.High.N.Sign < 0 ? 0 - a.High : 0, Most(a));
 
-    /// <summary>What a name takes: a fixed number's nearest step, held at the type's ends.</summary>
+    /// <summary>Rounds fixed64 endpoints to nearest (ties to even) and saturates. Leaves integer intervals unchanged.</summary>
     static Ends Kept(string type, Ends a) {
         if (type != "fixed64") return a;
         Exact Step(Exact x) => FormulaJudge.Held(Kind.Fixed64, Exact.Nearest(x * 65536)) / (Exact)65536;
@@ -59,10 +64,10 @@ public static class RangeLaws {
     static Ends All(string type) => type == "fixed64" ? Kept(type, new(-(BigInteger.One << 64), BigInteger.One << 64)) : new(Int.MinOf(Kinds.Named(type)!.Value), Int.MaxOf(Kinds.Named(type)!.Value));
     static Exact One(string type) => type == "fixed64" ? new Exact(1, 65536) : 1;
 
-    /// <summary>What is left of a name that compares so with what lies in a range.</summary>
+    /// <summary>Narrows <paramref name="a"/> using the comparison <paramref name="op"/> against <paramref name="b"/>.</summary>
     static Ends Narrowed(string type, Ends a, string op, Ends b) {
         var one = One(type);
-        // The steps of a name at or past a place between two steps.
+        // Align comparison bound to representable steps.
         Exact Down(Exact x) => Exact.Floor(x / one) * one;
         Exact Up(Exact x) => 0 - Down(0 - x);
         return op switch {
@@ -77,11 +82,11 @@ public static class RangeLaws {
     // ---- the functions
 
     sealed record Known(string Name, string Type, Ends Ends, bool Changes = false);
-    /// <summary>Code and what the page proves of it. <paramref name="Name"/> is the name it is, if it is one.</summary>
+    /// <summary>Expression source text, type, spec-proved range, and binding name if it is a variable.</summary>
     sealed record Code(string Text, string Type, Ends Ends, string? Name = null);
     sealed record Truth(string Text, Code? A, string Op, Code? B, Truth? Left = null, Truth? Right = null);
 
-    /// <param name="asks">Whether the last line of each function may promise what the page does not prove.</param>
+    /// <param name="asks">Whether the last statement may declare a range tighter than the spec model proves.</param>
     sealed class Maker(Random rng, bool asks) {
         static readonly string[] Whole = ["u8", "i32", "u32", "i64", "u64"], Types = [.. Whole, "fixed64", "fixed64", "fixed64", "fixed64"];
         static readonly Dictionary<string, string> Not = new() { ["<"] = ">=", ["<="] = ">", [">"] = "<=", [">="] = "<", ["=="] = "!=", ["!="] = "==" };
@@ -97,7 +102,7 @@ public static class RangeLaws {
         void Line(string s) => text.Append(' ', 2 * depth).Append(s).Append('\n');
         string New(string of) => $"{of}{names++}";
 
-        // Nine places name a step.
+        // Nine decimal places distinguish adjacent 2^-16 steps and round back to the same step.
         static string Said(string type, Exact x) {
             if (type != "fixed64") return $"{x.N}";
             var n = Exact.Nearest(x.Abs * 1_000_000_000);
@@ -115,7 +120,7 @@ public static class RangeLaws {
         }
 
         Code Named(string type) {
-            // Often the last one made, whose range comes of others.
+            // Bias toward the most recently bound variable so range chains deepen.
             var of = scope.Where(k => k.Type == type).ToArray();
             return (rng.Next(3) == 0 ? of[^1] : Any(of)) is var k ? new(k.Name, type, k.Ends, k.Name) : null!;
         }
@@ -128,7 +133,7 @@ public static class RangeLaws {
             var all = All(type);
             var a = Value(type, size / 2);
             var b = rng.Next(3) == 0 ? Number(type) : Value(type, size - (size / 2));
-            // What may leave the type says what becomes of it, and its range is the type's, or is held at its ends.
+            // Wrap or saturate potentially overflowing integer results to keep the program valid.
             Code Fits(Code c) => c.Ends.Within(all) ? c : rng.Next(2) == 0 ? c with { Text = $"wrap{c.Text}", Ends = all } : c with { Text = $"sat{c.Text}", Ends = new(Greater(all.Low, Lesser(c.Ends.Low, all.High)), Lesser(all.High, Greater(c.Ends.High, all.Low))) };
             Code Divisor(Code c) => c.Ends.NoZero && (all.Low.N.IsZero || a.Ends.Low.Compare(all.Low) > 0 || c.Ends.Low.N.Sign > 0) ? c : Two("max", c, new("1", type, Ends.Of(1)));
             switch (rng.Next(14)) {
@@ -177,7 +182,7 @@ public static class RangeLaws {
             return new($"(if {asked.Text} then {a.Text} else {b.Text})", type, a.Ends.Join(b.Ends));
         }
 
-        // Exact to its end, so that no name between rounds it. Its names are of one kind often, for there a compiler may know more than the page.
+        // Build exact fixed64 formulas without intermediate rounding; repeat names so tighter provers can win.
         Code Fixed(int size) {
             var a = Value("fixed64", size / 2);
             var b = rng.Next(3) == 0 ? Number("fixed64") : Value("fixed64", size - (size / 2));
@@ -205,7 +210,7 @@ public static class RangeLaws {
             }
         }
 
-        // One name, again and again.
+        // Reuse one variable repeatedly to exercise correlation-aware range inference.
         Code Alone(Code x, int times) {
             var of = x;
             for (var i = 0; i < times; i++) {
@@ -215,7 +220,7 @@ public static class RangeLaws {
             return of;
         }
 
-        // A formula has 192 bits and no more.
+        // Use text length and magnitude to avoid products likely to exceed the 192-bit limit.
         static bool Wide(Code a, Code b) => a.Text.Length + b.Text.Length > 60 || (Most(a.Ends) * Most(b.Ends)).Compare(BigInteger.One << 40) > 0;
 
         Truth Asked(int size) {
@@ -226,16 +231,16 @@ public static class RangeLaws {
             if (size > 3 && rng.Next(5) == 0) return Asked(size / 2) is var of ? new($"(not ({of.Text}))", null, "not", null, of) : null!;
             var type = Any(Types);
             var (a, op) = (Named(type), Any("<", "<=", ">", ">=", "==", "!="));
-            // A number near an end of what the name may be: there a compiler that proves more may prove that no run comes.
+            // Place comparison constants near an endpoint so tighter provers can rule out branches.
             var near = rng.Next(2) == 0 ? a.Ends.High : a.Ends.Low;
             var moved = near + ((a.Ends.High - a.Ends.Low) * new Exact(rng.Next(-8, 9), 64));
-            // Nine places hold a 512th whole.
+            // Nine decimal places represent multiples of 1/512 exactly.
             var at = type == "fixed64" ? Exact.Nearest(moved * 512) / (Exact)512 : Exact.Nearest(moved);
             var b = rng.Next(2) == 0 || !Ends.Of(at).Within(All(type)) ? op is "==" or "!=" || rng.Next(2) == 0 ? Named(type) : Value(type, size / 2) : new(Said(type, at), type, Ends.Of(at));
             return rng.Next(4) == 0 && b.Name is not null ? new($"{b.Text} {Turned[op]} {a.Text}", a, op, b) : new($"{a.Text} {op} {b.Text}", a, op, b);
         }
 
-        /// <summary>The names where a condition holds, or where it does not.</summary>
+        /// <summary>Returns the bindings narrowed by <paramref name="t"/> evaluating to <paramref name="holds"/>.</summary>
         static List<Known> After(List<Known> here, Truth t, bool holds) {
             if (t.Op == "not") return After(here, t.Left!, !holds);
             if (t.A is null) return t.Op == "and" == holds ? After(After(here, t.Left!, holds), t.Right!, holds) : here;
@@ -255,7 +260,7 @@ public static class RangeLaws {
                 Ask(v, ends);
                 return;
             }
-            // Each use of a range is one that the page proves.
+            // Sometimes use a proved range for an array index, divisor or square root.
             if (type != "fixed64" && ends.Low.N.Sign >= 0 && ends.High.Compare(255) <= 0 && rng.Next(2) == 0) {
                 Line($"let {New("e")} = {(ends.High.Compare(15) <= 0 ? "few" : "row")}[{v.Text}]");
             }
@@ -267,7 +272,7 @@ public static class RangeLaws {
             scope.Add(new(name, type, ends));
         }
 
-        /// <summary>Promises of each name just what a condition taught of it.</summary>
+        /// <summary>Emits range declarations for bindings narrowed by the model. Bounds cannot express a hole at zero.</summary>
         void Learned(List<Known> before) {
             foreach (var (was, now) in before.Zip(scope).ToArray()) {
                 if (was.Ends == now.Ends) continue;
@@ -278,14 +283,14 @@ public static class RangeLaws {
             }
         }
 
-        // What the page may not prove, and another compiler may.
+        // Stress obligations may exceed what the model can prove.
         void Ask(Code v, Ends ends) {
             var all = All(v.Type);
             var whole = v.Type != "fixed64";
             Exact Part(int n) => new(n, Any(8, 16, 64));
             switch (rng.Next(7)) {
                 case 6: {
-                    // A loop whose ends another compiler may know better, and with them that it never runs, or runs past its bound.
+                    // Tighter bounds may show that the loop is empty or that it exceeds its iteration limit.
                     var (first, end, i) = (Alone(Named("fixed64"), 2), Alone(Named("fixed64"), 2), New("i"));
                     string Near(Code c) => $"round(clamp({c.Text}, {rng.Next(-8, 0)}, {rng.Next(0, 9)}))";
                     Line($"for {i}: i64 in {Near(first)}..{Near(end)} bound {rng.Next(1, 9)} {{ let {New("e")} = few[{i} + 8] }}");
@@ -319,7 +324,7 @@ public static class RangeLaws {
                     Learned(here);
                     Inside(scope, rng.Next(1, 4), leaves);
                     Line("}");
-                    // What a branch assigned is forgotten here, for the page says no more than both ways do.
+                    // Exiting branches preserve narrowed bindings in the fall-through; otherwise reset mutable variables.
                     if (leaves) {
                         scope = other;
                         Learned(here);
@@ -391,7 +396,7 @@ public static class RangeLaws {
     static Compiled Checked(int pieces, string source) => new Session { Pieces = pieces }.Check([new Source("Ranges.puck", source)]);
     static string Show(Compiled c, string source) => string.Join('\n', c.Diagnostics.Take(3)) + "\n" + source;
 
-    /// <summary>What is proved of each let, by its name.</summary>
+    /// <summary>Returns the inferred range of the initializer of each <c>l*</c> binding.</summary>
     static Dictionary<string, Compiler.Range> Proved(Compiled c) {
         var found = new Dictionary<string, Compiler.Range>(StringComparer.Ordinal);
         void In(IEnumerable<Statement> of) {
@@ -409,14 +414,14 @@ public static class RangeLaws {
 
     public static void Promises() {
         Check(1, 12);
-        // Our own code rests on the page alone, and a compiler that proves more takes it too.
+        // Check node, host stub and world source sets with 1 and 128 pieces.
         Source[][] all = [
             MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"),
             MappedModules.Sources([.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"]),
             MappedModules.Sources("worlds", "src/std"),
         ];
         foreach (var wrong in all.SelectMany(sources => new[] { 1, 128 }.Select(pieces => (sources, pieces))).AsParallel().Select(a => (a.pieces, new Session { Pieces = a.pieces }.Check(a.sources).Diagnostics)).ToArray()) {
-            Assert.Equal("", string.Join('\n', wrong.Diagnostics), $"std, the worlds, the node and the stub are accepted with {wrong.pieces} pieces");
+            Assert.Equal("", string.Join('\n', wrong.Diagnostics), $"src, worlds, node, and stub must pass with {wrong.pieces} pieces");
         }
     }
 
@@ -429,16 +434,16 @@ public static class RangeLaws {
             Dictionary<string, Compiler.Range>? wider = null;
             foreach (var pieces in Precisions) {
                 var c = Checked(pieces, source);
-                Assert.True(c.Succeeded, $"what the page proves is accepted, with {pieces} pieces: {(c.Succeeded ? "" : Show(c, source))}");
+                Assert.True(c.Succeeded, $"spec-provable module rejected with {pieces} pieces: {(c.Succeeded ? "" : Show(c, source))}");
                 var now = Proved(c);
                 foreach (var (name, (type, ends)) in maker.Lets) {
                     var (low, high) = (ends.Low / One(type), ends.High / One(type));
-                    Assert.True(now[name] is var r && (r.IsEmpty || low.Compare(r.Low) <= 0 && high.Compare(r.High) >= 0), $"'{name}' is proved from {r.Low} to {r.High} with {pieces} pieces, and by the page from {low.N} to {high.N}\n{source}");
-                    Assert.True(wider is null || r.Within(wider[name]), $"'{name}' is proved from {r.Low} to {r.High} with {pieces} pieces, which is not within what fewer prove: {wider?[name]}\n{source}");
+                    Assert.True(now[name] is var r && (r.IsEmpty || low.Compare(r.Low) <= 0 && high.Compare(r.High) >= 0), $"'{name}': inferred range {r.Low}..={r.High} with {pieces} pieces extends outside model range {low.N}..={high.N}\n{source}");
+                    Assert.True(wider is null || r.Within(wider[name]), $"'{name}': inferred range {r.Low}..={r.High} with {pieces} pieces is not within prior {wider?[name]}\n{source}");
                 }
                 wider = now;
             }
-            // Each function is checked by itself, and the last line of each may be refused.
+            // Check the stress functions together and compare the lines with diagnostics.
             maker = new Maker(rng, true);
             for (var i = 0; i < 24; i++) maker.Function($"f{i}");
             source = Tables + maker.Text;
@@ -446,7 +451,7 @@ public static class RangeLaws {
             foreach (var pieces in Precisions) {
                 var c = Checked(pieces, source);
                 HashSet<string> refused = [.. c.Diagnostics.Select(d => $"line {d.Source.Position(d.Span.Start).Line}")];
-                Assert.True(before is null || refused.IsSubsetOf(before), $"{string.Join(", ", before is null ? [] : refused.Except(before))} refused with {pieces} pieces and not with fewer\n{Show(c, source)}");
+                Assert.True(before is null || refused.IsSubsetOf(before), $"{string.Join(", ", before is null ? [] : refused.Except(before))} newly diagnosed with {pieces} pieces compared with fewer pieces\n{Show(c, source)}");
                 before = refused;
             }
         }

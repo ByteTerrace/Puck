@@ -4,19 +4,18 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// The same code with every call watched: each goes through a stub that notes what the ABI says a call keeps
-// (spec/abi.md §1), enters the function with its stack as the caller made it, and compares afterwards. A function that
-// loses its caller's register is then named at that call, whether or not the caller still needed the register.
+// Check the platform entry and direct PIR calls, excluding callptr. Restore clobbered registers on return
+// and report the last mismatch after the entry returns (spec/abi.md §1).
 public sealed unsafe partial class Native {
     static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15, Gpr.Rsp];
-    // One call's notes: its return address, then the registers.
+    // Each 64-byte record saves the return address, six callee-saved registers and rsp.
     const int Note = 64;
     const int StubBytes = 512, Pages = 4096 * 4;
 
     string[] watched = [];
     nint stubs, notes;
 
-    // Maps a module whose calls, and whose entry from here, are all watched.
+    // Redirect direct calls to checking stubs and wrap the entry thunk for CallWatched.
     public static Native Watched(Module module, string entry) {
         var names = module.Functions.Select(f => f.Name).ToArray();
         static string Through(string name) => $"watched {name}";
@@ -28,7 +27,7 @@ public sealed unsafe partial class Native {
                 _ => i,
             }).ToArray(),
         };
-        Assert.True((names.Length + 1) * StubBytes <= Pages, "the stubs fit their pages");
+        Assert.True((names.Length + 1) * StubBytes <= Pages, $"checking stubs exceed {Pages}-byte allocation ({(names.Length + 1) * StubBytes} bytes needed)");
         var stubs = Memory.Allocate(Pages);
         var slots = names.Select((n, i) => (Name: Through(n), At: stubs + (i * StubBytes))).ToDictionary(x => x.Name, x => x.At, StringComparer.Ordinal);
         var apart = module with {
@@ -38,14 +37,15 @@ public sealed unsafe partial class Native {
         var native = new Native(Takes(apart), Linker.Compile(apart, [Thunks.Inbound(entry).Name, .. names], false), slots) { watched = [.. names, $"{entry}, entered from here,"], stubs = stubs, notes = Memory.Allocate(4096) };
         for (var i = 0; i <= names.Length; i++) {
             var code = Stub(native.notes, i < names.Length ? native.Body(names[i]) : native.Entry(entry), i);
-            Assert.True(code.Length <= StubBytes, "a stub fits its place");
+            Assert.True(code.Length <= StubBytes, $"checking stub ({code.Length} bytes) exceeds {StubBytes}-byte slot");
             code.CopyTo(new Span<byte>((void*)(stubs + (i * StubBytes)), StubBytes));
         }
         Memory.Protect(stubs, Pages, true);
         return native;
     }
 
-    // rax, r10 and r11 carry nothing into a call, and only rax comes out of one. It ends by the return address it took, so a hardware shadow stack stays in step.
+    // Pop the caller's return address so the target sees the original stack layout. rax, r10 and r11 carry
+    // no arguments. Leave result registers intact and push the saved address before ret for shadow stacks.
     static byte[] Stub(nint notes, nint target, int number) {
         var a = new Assembler();
         a.Move(Gpr.R11, (ulong)notes);
@@ -66,7 +66,7 @@ public sealed unsafe partial class Native {
             a.Arith(Alu.Cmp, Kept[k], new Mem(Gpr.R10, 8 + (8 * k)));
             a.Jump(Cc.Equal, same);
             a.Store(new Mem(Gpr.R11, 8), (number * 8) + k + 1, 8);
-            a.Load(Kept[k], new Mem(Gpr.R10, 8 + (8 * k)));  // so this process goes on to report it
+            a.Load(Kept[k], new Mem(Gpr.R10, 8 + (8 * k)));  // restore register so the caller can report the failure
             a.Bind(same);
         }
         a.Load(Gpr.R11, new Mem(Gpr.R10, 0));
@@ -75,7 +75,7 @@ public sealed unsafe partial class Native {
         return a.Finish().Code;
     }
 
-    // Calls the watched entry; a lost register is a failure that names the function that lost it.
+    // Report the last callee and register found to differ, including a change to rsp.
     public long CallWatched(params long[] a) {
         var state = (long*)notes;
         (state[0], state[1]) = (notes + Note, 0);

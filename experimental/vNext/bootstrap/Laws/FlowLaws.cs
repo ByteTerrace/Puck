@@ -8,25 +8,26 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// What runs, how often and in which order, against this law's own reading of the language (spec/lang.md §4). The interpreter and the machine
-// code both start from what the lowering made, so neither can say that a break went on as a continue does: here C# walks the same tree.
-// Every step leaves its number in a hash, in memory and in a variable, so one step too many, too few or out of turn shows at the end.
+// A lowering error can fool both PIR and native code. Compare both with Walker on 16 inputs per program
+// (spec/lang.md §4). Writer budgets 40 statement choices each for part and main, plus exits. Smaller shrinks
+// failures. The final variable and memory word hash steps and side effects, so different paths can collide.
+// Covers bounded loops and local calls, excluding view bounds exits and cross-module calls.
 public static class FlowLaws {
     abstract record Node;
-    // n = wrap(n * 31 + k), or with the innermost counter for k.
+    // Updates n = wrap(n * 31 + k). Counter substitutes the innermost for index when available.
     sealed record Step(int K, bool Counter) : Node;
     sealed record If(Ask When, Node[] Then, Node[] Else) : Node;
-    // Counts from a number to one, or to n &amp; 7 as it was when the loop began, at most Most times.
+    // Visit From up to but excluding To (default n & 7 at entry). If the count exceeds Most, return n before iterating.
     sealed record For(int From, int? To, int Most, Node[] Body) : Node;
     sealed record While(Ask When, int Most, Node[] Body) : Node;
     sealed record Match(int[][] Arms, Node[][] Bodies, Node[]? Other) : Node;
     sealed record Go(string How) : Node;
     sealed record Part : Node;
-    // n = if c then wrap(n + note(p = p, k = a)) else wrap(n ^ note(p = p, k = b)): only the arm taken is evaluated.
+    // Add count(p, a) to n with wrap or XOR n with count(p, b). Only the selected call runs.
     sealed record Either(Ask When, int A, int B) : Node;
 
     abstract record Ask;
-    // A function that leaves its number in memory and answers by what is there: its turn shows, and whether it ran at all.
+    // Side-effecting call that hashes k into memory and returns whether the result is odd.
     sealed record Note(int K) : Ask;
     sealed record Below(int K) : Ask;
     sealed record Both(bool And, Ask A, Ask B) : Ask;
@@ -39,7 +40,7 @@ public static class FlowLaws {
             0 => new Note(rng.Next(1, 99)), 1 => new Below(rng.Next(0, 9)), 5 => new Not(Asks(deep - 1)), var k => new Both(k < 4, Asks(deep - 1), Asks(deep - 1)),
         };
 
-        /// <param name="loop">Whether a loop is around it.</param>
+        /// <param name="loop">Whether this block is inside an enclosing loop.</param>
         public Node[] Some(int deep, bool loop, bool part) {
             var list = new List<Node>();
             for (var count = rng.Next(1, 5); count > 0 && left > 0; count--) {
@@ -53,7 +54,7 @@ public static class FlowLaws {
                 });
                 if (Ends([.. list])) return [.. list];
             }
-            // What follows a way out is never reached, which the language refuses (A006), so it is the last of its block.
+            // Emit exits only at the end of a block to avoid unreachable-code errors (A006).
             if (loop && rng.Next(4) == 0) list.AddRange(Leaving(loop));
             return [.. list];
         }
@@ -121,7 +122,7 @@ public static class FlowLaws {
         }
     }
 
-    // The tree walked as the page says: the variable, what memory holds, and how a block was left.
+    // Reference evaluator for the generated AST per spec/lang.md §4.
     sealed class Walker(Node[] part) {
         public ulong Memory;
 
@@ -173,7 +174,7 @@ public static class FlowLaws {
 
     public static void Flow() => Run(60, 1);
 
-    // Every tree one step smaller: without a statement, or with what is inside one in its place.
+    // Generates ASTs that are one statement smaller or replace a compound statement with one of its sub-blocks.
     static IEnumerable<Node[]> Smaller(Node[] list) {
         for (var at = 0; at < list.Length; at++) {
             Node[] With(params Node[] there) => [.. list[..at], .. there, .. list[(at + 1)..]];
@@ -191,7 +192,7 @@ public static class FlowLaws {
         }
     }
 
-    // What is wrong with a program: null when it does as the page reads, and "" when taking something out made it none: a break without its loop, or code never reached.
+    // Returns null on agreement, "" for A005/A006 alone (possible after shrinking), otherwise the failure.
     static unsafe string? Fault(Node[] part, Node[] main, int seed) {
         var sb = new StringBuilder("raw module Flow\nenum Six: u8 { k0 = 0 k1 = 1 k2 = 2 k3 = 3 k4 = 4 k5 = 5 }\n");
         sb.Append("fn count(p: ptr, k: u64) -> u64 {\nlet now = wrap(load(u64, p) * 33 + k)\nstore(u64, p, now)\nreturn now\n}\nfn note(p: ptr, k: u64) -> bool { return count(p = p, k = k) & 1 == 1 }\n");

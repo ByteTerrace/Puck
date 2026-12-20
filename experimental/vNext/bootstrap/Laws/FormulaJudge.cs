@@ -4,7 +4,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-/// <summary>An exact number, N / D with D above zero.</summary>
+/// <summary>Constructed rationals reduce <c>N / D</c> to lowest terms with positive D. The default value is an invalid sentinel.</summary>
 public readonly record struct Exact {
     public BigInteger N { get; }
     public BigInteger D { get; }
@@ -25,14 +25,14 @@ public readonly record struct Exact {
 
     public static BigInteger Floor(Exact x) => (x.N - (((x.N % x.D) + x.D) % x.D)) / x.D;
 
-    /// <summary>The nearest whole number, of two as near the even one: RNE (spec/arithmetic.md §1).</summary>
+    /// <summary>Rounds <paramref name="x"/> to the nearest integer, ties to even (RNE, <c>spec/arithmetic.md §1</c>).</summary>
     public static BigInteger Nearest(Exact x) {
         var below = Floor(x);
         var side = (2 * (x - below)).Compare(1);
         return side > 0 || (side == 0 && !below.IsEven) ? below + 1 : below;
     }
 
-    /// <summary>The whole number nearest to the root, of two as near the even one; it compares squares and takes no root of a fraction.</summary>
+    /// <summary>For nonnegative <paramref name="x"/>, rounds the square root to the nearest integer, ties to even, by comparing squares.</summary>
     public static BigInteger NearestRoot(Exact x) {
         var whole = Floor(x);
         BigInteger low = 0, high = BigInteger.One << (int)((whole.GetBitLength() / 2) + 1);
@@ -50,17 +50,17 @@ public readonly record struct Exact {
 }
 
 public enum Shape {
-    Name, Number, Add, Sub, Neg, Mul, Div, Abs, Min, Max, Clamp, If, Lanes,   // what stays exact, but a quotient by a name
-    Root, Convert, FromRaw, Wrap, Field,                                              // what gives a number already rounded
-    Floor, Round, Raw,                                                         // whole numbers
+    Name, Number, Add, Sub, Neg, Mul, Div, Abs, Min, Max, Clamp, If, Lanes,   // exact except division by a non-constant
+    Root, Convert, FromRaw, Wrap, Field,                                       // stored precision (FromRaw uses raw steps)
+    Floor, Round, Raw,                                                         // integer result
     Less, AtMost, Same, Other, And, Or, Not,
 }
 
-/// <summary>A formula: its shape, the type of each of its lanes, and its parts. A name has its text, a number its text and its worth.</summary>
+/// <summary>AST node for a generated fixed-point formula, its scalar type, lane count, and operands.</summary>
 public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, string Text = "", Exact Worth = default) {
     public int Size => 1 + Of.Sum(f => f.Size);
 
-    /// <summary>Whether a lane names nothing, so that the whole of it is a number.</summary>
+    /// <summary>Returns whether <paramref name="lane"/> contains no variable references.</summary>
     public bool Constant(int lane) => Shape == Shape.Lanes ? Of[lane].Constant(0) : Shape != Shape.Name && Of.All(f => f.Constant(f.Lanes == 1 ? 0 : lane));
 
     public string Print(int within = 0) {
@@ -71,7 +71,7 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
             Shape.Add => (4, $"{In(0, 4)} + {In(1, 5)}"),
             Shape.Sub => (4, $"{In(0, 4)} - {In(1, 5)}"),
             Shape.Mul => (5, $"{In(0, 5)} * {In(1, 6)}"),
-            // A quotient of whole numbers drops its remainder, so one of them is written as a decimal.
+            // Integer division truncates, so write one operand as a decimal literal to force fixed-point division.
             Shape.Div when Whole(In(0, 5)) && Whole(In(1, 6)) => (5, $"{new Regex("[0-9]+").Replace(In(0, 5), "$0.0", 1)} / {In(1, 6)}"),
             Shape.Div => (5, $"{In(0, 5)} / {In(1, 6)}"),
             Shape.Neg => (6, $"-{In(0, 7)}"),
@@ -95,19 +95,21 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
 }
 
 /// <summary>
-/// What a formula gives by spec/arithmetic.md §2, "Fixed formulas", in exact numbers: written from that page alone, and from nothing of the
-/// compiler's or of Formats/Fixed.cs, so that a mistake has to be made twice to pass.
+/// Independent exact-rational evaluator for fixed-point formulas per <c>spec/arithmetic.md §2</c> ("Fixed formulas").
 /// </summary>
+/// <remarks>
+/// Written directly from the specification without reusing compiler logic or <c>Formats/Fixed.cs</c>.
+/// </remarks>
 public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
     public static Exact Steps(Kind k) => BigInteger.One << (k == Kind.Unit64 ? 62 : 16);
     public static BigInteger Most(Kind k) => (BigInteger.One << (k == Kind.Fixed32 ? 31 : 63)) - 1;
     public static BigInteger Least(Kind k) => k == Kind.Unit64 ? -Most(k) - 1 : -Most(k);
     public static BigInteger Held(Kind k, BigInteger steps) => BigInteger.Min(BigInteger.Max(steps, Least(k)), Most(k));
 
-    /// <summary>Each place where this formula rounded, compared or stopped at an end: how far it lay, in steps, from the nearest place where the answer turns.</summary>
+    /// <summary>Signed offsets used to seek boundaries. Square roots use a scaled difference of squares.</summary>
     public List<Exact> Turns { get; } = [];
 
-    /// <summary>What a name, a field, an argument or a result takes: the nearest step, then held at the type's ends.</summary>
+    /// <summary>Rounds <paramref name="x"/> to the nearest step of <paramref name="k"/> and saturates at the type bounds.</summary>
     public BigInteger End(Kind k, Exact x) {
         var steps = x * Steps(k);
         Turns.AddRange([steps - Exact.Floor(steps) - new Exact(1, 2), steps - Most(k), steps - Least(k)]);
@@ -116,7 +118,7 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
 
     Exact Rounded(Kind k, Exact x) => End(k, x) / Steps(k);
 
-    /// <summary>The greatest magnitude that a formula comes to and what it is a fraction of, by the ends of its names, and the bits that the widest part of it needs.</summary>
+    /// <summary>Estimates magnitude, denominator and peak bit width from operand bounds, ignoring correlations.</summary>
     public static (Exact High, BigInteger Per, int Bits) Need(Formula f, Func<string, Exact> high) {
         var parts = f.Of.Select(g => Need(g, high)).ToArray();
         Exact Widest() => parts.Skip(f.Shape == Shape.If ? 1 : 0).Aggregate((Exact)0, (m, p) => m.Compare(p.High) > 0 ? m : p.High);
@@ -135,7 +137,7 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
         return (m, per, Math.Max((int)Exact.Floor(m * per).GetBitLength() + 1, parts.Select(p => p.Bits).DefaultIfEmpty().Max()));
     }
 
-    /// <summary>The exact value of one lane; of a condition, 1 or 0.</summary>
+    /// <summary>Evaluates one lane of <paramref name="f"/> exactly; booleans return 1 or 0.</summary>
     public Exact Of(Formula f, int lane) {
         Exact Part(int i) => Of(f.Of[i], f.Of[i].Lanes == 1 ? 0 : lane);
         Exact Lesser(Exact a, Exact b) => a.Compare(b) <= 0 ? a : b;
@@ -167,7 +169,7 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
                 Turns.Add((steps - (((2 * root) - 1) * ((2 * root) - 1) * new Exact(1, 4))) / (Exact)(2 * root + 1));
                 return Held(f.Type, root) / Steps(f.Type);
             }
-            // Of a whole number it is that number, held; of a fixed one the nearest of the new type to its exact value.
+            // Integers convert exactly before saturation; fixed-point values round to the nearest step of the target type.
             case Shape.Convert: return Rounded(f.Type, Part(0));
             case Shape.FromRaw: return Held(f.Type, Part(0).N) / Steps(f.Type);
             case Shape.Wrap: {

@@ -1,21 +1,19 @@
 namespace Puck.Laws;
 
-// Where the laws write everything: out/laws/<run> of the checkout that runs them, which git ignores, and which goes when the run ends.
-// The runner makes it this process's temporary directory before any law runs, so whatever asks the system for one, a library's file or a
-// program a law starts, lands there too, and a law that needs a directory asks Fresh. Nothing goes to the machine's own.
+// Point TMP, TEMP and TMPDIR at this run's ignored out/laws directory for libraries and child processes.
+// Cleanup on process exit is best effort. A later run retries stale directories.
 public static class Scratch {
     static int next;
-    // Every run's directory lies here.
     public static string Runs { get; } = Path.Combine(Paths.Root, "out", "laws");
-    // This run's. Its name is short, since a store's paths grow from it: the system's letter and the process's number.
+    // Short name (OS letter + hex PID) to keep derived store paths brief.
     public static string Run { get; } = Begin();
-    // An empty directory of this run, by its name.
+    // Create a numbered subdirectory under this run's directory.
     public static string Fresh(string name) => Directory.CreateDirectory(Path.Combine(Run, $"{Interlocked.Increment(ref next):x}", name)).FullName;
 
     static string Begin() {
         var system = OperatingSystem.IsWindows() ? 'w' : 'l';
         Directory.CreateDirectory(Runs);
-        // What a run that was killed left: its process is gone. A checkout on a Windows disk may hold the other system's runs, whose numbers say nothing here.
+        // Sweep stale directories from dead processes of the same OS prefix; shared checkouts may contain the other OS's runs.
         foreach (var old in Directory.GetDirectories(Runs, $"{system}*")) {
             if (int.TryParse(Path.GetFileName(old)[1..], System.Globalization.NumberStyles.HexNumber, null, out var id) && (id == Environment.ProcessId || !Alive(id))) {
                 Remove(old, 1);
@@ -33,11 +31,11 @@ public static class Scratch {
             using var p = System.Diagnostics.Process.GetProcessById(id);
             return !p.HasExited;
         } catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) {
-            return e is System.ComponentModel.Win32Exception;  // there, and not ours to ask about
+            return e is System.ComponentModel.Win32Exception;  // keep the directory if the OS cannot confirm exit
         }
     }
 
-    // Removes a directory. A program that has just ended may hold its file a moment longer.
+    // Deletes a directory with retries because recently exited processes can briefly hold handles.
     static void Remove(string directory, int tries) {
         for (var i = 1; ; i++) {
             try {
@@ -47,7 +45,7 @@ public static class Scratch {
                 return;
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
                 if (i == tries) {
-                    return;  // the next run's sweep takes it
+                    return;  // left for the next run's sweep
                 }
                 Thread.Sleep(100);
             }

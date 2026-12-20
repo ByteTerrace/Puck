@@ -4,21 +4,24 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// A decimal takes its type from what it meets and from nothing else (spec/lang.md §3). Every function of std is checked again with one parameter
-/// more that nothing uses, a float32, or a fixed64 where it has floats already, and with each of its own turned from the one to the other. A decimal that does not itself meet that
-/// parameter keeps its type, or the function is refused.
+/// Checks whether changing an unrelated parameter changes the inferred type of a decimal literal.
 /// </summary>
+/// <remarks>
+/// For each function body in <c>src/std</c>, add an unused parameter alongside test literals or switch a
+/// <c>fixed64</c> or <c>float32</c> parameter to the other type. Skip changes with a diagnostic in the function.
+/// Compare paired literals outside statements that <see cref="Apart"/> links to the parameter by name.
+/// </remarks>
 public static class DecimalLaws {
-    /// <summary>Put into each function that gets a parameter more: decimals that a name or a suffix settles.</summary>
+    /// <summary>Injected statements containing decimal literals whose types are fixed by annotation or suffix.</summary>
     const string Settled = " let half: unit64 = 0.5 let same = 0.1fixed64 + 0.2 == 0.3 let more = 0.25float32 < 0.5 ";
-    /// <summary>Or one of these, where nothing does: they meet each other, a root of one, or a call that has a form for either.</summary>
+    /// <summary>Injected statements containing decimal literals with no local type constraint.</summary>
     static readonly string[] Alone = [" let alone = 0.1 + 0.2 == 0.3 ", " let alone = (sqrt(1), 0.1).y == 0 ", " let alone = either(x = either(x = 0.1)) == 0 "];
     const string Either = "\nfn either(x: fixed64) -> fixed64 { return x }\nfn either(x: float32) -> float32 { return x }\n";
 
     public static void Kept() {
         var sources = Files.Find([Path.Combine(Paths.Root, "src", "std")]).Select(f => Files.Read(Paths.Root, f)).ToList();
         var made = new Session().Compile(sources, false);
-        Assert.True(made.Succeeded, $"std does not check: {made.Diagnostics.FirstOrDefault()}");
+        Assert.True(made.Succeeded, $"src/std failed to compile:\n{made.Diagnostics.FirstOrDefault()}");
         var faces = made.Modules.ToDictionary(m => m.Key, m => m.Value.Interface, StringComparer.Ordinal);
         var (asked, refused, kept) = (0, 0, 0);
         Parallel.ForEach(sources.SelectMany(s => Functions(s).Select((f, nth) => (Source: s, Function: f, Nth: nth))), x => {
@@ -52,18 +55,18 @@ public static class DecimalLaws {
                 foreach (var (first, second) in Apart(was, parameter).Zip(Apart(now, parameter))) {
                     var (line, column) = was.Tree.Source.Position(first.Span.Start);
                     var (one, two) = (types.GetValueOrDefault(first.Span), others.GetValueOrDefault(second.Span));
-                    Assert.True(one == two, $"{x.Source.Path}:{line}:{column}: {first.Text} is {one}, and {two} with {how}, which it does not meet:\n{was.Text}");
+                    Assert.True(one == two, $"{x.Source.Path}:{line}:{column}: decimal {first.Text} inferred as {one}, but as {two} with {how}:\n{was.Text}");
                     Interlocked.Increment(ref kept);
                 }
             }
         });
-        Console.WriteLine($"front/decimals: {asked} heads changed, {refused} functions refused for it, {kept} decimals kept their type");
-        Assert.True(kept > 0 && refused > 0, "nothing was asked");
+        Console.WriteLine($"front/decimals: {asked} signatures perturbed, {refused} rejected, {kept} unrelated decimals kept their type");
+        Assert.True(kept > 0 && refused > 0, "expected both preserved decimals and rejected perturbations");
     }
 
     static List<Syntax> Functions(Source source) => [.. Parser.Parse(source, new Diagnostics()).Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Function)).Where(f => f.Child(SyntaxKind.Block) is not null)];
 
-    /// <summary>The type of each decimal in a function's module, and whether the function is refused.</summary>
+    /// <summary>Returns the module's recorded decimal types and flags any diagnostic within the function.</summary>
     static IReadOnlyDictionary<Span, Ty> Types(Syntax f, IReadOnlyDictionary<string, ModuleInterface> faces, out bool refused) {
         var module = f.Tree.Root.All(SyntaxKind.Module).First(m => m.Span.Start <= f.Span.Start && f.Span.End <= m.Span.End);
         var d = new Diagnostics();
@@ -72,7 +75,7 @@ public static class DecimalLaws {
         return symbol.Decimals;
     }
 
-    /// <summary>The decimals of a function in statements that name neither the parameter nor anything that was made of it.</summary>
+    /// <summary>Collects decimals outside statements that use the parameter or names marked by earlier statements.</summary>
     static List<Syntax> Apart(Syntax f, string parameter) {
         var (touched, apart) = (new HashSet<string>(StringComparer.Ordinal) { parameter }, new List<Syntax>());
         static IEnumerable<Syntax> All(Syntax s) => s.Nodes.SelectMany(All).Prepend(s);
@@ -84,7 +87,7 @@ public static class DecimalLaws {
                     apart.AddRange(All(s).Where(x => x.Kind == SyntaxKind.Number && x.Text.Contains('.')));
                     return;
                 }
-                // A name without a type has that of its value, and what is assigned meets what it goes to.
+                // Unannotated bindings inherit the type of their initializer, and assignments constrain the target.
                 for (var i = 0; s.Token(TokenKind.Name, i) is { } name; i++) { touched.Add(s.TextOf(name)); }
                 if (s.Kind == SyntaxKind.Assign) { touched.UnionWith(All(s.Nodes[0]).Where(x => x.Kind == SyntaxKind.Name).Select(x => x.Text)); }
             } else {

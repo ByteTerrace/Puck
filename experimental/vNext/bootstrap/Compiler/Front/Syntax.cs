@@ -27,6 +27,12 @@ public sealed class Tree(Source source, Token[] tokens) {
     public Source Source { get; } = source;
     /// <summary>Where the parser lost its way, each from the statement or the item that a syntax error is in to the place where it went on surely.</summary>
     internal readonly List<Span> Lost = [];
+    /// <summary>The words that misspelt ones were meant to be and are read as, by where they begin.</summary>
+    internal readonly Dictionary<int, string> Meant = [];
+    /// <summary>Where code stands that cannot be meant as it is written: of what is wrong in one of these only the first is told.</summary>
+    internal readonly List<Span> Muddled = [];
+    /// <summary>The tokens that are there twice: a node has them in its text and says nothing of them.</summary>
+    internal readonly HashSet<int> Doubled = [];
     public IReadOnlyList<Token> Tokens => tokens;
     internal Token TokenAt(int i) => tokens[i];
     public Syntax Root => new(this, Nodes.Count - 1);
@@ -95,7 +101,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     /// <summary>The <paramref name="nth"/> token of a kind among the direct children.</summary>
     public Token? Token(TokenKind kind, int nth = 0) {
         foreach (var c in ChildIds) {
-            if (c >= 0 && Tree.TokenAt(c).Kind == kind && nth-- == 0) {
+            if (c >= 0 && Tree.TokenAt(c).Kind == kind && !Tree.Doubled.Contains(c) && nth-- == 0) {
                 return Tree.TokenAt(c);
             }
         }
@@ -106,7 +112,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     public Token? Operator {
         get {
             foreach (var c in ChildIds) {
-                if (c >= 0) {
+                if (c >= 0 && !Tree.Doubled.Contains(c)) {
                     return Tree.TokenAt(c);
                 }
             }
@@ -114,7 +120,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
         }
     }
 
-    public string TextOf(Token t) => Tree.Source.Slice(t.Span);
+    public string TextOf(Token t) => Tree.Meant.Count > 0 && Tree.Meant.TryGetValue(t.Start, out var meant) ? meant : Tree.Source.Slice(t.Span);
 
     /// <summary>Whether it is written with <c>export</c> before it.</summary>
     public bool Exported => Operator is { Kind: TokenKind.Name } first && TextOf(first) == "export";

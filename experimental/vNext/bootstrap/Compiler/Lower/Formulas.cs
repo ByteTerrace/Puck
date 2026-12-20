@@ -398,7 +398,7 @@ public sealed partial class Lowering {
                 return Take(Test(Cmp.Gt, Wide(q, q), square), Op(Arith.Sub, q, 1), q);
             }
             return Chosen(Test(Cmp.Eq, high, Integer(U64, 0)), Ty.U64,
-                () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()])[0];
+                () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()], Answers.Mostly)[0];
         }
 
         // For q = rounded sqrt(floor(N/D)), only floor(N/D) = q(q+1) can reach the midpoint squared. At exactly 1/4 more, round to even.
@@ -551,7 +551,7 @@ public sealed partial class Lowering {
                 var cut = As(Op(Arith.Shr, biased, shift), I64, ConvertOp.Narrow);
                 // Bias addition can wrap a saturated pair past i128::MAX; clamp back to long.MaxValue.
                 return [Held(saturated ? Take(Test(Cmp.Lt, biased, pair), Integer(I64, long.MaxValue), cut) : cut)];
-            })[0];
+            }, Answers.Mostly)[0];
         }
 
         Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) =>

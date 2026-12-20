@@ -58,13 +58,21 @@ public sealed class Assembler {
 
     readonly Dictionary<int, int> branchesBefore = [];
     readonly List<(int Label, ulong Turns)> loops = [];
+    readonly List<int> guessed = [], seldom = [];
+    readonly List<(int At, int Branches, int Bits)> quotients = [];
     /// <summary>Final byte offsets of loop-entry labels paired with their iteration limits.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; private set; } = [];
+    public Hints Hints { get; private set; } = Hints.None;
+    /// <summary>Whether the code emitted from here on seldom runs.</summary>
+    public bool Seldom { get; set; }
     /// <summary>Required function alignment in bytes (64 if it contains a short loop aligned inside one cache line, otherwise 16).</summary>
     public int Line { get; private set; } = 16;
 
     /// <summary>Binds <paramref name="l"/> at the current position, recording <paramref name="turns"/> as the loop bound when nonzero.</summary>
-    public void Bind(Label l, ulong turns = 0) {
+    public void Bind(Label l, ulong turns = 0, bool seldom = false) {
+        if (seldom || Seldom) {
+            this.seldom.Add(l.Id);
+        }
         if (turns > 0) {
             loops.Add((l.Id, turns));
         }
@@ -83,7 +91,12 @@ public sealed class Assembler {
     public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
-    public void Jump(Cc c, Label l) => branches.Add((code.Count, c, l.Id));
+    public void Jump(Cc c, Label l, bool guessed = false) {
+        if (guessed) {
+            this.guessed.Add(branches.Count);
+        }
+        branches.Add((code.Count, c, l.Id));
+    }
 
     // ---- encoding
 
@@ -335,7 +348,11 @@ public sealed class Assembler {
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     /// <summary>Divides <c>rdx:rax</c> by <paramref name="s"/>, leaving quotient in <c>rax</c> and remainder in <c>rdx</c>. The 32-bit form uses <c>edx:eax</c>.</summary>
-    public void Divide(Gpr s, bool signed, bool wide = true) => Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
+    /// <param name="bits">The usual size of the quotient in bits, which determines the estimated time.</param>
+    public void Divide(Gpr s, bool signed, int bits, bool wide = true) {
+        quotients.Add((code.Count, branches.Count, bits));
+        Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
+    }
     public void Negate(Gpr d) => Op(0, true, 0, 0xF7, 3, d);
     public void Not(Gpr d, bool wide = true) => Op(0, wide, 0, 0xF7, 2, d);
     /// <summary>Sign-extends <c>rax</c> into <c>rdx</c> (<c>cqo</c>, or <c>cdq</c> for 32-bit).</summary>
@@ -632,6 +649,7 @@ public sealed class Assembler {
         int Target(int i) => Where(branches[i].Target);
         int Where(int label) => labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
         Loops = [.. loops.Select(l => (Where(l.Label), l.Turns))];
+        Hints = new([.. guessed.Select(i => branches[i].At + starts[i])], [.. seldom.Select(Where)], [.. quotients.Select(q => (q.At + starts[q.Branches], q.Bits))]);
         Line = Enumerable.Range(0, branches.Count).Any(i => branches[i].Target == ToLine && Short(i) > 0) ? 64 : 16;
         var output = new List<byte>(code.Count + starts[^1]);
         var at = 0;

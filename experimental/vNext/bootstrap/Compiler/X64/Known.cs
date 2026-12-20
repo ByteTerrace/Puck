@@ -164,7 +164,7 @@ public sealed class Known {
             return;
         }
         if (map == 0 && opcode == 0xC1 && !i.Memory && registers[i.Rm] is { IsNumber: true } n && i.Extension is 4 or 5) {
-            registers[i.Rm] = Cut(i.Extension == 4 ? n.By << (int)i.Immediate : (long)((ulong)n.By >> (int)i.Immediate));
+            registers[i.Rm] = Cut(i.Extension == 4 ? n.By << (int)i.Immediate : (long)((wide ? (ulong)n.By : (uint)n.By) >> (int)i.Immediate));
             Flags = null;
             return;
         }

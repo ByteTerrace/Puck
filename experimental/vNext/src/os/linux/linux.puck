@@ -1,7 +1,6 @@
-/// The Linux side of Os, what the node asks of a platform: a window through libxcb, the gamepad through evdev, and the
-/// display's refreshes from the kernel (DRM). Every library is loaded by name, so a machine without one opens no window
-/// and runs on.
-// Raw: it calls the system's libraries, whose structs it reads and fills.
+/// Linux implementation of Os: windows via libxcb, gamepads via evdev, and display refresh timing via kernel DRM.
+/// Libraries are loaded dynamically by name; missing libraries prevent window creation without stopping execution.
+// Raw: calls external C libraries and reads or writes their structs directly.
 raw module Linux implements Os
 import Devices
 import Texts
@@ -57,7 +56,7 @@ foreign sysv {
   fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
 
-// What X gives (xproto.h, randr.h), as far as it is read.
+// X11 protocol event types and structs (xproto.h, randr.h).
 enum Notice: u8 { destroyed = 17 configured = 22 client = 33 }
 struct Configured {
   notice: u8 detail: u8 sequence: u16 event: u32 window: u32 above: u32 x: i16 y: i16 width: u16 height: u16
@@ -78,7 +77,7 @@ struct MonitorsReply {
   kind: u8 pad: u8 sequence: u16 length: u32 time: u32 monitors: u32 outputs: u32 rest: [u32; 3] first: Monitor
 }
 
-// The atoms every server has (Xatom.h), and the masks a window is made with.
+// Predefined X11 atoms (Xatom.h) and window creation masks.
 enum Atom: u32 { atom = 4 cardinal = 6 string = 31 wm_name = 39 }
 const mask_back_pixel: u32 = 0x2
 const mask_events: u32 = 0x800
@@ -86,7 +85,7 @@ const hears_structure: u32 = 0x20000
 const hears_exposure: u32 = 0x8000
 const hears_screen_crtc_output: u16 = 0x7
 
-// What evdev gives (linux/input.h), and the requests it takes.
+// Linux evdev structs and ioctl request codes (linux/input.h).
 enum Input: u16 { syn = 0 key = 1 absolute = 3 }
 struct InputEvent { seconds: i64 micros: i64 type: u16 code: u16 value: i32 }
 struct InputId { bus: u16 vendor: u16 product: u16 version: u16 }
@@ -96,11 +95,11 @@ const get_axes: u64 = 0x80084523         // EVIOCGBIT(EV_ABS, 8)
 const get_keys: u64 = 0x80604521         // EVIOCGBIT(EV_KEY, 96)
 const get_id: u64 = 0x80084502           // EVIOCGID
 const get_axis: u64 = 0x80184540         // EVIOCGABS(0)
-const added: u32 = 0x104                 // IN_CREATE, and IN_ATTRIB: who may open a device is said after it stands there
+const added: u32 = 0x104                 // IN_CREATE | IN_ATTRIB (udev grants access after node creation)
 const removed: u32 = 0x200               // IN_DELETE
-const south: u32 = 0x130                 // BTN_SOUTH, the first of sixteen gamepad buttons
+const south: u32 = 0x130                 // BTN_SOUTH, first of 16 gamepad buttons
 
-// What the kernel's display interface takes and fills (drm.h, drm_mode.h).
+// Kernel DRM/KMS structs and ioctl request codes (drm.h, drm_mode.h).
 struct Resources { frames: ptr crtcs: ptr connectors: ptr encoders: ptr counts: [u32; 4] sizes: [u32; 4] }
 struct Connector { lists: [ptr; 4] counts: [u32; 3] encoder: u32 id: u32 rest: [u32; 7] }
 struct Encoder { id: u32 type: u32 crtc: u32 crtcs: u32 clones: u32 }
@@ -126,44 +125,43 @@ const doubled: u32 = 0x20
 struct XcbSurface { type: u32 next: ptr flags: u32 connection: ptr window: u32 }
 const type_xcb_surface: u32 = 1000005000
 
-// Why the node is to be told that the window closes, until a ring has room for it; told once the window is gone and
-// the node knows.
+// Pending window close state until the event ring has room; `told` prevents duplicate close notifications.
 enum Close { none asked destroyed lost told }
 struct Range { low: i32 high: i32 }
-const none: i32 = -1                     // a file that is not open
+const none: i32 = -1                     // unopened file descriptor
 
-// A gamepad, or the place for one.
+// State for one gamepad slot.
 struct PadFile {
-  file: i32              // its evdev file, or none
-  device: u32            // the number of its event device
-  told: bool             // whether the node knows that it is there
+  file: i32              // evdev file descriptor, or `none`
+  device: u32            // event device number (/dev/input/event<N>)
+  told: bool             // true once the node has been notified of arrival
   steam: bool
   axes: [Range; 4]       // ABS_X, ABS_Y, ABS_RX, ABS_RY
 }
 
-// The os block the node gives, zeroed, 4,096 bytes.
+// Per-window state stored in the caller's zero-initialized 4,096-byte buffer.
 struct Block {
-  conn: ptr              // the xcb connection, null when closed
+  conn: ptr              // xcb connection, null when closed
   window: u32
-  root: u32              // the screen's root window
+  root: u32              // screen root window
   delete_atom: u32       // WM_DELETE_WINDOW
   width: u32
   height: u32
   close: Close
-  ring: ptr              // the node's, while it pumps
-  started: u64           // now_ns at open: the ring's milliseconds count from it
+  ring: ptr              // active Devices.Ring pointer during `pump`
+  started: u64           // `now_ns` at open; ring timestamps are relative ms
   pads: [PadFile; 4]
-  watch: i32             // tells which devices come and go in /dev/input, or none
-  randr_event: u32       // RandR's first event code, 0 when the server has no RandR
-  display_dirty: bool    // whether the display may have changed since what follows was read
-  cards: [i32; 4]        // /dev/dri/card0 to card3, or none
-  card: u32              // of them the one whose display the window is on; the platform thread writes this and what follows, cycle last
-  crtc: u32              // the part of it that drives the display,
-  pipe: u32              // and its number
-  pumps: u32             // how many there were: varies is read again every 256th, about once a second, since no event says it changed
-  varies: u64            // whether variable refresh is on there
-  cycle: u64             // ns between refreshes by the display's mode, 0 not known
-  fn_open: ptr           // the library functions the platform thread calls, resolved once at open
+  watch: i32             // inotify fd watching /dev/input, or `none`
+  randr_event: u32       // RandR first event code, 0 if unavailable
+  display_dirty: bool    // true if window/RandR geometry changed since `read_display`
+  cards: [i32; 4]        // fds for /dev/dri/card0..=card3, or `none`
+  card: u32              // index into `cards` driving the window; written before `cycle`
+  crtc: u32              // active CRTC id on that card,
+  pipe: u32              // and its vblank pipe index
+  pumps: u32             // pump count; `varies` is re-read every 256th pump (~1 s), as no event reports a change
+  varies: u64            // VRR_ENABLED value (0 or 1)
+  cycle: u64             // ns per refresh from mode timing, 0 if unknown; published last
+  fn_open: ptr           // library entry points resolved once in `open`
   fn_poll: ptr
   fn_error: ptr
   fn_flush: ptr
@@ -181,11 +179,9 @@ export fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1"
 
 export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
-// ---- the window
-
 export fn windows() -> bool { return true }
 
-// Connects to the X server that DISPLAY names, maps a window, and opens the gamepads.
+// Connects to the X server named by DISPLAY, maps a window, and opens gamepads.
 export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
   let connect = xcb(host = host, symbol = "xcb_connect")
   if connect == null { return false }
@@ -193,7 +189,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   if c == null { return false }
   let error = xcb(host = host, symbol = "xcb_connection_has_error")
   if xcb_connection_has_error(at = error, c = c) != 0 {
-    xcb_disconnect(at = xcb(host = host, symbol = "xcb_disconnect"), c = c)         // one that failed is the caller's to release all the same
+    xcb_disconnect(at = xcb(host = host, symbol = "xcb_disconnect"), c = c)         // failed connections still must be freed
     return false
   }
   let w = &Block(address(os))
@@ -220,7 +216,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
 
 fn make_window(host: Host, w: &Block) {
   let setup = xcb_get_setup(at = xcb(host = host, symbol = "xcb_get_setup"), c = w.conn)
-  // It returns {data, rem, index} in rax:rdx; data, the first screen, is rax.
+  // Returns {data, rem, index} in rax:rdx; `data` (the first screen) is in rax.
   let screen = xcb_setup_roots_iterator(at = xcb(host = host, symbol = "xcb_setup_roots_iterator"), setup = setup)
   w.root = XScreen(screen).root
   w.window = xcb_generate_id(at = xcb(host = host, symbol = "xcb_generate_id"), c = w.conn)
@@ -245,7 +241,7 @@ fn make_window(host: Host, w: &Block) {
   )
 }
 
-// What the window says of itself: its title, that it is asked before it closes, its process, and under Steam its game.
+// Sets window title, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
 fn describe_window(host: Host, w: &Block, title: [u8]) {
   let change = xcb(host = host, symbol = "xcb_change_property")
   xcb_change_property(
@@ -293,8 +289,8 @@ fn set_number(w: &Block, change: ptr, property: u32, type: Atom, value: u32) {
   )
 }
 
-// The app id in Steam's 64-bit game id: its low 24 bits, but the high half for a shortcut to a game that is not Steam's
-// (type 2 in bits 24 to 31), whose low half is the same for all.
+// Extracts the 32-bit app id from Steam's 64-bit game id: low 24 bits normally, or upper 32 bits for non-Steam
+// shortcuts (type 2 in bits 24..31), which share the same low half.
 fn app_of(game: u64) -> u32 {
   return wrap(u32(if (game >> 24) & 0xFF == 2 then game >> 32 else game & 0xFFFFFF))
 }
@@ -344,8 +340,6 @@ export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64?
   return out[0]
 }
 
-// ---- events
-
 export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
   let w = &Block(address(os))
   let before = Devices.Ring(ring).written
@@ -365,8 +359,8 @@ fn pump_window(host: Host, w: &Block) {
       tell_close(host = host, w = &w)
       return
     }
-    let code = load(u8, e) & 0x7F                // the high bit says that another client sent it
-    // The window moved, so it may be on another monitor now; or RandR's screen, CRTC or output changed.
+    let code = load(u8, e) & 0x7F                // strip SendEvent bit
+    // Window moved or RandR screen/CRTC/output changed; refresh display selection on next check.
     let screen = u32(code) == w.randr_event or u32(code) == wrap(w.randr_event + 1)
     if w.randr_event != 0 and screen { w.display_dirty = true }
     if let notice = Notice(code) {
@@ -393,7 +387,7 @@ fn resized(host: Host, w: &Block, to: &Configured) {
   let told = put(host = host, w = &w, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
-// One event into the ring. A full one has no room for it, though the node reads far faster than devices write.
+// Appends one event to the ring; returns false when the ring is full.
 fn put(host: Host, w: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   let time = wrap(u32(wrap(host.now_ns() - w.started) / 1000000))
   return Devices.put(
@@ -406,10 +400,8 @@ fn put(host: Host, w: &Block, kind: Devices.Kind, code: u16, device: u32, value:
   )
 }
 
-// Tells the node, as soon as the ring has room, that the window was asked to close, or is gone: another client
-// destroyed it, or the connection is gone (the server ended it, or died), which gives no event for ever and no error
-// unless asked. That it is gone is told once, with a line that says why. Nothing else here has to ask: a reply waited
-// for on such a connection is null at once, and a request is dropped.
+// Reports close requests, external window destruction, or lost X connections once the ring has room. Destruction and
+// connection loss are logged and reported once; a lost X connection produces no further events unless queried.
 fn tell_close(host: Host, w: &Block) {
   let lost = w.close == .none and xcb_connection_has_error(at = w.fn_error, c = w.conn) != 0
   let why = if lost then Close.lost else w.close
@@ -429,9 +421,7 @@ fn tell_close(host: Host, w: &Block) {
   w.close = if why == .asked then .none else .told
 }
 
-// ---- the pads
-
-// Tells the node which pads came and left, and what those that are here do.
+// Reports gamepad arrivals/removals and reads pending events from connected pads.
 fn pump_pads(host: Host, w: &Block) {
   if w.watch != none { hear_devices(w = &w) }
   var left = false
@@ -446,7 +436,7 @@ fn pump_pads(host: Host, w: &Block) {
     }
     if here { pump_pad(host = host, w = &w, pad = &pad) }
   }
-  // There is a place for one that found none, and where Steam's pads are gone the others count again.
+  // A slot freed; if Steam virtual pads disappeared, physical pads can be claimed again.
   if left { find_pads(w = &w) }
 }
 
@@ -467,7 +457,7 @@ fn pump_pad(host: Host, w: &Block, pad: &PadFile) {
   }
 }
 
-// Reads which event devices came or left since the last time (inotify_event: i32 watch, u32 mask, u32 cookie, u32 length, a name).
+// Processes pending inotify_event records (i32 wd, u32 mask, u32 cookie, u32 len, name) for /dev/input.
 fn hear_devices(w: &Block) {
   let said = stack([u8; 2048])
   let got = libc_read(at = w.fn_read, fd = w.watch, buf = address(said), count = length(said))
@@ -485,7 +475,7 @@ fn hear_devices(w: &Block) {
   }
 }
 
-// The number of an event device, by a name that ends with a zero.
+// Parses the numeric suffix of a NUL-terminated "event<N>" device name.
 fn event_number(name: [u8]) -> u32? {
   let word = name[0..5] else { return none }
   if not Views.equal(a = word, b = "event") { return none }
@@ -508,7 +498,7 @@ example {
   bare == 99
 }
 
-// An axis's raw value as -32767..32767 over the device's own range (Vulkan's SNORM rule, spec/arithmetic.md §2).
+// Maps a raw axis value over [low, high] linearly to -32767..=32767 (Vulkan SNORM rule, spec/arithmetic.md §2).
 fn normalize(value: i32, low: i32, high: i32) -> i32 {
   if high <= low { return 0 }
   let v = min(max(i64(value), i64(low)), i64(high))
@@ -537,15 +527,13 @@ fn open_pads(host: Host, w: &Block) {
 
 fn find_pads(w: &Block) { for i in 0..64 { find_pad(w = &w, device = u32(i)) } }
 
-// Takes an event device that is a gamepad by capability, where there is a place. Steam Input's virtual pads (28de:11ff)
-// stand for all others: with Steam running it owns the physical pads (the Deck's, a Steam Controller's) and gives them
-// to games through these, and the hidraw and evdev nodes of the same pads would report every press again, so one path
-// reads them. Without Steam every pad by capability is read.
+// Opens a gamepad event device if a slot is free. Steam Input virtual pads (28de:11ff) replace all other devices so
+// physical hidraw/evdev nodes are not reported twice; without Steam, any device with gamepad capabilities is opened.
 fn find_pad(w: &Block, device: u32) {
   var through_steam = false
   for i in 0..4 {
     let pad = &w.pads[i]
-    // One of the same number that left has to be told first; then this one is found again.
+    // Wait until the node is notified of a removed device reusing this number before reopening it.
     if pad.device == device and (pad.file != none or pad.told) { return }
     if pad.file != none and pad.steam { through_steam = true }
   }
@@ -556,7 +544,7 @@ fn find_pad(w: &Block, device: u32) {
     if steam and not through_steam { for i in 0..4 { leave(w = &w, pad = &w.pads[i]) } }
     for i in 0..4 {
       let pad = &w.pads[i]
-      // One that left has its place until the node knows.
+      // Hold the slot until the node receives the removal event.
       if pad.file != none or pad.told { continue }
       pad.file = fd
       pad.device = device
@@ -598,7 +586,7 @@ fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
   return libc_open(at = w.fn_open, path = address(path), flags = flags)
 }
 
-// Whether a device has keys and axes, X and Y among them, and the south button.
+// Returns true if the device reports EV_KEY, EV_ABS, ABS_X, ABS_Y, and BTN_SOUTH.
 fn is_pad(w: &Block, fd: i32) -> bool {
   let bits = stack([u64; 12])
   if libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_types, arg = address(bits)) < 0 { return false }
@@ -616,8 +604,6 @@ fn is_steam(w: &Block, fd: i32) -> bool {
   let _ = libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_id, arg = address(id))
   return id.vendor == 0x28DE and id.product == 0x11FF
 }
-
-// ---- the end
 
 export fn size(os: [u8; 4096]) -> u64 {
   return (u64(Block(address(os)).width) << 32) | u64(Block(address(os)).height)
@@ -637,10 +623,8 @@ export fn close(host: Host, os: &[u8; 4096]) {
   w.conn = null
 }
 
-// ---- the display
-
-// By the kernel's own count (DRM_IOCTL_WAIT_VBLANK for the one that is past), on the clock that `host.now_ns` reads. It
-// takes 1 us here, 30 at most.
+// Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as `host.now_ns`. The call takes
+// 1 us, and 30 at most (Steam Machine, 2026-12-19).
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let w = &Block(address(os))
   let cycle = w.cycle
@@ -656,8 +640,8 @@ export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   return true
 }
 
-// Asks RandR for its screen, CRTC and output changes, opens the kernel's cards (the seat's user may; no one becomes
-// their master), and reads the display.
+// Subscribes to RandR screen/CRTC/output events, opens /dev/dri/card0..=card3 (without becoming DRM master), and reads
+// the active display.
 fn watch_display(host: Host, w: &Block) {
   let id = randr(host = host, symbol = "xcb_randr_id")
   if id != null {
@@ -679,8 +663,8 @@ fn watch_display(host: Host, w: &Block) {
   read_display(host = host, w = &w)
 }
 
-// The display the window is on, as the kernel drives it: the one whose connector has the monitor's name, else the only
-// one there is. With neither, or no card this user may open (the seat's has an ACL), its cycle is 0.
+// Finds the DRM card/CRTC driving the window (by matching monitor name, or the sole active CRTC). Clears `cycle` via
+// `exchange` while updating fields and publishes `cycle` last via `exchange`; leaves it 0 when ambiguous or unreadable.
 fn read_display(host: Host, w: &Block) {
   let was = exchange(u64, address(w.cycle), 0)
   w.display_dirty = false
@@ -711,7 +695,7 @@ fn read_display(host: Host, w: &Block) {
   let before = exchange(u64, address(w.cycle), cycle)
 }
 
-// Up to 32 of a card's crtcs: how many.
+// Reads up to 32 CRTC ids from a DRM card and returns the count.
 fn list_crtcs(w: &Block, fd: i32, crtcs: &[u32; 32]) -> u32 {
   let ask = stack(Resources)
   ask.crtcs = address(crtcs)
@@ -720,7 +704,7 @@ fn list_crtcs(w: &Block, fd: i32, crtcs: &[u32; 32]) -> u32 {
   return min(ask.counts[1], 32)
 }
 
-// The crtc that drives a connector, 0 for none.
+// Returns the CRTC driving `plug`, or 0 if none.
 fn crtc_of(w: &Block, fd: i32, plug: u32) -> u32 {
   if plug == 0 { return 0 }
   let ask = stack(Connector)
@@ -731,7 +715,7 @@ fn crtc_of(w: &Block, fd: i32, plug: u32) -> u32 {
   return if libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_encoder, arg = address(by)) == 0 then by.crtc else 0
 }
 
-// The ns between refreshes of the mode a crtc drives a display by.
+// Returns the refresh cycle (ns) for the mode currently driven by `crtc`.
 fn mode_cycle(w: &Block, fd: i32, crtc: u32) -> u64? {
   let ask = stack(Crtc)
   ask.id = crtc
@@ -761,8 +745,7 @@ example {
   cycle_of(khz = 0, across = 2200, down = 1125, scans = 0, flags = 0) == 0
 }
 
-// Whether variable refresh is on at a crtc, 1 or 0: its property VRR_ENABLED, which anyone may read, whoever the
-// compositor is.
+// Reads the CRTC's VRR_ENABLED property (0 or 1), readable without compositor privileges.
 fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
   let ids = stack([u32; 64])
   let values = stack([u64; 64])
@@ -782,8 +765,8 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
   return 0
 }
 
-// The name of the monitor the window's centre is on, else of the first, copied into the room: X servers and KWin's
-// XWayland name it as the kernel names its connector; nested gamescope gives a name of its own. Empty with no RandR.
+// Copies the name of the monitor under the window center (or the first active monitor) into `room`. X servers and KWin
+// XWayland match DRM connector names; nested gamescope reports its own name. Returns empty without RandR.
 fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
   if w.randr_event == 0 { return "" }
   var x: i64 = i64(w.width / 2)
@@ -837,7 +820,7 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
   return room[0..count]
 }
 
-// The name's atom of the monitor that a point is on, else of the first. Each is followed by its outputs.
+// Returns the name atom of the monitor containing (x, y), or the first monitor. Each entry is followed by its outputs.
 fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
   var first: u32 = 0
   var at = monitors
@@ -852,8 +835,7 @@ fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
   return first
 }
 
-// The kernel's number for the connector of that name on a card, 0 for none:
-// /sys/class/drm/card<n>-<name>/connector_id.
+// Reads the DRM connector id from /sys/class/drm/card<n>-<name>/connector_id, returning 0 on failure.
 fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   if length(called) == 0 { return 0 }
   let path = stack([u8; 128])
@@ -872,15 +854,14 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   return wrap(u32(decimal(text = said)))
 }
 
-// A text of the system's, up to its zero or 31 bytes.
+// Returns a slice over the NUL-terminated string at `p`, capped at 31 bytes.
 fn text_at(p: ptr) -> [u8] {
   var count: u64 = 0
   while count < 31 and load(u8, p + count) != 0 bound 32 { count = count + 1 }
   return claim([u8], p, min(count, 31))
 }
 
-// A decimal's value, up to its first byte that is no digit. A shortcut's id in Steam has 20 of them, which Texts.number
-// takes for none.
+// Parses up to 20 leading ASCII digits as a u64 (handles 20-digit Steam shortcut IDs, which `Texts.number` rejects).
 fn decimal(text: [u8]) -> u64 {
   var v: u64 = 0
   for i in 0..min(length(text), 20) bound 20 {

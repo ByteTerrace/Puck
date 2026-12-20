@@ -91,6 +91,11 @@ public static class Lexer {
         if (i < s.Length && s[i] == '"') {
             i++;
         } else {
+            // Where it is the first quote that is missing, what was read before this one was text.
+            var line = s.LastIndexOf('\n', start) + 1;
+            foreach (var d in diagnostics.All.Where(d => d.Source == source && d.Span.Start >= line && d.Code is "L001" or "L002").ToList()) {
+                diagnostics.Retract(d.Code, source, d.Span);
+            }
             diagnostics.Add("L003", source, new Span(start, i), "the string has no closing quote on its line", new Edit(Span.At(i), "\""));
         }
         return text.ToString();
@@ -189,9 +194,17 @@ public static class Lexer {
         if (char.IsHighSurrogate(c) && i < s.Length && char.IsLowSurrogate(s[i])) {
             i++;
         }
-        var meant = c switch { '!' => "not ", '\u2212' or '\u2013' => "-", '\u00D7' => "*", '\u201C' or '\u201D' => "\"", _ => "" };
-        diagnostics.Add("L001", source, new Span(start, i), $"'{s[start..i]}' is not part of the language", new Edit(new Span(start, i), meant, Trust: meant.Length == 0 ? Trust.Suggestion : Trust.Fix));
+        var meant = c switch { '!' => Between(s, start) ? "!=" : "not ", '\u2212' or '\u2013' => "-", '\u00D7' => "*", '\u201C' or '\u201D' => "\"", _ => "" };
+        diagnostics.Add("L001", source, new Span(start, i), $"'{s[start..i]}' is not part of the language", new Edit(new Span(start, i), meant, Trust: meant is "" or "!=" ? Trust.Suggestion : Trust.Fix));
         return TokenKind.Unknown;
+    }
+
+    /// <summary>Whether a value ends before a place in its line, so that an operator stands there and no word before a value.</summary>
+    static bool Between(string s, int at) {
+        while (at > 0 && s[at - 1] is ' ') { at--; }
+        var from = at;
+        while (from > 0 && (char.IsAsciiLetterOrDigit(s[from - 1]) || s[from - 1] == '_')) { from--; }
+        return at > 0 && (from == at ? s[at - 1] is ')' or ']' or '"' : s[from..at] is not ("and" or "or" or "not" or "if" or "then" or "else" or "while" or "return" or "in" or "bound" or "match"));
     }
 
     /// <summary>The types that a number may have written behind it, by their whole names: <c>0.1fixed64</c>, <c>5u8</c>.</summary>

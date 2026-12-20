@@ -6,22 +6,24 @@ using Puck.Compiler;
 namespace Puck.Vulkan;
 
 /// <summary>
-/// The engine's bindings as source in the language: module Vk, with the structures, enums, sets of bits, constants and commands that the list names
-/// and no others, each under its name in C without the prefix. A structure that begins with its type has a function that starts it.
+/// Generates Puck <c>raw module Vk</c> bindings from a Vulkan <see cref="Registry"/> and an explicit allowlist (<c>engine.txt</c>).
 /// </summary>
+/// <remarks>
+/// Strips Vk/vk/VK_ prefixes. For structs with a prescribed leading sType, start* zeroes the struct then sets sType.
+/// </remarks>
 public sealed class Bindings {
     readonly Registry registry;
     readonly Dictionary<string, List<string>> listed = new(StringComparer.Ordinal);
     readonly HashSet<string> structures = new(StringComparer.Ordinal);
     readonly Dictionary<string, string> unions = new(StringComparer.Ordinal);
-    /// <summary>Each enum and set: its registry group, and the numbers it gives names.</summary>
+    /// <summary>Maps each enum or flag-bits registry group to its selected numeric values and C names.</summary>
     readonly SortedDictionary<string, SortedDictionary<BigInteger, string>> groups = new(StringComparer.Ordinal);
     readonly SortedDictionary<string, (int Bits, BigInteger Number)> constants = new(StringComparer.Ordinal);
 
     static readonly string[] Vendors = ["KHR", "EXT"];
     static readonly HashSet<string> Kinds = new(StringComparer.Ordinal) { "registry", "extensions", "constants", "instance", "device", "structures", "unions", "values" };
 
-    /// <summary>The words a declaration of the language may not take (bootstrap/Compiler/Front/Parser.cs); one gets an underscore, as the compiler's own fix gives it.</summary>
+    /// <summary>Puck reserved words (<c>bootstrap/Compiler/Front/Parser.cs</c>); matching Vulkan names receive a trailing underscore.</summary>
     static readonly HashSet<string> Reserved = new(StringComparer.Ordinal) {
         "let", "var", "if", "then", "else", "for", "in", "while", "bound", "return", "break", "continue", "true", "false", "null", "not", "and", "or", "old", "match",
     };
@@ -34,30 +36,30 @@ public sealed class Bindings {
                 continue;
             }
             if (!Kinds.Contains(words[0]) && words[0].Split(':') is not ["device", { Length: > 0 }]) {
-                throw new BindingFailure($"the list says '{words[0]}', which is none of {string.Join(", ", Kinds)}");
+                throw new BindingFailure($"Unknown `engine.txt` section `{words[0]}`. Expected {string.Join(", ", Kinds)} or `device:<name>`.");
             }
             if (!listed.TryGetValue(words[0], out var names)) {
                 listed.Add(words[0], names = []);
             }
             foreach (var name in words.Skip(1)) {
-                names.Add(listed.Values.Any(l => l.Contains(name)) ? throw new BindingFailure($"the list has {name} twice") : name);
+                names.Add(listed.Values.Any(l => l.Contains(name)) ? throw new BindingFailure($"Duplicate `engine.txt` entry `{name}`") : name);
             }
         }
     }
 
-    string Wanted => listed.GetValueOrDefault("registry") is [var version] ? version : throw new BindingFailure("the list must give exactly one registry version");
+    string Wanted => listed.GetValueOrDefault("registry") is [var version] ? version : throw new BindingFailure("`engine.txt` must specify exactly one registry version");
 
-    /// <summary>The registry version a list is read against.</summary>
+    /// <summary>Returns the registry version declared by <paramref name="list"/>.</summary>
     public static string VersionOf(string list) => new Bindings(null!, list).Wanted;
 
-    /// <summary>The source file for a list, or a <see cref="BindingFailure"/> that says what is wrong with it.</summary>
+    /// <summary>Generates formatted Puck source for <paramref name="list"/> against <paramref name="registry"/>. Unsupported entries can throw <see cref="BindingFailure"/>.</summary>
     public static string Write(Registry registry, string list) {
         var b = new Bindings(registry, list);
         return b.Wanted is var wanted && wanted == registry.Version ? b.Text()
-            : throw new BindingFailure($"the registry is of version {registry.Version} and the list is read against {wanted}; give that one's, or change the list and look at what changed");
+            : throw new BindingFailure($"Vulkan registry version `{registry.Version}` differs from `{wanted}` in `engine.txt`");
     }
 
-    /// <summary>Each value the file names: its name in C, and here the type's and its own.</summary>
+    /// <summary>Returns each generated enumerant's C name, Puck type name, and Puck member name.</summary>
     public static IReadOnlyList<(string C, string Type, string Name)> Values(Registry registry, string list) {
         var b = new Bindings(registry, list);
         b.Gather();
@@ -68,7 +70,7 @@ public sealed class Bindings {
 
     // ---- names
 
-    /// <summary>A C name in capitals and underscores, as the registry derives an enum's prefix from its type: VkPipelineStageFlagBits2 gives VK_PIPELINE_STAGE_2.</summary>
+    /// <summary>Converts a CamelCase type name to the UPPER_SNAKE_CASE enumerant prefix (for example <c>VkPipelineStageFlagBits2</c> to <c>VK_PIPELINE_STAGE_2</c>).</summary>
     static string Prefix(string type) {
         var s = new StringBuilder();
         var bare = Bare(type).Replace("FlagBits", "", StringComparison.Ordinal);
@@ -84,8 +86,7 @@ public sealed class Bindings {
     static string Bare(string type) => Vendors.FirstOrDefault(v => type.EndsWith(v, StringComparison.Ordinal)) is { } vendor ? type[..^vendor.Length] : type;
 
     /// <summary>
-    /// A value's name within its type: without the type's prefix, _BIT and the type's own vendor. One that would begin with a digit keeps the prefix's last
-    /// word: VK_IMAGE_TYPE_2D is type_2d.
+    /// Drops the type prefix, _BIT and matching vendor suffix. Keeps the last prefix word before a leading digit (type_2d).
     /// </summary>
     static string ValueName(string group, string value) {
         var (prefix, name) = (Prefix(group), value);
@@ -104,7 +105,7 @@ public sealed class Bindings {
 
     // ---- types
 
-    /// <summary>What an enum's or a set's type is here: its name where the list names a value of it, else the whole number it is.</summary>
+    /// <summary>Returns the generated enum or flag-set type name if listed, otherwise its backing integer type.</summary>
     string NumberType(string type) {
         if (registry.IsBits(type)) {
             var bits = registry.Bits(type);
@@ -120,11 +121,11 @@ public sealed class Bindings {
             "handle" => registry.IsDispatchable(type) ? "ptr" : "u64",
             "funcpointer" => "ptr",
             "enum" or "bitmask" => NumberType(type),
-            var other => throw new BindingFailure($"{type} is of category {other}, which the language has no word for"),
+            var other => throw new BindingFailure($"Cannot map Vulkan type `{type}` in category `{other}` to a Puck scalar"),
         },
     };
 
-    /// <summary>A member's type. A structure that is not listed is words of its size, at its alignment.</summary>
+    /// <summary>Returns the Puck field type; unlisted nested structs become aligned word arrays of matching size.</summary>
     string MemberType(Declared m, out string note) {
         note = "";
         var one = m.Pointers > 0 ? "ptr" : m.Type;
@@ -145,20 +146,20 @@ public sealed class Bindings {
 
     bool IsScalar(string type) => type is "char" or "float" or "double" or "int" or "size_t" || type.EndsWith("_t", StringComparison.Ordinal) || registry.Category(type) is not ("struct" or "union");
 
-    /// <summary>A parameter's type: a structure that is read, or the one that is filled, is named by reference; an array that is filled is an address, and so is the rest.</summary>
+    /// <summary>Maps a single pointer to a listed struct to <c>&amp;T</c> if const or without a length. Other pointers become <c>ptr</c>.</summary>
     string ParameterType(Declared p) => p.Pointers == 0 ? Scalar(p.Type)
         : p.Pointers == 1 && !IsScalar(p.Type) && p.Type != "void" && structures.Contains(registry.Settled(p.Type)) && (p.Constant || p.Length is null) ? $"&{Own(registry.Settled(p.Type))}" : "ptr";
 
     // ---- the file
 
-    /// <summary>Reads the list against the registry: what is named and is not there is refused here.</summary>
+    /// <summary>Collects selected types, values and constants, including required structure tags and named zeros.</summary>
     void Gather() {
         foreach (var name in Listed("structures")) {
-            structures.Add(registry.Category(name) == "struct" && registry.Settled(name) == name ? name : throw new BindingFailure($"{name} is no structure, or another name for one; the list gives the name that stands"));
+            structures.Add(registry.Category(name) == "struct" && registry.Settled(name) == name ? name : throw new BindingFailure($"Expected a non-alias struct name in `engine.txt`, found `{name}`"));
         }
         foreach (var spec in Listed("unions")) {
             if (spec.Split('.') is not [var union, var member] || !unions.TryAdd(union, member)) {
-                throw new BindingFailure($"give one Union.member per union, found {spec}");
+                throw new BindingFailure($"Invalid or repeated union selection `{spec}`. Specify one `Union.member` per union.");
             }
         }
         foreach (var value in Listed("values").Concat(structures.Select(TypeValue).OfType<string>())) {
@@ -204,7 +205,7 @@ public sealed class Bindings {
         return d.Any ? throw new BindingFailure($"{d.All[0]}") : Formatter.Format(tree);
     }
 
-    /// <summary>The type a structure begins with, or null.</summary>
+    /// <summary>Returns the required <c>sType</c> enumerant name for <paramref name="structure"/>, or <see langword="null"/> if absent.</summary>
     string? TypeValue(string structure) => registry.Members(structure) is [{ Name: "sType", Values: { } value }, ..] ? value : null;
 
     void Constants(StringBuilder s) {
@@ -230,21 +231,21 @@ public sealed class Bindings {
 
     void Structures(StringBuilder s) {
         foreach (var (name, chosen) in unions) {
-            var m = registry.Members(name).SingleOrDefault(m => m.Name == chosen) ?? throw new BindingFailure($"{name} has no member {chosen}");
+            var m = registry.Members(name).SingleOrDefault(m => m.Name == chosen) ?? throw new BindingFailure($"Vulkan type `{name}` has no member `{chosen}`");
             var (size, align) = m.Pointers > 0 ? (8, 8) : registry.Layout(m.Type);
             if (registry.Category(name) != "union" || (size * (m.Count ?? 1), align) != registry.Layout(name)) {
-                throw new BindingFailure($"{name} is no union, or {chosen} does not have its size and alignment; choose the member that has");
+                throw new BindingFailure($"Invalid selection `{name}.{chosen}`. Choose a union member matching the union's size and alignment.");
             }
             s.Append($"\nexport struct {Own(name)} {{ {Word(chosen)}: {MemberType(m, out _)} }}\n");
         }
         foreach (var name in Listed("structures")) {
             if (TypeValue(name) is not null && registry.Layout(name) is var layout && (layout.Size > 1024 || layout.Size % 8 != 0)) {
-                throw new BindingFailure($"{name} needs {layout.Size} bytes, which clear cannot zero");
+                throw new BindingFailure($"Cannot clear `{name}` ({layout.Size} bytes). Expected a multiple of 8 up to 1024 bytes.");
             }
             var notes = new List<string>();
             var members = registry.Members(name).Select(m => {
                 var type = MemberType(m, out var note);
-                // What a driver fills may have a number that no name here has. What we write into it, its sType, the registry gives.
+                // Driver-populated enum fields may hold values unknown to our enum; keep them as i32 (sType stays typed).
                 if (m.Values is null && m.Pointers == 0 && m.Count is null && registry.Returned(name) && IsScalar(m.Type) && registry.Category(m.Type) == "enum" && !registry.IsBits(m.Type)) {
                     type = "i32";
                 }
@@ -283,7 +284,7 @@ public sealed class Bindings {
     void Extensions(StringBuilder s) {
         s.Append("\n// ---- extensions, by the names a driver has for them\n\n");
         foreach (var name in Listed("extensions")) {
-            s.Append(registry.HasExtension(name) ? $"export fn {name["VK_".Length..]}() -> ptr {{ return \"{name}\" }}\n" : throw new BindingFailure($"the registry has no extension {name}"));
+            s.Append(registry.HasExtension(name) ? $"export fn {name["VK_".Length..]}() -> ptr {{ return \"{name}\" }}\n" : throw new BindingFailure($"Extension `{name}` is absent from the registry's supported Vulkan extensions"));
         }
     }
 
@@ -293,7 +294,7 @@ public sealed class Bindings {
         var groups = listed.Where(l => l.Key.StartsWith("device", StringComparison.Ordinal)).ToList();
         foreach (var key in groups.Select(g => g.Key)) {
             if (key.Split(':') is [_, var name] && !registry.HasExtension(name)) {
-                throw new BindingFailure($"the registry has no extension {name}");
+                throw new BindingFailure($"Extension `{name}` is absent from the registry's supported Vulkan extensions");
             }
         }
         s.Append("\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n  fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n");
@@ -329,7 +330,7 @@ public sealed class Bindings {
     const string Outcome = "VkResult";
     string Gives(string result) => result == "void" ? "" : $" -> {Scalar(result)}";
 
-    /// <summary>A command as the engine calls it: the handle it is of comes from where its address does, and its allocator is null.</summary>
+    /// <summary>Emits a wrapper function binding the owning handle from the receiver struct and passing <c>null</c> for <c>VkAllocationCallbacks</c>.</summary>
     void Wrapper(StringBuilder s, string name, string result, IReadOnlyList<Declared> parameters, string of, string owner, string handle, string address) {
         bool Given(Declared p) => p.Type != "VkAllocationCallbacks" && !(p.Type == owner && p.Pointers == 0);
         var passed = parameters.Select(p => $"{Word(p.Name)} = " + (p.Type == "VkAllocationCallbacks" ? "null" : !Given(p) ? handle : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name)));

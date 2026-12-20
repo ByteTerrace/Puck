@@ -23,7 +23,8 @@ public static class Routines {
             return null;
         }
         if (name == Prefix + Divide) {
-            return new FunctionCode(name, MakeDivide(), [], null, 8, []);
+            var (code, hints) = MakeDivide();
+            return new FunctionCode(name, code, [], null, 8, []) { Hints = hints };
         }
         for (var lanes = 2; lanes <= 4; lanes++) {
             if (name == Prefix + Direction.Name(lanes)) return Direction.Make(name, lanes);
@@ -32,7 +33,7 @@ public static class Routines {
     }
 
     /// <summary>Computes unsigned <c>rsi:rdi ÷ rcx:rdx</c> (nonzero divisor), returning quotient in <c>rdx:rax</c> and remainder in <c>r9:r8</c> using only caller-saved registers.</summary>
-    static byte[] MakeDivide() {
+    static (byte[] Code, Hints Hints) MakeDivide() {
         var a = new Assembler();
         const Gpr Rax = Gpr.Rax, Rdx = Gpr.Rdx, Rcx = Gpr.Rcx, Rsi = Gpr.Rsi, Rdi = Gpr.Rdi, R8 = Gpr.R8, R9 = Gpr.R9, R10 = Gpr.R10, R11 = Gpr.R11;
         var (two, more) = (a.NewLabel(), a.NewLabel());
@@ -43,7 +44,7 @@ public static class Routines {
         a.Jump(Cc.AboveEqual, more);
         a.Move(Rax, Rdi);                                              // Quotient fits in 64 bits.
         a.Move(Rdx, Rsi);
-        a.Divide(R8, false);
+        a.Divide(R8, false, Zen2.LongQuotient);
         a.Move(R8, Rdx);
         a.Zero(R9);
         a.Zero(Rdx);
@@ -51,10 +52,10 @@ public static class Routines {
         a.Bind(more);
         a.Move(Rax, Rsi);
         a.Zero(Rdx);
-        a.Divide(R8, false);
+        a.Divide(R8, false, Zen2.LongQuotient);
         a.Move(R10, Rax);                                              // High quotient word; rdx holds remainder < divisor.
         a.Move(Rax, Rdi);
-        a.Divide(R8, false);
+        a.Divide(R8, false, Zen2.LongQuotient);
         a.Move(R8, Rdx);
         a.Zero(R9);
         a.Move(Rdx, R10);
@@ -72,7 +73,7 @@ public static class Routines {
         a.Move(Rdx, Rsi);
         a.ShiftRightDouble(Rax, Rdx, 1);
         a.Shifted(Shift.Right, Rdx, 1);                                // Halve dividend so trial quotient fits in 64 bits.
-        a.Divide(R9, false);
+        a.Divide(R9, false, Zen2.LongQuotient);
         a.Shifted(Shift.Right, Rax, Rax, R11);
         a.Arith(Alu.Cmp, Rax, 1);
         a.Arith(Alu.Adc, Rax, -1);                                     // Subtract 1 (floor at 0) so estimate never exceeds true quotient.
@@ -95,7 +96,7 @@ public static class Routines {
         a.Move(R9, Rsi);
         a.Zero(Rdx);
         a.Return();
-        return a.Finish().Code;
+        return (a.Finish().Code, a.Hints);
     }
 
     /// <summary>Lazily parsed and verified PIR module containing the helper routines.</summary>

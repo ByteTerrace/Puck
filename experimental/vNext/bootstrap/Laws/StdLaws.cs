@@ -5,7 +5,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// src/std, in the language: each module linked into a small program by puckc and checked against a reference.
+// Links src/std modules into small native executables via puckc and verifies them against external references.
 public static class StdLaws {
     const string Sha384Check = """
         raw module Sha384Check takes Bytes, Gates, Os
@@ -62,8 +62,8 @@ public static class StdLaws {
         }
         """;
 
-    // SHA-384 (FIPS 180-4): every message of 0 to 600 bytes, fed in pieces of 1 to 129 bytes, against .NET's SHA384; NIST's
-    // two-block message and a million a's; 3 MiB of random bytes in one call.
+    // Compare SHA-384 with .NET for prefixes of 0..=600 bytes (cycle chunks of 1, 3, 64, 127, 128, 129 bytes)
+    // and for 3 MiB in one call. Check the NIST abc, two-block and million-'a' messages against known digests.
     public static void Sha384() {
         var program = StubLaws.LinkProgram("sha384", Sha384Check);
         var dir = Path.GetDirectoryName(program)!;
@@ -72,7 +72,7 @@ public static class StdLaws {
             var file = Path.Combine(dir, "message");
             File.WriteAllBytes(file, b);
             var (exit, output) = StubLaws.RunProgram(program, "whole", file);
-            Assert.Equal(0, exit, $"{what}: the program's exit code");
+            Assert.Equal(0, exit, $"{what}: exit code");
             return output.TrimEnd('\n');
         }
         var random = new byte[600];
@@ -80,18 +80,18 @@ public static class StdLaws {
         var path = Path.Combine(dir, "prefixes");
         File.WriteAllBytes(path, random);
         var (code, lines) = StubLaws.RunProgram(program, "prefixes", path);
-        Assert.Equal(0, code, "the prefix run's exit code");
+        Assert.Equal(0, code, "prefix run exit code");
         var got = lines.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(601, got.Length, "one digest per length 0 to 600");
-        for (var n = 0; n <= 600; n++) Assert.Equal(Hex(random[..n]), got[n], $"SHA-384 of the first {n} bytes, in pieces");
-        Assert.Equal("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7", Whole("abc"u8.ToArray(), "abc"), "NIST's abc");
+        Assert.Equal(601, got.Length, "expected 601 digests for lengths 0..=600");
+        for (var n = 0; n <= 600; n++) Assert.Equal(Hex(random[..n]), got[n], $"chunked SHA-384 mismatch for length {n}");
+        Assert.Equal("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7", Whole("abc"u8.ToArray(), "abc"), "NIST abc vector");
         Assert.Equal("09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039",
-            Whole(Encoding.ASCII.GetBytes("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), "two blocks"), "NIST's two-block message");
+            Whole(Encoding.ASCII.GetBytes("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), "two blocks"), "NIST two-block vector");
         Assert.Equal("9d0e1809716474cb086e834e310a4a1ced149e9c00f248527972cec5704c2a5b07b8b3dc38ecc4ebae97ddd87f3d8985",
-            Whole(Enumerable.Repeat((byte)'a', 1_000_000).ToArray(), "a million a's"), "NIST's million a's");
+            Whole(Enumerable.Repeat((byte)'a', 1_000_000).ToArray(), "a million a's"), "NIST million-'a' vector");
         var big = new byte[3 << 20];
         new Random(7).NextBytes(big);
-        Assert.Equal(Hex(big), Whole(big, "3 MiB"), "3 MiB of random bytes");
+        Assert.Equal(Hex(big), Whole(big, "3 MiB"), "3 MiB random bytes");
     }
 
     const string P384Check = """
@@ -129,10 +129,9 @@ public static class StdLaws {
         }
         """;
 
-    // The verifier against outside references (spec/vectors/ecdsa-p384-sha384/provenance.txt): NIST CAVP's SigVer cases
-    // for P-384 with SHA-384 and Project Wycheproof's ecdsa_secp384r1_sha384_p1363 cases, edge cases and invalid
-    // encodings included. Every case's verdict is the reference's, except a signature the reference accepts with s above
-    // floor(n / 2), which our rules refuse on purpose (spec/release.md §0) and the law counts as such.
+    // Compare 15 NIST CAVP and 280 Wycheproof verdicts (spec/vectors/ecdsa-p384-sha384/provenance.txt).
+    // Reject wrong lengths before P384.verify. For upstream-valid high-S signatures count refusals as allowed
+    // differences (spec/release.md §0). Acceptance also matches upstream, so this law cannot enforce low S.
     public static void P384References() {
         var program = StubLaws.LinkProgram("p384-references", P384Check);
         var dir = Path.GetDirectoryName(program)!;
@@ -143,7 +142,7 @@ public static class StdLaws {
             return b.Length >= 48 ? b[^48..] : [.. new byte[48 - b.Length], .. b];
         }
         var cases = new List<(string Name, byte[] Key, byte[] Signature, byte[] Message, bool Valid)>();
-        // NIST CAVP SigVer: Msg, Qx, Qy, R, S, Result = P or F (reason).
+        // Parse NIST CAVP SigVer response entries (Msg, Qx, Qy, R, S, Result = P|F).
         var fields = new Dictionary<string, string>();
         foreach (var line in File.ReadLines(Path.Combine(folder, "cavp-sigver-p384-sha384.rsp")).Append("")) {
             var eq = line.IndexOf(" = ", StringComparison.Ordinal);
@@ -154,22 +153,22 @@ public static class StdLaws {
                 fields.Clear();
             }
         }
-        Assert.Equal(15, cases.Count, "CAVP's 15 P-384 SHA-384 cases");
-        // Wycheproof: groups of one key, tests of msg, sig (P1363) and result valid, invalid or acceptable.
+        Assert.Equal(15, cases.Count, "expected 15 CAVP P-384 SHA-384 cases");
+        // Parse Wycheproof testGroups (one public key per group, P1363 signature encoding).
         using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "wycheproof-ecdsa_secp384r1_sha384_p1363_test.json")));
         var wycheproof = 0;
         foreach (var g in json.RootElement.GetProperty("testGroups").EnumerateArray()) {
-            Assert.Equal("SHA-384", g.GetProperty("sha").GetString(), "every group hashes with SHA-384");
+            Assert.Equal("SHA-384", g.GetProperty("sha").GetString(), "expected SHA-384 group hash");
             var key = Convert.FromHexString(g.GetProperty("publicKey").GetProperty("uncompressed").GetString()!);
             foreach (var t in g.GetProperty("tests").EnumerateArray()) {
                 var result = t.GetProperty("result").GetString();
-                Assert.True(result is "valid" or "invalid", $"Wycheproof {t.GetProperty("tcId").GetInt32()} is {result}; this law has no rule for 'acceptable'");
+                Assert.True(result is "valid" or "invalid", $"Wycheproof case {t.GetProperty("tcId").GetInt32()} has unhandled result '{result}'");
                 cases.Add(($"Wycheproof {t.GetProperty("tcId").GetInt32()} ({t.GetProperty("comment").GetString()})", key, Convert.FromHexString(t.GetProperty("sig").GetString()!),
                     Convert.FromHexString(t.GetProperty("msg").GetString()!), result == "valid"));
                 wycheproof++;
             }
         }
-        Assert.Equal(280, wycheproof, "Wycheproof's 280 cases");
+        Assert.Equal(280, wycheproof, "expected 280 Wycheproof cases");
         var input = new MemoryStream();
         foreach (var c in cases) {
             foreach (var part in new[] { c.Key, c.Signature, c.Message }) {
@@ -180,9 +179,9 @@ public static class StdLaws {
         var batch = Path.Combine(dir, "batch");
         File.WriteAllBytes(batch, input.ToArray());
         var (exit, output) = StubLaws.RunProgram(program, batch);
-        Assert.Equal(0, exit, "the batch run's exit code");
+        Assert.Equal(0, exit, "batch run exit code");
         var verdicts = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(cases.Count, verdicts.Length, "one verdict per case");
+        Assert.Equal(cases.Count, verdicts.Length, "expected one verdict line per case");
         var byRule = new List<string>();
         for (var i = 0; i < cases.Count; i++) {
             var c = cases[i];
@@ -192,10 +191,10 @@ public static class StdLaws {
                 byRule.Add(c.Name);
                 continue;
             }
-            Assert.Equal(c.Valid, verified, $"{c.Name}: the reference's verdict");
+            Assert.Equal(c.Valid, verified, $"{c.Name}: verdict mismatch against reference");
         }
-        Console.WriteLine($"std/p384-references: {cases.Count} cases, {cases.Count - byRule.Count} with the reference's verdict, {byRule.Count} valid there refused by rule here (s above floor(n/2), spec/release.md section 0)");
-        Assert.True(byRule.Count < cases.Count / 2, "high-s refusals are the exception");
+        Console.WriteLine($"std/p384-references: {cases.Count} cases, {cases.Count - byRule.Count} matched reference, {byRule.Count} upstream-valid high-S cases rejected (s > floor(n/2), spec/release.md §0)");
+        Assert.True(byRule.Count < cases.Count / 2, "expected fewer than half the cases to be upstream-valid high-S rejections");
     }
 
     internal static Dictionary<string, Pir.Module> StdModules() {
