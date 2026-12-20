@@ -124,10 +124,12 @@ public sealed partial class Lowering {
                 }
                 case Form.Product: {
                     var (left, right) = (Numerators(f.A, modulo: truncate ? modulo : 0), Numerators(f.B, modulo: truncate ? modulo : 0));
+                    // A word that is never below zero goes into a pair with a zero above it, and a quarter of the product is none.
+                    Number Widened(Number n, Formula of) => bits == 128 && n.Bits == 64 && left[0].Bits + right[0].Bits > 128 && of.Bounds.Low >= 0 ? new(As(As(n.Low, U64), I128)) : n;
                     return Pairs(left, right, (a, b) =>
                         f.A.Zero || f.B.Zero ? Num(0, bits) : f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
                         : f.B.Op == Form.Number ? Resize(f.B.Bounds.Low < 0 ? Negative(Resize(a, bits)) : a, bits)
-                        : Product(a, b, bits));
+                        : Product(Widened(a, f.A), Widened(b, f.B), bits));
                 }
                 case Form.Neg or Form.Abs:
                     return [.. Numerators(f.A).Select(n => {
