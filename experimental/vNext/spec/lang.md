@@ -309,10 +309,6 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 
 - The arguments and the expected result give `N`. Bare numbers show
   theirs, so `(1, 2, 3)` has three lanes. The arguments must agree.
-- A single number stands for each lane of a `TxN` where another argument
-  has more, as beside an operator: with a vector `v`, `mix(a = v, b = 0, t = 0.5)`
-  gives `b` a zero in each lane. It never gives `N` itself, so where no
-  argument has lanes, it is one lane.
 - In the body `N` is a whole number without a type. `sum`, `all` and `any`
   take a single number there too, for `N` may be 1.
 - A shader overload may have lanes of its own, as in
@@ -355,8 +351,11 @@ handles that case. Its `break` or `continue` targets the enclosing loop.
 
 ### Built-ins
 
-Type names convert values. See [arithmetic](arithmetic.md) for numeric
-operations, including [`unit_vector`](arithmetic.md#vectors).
+Type names convert values. A vector type given a single number puts it in
+every lane, computed once: `fixed64x3(r)` is `(r, r, r)`, and `u32xN(seed)` fills
+the lanes of a function over lanes. A call never does it unasked.
+See [arithmetic](arithmetic.md) for numeric operations, including
+[`unit_vector`](arithmetic.md#vectors).
 Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. The last
 two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.

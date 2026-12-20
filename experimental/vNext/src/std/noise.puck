@@ -86,7 +86,7 @@ example {
 fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
   let e = wrap(x + 1)
   let n = wrap(y + 1)
-  return Chance.hash3(seed = seed, x = (x, e, x, e), y = (y, y, n, n), z = z)
+  return Chance.hash3(seed = seed, x = (x, e, x, e), y = (y, y, n, n), z = i32x4(z))
 }
 
 /// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at`

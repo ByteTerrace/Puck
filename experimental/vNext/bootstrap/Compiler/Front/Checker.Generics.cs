@@ -51,9 +51,6 @@ public sealed partial class Checker {
     /// <summary>Gets the active type-parameter binding for the specialization currently being checked.</summary>
     Chosen? chosen;
 
-    /// <summary>Arguments of the next call that hold one number where the parameter has <c>N</c> lanes, so that it stands for each lane.</summary>
-    HashSet<int>? spreads;
-
     static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
     static readonly Kind[] Fractions = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
     static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
@@ -436,13 +433,7 @@ public sealed partial class Checker {
         if (!Counted(s, g.Name, first.Length, first, names: names) || !ByName(s, g.Name, names)) {
             return UnknownValue;
         }
-        if (Found(s, g.Name, (g.Type, g.Span), g.Heads, want) is not { } k || !g.Fit.Contains(k)) {
-            return UnknownValue;
-        }
-        spreads = Spreading(s, g.Span, g.Heads, k);
-        var call = FunctionCall(s, Version(g, k), want);
-        spreads = null;
-        return call;
+        return Found(s, g.Name, (g.Type, g.Span), g.Heads, want) is { } k && g.Fit.Contains(k) ? FunctionCall(s, Version(g, k), want) : UnknownValue;
     }
 
     /// <summary>
@@ -497,8 +488,7 @@ public sealed partial class Checker {
         (Syntax At, Ty Type)? wrong = null;
         var unsaid = new List<Syntax>();
         var typed = false;
-        var single = Single(args, of.Span, heads);
-        if (Unequal(s, args, of.Span, heads, single)) {
+        if (Unequal(s, args, of.Span, heads)) {
             return null;
         }
         void Hear(int i) {
@@ -507,9 +497,7 @@ public sealed partial class Checker {
                 return;
             }
             typed = true;
-            // A version that takes the number as it is wins over one that spreads it.
-            if (left.Where(k => Takes(heads[k].Parameters[i], given)).ToList() is { Count: > 0 } fit
-                || single.Contains(i) && left.Where(k => k.Lanes > 1 && Takes(ElementOf(heads[k].Parameters[i]), given)).ToList() is { Count: > 0 } spread && (fit = spread) is not null) {
+            if (left.Where(k => Takes(heads[k].Parameters[i], given)).ToList() is { Count: > 0 } fit) {
                 left = fit;
             } else {
                 wrong ??= (args[i].Value, given);
@@ -517,12 +505,12 @@ public sealed partial class Checker {
         }
         // The parentheses of bare numbers show their lanes, whatever their type will be.
         for (var i = 0; i < args.Count; i++) {
-            if (Flexible(args[i].Value) && !single.Contains(i) && heads.Values.Select(h => LanesIn(h.Parameters[i])).Distinct().Count() > 1 && left.Where(k => LanesIn(heads[k].Parameters[i]) == LanesOf(args[i].Value)).ToList() is { Count: > 0 } as_many) {
+            if (Flexible(args[i].Value) && heads.Values.Select(h => LanesIn(h.Parameters[i])).Distinct().Count() > 1 && left.Where(k => LanesIn(heads[k].Parameters[i]) == LanesOf(args[i].Value)).ToList() is { Count: > 0 } as_many) {
                 left = as_many;
             }
         }
         var telling = Enumerable.Range(0, args.Count).Where(i => !Flexible(args[i].Value) && Tells(i)).ToLookup(i => Open(args[i].Value));
-        foreach (var i in telling[false].OrderBy(single.Contains)) {
+        foreach (var i in telling[false]) {
             Hear(i);
         }
         // If the result is still ambiguous, try the expected type and then its lane type.
@@ -587,29 +575,10 @@ public sealed partial class Checker {
         return null;
     }
 
-    int LanesGiven(Syntax value) => Flexible(value) ? LanesOf(value) : Unwrapped(() => Own(value)) is { IsUnknown: false, Pir: { IsNumeric: true } t } ? t.Lanes : 0;
-
-    /// <summary>Parameters whose lanes are exactly <c>N</c>, in every version.</summary>
-    static IEnumerable<int> LaneParameters(int count, string span, IReadOnlyDictionary<Choice, (Ty[] Parameters, Ty Result)> heads) =>
-        span.Length == 0 ? [] : Enumerable.Range(0, count).Where(i => heads.All(h => h.Value.Parameters[i].Pir is { IsNumeric: true } p && p.Lanes == h.Key.Lanes));
-
-    /// <summary>
-    /// Arguments of one number where the parameter has <c>N</c> lanes and another argument has more than one. Each may stand for every lane,
-    /// as beside an operator. A single number never decides <c>N</c>: where nothing else does, it is one lane.
-    /// </summary>
-    HashSet<int> Single(List<Argument> args, string span, IReadOnlyDictionary<Choice, (Ty[] Parameters, Ty Result)> heads) {
-        var lanes = LaneParameters(args.Count, span, heads).ToDictionary(i => i, i => LanesGiven(args[i].Value));
-        return lanes.Values.Any(n => n > 1) ? [.. lanes.Where(p => p.Value == 1).Select(p => p.Key)] : [];
-    }
-
-    /// <summary>The arguments of a call to version <paramref name="k"/> that stand for each of its lanes.</summary>
-    HashSet<int>? Spreading(Syntax s, string span, IReadOnlyDictionary<Choice, (Ty[] Parameters, Ty Result)> heads, Choice k) =>
-        k.Lanes > 1 && Single(ArgumentsOf(s), span, heads) is { Count: > 0 } single ? single : null;
-
     static int LanesIn(Ty t) => t is Ty.Maybe m ? LanesIn(m.Of) : t.Pir?.Lanes ?? 0;
 
     /// <summary>Reports arguments whose numbers of lanes differ, or fit no version, naming them.</summary>
-    bool Unequal(Syntax s, List<Argument> args, string span, IReadOnlyDictionary<Choice, (Ty[] Parameters, Ty Result)> heads, HashSet<int> single) {
+    bool Unequal(Syntax s, List<Argument> args, string span, IReadOnlyDictionary<Choice, (Ty[] Parameters, Ty Result)> heads) {
         if (span.Length == 0) {
             return false;
         }
@@ -620,13 +589,15 @@ public sealed partial class Checker {
             if (!heads.All(h => h.Value.Parameters[i].Pir is { IsNumeric: true } p && p.Lanes == h.Key.Lanes)) {
                 continue;
             }
-            var lanes = LanesGiven(args[i].Value);
-            if (lanes == 0 || single.Contains(i)) {
+            var lanes = Flexible(args[i].Value) ? LanesOf(args[i].Value) : Unwrapped(() => Own(args[i].Value)) is { IsUnknown: false, Pir: { IsNumeric: true } t } ? t.Lanes : 0;
+            if (lanes == 0) {
                 continue;
             }
             var label = args[i].Name is { } n ? $"`{n}`" : "this argument";
             if (first is { } one && one.Lanes != lanes) {
+                var each = lanes == 1 ? Unwrapped(() => Own(one.At)) is { IsUnknown: false, Pir: { IsVector: true } vector } ? $"`{vector}({args[i].Value.Text})`, or " : "" : null;
                 Error("T041", args[i].Value.Span, new($"{one.Name} has {Many(Range.Exactly(one.Lanes), "lane")}, and {label} has {lanes}") {
+                    Help = each is null ? null : $"If the number is meant for each lane, write {each}`({string.Join(", ", Enumerable.Repeat(args[i].Value.Text, one.Lanes))})`.",
                     Note = $"Both take `{span}` lanes.",
                     Places = [(one.At.Span, $"{Many(Range.Exactly(one.Lanes), "lane")} here")],
                 }, Stand(args[i].Value.Span, one.Lanes == 1 ? "0" : $"({string.Join(", ", Enumerable.Repeat("0", one.Lanes))})"));

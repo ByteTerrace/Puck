@@ -158,7 +158,10 @@ public static partial class FrontLaws {
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
         ("T041", View, "BODY", "fn f(a: u32 in 0..8) -> T where T in whole { return T(a) }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g(x: fixed64) -> u32 { let y = f(a = x) return 1 }"),
-        // A single number stands for each lane only beside an argument that has them; it never decides `N`.
+        // A single number is one lane: a call never fills the lanes of a point with it, whether `N` is open or not. `fixed64x3(r)` does, and only from one number.
+        ("T041", View, "BODY", "fn within(a: TxN, b: TxN, r: T) -> bool where T in fraction, N in 2..=4 { return sum((a - b) * (a - b)) <= r * r }\nexport fn g(p: fixed64x3, r: fixed64 in 0..=1) -> bool { return within(a = p, b = r, r = r) }"),
+        ("T001", View, "BODY", "fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool { return a.x - b.x <= r }\nexport fn g(p: fixed64x3, r: fixed64) -> bool { return within3(a = p, b = r, r = r) }"),
+        ("T001", View, "BODY", "export fn g(p: fixed64x3) -> fixed64x3 { return fixed64x3(p) }"),
         ("T041", View, "BODY", "fn f(a: u32xN, b: u32xN) -> u32xN where N in 2..=3 { return a ^ b }\nexport fn g(x: u32, y: u32) -> u32x2 { return f(a = x, b = y) }"),
         ("T001", View, "BODY", "fn f(a: u32xN, b: u32xN) -> u32xN where N in 1..=4 { return a ^ b }\nexport fn g(x: u32) -> u32x2 { return f(a = x, b = 1) }"),
         ("T001", View, "BODY", "fn f(a: T, b: T) -> T where T in whole { return min(a, b) }\nexport fn g(x: u32, y: u8) -> u32 { return f(a = x, b = y) }"),

@@ -36,7 +36,7 @@ public sealed partial class Checker {
     };
 
     /// <summary>What a name before parentheses stands for. The first that applies, in this order.</summary>
-    enum Called { Unknown, Generic, Function, Foreign, Conversion, Type, BuiltIn, Sum, All, Any, Block }
+    enum Called { Unknown, Generic, Function, Foreign, Conversion, Fill, Type, BuiltIn, Sum, All, Any, Block }
 
     /// <summary>Words for the lanes of a vector. They are not reserved: a declaration of the module comes first.</summary>
     static readonly Dictionary<string, Called> LaneWords = new(StringComparer.Ordinal) { ["sum"] = Called.Sum, ["all"] = Called.All, ["any"] = Called.Any };
@@ -50,10 +50,46 @@ public sealed partial class Checker {
         : functions.ContainsKey(name) ? Called.Function
         : externals.ContainsKey(name) ? Called.Foreign
         : ConversionOf(call) is not null ? Called.Conversion
+        : !module.Declarations.ContainsKey(name) && Filling(name) is not null ? Called.Fill
         : types.ContainsKey(name) || module.Declarations.ContainsKey(name) || ChosenBy(name) is not null ? Called.Type
         : BuiltIns.ContainsKey(name) ? Called.BuiltIn
         : LaneWords.TryGetValue(name, out var word) ? word
         : name is "tick" or "begin" ? Called.Block : Called.Unknown;
+
+    /// <summary>A vector type named as a conversion: <c>fixed64x3</c>, or <c>u32xN</c> and <c>TxN</c> in a version.</summary>
+    Ty.Plain? Filling(string name) => chosen is { Span.Length: > 0 } c && name.EndsWith("x" + c.Span, StringComparison.Ordinal) && ChosenBy(name) is Ty.Plain { Limits: null } lanes ? lanes
+        : Plains.GetValueOrDefault(name) is Ty.Plain { Limits: null, Type: { IsVector: true, IsNumeric: true } } plain ? plain : null;
+
+    /// <summary>A single number given to each lane of a vector, as <c>fixed64x3(r)</c> asks. It is computed once.</summary>
+    Expr EachLane(Syntax s, string name, Ty.Plain type) {
+        if (!Counted(s, name, 1) || !ByName(s, name, null)) {
+            return UnknownValue;
+        }
+        var value = ArgumentsOf(s)[0].Value;
+        var element = ElementOf(type);
+        var one = Bind(value, element);
+        if (one.Type.IsUnknown) {
+            return one;
+        }
+        if (one.Type.Pir is { IsVector: true } has) {
+            return Bad("T001", value.Span, new($"`{name}` gives a single number to each lane, and `{value.Text}` has {has.Lanes} lanes") {
+                Help = $"Write `{value.Text}` alone if it is already the vector meant.",
+            }, Replace(s.Span, value.Text));
+        }
+        one = Coerce(one, element, value.Span);
+        if (one.Type.IsUnknown) {
+            return one;
+        }
+        var lanes = type.Type.Lanes;
+        if (lanes == 1) {
+            return one;  // `u32xN` in the version of one lane
+        }
+        if (one is Literal l) {
+            return new Literal(type, new Seq<UInt128>(Enumerable.Repeat(l.Lanes[0], lanes).ToArray())) { Range = l.Range };
+        }
+        var (store, kept) = one is Read r ? (null, r) : Keep(one);
+        return After(store, new Build(type, Enumerable.Repeat<Expr>(kept, lanes).ToArray()) { Range = one.Range });
+    }
 
     /// <summary>Names that a misspelled callee may have meant.</summary>
     IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(LaneWords.Keys).Concat(Conversions).Concat(module.Declarations.Keys);
@@ -93,6 +129,7 @@ public sealed partial class Checker {
             case Called.Conversion: return BuiltIn(s, ConversionOf(s)!, want);
             case Called.BuiltIn: return BuiltIn(s, name, want);
             case Called.Sum or Called.All or Called.Any when !Counted(s, name, 1) || !ByName(s, name, null): return UnknownValue;
+            case Called.Fill: return EachLane(s, name, Filling(name)!);
             case Called.Sum: return Summed(s, ArgumentsOf(s)[0].Value, want);
             case Called.All or Called.Any: return AskedOfLanes(s, name, ArgumentsOf(s)[0].Value, kind == Called.All);
             case Called.Block: return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
@@ -505,28 +542,9 @@ public sealed partial class Checker {
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
         var args = ArgumentsOf(s);
-        var spread = spreads;
-        spreads = null;
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s)
-            : i < types.Count && spread?.Contains(i) == true ? Spread(a.Value, types[i])
-            : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
-
-    /// <summary>One number given where <paramref name="type"/> has more lanes: it stands for each of them, computed once.</summary>
-    Expr Spread(Syntax s, Ty type) {
-        var element = ElementOf(type);
-        var one = Coerce(Bind(s, element), element, s.Span);
-        if (one.Type.IsUnknown || one.Type.Pir is { IsVector: true }) {
-            return one.Type.IsUnknown ? one : Coerce(one, type, s.Span);
-        }
-        var lanes = type.Pir!.Lanes;
-        if (one is Literal l) {
-            return Coerce(new Literal(type, new Seq<UInt128>(Enumerable.Repeat(l.Lanes[0], lanes).ToArray())) { Range = l.Range }, type, s.Span);
-        }
-        var (store, name) = one is Read r ? (null, r) : Keep(one);
-        return Coerce(After(store, new Build(type, Enumerable.Repeat<Expr>(name, lanes).ToArray()) { Range = one.Range }), type, s.Span);
-    }
 
     /// <summary>Returns whether <paramref name="s"/> is <c>&amp;state</c> referring to the tick module's state.</summary>
     bool IsOwnState(Syntax s) => s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] } && where == Where.Tick && Find("state") is null;
@@ -690,7 +708,6 @@ public sealed partial class Checker {
             }
             export = several.Versions.First(v => v.Choice == k).As;
             types = Own(export).ToList();
-            spreads = Spreading(s, several.Span, several.Versions.ToDictionary(v => v.Choice, v => (Own(v.As).ToArray(), v.As.Result)), k);
         }
         var args = Arguments(s, types);
         if (asks && args is { } given) {

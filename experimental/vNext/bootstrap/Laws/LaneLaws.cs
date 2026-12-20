@@ -44,7 +44,7 @@ static partial class LaneLaws {
         /// <summary>Generates a vector, or a single number where <paramref name="single"/> allows one to stand for each lane.</summary>
         string Vector(int size) {
             if (size <= 0) {
-                return One("a", "a", "b", "b", whole ? "a" : "o");
+                return One("a", "a", "b", "b", whole ? "a" : "o", "TxN(s)");
             }
             string X() => Vector(rng.Next(size));
             string Y() => rng.Next(3) == 0 ? Number(size - 1) : X();
@@ -121,8 +121,8 @@ static partial class LaneLaws {
                 Same(a == b, $"for {k.Name} it comes to other code than by hand:\n{a}\n{b}");
                 same++;
                 if (k.Lanes > 1) {
-                    // A single number beside `a` stands for each lane of `b`, as `(s, s)` written out does.
-                    var one = FrontLaws.Compile($"raw module M\n{written}{Called(k, "f", "s")}\n");
+                    // `TxN(s)` puts a single number in each lane of `b`, as `(s, s)` written out does.
+                    var one = FrontLaws.Compile($"raw module M\n{written}{Called(k, "f", "TxN(s)")}\n");
                     var each = FrontLaws.Compile($"raw module M\n{ByHand(k)}\n{Called(k, "f", $"({string.Join(", ", Enumerable.Repeat("s", k.Lanes))})")}\n");
                     Same(one.Succeeded && each.Succeeded, $"for {k.Name} a single number for `b` is refused: {string.Join('\n', one.Diagnostics.Concat(each.Diagnostics))}");
                     var (x, y) = (Code(one).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal), Same2(one, k, each));
@@ -143,8 +143,8 @@ static partial class LaneLaws {
         }
         Single(rng, seed, functions);
         Assert.True(functions < 40 || same > functions, $"seed {seed}: only {same} versions of {functions} functions were accepted");
-        Assert.True(functions < 40 || spread > functions / 4, $"seed {seed}: a single number stood for each lane in only {spread} calls");
-        Console.WriteLine($"front/formulas: {functions} functions over lanes matched {same} written out ({crossed} cross-module, {spread} with a single number for each lane) and {refused} rejected versions");
+        Assert.True(functions < 40 || spread > functions / 4, $"seed {seed}: a single number filled the lanes of `b` in only {spread} calls");
+        Console.WriteLine($"front/formulas: {functions} functions over lanes matched {same} written out ({crossed} cross-module, {spread} with `b` filled from a single number) and {refused} rejected versions");
 
         static string Names(IEnumerable<Choice> of) => string.Join(", ", of.Select(k => k.Name).Order(StringComparer.Ordinal).DefaultIfEmpty("none"));
     }

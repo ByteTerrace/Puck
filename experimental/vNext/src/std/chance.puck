@@ -104,7 +104,7 @@ example {
 
 /// Returns a deterministic `u32` hash for each 2D lattice point (`x`, `y`) and `seed`, in up to four lanes at once.
 export fn hash2(seed: u32, x: i32xN, y: i32xN) -> u32xN where N in 1..=4 {
-  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = seed)
+  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = u32xN(seed))
 }
 
 every(seed: u32, x: i32x4, y: i32x4) {
