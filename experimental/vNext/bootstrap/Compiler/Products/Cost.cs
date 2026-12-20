@@ -5,28 +5,28 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Estimates Steam Deck execution time for a function's x86-64 machine code using <see cref="Zen2"/> (spec/budget.md §2).
+/// Estimates Steam Deck time for x86-64 machine code using <see cref="Zen2"/> (spec/budget.md §2).
 /// </summary>
 /// <remarks>
-/// Explores both paths at conditional branches, steps loops to steady-state periodicity and fast-forwards remaining iterations, and descends into known callees.
-/// Longest mode includes every path and worst-case division latency; usual mode skips <see cref="Hints.Seldom"/> blocks (such as type boundaries or multi-word carry paths) and uses typical quotient widths from <see cref="Hints.Quotients"/>.
-/// Measured against the Steam Deck clock with fresh inputs each pass, 202 of 228 timed functions and formulas match the usual estimate within 15%.
-/// Larger discrepancies: data-dependent loops charge their iteration limit (<c>Wholes.gcd</c> and <c>lcm</c>, up to 3x too high, accurate only at the longest);
-/// data-dependent branches in <c>Zorder.next2</c>, <c>before3</c>, and <c>Chance.between</c> mispredict less than average;
-/// integer square roots &gt;= 2^63 are marked seldom-taken though they were half the test cases;
-/// and <c>Rotations.between</c>, <c>about</c>, <c>Headings.between</c>, <c>Vectors.unit2</c>, <c>unit3</c>, and <c>unit4</c> run 33% to 75% faster than estimated for unexplained reasons.
+/// Walks both branch arms, fast-forwards periodic loops, and inlines known callees. Longest includes every path and max division latency;
+/// usual skips <see cref="Hints.Seldom"/> blocks and uses <see cref="Hints.Quotients"/> widths.
+/// Against the Steam Deck clock (fresh inputs each pass), 202 of 228 functions/formulas match usual within 15%.
+/// Outliers: data-dependent loops charge their bound (<c>Wholes.gcd</c>, <c>lcm</c>, up to 3x high, exact at longest);
+/// <c>Zorder.next2</c>, <c>before3</c>, and <c>Chance.between</c> mispredict less than average;
+/// integer sqrt &gt;= 2^63 is marked seldom though half of cases;
+/// <c>Rotations.between</c>, <c>about</c>, <c>Headings.between</c>, and <c>Vectors.unit2</c>/<c>unit3</c>/<c>unit4</c> run 33%–75% faster (unexplained).
 /// </remarks>
 public sealed class Cost(MachineCode code) {
-    /// <summary>Resolves an imported Puck function to its <see cref="Cost"/> model to simulate inline, or returns <see langword="null"/> if unavailable.</summary>
+    /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
-    /// <summary>Basic block of decoded instructions, longest and usual timings, and jump/fallthrough successor offsets (or <see cref="Returned"/>).</summary>
+    /// <summary>Basic block with decoded steps, longest/usual timings, and successor offsets (or <see cref="Returned"/>).</summary>
     sealed record Block(Instruction[] Steps, Timing[] Forms, Timing[] Usual, int Jumps, int Falls);
     sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
-    /// <summary>Unresolved conditional branch inside a loop where one target exits the loop and the other stays inside.</summary>
+    /// <summary>Unresolved loop-exit branch inside a loop.</summary>
     readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves);
     sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom);
 
-    /// <summary>Simulation path carrying <see cref="Zen2"/> pipeline state, per-line cycle attribution, and longest-vs-usual mode.</summary>
+    /// <summary>Path carrying pipeline state, cycle log, and longest flag.</summary>
     sealed record Way(Zen2 At, Spent? Spent, bool Longest) {
         public Way Copy() => this with { At = At.Copy() };
         public static Way Join(Way? a, Way b) {
@@ -35,31 +35,31 @@ public sealed class Cost(MachineCode code) {
             return later with { At = Zen2.Join(a.At, b.At) };
         }
     }
-    /// <summary>Linked log of cycles attributed to a source offset, or a fast-forwarded loop span replaying entries back to <paramref name="Since"/> <paramref name="Again"/> times.</summary>
+    /// <summary>Per-line cycle log entry, or a fast-forwarded span repeating back to <c>Since</c> <c>Again</c> times.</summary>
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
     readonly Dictionary<(int, bool, bool, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
     const int Returned = -1;
-    /// <summary>Cycle threshold above which a callee exceeds the reorder window and is memoized by argument constants.</summary>
+    /// <summary>Callee cycle threshold for memoizing past the reorder window.</summary>
     const ulong Long = 500;
-    /// <summary>Iteration count at or above which a loop bound is treated as unknown (a full counter range or maximum view length for elements up to 4 KiB).</summary>
+    /// <summary>Bound at or above which a loop count is treated as unknown (counter range or max 4 KiB-element view).</summary>
     const ulong Nobody = uint.MaxValue / 4096;
 
-    /// <summary>Iteration count substituted for loops whose bound is at least <see cref="Nobody"/>, or <see langword="null"/> to use the loop's bound.</summary>
+    /// <summary>Iterations substituted for unknown-bound loops, or null to keep the bound.</summary>
     public ulong? Elements { get; init; }
-    /// <summary>Gets whether any simulated path on this instance encountered an unknown-bound loop (&gt;= <see cref="Nobody"/>).</summary>
+    /// <summary>True if any run on this instance hit a loop with bound &gt;= <see cref="Nobody"/>.</summary>
     public bool IsUnknown { get; private set; }
 
-    /// <summary>Percentage of data-dependent branches (<see cref="Hints.Guessed"/>) assumed mispredicted.</summary>
+    /// <summary>Percent of data-dependent branches (<see cref="Hints.Guessed"/>) assumed mispredicted.</summary>
     /// <remarks>
-    /// Measured on the Steam Deck across the 15 standard-library functions with such branches, using fresh inputs each pass and the median of 7 passes:
-    /// 8.7 mispredictions out of 29 branches (~30%). Repeated identical inputs are learned by the branch predictor.
+    /// Measured on the Steam Deck (15 std functions, fresh inputs each pass, median of 7 passes): 8.7 of 29 branches (~30%).
+    /// Repeated identical inputs are learned.
     /// </remarks>
     const uint Wrong = 30;
 
-    /// <summary>Returns estimated execution time in picoseconds at the Steam Deck's 3.5 GHz clock (2/7 ns per cycle), adding <see cref="Wrong"/>% of the misprediction penalty to the predicted path.</summary>
+    /// <summary>Estimated picoseconds at 3.5 GHz (2/7 ns/cycle), adding <see cref="Wrong"/>% of the misprediction penalty.</summary>
     public ulong Time(string function, bool longest) {
         var (right, wrong) = (Run(function, longest, false).At.Cycles, Run(function, longest, true).At.Cycles);
         return Picoseconds(wrong <= right ? right : Zen2.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100)));
@@ -69,7 +69,7 @@ public sealed class Cost(MachineCode code) {
 
     Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new() { Fooled = fooled }, null, longest), null);
 
-    /// <summary>Returns usual estimated cycles for <paramref name="function"/> keyed by statement start offset in source (0 before the first statement).</summary>
+    /// <summary>Usual estimated cycles keyed by statement start offset (0 before first statement).</summary>
     public Dictionary<int, double> Lines(string function) {
         var lines = new Dictionary<int, double>();
         void Sum(Spent? s, Spent? until, double times) {
@@ -105,7 +105,7 @@ public sealed class Cost(MachineCode code) {
             blocks.Add(steps[from].At, new([.. steps[from..i]], forms, usual, last.IsJump ? last.Target : Returned,
                 last.IsReturn || last.IsFault || last.IsJump && !last.IsConditional || i == steps.Count ? Returned : last.Next));
         }
-        // DFS over the reducible CFG: every back-edge to an active ancestor identifies a natural loop.
+        // Reducible CFG: back-edge to active ancestor marks a loop.
         var (order, open, done, loops, before) = (new List<int>(), new HashSet<int>(), new HashSet<int>(), new Dictionary<int, Loop>(), new Dictionary<int, List<int>>());
         var ends = new List<(int Head, int Latch)>();
         var waiting = new Stack<(int At, bool Left)>([(offset, false)]);
@@ -149,10 +149,10 @@ public sealed class Cost(MachineCode code) {
     Way Run(Graph g, Way way, int? line) {
         var left = new Dictionary<int, Way>();
         Walk(g, null, g.Function.Offset, way, left, line, []);
-        return left.GetValueOrDefault(Returned) ?? way;      // Functions that only fault never reach Returned.
+        return left.GetValueOrDefault(Returned) ?? way;      // Fault-only functions never return.
     }
 
-    /// <summary>Simulates from <paramref name="from"/> across one iteration of <paramref name="within"/> (or the whole function when null), returning the state reaching the loop head and recording exits in <paramref name="left"/>.</summary>
+    /// <summary>Simulates from <paramref name="from"/> for one loop iteration or whole function; exits go to <paramref name="left"/>.</summary>
     Way? Walk(Graph g, Loop? within, int from, Way way, Dictionary<int, Way> left, int? line, List<Test> tests) {
         var at = new Dictionary<int, Way> { [from] = way };
         Way? back = null;
@@ -190,7 +190,7 @@ public sealed class Cost(MachineCode code) {
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;
             }
-            // Loop-closing and loop-exit branches take the same direction on every iteration except the last.
+            // Loop back/exit branches go the same way on every iteration except the last.
             if (goes is null && last.IsConditional && g.Guessed.Contains(last.At) && (within is null || within.Blocks.Contains(block.Jumps) && within.Blocks.Contains(block.Falls))) {
                 here.At.Guess();
             }
@@ -208,7 +208,7 @@ public sealed class Cost(MachineCode code) {
         return back;
     }
 
-    /// <summary>Simulates a loop up to its bound or an earlier exit inferred from dominating counter tests, fast-forwarding remaining iterations once cycle deltas stabilize (period 1–4, or 16 after 32 iterations) and leaving the final iteration to run normally.</summary>
+    /// <summary>Runs a loop up to its bound or a dominating exit test, fast-forwarding periodic iterations (period 1–4, or 16 after 32) except the last.</summary>
     void Turn(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line) {
         var (ends, turns, names) = (new List<(ulong Cycles, Spent? Spent)>(), loop.Turns, new Dictionary<long, (long Cell, Past First)>());
         for (ulong turn = 1; ; turn++) {
@@ -251,7 +251,7 @@ public sealed class Cost(MachineCode code) {
         }
     }
 
-    /// <summary>Returns whether <paramref name="block"/> dominates every latch of <paramref name="loop"/> (so no iteration can loop back without visiting it).</summary>
+    /// <summary>True if <paramref name="block"/> dominates every latch of <paramref name="loop"/>.</summary>
     static bool Always(Graph g, Loop loop, int block) {
         var (seen, waiting) = (new HashSet<int> { block }, new Stack<int>([loop.Head]));
         while (waiting.TryPop(out var at)) {
@@ -267,9 +267,9 @@ public sealed class Cost(MachineCode code) {
         return true;
     }
 
-    /// <summary>Returns iterations remaining after iteration 2 before <paramref name="test"/> exits, from the per-iteration linear step of its operands, or <see cref="ulong.MaxValue"/> if indeterminate.</summary>
+    /// <summary>Returns iterations left after iteration 2 before <paramref name="test"/> exits, or <c>ulong.MaxValue</c>.</summary>
     static ulong Until(Test test, Dictionary<long, (long Cell, Past First)> names, Known after) {
-        // Resolve each operand to its value at iteration 2 and per-iteration step (0 for loop invariants).
+        // Map each operand to (value at iteration 2, step per iteration; 0 if invariant).
         (Past First, long Step)? Side(Past p) => !names.TryGetValue(p.Of, out var n) ? (p, 0)
             : after.Cell(n.Cell) is { } next && next.Of == p.Of ? (n.First with { By = n.First.By + p.By }, next.By) : null;
         if (Side(test.Compared.Left) is not var (left, up) || Side(test.Compared.Right) is not var (right, down) || left.Of != right.Of) {
@@ -304,7 +304,7 @@ public sealed class Cost(MachineCode code) {
         if (step.Opcode == 0xE8) {
             return Into(step.Target, way, line);
         }
-        // Indirect call through an import slot: simulate imported Puck functions inline; charge foreign or unresolved calls only for the call itself.
+        // Import slot: inline Puck functions; charge foreign calls for the call alone.
         var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
         if (import is { Convention: Convention.Puck } && Others(import) is { } other) {
             way = other.Into(other.Function(import.Symbol).Offset, way, line);
@@ -339,7 +339,7 @@ public sealed class Cost(MachineCode code) {
         return low == 0 ? 0 : lines[low - 1].Statement;
     }
 
-    /// <summary>Returns the static operation weight of PIR instruction <paramref name="i"/> for inlining and unrolling budgets: 0 for metadata/wiring/control ops, stored lane count for stores, 1 for carry or indirect calls, and defined lane count otherwise.</summary>
+    /// <summary>Static op weight of <paramref name="i"/>: 0 for metadata/control, stored lanes for stores, 1 for carry/indirect calls, else defined lanes.</summary>
     public static ulong Own(Instr i) => i switch {
         Const or Prove or Construct or Extract or Insert or Yield or Next or Return => 0,
         Pir.Store s => (ulong)s.Stored.Type.Lanes,

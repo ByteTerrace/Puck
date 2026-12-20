@@ -2,7 +2,7 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-/// <summary>Lists built-in programs and world directories in a checkout so CLI commands need no explicit paths. A <c>*</c> matches files in one directory.</summary>
+/// <summary>Lists built-in programs and world directories so CLI commands need no paths. <c>*</c> matches one directory.</summary>
 public static class Programs {
     static readonly string[] Ours = [
         "src/node src/std src/os src/gpu",
@@ -11,7 +11,7 @@ public static class Programs {
         "src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win",
     ];
 
-    /// <summary>Returns the vNext root containing <c>bootstrap/Compiler/Compiler.csproj</c> at or above <paramref name="start"/> (or the current directory), or <see langword="null"/> outside a checkout.</summary>
+    /// <summary>Returns the vNext root with <c>Compiler.csproj</c> at or above <paramref name="start"/> (or cwd), or null.</summary>
     public static string? Home(string? start = null) {
         for (var at = new DirectoryInfo(start ?? Environment.CurrentDirectory); at is not null; at = at.Parent) {
             foreach (var d in new[] { at.FullName, Path.Combine(at.FullName, "experimental", "vNext") }) {
@@ -21,10 +21,10 @@ public static class Programs {
         return null;
     }
 
-    /// <summary>Path to the standard-library directory (<c>src/std</c>), or <see langword="null"/> outside a checkout.</summary>
+    /// <summary>Standard-library directory (<c>src/std</c>), or null outside a checkout.</summary>
     public static string? Standard { get; } = (Home() ?? Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "src", "std") : null;
 
-    /// <summary>Capitalized names of standard-library modules, used for spelling and import suggestions.</summary>
+    /// <summary>Capitalized standard-module names for suggestions.</summary>
     public static IEnumerable<string> StandardNames => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck").Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
 
     public static List<IReadOnlyList<string>> All(string home) {
@@ -35,10 +35,10 @@ public static class Programs {
 }
 
 public sealed partial class ReferencePages {
-    /// <summary>Declared symbol with its defining <paramref name="Page"/>, module-qualified <paramref name="Path"/>, and syntax node.</summary>
+    /// <summary>Declared symbol, its page, qualified path, and syntax node.</summary>
     readonly record struct Named(Page Page, string[] Path, Syntax Item) {
         public string Text => string.Join('.', Path.Where(p => p.Length > 0));
-        /// <summary>Returns whether this qualified path ends with <paramref name="path"/>, allowing <c>state</c> to be omitted for state fields.</summary>
+        /// <summary>True if this path ends with <paramref name="path"/>; <c>state</c> may be omitted.</summary>
         public bool Ends(string[] path) => new[] { Path.Where(p => p.Length > 0), Path.Where(p => p is not ("" or "state")) }.Any(all => all.TakeLast(path.Length).SequenceEqual(path));
     }
 
@@ -60,10 +60,10 @@ public sealed partial class ReferencePages {
 
     readonly Dictionary<(Page, string, ulong?), Cost> priced = [];
 
-    /// <summary>Returns the <see cref="Cost"/> model for <paramref name="function"/> including imported callees, picking the slowest implementation for interface calls. Unknown-bound loops use <paramref name="elements"/> iterations when set.</summary>
+    /// <summary>Costs <paramref name="function"/> and imports, picking the slowest interface impl; unknown loops run <paramref name="elements"/> times.</summary>
     Cost Priced(Page page, string function, ulong? elements = null) {
         if (!priced.TryGetValue((page, function, elements), out var cost)) {
-            // Price functions present in the module image directly; compile inlined-only functions standalone.
+            // Price image functions directly; compile inlined-only ones standalone.
             priced.Add((page, function, elements), cost = new(page.Machine is { } image && image.Functions.Any(f => f.Name == function) ? image : X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false)) {
                 Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol, false)),
             });
@@ -74,7 +74,7 @@ public sealed partial class ReferencePages {
     static string Told(ulong usual, ulong longest) => $"{Told(usual)}, longest {Told(Math.Max(usual, longest))}";
     static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "unbounded time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
 
-    /// <summary>Prints declaration location, doc comment, effect, callees, estimated Steam Deck time, and references for every symbol whose path ends with <paramref name="asked"/>.</summary>
+    /// <summary>Prints location, doc comment, effect, callees, estimated Deck time, and uses of <paramref name="asked"/>.</summary>
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
@@ -89,13 +89,13 @@ public sealed partial class ReferencePages {
             var head = n.Item.Child(SyntaxKind.Block) is { } body ? n.Item.Tree.Source.Slice(new Span(n.Item.Span.Start, body.Span.Start)) : n.Path.Length == 1 ? $"module {n.Text}" : n.Item.Text;
             say($"{Where(n.Page, n.Item.Span.Start)}  {n.Text}");
             if (found.Count > 12) continue;
-            // Shader (float) overloads share the same name and incoming references.
+            // Shader overloads share the same name and uses.
             foreach (var form in forms.Skip(1)) say($"  {Where(form.Page, form.Item.Span.Start)}  shader overload: {Words.Said(form.Item)}");
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
             if (n.Path.Length == 2 && n.Item.Child(SyntaxKind.Where) is not null && n.Page.Symbol is { } several) {
-                // Exported generics compile a specialization for every allowed type; filter to those called.
+                // Exported generics compile every allowed type; list only called ones.
                 var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
                     .Concat(made.pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
                 var versions = several.Functions.Where(f => f.Of?.Name == name && called.Contains(f.Name)).ToList();
@@ -120,7 +120,7 @@ public sealed partial class ReferencePages {
                     if (n.Page.Symbol.Numbers.Count > 0 && name is "tick" or "begin") time += " (using default module numbers; run `puckc compose` for per-instance estimates)";
                     say($"  Estimated Steam Deck time (spec/budget.md §2): {time}. Top lines by estimated time:");
                     var lines = cost.Lines(name!);
-                    foreach (var line in lines.Select(l => l.Key == 0 ? new(n.Item.Span.Start, l.Value) : l)  // Instructions before the first statement map to offset 0; attribute them to the declaration line.
+                    foreach (var line in lines.Select(l => l.Key == 0 ? new(n.Item.Span.Start, l.Value) : l)  // Before first statement.
                         .GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
                         say($"    {line.Time / lines.Values.Sum(),4:P0}  {Where(n.Page, line.At)}  {of.Text[line.At..].Split('\n')[0].TrimEnd()}");
                     }

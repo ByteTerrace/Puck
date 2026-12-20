@@ -5,24 +5,22 @@ using Puck.Formats;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Computes estimated Steam Deck times from machine code for exported standard-library functions and world ticks (spec/budget.md §2),
-/// comparing them against <c>spec/prices.txt</c>.
+/// Estimated Steam Deck times from machine code for std exports and world ticks (spec/budget.md §2), compared with <c>spec/prices.txt</c>.
 /// </summary>
 /// <remarks>
-/// Comparisons use the usual estimated time; entries whose longest time changed alone are listed separately.
-/// Data-dependent branches include their misprediction share measured on the Steam Deck (<see cref="Cost"/>).
+/// Compares usual times; longest-only changes list separately. Data branches include Deck misprediction cost (<see cref="Cost"/>).
 /// </remarks>
 public static class Prices {
-    /// <summary>Estimated time in nanoseconds: fixed call time plus per-element time for caller-bounded loops.</summary>
+    /// <summary>Nanoseconds: fixed call time plus per-element time for unknown loops.</summary>
     readonly record struct Time(double Call, double Each) {
         public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Call:0.0}") + (Each > 0 ? string.Create(CultureInfo.InvariantCulture, $" + {Each:0.0} each") : "");
-        /// <summary>Returns the total estimated time in nanoseconds for <paramref name="elements"/> elements, used when comparing entries.</summary>
+        /// <summary>Total ns at <paramref name="elements"/> elements, used for comparisons.</summary>
         public double For(int elements) => Call + elements * Each;
         public static Time Of(string text) => text.Split(" + ") is var parts ? new(Number(parts[0]), parts.Length > 1 ? Number(parts[1][..^" each".Length]) : 0) : default;
         static double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Usual and longest estimated times for one function or world tick.</summary>
+    /// <summary>Usual and longest estimated times.</summary>
     readonly record struct Price(Time Usual, Time Longest) {
         const int Width = 18;
         public override string ToString() => $"{Usual}".PadRight(Width) + $"  {Longest}";
@@ -31,10 +29,10 @@ public static class Prices {
 
     const string Head = "# nanoseconds on the Steam Deck: usually, then at the longest";
     const string Board = "spec/prices.txt";
-    /// <summary>Element count at which linear per-element estimates are evaluated for comparison.</summary>
+    /// <summary>Element count used when comparing linear estimates.</summary>
     const int Compared = 100;
 
-    /// <summary>Prints estimated times for standard-library exports and world ticks, then reports changes from <c>spec/prices.txt</c> slowest regression first. Overwrites <c>spec/prices.txt</c> when <paramref name="keep"/> is true.</summary>
+    /// <summary>Prints times and diffs against <c>spec/prices.txt</c>, slowest first. Replaces it when <paramref name="keep"/> is true.</summary>
     public static IReadOnlyList<Diagnostic> Say(string home, bool keep, Action<string> say) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
         foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
@@ -44,7 +42,7 @@ public static class Prices {
             if (directory != Programs.Standard) continue;
             foreach (var m in made.Modules.Values) {
                 foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
-                // Price each generic standalone using its widest specialization fitting in one 64-bit register (or the first if none fits).
+                // Price each generic standalone using its widest 64-bit-fitting version (or first).
                 foreach (var g in m.Interface.Generics) {
                     var (kind, export) = g.Versions.Where(v => Pir.PType.Of(v.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Kind).Width);
                     var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
@@ -86,7 +84,7 @@ public static class Prices {
             return new(Math.Max(0, hundred - 100 * each), each);
         }
         var (usual, longest) = (Of(false), Of(true));
-        // A slower branch or division can alter execution-unit scheduling so the longest path finishes a cycle or two earlier; clamp longest to at least usual.
+        // Slower paths can schedule slightly better, so clamp longest >= usual.
         return new(usual, new(Math.Max(usual.Call, longest.Call), Math.Max(usual.Each, longest.Each)));
     }
 }
