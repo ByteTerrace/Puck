@@ -112,8 +112,9 @@ Writable views and references require identical bounds. Atomics, `load` and
 Bind a memory read to narrow it further. Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
 A comparison, an index and an end of a slice work whole numbers out as they are, in up to
-128 bits: `gold + price > 100` and `v[i - 1]` need no proof that the sum fits its type.
-Only what takes a number has to hold it. A shader has no wider numbers and proves each sum.
+128 bits and whatever their types: `gold + price > 100`, `v[i - 1]` and, with a `u32`,
+`if i < length(v)` need no proof that a sum fits and no conversion. Only what takes a number
+has to hold it. A shader has no wider numbers and proves each sum.
 `wrap` covers its expression, `sat` one integer operation. At the signed
 minimum, `sat(-x)` and `sat(abs(x))` give the maximum and `wrap` the minimum. Only `unit64`
 also accepts wrapping fixed sums and differences.
@@ -436,8 +437,8 @@ can pass to an unsized view. `length(v)` counts elements as `u64`.
 `size(v)` counts bytes, at most 2³² − 1.
 
 Slice a table or array with `v[..]`, `v[a..b]`, `v[a..=b]` or `v[a..]`.
-Write zero for a prefix. Indices and ends are nonnegative integers up
-to 64 bits. A slice reads unless a writable view is requested.
+Write zero for a prefix. Indices and ends are whole numbers, proved
+or checked not to be below zero. A slice reads unless a writable view is requested.
 `&v[..]` requests writing explicitly. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
@@ -472,7 +473,7 @@ conditions and operands behind `and`, `or` or `then` require proof.
 
 In addition to [ranges](#ranges), the checker tracks `a + k <= b` between
 names of whole numbers, including lengths of named views. A conversion that
-keeps the value keeps the name: `if u64(i) < length(v)` proves `v[i]`. Bind memory
+keeps the value keeps the name: `if i < length(v)` proves `v[i]`. Bind memory
 reads, products, calls and lanes before comparing them.
 
 - Comparisons establish both branches. After `let x = y + k`, `x` is
