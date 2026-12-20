@@ -1,22 +1,20 @@
-/// Text read and written through views: a cursor that moves over bytes, and a writer that says whether all of it
-/// fitted.
+/// Byte-view parsing cursor and bounded writer.
 module Texts
 import Views
 
 const digits: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
 
-/// What is still to be read.
+/// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
 
-/// Where text goes, and how much of it has come.
+/// Bounded byte writer tracking bytes written and overflow.
 export struct Writer {
   to: &[u8]
   used: u64
-  full: bool           /// something did not fit and was left out
+  full: bool           /// `true` after an append failed to fit
 }
 
-/// The text up to the next `stop`, which the cursor passes too; none, and the cursor stays, where there is no such
-/// byte.
+/// Advances `r` past the next `stop` byte and returns the slice before it, or `none` without advancing.
 export fn until(r: &Cursor, stop: u8) -> [u8]? {
   let text = r.rest
   for i in 0..length(text) bound Views.most {
@@ -28,7 +26,7 @@ export fn until(r: &Cursor, stop: u8) -> [u8]? {
   return none
 }
 
-/// Passes `start` where the cursor stands at it, and says whether it did.
+/// Advances `r` past `start` and returns `true` if present; otherwise returns `false` without advancing.
 export fn follows(r: &Cursor, start: [u8]) -> bool {
   let rest = r.rest
   if length(start) > length(rest) or not Views.equal(a = rest[0..length(start)], b = start) { return false }
@@ -36,7 +34,7 @@ export fn follows(r: &Cursor, start: [u8]) -> bool {
   return true
 }
 
-/// Passes the next `count` bytes and gives them; none, and the cursor stays, where there are fewer.
+/// Advances `r` by `count` bytes and returns that slice, or `none` without advancing if fewer remain.
 export fn take(r: &Cursor, count: u64) -> [u8]? {
   let rest = r.rest
   let part = rest[0..count] else { return none }
@@ -44,7 +42,7 @@ export fn take(r: &Cursor, count: u64) -> [u8]? {
   return part
 }
 
-/// Passes the next 4 bytes, a number with its lowest byte first; none, and the cursor stays, where there are fewer.
+/// Reads and advances `r` past a little-endian `u32`, or returns `none` without advancing if fewer than 4 bytes remain.
 export fn word(r: &Cursor) -> u32? {
   let rest = r.rest
   let next = load(u32, rest) else { return none }
@@ -52,7 +50,7 @@ export fn word(r: &Cursor) -> u32? {
   return next
 }
 
-/// The number that 1 to 19 digits write; none for anything else, and for one with a zero before others.
+/// Parses `text` as a 1-19 digit unsigned decimal integer without leading zeros (except `"0"`), or returns `none`.
 export fn number(text: [u8]) -> u64? {
   if length(text) == 0 or length(text) > 19 { return none }
   if length(text) > 1 and text[0] == 48 { return none }
@@ -66,14 +64,12 @@ export fn number(text: [u8]) -> u64? {
 }
 
 every(n: u64, text: [u8]) {
-  // What is written is read again.
   let w = stack(Writer)
   w.to = stack([u8; 24])
   put_number(w = &w, value = n)
   let wrote = written(w = &w) else { return false }
   let back = number(text = wrote) else { return length(wrote) == 20 }
   back == n
-  // What is read is what would be written.
   let read = number(text = text) else { return true }
   length(text) < 20
   w.used = 0
@@ -82,7 +78,7 @@ every(n: u64, text: [u8]) {
   Views.equal(a = same, b = text)
 }
 
-/// Adds `text` whole or not at all.
+/// Appends all of `text` to `w`, or sets `w.full` without advancing `w.used` if it does not fit.
 export fn put(w: &Writer, text: [u8]) {
   let to = w.to
   let used = w.used
@@ -95,14 +91,14 @@ export fn put(w: &Writer, text: [u8]) {
   w.used = used + length(text)
 }
 
-/// Adds the low `count` bytes of a number, the lowest first.
+/// Appends the low `min(count, 8)` little-endian bytes of `value` to `w`, setting `w.full` if they do not fit.
 export fn put_low(w: &Writer, value: u64, count: u32) {
   let bytes = stack([u8; 8])
   store(u64, bytes, value)
   put(w = &w, text = bytes[0..min(count, 8)])
 }
 
-/// Adds a number in decimal.
+/// Appends `value` in ASCII decimal to `w`, setting `w.full` if it does not fit.
 export fn put_number(w: &Writer, value: u64) {
   let text = stack([u8; 20])
   var rest = value
@@ -116,7 +112,8 @@ export fn put_number(w: &Writer, value: u64) {
   put(w = &w, text = text[first..])
 }
 
-/// Adds bytes in lowercase hex, all of them or none.
+/// Appends `bytes` as lowercase hex to `w`. On overflow, sets `w.full` without advancing `w.used` (may write past
+/// `w.used`).
 export fn put_hex(w: &Writer, bytes: [u8]) {
   let to = w.to
   let used = w.used
@@ -134,7 +131,7 @@ export fn put_hex(w: &Writer, bytes: [u8]) {
   w.used = used + length(bytes) * 2
 }
 
-/// All that was put; none where some of it did not fit.
+/// Returns the written slice of `w`, or `none` if `w.full` or `w.used` exceeds `w.to`.
 export fn written(w: &Writer) -> [u8]? {
   if w.full { return none }
   let text = w.to[0..w.used] else { return none }
