@@ -17,9 +17,9 @@ public sealed class Refusal(string code, string message) : Exception($"{code}: {
     public string? Path { get; init; }
     /// <summary>Gets the missing key at <see cref="Path"/>, or <see langword="null"/>.</summary>
     public string? Key { get; init; }
-    /// <summary>The byte at which a value is none of its type, and why, for a refusal that tells it in words of its own.</summary>
+    /// <summary>The byte offset of an invalid value and the reason, for callers that report it in their own message.</summary>
     public (int Offset, string Reason)? At { get; init; }
-    /// <summary>The methods that a channel's path takes, where another was asked of it.</summary>
+    /// <summary>The HTTP methods that the requested path accepts, if the request used another one.</summary>
     public Seq<string>? Allowed { get; init; }
 }
 
