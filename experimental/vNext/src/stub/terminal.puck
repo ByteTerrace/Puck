@@ -1,4 +1,5 @@
-/// Launcher and selector arguments and output. Bare addresses, for arguments and paths go to the system.
+/// Handles launcher and selector arguments, logging, error messages, and exit reporting. Raw module because argument
+/// pointers and paths are passed directly to OS calls.
 raw module Terminal
 import Bytes
 import Cas
@@ -7,11 +8,11 @@ import Os
 import Texts
 import Views
 
-/// Says in a message box what this system lacks of what Puck needs, if it does.
+/// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
 export fn lacks() -> bool {
   let lacking = Cpu.lacks()
   if lacking == null { return false }
-  // Letter by letter, for Views.copy has instructions that such a processor may lack.
+  // Copy byte by byte because Views.copy may use instructions absent on the failing CPU.
   let to = stack([u8; 256])
   let one = spelled(to = to, used = 0, text = "Puck cannot start. This system lacks ")
   let two = spelled(to = to, used = one, text = Bytes.given(p = lacking))
@@ -21,7 +22,7 @@ export fn lacks() -> bool {
   return true
 }
 
-// Writes a text behind what is there, and gives where it ends.
+// Appends text to to starting at used and returns the updated byte offset.
 fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
   var at = used
   for i in 0..length(text) bound 256 {
@@ -31,8 +32,7 @@ fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
   return at
 }
 
-// What the player is told when this program ends for a reason: the last line that began with "refused", and the plain words for it. And the
-// log, with the store's path, which names the player where it lies in their folder and so never goes into it.
+// Tracks the last refusal line and player message for exit dialogs, plus the log file handle and redacted store root.
 struct Ending {
   line: [u8; 1024] line_used: u64 unfinished: bool
   plain: [u8; 2048] plain_used: u64
@@ -44,12 +44,12 @@ fn ours() -> [u8] {
   return "This release of Puck has a fault. It is ours, not yours, and a newer release may mend it: start the game again later.\n"
 }
 
-/// Plain words for `explain`: files of the game that are neither here nor to be had.
+/// Returns the player-facing message for missing or damaged game files that could not be fetched.
 export fn no_files() -> [u8] {
   return "Some of the game's files are missing or damaged, and its server could not be reached or did not have them.\nCheck your connection and start the game again.\n"
 }
 
-/// And where the system gave no memory.
+/// Returns the player-facing message for an out-of-memory failure.
 export fn no_memory() -> [u8] {
   return "This device has no memory left for the game. Close other programs and start it again.\n"
 }
@@ -63,7 +63,7 @@ fn ending_at() -> ptr {
   return load(ptr, address(ending))
 }
 
-// Adds what fits, and gives how much is there then.
+// Appends as much of text as fits into to starting at used and returns the new length.
 fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
   let w = stack(Texts.Writer)
   w.to = to
@@ -72,7 +72,7 @@ fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
   return w.used
 }
 
-/// Gives the plain words for the refusal that was said last, for the player to read if this program ends with it.
+/// Stores player-facing text for the most recent refusal to display if the program exits with it.
 export fn explain(text: [u8]) {
   let at = ending_at()
   if at == null { return }
@@ -80,7 +80,7 @@ export fn explain(text: [u8]) {
   e.plain_used = append(to = &e.plain, used = 0, text = text)
 }
 
-/// Gives both: the plain words, and the line for us behind them.
+/// Records both player-facing `plain` text and operator/log detail `line` for the current refusal.
 export fn because(plain: [u8], line: [u8]) {
   let at = ending_at()
   if at == null { return }
@@ -90,20 +90,21 @@ export fn because(plain: [u8], line: [u8]) {
   e.plain_used = append(to = &e.plain, used = 0, text = plain)
 }
 
-/// Whether this program refused something since `forget`.
+/// Returns `true` if a refusal line has been recorded since the last `forget`.
 export fn refused() -> bool {
   let at = ending_at()
   return at != null and Ending(at).line_used > 0
 }
 
-/// Takes the last refusal as dealt with.
+/// Clears the recorded refusal line and player-facing explanation.
 export fn forget() { because(plain = "", line = "") }
 
-/// Whether a program that ended with that number was ended by the system, and not by its own will or with Ctrl+C.
+/// Returns `true` if exit `code` indicates a Windows NTSTATUS crash (`>= 0xC0000000`), excluding
+/// `STATUS_CONTROL_C_EXIT` (`0xC000013A`).
 export fn crashed(code: u32) -> bool { return code >= 0xC0000000 and code != 0xC000013A }
 
-/// Tells the player why the game ends, in a message box where there is no console: in plain words, then where the log
-/// is, and last the line that is for us.
+/// Displays a message box explaining exit `code` (player text, log path, and diagnostic detail), logs it, and clears
+/// the recorded refusal.
 export fn tell_end(code: u32) {
   let at = ending_at()
   if at == null { return }
@@ -147,8 +148,8 @@ export fn tell_end(code: u32) {
   Os.report(text = text)
 }
 
-/// Joins the store as `Cas.enter` does, and from then on keeps what is said in its log, under a line with `who` and the
-/// time. False when the disk is not fit for saves, which is then the refusal.
+/// Joins the local store via `Cas.enter` and opens its log file, writing a startup line containing `who` and the Unix
+/// timestamp. Returns `false` and records a refusal if the filesystem cannot sync directories or lock files.
 export fn enter(root: ptr, create: bool, who: [u8]) -> bool {
   let entered = Cas.enter(root = root, create = create)
   if entered == .good {
@@ -186,8 +187,7 @@ export fn enter(root: ptr, create: bool, who: [u8]) -> bool {
   return false
 }
 
-// What the log may have: above the first it is put aside as a run starts, in place of the one put aside before, and above the second only
-// how a run ended still goes in. So the two files have half a MiB at most, and the last few dozen runs.
+// Log size limits (bytes): rotate to log-before.txt above 128 KiB on startup; drop non-ending lines above 256 KiB.
 const log_aside: u64 = 131072
 const log_most: u64 = 262144
 
@@ -209,7 +209,7 @@ fn open_log(root: ptr) {
   e.log = Os.open_append(path = path)
 }
 
-/// Puts a line into the log alone.
+/// Writes `text` to the store log file only, without printing to stdout.
 export fn note(text: [u8]) {
   let at = ending_at()
   if at != null { log_line(e = &Ending(at), text = text, ends = false) }
@@ -224,7 +224,7 @@ fn put_part(w: &Texts.Writer, text: [u8], from: u64, to: u64) {
   Texts.put(w = &w, text = part)
 }
 
-// One append, so lines of several programs do not mix. The store's path is written <game>.
+// Appends text (capped at 3,500 bytes) in one write so processes do not interleave; replaces store root with <game>.
 fn log_line(e: &Ending, text: [u8], ends: bool) {
   if e.log == 0 or (e.full and not ends) { return }
   if not ends {
@@ -256,26 +256,27 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
   let _ = Os.write(file = e.log, bytes = line)
 }
 
-/// Whether the program was given an argument of that number; its first is 1.
+/// Returns `true` if command-line argument `index` (1-based) is present and fits in 1,023 bytes.
 export fn given(start: ptr, index: u32) -> bool {
   let text = Os.argument(start = start, index = index, to = stack([u8; 1024])) else { return false }
   return true
 }
 
-/// The argument, which lies in `to` with a zero behind it; none where it was not given, or has more than 1,023 bytes.
+/// Reads NUL-terminated command-line argument `index` (1-based) into `to`, or returns `none` if absent or `>= 1,024`
+/// bytes.
 export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   let text = Os.argument(start = start, index = index, to = &to) else { return none }
   if length(text) >= 1024 { return none }
   return text
 }
 
-/// Reads the name that 64 lowercase hex digits write, and says whether the text is one.
+/// Decodes 64 lowercase hexadecimal digits from `text` into `to`. Returns `false` if length or digits are invalid.
 export fn read_name(text: [u8], to: &[u8; 32]) -> bool {
   return length(text) == 64 and Bytes.unhex(to = address(to), from = address(text), count = 32)
 }
 
-/// Whether every path of a store at `root` fits the 1,024 bytes it is made in, for a longer one would be cut and name
-/// another folder; says so when not.
+/// Returns `true` if store path `root` is 1..=512 bytes so derived paths fit in 1,024-byte buffers; logs a refusal
+/// otherwise.
 export fn fits(root: [u8]) -> bool {
   if length(root) > 0 and length(root) <= 512 { return true }
   say(
@@ -286,8 +287,7 @@ export fn fits(root: [u8]) -> bool {
 }
 
 cell writing
-/// Says one line whole, beside every other thread's and the node's log; a newline that does not lie behind it is a
-/// second write.
+/// Writes `text` (plus an optional trailing newline) atomically under a mutex to stdout and the log file.
 export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)
@@ -300,7 +300,7 @@ export fn write(text: [u8], newline: bool) {
   if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
 }
 
-// Keeps a refusal, which may come in several parts, and has the log keep every line.
+// Captures multi-part "refused" lines for exit dialogs and forwards every line to the log file.
 fn remember(text: [u8], newline: bool) {
   let at = ending_at()
   if at == null { return }
@@ -323,13 +323,13 @@ fn remember(text: [u8], newline: bool) {
 
 export fn say(text: [u8]) { write(text = text, newline = false) }
 
-/// Says what a writer holds, in one write.
+/// Writes the slice accumulated in `w` atomically via `write`.
 export fn say_written(w: &Texts.Writer) {
   let text = w.to[0..w.used] else { return }
   write(text = text, newline = false)
 }
 
-/// Says a name in hex, or the start of one, between two texts.
+/// Writes `before`, lowercase hex bytes of `name`, and `after` in a single atomic write.
 export fn say_name(before: [u8], name: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
@@ -339,7 +339,7 @@ export fn say_name(before: [u8], name: [u8], after: [u8]) {
   say_written(w = &w)
 }
 
-/// Says a number between two texts.
+/// Writes `before`, decimal `number`, and `after` in a single atomic write.
 export fn say_number(before: [u8], number: u64, after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
@@ -351,7 +351,8 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
   say_written(w = &w)
 }
 
-/// Says what the store refused, and in brackets why: the operation, the path and the system's error.
+/// Writes `text`, optional parenthesized `Cas.failure` details, and `after`, setting a disk-error explanation if a
+/// store failure string was present.
 export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
