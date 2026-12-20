@@ -162,7 +162,8 @@ The platform produces events and the tick thread consumes them at tick boundarie
 At `64 + 16 × (n mod capacity)` store event `n` as `{u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}`.
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
 (`pir.md` §3.4). Write nothing at zero capacity. A full ring drops ordinary events. Time since open wraps at
-2^32 ms and serves only for latency. Device IDs stay constant while connected.
+2^32 ms and serves only for latency. Device IDs stay constant while connected. A pad that comes is told before
+what it does, and one that leaves once. Another event of an unknown device counts as its coming.
 
 | Kind | Code | Value |
 |---|---|---|
@@ -173,11 +174,17 @@ Write the event before releasing `written`. Acquire that count before reading an
 | 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel | signed `x` low 16 and `y` high 16; signed wheel delta |
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
 | 7 window | `1` size; `2` close | `width × 2^16 + height`; `0` |
+| 8 pad | `0` | `1` it is there, `0` it has left |
 
 See [Windows event handling](../src/os/win/README.md#events).
-Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
-Steam Input `28de:11ff`. The node numbers up to four pads in first-seen order. Seat `n` takes pad `n`'s left axes
-and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events have no seat mapping.
+Linux sends window events, and of up to four evdev pads four axes and buttons `0x130..0x13f`. Where Steam Input's
+`28de:11ff` are there, only those count. inotify on `/dev/input` tells which come and go.
+
+The node numbers up to four pads. One that comes takes the first free number and keeps it until it leaves. Seats take
+the pads in the plan's order. A `Stick` takes one, its left axes and buttons `0x130..0x13f` (bit `code − 0x130`), and
+its command is left out at rest. A seat `[Stick?; n]` with 1 to 4 places takes n, and a place is `none` while its pad is
+not there. Its command is left out while all are. The plan names that seat's layout as a struct of one field `places`.
+Other events have no seat mapping.
 
 ## Example of the first tick
 

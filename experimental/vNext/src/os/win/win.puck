@@ -91,7 +91,7 @@ const utf8: u32 = 65001
 struct Pad { buttons: u16 triggers: [u8; 2] axes: [i16; 4] }
 struct PadState { packet: u32 pad: Pad }
 struct Abilities { type: u8 subtype: u8 flags: u16 pad: Pad motors: [u16; 2] }
-struct Slot { connected: bool last: Pad }
+struct Slot { connected: bool told: bool last: Pad }      // and whether the node knows that it is there
 
 // What says which display a window is on and how it refreshes (winuser.h, wingdi.h, d3dkmthk.h).
 struct MonitorInfo { size: u32 whole: [i32; 4] work: [i32; 4] flags: u32 device: [u16; 32] }
@@ -576,12 +576,14 @@ fn poll_pads(s: &Block) {
   for i in 0..4 {
     let slot = &s.slots[i]
     if not slot.connected and scan { slot.connected = is_pad(s = &s, index = u32(i)) }
-    if not slot.connected { continue }
     let now = stack(PadState)
-    if get_state(at = s.fn_pad, index = u32(i), out = address(now)) != 0 {
-      slot.connected = false
-      now.pad = released.pad
+    if slot.connected and get_state(at = s.fn_pad, index = u32(i), out = address(now)) != 0 { slot.connected = false }
+    if slot.connected != slot.told
+        and put(s = &s, kind = .pad, code = 0, device = u32(i), value = if slot.connected then 1 else 0) {
+      slot.told = slot.connected
+      slot.last = released.pad
     }
+    if not slot.connected { continue }
     changes(s = &s, device = u32(i), slot = &slot, now = &now.pad)
     slot.last = now.pad
   }

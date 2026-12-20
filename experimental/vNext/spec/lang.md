@@ -56,6 +56,9 @@ type, match on the old names. Review generated conversions before accepting them
 
 ## 3. Ports
 
+A seat is a `Stick`, or has places for several: `seat pads: [Stick?; 4]` is an
+`input pads: [Stick?; 4]`, of which `pads[i]` is `none` while nobody sits there. What
+a player held when they leave is the module's to say, by `if let` and `else`.
 A world can publish a seat with `export drive: Stick = pad`. Another declares
 `port link: Stick from Pilot.drive` and binds it like a seat.
 A sample uses the newest completed export, at least one tick late.
@@ -294,6 +297,12 @@ value of it. Write a name with a dot before it wherever the type is known, as in
 `at = .shelf` and `if key.at == .shelf`, and `At.shelf` elsewhere. Equality and
 inequality are defined. Ordering is absent.
 
+A name may hold a value: `enum At { shelf deck(u8 in 0..4) go(Go) }`, a number, vector,
+bool, enum or a struct of them without arrays. Two values belong in a struct. Write
+`at = .deck(3)`. `==` compares the name and what it holds together. What a name holds is
+taken out in its arm, as a copy: `match at { shelf { } deck(d) { n = u32(d) } go { } }`.
+Shaders do not read such enums yet.
+
 Where something outside gives the numbers, an enum has them, over a signed or
 unsigned integer of 8 through 64 bits: `enum Exit: u32 { good = 0 refused = 1 }`.
 Only these convert. `u32(exit)` gives the number, and `Exit(n)` an `Exit?`, for an
@@ -306,6 +315,9 @@ An enum in state says what it begins as, also as the member of a struct in an ar
 `at: At = .shelf`, and `row: [At; 4] = .shelf` for each element. Names may be added
 and put in another order. `slot from deck` renames, and `shelf from hand, deck` says
 what names that are gone become ([layout §7](layout.md#7-zeroing-and-what-migrations-derive)).
+What they held goes along. `shelf from deck()` says that it goes: the name, and not what
+it held. These brackets stay with the name for good. A name that held nothing and now
+does says what that begins as, `shelf(u8 in 0..6 = 5)`.
 
 `set Use: u32 { read = 1 write = 2 }` has bits for names, supports `| & ^ ~` within
 the same type and converts both ways, with any number. `retired old = 4` keeps the
@@ -346,6 +358,11 @@ vectors, enums or sets.
   call directly from another function with an optional result.
   In a binding, assignment or return, `find(k = a) else find(k = b) else 0`
   tries each alternative only if the previous one gave no value.
+- A `T?` is also kept, in state, a struct, an array, a parameter or a `var`, over
+  what a name of an enum may hold (§10): `brick: [Brick?; 6]`. It begins as `none`
+  where no default stands. `brick[i] = none` and `brick[i] = Brick(...)` assign it.
+  Read it as an optional result: `if let b = brick[i] { ... }`, or with `else`.
+  `brick[i] == none` and `at == .shelf` ask it whole. `T??` is refused.
 - `if let x = v[i] { total = wrap(total + x) }` binds `x` only in the
   success block. An optional call works the same way. Add an `else` block
   for a missing value.

@@ -28,7 +28,7 @@ public static class Composer {
         plan.CheckLayouts(made.Layout);
         try {
             if (world.Node is null) {
-                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), made.Layout);
+                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), d => predecessors.Prepend(made).First(p => p.Layouts.ContainsKey(d)).Layout(d));
                 Budgets.CheckGpu(world.Name, plan);
             }
         } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
@@ -41,7 +41,7 @@ public static class Composer {
         return made;
     }
 
-    static readonly LayoutDescriptor StickLayout = new(LayoutRule.State, (StructType)Ty.Stick.ToLayout());
+    static readonly LayoutDescriptor StickLayout = Ty.Stick.SeatLayout;
 
     static uint Align(uint x, uint a) => (x + a - 1) / a * a;
 
@@ -178,7 +178,7 @@ public static class Composer {
         var plan = new Plan(node is null ? PlanKind.World : PlanKind.Node, node?.Os ?? PlanOs.Any, node is null ? world.Name : "node", world.Rate, Align(end, StateHash.BlockSize),
             node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
-            seats.Select(s => new Seat(s.Name, stick, (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
+            seats.Select(s => new Seat(s.Name, Keep(s.Type.SeatLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
             ports.Select(p => new Port(p.Name, PortKind.SampledIn, stick, (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)StickLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, stick, (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)StickLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
@@ -273,14 +273,14 @@ public static class Composer {
             // The running layout may have had the name before a rename.
             string[] names = [path[i], .. item?.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? []];
             var held = was;
-            was = was is StructType st ? st.Fields.FirstOrDefault(f => names.Contains(f.Key))?.Type : null;
+            was = was switch { StructType st => st.Fields.FirstOrDefault(f => names.Contains(f.Key))?.Type, EnumType e => e.Values.FirstOrDefault(v => names.Contains(v.Key))?.Of, _ => null };
             if (i == path.Length - 1) {
                 return (module, holder, item, held, was);
             }
             while (was is ArrayType a) {
                 was = a.Element;
             }
-            type = type is null ? module.Fields.FirstOrDefault(f => f.Variable.Name == path[i])?.Variable.Type : ((Ty.Record)type).Members.FirstOrDefault(m => m.Name == path[i])?.Type;
+            type = type is null ? module.Fields.FirstOrDefault(f => f.Variable.Name == path[i])?.Variable.Type : type is Ty.Enum { } e2 ? e2.Find(path[i])?.Of : ((Ty.Record)type).Members.FirstOrDefault(m => m.Name == path[i])?.Type;
             while (type is Ty.Array b) {
                 type = b.Element;
             }
@@ -297,6 +297,23 @@ public static class Composer {
     /// enum it holds, whichever module declares it. The fix proposes a migration, gives the old type or number back, or
     /// retires the name. The running plan is untouched.
     /// </summary>
+    /// <summary>The edit that says what becomes of what a name held (spec/layout.md §7), by what the refusal's key asks for: a beginning, another name, or an earlier name with or without brackets.</summary>
+    static Edit Holds(Syntax name, string key) {
+        if (key == "=" && name.Nodes[0] is var type) {
+            return new Edit(Span.At(type.Span.End), $" = {(type.Text is [>= 'A' and <= 'Z', ..] ? $"{type.Text}()" : "0")}", StandIn: true);
+        }
+        if (key.EndsWith('!')) {
+            return new Edit(name.Span, $"{key[..^1]}2 from {key[..^1]}()", StandIn: true);
+        }
+        if (name.Child(SyntaxKind.Lineage) is not { } lineage) {
+            return new Edit(Span.At(name.Span.End), $" from {key}");
+        }
+        if (lineage.All(SyntaxKind.Name).Where(n => n.Text == key.TrimEnd('(', ')')).Select(n => (Syntax?)n).FirstOrDefault() is not { } there) {
+            return new Edit(Span.At(lineage.Span.End), $", {key}");
+        }
+        return key.EndsWith(')') ? new Edit(Span.At(there.Span.End), "()") : new Edit(new Span(there.Span.End, there.Span.End + name.Tree.Source.Text.AsSpan(there.Span.End).IndexOf(')') + 1), "");
+    }
+
     static void Refused(Refusal r, WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics) {
         var path = r.Path?.Split('/') ?? [];
         var instance = world.Instances.FirstOrDefault(i => path.Length > 0 && i.Key == path[0]);
@@ -316,7 +333,11 @@ public static class Composer {
             return;
         }
         if (r.Code == "LAY08") {
-            if (at.Item is { Kind: SyntaxKind.EnumValue or SyntaxKind.Retired } value) {
+            if (at.Item is { Kind: SyntaxKind.EnumValue } item && at.Holder.Token(TokenKind.Name) is { } word && at.Holder.TextOf(word) != "set" && r.Key is { } said) {
+                diagnostics.Add(r.Code, at.Module.Source, item.Token(TokenKind.Name)!.Value.Span, r.Text, Holds(item, said));
+                return;
+            }
+            if (at.Item is { Kind: SyntaxKind.EnumValue or SyntaxKind.Retired } value && r.Key is not null) {
                 var number = value.Nodes[0].Span;
                 diagnostics.Add(r.Code, at.Module.Source, number, r.Text, new Edit(number, r.Key!, StandIn: true));
                 return;

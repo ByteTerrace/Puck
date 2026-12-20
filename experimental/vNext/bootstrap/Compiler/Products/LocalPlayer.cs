@@ -199,7 +199,13 @@ public static class LocalPlayer {
                 break;
             case EnumType e:
                 var value = Number(e.Whole, bytes);
-                Console.WriteLine($"{name} = {e.Values.FirstOrDefault(v => v.Number.ToString() == value)?.Key ?? value}");
+                if (e.Optional && value != "0") {
+                    Print(name, e.Values[1].Of!, bytes[Measure.Named(e, LayoutRule.State).Room..]);
+                    break;
+                }
+                var present = e.Values.FirstOrDefault(v => v.Number.ToString() == value);
+                Console.WriteLine($"{name} = {present?.Key ?? value}");
+                if (present?.Of is { } of) Print($"{name}.{present.Key}", of, bytes[Measure.Named(e, LayoutRule.State).Room..]);
                 break;
             case StreamType:
                 Console.WriteLine($"{name}.state = {Number(Kind.U64, bytes)}");

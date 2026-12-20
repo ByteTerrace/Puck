@@ -80,14 +80,26 @@ public sealed record Field(string Key, string Name, LType Type, Seq<string> Was)
 }
 
 /// <summary>An enum's value: its key, which is its identity, the number memory holds for it, and its earlier keys.</summary>
-public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was);
+public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was) {
+    /// <summary>What the name holds, or null where it is a name and nothing more.</summary>
+    public LType? Of { get; init; }
+    /// <summary>The bytes that what it holds begins as, zeros where its type says nothing, and whether a value of it may be left to them.</summary>
+    public Seq<byte> Start { get; init; } = Seq<byte>.Empty;
+    public bool Begins { get; init; }
+    /// <summary>The earlier keys that are meant without what they held.</summary>
+    public Seq<string> Bare { get; init; } = Seq<string>.Empty;
+}
 
 /// <summary>
 /// Named numbers over a whole type (spec/layout.md §4): memory holds the number, and may hold one no name has. A set's names
 /// are bits, joined. The values are in the order of their numbers, so a declaration's own order changes no layout.
 /// </summary>
 public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<EnumValue> Retired) : LType {
-    public override string ToString() => $"{(Set ? "set" : "enum")} over {Whole.Name}";
+    /// <summary>Whether a name of it holds something, or did: then its number is followed by room for the largest, and the descriptor says what each holds.</summary>
+    public bool Holds => Values.Any(v => v.Of is not null || v.Bare.Count > 0);
+    /// <summary>Whether it is <c>T?</c>: its names are none and some, which hold nothing and a T.</summary>
+    public bool Optional { get; init; }
+    public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "set" : "enum")} over {Whole.Name}";
 }
 
 public sealed record PoolType(LType Element, int Capacity) : LType {
@@ -110,13 +122,31 @@ public static class Measure {
         ScalarType s => (s.Kind.Size, s.Kind.Size),
         VecType v => Vec(v, rule),
         ArrayType a => ArraySize(a, rule),
-        EnumType e => (e.Whole.Size, e.Whole.Size),
+        EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
         StructType st => StructSize(st, rule),
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (8, 4),
         StreamType => (16, 8),
         _ => throw new ArgumentException($"unknown type {t}"),
     };
+
+    /// <summary>
+    /// An enum: its number, then room for the largest of what its names hold, at the alignment that each of them can lie at. It is whole
+    /// words, 1, 2, 4 or 8 bytes or as many eights, so that one compare asks for all of it.
+    /// </summary>
+    public static (int Size, int Align, int Room) Named(EnumType e, LayoutRule rule) {
+        var (room, align, number) = (0, 1, e.Whole.Size);
+        foreach (var (s, a) in e.Values.Where(v => v.Of is not null).Select(v => Of(v.Of!, rule))) {
+            (room, align) = (Math.Max(room, s), Math.Max(align, a));
+        }
+        if (room == 0) {
+            return (number, number, number);
+        }
+        var at = Round(number, align);
+        var end = checked(at + room);
+        align = Math.Max(align, end > 8 ? 8 : (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)end));
+        return (Round(end, align), align, at);
+    }
 
     static (int, int) StructSize(StructType st, LayoutRule rule) {
         var (size, align, _) = Struct(st, rule);
@@ -276,6 +306,16 @@ static partial class LayoutCheck {
             case EnumType e:
                 StateOnly(rule, t);
                 Named(e);
+                foreach (var v in e.Values) {
+                    foreach (var bare in v.Bare) {
+                        Require.That(v.Was.Contains(bare), "LAY06", $"'{v.Key}' comes without what '{bare}' held, and does not come from it; name it among the earlier keys");
+                    }
+                    if (v.Of is { } of) {
+                        NoStream(of, "an enum");
+                        Types(rule, of);
+                        Require.That(!e.Set && e.Whole == Kind.U8 && v.Start.Count == Measure.Of(of, rule).Size, "LAY05", $"'{v.Key}' holds {of}, and begins as {v.Start.Count} bytes; recompute offsets with spec/layout.md §2");
+                    }
+                }
                 break;
             case StructType st:
                 var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -344,6 +384,8 @@ static partial class LayoutCheck {
 }
 
 static class LayoutCodec {
+    /// <summary>Where a name holds nothing, in the place of the type that it would hold.</summary>
+    const uint Nothing = 0xFFFFFFFF;
     static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 0x01];
 
     public static byte[] Encode(LayoutRule rule, StructType rootType, int size, int align, byte[] defaults) {
@@ -357,7 +399,12 @@ static class LayoutCodec {
                 case VecType v: Visit(v.Lane); break;
                 case ArrayType a: Visit(a.Element); break;
                 case PoolType p: Visit(p.Element); break;
-                case EnumType e: Visit(LType.Of(e.Whole)); break;
+                case EnumType e:
+                    Visit(LType.Of(e.Whole));
+                    foreach (var v in e.Values.Where(v => v.Of is not null)) {
+                        Visit(v.Of!);
+                    }
+                    break;
                 case StructType st:
                     foreach (var f in st.Fields) {
                         Visit(f.Type);
@@ -396,13 +443,24 @@ static class LayoutCodec {
                     break;
                 case PoolType p: w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity); break;
                 case EnumType e:
-                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : 0);
+                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : e.Optional ? 3 : e.Holds ? 2 : 0);
                     foreach (var list in new[] { e.Values, e.Retired }) {
                         w.U32(list.Count);
                         foreach (var v in list) {
                             w.Str(v.Key).U64(unchecked((ulong)v.Number)).U16(v.Was.Count);
                             foreach (var was in v.Was) {
                                 w.Str(was);
+                            }
+                            if (e.Holds) {
+                                w.U32(v.Of is null ? Nothing : (uint)index[v.Of]);
+                                if (v.Of is not null) {
+                                    var start = v.Start.All(x => x == 0) ? [] : v.Start.ToArray();
+                                    w.U32(v.Begins ? 1 : 0).U32(start.Length).Bytes(start);
+                                }
+                                w.U16(v.Bare.Count);
+                                foreach (var bare in v.Bare) {
+                                    w.Str(bare);
+                                }
                             }
                         }
                     }
@@ -500,7 +558,7 @@ static class LayoutCodec {
                 19 => new PoolType(Ref(r.U32("pool element"), "pool element"), (int)r.U32("pool capacity")),
                 20 => new HandleType(r.Str("handle pool", "LAY11")),
                 21 => new StreamType(),
-                24 => ReadEnum(ref r, Ref(r.U32("enum's whole type"), "enum's whole type")),
+                24 => ReadEnum(ref r, rule, Ref(r.U32("enum's whole type"), "enum's whole type"), Ref),
                 _ => throw new Refusal("LAY99", $"type kind {kind} at byte {r.Position - 4} is unknown; layout descriptor is not in canonical form, so rewrite it with the descriptor writer"),
             };
             LayoutCheck.Types(rule, t);
@@ -549,11 +607,11 @@ static class LayoutCodec {
 
     delegate LType Refer(uint index, string what);
 
-    static EnumType ReadEnum(ref ByteReader r, LType whole) {
+    static EnumType ReadEnum(ref ByteReader r, LayoutRule rule, LType whole, Refer refer) {
         Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
-        Require.That(form <= 1, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (values) or 1 (a set); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        Require.That(form <= 3, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (names), 1 (1 (a set), 2 (names that hold values) or 3 (a value or none); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         // A signed whole type's number is sign-extended to 64 bits.
         static Int128 Number(Kind kind, ulong bits) => kind.IsSigned ? unchecked((long)bits) : bits;
         var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());
@@ -564,11 +622,26 @@ static class LayoutCodec {
                 for (var k = r.U16("was count"); k > 0; k--) {
                     was.Add(r.Str("was key", "LAY11"));
                 }
-                list.Add(new EnumValue(key, number, was.ToArray()));
+                var one = new EnumValue(key, number, was.ToArray());
+                if (form >= 2) {
+                    if (r.U32("what a name holds") is var type && type != Nothing) {
+                        var of = refer(type, "what a name holds");
+                        var (size, begins, length) = (Measure.Of(of, rule).Size, r.U32("whether it begins") != 0, (int)r.U32("length of what it begins as"));
+                        Require.That(length == 0 || length == size, "LAY05", $"'{key}' begins as {length} bytes but the layout rules give {size}; recompute offsets with spec/layout.md §2");
+                        one = one with { Of = of, Begins = begins, Start = length == 0 ? new byte[size] : r.Bytes(length, "what a name begins as").ToArray() };
+                    }
+                    var bare = new List<string>();
+                    for (var k = r.U16("bare count"); k > 0; k--) {
+                        bare.Add(r.Str("bare key", "LAY11"));
+                    }
+                    one = one with { Bare = bare.ToArray() };
+                }
+                list.Add(one);
             }
             Require.That(list.Zip(list.Skip(1)).All(p => p.First.Number <= p.Second.Number), "LAY99", $"an enum's values before byte {r.Position} are not in the order of their numbers; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         }
-        return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray());
+        Require.That(form != 3 || values is [{ Key: "none", Of: null }, { Key: "some", Of: not null }] && retired.Count == 0, "LAY99", $"an enum before byte {r.Position} is a value or none, and its names are others; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray()) { Optional = form == 3 };
     }
 
     static StructType ReadStruct(ref ByteReader r, LayoutRule rule, Refer refer) {
