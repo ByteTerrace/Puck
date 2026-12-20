@@ -1,186 +1,186 @@
-Angles.cos                   14.3
-Angles.of                    41.1
-Angles.sin                   14.3
-Angles.sincos                14.3
-Angles.sincos_half           14.6
-Bits.above                   1.4
+Angles.cos                   14.0
+Angles.of                    40.6
+Angles.sin                   14.0
+Angles.sincos                14.0
+Angles.sincos_half           14.3
+Bits.above                   0.9
 Bits.between                 3.1
-Bits.bit_length for u64      1.1
-Bits.ceil_power for u64      1.7
+Bits.bit_length for u64      0.6
+Bits.ceil_power for u64      1.1
 Bits.fermat                  1.7
-Bits.gather2                 4.6
-Bits.gather3                 4.6
-Bits.low_mask for u64        1.4
-Bits.lowest_bit for u64      1.1
-Bits.reverse                 3.4
+Bits.gather2                 4.3
+Bits.gather3                 4.3
+Bits.low_mask for u64        0.6
+Bits.lowest_bit for u64      0.6
+Bits.reverse                 3.1
 Bits.spread2                 2.9
-Bits.spread3                 4.6
+Bits.spread3                 4.3
 Bits.triad                   1.7
 Boots.entries                2.0
 Boots.follow                 1.7
-Boots.good                   0.0 + 615.9 each
+Boots.good                   0.0 + 623.1 each
 Boots.record                 1.7
 Boots.switches               4.3
 Boots.switches_of            4.6
-Boxes.around                 4.0
-Boxes.around3                6.0
-Boxes.crossed                46.6
-Boxes.crossed3               45.4
+Boxes.around                 3.4
+Boxes.around3                5.1
+Boxes.crossed                46.9
+Boxes.crossed3               46.0
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
-Boxes.grown                  4.0
+Boxes.grown                  3.4
 Boxes.grown3                 5.7
-Boxes.holds                  2.0
+Boxes.holds                  1.7
 Boxes.holds3                 3.7
-Boxes.holds_box              2.9
-Boxes.holds_box3             4.3
-Boxes.is_empty               1.7
-Boxes.is_empty3              1.7
-Boxes.joined                 2.6
+Boxes.holds_box              2.6
+Boxes.holds_box3             3.4
+Boxes.is_empty               1.1
+Boxes.is_empty3              1.4
+Boxes.joined                 2.3
 Boxes.joined3                4.3
 Boxes.overlap                4.3
 Boxes.overlap3               5.1
-Bytes.append                 18731.1 + 0.3 each
-Bytes.blank                  5.7 + 0.3 each
-Bytes.copy                   2.0 + 0.4 each
-Bytes.decimal                35.4
-Bytes.equal                  6.3 + 0.3 each
-Bytes.fill                   3.4 + 0.3 each
-Bytes.given                  37450.0
-Bytes.length                 1.7 + 0.3 each
-Bytes.order                  3.4 + 0.3 each
-Bytes.unhex                  8.9 + 1.7 each
+Bytes.append                 18730.9 + 0.3 each
+Bytes.blank                  5.4 + 0.3 each
+Bytes.copy                   1.7 + 0.4 each
+Bytes.decimal                34.9
+Bytes.equal                  5.7 + 0.3 each
+Bytes.fill                   3.1 + 0.3 each
+Bytes.given                  37449.7
+Bytes.length                 1.4 + 0.3 each
+Bytes.order                  2.6 + 0.3 each
+Bytes.unhex                  2.9 + 2.0 each
 Chance.below                 1.1
-Chance.between               2.3
-Chance.chance                1.4
+Chance.between               2.0
+Chance.chance                0.9
 Chance.hash2                 6.9
 Chance.hash2_four            17.1
-Chance.hash3                 7.4
+Chance.hash3                 7.1
 Chance.hash3_four            19.7
-Cpu.features                 76.6
-Cpu.lacks                    114.3
-Headings.about               14.3
-Headings.between             74.3
-Headings.inverse             1.4
+Cpu.features                 76.3
+Cpu.lacks                    111.1
+Headings.about               14.0
+Headings.between             78.3
+Headings.inverse             0.6
 Headings.join                6.6
-Headings.turn                7.4
-Identities.before            14.6
+Headings.turn                7.1
+Identities.before            14.3
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
-Identities.family            20.0
-Identities.is_checkpoint     1119.4 + 714.4 each
+Identities.family            19.7
+Identities.is_checkpoint     1077.1 + 712.0 each
 Identities.is_recording      4.3
-Identities.is_recording_of   1119.4 + 714.4 each
-Identities.is_world          2224.9 + 1428.8 each
-Identities.world             2217.7 + 1428.8 each
-Noise.slope                  25.1
+Identities.is_recording_of   1077.1 + 712.0 each
+Identities.is_world          2142.9 + 1424.0 each
+Identities.world             2135.7 + 1424.0 each
+Noise.slope                  24.6
 Noise.slope3                 67.7
-Noise.value                  27.1
+Noise.value                  25.4
 Noise.value3                 70.0
 P384.check_signature         16.6
-P384.on_curve                289.7
-P384.verify                  629887.4 + 607.4 each
-Places.inverse               27.7
-Places.join                  45.7
-Places.point_in              29.4
-Places.point_out             28.3
-Places.way_in                22.3
-Places.way_out               18.9
-Presents.after               1.4
-Presents.before              1.1
-Presents.half                1.1
-Presents.halves              2.0
-Presents.hold                14.3
+P384.on_curve                288.9
+P384.verify                  631115.1 + 600.0 each
+Places.inverse               28.3
+Places.join                  45.1
+Places.point_in              30.0
+Places.point_out             28.9
+Places.way_in                22.0
+Places.way_out               19.1
+Presents.after               1.1
+Presents.before              0.3
+Presents.half                0.6
+Presents.halves              1.7
+Presents.hold                14.6
 Presents.open                16.3
 Presents.pin                 36.6
-Presents.publish             10.3
+Presents.publish             10.0
 Presents.room                2.6
 Presents.unpin               6.0
-Primes.factor                58249392.9
-Primes.is_prime              3446.3
-Primes.next_prime            2656361.7
-Primes.nth                   14090390.6
-Rates.step                   10.9
-Rates.step2                  17.1
+Primes.factor                54595660.6
+Primes.is_prime              3403.4
+Primes.next_prime            2661461.4
+Primes.nth                   14020208.0
+Rates.step                   10.6
+Rates.step2                  16.9
 Rates.step3                  24.0
-Rates.turn                   17.1
-Rotations.about              115.1
-Rotations.between            273.7
-Rotations.inverse            2.0
-Rotations.join               25.1
-Rotations.turn               24.0
+Rates.turn                   16.9
+Rotations.about              109.7
+Rotations.between            276.6
+Rotations.inverse            1.1
+Rotations.join               24.6
+Rotations.turn               24.6
 Sha256.begin                 2.9
 Sha256.by_instruction        11.4 + 36.9 each
-Sha256.by_word               19.4 + 236.6 each
-Sha256.compress              3.4 + 239.7 each
-Sha256.finish                372.3 + 238.1 each
-Sha256.hash                  740.9 + 476.3 each
-Sha256.update                368.3 + 238.1 each
+Sha256.by_word               14.3 + 230.7 each
+Sha256.compress              20.0 + 239.1 each
+Sha256.finish                356.6 + 237.3 each
+Sha256.hash                  709.1 + 474.7 each
+Sha256.update                352.6 + 237.3 each
 Sha384.begin                 2.9
-Sha384.finish                277.4 + 308.0 each
-Sha384.hash                  610.6 + 607.5 each
-Sha384.update                344.6 + 303.7 each
-Sorts.by_key                 3534.0 + 1.3 each
-Springs.follow               151.4
-Springs.follow2              164.0
-Springs.follow3              176.0
+Sha384.finish                378.9 + 301.0 each
+Sha384.hash                  448.6 + 611.0 each
+Sha384.update                303.1 + 305.7 each
+Sorts.by_key                 3553.7 + 1.3 each
+Springs.follow               77.1
+Springs.follow2              88.9
+Springs.follow3              101.1
 Texts.follows                5.4 + 0.9 each
-Texts.number                 36.0
-Texts.put                    3.1 + 0.6 each
-Texts.put_hex                2.3 + 1.3 each
-Texts.put_low                7.1
-Texts.put_number             34.9
+Texts.number                 35.4
+Texts.put                    2.9 + 0.6 each
+Texts.put_hex                2.0 + 1.3 each
+Texts.put_low                6.9
+Texts.put_number             35.4
 Texts.take                   1.4
-Texts.until                  2.3 + 0.3 each
+Texts.until                  2.0 + 0.3 each
 Texts.word                   2.3
 Texts.written                1.7
 Vectors.cross                4.9
-Vectors.cross3               11.1
-Vectors.distance             24.6
-Vectors.distance3            25.1
+Vectors.cross3               11.4
+Vectors.distance             24.3
+Vectors.distance3            25.7
 Vectors.dot                  4.9
-Vectors.dot3                 6.3
+Vectors.dot3                 6.6
 Vectors.dot4                 7.4
-Vectors.magnitude            22.9
+Vectors.magnitude            22.6
 Vectors.magnitude3           23.1
-Vectors.mix                  7.1
-Vectors.mix3                 10.0
+Vectors.mix                  7.7
+Vectors.mix3                 10.3
 Vectors.unit                 38.6
-Vectors.unit3                42.9
-Vectors.unit4                52.3
-Vectors.within               6.6
-Vectors.within3              8.0
-Views.before                 14.0 + 1.0 each
+Vectors.unit3                46.0
+Vectors.unit4                50.6
+Vectors.within               6.0
+Vectors.within3              7.7
+Views.before                 13.4 + 1.0 each
 Views.blank                  4.6 + 0.6 each
-Views.clear                  1.1 + 0.6 each
+Views.clear                  0.9 + 0.6 each
 Views.copy                   1.7 + 0.6 each
 Views.equal                  5.1 + 0.9 each
 Wholes.align_down for u64    6.9
-Wholes.align_up for u64      7.4
-Wholes.ceil_divide for i64   7.4
+Wholes.align_up for u64      7.1
+Wholes.ceil_divide for i64   7.1
 Wholes.floor_divide for i64  7.4
 Wholes.floor_modulo for i64  7.7
-Wholes.gcd for u64           105.1
+Wholes.gcd for u64           110.9
 Wholes.inverse for u64       5.7
-Wholes.lcm for u64           112.3
-Xxh3.begin                   4.0
+Wholes.lcm for u64           111.4
+Xxh3.begin                   3.7
 Xxh3.finish                  16.3 + 3.5 each
-Xxh3.hash                    19.1 + 3.5 each
+Xxh3.hash                    18.3 + 3.5 each
 Xxh3.update                  289.7 + 7.1 each
-Zorder.before2               2.0
-Zorder.before3               3.4
-Zorder.cell2                 7.4
-Zorder.cell3                 10.6
+Zorder.before2               1.7
+Zorder.before3               2.3
+Zorder.cell2                 7.1
+Zorder.cell3                 9.7
 Zorder.key2                  4.3
-Zorder.key3                  10.9
-Zorder.level2                1.4
+Zorder.key3                  10.3
+Zorder.level2                1.1
 Zorder.level3                2.3
 Zorder.next2                 9.7
-Zorder.next3                 15.1
-world cells                  5492.0
-world court                  179.1
+Zorder.next3                 14.0
+world cells                  5376.0
+world court                  178.0
 world marks                  6.3
 world moon                   13.7
-world shoal                  90.3
-world slice                  12.3
-world stroll                 46.3
+world shoal                  86.3
+world slice                  11.7
+world stroll                 46.0
