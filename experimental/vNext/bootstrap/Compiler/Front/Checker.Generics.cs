@@ -595,7 +595,9 @@ public sealed partial class Checker {
             }
             var label = args[i].Name is { } n ? $"`{n}`" : "this argument";
             if (first is { } one && one.Lanes != lanes) {
+                var each = lanes == 1 ? Unwrapped(() => Own(one.At)) is { IsUnknown: false, Pir: { IsVector: true } vector } ? $"`{vector}({args[i].Value.Text})`, or " : "" : null;
                 Error("T041", args[i].Value.Span, new($"{one.Name} has {Many(Range.Exactly(one.Lanes), "lane")}, and {label} has {lanes}") {
+                    Help = each is null ? null : $"If the number is meant for each lane, write {each}`({string.Join(", ", Enumerable.Repeat(args[i].Value.Text, one.Lanes))})`.",
                     Note = $"Both take `{span}` lanes.",
                     Places = [(one.At.Span, $"{Many(Range.Exactly(one.Lanes), "lane")} here")],
                 }, Stand(args[i].Value.Span, one.Lanes == 1 ? "0" : $"({string.Join(", ", Enumerable.Repeat("0", one.Lanes))})"));

@@ -44,7 +44,7 @@ static partial class LaneLaws {
         /// <summary>Generates a vector, or a single number where <paramref name="single"/> allows one to stand for each lane.</summary>
         string Vector(int size) {
             if (size <= 0) {
-                return One("a", "a", "b", "b", whole ? "a" : "o");
+                return One("a", "a", "b", "b", whole ? "a" : "o", "TxN(s)");
             }
             string X() => Vector(rng.Next(size));
             string Y() => rng.Next(3) == 0 ? Number(size - 1) : X();
@@ -90,7 +90,7 @@ static partial class LaneLaws {
     })];
 
     public static void Check(Random rng, int seed, int functions) {
-        var (same, refused, crossed) = (0, 0, 0);
+        var (same, refused, crossed, spread) = (0, 0, 0, 0);
         const string G = "fn g(a: TxN) -> T where T in i8, i16, i32, i64, i128, fixed64, unit64, float32, N in 1..=4 { return sum(max(min(a, 1), 0) / 4) }";  // The processor has no `min` for `u64x4`.
         for (var n = 0; n < functions; n++) {
             var body = new Maker(rng).Make();
@@ -98,7 +98,12 @@ static partial class LaneLaws {
             var written = $"{G}\n{f} where {body.Group} {body.Does}\n";
             void Same(bool holds, string words) => Assert.True(holds, $"seed {seed}: {words}\n{written}");
             string ByHand(Choice k) => $"{By(k, G[..G.IndexOf(" where", StringComparison.Ordinal)] + G[G.IndexOf(" {", StringComparison.Ordinal)..])}\n{By(k, $"{f} {body.Does}")}";
-            string Called(Choice k, string name) => By(k, $"fn c({body.Takes}) -> {body.Gives} {{ return {name}({string.Join(", ", body.Parameters.Select(p => $"{p.Name} = {p.Name}"))}) }}");
+            string Called(Choice k, string name, string? b = null) => By(k, $"fn c({body.Takes}) -> {body.Gives} {{ return {name}({string.Join(", ", body.Parameters.Select(p => $"{p.Name} = {(p.Name == "b" ? b ?? "b" : p.Name)}"))}) }}");
+            string Same2(Compiled called, Choice k, Compiled byHand) {
+                var a = Code(called).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal);
+                return a.Contains("@g(", StringComparison.Ordinal) ? Code(byHand)
+                    : string.Concat(byHand.Modules.Values.Single().Pir!.Functions.Where(x => x.Name != "g").OrderBy(x => x.Name, StringComparer.Ordinal).Select(x => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { x }))));
+            }
             var hand = body.Choices.ToDictionary(k => k, k => FrontLaws.Compile($"raw module M\n{ByHand(k)}\n{Called(k, "f")}\n"));
             var right = body.Choices.Where(k => hand[k].Succeeded).ToList();
             var all = FrontLaws.Compile($"raw module M\n{written}");
@@ -111,12 +116,19 @@ static partial class LaneLaws {
             foreach (var k in right) {
                 var called = FrontLaws.Compile($"raw module M\n{written}{Called(k, "f")}\n");
                 Same(called.Succeeded, $"called for {k.Name}: {string.Join('\n', called.Diagnostics)}");
-                var (a, b) = (Code(called).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal), Code(hand[k]));
-                if (!a.Contains("@g(", StringComparison.Ordinal)) {
-                    b = string.Concat(hand[k].Modules.Values.Single().Pir!.Functions.Where(x => x.Name != "g").OrderBy(x => x.Name, StringComparer.Ordinal).Select(x => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { x }))));
-                }
+                var a = Code(called).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal);
+                var b = Same2(called, k, hand[k]);
                 Same(a == b, $"for {k.Name} it comes to other code than by hand:\n{a}\n{b}");
                 same++;
+                if (k.Lanes > 1) {
+                    // `TxN(s)` puts a single number in each lane of `b`, as `(s, s)` written out does.
+                    var one = FrontLaws.Compile($"raw module M\n{written}{Called(k, "f", "TxN(s)")}\n");
+                    var each = FrontLaws.Compile($"raw module M\n{ByHand(k)}\n{Called(k, "f", $"({string.Join(", ", Enumerable.Repeat("s", k.Lanes))})")}\n");
+                    Same(one.Succeeded && each.Succeeded, $"for {k.Name} a single number for `b` is refused: {string.Join('\n', one.Diagnostics.Concat(each.Diagnostics))}");
+                    var (x, y) = (Code(one).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal), Same2(one, k, each));
+                    Same(x == y, $"for {k.Name} a single number for `b` comes to other code than written out for each lane:\n{x}\n{y}");
+                    spread++;
+                }
                 if (PType.Of(k.Kind).Width < 128) {
                     Digest Image(string one, string two) {
                         var c = FrontLaws.Compile($"module K\nexport {one}\nexport {two}\nmodule M\nimport K\nexport {Called(k, "K.f")}\n");
@@ -131,7 +143,8 @@ static partial class LaneLaws {
         }
         Single(rng, seed, functions);
         Assert.True(functions < 40 || same > functions, $"seed {seed}: only {same} versions of {functions} functions were accepted");
-        Console.WriteLine($"front/formulas: {functions} functions over lanes matched {same} written out ({crossed} cross-module) and {refused} rejected versions");
+        Assert.True(functions < 40 || spread > functions / 4, $"seed {seed}: a single number filled the lanes of `b` in only {spread} calls");
+        Console.WriteLine($"front/formulas: {functions} functions over lanes matched {same} written out ({crossed} cross-module, {spread} with `b` filled from a single number) and {refused} rejected versions");
 
         static string Names(IEnumerable<Choice> of) => string.Join(", ", of.Select(k => k.Name).Order(StringComparer.Ordinal).DefaultIfEmpty("none"));
     }

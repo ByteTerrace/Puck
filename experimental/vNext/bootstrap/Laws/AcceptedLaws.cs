@@ -104,6 +104,15 @@ public static class AcceptedLaws {
         ("a shader", "fn least(a: T, b: T) -> T where T in number { return min(a, b) }\npass p: graphics(screen, clear = (0, 0, 0, 1)) { vertex(i: vertex_index) -> position { (corner(i), 0, 1) } fragment -> color0 { (least(a = 0.5, b = 7), 0, 0, 1) } draw 3 }"),
     ];
 
+    /// <summary>A struct with lanes used from another module: in state, in a signature, built from members and from the type expected.</summary>
+    static readonly (string Name, string Text)[] Across = [
+        ("k.puck", "module K\nexport struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3\nexport struct Spring { place: fixed64xN = fixed64xN(0) } where N in 1..=3\n"
+            + "export fn grown(of: Box(N), by: fixed64xN) -> Box(N) where N in 2..=3 { return Box(least = of.least - by, greatest = of.greatest + by) }\n"),
+        ("m.puck", "module M\nimport K\nstate { springs: [K.Spring(2); 4] }\nexport fn wide(b: K.Box(2)) -> K.Box(2) { return K.grown(of = b, by = (1, 1)) }\n"
+            + "export fn deep() -> K.Box(3) { return K.Box(least = (0, 0, 0), greatest = (1, 1, 1)) }\nexport fn rest() -> K.Spring(1) { return K.Spring() }\n"
+            + "example {\n  let b = K.Box(least = (0, 0), greatest = (1, 2))\n  wide(b = b).greatest.y == 3\n  deep().greatest.z == 1\n}\n"),
+    ];
+
     static bool[] Read() => !File.Exists(Board) ? new bool[Programs]
         : [.. File.ReadLines(Board).Where(l => !l.StartsWith('#')).SelectMany(l => l).SelectMany(c => Enumerable.Range(0, 4).Select(k => (Convert.ToInt32($"{c}", 16) >> k & 1) != 0))];
 
@@ -121,6 +130,8 @@ public static class AcceptedLaws {
             var told = new Session().Check([new Source("call.puck", $"module Call\nfn near(a: Tx2, r: T) -> bool where T in fraction {{ return a.x + a.y < r }}\nfn twice(a: Tx2) -> Tx2 where T in fraction {{ return a * 2 }}\nfn total(a: Tx2) -> T where T in fraction {{ return a.x + a.y }}\n{text}\n")]).All;
             Assert.True(told is [], $"bare numbers alone must choose a type in {place}:\n{string.Join('\n', told)}");
         }
+        var across = new Session().Check([.. Across.Select(m => new Source(m.Name, m.Text))]).All;
+        Assert.True(across is [], $"a struct with lanes must be usable from another module:\n{string.Join('\n', across)}");
         var (was, now) = (Read(), Asked());
         Assert.Equal(Programs, was.Length, "spec/accepted.txt bit count does not match Programs");
         var lost = now.Index().Where(p => was[p.Index] && p.Item.Wrong is not null).ToArray();

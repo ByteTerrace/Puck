@@ -4,14 +4,14 @@ import Springs
 input steer: Pads.Stick
 // Smooth both walker velocity and camera position with springs.
 state {
-  pace: Springs.Spring2
+  pace: Springs.Spring(2)
   pos: fixed64x2 = (0, 0)
-  eye: Springs.Spring2
+  eye: Springs.Spring(2)
 }
 tick {
-  pace = Springs.follow2(s = pace, target = steer.dir * 0.03, speed = 3, bounce = 0, eager = 0, hz = 60)
+  pace = Springs.follow(s = pace, target = steer.dir * 0.03, speed = 3, bounce = 0, eager = 0, hz = 60)
   pos = clamp(pos + pace.place, (-4, -4), (4, 4))
-  eye = Springs.follow2(s = eye, target = pos, speed = 0.8, bounce = 0.3, eager = 0, hz = 60)
+  eye = Springs.follow(s = eye, target = pos, speed = 0.8, bounce = 0.3, eager = 0, hz = 60)
 }
 
 // Draws a 17x17 grid of posts spaced 0.5 m apart, offset by camera position.
