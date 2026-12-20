@@ -76,6 +76,9 @@ public sealed partial class Checker {
             return ValueOf(e, text, name, s.Span);
         }
         Noted(name, e, text, Uses.Reads);
+        if (where == Where.Shader) {
+            return Bad("E007", s.Span, "a shader asks with match what a name holds, and compares it there", Stand(s.Span, $".{text}"));
+        }
         var args = ArgumentsOf(s);
         if (value.Of is not { } of) {
             return Bad("T039", s.Span, $"'{text}' holds nothing", Replace(s.Span, Text(new Span(s.Span.Start, name.End))));
@@ -1109,13 +1112,15 @@ public sealed partial class Checker {
 
     // Keep the storage layout separate from the shader's arithmetic. Only the indices
     // are shader expressions, so neither a live state read nor a CPU address enters one.
-    Expr Sample(Syntax call, Syntax inner, Variable field) {
-        var offset = 0;
-        var indices = new List<(Expr, int)>();
+    ShownPlace? Sample(Syntax call, Syntax inner, ShownPlace root) {
+        var offset = root.Offset;
+        var indices = root.Indices.ToList();
         Ty Path(Syntax part) {
             if (part.Kind == SyntaxKind.Name) {
-                Noted(part.Span, "", "state", field.Name, Uses.Reads);
-                return field.Type;
+                if (!shownAs.ContainsValue(root)) {
+                    Noted(part.Span, "", "state", root.Field.Name, Uses.Reads);
+                }
+                return root.Type;
             }
             var from = Path(part.Nodes[0]);
             if (from.IsUnknown) return from;
@@ -1138,31 +1143,71 @@ public sealed partial class Checker {
                     return ((Ty.Plain)from).Lane;
                 }
             }
-            Error("E007", part.Span, $"this does not select an element or member of {from}", Stand(call.Span, "0"));
+            if (from is Ty.Enum { Optional: true }) {
+                Error("T032", part.Span, $"this is {from}, and may be none; take it out first, as in 'if let x = {(shownAs.ContainsValue(root) ? part.Nodes[0].Text : $"shown({part.Nodes[0].Text})")} {{ ... }}'", Stand(call.Span, "0"));
+                return Ty.Unknown;
+            }
+            Error("E007", part.Span, $"this does not select an element or member of {from}{(from is Ty.Record known ? $"; it has {string.Join(", ", known.Members.Select(m => m.Name))}" : "")}", Stand(call.Span, "0"));
             return Ty.Unknown;
         }
-        var leaf = Path(inner);
-        if (leaf.IsUnknown) return UnknownValue;
-        if (leaf is Ty.Enum { Holds: true }) {
-            return Bad("E007", inner.Span, $"a name of {leaf} holds a value, which a shader does not take out yet; keep what it shows in a field of its own", Stand(call.Span, "0"));
-        }
-        if (leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
-            return Bad("E007", inner.Span, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits or a vector of them", Stand(call.Span, "0"));
+        var type = Path(inner);
+        return type.IsUnknown ? null : root with { Offset = offset, Indices = indices.ToArray(), Type = type };
+    }
+
+    /// <summary>What a shader reads at a place. Of an enum it is the number of its name, always of one tick: no name lies between two.</summary>
+    Expr ShownAt(Span call, Span part, ShownPlace place) {
+        var (leaf, named) = (place.Type, place.Type as Ty.Enum is { Set: false } e ? e : null);
+        if ((named is null ? leaf.Held : named.Whole) is not { } stored || !stored.IsFixed && stored.Width > 32) {
+            return Bad("E007", part, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits, a vector of them or an enum", Stand(call, "0"));
         }
         var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
-        var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
-            Range = stored.IsFixed ? Range.Any : leaf.Domain,
+        Ty type = named is null ? new Ty.Plain(stored with { Kind = kind })
+            : named with { Whole = PType.Of(kind), Optional = false, Values = named.Values.Select(v => new Ty.Value(v.Name, v.Number, v.Was)).ToArray() };
+        var read = new Sampled(place.Field, place.Offset, place.Indices, stored, type, call) {
+            Range = stored.IsFixed ? Range.Any : named is null ? leaf.Domain : named.Numbers, At = named is not null && place.At == Moment.Between ? Moment.Now : place.At,
+            Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
         return read;
     }
 
+    /// <summary>What a name of an enum holds, as a place of its own, behind the name.</summary>
+    static ShownPlace Inside(ShownPlace place, Ty.Value name) => place with { Offset = place.Offset + ((Ty.Enum)place.Type).Placed.Room, Type = name.Of!, At = place.At == Moment.Between ? Moment.Now : place.At };
+
+    /// <summary>The names in a pass that stand for a place of state: a let of an enum, and what an arm or an <c>if let</c> takes out. What is read of them is read there.</summary>
+    readonly Dictionary<Variable, ShownPlace> shownAs = [];
+
+    /// <summary>A place that a name may stand for: its indices are kept, since what they were made of may change.</summary>
+    ShownPlace Steady(ShownPlace place, List<Statement> steps) => place with {
+        Indices = place.Indices.Select(i => {
+            if (i.Index is Literal) {
+                return i;
+            }
+            var (store, name) = Keep(i.Index);
+            steps.Add(store);
+            return ((Expr)name, i.Stride);
+        }).ToArray(),
+    };
+
+    /// <summary>Gives a place a name, as far as the block goes.</summary>
+    Variable NameFor(string text, Span span, ShownPlace place) {
+        var name = new Variable(text, Ty.U32, VariableKind.Local, span);
+        Introduce(name);
+        flow.Assign(name);
+        shownAs[name] = place;
+        return name;
+    }
+
+    /// <summary>Whether a <c>T?</c> that is shown is there.</summary>
+    static Expr Present(Sampled name) => new Comparison(Cmp.Ne, name, new Literal(name.Type, new UInt128[] { 0 }) { Range = Range.Exactly(0) });
+
     Expr ShownValue(Syntax s, string name, Syntax inner) {
         if (where != Where.Shader) {
             return Bad("E001", s.Span, $"{name} gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
+        var moment = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
         Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
-            ? Sample(s, place, field) is Sampled read ? read with { At = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between } } : UnknownValue
+            ? Sample(s, place, new ShownPlace(field, 0, Seq<(Expr, int)>.Empty, field.Type, moment)) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue
             : Bad("E007", place.Span, $"{name} takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
         if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
             return One(inner);

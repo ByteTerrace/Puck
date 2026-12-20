@@ -164,6 +164,12 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Set(u.Result, [.. lanes.Select(Component)]);
                 break;
             }
+            case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u: {
+                var n = V(u.A)[0];
+                BigInteger q = Int.Isqrt((UInt128)n);
+                Set(u.Result, [BigInteger.Min(long.MaxValue, n > q * (q + 1) ? q + 1 : q)]);
+                break;
+            }
             case Unary u: {
                 var t = u.A.Type.Element;
                 Set(u.Result, [.. V(u.A).Select(a => u.Op switch {
