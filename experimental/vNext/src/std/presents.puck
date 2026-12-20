@@ -32,7 +32,7 @@ export fn before(slot: ptr, count: u32) -> &[u8] { return claim(&[u8], slot + si
 
 /// Both halves as they lie, one behind the other.
 export fn halves(slot: ptr, count: u32) -> [u8] {
-  return claim([u8], slot + size(Slot), min(wrap(half(count = count) + u64(count)), 4294967295))
+  return claim([u8], slot + size(Slot), min(wrap(half(count = count) + u64(count)), 0xFFFFFFFF))
 }
 
 /// And after it.

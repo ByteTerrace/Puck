@@ -31,7 +31,7 @@ export struct Scheduled { at: u64 plan: [u8; 32] }
 
 /// Its worlds.
 export fn entries(boot: &Boot) -> &[Entry] {
-  return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, 15339168))
+  return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, u32(Views.most / u32(size(Entry)))))
 }
 
 /// The switches of all its worlds.
@@ -54,7 +54,7 @@ export fn good(boot: &Boot) -> bool {
   if size(Boot) + u64(boot.worlds) * size(Entry) + length(all) * size(Scheduled) != u64(boot.bytes) { return false }
   let worlds = entries(boot = &boot)
   var total: u64 = 0
-  for i in 0..length(worlds) bound 16777216 {
+  for i in 0..length(worlds) bound Views.most {
     let one = &worlds[i]
     if Views.blank(of = one.plan) or one.identity.family[0] == 0 or u64(one.first) != total { return false }
     if i > 0 and not Identities.before(a = &worlds[i - 1].identity, b = &one.identity) { return false }
@@ -62,7 +62,7 @@ export fn good(boot: &Boot) -> bool {
     if total > length(all) { return false }
     let own = switches_of(boot = &boot, entry = &one)
     var last: u64 = 0
-    for k in 0..length(own) bound 4294967295 {
+    for k in 0..length(own) bound Views.most {
       if own[k].at <= last or Views.blank(of = own[k].plan) { return false }
       last = own[k].at
     }

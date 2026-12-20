@@ -15,17 +15,20 @@ export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 = (0, 0, 0) }
 /// A rate in turns, with the members of `Rate`.
 export struct Turn { step: unit64 = 0 rest: i64 = 0 }
 
+// Any count of ticks a second but none.
+const often: u32 = 0xFFFFFFFF
+
 struct Share { whole: i64 rest: i64 }
 
 // Widen before adding, even a small remainder can carry past either end of i64.
-fn share(units: i64, hz: u32 in 1..=4294967295, rest: i64) -> Share {
+fn share(units: i64, hz: u32 in 1..=often, rest: i64) -> Share {
   let divisor = i128(hz)
   let total = i128(units) + i128(rest)
   return Share(whole = sat(i64(total / divisor)), rest = i64(total % divisor))
 }
 
 /// `rate` one tick later, at `hz` ticks a second. The world keeps what this gives, and goes by its `step`.
-export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..=4294967295) -> Rate {
+export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..=often) -> Rate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return Rate(step = from_raw(s.whole), rest = s.rest)
 }
@@ -44,7 +47,7 @@ example {
 }
 
 /// `step` in the plane.
-export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..=4294967295) -> Rate2 {
+export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..=often) -> Rate2 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
   return Rate2(step = (from_raw(x.whole), from_raw(y.whole)), rest = (x.rest, y.rest))
@@ -57,7 +60,7 @@ example {
 }
 
 /// `step` in space.
-export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..=4294967295) -> Rate3 {
+export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..=often) -> Rate3 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
   let z = share(units = raw(per_second.z), hz = hz, rest = rate.rest.z)
@@ -71,13 +74,13 @@ example {
 }
 
 /// `step` in turns.
-export fn turn(rate: Turn, per_second: unit64, hz: u32 in 1..=4294967295) -> Turn {
+export fn turn(rate: Turn, per_second: unit64, hz: u32 in 1..=often) -> Turn {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return Turn(step = unit_raw(s.whole), rest = s.rest)
 }
 
 example {
   // One turn in a day at 60 ticks per second.
-  let a = turn(rate = Turn(), per_second = 1, hz = 5184000)
+  let a = turn(rate = Turn(), per_second = 1, hz = 24 * 60 * 60 * 60)
   raw(a.step) == 889599926394 and a.rest == 891904
 }

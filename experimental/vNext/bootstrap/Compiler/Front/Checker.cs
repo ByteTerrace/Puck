@@ -883,13 +883,39 @@ public sealed partial class Checker {
             diagnostics.Rewrite("T016", source, s.Span, "an array is written [1, 2, 3]; parentheses group, and make vectors", Replace(open, "["), Replace(close, "]"));
         }
         var element = t.Element;
-        var values = parts.Select(p => ConstantExpression(p, element, $"table '{name}'") is Literal { Type.IsUnknown: false } l ? l.Lanes[0] : 0).ToArray();
-        if (parts.Count != t.Count) {
-            Error("T016", constants[name].Nodes[0].Span, $"table '{name}' is declared with {t.Count} elements and has {parts.Count}", Replace(constants[name].Nodes[0].Span, $"[{element}; {Math.Max(1, parts.Count)}]"));
+        UInt128 One(Syntax p) => ConstantExpression(p, element, $"table '{name}'") is Literal { Type.IsUnknown: false } l ? l.Lanes[0] : 0;
+        var values = parts is [{ Kind: SyntaxKind.For } each] ? Each(each, t.Count, One) : parts.Select(One).ToArray();
+        if (values.Length != t.Count && (parts is not [{ Kind: SyntaxKind.For }] || !diagnostics.Any)) {
+            Error("T016", constants[name].Nodes[0].Span, $"table '{name}' is declared with {t.Count} elements and has {values.Length}", Replace(constants[name].Nodes[0].Span, $"[{element}; {Math.Max(1, values.Length)}]"));
         }
         tables.Add(name, new Table(name, t.Element.Held!, values.Length == 0 ? [0] : values));
         module.Tables.Add(tables[name]);
         tableTypes.Add(name, t.Element);
+    }
+
+    /// <summary>The name that stands for a number in <c>[for k in 0..12 { ... }]</c>, and the number it is now.</summary>
+    (string Name, BigInteger Now)? counting;
+
+    /// <summary>A table's values by a formula, one for each number.</summary>
+    UInt128[] Each(Syntax s, int most, Func<Syntax, UInt128> one) {
+        if (s.Nodes is not [var from, var to, { Kind: SyntaxKind.Block, Nodes: [{ Kind: SyntaxKind.Value, Nodes: [var value] }] }] || NameOf(s, 1) is not { } name) {
+            if (!diagnostics.Any) {
+                Error("T016", s.Span, "a table by a formula is [for k in 0..8 { k * k }]: one value stands in its block", Stand(s.Span, "0"));
+            }
+            return [];
+        }
+        if (ConstantExpression(from, Ty.U32, "a table's first number") is not Literal { Type.IsUnknown: false } first || ConstantExpression(to, Ty.U32, "a table's last number") is not Literal { Type.IsUnknown: false } last) {
+            return [];
+        }
+        var (saved, end) = (counting, last.Range.Low + (s.Token(TokenKind.Inclusive) is null ? 0 : 1));
+        var made = new List<UInt128>();
+        // One more than there is room for says that there are too many.
+        for (var k = first.Range.Low; k < end && made.Count <= most && !diagnostics.Any; k++) {
+            counting = (name, k);
+            made.Add(one(value));
+        }
+        counting = saved;
+        return made.ToArray();
     }
 
     /// <summary>A table another module exports, by value: this module's code has it as its own, under the name <c>Module.table</c>.</summary>

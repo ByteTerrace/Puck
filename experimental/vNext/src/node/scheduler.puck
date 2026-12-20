@@ -273,8 +273,7 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
 // The same, once the store has it, from the channel if need be.
 fn present(host: Host, name: [u8]) -> [u8]? {
   if host.fetch(digest = address(name)) != 0 { return none }
-  let bytes = product(host = host, name = name) else { return none }
-  return bytes
+  return product(host = host, name = name)
 }
 
 fn log(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }

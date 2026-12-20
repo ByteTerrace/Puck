@@ -263,7 +263,7 @@ public sealed class Values {
     /// <summary>An operation with a constant that a cheaper one does, or that leaves its other operand as it is.</summary>
     (Instr? Instead, Value? Value)? Simpler(Binary b, int block) {
         var type = b.Result.Type;
-        if (type.IsVector || !type.IsInt && type.Kind != Kind.Bool) {
+        if (type.IsVector || !type.IsInt && !type.IsFixed && type.Kind != Kind.Bool) {
             return null;
         }
         var (x, c) = (b.A, Constant(b.B));
@@ -272,6 +272,12 @@ public sealed class Values {
         }
         if (c is not { } by) {
             return null;
+        }
+        if (type.IsFixed) {
+            // No fixed number is the least of its bits, so none of these saturates or rounds (spec/arithmetic.md §2).
+            var same = x.Type == type && b.A.Type == b.B.Type;
+            return same && (by.IsZero && b.Op is Arith.Add or Arith.Sub || by == BigInteger.One << Fixed.Bits(type.Kind) && b.Op is Arith.Mul or Arith.Div) ? (null, x)
+                : by.IsZero && b.Op == Arith.Mul ? (null, Literal(type, 0, block)) : null;
         }
         if (by.IsZero && b.Op is Arith.Add or Arith.Sub or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
             || by.IsOne && b.Op is Arith.Mul or Arith.Div

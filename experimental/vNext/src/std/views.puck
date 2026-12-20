@@ -1,11 +1,14 @@
 /// Copies and comparisons of bytes that a view says the length of.
 module Views
 
+/// The most elements that a view has, and the most bytes.
+export const most: u32 = 0xFFFFFFFF
+
 /// Copies `from` to the start of `to`, as far as both reach. Where they overlap, `to` has to lie below `from`.
 export fn copy(to: &[u8], from: [u8]) {
   var out = to
   var rest = from
-  while length(rest) >= 16 and length(out) >= 16 bound 4294967295 {
+  while length(rest) >= 16 and length(out) >= 16 bound most {
     store(u32x4, out, load(u32x4, rest))
     out = out[16..]
     rest = rest[16..]
@@ -30,7 +33,7 @@ every(from: [u8]) {
 /// Writes zeros.
 export fn clear(of: &[u8]) {
   var rest = of
-  while length(rest) >= 8 bound 4294967295 {
+  while length(rest) >= 8 bound most {
     store(u64, rest, 0)
     rest = rest[8..]
   }
@@ -42,7 +45,7 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   if length(a) != length(b) { return false }
   var x = a
   var y = b
-  while length(x) >= 8 and length(y) >= 8 bound 4294967295 {
+  while length(x) >= 8 and length(y) >= 8 bound most {
     if load(u64, x) != load(u64, y) { return false }
     x = x[8..]
     y = y[8..]
@@ -61,7 +64,7 @@ example {
 
 /// Whether `a` stands before `b` where texts are sorted by their bytes.
 export fn before(a: [u8], b: [u8]) -> bool {
-  for i in 0..min(length(a), length(b)) bound 4294967295 {
+  for i in 0..min(length(a), length(b)) bound most {
     if a[i] != b[i] { return a[i] < b[i] }
   }
   return length(a) < length(b)
@@ -82,7 +85,7 @@ example {
 /// Whether every byte is zero: a name that names nothing.
 export fn blank(of: [u8]) -> bool {
   var rest = of
-  while length(rest) >= 8 bound 4294967295 {
+  while length(rest) >= 8 bound most {
     if load(u64, rest) != 0 { return false }
     rest = rest[8..]
   }
