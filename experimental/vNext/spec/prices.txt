@@ -1,8 +1,8 @@
-Angles.cos                   14.0
-Angles.of                    40.9
-Angles.sin                   14.0
-Angles.sincos                14.0
-Angles.sincos_half           14.3
+Angles.cos                   14.3
+Angles.of                    40.6
+Angles.sin                   14.3
+Angles.sincos                14.3
+Angles.sincos_half           14.9
 Bits.above                   0.9
 Bits.between                 3.1
 Bits.bit_length for u64      0.6
@@ -24,8 +24,8 @@ Boots.switches               4.3
 Boots.switches_of            4.6
 Boxes.around                 3.4
 Boxes.around3                5.1
-Boxes.crossed                46.9
-Boxes.crossed3               44.9
+Boxes.crossed                45.4
+Boxes.crossed3               44.6
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
 Boxes.grown                  3.4
@@ -59,7 +59,7 @@ Chance.hash3                 7.1
 Chance.hash3_four            19.7
 Cpu.features                 76.3
 Cpu.lacks                    111.1
-Headings.about               14.0
+Headings.about               14.3
 Headings.between             77.7
 Headings.inverse             0.6
 Headings.join                6.9
@@ -68,11 +68,11 @@ Identities.before            13.7
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
 Identities.family            19.7
-Identities.is_checkpoint     1077.7 + 712.0 each
+Identities.is_checkpoint     1078.0 + 712.0 each
 Identities.is_recording      4.3
-Identities.is_recording_of   1077.7 + 712.0 each
-Identities.is_world          2144.3 + 1424.0 each
-Identities.world             2136.9 + 1424.0 each
+Identities.is_recording_of   1078.0 + 712.0 each
+Identities.is_world          2144.6 + 1424.0 each
+Identities.world             2137.1 + 1424.0 each
 Noise.slope                  23.1
 Noise.slope3                 63.7
 Noise.value                  26.6
@@ -96,7 +96,7 @@ Presents.pin                 36.6
 Presents.publish             10.0
 Presents.room                2.6
 Presents.unpin               6.0
-Primes.factor                52084532.0
+Primes.factor                59801052.0
 Primes.is_prime              3426.6
 Primes.next_prime            2657248.9
 Primes.nth                   13952364.6
@@ -104,7 +104,7 @@ Rates.step                   10.3
 Rates.step2                  16.9
 Rates.step3                  24.3
 Rates.turn                   9.4
-Rotations.about              109.7
+Rotations.about              107.4
 Rotations.between            277.4
 Rotations.inverse            1.1
 Rotations.join               25.7
@@ -113,7 +113,7 @@ Sha256.begin                 2.9
 Sha256.by_instruction        11.4 + 36.9 each
 Sha256.by_word               14.3 + 230.7 each
 Sha256.compress              20.0 + 239.1 each
-Sha256.finish                356.6 + 237.3 each
+Sha256.finish                356.9 + 237.3 each
 Sha256.hash                  709.1 + 474.7 each
 Sha256.update                352.9 + 237.3 each
 Sha384.begin                 2.9
@@ -178,7 +178,7 @@ Zorder.level3                2.3
 Zorder.next2                 9.7
 Zorder.next3                 13.7
 world cells                  5323.4
-world court                  174.9
+world court                  180.9
 world marks                  6.0
 world moon                   12.3
 world shoal                  78.0
