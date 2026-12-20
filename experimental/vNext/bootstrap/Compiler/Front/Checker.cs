@@ -108,9 +108,6 @@ public sealed partial class Checker {
         syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
             .OfType<(string, Span)>().DistinctBy(i => i.Item1);
 
-    /// <summary>The modules whose instances a module asks by its inputs.</summary>
-    public static IEnumerable<string> OwnersOf(Syntax syntax) => syntax.All(SyntaxKind.Input).Select(OwnerOf).OfType<(string Name, Span)>().Select(o => o.Name).Distinct();
-
     /// <summary>The module that an input asks; null where it is a device's record.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax input) =>
         input.Nodes.Count > 0 && input.Nodes[^1] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && name != "Stick" && !Language.Contains(name) && !Plains.ContainsKey(name) ? (name, t.Span) : null;
