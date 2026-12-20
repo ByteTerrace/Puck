@@ -129,7 +129,9 @@ public sealed partial class Checker {
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
     /// <summary>Whether it imports a module that did not check, or not whole: what rests on that is told there.</summary>
-    bool IsBeside => module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
+    bool IsBeside => codeless || module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
+    /// <summary>Whether a constant needs a function of a module that has no code because of its own errors, which are reported there.</summary>
+    bool codeless;
     /// <summary>Tells the first thing that was left unsaid.</summary>
     Action? unsaid;
     /// <summary>The places that something refused, here or in a module this one imports, left without a meaning.</summary>
