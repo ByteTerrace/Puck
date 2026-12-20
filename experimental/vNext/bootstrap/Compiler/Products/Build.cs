@@ -79,7 +79,9 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public ModuleSymbol? Examples { get; init; }
     /// <summary>What was asked of others for its examples, with the answers: what was found of them stands while these do.</summary>
     internal IReadOnlyList<(string Question, Digest Answer)> ExamplesAsked { get; init; } = [];
-    /// <summary>That its migrate is done.</summary>
+    /// <summary>The migrate in its text, token for token: what a plan remembers, so that it runs once (spec/plan.md §6).</summary>
+    internal string? Migrated { get; init; }
+    /// <summary>That its migrate does not run, and why.</summary>
     internal Diagnostic? Remark { get; init; }
     /// <summary>What to call when its examples have been tried and hold.</summary>
     internal Action? Held { get; init; }
@@ -129,6 +131,8 @@ public static class Builder {
         ParamBindings = Seq<Puck.Pir.Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Puck.Pir.Binding?>.Empty, Effect = Effect.Present,
         Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }),
     };
+
+    internal static string Tokens(Syntax s) => string.Join(' ', Enumerable.Range(s.First, s.End - s.First).Select(i => s.TextOf(s.Tree.TokenAt(i))));
 
     static string Told(Syntax module, bool all) {
         var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));

@@ -289,8 +289,6 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public FunctionSymbol? Begin { get; set; }
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
-    /// <summary>What is said of a migrate whose work is done: the module is built without it.</summary>
-    public Diagnostic? Spent { get; set; }
     public FunctionSymbol? Entry { get; set; }
     /// <summary>Each name in its code that an item, an import or the host declares.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];

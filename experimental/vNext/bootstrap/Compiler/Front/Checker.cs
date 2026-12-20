@@ -87,9 +87,12 @@ public sealed partial class Checker {
     /// <param name="below">The modules below it as they were built: a constant may be worked out by their functions.</param>
     /// <param name="answers">What this module's constants were worked out to before, which need not be done again.</param>
     /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null) {
-        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers };
+    /// <param name="settled">Whether its migrate is done or has nothing to come from, so that nobody looks at it.</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled };
         c.Module();
+        // A draft's is looked at, and there is no old layout to build it against.
+        if (previous is null) c.module.Migrate = null;
         c.module.References = c.Owned();
         c.module.Asked = c.doors.Asked;
         return c.module;
