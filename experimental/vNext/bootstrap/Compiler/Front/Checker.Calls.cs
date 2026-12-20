@@ -847,7 +847,7 @@ public sealed partial class Checker {
                 }
                 if (from.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane) {
                     offset += lane * v.Kind.Size;
-                    return new Ty.Plain(v.Element);
+                    return ((Ty.Plain)from).Lane;
                 }
             }
             Error("E007", part.Span, $"this does not select an element or member of {from}", Stand(call.Span, "0"));
@@ -860,7 +860,7 @@ public sealed partial class Checker {
         }
         var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
         var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
-            Range = stored.IsFixed ? Range.Any : Range.Of(stored),
+            Range = stored.IsFixed ? Range.Any : leaf.Domain,
         };
         drawn?.Samples.Add(read);
         return read;

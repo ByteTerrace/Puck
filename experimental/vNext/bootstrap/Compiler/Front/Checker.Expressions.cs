@@ -28,12 +28,12 @@ sealed partial class Flow {
     public bool Assigned(Variable v) => assigned.Contains(v);
     public void Assign(Variable v) => assigned.Add(v);
 
-    public Range Of(Place p) => p.Type.Scalar is { } t
-        ? p.Lane < 0 ? ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : p.Count == 1 ? Unproved(p.Root, p.Leaf) : p.Type.Domain : p.Type.Domain
+    public Range Of(Place p) => p.Type.Pir is not null
+        ? ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : p.Count == 1 ? Unproved(p.Root, p.Leaf) : p.Type.Domain
         : default;
 
     public void Know(Place p, Range r) {
-        if (p.Lane < 0 && p.Count == 1 && p.Type.Scalar is not null && !r.IsEmpty) {
+        if (p.Lane < 0 && p.Count == 1 && p.Type.Pir is not null && !r.IsEmpty) {
             ranges[(p.Root, p.Leaf)] = r;
         }
     }
@@ -41,7 +41,8 @@ sealed partial class Flow {
     /// <summary>A number is another now, and lies in this range; what it was is no fact about it.</summary>
     public void Become(Place p, Range r) {
         Drop(p.Root, p.Leaf);
-        Know(p, r);
+        if (p.Lane >= 0) ranges.Remove((p.Root, p.Leaf));
+        else Know(p, r);
     }
 
     /// <summary>Forgets a variable's ranges: a loop may have changed it.</summary>
@@ -500,7 +501,7 @@ public sealed partial class Checker {
         var read = new Read(p);
         // A stick's axis is a snorm16 in the record and a number from -1 to 1 in the language (spec/arithmetic.md §2).
         return p.Type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) }
-            : p.Type.Scalar is null ? read : read with { Range = range };
+            : p.Type.Pir is null ? read : read with { Range = range };
     }
 
     /// <summary>State and inputs belong to the tick; each other place has its own way to them.</summary>
@@ -677,6 +678,7 @@ public sealed partial class Checker {
             return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
         }
         var pick = new Pick(type, from, leaf, count, lane);
+        if (lane >= 0) return pick with { Range = from.Range };
         return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
     }
 

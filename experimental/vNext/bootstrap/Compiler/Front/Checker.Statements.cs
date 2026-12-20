@@ -369,7 +369,7 @@ public sealed partial class Checker {
             if (name.Text is "_" or "") {
                 continue;
             }
-            var local = new Variable(name.Text, part.Type, VariableKind.Local, name.Span) { Mutable = s.Kind == SyntaxKind.Var };
+            var local = new Variable(name.Text, part.Type.Bare, VariableKind.Local, name.Span) { Mutable = s.Kind == SyntaxKind.Var };
             Introduce(local);
             mine.Add(local);
             flow.Assign(local);
@@ -438,7 +438,7 @@ public sealed partial class Checker {
     }
 
     Store Written(Place p, Expr value) {
-        if (p.Type.Scalar is { IsFloat: false }) {
+        if (p.Type.Pir is { IsFloat: false }) {
             Become(p, value);
         } else if (p.Type is Ty.View { Count: null } && p.Count == 2) {
             var (length, whole) = (new Place(p.Root, p.Leaf + 1, 1, -1, Ty.U64), value);

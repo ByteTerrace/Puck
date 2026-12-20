@@ -366,7 +366,7 @@ public sealed partial class Checker {
         var (word, whole) = (set ? "set" : "enum", PType.U32);
         if (ResultNode(s) is { } typed) {
             var type = Type(typed);
-            if (type.Scalar is { IsInt: true, Width: <= 64 } w) {
+            if (type is Ty.Plain { Limits: null } && type.Scalar is { IsInt: true, Width: <= 64 } w) {
                 whole = w;
             } else if (!type.IsUnknown) {
                 Error("T027", typed.Span, $"{word} '{name}' is over {type}; its numbers are one of i8 to i64 or u8 to u64", Replace(typed.Span, "u32"));
@@ -431,7 +431,7 @@ public sealed partial class Checker {
         }
         foreach (var (name, s) in constants.Where(c => c.Value.Exported && c.Value.Nodes.Count > 1)) {
             var table = tables.GetValueOrDefault(name);
-            var type = table is null ? constantValues.GetValueOrDefault(name)?.Type ?? Ty.Unknown : Type(s.Nodes[0]);
+            var type = Type(s.Nodes[0]);
             Rests(type, s.Nodes[0].Span, $"constant '{name}' is exported, and it");
             if (table is not null) {
                 module.Constants[name] = new InterfaceConstant(name, type.Homed(module.Name), table.Values);
