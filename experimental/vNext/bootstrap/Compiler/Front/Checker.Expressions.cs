@@ -1911,6 +1911,8 @@ public sealed partial class Checker {
         }
         if (exact.Within(full)) {
             mode = Mode.Proved;  // Proved in range, so no wrap or saturate needed.
+        } else if (op == Arith.Shl) {
+            mode = Mode.Wrap;  // A left shift keeps the low bits (spec/arithmetic.md §3), so only a fitting result claims a proof.
         }
         var range = exact.Within(full) ? exact : mode == Mode.Sat ? exact.Saturate(full) : full;
         if (a is Literal x && b is Literal y) {
@@ -1935,7 +1937,7 @@ public sealed partial class Checker {
             var same = $"wrap({Text(left)} - {Text(left)} / {Text(right)} * {Text(right)})";
             Outside(all, "integer remainder with possibly negative operands", a is Read or Literal && b is Read or Literal ? Replace(all, same) : Stand(all, same));
         }
-        return new Operate(type, op, checkedOp ? mode : Mode.Proved, a, b) { Range = range };
+        return new Operate(type, op, checkedOp || op == Arith.Shl ? mode : Mode.Proved, a, b) { Range = range };
     }
 
     Expr Conditional(Syntax s, Ty? want) {

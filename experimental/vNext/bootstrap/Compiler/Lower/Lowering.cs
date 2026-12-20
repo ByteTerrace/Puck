@@ -917,7 +917,7 @@ public sealed partial class Lowering {
         /// </remarks>
         Value ShownAs(PType t, Moment moment, int at, Value? past, (int At, Value? Past)? less) {
             var (kind, size) = (t.Kind, t.Element.Width / 8);
-            Value Of(Arith op, Value a, Value b, PType type) => Emit(v => new Binary(v, op, !type.IsFloat && op is (Arith.Add or Arith.Mul) ? Mode.Wrap : Mode.Proved, a, b), "t", type);
+            Value Of(Arith op, Value a, Value b, PType type) => Emit(v => new Binary(v, op, !type.IsFloat && op is Arith.Add or Arith.Mul or Arith.Shl ? Mode.Wrap : Mode.Proved, a, b), "t", type);
             Value Whole(Arith op, Value a, uint b) => b == 0 && op != Arith.And ? a : Of(op, a, Constant(PType.U32, b), PType.U32);
             Value Float(Value a) => Emit(v => new Conversion(v, ConvertOp.Convert, a), "t", PType.Float32);
             Value Signed(Value a) => Emit(v => new Conversion(v, ConvertOp.Wrap, a), "t", PType.I32);

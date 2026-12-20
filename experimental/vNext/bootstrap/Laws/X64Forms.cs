@@ -21,7 +21,7 @@ public static unsafe class X64Forms {
     }
 
     // Precondition category required by the verifier or front end for the instruction.
-    enum Fit { Any, Exact, Divisor, Count, Twin, Whole }
+    enum Fit { Any, Exact, Divisor, Count, Room, Twin, Whole }
 
     static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16)).Select(PType.Of)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
@@ -34,7 +34,7 @@ public static unsafe class X64Forms {
                 foreach (var op in Enum.GetValues<Arith>()) {
                     foreach (var mode in Enum.GetValues<Mode>()) {
                         var word = Word(op) + (mode == Mode.Proved ? "" : "." + Word(mode));
-                        var fit = op is Arith.Div or Arith.Rem && !e.IsFloat ? Fit.Divisor : op is Arith.Shl or Arith.Shr ? Fit.Count : mode == Mode.Proved && e.IsInt && op is Arith.Add or Arith.Sub or Arith.Mul ? Fit.Exact : Fit.Any;
+                        var fit = op is Arith.Div or Arith.Rem && !e.IsFloat ? Fit.Divisor : op == Arith.Shl && mode == Mode.Proved ? Fit.Room : op is Arith.Shl or Arith.Shr ? Fit.Count : mode == Mode.Proved && e.IsInt && op is Arith.Add or Arith.Sub or Arith.Mul ? Fit.Exact : Fit.Any;
                         foreach (var (a, b) in shapes) yield return new($"{word} {a}, {b}", $"{word} %x, %y", t, [a, b], fit);
                     }
                 }
@@ -94,7 +94,7 @@ public static unsafe class X64Forms {
             var (low, high) = Limits(e);
             return operand == 1 ? $"  %{name} = prove %{name}0, {Spelled(e, low)}, {Spelled(e, high)}, nonzero\n" : $"  %{name} = prove %{name}0, {Spelled(e, e is { IsInt: true, IsSigned: true } ? low + 1 : low)}, {Spelled(e, high)}\n";
         }
-        return f.Fit == Fit.Count && operand == 1 && e.IsInt ? $"  %{name} = prove %{name}0, 0, {e.Width - 1}\n" : null;
+        return f.Fit is Fit.Count or Fit.Room && operand == 1 && e.IsInt ? $"  %{name} = prove %{name}0, 0, {e.Width - 1}\n" : null;
     }
 
     static readonly BigInteger[] Near = [0, 1, 2, 3, 7, 10, 255, 256, 32767, 65535, 65536];
@@ -144,11 +144,15 @@ public static unsafe class X64Forms {
             var e = t.Element;
             switch (f.Fit) {
                 case Fit.Divisor: return Any(rng, e) is var d && d.IsZero ? 1 : d;
-                case Fit.Count: return From(rng, 0, e.Width - 1);
+                case Fit.Count or Fit.Room: return From(rng, 0, e.Width - 1);
                 case Fit.Exact: return BigInteger.Zero;
                 default: return rng.Next(4) == 0 && f.Operands[0].Element == e ? first[first.Length == 1 ? 0 : k % first.Length] : Any(rng, e);  // duplicate operands for comparisons
             }
         })).ToArray();
+        if (f.Fit == Fit.Room) {
+            // Keep the bits that every count of the lane leaves room for. The sign stays too.
+            first = [.. first.Select((x, k) => x >> (int)(first.Length == 1 ? rest[0].Max() : rest[0][rest[0].Length == 1 ? 0 : k]))];
+        }
         if (f.Fit == Fit.Exact) {
             var op = Enum.Parse<Arith>(f.Line[..3], true);
             // Choose the broadcast scalar first, then fit each opposite lane. For subtraction preserve operand order.
@@ -248,7 +252,7 @@ public static unsafe class X64Forms {
                 for (var c = 0; c < cases; c++) {
                     var v = Values(rng, f);
                     if (f.Fixed >= 0) {
-                        if (f.Fit == Fit.Exact) {
+                        if (f.Fit is Fit.Exact or Fit.Room) {
                             v = constants[i];  // keep exact-fit operand pair chosen with this constant
                         }
                         v[f.Fixed] = constants[i][f.Fixed];
