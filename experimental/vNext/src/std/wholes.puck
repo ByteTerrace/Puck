@@ -32,7 +32,9 @@ export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in whole {
 every(a: T, b: T in 1..) {
   let r = floor_modulo(a = a, b = b)
   r >= 0 and r < b
-  wrap(floor_divide(a = a, b = b) * b + r) == a
+  let q = floor_divide(a = a, b = b)
+  q == a / b or q == wrap(a / b - 1)
+  wrap(q * b + r) == a
 }
 
 // ---- multiples
