@@ -153,7 +153,8 @@ Shader functions operate lane by lane on floats. `sqrt` gives zero below zero.
 Saturating `floor` and `round` yield `i32` or `u32`. A fixed function can have a
 second body immediately following it with the same name and parameter names,
 substituting floats for fixed types. Shader calls and calls with float arguments
-select this shader-only form. Shader helpers inline across modules.
+select this form. Inside a float function, a call with no fixed argument also
+selects it. Shader helpers inline across modules.
 
 ## 5. Node and stub code
 
