@@ -99,7 +99,11 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     public Step To(BigInteger scale) => Unit.Times(new(scale, 1));
     public bool BetweenSteps(BigInteger scale) {
         var d = To(scale).D;
-        return !d.IsOne && (Bounds.Low != Bounds.High || Bounds.Low % d != 0);
+        if (d.IsOne) return false;
+        if (Bounds.Low == Bounds.High) return Bounds.Low % d != 0;
+        // The two halves of one value share the same numerator.
+        if (Op is Form.Add or Form.Sub && A.SameValue(B)) return Op == Form.Add && A.BetweenSteps(2 * scale);
+        return true;
     }
 
     // A local known to hold one value costs no more bits as a coefficient than
@@ -140,6 +144,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             // Reduce after testing for a constant expression. A product of locals
             // is still a variable divisor even if both ranges are singletons.
             (a, b) = (a.Coefficient(), b.Coefficient());
+            if (a.Op == Form.Number) (a, b) = (b, a);
             // A product in one lane and a large coefficient in another never multiply each other.
             var product = a.Lanes > 1 && b.Lanes > 1
                 ? Across(a.Lanes, i => Range.Arith(op, a.Lane(i), b.Lane(i)))

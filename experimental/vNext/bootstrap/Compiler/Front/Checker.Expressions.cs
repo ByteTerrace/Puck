@@ -984,7 +984,7 @@ public sealed partial class Checker {
             var (x1, y1) = (Formula.Of(a), Formula.Of(b));
             if (cmp is Cmp.Eq or Cmp.Ne) {
                 var scale = Formats.Fixed.Scale(t.Kind);
-                var why = $"this formula can fall between {t} steps, but the other value is already stored";
+                var why = $"the other value is stored and this formula is not proved to land on a {t} step";
                 if (x1.Op == Form.Read && y1.BetweenSteps(scale)) return NamePart(r.Span, b.Type, why, "R017");
                 if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, a.Type, why, "R017");
             }
