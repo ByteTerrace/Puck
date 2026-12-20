@@ -418,7 +418,7 @@ public sealed partial class Checker {
             Checked(g);
             diagnostics.AddRange(g.Problems);
             // Exported generics are checked and specialized for every valid type in their group.
-            foreach (var k in g.Syntax.Exported && g.Problems.Count == 0 ? g.Kinds.Where(g.Fit.Contains) : []) {
+            foreach (var k in g.Syntax.Exported && g.Problems.Count == 0 ? g.Choices.Where(g.Fit.Contains) : []) {
                 Version(g, k);
             }
         }
@@ -535,7 +535,9 @@ public sealed partial class Checker {
                 }
                 break;
             case SyntaxKind.Function: {
-                if (s.Declared is { } again && functions.TryGetValue(s.TextOf(again), out var first) && Floats(s) && !Floats(first.Syntax) && !functions.ContainsKey(first.Name + FunctionSymbol.Float)) {
+                if (s.Declared is { } over && generics.TryGetValue(s.TextOf(over), out var several) && s.Child(SyntaxKind.Where) is not null && Floats(s) && !Floats(several.Syntax) && several.Forms.Count == 1) {
+                    Generic(s, several.Name, several);
+                } else if (s.Declared is { } again && functions.TryGetValue(s.TextOf(again), out var first) && Floats(s) && !Floats(first.Syntax) && !functions.ContainsKey(first.Name + FunctionSymbol.Float)) {
                     var form = new FunctionSymbol(first.Name + FunctionSymbol.Float, s) { Exported = s.Exported, Effect = Effect.Gpu };
                     Header(form);
                     if (!form.Parameters.Select(p => p.Name).SequenceEqual(first.Parameters.Select(p => p.Name))) {
@@ -548,8 +550,8 @@ public sealed partial class Checker {
                         }, Stand(s.Span, ""));
                     }
                 } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), "a function", n.Span)) {
-                    if (s.Child(SyntaxKind.Where) is { } group) {
-                        Generic(s, group, s.TextOf(n));
+                    if (s.Child(SyntaxKind.Where) is not null) {
+                        Generic(s, s.TextOf(n));
                         break;
                     }
                     Header(new FunctionSymbol(s.TextOf(n), s) { Exported = s.Exported });
@@ -900,7 +902,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns whether a function is exported (checking only the first fitting specialization of a generic).</summary>
-    static bool Crosses(FunctionSymbol f) => f.Exported || f.Of is { Syntax.Exported: true } g && f.Chosen!.Value.Kind == g.Kinds.First(g.Fit.Contains);
+    static bool Crosses(FunctionSymbol f) => f.Exported || f.Of is { Syntax.Exported: true } g && f.Name == g.NameOf(g.Choices.First(g.Fit.Contains));
 
     /// <summary>Reports T029 if an exported declaration references an unexported type from this module.</summary>
     void Rests(Ty type, Span span, string what) {
@@ -960,7 +962,7 @@ public sealed partial class Checker {
     }
 
     static bool Floats(Syntax function) => function.Child(SyntaxKind.Parameters) is { } p
-        && Enumerable.Range(p.First, p.End - p.First).Select(p.Tree.TokenAt).Any(t => t.Kind == TokenKind.Name && p.Tree.Source.Text.AsSpan(t.Start, t.Length) is "float32" or "float32x2" or "float32x3" or "float32x4");
+        && Enumerable.Range(p.First, p.End - p.First).Select(p.Tree.TokenAt).Any(t => t.Kind == TokenKind.Name && p.Tree.Source.Text.AsSpan(t.Start, t.Length) is var word && (word is "float32" || word.StartsWith("float32x", StringComparison.Ordinal)));
 
     /// <summary>Parses a function's parameters and return type and registers it in the module.</summary>
     void Header(FunctionSymbol f) {
@@ -1319,7 +1321,7 @@ public sealed partial class Checker {
                 if (ConstantExpression(stop, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
                 high = end.Range.High - (open is null ? 0 : 1);
             }
-            var limits = new Bounds(low, high) { Written = chosen is { } c && s.Nodes.Skip(1).Any(n => Names(n, c.Name)) ? null : $" in {first?.Text}{(open is null ? "..=" : "..")}{last?.Text}" };
+            var limits = new Bounds(low, high) { Written = chosen is { } c && s.Nodes.Skip(1).Any(n => Names(n, c.Name, c.Span) || Spans(n, c.Span)) ? null : $" in {first?.Text}{(open is null ? "..=" : "..")}{last?.Text}" };
             if (limits.Low > limits.High) {
                 Error("R015", s.Span, new("Range contains no values") {
                     Note = $"Lower bound `{Bounds.Spell(p.Type.Kind, limits.Low)}` exceeds upper bound `{Bounds.Spell(p.Type.Kind, limits.High)}`.",
@@ -1504,6 +1506,12 @@ public sealed partial class Checker {
                 }, Stand(s.Span, "[0]"));
             }
             Lay(name, t.Element, [.. (of.IsSeat ? of.SeatLayout.Hash : default).ToString().Chunk(2).Select(b => new UInt128[] { System.Convert.ToByte(new string(b), 16) })]);
+            return;
+        }
+        if (s.Kind == SyntaxKind.Text) {
+            Error("T016", s.Span, new($"Table `{name}` cannot be written as text") {
+                Help = $"In a function write `let {name} = {s.Text}`, which can be indexed like a table.",
+            }, Stand(s.Span, $"[{string.Join(", ", Enumerable.Repeat("0", t.Count))}]"));
             return;
         }
         var parts = s.Kind is SyntaxKind.List or SyntaxKind.Group ? s.Nodes : [s];

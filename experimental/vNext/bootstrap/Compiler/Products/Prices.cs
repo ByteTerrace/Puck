@@ -43,11 +43,13 @@ public static class Prices {
             if (directory != Programs.Standard) continue;
             foreach (var m in made.Modules.Values) {
                 foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
-                // Price each generic standalone using its widest 64-bit-fitting version (or first).
+                // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
                 foreach (var g in m.Interface.Generics) {
-                    var (kind, export) = g.Versions.Where(v => Pir.PType.Of(v.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Kind).Width);
+                    var (widest, _) = g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width);
+                    foreach (var (choice, export) in g.Versions.Where(v => v.Choice.Kind == widest.Kind)) {
                     var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
-                    now.Add($"{m.Name}.{g.Name} for {kind.Name}", Of(made.Modules, m, alone, export.Name));
+                    now.Add($"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}", Of(made.Modules, m, alone, export.Name));
+                    }
                 }
             }
         }

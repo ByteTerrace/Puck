@@ -12,6 +12,7 @@ public sealed partial class Checker {
     /// <summary>Returns the exact value that <paramref name="s"/> names if it is a local or imported constant without a type.</summary>
     Ty.Exact? Known(Syntax s) {
         if (s.Kind == SyntaxKind.Name) {
+            if (chosen is { Span.Length: > 0 } c && c.Span == s.Text) return new Ty.Exact(c.Lanes, 1, true, Text: $"{c.Lanes}");
             if (!constants.TryGetValue(s.Text, out var own) || !Untyped(own)) return null;
             // Folding never binds the name, so record the reference here.
             Noted(s.Span, "", s.Text, null, Uses.Reads);
@@ -126,7 +127,7 @@ public sealed partial class Checker {
         var ty = new Ty.Plain(type);
         Expr Refuse(string code, string problem, string? note, string stand, string? help = null) {
             var said = $"`{s.Text}` is `{k.Text}`";
-            var own = s.Kind == SyntaxKind.Name;
+            var own = s.Kind == SyntaxKind.Name && constants.ContainsKey(s.Text);
             return Bad(code, s.Span, new(problem) { Note = own ? note : $"{said}.{(note is null ? "" : $" {note}")}", Help = help, Places = own ? [(constants[s.Text].Span, said)] : [] }, Stand(s.Span, stand));
         }
         if (!type.IsInt && k.Cure.Length > 0) return Refuse("T001", $"Expected `{ty}`, but `{s.Text}` is integer division", "Integer division drops the remainder.", "0", $"To keep the fraction, write `{k.Cure}`.");

@@ -99,12 +99,34 @@ public sealed partial class Checker {
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }
+        var exact = lanesLater;
+        lanesLater &= CarriesExact(s);
         var e = Opened(Quick(BindPlace(s, want), s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // Locals are checked at declaration; memory structs are checked per member.
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
         e = Settled(e, s.Span);
-        return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
+        lanesLater = exact;
+        e = e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
+        return Scattered.Value ? Spread(e) : e;
+    }
+
+    /// <summary>For laws: what lowering may put before a part, one kind after another. Rounding must not hang on it.</summary>
+    internal static readonly AsyncLocal<bool> Scattered = new();
+    int spread;
+
+    Expr Spread(Expr e) {
+        if (e is Literal or Read or MemoryRead or Invoke or AtomicUpdate or Draw || e.Type.Pir is not { IsNumeric: true } && e.Type != Ty.Bool || current is null) {
+            return e;
+        }
+        var (store, _) = Keep(Constant(Ty.U32, 0));
+        var zero = Constant(Ty.U32, 0);
+        Statement first = (spread++ % 3) switch {
+            0 => new Declare(((Store)store).Place.Root),
+            1 => store,
+            _ => new Branch(new Comparison(Cmp.Eq, zero, zero), new[] { store }, Array.Empty<Statement>()),
+        };
+        return Afterwards([first], e);
     }
 
     /// <summary>Unpacks a stored optional value (<c>T?</c>) into its payload and presence flag.</summary>
@@ -324,7 +346,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var what = at.Kind == SyntaxKind.Number ? "literal" : "constant";
-        if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32) && (otherwise is null || otherwise.Pir?.Kind == c.Kind)) {
+        if (chosen is { Name.Length: > 0 } c && (c.Kind.IsFixed || c.Kind == Kind.Float32) && (otherwise is null || otherwise.Pir?.Kind == c.Kind)) {
             Error("T039", at.Span, new($"Cannot infer type for {what} `{at.Text}`") {
                 Help = $"Wrap it in `{c.Name}(...)`, for example `{c.Name}({at.Text})`.",
             }, Stand(at.Span, $"{c.Name}({at.Text})"));
@@ -535,8 +557,11 @@ public sealed partial class Checker {
         _ => null,
     };
 
+    /// <summary>Like <see cref="Alike"/>, and for <c>sum</c> the vector whose lanes it adds.</summary>
+    IEnumerable<Syntax>? Summands(Syntax s) => CalleeOf(s) == Called.Sum ? ArgumentsOf(s).Select(a => a.Value) : Alike(s);
+
     /// <summary>Looks for a product of a typed expression and an integer or untyped factor.</summary>
-    bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
+    bool Scales(Syntax s) => Summands(s)?.ToList() is { } parts
         && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && !parts.All(Flexible) && parts.Any(p => Flexible(p) || Counts(p)) || parts.Any(Scales));
 
     /// <summary>Tests for at least one typed integer and only integers or untyped numbers among like operands.</summary>
@@ -546,7 +571,7 @@ public sealed partial class Checker {
     /// <summary>Returns whether an expression contains a <c>fixed64</c> operand.</summary>
     bool HoldsFixed64(Syntax s) {
         if (Flexible(s)) return false;
-        if (Alike(s) is not { } parts) return Own(s)?.Pir?.Kind == Kind.Fixed64;
+        if (Summands(s) is not { } parts) return Own(s)?.Pir?.Kind == Kind.Fixed64;
         if (s.Kind != SyntaxKind.Conditional) return parts.Any(HoldsFixed64);
         // Narrow flow per branch because an arm may depend on its condition.
         var (condition, saved) = (Quietly(s.Nodes[0], Ty.Bool), flow);
@@ -652,7 +677,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, whole = whole, unshown = unshown, ownState = ownState, tried = showing || tried,
         };
         // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
         quiet.current.Result = current.Result;
@@ -711,6 +736,9 @@ public sealed partial class Checker {
         }
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
+        }
+        if (chosen is { Span.Length: > 0 } version && version.Span == name) {
+            return want is { IsBroken: true } ? UnknownValue : Used(s, Known(s)!, want);
         }
         if (name == PictureSize) {
             if (where != Where.Shader) {
@@ -1233,10 +1261,10 @@ public sealed partial class Checker {
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
     T WithWrapping<T>(bool wrap, Func<T> bind) {
-        var saved = wrapping;
-        wrapping = wrap;
+        var saved = (wrapping, lanesLater);
+        (wrapping, lanesLater) = (wrap, false);
         var value = bind();
-        wrapping = saved;
+        (wrapping, lanesLater) = saved;
         return value;
     }
 
@@ -1459,7 +1487,8 @@ public sealed partial class Checker {
                 }
                 return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s), arith == Arith.Mul ? want : null);
             }
-            if (failing is null || wrapping || mode != Mode.Proved || asItIs.ContainsKey(s)) {
+            // Inside another operator or call a sum, a difference or a product has to fit, as everywhere without an `else`.
+            if (failing is null || wrapping || lanesLater || mode != Mode.Proved || asItIs.ContainsKey(s) || whole != s) {
                 return Made();
             }
             // Probe types silently first so calling Made twice does not duplicate side effects.
@@ -1489,6 +1518,10 @@ public sealed partial class Checker {
             }
             if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
                 return UnknownValue;  // Operand error may have been an optional value.
+            }
+            if (l.Kind == SyntaxKind.Text && r.Kind != SyntaxKind.Text) {
+                (l, r) = (r, l);  // Text takes its length from what stands on the other side.
+                cmp = cmp switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => cmp };
             }
             // Compare optional values, including comparisons against `none`, directly.
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, where != Where.Shader));
@@ -1557,17 +1590,73 @@ public sealed partial class Checker {
         }, cure);
     }
 
-    /// <summary>Marks arithmetic subexpressions in comparisons and bounds checks for exact-width evaluation.</summary>
-    Syntax AsItIs(Syntax s) {
-        if (where == Where.Shader) {
-            return s;  // Shaders do not support wider integer widths.
+    /// <summary>
+    /// The rule of <c>spec/lang.md §4</c>, "Exact width": whether <paramref name="s"/>, where it is exact itself, takes its operands exactly too.
+    /// The operands of everything else have to fit their types. This is the only place that says so.
+    /// </summary>
+    bool CarriesExact(Syntax s) => Planned.Value && Widens(s) || s.Kind switch {
+        SyntaxKind.Group => s.Nodes.Count == 1,
+        SyntaxKind.Binary => s is { Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
+            && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
+        _ => CalleeOf(s) == Called.Sum,
+    };
+
+    /// <summary>Tries the wider rule that is planned, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> carry too. For laws, which compare both.</summary>
+    internal static readonly AsyncLocal<bool> Planned = new();
+    bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
+        : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
+
+    /// <summary>Checks <paramref name="s"/> at exact width where it is the whole value before an <c>else</c>, which is taken if the result does not fit. Null elsewhere.</summary>
+    Expr? BeforeElse(Syntax s, Func<Expr> again) {
+        if (!Planned.Value || failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
+            return null;
         }
-        if (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) {
-            AsItIs(s.Nodes[0]);
-        } else if (s is { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr && !s.Has("and") && !Doubled(s)) {
+        var outer = asItIs;
+        asItIs = [];
+        AsItIs(s);
+        var made = again();
+        var of = asItIs.GetValueOrDefault(s);
+        asItIs = outer;
+        return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+    }
+
+    /// <summary>Gives two integers of different widths one type where <paramref name="s"/> is exact, and notes the type that its result is held in.</summary>
+    (Expr, Expr) Met(Syntax s, Syntax l, Syntax r, Expr a, Expr b) {
+        if (!asItIs.ContainsKey(s) || a.Type is not Ty.Plain { IsWhole: true } || b.Type is not Ty.Plain { IsWhole: true }) {
+            return (a, b);
+        }
+        var (x, y) = (Said(l, a), Said(r, b));
+        asItIs[s] = x is null || y is null || x == y ? x ?? y : Ty.Unknown;
+        return a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
+    }
+
+    /// <summary>The value before an <c>else</c>, without parentheses around it. Only this may leave its type and so take the <c>else</c>.</summary>
+    Syntax? whole;
+
+    /// <summary>Marks what is computed at exact width in a comparison, an index, an end of a slice or before an <c>else</c>.</summary>
+    Syntax AsItIs(Syntax s) {
+        // Shaders do not support wider integer widths.
+        if (where == Where.Shader || !CarriesExact(s)) {
+            return s;
+        }
+        if (s.Kind != SyntaxKind.Group) {
             asItIs.TryAdd(s, null);
-            AsItIs(s.Nodes[0]);
-            AsItIs(s.Nodes[^1]);
+        }
+        switch (s.Kind) {
+            case SyntaxKind.Conditional:
+                AsItIs(s.Nodes[1]);
+                AsItIs(s.Nodes[2]);
+                break;
+            case SyntaxKind.Invoke:
+                // `sum` hands exact width to its argument itself, since only there the lanes are known.
+                foreach (var a in CalleeOf(s) == Called.Sum ? [] : ArgumentsOf(s)) {
+                    AsItIs(a.Value);
+                }
+                break;
+            default:
+                AsItIs(s.Nodes[0]);
+                AsItIs(s.Nodes[^1]);
+                break;
         }
         return s;
     }
@@ -1808,7 +1897,7 @@ public sealed partial class Checker {
             }
             if (p.Kind == Kind.Fixed32 && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
                 return Bad("T005", span, new("`fixed32` does not support `+`, `-`, `*` or `/` directly") {
-                    Help = chosen is { } parameter ? $"Use `{parameter.Name}` for both operands if they should share the generic type." : "Widen `fixed32` operands with `fixed64(...)` and use a compatible result type.",
+                    Help = chosen is { Name.Length: > 0 } parameter ? $"Use `{parameter.Name}` for both operands if they should share the generic type." : "Widen `fixed32` operands with `fixed64(...)` and use a compatible result type.",
                 }, Stand(span, $"fixed64({Text(span)})"));
             }
         }
@@ -1867,6 +1956,9 @@ public sealed partial class Checker {
                 Help = $"Use a count in range, or mask it with `& {most}` if wrapping is intended.",
             }, Stand(right, $"({Text(right)} & {most})"));
         }
+        if (lanesLater && mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul && Range.Arith(op, a.Range, b.Range) is var later && !later.Within(full)) {
+            return new Operate(type, op, Mode.Proved, a, b) { Range = later };
+        }
         asItIs &= !wrapping && !type.Type.IsVector && mode == Mode.Proved;
         var flips = op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1;
         if (flips && !(asItIs && Wider(true, a.Range, b.Range, Range.Exactly(-full.Low)) is not null)) {
@@ -1900,6 +1992,8 @@ public sealed partial class Checker {
             if (mode == Mode.Proved && !exact.Within(full)) {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
                 var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
+                // Before an `else` only the whole value may fail.
+                var inside = failing is not null && !vector && where != Where.Shader ? $"Give {Quoted(Text(all), "it")} a `let` of its own with an `else`, compute it in a wider type, " : null;
                 // Stopping at 0 suits countdown timers; past the upper end only the author knows the intent.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
                     return Bad("R001", all, new(exact.High < 0 ? $"Difference is negative and cannot fit `{t}`" : $"Cannot prove that {Quoted(Text(all), "this difference")} is nonnegative") {
@@ -1907,15 +2001,24 @@ public sealed partial class Checker {
                         Help = where == Where.Shader ? "Guard the subtraction or use `wrap(...)` if wrapping is intended." : vector || exact.High < 0 || where == Where.Constant ? "Change the operands or use `sat(...)` to stop at `0`." : $"{Signed()}Use `sat(...)` to stop at `0`, or guard the subtraction. {Guard(Text(left), ">=", Text(right), a, b)}",
                     }, Stand(all, $"sat({Text(all)})"));
                     // `sat` and a guard both give up the negative results, which may be what the author wants.
-                    string Signed() => new[] { Ty.I32, Ty.I64 }.FirstOrDefault(s => exact.Within(Range.Of(s.Pir!)) && a.Range.Within(Range.Of(s.Pir!))) is { } s && Quoted(Text(left), "") is { Length: > 0 }
-                        ? $"If it may be negative, write `{s}({Text(left)}) - {Text(right)}`. " : "";
+                    string Signed() => Widened(true) is { } exactly ? $"If it may be negative, write `{exactly}`. " : "";
                 }
                 return Bad("R001", all, new(exact.Low > full.High || exact.High < full.Low ? $"The {word} is outside the range of `{t}`" : $"Cannot prove that {Quoted(Text(all), $"this {word}")} fits `{t}`") {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
                     Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
                         : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
-                        : $"Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
+                        : inside is not null ? $"{inside}or choose how to handle overflow with `sat(...)` or `wrap(...)`."
+                        : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word} write `{exactly}`. " : "")}Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
+            }
+            // The same line with operands of a type that holds both and the result. A bare number takes the other one's type.
+            string? Widened(bool signed) {
+                if (where == Where.Constant || type.Type.IsVector || !t.IsInt || (signed ? new[] { Ty.I32, Ty.I64 } : [Ty.U64]).FirstOrDefault(w => new[] { a.Range, b.Range, exact }.All(r => r.Within(Range.Of(w.Pir!)))) is not { } wide) {
+                    return null;
+                }
+                string? One(Span of) => Text(of) is var text && text.All(char.IsAsciiDigit) ? text : System.Text.RegularExpressions.Regex.IsMatch(text, @"^[\w.]+(\[\w+\])?$") ? $"{wide}({text})" : null;
+                // Lanes and folded steps pass one span for both sides; then there are no two operands to write.
+                return left.End <= right.Start && One(left) is { } x && One(right) is { } y ? $"{x} {(op == Arith.Add ? "+" : op == Arith.Sub ? "-" : "*")} {y}" : null;
             }
         }
         if (exact.Within(full)) {
@@ -1953,6 +2056,9 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 3) {
             return UnknownValue;
         }
+        if (BeforeElse(s, () => Conditional(s, want)) is { } exact) {
+            return exact;
+        }
         var condition = Unwrapped(() => Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span));
         Doubt(s.Nodes[0]);
         List<Statement>? ifTrue = ahead is null ? null : [], ifFalse = ahead is null ? null : [];
@@ -1981,6 +2087,7 @@ public sealed partial class Checker {
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        (a, b) = Met(s, l, r, a, b);
         if (b.Type.Pir is { } tb) a = AsNumber(a, tb, l.Span);
         if (a.Type.Pir is { } ta) b = AsNumber(b, ta, r.Span);
         if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
@@ -2046,7 +2153,7 @@ public sealed partial class Checker {
             case Apply { Op: UnaryOp.Not } n:
                 Narrow(n.A, !truth);
                 break;
-            case Sequence q when q.First.All(s => s is Store or Branch):  // Values kept for `all` and `any`.
+            case Sequence q:  // What runs first leaves the value as it is.
                 Narrow(q.Then, truth);
                 break;
             case Lanewise l:
