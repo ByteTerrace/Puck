@@ -369,10 +369,25 @@ public sealed partial class Lowering {
 
         public void Run(Seq<Statement> list) => Run(list, 0);
 
+        /// <summary>
+        /// What statements give that only give one of several values, as a choice. Of numbers that is made without a jump, which would go by data.
+        /// A bool, or what may be none, stays with its jumps: the caller asks it by one of its own, and then the early way out is the shorter.
+        /// </summary>
+        static Expr? Given(Seq<Statement> list, int from) => list[from] switch {
+            Leave { Value: { } last } when from == list.Count - 1 => last,
+            Branch { Then: [Leave { Value: { } one }], Else: [] } b when from + 1 < list.Count && Given(list, from + 1) is { } other => new Choose(one.Type, b.Condition, one, other),
+            _ => null,
+        };
+
         void Run(Seq<Statement> list, int from) {
             for (var i = from; i < list.Count; i++) {
                 var outside = at;
                 at = list[i].Start > 0 ? list[i].Start : at;
+                if (list[i] is Branch && Given(list, i) is Choose { Type.Held: { IsInt: true } or { IsFixed: true } } chosen && Early(chosen.A) && Early(chosen.B)) {
+                    Statement(new Leave(chosen));
+                    at = outside;
+                    return;
+                }
                 Statement(list[i]);
                 at = outside;
                 if (i + 1 < list.Count && MayLeave(list[i])) {
@@ -590,7 +605,7 @@ public sealed partial class Lowering {
 
         /// <summary>Whether it can be made at any time: a sum too that is proved only where its condition holds, since before that it wraps.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {
-            Operate { Op: Arith.Add or Arith.Sub, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
+            Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
             Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, Type.Pir.IsInt: true, A.Type.Pir.IsInt: true } c => Ready(c.A),
             Comparison c => Ready(c.A) && Ready(c.B),
             Choose c => Ready(c.Condition) && Ready(c.A) && Ready(c.B),
