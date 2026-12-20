@@ -287,25 +287,16 @@ public sealed class Parser {
                     Close(m, SyntaxKind.Input);
                     break;
                 case "state":
-                    State();
+                    Fields(m, state: true);
                     break;
                 case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
-                case "tick":
+                case "tick" or "migrate" or "example":
+                    var block = Is("tick") ? SyntaxKind.Tick : Is("migrate") ? SyntaxKind.Migrate : SyntaxKind.Example;
                     Take();
                     Block();
-                    Close(m, SyntaxKind.Tick);
-                    break;
-                case "migrate":
-                    Take();
-                    Block();
-                    Close(m, SyntaxKind.Migrate);
-                    break;
-                case "example":
-                    Take();
-                    Block();
-                    Close(m, SyntaxKind.Example);
+                    Close(m, block);
                     break;
                 case "foreign":
                     Foreign();
@@ -351,7 +342,7 @@ public sealed class Parser {
                 Close(m, SyntaxKind.Constant);
                 break;
             case "struct":
-                Struct(m);
+                Fields(m, state: false);
                 break;
             case "enum" or "set":
                 Enum(m);
@@ -398,32 +389,6 @@ public sealed class Parser {
         Close(l, SyntaxKind.Lineage);
     }
 
-    void State() {
-        var m = Mark();
-        Take();
-        Expect(TokenKind.OpenBrace, "{");
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
-            var f = Mark();
-            if (Retired("a retired field")) {
-                continue;
-            }
-            if (Kind == TokenKind.Name) {
-                DeclaredName("the field", "field");
-                Expect(TokenKind.Colon, ":");
-                Type();
-                if (Accept(TokenKind.Assign)) {
-                    Expression();
-                }
-                Lineage("the field's earlier name");
-                Close(f, SyntaxKind.Field);
-            } else {
-                Stray("a field (name: type = default)");
-            }
-        }
-        Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.State);
-    }
-
     void NameList(string what) {
         do {
             var n = Mark();
@@ -444,27 +409,27 @@ public sealed class Parser {
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
         && (KindAt(1) == TokenKind.Name && Word != "example" || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example"));
 
-    void Struct(int m) {
+    void Fields(int m, bool state) {
         Take();
-        DeclaredName("the struct", "Record");
+        if (!state) DeclaredName("the struct", "Record");
+        var what = state ? "field" : "member";
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
-            if (Retired("a retired member")) {
-                continue;
-            }
+            if (Retired($"a retired {what}")) continue;
             if (Kind != TokenKind.Name) {
-                Stray("a member (name: type)");
+                Stray(state ? "a field (name: type = default)" : "a member (name: type)");
                 continue;
             }
             var f = Mark();
-            DeclaredName("the member", "member");
+            DeclaredName($"the {what}", what);
             Expect(TokenKind.Colon, ":");
             Type();
-            Lineage("the member's earlier name");
-            Close(f, SyntaxKind.Member);
+            if (state && Accept(TokenKind.Assign)) Expression();
+            Lineage($"the {what}'s earlier name");
+            Close(f, state ? SyntaxKind.Field : SyntaxKind.Member);
         }
         Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.Struct);
+        Close(m, state ? SyntaxKind.State : SyntaxKind.Struct);
     }
 
     /// <summary><c>enum Phase: u32 { idle = 0 busy = 1 from active retired gone = 2 }</c>, and a <c>set</c> of bits the same way.</summary>
