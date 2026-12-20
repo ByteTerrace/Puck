@@ -458,16 +458,18 @@ public sealed record Plan(
     /// <summary>Validate the record lengths once their descriptors are available at compose or admission.</summary>
     public void CheckLayouts(Func<Digest, LayoutDescriptor> layouts) {
         foreach (var s in Seats) {
-            var length = layouts(s.Layout).Size;
-            if (length <= ushort.MaxValue) Restore.Check(layouts(s.Layout), new byte[length]);
+            var command = layouts(s.Layout);
+            var length = command.Size;
             Require.That(length <= ushort.MaxValue && (ulong)s.Offset + (uint)length <= Blocks[0].Size, "PLN08",
                 $"seat '{s.Key}' at {s.Offset} (length {length}) exceeds the command or world block; recompose the plan");
+            Restore.Check(command, new byte[length]);
         }
         foreach (var p in Ports.Where(p => p.Kind == PortKind.SampledIn)) {
             var record = layouts(p.Layout);
             Require.That(p.MaxBytes == record.Size, "PLN16", $"sampled port '{p.Key}' has max bytes {p.MaxBytes}; use its record's size");
             Require.That((long)p.Offset + Measure.Round(40, record.Align) + record.Size <= Blocks[0].Size, "PLN08",
                 $"port '{p.Key}' at {p.Offset} exceeds the world block; recompose the plan");
+            Restore.Check(record, new byte[record.Size]);  // before the first sample
         }
         foreach (var e in Exports.Where(e => e.Kind == ExportKind.Sampled))
             Require.That(e.Size == layouts(e.Layout).Size, "PLN08",
