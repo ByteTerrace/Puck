@@ -352,6 +352,10 @@ public sealed class Assembler {
     public void TrailingZeros(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xBC, (int)d, s);
     public void CountOnes(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xB8, (int)d, s);
 
+    /// <summary>d = ~a and b.</summary>
+    public void AndNot(Gpr d, Gpr a, Gpr b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
+    public void AndNot(Gpr d, Gpr a, Mem b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
+
     /// <summary>d = a 4 or 8 byte word turned right by a constant, leaving the flags alone (BMI2's rorx).</summary>
     public void RotateRight(Gpr d, Gpr s, int count, int size) {
         Vex(0xF2, size == 8, 0x3A, 0xF0, (int)d, 0, s);
