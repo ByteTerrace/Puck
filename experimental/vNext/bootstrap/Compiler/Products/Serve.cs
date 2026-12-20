@@ -247,7 +247,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             });
         }
         var result = session.Compile(inputs, true, stages);
-        foreach (var d in result.Words.Concat(result.Diagnostics)) log(d.ToString());
+        foreach (var d in result.Remarks.Concat(result.Words).Concat(result.Diagnostics)) log(d.ToString());
         if (!result.Succeeded) {
             log($"{names}: {result.Diagnostics.Count} error{(result.Diagnostics.Count == 1 ? "" : "s")}, {stages}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
             return;

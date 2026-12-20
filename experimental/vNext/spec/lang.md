@@ -53,7 +53,7 @@ For composition keep the previous plan and layout in the same output directory.
 Use [lineage](layout.md#5-field-identity-and-lineage) for renames and removals
 (`level: fixed64 = 0 from height`, `retired total`). For incompatible edits,
 put a `migrate` block in the module for that transition. Remove it on the next edit:
-once its work is done, `F004` says so and the module is built without it.
+once its work is done, `F004` says so, and the module is built and runs without it.
 
 Read previous state through `old`. Assign each field without arrays once. What a
 `return` leaves unassigned keeps its derived value, or its default where none is derived.
@@ -116,7 +116,7 @@ Writable views and references require identical bounds. Atomics, `load` and
 Bind a memory read to narrow it further. Prove nonnegative inputs to fixed `sqrt`, nonzero divisors,
 valid shift counts and in-range integer results. `wrap` covers the expression
 inside it. `sat` covers one integer operation. `sat(-x)` and `sat(abs(x))`
-give the signed maximum at the minimum. Only `unit64` also accepts wrapping
+give the signed maximum at the minimum, and `wrap` the minimum itself. Only `unit64` also accepts wrapping
 fixed sums and differences.
 
 #### What is always proved

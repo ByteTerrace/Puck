@@ -54,7 +54,7 @@ cell failed
 /// to give.
 export fn note(what: [u8], path: ptr) -> bool {
   let number = stack(32)
-  Bytes.decimal(to = number, value = u64(Os.last_error()))
+  let _ = Bytes.decimal(to = number, value = u64(Os.last_error()))
   note_why(what = what, path = path, why = ": OS error ", more = Bytes.given(p = number))
   return false
 }
@@ -491,7 +491,7 @@ export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
 export fn stub_path(root: ptr, name: [u8; 32], out: &[u8; 1024]) -> ptr {
   let path = path_of(root = root, after = "/stubs/", name = name, out = &out)
   let program: ptr = if Os.platform() == .linux then "/puck" else "/puck.exe"
-  Bytes.append(to = path, at = u32(min(Bytes.length(text = path, limit = 1000), 1000)), text = program)
+  let _ = Bytes.append(to = path, at = u32(min(Bytes.length(text = path, limit = 1000), 1000)), text = program)
   return path
 }
 

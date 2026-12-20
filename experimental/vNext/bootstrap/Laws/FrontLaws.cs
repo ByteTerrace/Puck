@@ -150,6 +150,7 @@ public static partial class FrontLaws {
         ("E004", View, "BODY", "fn f(a: T) -> T where T in whole { return f(a = a) }"),
         ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
         ("R015", View, "BODY", "fn f() { let end: u32 in 0..8 = 8 }"),
+        ("T022", View, "BODY", "fn one() -> u32 { return 1 } fn f() { one() }"),
         ("R015", View, "BODY", "fn left(a: u32, b: u32 in 1..) -> u32 in 0..b { return a % b + 1 }"),
         ("R015", View, "BODY", "fn left(a: u32, b: u32 in 1..) -> u32 in 0..b { return max(a % b, a) }"),
         ("T035", View, "BODY", "fn f(x: u32, n: u64) -> u32 in 0..n { return 0 }"),

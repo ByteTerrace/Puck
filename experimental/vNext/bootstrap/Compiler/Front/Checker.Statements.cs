@@ -169,7 +169,9 @@ public sealed partial class Checker {
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
             if (Same(from, to)) yield break;
             if ((from, to) is (Ty.Enum { Optional: true } there, Ty.Enum { Optional: true } here)) {
-                yield return $"if let was = {read} {{ {target} = {Carry(there.Some.Of!, here.Some.Of!, "was")} }} else {{ {target} = none }}";
+                var held = Told(there.Some.Of!, here.Some.Of!) ? $"if let held = {read} {{ {InPlace(here.Some.Of!, there.Some.Of!, target, "held", depth).Single()} }}"
+                    : $"if let was = {read} {{ {target} = {Carry(there.Some.Of!, here.Some.Of!, "was")} }}";
+                yield return $"{held} else {{ {target} = none }}";
                 yield break;
             }
             if (Told(from, to)) {
@@ -1338,8 +1340,8 @@ public sealed partial class Checker {
         }
         alone = call.Span;
         var bound = Bind(call, null);
-        if (bound is Invoke { Type: var answer, Callee: not Callee.Outside { External.Convention: not Convention.Puck } } && answer == Ty.Bool) {
-            Error("T022", call.Span, $"'{call.Nodes[0].Text}' answers with a bool, and nothing asks it; ask, or write let _ = to pass over it", Stand(Span.At(call.Span.Start), "let _ = "));
+        if (bound is Invoke { Type: var answer } && answer != Ty.None) {
+            Error("T022", call.Span, $"'{call.Nodes[0].Text}' gives {answer}, and nothing takes it; use it, or write let _ = to pass over it", new Edit(Span.At(call.Span.Start), "let _ = ", StandIn: false));
         }
         if (bound is Invoke or AtomicUpdate) {
             return new Do(bound);

@@ -116,10 +116,8 @@ public static class LocalPlayer {
         var session = new Session();
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
         var initial = session.Compile([.. snapshot.Values], true);
-        if (initial.All.Count != 0) {
-            foreach (var d in initial.All) Console.Error.WriteLine(d);
-            return 1;
-        }
+        foreach (var d in initial.Said) Console.Error.WriteLine(d);
+        if (initial.All.Count != 0) return 1;
         var world = initial.Worlds.Single(w => w.World == family);
         // The node's plan is the first of its products.
         var nodeSources = NodeSources(home, ticks != 0);

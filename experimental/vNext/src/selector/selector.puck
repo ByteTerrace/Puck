@@ -215,7 +215,7 @@ fn place_self(dir: ptr) -> bool {
   )
   let placed = Cas.write_program(root = dir, path = path, program = program.rest)
   Cas.drop(view = address(program.rest))
-  if not placed { refused(text = "refused: the selector could not be placed") }
+  if not placed { let _ = refused(text = "refused: the selector could not be placed") }
   return placed
 }
 
@@ -260,7 +260,7 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
     clear = started and not full
     if full {
       r.attempts = 0
-      Records.replace(root = root, r = &r)
+      let _ = Records.replace(root = root, r = &r)
       return .ended
     }
   }
@@ -362,7 +362,7 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   // Run it from tmp first; only an accepted install keeps it under stubs/.
   let full = Cas.path_of(root = root, after = "/tmp/puck-", name = name, out = stack([u8; 1024]))
   let end = Bytes.length(text = full, limit = 1000)
-  Bytes.append(to = full, at = u32(min(end, 1000)), text = if Os.platform() == .linux then "" else ".exe")
+  let _ = Bytes.append(to = full, at = u32(min(end, 1000)), text = if Os.platform() == .linux then "" else ".exe")
   if not Cas.write_program(root = root, path = full, program = program.rest) {
     return refused(text = "refused: the stub could not be written")
   }

@@ -296,7 +296,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
   let current = stack(Records.Record)
   if not Records.read(root = root, to = &current) {
     if not Records.may_begin(root = root) {
-      Records.refuse(root = root)
+      let _ = Records.refuse(root = root)
       return false
     }
     let created = Records.replace(root = root, r = &r)
@@ -310,7 +310,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
       return false
     }
     if not Records.read(root = root, to = &current) {
-      Records.refuse(root = root)
+      let _ = Records.refuse(root = root)
       return false
     }
   }

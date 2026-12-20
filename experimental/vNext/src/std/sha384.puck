@@ -103,7 +103,7 @@ export fn update(h: &Hash, data: [u8]) {
       h.used = used + u32(length(rest))
       return
     }
-    compress(words = h.words, data = h.held)
+    let _ = compress(words = h.words, data = h.held)
     rest = rest[length(room)..]
   }
   let over = compress(words = h.words, data = rest)

@@ -159,8 +159,9 @@ public static class Program {
         }
         var session = Files.Resume(output);
         var result = session.Compile(sources, verb == "compose");
+        Report(result.Said, json);
         if (result.All.Count > 0) {
-            return Report(result.All, json);
+            return 1;
         }
         Files.Write(output, result);
         foreach (var m in result.Modules.Values) {

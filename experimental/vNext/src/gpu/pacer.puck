@@ -249,6 +249,6 @@ export fn sleep(host: Host, p: &Block, at: u64) {
   for i in 0..4 {
     let left = sat(at - host.now_ns())
     if left < wait_slack { break }
-    host.wait(word = address(p.quiet), expected = 0, timeout = min(wrap(left - wait_slack + 1), timeout))
+    let _ = host.wait(word = address(p.quiet), expected = 0, timeout = min(wrap(left - wait_slack + 1), timeout))
   }
 }

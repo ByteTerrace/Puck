@@ -10,6 +10,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     public required IReadOnlyList<Diagnostic> Words { get; init; }
     public IReadOnlyList<Diagnostic> All => [.. Diagnostics, .. Words];
 
+    /// <summary>What may go from the sources and is wrong nowhere: a migrate whose work is done. It is said, and stops nothing.</summary>
+    public required IReadOnlyList<Diagnostic> Remarks { get; init; }
+    public IReadOnlyList<Diagnostic> Said => [.. All, .. Remarks];
+
     /// <summary>Every product's bytes by hash.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 
@@ -192,7 +196,7 @@ public sealed class Session {
             errors.AddRange(d.All);
         }
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
-        return new Compiled(Placed(errors), products, planned, rebuilt, stages) { Words = Placed(words) };
+        return new Compiled(Placed(errors), products, planned, rebuilt, stages) { Words = Placed(words), Remarks = [.. products.Values.Select(p => p.Symbol?.Spent).OfType<Diagnostic>()] };
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
@@ -344,7 +348,7 @@ public sealed class Session {
         ModuleProduct Shown(ModuleProduct p) {
             var wrong = new Diagnostics();
             var examples = Examples(wrong, p.Symbol!.Previous, p.Symbol);
-            return p with { Examples = examples, Aside = p.Symbol.Spent is { } spent ? [spent, .. wrong.All] : wrong.All };
+            return p with { Examples = examples, Aside = wrong.All };
         }
     }
 

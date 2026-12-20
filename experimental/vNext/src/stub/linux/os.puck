@@ -11,14 +11,14 @@ foreign sysv "libc.so.6" {
   fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
   fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
   fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
-  fn sys_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
+  fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
   fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
   fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
   fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
   fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
   fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
   fn sys_readdir(directory: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
-  fn sys_closedir(directory: ptr) -> i32 as "closedir" version "GLIBC_2.2.5"
+  fn sys_closedir(directory: ptr) as "closedir" version "GLIBC_2.2.5"
   fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
   fn sys_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
   fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
@@ -31,13 +31,13 @@ foreign sysv "libc.so.6" {
     offset: i64,
   ) -> ptr as "mmap" version "GLIBC_2.2.5"
   fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
-  fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
-  fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
+  fn sys_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
+  fn sys_madvise(address: ptr, length: u64, advice: i32) as "madvise" version "GLIBC_2.2.5"
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
   fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn sys_pipe(fds: ptr) -> i32 as "pipe" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
-  fn sys_execv(path: ptr, argv: ptr) -> i32 as "execv" version "GLIBC_2.2.5"
+  fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
   fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
   fn sys_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
   fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
@@ -48,9 +48,9 @@ foreign sysv "libc.so.6" {
   fn sys_getsockopt(s: i32, level: i32, name: i32, value: ptr, length: ptr) -> i32 as "getsockopt" version "GLIBC_2.2.5"
   fn sys_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
   fn sys_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
-  fn sys_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
+  fn sys_clock_gettime(clock: i32, time: ptr) as "clock_gettime" version "GLIBC_2.17"
   fn sys_getrandom(bytes: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
-  fn sys_nanosleep(time: ptr, rest: ptr) -> i32 as "nanosleep" version "GLIBC_2.2.5"
+  fn sys_nanosleep(time: ptr, rest: ptr) as "nanosleep" version "GLIBC_2.2.5"
   fn sys_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
   fn sys_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
   fn sys_pthread_attr_init(attributes: ptr) -> i32 as "pthread_attr_init" version "GLIBC_2.2.5"
@@ -64,9 +64,9 @@ foreign sysv "libc.so.6" {
     start: ptr,
     argument: ptr,
   ) -> i32 as "pthread_create" version "GLIBC_2.34"
-  fn sys_pthread_detach(thread: u64) -> i32 as "pthread_detach" version "GLIBC_2.34"
+  fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
-  fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
+  fn sys_sigaction(signal: i32, action: ptr, before: ptr) as "sigaction" version "GLIBC_2.2.5"
 }
 
 export enum Platform: u32 { windows = 1 linux = 2 }
@@ -273,7 +273,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   if pid == 0 {
     sys_close(fd = reader)
     sys_execv(path = path, argv = argv)
-    sys_write(fd = writer, bytes = ends, count = 1)
+    let _ = sys_write(fd = writer, bytes = ends, count = 1)
     sys_exit_now(code = 127)
   }
   sys_close(fd = writer)
@@ -330,7 +330,7 @@ export fn commit_pages(at: ptr, bytes: u64) -> bool {
 /// Takes the memory of pages back, and what it held is gone. The space stays.
 export fn decommit_pages(at: ptr, bytes: u64) {
   sys_madvise(address = at, length = bytes, advice = 4)
-  sys_mprotect(address = at, length = bytes, protection = 0)
+  let _ = sys_mprotect(address = at, length = bytes, protection = 0)
 }
 
 /// The nanoseconds that a caller still waits for a peer. Each wait uses them up.
@@ -363,7 +363,7 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
       return 0
     }
   }
-  sys_fcntl(s, 4, sys_fcntl(s, 3) & -2049)         // F_SETFL without O_NONBLOCK
+  let _ = sys_fcntl(s, 4, sys_fcntl(s, 3) & -2049)         // F_SETFL without O_NONBLOCK
   return handle(descriptor = s)
 }
 
@@ -456,7 +456,7 @@ foreign puck { fn body(argument: ptr) -> u32 }
 foreign sysv {
   // A thread's first function: the Puck function and its argument the creator left in the block it was given.
   fn thread_start(block: ptr) -> ptr {
-    body(at = load(ptr, block), argument = load(ptr, block + 8))
+    let _ = body(at = load(ptr, block), argument = load(ptr, block + 8))
     return null
   }
 }
@@ -516,7 +516,7 @@ export fn unix_seconds() -> u64 {
 export fn thread_id() -> u64 { return u64(sys_syscall(186) & 0x7FFFFFFF) }
 
 /// Wakes as many of the threads that wait at an address; 0xFFFFFFFF for all.
-export fn wake(at: ptr, count: u32) { sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
+export fn wake(at: ptr, count: u32) { let _ = sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
 
 // The node reads the first two. listens: a listener is there already. ended: the node has returned.
 struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 }
@@ -532,7 +532,7 @@ fn raise_quit() {
   let bell = Quit(address(quitting)).bell
   if bell != null {
     add(u32, bell, 1)
-    sys_syscall(202, bell, 129, 0x7FFFFFFF)
+    let _ = sys_syscall(202, bell, 129, 0x7FFFFFFF)
   }
 }
 
@@ -551,7 +551,7 @@ foreign sysv {
   }
 }
 
-fn say_fault(text: ptr) { sys_write(fd = 2, bytes = text, count = Bytes.length(text = text, limit = 300)) }
+fn say_fault(text: ptr) { let _ = sys_write(fd = 2, bytes = text, count = Bytes.length(text = text, limit = 300)) }
 
 /// Listens for what asks the process to end, and for a loop that has more to do than its bound allows; once for each
 /// process.
