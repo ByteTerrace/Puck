@@ -826,11 +826,19 @@ public sealed partial class Emitter {
             }
         }
         if (o.Arith is Arith.Min or Arith.Max) {
-            Into(d, x);
+            var lower = Selector.Signed(k) ? y is { IsConstant: true, Constant: 0 } ? Cc.Sign : Cc.Less : Cc.Below;
+            if (lower == Cc.Sign) {
+                var of = Read(x, d);
+                a.SignOf(of);
+                a.Move(d, of);  // it and the next leave the flags alone
+            } else {
+                Into(d, x);
+            }
             var other = Read(y, R10);
-            a.Arith(Alu.Cmp, d, other);
-            var signed = Selector.Signed(k);
-            a.Select(o.Arith == Arith.Min ? signed ? Cc.Greater : Cc.Above : signed ? Cc.Less : Cc.Below, d, other);
+            if (lower != Cc.Sign) {
+                a.Arith(Alu.Cmp, d, other);
+            }
+            a.Select(o.Arith == Arith.Min ? Not(lower) : lower, d, other);  // of two that are the same either is right
             Write(o.Defines[0], d);
             return;
         }
@@ -1055,7 +1063,7 @@ public sealed partial class Emitter {
     void Limit(Gpr d, long low, ulong high, bool signed) {
         a.Move(R10, high);
         a.Arith(Alu.Cmp, d, R10);
-        a.Select(signed ? Cc.Greater : Cc.Above, d, R10);
+        a.Select(signed ? Cc.Greater : Cc.AboveEqual, d, R10);
         if (signed) {
             a.Move(R10, (ulong)low);
             a.Arith(Alu.Cmp, d, R10);
@@ -1405,7 +1413,7 @@ public sealed partial class Emitter {
         if (narrow) {
             a.Move(Rdx, int.MaxValue);
             a.Arith(Alu.Cmp, Rax, Rdx);
-            a.Select(Cc.Above, Rax, Rdx);
+            a.Select(Cc.AboveEqual, Rax, Rdx);
         }
         // A wide quotient cannot round up to 2^63: that needs |x| × 2^16 = |y| × 2^63 - r with 0 < r <= |y| / 2, and
         // r is a multiple of 2^16, so |y| >= 2^17 and |x| >= 2^63.
@@ -1467,7 +1475,7 @@ public sealed partial class Emitter {
                 Magnitude(Rax);                                        // rdx = the sign, spread
                 a.Move(R10, (ulong)short.MaxValue);
                 a.Arith(Alu.Cmp, Rax, R10);
-                a.Select(Cc.Above, Rax, R10);                          // -32768 reads as -32767
+                a.Select(Cc.AboveEqual, Rax, R10);                     // -32768 reads as -32767
                 a.Address(R10, new Mem(Rax, 8192));
                 a.Shifted(Shift.Right, R10, 14);
                 a.Address(Rax, new Mem(R10, 0, Rax, 2));
@@ -1499,8 +1507,8 @@ public sealed partial class Emitter {
                 a.Move(Rdx, Rax);
                 a.Shifted(Shift.Left, Rax, 16);
                 a.Move(R11, to == Kind.Fixed64 ? MaxFixed : int.MaxValue);
-                a.Arith(Alu.Cmp, Rdx, R10);
-                a.Select(Cc.Above, Rax, R11);
+                a.Arith(Alu.Cmp, R10, Rdx);
+                a.Select(Cc.Below, Rax, R11);
                 break;
             case ConvertOp.Convert when from != Kind.Unit64: {
                 // An integer past the range's whole part saturates; every other is exact.
@@ -1519,8 +1527,8 @@ public sealed partial class Emitter {
                 a.Arith(Alu.Sub, R10, Rdx);                            // |x|; MIN's stays MIN, which is above as unsigned
                 a.Shifted(Shift.Left, Rax, 16);
                 a.Move(Rdx, (to == Kind.Fixed64 ? MaxFixed : int.MaxValue) >> 16);
-                a.Arith(Alu.Cmp, R10, Rdx);
-                a.Select(Cc.Above, Rax, R11);
+                a.Arith(Alu.Cmp, Rdx, R10);
+                a.Select(Cc.Below, Rax, R11);
                 break;
             }
             case ConvertOp.Round:
@@ -1650,8 +1658,9 @@ public sealed partial class Emitter {
             } else {
                 a.Arith(Alu.Cmp, at, Read(y, Rax), size);
             }
-        } else if (y is { IsConstant: true, Constant: 0 } && o.Cmp is Cmp.Eq or Cmp.Ne) {
-            a.Test(Read(x, Rax), Read(x, Rax), size == 8);
+        } else if (y is { IsConstant: true, Constant: 0 } && (o.Cmp is Cmp.Eq or Cmp.Ne || Selector.Signed(k) && o.Cmp is Cmp.Lt or Cmp.Ge)) {
+            a.SignOf(Read(x, Rax), size == 8);
+            return o.Cmp switch { Cmp.Lt => Cc.Sign, Cmp.Ge => Cc.NoSign, _ => Condition(o.Cmp, true) };
         } else {
             With(Alu.Cmp, Read(x, Rax), y, wide: size == 8);
         }
@@ -1726,11 +1735,27 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
     /// <summary>The last operation, where it was a choice, and what its condition left in the flags.</summary>
     (Operation By, Cc Flags)? stands;
 
+    /// <summary>
+    /// A move that asks the carry alone takes one cycle on Zen 2, and one that asks for another flag with it takes two. So of two numbers without a sign the
+    /// choice asks whether one is below the other, and never whether it is above.
+    /// </summary>
+    static Operation ByCarry(Operation o) {
+        if (o.Cmp is not (Cmp.Gt or Cmp.Le) || o.Tests || o.Compares == Kind.Float32 || Selector.Wide(o.Compares) || Selector.Signed(o.Compares) || o.Uses[0].IsMemory) {
+            return o;
+        }
+        var (x, y) = (o.Uses[0], o.Uses[1]);
+        if (!y.IsConstant) {
+            return o.With([y, x, .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Lt : Cmp.Ge);
+        }
+        return y.Constant == ulong.MaxValue >> 64 - 8 * o.Compares.Size ? o : o.With([x, Operand.Const(y.Constant + 1), .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Ge : Cmp.Lt);
+    }
+
+    /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
     void Select(Operation o) {
+        now = o = ByCarry(o);
         var at = Selector.Wide(o.Compares) ? 4 : 2;  // after what is compared; the address of a load comes last
         var (then, otherwise) = (o.Uses[at], o.Uses[at + 1]);
         // A move leaves the flags alone, so the next choice on the same condition takes what this one compared.
