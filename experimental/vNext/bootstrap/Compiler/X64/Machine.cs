@@ -497,6 +497,15 @@ public sealed partial class Selector {
             case Binary b when Wide(b.Result.Type.Kind):
                 PerWide(b.Result, k => wide.Arithmetic(b.Op, b.Mode, b.Result.Type.Kind, WideLane(b.A, k), WideLane(b.B, k)));
                 break;
+            case Unary { Op: UnaryOp.Direction } u: {
+                var lanes = u.A.Type.Lanes;
+                var places = Direction.Places(lanes);
+                made.MakesCalls = true;
+                Add(new Operation(Code.Call, [.. Define(u.Result).Select(r => r.Register)], Of(u.A)) {
+                    Call = new CallShape(Routines.Symbol(Direction.Name(lanes)), false, null, places, places),
+                });
+                break;
+            }
             case Unary u when Wide(u.Result.Type.Kind):
                 PerWide(u.Result, k => wide.Unary(u.Op, WideLane(u.A, k)));
                 break;

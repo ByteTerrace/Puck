@@ -160,7 +160,7 @@ public sealed class Zen2 {
         (1, 0x58 or 0x5C) => new(3, F23, Packs),
         (1, 0x59) => new(3, F01, Packs),
         (1, 0x5D or 0x5F) => new(1, F01, Packs),
-        (1, 0x5E) => new(10, Roots, Packs, 4),
+        (1, 0x5E) => i.Prefix == 0xF2 ? new(13, Roots, Packs, 5) : new(10, Roots, Packs, 4),
         (1, 0x57 or 0xDB or 0xEB or 0xEF) => new(1, Float, Packs),
         (1, 0xD4 or 0xFA or 0xFE or 0x76) => new(1, F013, Packs),
         (1, 0xF4) => new(3, F0, Packs),

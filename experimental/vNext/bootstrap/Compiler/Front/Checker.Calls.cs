@@ -26,6 +26,7 @@ public sealed partial class Checker {
         ["sha256_rnds2"] = [Ty.Words, Ty.Words, Ty.Words], ["sha256_msg1"] = [Ty.Words, Ty.Words], ["sha256_msg2"] = [Ty.Words, Ty.Words],
     };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
+        ["unit_vector"] = 1,
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
@@ -463,6 +464,16 @@ public sealed partial class Checker {
                 BigInteger Clip(BigInteger x) => to == Ty.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
                 return a is Literal ? Constant(to, Clip(a.Range.Low)) :
                     new Cast(to, ConvertOp.Raw, a) { Range = new Range(Clip(a.Range.Low), Clip(a.Range.High), a.Range.ExcludesZero) };
+            }
+            case "unit_vector": {
+                var a = Unwrapped(() => Bind(first, null));
+                if (a.Type.IsUnknown) return a;
+                if (a.Type.Pir is not { Kind: Kind.Fixed64 or Kind.Unit64, IsVector: true } t)
+                    return Bad("T001", first.Span, $"unit_vector takes a fixed64 or unit64 vector, and this is {a.Type}", Replace(s.Span, first.Text));
+                var one = Formats.Fixed.Scale(Kind.Unit64);
+                return new Apply(new Ty.Plain(PType.Vec(Kind.Unit64, t.Lanes)), UnaryOp.Direction, a) {
+                    Range = new Range(-one, one),
+                };
             }
             case "sqrt" or "isqrt": {
                 var whole = name == "isqrt";
