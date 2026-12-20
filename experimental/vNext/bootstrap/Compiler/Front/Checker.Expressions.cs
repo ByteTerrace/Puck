@@ -371,8 +371,8 @@ public sealed partial class Checker {
         return Constant(ty, n);
     }
 
-    Expr Bad(string code, Span span, string problem, params Edit[] fix) {
-        Error(code, span, problem, fix);
+    Expr Bad(string code, Span span, Message message, params Edit[] fix) {
+        Error(code, span, message, fix);
         return UnknownValue;
     }
 
@@ -670,7 +670,7 @@ public sealed partial class Checker {
             }
             return Bad("N001", s.Span, "nothing here may be none; it is what a T? begins as, and it stands after return. Whether a call has an answer says 'if let x = f() { ... }', or 'let x = f() else { ... }'", Stand(s.Span, "0"));
         }
-        return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
+        return Bad("N001", s.Span, new($"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
     }
 
     const string PictureSize = "screen_size";
@@ -830,7 +830,7 @@ public sealed partial class Checker {
         var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? $"nothing here says whose name {s.Text} is; write its enum before the dot" : $"{s.Text} is a name of an enum, and this is {want}",
-            want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1));
+            want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1 ? Trust.Suggestion : Trust.Fix));
     }
 
     /// <summary>Whether an expression is a name with its enum before it, as <c>At.shelf</c>: where the other side says the type, it goes without.</summary>
@@ -852,7 +852,7 @@ public sealed partial class Checker {
             return new Literal(e, new[] { Literals.Bits(e.Whole, value.Number) }) { Range = Range.Exactly(value.Number) };
         }
         var near = Nearest.To(name, e.Values.Select(v => v.Name));
-        return Bad("N010", span, $"{e} has no '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(all, Zero(e)) : Replace(span, near));
+        return Bad("N010", span, new($"{e} has no '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(all, Zero(e)) : Replace(span, near));
     }
 
     /// <summary>A constant another module exports: its value, as if it stood here.</summary>
@@ -877,7 +877,7 @@ public sealed partial class Checker {
         if (i < 0) {
             var renamed = module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Was.FirstOrDefault(w => fields.Any(f => f.Key == w));
             var near = renamed ?? Nearest.To(name, fields.Select(f => f.Key));
-            return Bad("N001", span, $"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
+            return Bad("N001", span, new($"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
@@ -922,7 +922,7 @@ public sealed partial class Checker {
             if (i < 0) {
                 var names = r.Members.Select(m => m.Name).ToList();
                 var near = Nearest.To(name, names);
-                return Bad("N010", span, $"{r.Name} has no member '{name}'; it has {string.Join(", ", names)}",
+                return Bad("N010", span, new($"{r.Name} has no member '{name}'; it has {string.Join(", ", names)}") { Name = name },
                     near is not null ? Replace(span, near) : names.Count > 0 ? Stand(span, names[0]) : Stand(all, "0"));
             }
             var leaf = r.Members.Take(i).Sum(m => m.Type.Leaves.Count());
@@ -932,7 +932,7 @@ public sealed partial class Checker {
         if (from.Type.Pir is { IsVector: true } v) {
             var lane = name is "x" or "y" or "z" or "w" ? "xyzw".IndexOf(name[0]) : -1;
             if (lane < 0 || lane >= v.Lanes) {
-                return Bad("N010", span, $"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}", Replace(span, "x"));
+                return Bad("N010", span, new($"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}") { Name = name }, Replace(span, "x"));
             }
             var scalar = ((Ty.Plain)from.Type).Lane;
             return from is MemoryRead vector ? vector.Viewed ? Through(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), span)
@@ -1503,7 +1503,7 @@ public sealed partial class Checker {
     readonly Dictionary<Variable, int> counters = [];
 
     static Edit Convert(Span span, Ty from, Ty to, string text) => Named(to, text) is { } name
-        ? new Edit(span, name, StandIn: false) : Stand(span, ConvertText(from, to, text));
+        ? new Edit(span, name, Trust: Trust.Fix) : Stand(span, ConvertText(from, to, text));
 
     /// <summary>What stands for a bare number where an enum is needed: the name it has there.</summary>
     static string? Named(Ty to, string text) {

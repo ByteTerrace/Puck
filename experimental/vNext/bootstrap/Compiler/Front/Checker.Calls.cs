@@ -86,7 +86,7 @@ public sealed partial class Checker {
             return Bad("N008", callee.Span, $"'{name}' is {(other.What is null ? "a value" : other.What)}, not a function", Replace(s.Span, name));
         }
         var near = Nearest.To(name, functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
-        return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
+        return Bad("N001", callee.Span, new($"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
     }
 
     /// <summary><c>.body(me)</c>: a name of an enum with what it holds.</summary>
@@ -200,7 +200,7 @@ public sealed partial class Checker {
                 }
             } else if (a.Name is null) {
                 if (each[names[i]].Any()) {
-                    Error("T033", a.Node.Span, $"'{callee}' takes '{names[i]}' here and has it elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}", new Edit(Span.At(a.Node.Span.Start), $"{names[i]} = ", true));
+                    Error("T033", a.Node.Span, $"'{callee}' takes '{names[i]}' here and has it elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}", new Edit(Span.At(a.Node.Span.Start), $"{names[i]} = "));
                     right = false;
                     break;
                 }
@@ -214,7 +214,7 @@ public sealed partial class Checker {
                 Edit[] fix = reordered
                     ? Sorted([.. args.Skip(skip)], names.Select(n => each[n].Single()))
                     : [names.Contains(a.Name) ? Stand(a.Node.Token(TokenKind.Name)!.Value.Span, names[i]) : Replace(a.Node.Token(TokenKind.Name)!.Value.Span, names[i])];
-                Error("T033", a.Node.Span, problem, fix);
+                Error("T033", a.Node.Span, new(problem) { Name = names.Contains(a.Name) ? null : a.Name }, fix);
                 right = false;
                 break;
             }
@@ -500,13 +500,13 @@ public sealed partial class Checker {
             return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;
         }
         if (host.Type != Ty.Host) {
-            return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
+            return host.Type.IsUnknown ? host : Bad("N010", member.Span, new($"{host.Type} has no function '{name}'") { Name = name }, Replace(s.Span, left.Text));
         }
         var entries = HostTable.Entries;
         var i = Enumerable.Range(0, entries.Count).FirstOrDefault(k => entries[k].Name == name, -1);
         if (i < 0) {
             var near = Nearest.To(name, entries.Select(x => x.Name)) ?? "log";
-            return Bad("N010", member.Span, $"the host has no entry '{name}'; did you mean '{near}'?", Replace(member.Span, near));
+            return Bad("N010", member.Span, new($"the host has no entry '{name}'; did you mean '{near}'?") { Name = name }, Replace(member.Span, near));
         }
         var signature = Formats.Signature.Parse(entries[i].Signature);
         var takes = signature.Args.Select(TypeOf).ToList();
@@ -577,7 +577,7 @@ public sealed partial class Checker {
     /// <summary>The same arguments in another order: a stand-in where one of them does something, since something else runs first then.</summary>
     Edit[] Sorted(List<Argument> args, IEnumerable<Argument> order) {
         var acts = args.Any(a => Acts(a.Value));
-        return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts))];
+        return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts ? Trust.Suggestion : Trust.Fix))];
     }
 
     /// <summary>Whether an expression calls a function, advances a stream or updates shared memory.</summary>
@@ -1366,7 +1366,7 @@ public sealed partial class Checker {
         var i = state.Find(name);
         if (i < 0) {
             var near = Nearest.To(name, state.Members.Select(m => m.Name));
-            Error("N010", member.Span, $"the state of '{owner}' has no field '{name}'; it has {string.Join(", ", state.Members.Select(m => m.Name))}", near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
+            Error("N010", member.Span, new($"the state of '{owner}' has no field '{name}'; it has {string.Join(", ", state.Members.Select(m => m.Name))}") { Name = name }, near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
             return null;
         }
         Noted(member.Span, state, name, Uses.Reads);

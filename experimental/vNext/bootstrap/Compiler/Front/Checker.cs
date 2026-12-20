@@ -158,13 +158,13 @@ public sealed partial class Checker {
     /// What does not check: one mistake says one thing. Of a place that has something <see cref="untold"/> in it only that is said which is so whatever
     /// that is, and of a range nothing where a variable in it is in doubt.
     /// </summary>
-    void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, problem)) {
-            unsaid ??= () => diagnostics.Add(code, source, span, problem, fix);
+    void Error(string code, Span span, Message message, params Edit[] fix) {
+        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, message.Problem)) {
+            unsaid ??= () => diagnostics.Add(code, source, span, message, fix);
             return;
         }
         untold.Add(span);
-        diagnostics.Add(code, source, span, problem, fix);
+        diagnostics.Add(code, source, span, message, fix);
     }
 
     /// <summary>
@@ -253,14 +253,14 @@ public sealed partial class Checker {
     }
     static Edit Replace(Span span, string text) => new(span, text);
     /// <summary>A fix that only makes the program check: it drops what the author wrote, or settles what the author has to, as the value where a range ends.</summary>
-    static Edit Stand(Span span, string text) => new(span, text, true);
+    static Edit Stand(Span span, string text) => new(span, text, Trust.Placeholder);
     static Edit Insert(int at, string text) => new(Span.At(at), text);
     static Edit StandAt(int at, string text) => Stand(Span.At(at), text);
     string Text(Span span) => source.Slice(span);
 
     bool Declare(string name, string what, Span span) {
         if (declared.TryGetValue(name, out var other)) {
-            Error("N002", span, $"'{name}' already names {other.What} here; names are distinct", Replace(span, Fresh(name)));
+            Error("N002", span, new($"'{name}' already names {other.What} here; names are distinct") { Name = other.What is "a local value" or "a parameter" ? null : name }, Replace(span, Fresh(name)));
             return false;
         }
         declared.Add(name, (what, span));
@@ -417,7 +417,7 @@ public sealed partial class Checker {
             case SyntaxKind.Import when Name(1) is { } n:
                 if (Declare(s.TextOf(n), "an import", n.Span) && doors.To(s.TextOf(n)) is null && !broken.Contains(s.TextOf(n))) {
                     var near = doors.Near(s.TextOf(n), k => k != module.Name && !declared.ContainsKey(k));
-                    Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'" + (near is null ? Further : ""), near is null ? Stand(s.Span, "") : Replace(n.Span, near));
+                    Error("N004", n.Span, new($"no module is named '{s.TextOf(n)}'" + (near is null ? Further : "")) { Name = s.TextOf(n) }, near is null ? Stand(s.Span, "") : Replace(n.Span, near));
                 }
                 module.Imports.Add(s.TextOf(n));
                 break;
@@ -824,11 +824,11 @@ public sealed partial class Checker {
         }
         if (doors.Has(name) && name != module.Name && !declared.ContainsKey(name)) {
             var header = module.Syntax.Has("implements") ? module.Syntax.Token(TokenKind.Name, 3) : module.Syntax.Token(TokenKind.Name, 1);
-            Error("N001", span, $"'{name}' is a module this one does not import", Insert(header?.End ?? module.Syntax.Span.Start, $"\nimport {name}"));
+            Error("N001", span, new($"'{name}' is a module this one does not import") { Name = name }, Insert(header?.End ?? module.Syntax.Span.Start, $"\nimport {name}"));
             return null;
         }
         var near = doors.NearImport(name);
-        Error("N001", span, $"nothing this module imports is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? instead : Replace(span, near));
+        Error("N001", span, new($"nothing this module imports is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? instead : Replace(span, near));
         return null;
     }
 
@@ -839,7 +839,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var near = Nearest.To(name, face.Names);
-        return Bad("N010", span, $"module '{face.Module}' exports no {what} '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? instead : Replace(span, near));
+        return Bad("N010", span, new($"module '{face.Module}' exports no {what} '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? instead : Replace(span, near));
     }
 
     static bool Floats(Syntax function) => function.Child(SyntaxKind.Parameters) is { } p
@@ -1085,7 +1085,7 @@ public sealed partial class Checker {
         if (doors.To(s.Text) is not { } face) {
             var near = doors.Near(s.Text, k => k != module.Name);
             if (!broken.Contains(s.Text)) {
-                Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? $"{Further}; an input is a struct that a seat gives or a module to ask" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "u32") : Replace(s.Span, near));
+                Error("N004", s.Span, new($"no module is named '{s.Text}'" + (near is null ? $"{Further}; an input is a struct that a seat gives or a module to ask" : $"; did you mean '{near}'?")) { Name = s.Text }, near is null ? Stand(s.Span, "u32") : Replace(s.Span, near));
             }
             return Ty.Unknown;
         }
@@ -1224,7 +1224,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
-        Error("N001", n.Span, $"no type is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "fixed64"));
+        Error("N001", n.Span, new($"no type is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, Replace(s.Span, near ?? "fixed64"));
         return Ty.Unknown;
     }
 

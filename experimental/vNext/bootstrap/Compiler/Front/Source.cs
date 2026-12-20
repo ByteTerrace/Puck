@@ -45,6 +45,11 @@ public sealed class Source : IEquatable<Source> {
     public static bool operator ==(Source? a, Source? b) => a is null ? b is null : a.Equals(b);
     public static bool operator !=(Source? a, Source? b) => !(a == b);
 
+    /// <summary>The position at which a line, counted from 1, starts.</summary>
+    public int StartOf(int line) => lines[line - 1];
+    /// <summary>The text of a line, counted from 1, without its end.</summary>
+    public string Line(int line) => Text[lines[line - 1]..(line < lines.Length ? lines[line] - 1 : Text.Length)].TrimEnd('\r');
+
     /// <summary>The line and column of a position, both from 1.</summary>
     public (int Line, int Column) Position(int at) {
         var i = Array.BinarySearch(lines, at);
@@ -53,50 +58,122 @@ public sealed class Source : IEquatable<Source> {
     }
 }
 
-/// <summary>
-/// A proposal unless the producer knows the edit preserves meaning. Keeping the
-/// author's text inside a new expression does not suffice (consider sat(x)).
-/// </summary>
-public readonly record struct Edit(Span Span, string Text, bool StandIn = true);
+/// <summary>How far the author of a message vouches for an edit.</summary>
+public enum Trust {
+    /// <summary>The edit only makes the program check, for example by writing 0 for a value that only the author knows. It is never shown to a person.</summary>
+    Placeholder,
+    /// <summary>The edit is probably what was meant, and changes what the program does.</summary>
+    Suggestion,
+    /// <summary>The edit keeps the meaning of the program, so <c>--fix</c> applies it.</summary>
+    Fix,
+}
+
+/// <summary>Replaces a span with a text.</summary>
+public readonly record struct Edit(Span Span, string Text, Trust Trust = Trust.Suggestion);
+
+/// <summary>What a diagnostic says. A string converts to a message that has only a problem.</summary>
+/// <param name="Problem">What is wrong at the span, in one line without a final period.</param>
+public sealed record Message(string Problem) {
+    /// <summary>The fact or the rule behind the problem, if the first line does not say it.</summary>
+    public string? Note { get; init; }
+    /// <summary>What the author can do.</summary>
+    public string? Help { get; init; }
+    /// <summary>The name that cannot be found or is taken. Diagnostics with the same name are one mistake and are reported once.</summary>
+    public string? Name { get; init; }
+    /// <summary>Other places in the same source that explain the problem, each with its label, such as "declared here".</summary>
+    public IReadOnlyList<(Span Span, string Label)> Places { get; init; } = [];
+    /// <summary>In a generic function: the type parameter and the types that have the problem. For <c>All</c> of them the message is worded for the first.</summary>
+    public (string Parameter, IReadOnlyList<string> Types, bool All)? For { get; init; }
+
+    public static implicit operator Message(string problem) => new(problem);
+}
 
 /// <summary>
-/// A diagnostic (spec/lang.md): a code (one letter and three digits, or a spec refusal's own code), where, the problem
-/// in one sentence, and its fix as data: edits a tool applies, never text to parse.
+/// One mistake in a source (spec/lang.md): its code, its span, what it says, and the edits that a tool can apply.
 /// </summary>
-public sealed record Diagnostic(string Code, Source Source, Span Span, string Problem, IReadOnlyList<Edit> Fix) {
-    /// <summary>Whether any part of this fix needs the author's decision.</summary>
-    public bool StandIn => Fix.Any(e => e.StandIn);
+public sealed record Diagnostic(string Code, Source Source, Span Span, Message Message, IReadOnlyList<Edit> Fix) {
+    public string Problem => Message.Problem;
 
-    /// <summary>The same mistake's other places, each with its own fix: a name that is not there is one mistake, however often it is said.</summary>
+    /// <summary>The least that any of the edits is trusted.</summary>
+    public Trust Trust => Fix.Count == 0 ? Trust.Placeholder : Fix.Min(e => e.Trust);
+
+    /// <summary>The same mistake's other places, each with its own edits.</summary>
     public IReadOnlyList<Diagnostic> Also { get; init; } = [];
-    /// <summary>Whether nothing is wrong: what it names may go, and stops nothing.</summary>
+    /// <summary>Whether the diagnostic is a remark, which does not fail a check.</summary>
     public bool Remark { get; init; }
     const int Listed = 8;
-    /// <summary>The name that is not there, where that is what it says, or the item's name that others take.</summary>
-    string? Missing => Code == "N002" && !Problem.Contains(" names a local value ", StringComparison.Ordinal) && !Problem.Contains(" names a parameter", StringComparison.Ordinal) ? Problem : Code is "N001" or "N004" or "N010" or "D002" or "T021" or "T033" or "W004" && string.Concat(Source.Slice(Span).TakeWhile(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.')).Split('.')[^1] is var name
-        && (Code is "T033" or "W004" ? Problem.Contains($" has no '{name}'", StringComparison.Ordinal) || Problem.Contains($" has no input '{name}'", StringComparison.Ordinal) : Problem.Contains($"'{name}'", StringComparison.Ordinal) || Problem.Contains($".{name}'", StringComparison.Ordinal)) ? name : null;
 
-    /// <summary>What is wrong once for each mistake. A name that one place misses and another misses too is missed once.</summary>
-    public static IEnumerable<Diagnostic> Once(IEnumerable<Diagnostic> all) => all.GroupBy(d => d.Missing ?? (object)d, (_, same) => (Of: same.First(), Others: same.Skip(1).ToList()))
+    /// <summary>Reports each mistake once: diagnostics about the same name are joined to the first of them.</summary>
+    public static IEnumerable<Diagnostic> Once(IEnumerable<Diagnostic> all) => all.GroupBy(d => d.Message.Name is { } name ? (d.Code == "N002", name) : (object)d, (_, same) => (Of: same.First(), Others: same.Skip(1).ToList()))
         .Select(g => g.Others.Count == 0 ? g.Of : g.Of with { Also = g.Others });
 
+    /// <summary>The diagnostic as a terminal shows it. The first line has the form that editors recognize, <c>path:line:column: error CODE: problem</c>.</summary>
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
-        var text = $"{Source.Path}:{line}:{column}: {(Remark ? "remark" : "error")} {Code}: {Problem}";
-        if (Also.Count > 0) {
-            text += "; also at " + string.Join(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")) + (Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
+        var text = new System.Text.StringBuilder($"{Source.Path}:{line}:{column}: {(Remark ? "remark" : "error")} {Code}: {Problem}");
+        Excerpt.Show(text, Source, Span);
+        foreach (var (span, label) in Message.Places) {
+            var (l, c) = Source.Position(span.Start);
+            text.Append($"\n  {l}:{c}: {label}");
+            Excerpt.Show(text, Source, span);
         }
-        return Fix.Count == 0 ? text : text + $"\n  {(StandIn ? "stand-in" : "fix")}: " + string.Join("; ", Fix.Select(Describe));
+        if (Message.For is { } of) {
+            text.Append(of.All ? $"\n  note: every type that `{of.Parameter}` can be has this problem; this is `{of.Types[0]}`" : $"\n  note: this happens where `{of.Parameter}` is {string.Join(", ", of.Types.Select(t => $"`{t}`"))}");
+        }
+        if (Message.Note is { } note) {
+            text.Append($"\n  note: {note}");
+        }
+        if (Also.Count > 0) {
+            text.Append("\n  note: also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
+        }
+        if (Message.Help is { } help) {
+            text.Append($"\n  help: {help}");
+        }
+        if (Trust != Trust.Placeholder) {
+            text.Append($"\n  {(Trust == Trust.Fix ? "fix" : "suggestion")}:");
+            Excerpt.Show(text, Source, Fix);
+        }
+        return $"{text}";
+    }
+}
+
+/// <summary>Lines of a source as a message shows them, with their numbers.</summary>
+static class Excerpt {
+    const int MostLines = 6, Columns = 120;
+
+    /// <summary>Appends the first line of a span and marks the span under it.</summary>
+    public static void Show(System.Text.StringBuilder to, Source source, Span span) {
+        var (line, column) = source.Position(span.Start);
+        var text = source.Line(line);
+        var length = Math.Max(1, Math.Min(span.Length, text.Length - column + 1));
+        var from = Start(text, column - 1, length);
+        to.Append($"\n{line,5} | {Cut(text, from)}\n      | {new string(' ', column - 1 - from + (from > 0 ? 1 : 0))}{new string('^', Math.Min(length, Columns))}");
     }
 
-    string Describe(Edit e) {
-        var (l1, c1) = Source.Position(e.Span.Start);
-        var (l2, c2) = Source.Position(e.Span.End);
-        var text = e.Text.ReplaceLineEndings("\\n");
-        return e.Span.Length == 0 ? $"insert '{text}' at {l1}:{c1}"
-            : e.Text.Length == 0 ? $"remove {l1}:{c1}-{l2}:{c2}"
-            : $"replace {l1}:{c1}-{l2}:{c2} with '{text}'";
+    /// <summary>Appends the lines that the edits change, as they are afterwards.</summary>
+    public static void Show(System.Text.StringBuilder to, Source source, IReadOnlyList<Edit> edits) {
+        var (first, last) = (source.Position(edits.Min(e => e.Span.Start)).Line, source.Position(edits.Max(e => e.Span.End)).Line);
+        if (last - first >= MostLines) {
+            foreach (var e in edits) {
+                var (l, c) = source.Position(e.Span.Start);
+                to.Append(e.Text.Length == 0 ? $"\n    remove `{source.Slice(e.Span).Split('\n')[0]}` at {l}:{c}" : $"\n    write `{e.Text.Trim()}` at {l}:{c}");
+            }
+            return;
+        }
+        var (start, end) = (source.StartOf(first), source.StartOf(last) + source.Line(last).Length);
+        var text = source.Text[start..end];
+        foreach (var e in edits.OrderByDescending(e => e.Span.Start).ThenByDescending(e => e.Span.End)) {
+            text = text[..(e.Span.Start - start)] + e.Text + text[(e.Span.End - start)..];
+        }
+        var changed = edits.Min(e => e.Span.Start) - start;
+        foreach (var (line, i) in text.ReplaceLineEndings("\n").Split('\n').Select((l, i) => (l, i)).Where(l => l.l.Trim().Length > 0).Take(MostLines)) {
+            to.Append($"\n{first + i,5} | {Cut(line, i == 0 ? Start(line, Math.Min(changed, line.Length), 1) : 0)}");
+        }
     }
+
+    /// <summary>Where the part of a long line begins that shows the column.</summary>
+    static int Start(string line, int column, int length) => line.Length <= Columns || column + length <= Columns ? 0 : Math.Max(0, Math.Min(column - Columns / 3, line.Length - Columns));
+    static string Cut(string line, int from) => ((from > 0 ? "…" : "") + (line.Length - from > Columns ? line.Substring(from, Columns) + "…" : line[from..])).Replace('\t', ' ').TrimEnd();
 }
 
 /// <summary>
@@ -116,17 +193,17 @@ public sealed class Diagnostics {
     internal Dictionary<(Source Source, Span Of, string Code), Edit[]>? Rewritten { get; init; }
 
     /// <summary>An old form, whose fix is the new one: refused, or written anew. Either way the code means what it did.</summary>
-    internal void Rewrite(string code, Source source, Span span, string problem, params Edit[] fix) {
+    internal void Rewrite(string code, Source source, Span span, Message message, params Edit[] fix) {
         if (Rewritten is null) {
-            Add(code, source, span, problem, [.. fix.Select(e => e with { StandIn = false })]);
+            Add(code, source, span, message, [.. fix.Select(e => e with { Trust = Trust.Fix })]);
         } else {
             Rewritten[(source, span, code)] = fix;
         }
     }
 
     /// <summary>What is wrong nowhere and is better written in another way that means the same.</summary>
-    internal void Remark(string code, Source source, Span span, string problem, params Edit[] fix) {
-        Rewrite(code, source, span, problem, fix);
+    internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) {
+        Rewrite(code, source, span, message, fix);
         if (Rewritten is null && all.Count > 0 && all[^1] is { } last && last.Code == code && last.Span == span) {
             all[^1] = last with { Remark = true };
         }
@@ -143,9 +220,9 @@ public sealed class Diagnostics {
         }
     }
 
-    public void Add(string code, Source source, Span span, string problem, params Edit[] fix) {
+    public void Add(string code, Source source, Span span, Message message, params Edit[] fix) {
         if (all.Count < Most && seen.Add((code, source, span.Start))) {
-            all.Add(new Diagnostic(code, source, span, problem, fix));
+            all.Add(new Diagnostic(code, source, span, message, fix));
         }
     }
 
@@ -163,7 +240,7 @@ public sealed class Diagnostics {
     /// </summary>
     public static string Apply(Source source, IEnumerable<Diagnostic> diagnostics, bool standIns = true) {
         var taken = new List<Edit>();
-        foreach (var d in diagnostics.SelectMany(d => d.Also.Prepend(d)).Where(d => d.Source == source && d.Fix.Count > 0 && (standIns || !d.StandIn)).OrderBy(d => d.Span.Start)) {
+        foreach (var d in diagnostics.SelectMany(d => d.Also.Prepend(d)).Where(d => d.Source == source && d.Fix.Count > 0 && (standIns || d.Trust == Trust.Fix)).OrderBy(d => d.Span.Start)) {
             if (d.Fix.All(e => taken.All(t => e.Span.End <= t.Span.Start && e.Span != t.Span || e.Span.Start >= t.Span.End && e.Span != t.Span))) {
                 taken.AddRange(d.Fix);
             }
