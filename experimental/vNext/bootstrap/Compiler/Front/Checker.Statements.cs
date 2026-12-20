@@ -156,7 +156,6 @@ public sealed partial class Checker {
     void Code(FunctionSymbol f, Syntax block, Where place) {
         var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
         (where, current, flow) = (place, f, new Flow());
-        floats = place == Where.Function && InFloats(f);
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
@@ -177,7 +176,6 @@ public sealed partial class Checker {
             Retire(p);
         }
         last = flow;
-        floats = false;
         (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
     }
 
@@ -1158,7 +1156,7 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current, floats) = (Where.Shader, new FunctionSymbol(pass.Name, s), true);
+        (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
         foreach (var d in s.All(SyntaxKind.Draw)) {
             int Count(int nth, string what) => d.Nodes.Count > nth && Whole(d.Nodes[nth], what) is { } n ? (int)Math.Min(n, int.MaxValue) : 1;
             (pass.Draw, pass.Instances) = (Count(0, "what draw takes"), Count(1, "how many instances"));
@@ -1169,7 +1167,7 @@ public sealed partial class Checker {
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        (where, floats) = (Where.Constant, false);
+        where = Where.Constant;
     }
 
     void Required(Syntax pass, SyntaxKind kind, string what, string text) {

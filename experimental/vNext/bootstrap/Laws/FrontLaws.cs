@@ -150,7 +150,7 @@ public static partial class FrontLaws {
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
-        ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
+        ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L002", Lift, "rate 60", "rate 60u32"), ("T039", Lift, "height = clamp", "let same = 0.1 + 0.2 == 0.3 height = clamp"), ("T039", Lift, "height = clamp", "let way = (0, 1) height = clamp"), ("T001", Lift, "0.01", "0.01unit64"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
         ("S001", Lift, "offset: fixed64 = 0.1", "offset fixed64 = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
         ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),
         ("S007", Lift, "height = clamp", "on = on && true height = clamp"), ("S008", Lift, "height = clamp", "on = 0 < count < 3 height = clamp"),

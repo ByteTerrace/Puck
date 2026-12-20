@@ -38,11 +38,11 @@ public sealed partial class Checker {
     Expr Call(Syntax s, Ty? want) {
         var callee = s.Nodes[0];
         if (callee.Kind == SyntaxKind.Select) {
-            return MemberCall(s, callee);
+            return MemberCall(s, callee, want);
         }
         var name = callee.Text;
         if (functions.TryGetValue(name, out var f)) {
-            return FunctionCall(s, f);
+            return FunctionCall(s, f, want);
         }
         if (externals.TryGetValue(name, out var e)) {
             return ForeignCall(s, e);
@@ -167,8 +167,8 @@ public sealed partial class Checker {
         return right;
     }
 
-    Expr FunctionCall(Syntax s, FunctionSymbol f) {
-        f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s) ? twin : f;
+    Expr FunctionCall(Syntax s, FunctionSymbol f, Ty? want) {
+        f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s, want, [.. f.Parameters.Select(p => p.Type)], [.. twin.Parameters.Select(p => p.Type)]) ? twin : f;
         if (f.Inbound != Convention.Puck) {
             return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
         }
@@ -351,7 +351,7 @@ public sealed partial class Checker {
     }
 
     /// <summary><c>Module.function(...)</c> or <c>host.entry(...)</c>.</summary>
-    Expr MemberCall(Syntax s, Syntax callee) {
+    Expr MemberCall(Syntax s, Syntax callee, Ty? want) {
         if (callee.Nodes.Count == 0 || callee.Token(TokenKind.Name) is not { } member) {
             return UnknownValue;
         }
@@ -364,11 +364,11 @@ public sealed partial class Checker {
             if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {
                 return UnknownValue;
             }
-            return Elsewhere(s, callee, member, import, left.Text, null);
+            return Elsewhere(s, callee, member, import, left.Text, null, want);
         }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
-            return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host) : UnknownValue;
+            return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;
         }
         if (host.Type != Ty.Host) {
             return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
@@ -380,9 +380,9 @@ public sealed partial class Checker {
             return Bad("N010", member.Span, $"the host has no entry '{name}'; did you mean '{near}'?", Replace(member.Span, near));
         }
         var signature = Formats.Signature.Parse(entries[i].Signature);
-        var want = signature.Args.Select(TypeOf).ToList();
+        var takes = signature.Args.Select(TypeOf).ToList();
         var names = entries[i].Names.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (!Counted(s, $"host.{name}", want.Count, want, names: names) || !ByName(s, $"host.{name}", names)) {
+        if (!Counted(s, $"host.{name}", takes.Count, takes, names: names) || !ByName(s, $"host.{name}", names)) {
             return UnknownValue;
         }
         if (name == "sym" && !reachesOs) {
@@ -390,14 +390,14 @@ public sealed partial class Checker {
         }
         Node(s.Span, "it calls the host", true);
         Noted(member.Span, "host", name, null, Uses.Calls);
-        var given = Arguments(s, want);
+        var given = Arguments(s, takes);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
 
     /// <summary>A call of a function that another module exports; one that is asked takes the state of the instance <paramref name="own"/> first.</summary>
-    Expr Elsewhere(Syntax s, Syntax callee, Token member, Doors.Door import, string from, Expr? own) {
+    Expr Elsewhere(Syntax s, Syntax callee, Token member, Doors.Door import, string from, Expr? own, Ty? want) {
         var name = callee.TextOf(member);
-        var export = import.FloatForm(name) is { } twin && Floated(s) ? twin : import.Function(name);
+        var export = import.FloatForm(name) is { } twin && import.Function(name) is { } fix && Floated(s, want, fix.Parameters, twin.Parameters) ? twin : import.Function(name);
         if (export is null || name is "tick") {
             return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
         }
@@ -541,7 +541,7 @@ public sealed partial class Checker {
             }
             case "sqrt" or "isqrt": {
                 var whole = name == "isqrt";
-                var hint = whole ? Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Default(whole: false);
+                var hint = whole ? Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Flexible(first) ? Unsettled([first], InFloats ? Ty.Float32 : Ty.Fixed64) : null;
                 var a = Unwrapped(() => Bind(first, hint));
                 if (a.Type.IsUnknown) return a;
                 if (!whole && a.Type.Pir is { IsFloat: true }) return new Apply(a.Type, UnaryOp.Sqrt, a);
@@ -812,7 +812,7 @@ public sealed partial class Checker {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
         if (Flexible(x)) {
             Syntax? typed = !Flexible(lo) ? lo : !Flexible(hi) ? hi : null;
-            want = typed is null ? want ?? BareType(x, lo, hi) : ElementOf(Probe(typed.Value));
+            want = typed is null ? want ?? Alone(x, lo, hi) : ElementOf(Probe(typed.Value));
         }
         var value = Bind(x, want);
         if (value.Type.IsUnknown) {
@@ -958,13 +958,25 @@ public sealed partial class Checker {
         return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
     }
 
-    /// <summary>Whether a call takes the float form of a function that has one: every call in a shader does, any with a float, and in a function over floats any without a fixed number.</summary>
-    bool Floated(Syntax s) {
+    /// <summary>
+    /// Whether a call takes the float form of a function that has one. In a shader only that one runs, and in a tick, an example or a constant only the
+    /// other. A function may be either's: there what the call is given says it, or else what it goes to, as for a number.
+    /// </summary>
+    bool Floated(Syntax s, Ty? want, IReadOnlyList<Ty> first, IReadOnlyList<Ty> second) {
         if (where == Where.Shader) {
             return true;
         }
-        var given = ArgumentsOf(s).Where(a => !Flexible(a.Value)).Select(a => Unwrapped(() => Quiet().Bind(a.Value, null)).Type.Pir).OfType<PType>().ToList();
-        return given.Any(t => t.IsFloat) || floats && !given.Any(t => t.IsFixed);
+        // The arguments that tell the forms apart.
+        var telling = ArgumentsOf(s).Select(a => a.Value).Where((_, i) => i < first.Count && i < second.Count && first[i] != second[i]).ToList();
+        var given = telling.Where(a => !Flexible(a)).Select(a => Unwrapped(() => Quiet().Bind(a, null)).Type.Pir).OfType<PType>().ToList();
+        if (given.Any(t => t.IsFloat)) {
+            return true;
+        }
+        if (where != Where.Function || showing || given.Any(t => t.IsFixed) || !telling.Any(Flexible)) {
+            return false;
+        }
+        return want is not null ? want.Pir is { IsFloat: true }
+            : Unsettled(telling, InFloats ? Ty.Float32 : first[ArgumentsOf(s).FindIndex(a => a.Value.Span == telling.First(Flexible).Span)]).Pir is { IsFloat: true };
     }
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>

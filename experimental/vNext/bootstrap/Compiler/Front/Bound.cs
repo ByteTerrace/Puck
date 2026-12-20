@@ -258,6 +258,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    /// <summary>The type that each decimal of its text was given, by where it stands.</summary>
+    public Dictionary<Span, Ty> Decimals { get; } = [];
     /// <summary>What its check asked of other modules, each with the answer (<see cref="Doors"/>).</summary>
     public IReadOnlyList<(string Question, Digest Answer)> Asked { get; set; } = [];
     public FunctionSymbol? Begin { get; set; }
