@@ -10,21 +10,7 @@ module Chance
 // LCG step before mixing. Only the first update of the last round contributes to x.
 const factor: u32 = 1664525
 const summand: u32 = 1013904223
-fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
-  var x = wrap(a * factor + summand)
-  var y = wrap(b * factor + summand)
-  var z = wrap(c * factor + summand)
-  x = wrap(x + y * z)
-  y = wrap(y + z * x)
-  z = wrap(z + x * y)
-  x = x ^ (x >> 16)
-  y = y ^ (y >> 16)
-  z = z ^ (z >> 16)
-  return wrap(x + y * z)
-}
-
-// Vectorized 4-wide PCG3D hash.
-fn pcg3d_four(a: u32x4, b: u32x4, c: u32x4) -> u32x4 {
+fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
   var x = wrap(a * factor + summand)
   var y = wrap(b * factor + summand)
   var z = wrap(c * factor + summand)
@@ -99,9 +85,16 @@ fn golden() -> u32 {
 const y_salt: u32 = golden()
 const z_salt: u32 = 0x85EBCA77
 
-/// Returns a deterministic `u32` hash for 3D lattice point (`x`, `y`, `z`) and `seed`.
-export fn hash3(seed: u32, x: i32, y: i32, z: i32) -> u32 {
-  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ seed ^ y_salt, c = wrap(u32(z)) ^ seed ^ z_salt)
+/// Returns a deterministic `u32` hash for each 3D lattice point (`x`, `y`, `z`) and `seed`, in up to four lanes at
+/// once.
+export fn hash3(seed: u32, x: i32xN, y: i32xN, z: i32xN) -> u32xN where N in 1..=4 {
+  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ (seed ^ y_salt), c = wrap(u32(z)) ^ (seed ^ z_salt))
+}
+
+every(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
+  let four = hash3(seed = seed, x = x, y = y, z = z)
+  four.y == hash3(seed = seed, x = x.y, y = y.y, z = z.y)
+  four.z == hash3(seed = seed, x = x.z, y = y.z, z = z.z)
 }
 
 example {
@@ -109,19 +102,15 @@ example {
   hash3(seed = 3, x = -1, y = 2, z = 4) == 316431373
 }
 
-/// Returns deterministic `u32` hashes for four 3D lattice points (`x`, `y`, `z` as `u32x4`) and `seed`.
-export fn hash3_four(seed: u32, x: u32x4, y: u32x4, z: u32x4) -> u32x4 {
-  return pcg3d_four(a = x ^ seed, b = y ^ (seed ^ y_salt), c = z ^ (seed ^ z_salt))
+/// Returns a deterministic `u32` hash for each 2D lattice point (`x`, `y`) and `seed`, in up to four lanes at once.
+export fn hash2(seed: u32, x: i32xN, y: i32xN) -> u32xN where N in 1..=4 {
+  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = u32xN(seed))
 }
 
-/// Returns a deterministic `u32` hash for 2D lattice point (`x`, `y`) and `seed`.
-export fn hash2(seed: u32, x: i32, y: i32) -> u32 {
-  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = seed)
-}
-
-/// Returns deterministic `u32` hashes for four 2D lattice points (`x`, `y` as `u32x4`) and `seed`.
-export fn hash2_four(seed: u32, x: u32x4, y: u32x4) -> u32x4 {
-  return pcg3d_four(a = x, b = y, c = (seed, seed, seed, seed))
+every(seed: u32, x: i32x4, y: i32x4) {
+  let four = hash2(seed = seed, x = x, y = y)
+  four.x == hash2(seed = seed, x = x.x, y = y.x)
+  four.w == hash2(seed = seed, x = x.w, y = y.w)
 }
 
 example {

@@ -7,7 +7,7 @@ const bricks: u32 = 6
 state {
   ball: fixed64x2 = (-3, -2)
   speed: fixed64x2 = (0.11, 0.07)
-  brick: [Boxes.Box; bricks]
+  brick: [Boxes.Box(2); bricks]
   left: u32 = 0
 }
 
@@ -23,7 +23,7 @@ tick {
     // Approximate bounce from starting position: reverse x if outside the brick's horizontal span, else y.
     if ball.x < brick[i].least.x or ball.x > brick[i].greatest.x { speed.x = -speed.x } else { speed.y = -speed.y }
     way *= fixed64(met.enters)
-    brick[i] = Boxes.grown(of = brick[i], by = -1)      // shrink to empty box to remove brick
+    brick[i] = Boxes.grown(of = brick[i], by = fixed64x2(-1))      // shrink to empty box to remove brick
     left = wrap(left - 1)
   }
   ball += way

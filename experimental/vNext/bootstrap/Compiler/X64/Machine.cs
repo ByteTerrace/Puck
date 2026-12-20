@@ -153,6 +153,17 @@ public sealed class MachineFunction(string name) {
         Slots.Add(k == Kind.U64 ? 4 : 2);
         return IsFloat.Count - 1;
     }
+
+    /// <summary>A function with lists of its own, for a pass that reorders or adds to them. The operations are shared, so the pass must not change one.</summary>
+    public MachineFunction Copy() {
+        var c = new MachineFunction(Name) { OutgoingSlots = OutgoingSlots, MakesCalls = MakesCalls, Ordered = Ordered, Labels = Labels };
+        c.Operations.AddRange(Operations);
+        c.IsFloat.AddRange(IsFloat);
+        c.Slots.AddRange(Slots);
+        c.Buffers.AddRange(Buffers);
+        c.Symbols.AddRange(Symbols);
+        return c;
+    }
 }
 
 /// <summary>
