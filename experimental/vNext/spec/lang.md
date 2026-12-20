@@ -217,6 +217,9 @@ writable view is requested. `&fish[..]` requests writing explicitly.
   that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. Callers of
   an export pass its reference as `&Seat` when the struct is exported (§10) and as a `ptr` when it is not, as `&State` never is. A
   reference or the `Host` passes where a `ptr` is needed.
+- In a tick pass a struct by reference when it lies in an array or contains one.
+  For example, `step(car = &cars[i])` lets `fn step(car: &Car)` change that element.
+  Other state structs pass by value. References in raw modules require node effect.
 - `Seat(p)` is the struct at the address `p`, to read, assign or refer to with `&`. Its members may then be `ptr`s too.
 - `address(w.name)` is where a member lies, and `size(Seat)` the bytes of a type or of a place, by `layout.md` §2.
 
@@ -338,8 +341,8 @@ them. Other compiler uses reject them.
 
 ## Diagnostics
 
-Use `puckc explain E011` to look up a language code.
 `puckc check --json` gives locations, problems and edits.
-`--fix` skips stand-ins that discard code or invent values.
+`--fix` skips stand-ins that discard code, invent values or choose how
+out-of-range results behave (`wrap`, `min`, `clamp`).
 With both flags each line describes a remaining diagnostic in the edited
 file. Composer errors retain their format codes.

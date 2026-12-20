@@ -8,6 +8,8 @@ when building it, including their imports.
 puckc compose worlds/marks src/std/bits.puck src/std/chance.puck --out out/marks
 ```
 
+- [Cells](../../worlds/cells/cells.puck) orders spatial keys with [Zorder](zorder.puck)
+  and sorts them with their object numbers using [Sorts](sorts.puck).
 - [Moon](../../worlds/moon/moon.puck) integrates per-second rates.
 - [Court](../../worlds/court/court.puck) tests moving bodies against boxes.
 - [Stroll](../../worlds/stroll/stroll.puck) follows a target with a damped spring.
