@@ -47,8 +47,14 @@ public sealed class Shelf(string directory) {
     }
 
     /// <summary>Materializes queued entries, attempts to write them and trims after a nonempty batch. Producer failures propagate.</summary>
+    /// <remarks>What another thread queues meanwhile stays for the next call, as when a world's error ends a first start early.</remarks>
     public void Write() {
-        foreach (var (file, make) in waiting) {
+        (string File, Func<byte[]> Bytes)[] ready;
+        lock (waiting) {
+            ready = [.. waiting];
+            waiting.Clear();
+        }
+        foreach (var (file, make) in ready) {
             var bytes = make();
             try {
                 Directory.CreateDirectory(directory);
@@ -57,10 +63,9 @@ public sealed class Shelf(string directory) {
                 // Best-effort write: ignore full disk, denied access, or concurrent readers.
             }
         }
-        if (waiting.Count > 0) {
+        if (ready.Length > 0) {
             Trim();
         }
-        waiting.Clear();
     }
 
     void Trim() {
