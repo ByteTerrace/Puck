@@ -103,7 +103,8 @@ public static partial class ChannelRoute {
     [GeneratedRegex("^/c/([a-z0-9-]{1,32})/head$")] private static partial Regex Head();
     [GeneratedRegex("^/o/([0-9a-f]{64})$")] private static partial Regex Object();
     [GeneratedRegex("^/d/([0-9a-f]{64})$")] private static partial Regex Build();
-    [GeneratedRegex("^/r/([a-z0-9-]{1,32})(\\?after=(0|[1-9][0-9]*)|/[1-9][0-9]*)?$")] private static partial Regex Reports();
+    [GeneratedRegex("^/r/([a-z0-9-]{1,32})$")] private static partial Regex Reports();
+    [GeneratedRegex("^/r/([a-z0-9-]{1,32})(\\?after=(0|[1-9][0-9]*)|/[1-9][0-9]*)$")] private static partial Regex Some();
 
     public static Route Of(HttpMessage request) {
         var t = request.Target;
@@ -112,11 +113,14 @@ public static partial class ChannelRoute {
             ("object", Object(), ["GET", "HEAD", "PUT"]),
             ("build", Build(), ["GET", "PUT"]),
             ("reports", Reports(), ["GET", "POST"]),
+            ("reports", Some(), ["GET"]),
         ];
         foreach (var (name, pattern, allow) in routes) {
             var m = pattern.Match(t);
             if (m.Success) {
-                Require.That(allow.Contains(request.Method), "CHN06", $"{request.Method} is not allowed on {t}; use {string.Join(", ", allow)}");
+                if (!allow.Contains(request.Method)) {
+                    throw new Refusal("CHN06", $"{request.Method} is not allowed on {t}; use {string.Join(", ", allow)}") { Allowed = allow };
+                }
                 return new Route(name, m.Groups[1].Value);
             }
         }
