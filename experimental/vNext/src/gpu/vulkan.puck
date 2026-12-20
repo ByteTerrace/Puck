@@ -131,8 +131,8 @@ export struct ExtensionProperties { extensionName: [u8; 256] specVersion: u32 }
 
 // limits is a VkPhysicalDeviceLimits, sparseProperties is a VkPhysicalDeviceSparseProperties.
 export struct PhysicalDeviceProperties {
-  apiVersion: u32 driverVersion: u32 vendorID: u32 deviceID: u32 deviceType: PhysicalDeviceType
-  deviceName: [u8; 256] pipelineCacheUUID: [u8; 16] limits: [u64; 63] sparseProperties: [u32; 5]
+  apiVersion: u32 driverVersion: u32 vendorID: u32 deviceID: u32 deviceType: PhysicalDeviceType deviceName: [u8; 256]
+  pipelineCacheUUID: [u8; 16] limits: [u64; 63] sparseProperties: [u32; 5]
 }
 
 export struct QueueFamilyProperties {
