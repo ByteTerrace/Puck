@@ -134,6 +134,7 @@ public static class PlayedLaws {
         public void Dispose() {
             if (!p.HasExited) {
                 p.Kill(true);
+                p.WaitForExit();            // its files are free then, and what went wrong before is what is told
             }
             p.Dispose();
         }
