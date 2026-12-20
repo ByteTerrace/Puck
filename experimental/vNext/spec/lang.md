@@ -384,8 +384,9 @@ state. `export state` permits direct reads. Passes see only local state.
   immediately and cannot return a view. Functions can take an instance
   as a parameter.
 - In the owner's own tick pass `own = &state` explicitly. Fields are
-  written before and reread after the call, so it cannot appear behind
-  `and`, `or`, `then` or `else`.
+  written before and reread after the call. So it stands by itself: as a
+  statement, as what an `if` asks, or as all that a `let` or an assignment
+  takes. What was proved of the fields ends there, for its `else` too.
 
 ## 9. Interfaces
 
@@ -424,7 +425,7 @@ A `match` has an arm for every name, in which the names stand bare, and no `else
 Arms may share names in a list. To ask for one name write `if key.at == .shelf`.
 
 An enum in state says what it begins as, also as the member of a struct in an array:
-`at: At = .shelf`, and `row: [At; 4] = .shelf` for each element. Names may be added
+`at: At = .shelf`, and `row: [At; 4] = .shelf` for each element, as `rows: [[At; 4]; 2] = .shelf`. Names may be added
 and put in another order. `slot from deck` renames, and `shelf from hand, deck` says
 what names that are gone become ([layout §7](layout.md#7-zeroing-and-what-migrations-derive)).
 What they held goes along. `shelf from deck()` says that it goes: the name, and not what
@@ -507,6 +508,7 @@ name a struct that a `T?` or a name of an enum holds, where it stands. Other val
 are taken out as copies. Such a name ends at whatever may write an enum of that
 type, whichever index it has: an assignment, or a call that is given a writable
 place with one in it. Using it later is `E014`, and so is a call that is given both.
+So is an assignment through it whose value ends it.
 It lies in an array or behind a reference, since a tick keeps other fields as values.
 See [ABI §1](abi.md) for exports.
 

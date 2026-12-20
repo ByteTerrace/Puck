@@ -321,7 +321,7 @@ public sealed partial class Checker {
     /// <summary>Binds what a let or an assignment keeps. With an else after it, what it reaches is checked there and then, and the else leaves where it is not (spec/lang.md §11).</summary>
     Statement? Asking(Syntax s, Ty result, List<Variable> mine) {
         if (s.Child(SyntaxKind.Block) is { } block) {
-            failing = Otherwise(block, result);
+            failing = Otherwise(block, result, Right(s) is { } call && GivesState(call));
             ahead = [];
         } else {
             fallback = (s.Span.End, result);
@@ -336,10 +336,16 @@ public sealed partial class Checker {
 
     string Exit(Ty result) => loops > 0 ? "break" : showing || result == Ty.None ? "return" : $"return {Zero(result)}";
 
-    /// <summary>What an else does, which leaves.</summary>
-    Seq<Statement> Otherwise(Syntax block, Ty result) {
+    /// <summary>What a let or an assignment takes.</summary>
+    static Syntax? Right(Syntax s) => s.Nodes.Where(x => !IsType(x.Kind) && x.Kind is not (SyntaxKind.Block or SyntaxKind.Bindings)).Skip(s.Kind == SyntaxKind.Assign ? 1 : 0).Select(x => (Syntax?)x).LastOrDefault();
+
+    /// <summary>What an else does, which leaves. Where a call that was given <c>&amp;state</c> has no answer, it has run all the same.</summary>
+    Seq<Statement> Otherwise(Syntax block, Ty result, bool written = false) {
         var saved = flow;
         flow = flow.Clone();
+        if (written) {
+            FieldsEnd(flow);
+        }
         otherwises++;
         var otherwise = Statements(block, result);
         otherwises--;
@@ -565,6 +571,7 @@ public sealed partial class Checker {
         Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
+            alone = v.Span;
             value = Bind(v, type);
             if (type is not null) {
                 value = Coerce(value, type, v.Span);
@@ -668,6 +675,7 @@ public sealed partial class Checker {
             return null;
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
+        alone = right.Span;
         if (where is Where.Tick or Where.Migrate && RootOf(left) is { Kind: SyntaxKind.Name } root
             && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
             writing = root.Span;
@@ -813,6 +821,7 @@ public sealed partial class Checker {
         if (s.Nodes[0].Kind == SyntaxKind.Let) {
             return IfThere(s, result);
         }
+        alone = s.Nodes[0].Span;
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
         var before = flow;
         flow = before.Clone();
@@ -849,6 +858,9 @@ public sealed partial class Checker {
         bool Misses(Branch b) => b.Else is [var only] && ReferenceEquals(only, missing);
         (ahead, failing) = ([], new Statement[] { missing });
         var kept = Local(s.Nodes[0], mine);
+        if (Right(s.Nodes[0]) is { } call && GivesState(call)) {
+            FieldsEnd(whole);
+        }
         var steps = ahead;
         (ahead, failing) = (null, null);
         if (steps.OfType<Branch>().All(b => !Misses(b)) && kept is not null) {
@@ -1323,6 +1335,7 @@ public sealed partial class Checker {
             current.Node ??= "it writes memory";
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
+        alone = call.Span;
         var bound = Bind(call, null);
         if (bound is Invoke { Type: var answer, Callee: not Callee.Outside { External.Convention: not Convention.Puck } } && answer == Ty.Bool) {
             Error("T022", call.Span, $"'{call.Nodes[0].Text}' answers with a bool, and nothing asks it; ask, or write let _ = to pass over it", Stand(Span.At(call.Span.Start), "let _ = "));
