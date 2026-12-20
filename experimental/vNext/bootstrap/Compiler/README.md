@@ -11,8 +11,8 @@ or tick to see its [estimated time](../../spec/budget.md) and five costliest lin
 
 ## Playing one world
 
-`puckc run <path>` includes [std](../../src/std/README.md) automatically.
-Give it one world and its other modules. The default store is
+Give `puckc run <path>` one world and its modules. Every command finds the
+[standard modules](../../src/std/README.md) that they import by itself. The default store is
 `out/run/<world>`. Use `--out <dir>` to keep independent saves for worlds
 with the same name. See [the ferry](../../spec/author.md#change-speed-during-a-crossing)
 for live edits, starting over and playing a fixed number of ticks.
@@ -64,7 +64,7 @@ plus a RIP-relative displacement to find `Module.function loop n`.
 Line numbers would make comments change products.
 
 **Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
-across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the
+across all files and modules. A session caches syntax for current sources and the products used last, of 64 modules (or twice the
 current module count if larger). The managed heap stops at 512 MiB.
 
 ## What each pass assumes

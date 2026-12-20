@@ -158,7 +158,9 @@ public sealed class Trials {
 
     public IReadOnlyList<Diagnostic> Try(Compiled c) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
-        var all = c.Modules.Values.Where(m => m.Examples is not null).ToList();
+        // What the standard modules promise is tried where they are what is checked, and not again for each world that imports them.
+        var ours = c.Modules.Values.All(m => m.Symbol!.Source.Standard);
+        var all = c.Modules.Values.Where(m => m.Examples is not null && (ours || !m.Symbol!.Source.Standard)).ToList();
         // What a module has to try, where its text or what it reaches is new, and the code of that.
         var linked = all.AsParallel().Select(m => {
             var of = Hash(m.Examples!.Syntax.Text + string.Concat(ModuleProduct.Reach(m.Imports, c.Modules.GetValueOrDefault).Select(r => r.BuildKey.ToString())));
