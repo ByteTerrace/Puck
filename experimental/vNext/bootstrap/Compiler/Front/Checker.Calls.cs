@@ -1413,6 +1413,9 @@ public sealed partial class Checker {
                     return Sample(s, place, root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
                 }
                 if (p.Kind is not (SyntaxKind.Select or SyntaxKind.Element)) {
+                    if (p.Kind == SyntaxKind.Name && IsImport(p.Text) && doors.To(p.Text) is null) {
+                        return UnknownValue;  // the import is refused already
+                    }
                     return Bad("E007", place.Span, $"{name} takes a state field, a constant or a part of one, or a field less another; compute with what it gives", Stand(s.Span, "0"));
                 }
             }
