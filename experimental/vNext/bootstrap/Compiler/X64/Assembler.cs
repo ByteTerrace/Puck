@@ -67,6 +67,7 @@ public sealed class Assembler {
         }
         labels[l.Id] = code.Count;
         branchesBefore[l.Id] = branches.Count;
+        left = default;
     }
 
     /// <summary>Whether a label's place lies behind.</summary>
@@ -262,12 +263,31 @@ public sealed class Assembler {
 
     // ---- integer operations, 64-bit by default
 
-    public void Arith(Alu op, Gpr d, Gpr s, bool wide = true) => Op(0, wide, 0, (int)op << 3 | 3, (int)d, s);
-    public void Arith(Alu op, Gpr d, Mem s, bool wide = true) => Op(0, wide, 0, (int)op << 3 | 3, (int)d, s);
+    public void Arith(Alu op, Gpr d, Gpr s, bool wide = true) {
+        Op(0, wide, 0, (int)op << 3 | 3, (int)d, s);
+        Leaves(op, d, wide);
+    }
+
+    public void Arith(Alu op, Gpr d, Mem s, bool wide = true) {
+        Op(0, wide, 0, (int)op << 3 | 3, (int)d, s);
+        Leaves(op, d, wide);
+    }
 
     public void Arith(Alu op, Gpr d, int v, bool wide = true) {
         Op(0, wide, 0, Small(v) ? 0x83 : 0x81, (int)op, d);
         Immediate(v, Small(v));
+        Leaves(op, d, wide);
+    }
+
+    /// <summary>The register whose sign and whose being 0 the flags say, up to that place: what the last operation made.</summary>
+    (int Until, Gpr Of, bool Wide) left;
+    void Leaves(Alu op, Gpr d, bool wide) => left = op == Alu.Cmp ? default : (code.Count, d, wide);
+
+    /// <summary>Asks the flags for the sign of a register and for its being 0, and for nothing else: the operation that made it may have left both.</summary>
+    public void SignOf(Gpr d, bool wide = true) {
+        if (left != (code.Count, d, wide)) {
+            Test(d, d, wide);
+        }
     }
 
     /// <summary>A word of 1, 4 or 8 bytes in memory op= a constant, which an 8-byte one takes extended from 32 bits; a compare only reads it.</summary>
