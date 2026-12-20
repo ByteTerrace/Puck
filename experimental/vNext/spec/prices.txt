@@ -62,8 +62,8 @@ Chance.hash3 for 1 lanes         7.1                 7.1
 Chance.hash3 for 2 lanes         8.9                 8.9
 Chance.hash3 for 3 lanes         10.6                10.6
 Chance.hash3 for 4 lanes         18.3                18.3
-Cpu.features                     76.3                76.3
-Cpu.lacks                        143.4               143.4
+Cpu.features                     76.9                76.9
+Cpu.lacks                        144.0               144.0
 Headings.about for unit64        14.3                14.3
 Headings.between for fixed64     42.0                77.7
 Headings.inverse for unit64      0.6                 0.6
@@ -73,11 +73,11 @@ Identities.before                22.6                22.6
 Identities.begin_checkpoint      3.4                 3.4
 Identities.begin_recording       3.4                 3.4
 Identities.family                19.7                19.7
-Identities.is_checkpoint         1078.0 + 712.0 each  1078.0 + 712.0 each
+Identities.is_checkpoint         1186.6 + 709.1 each  1186.6 + 709.1 each
 Identities.is_recording          4.3                 4.3
-Identities.is_recording_of       1078.0 + 712.0 each  1078.0 + 712.0 each
-Identities.is_world              2144.6 + 1424.0 each  2144.6 + 1424.0 each
-Identities.world                 2137.1 + 1424.0 each  2137.1 + 1424.0 each
+Identities.is_recording_of       1186.6 + 709.1 each  1186.6 + 709.1 each
+Identities.is_world              2396.3 + 1418.2 each  2396.3 + 1418.2 each
+Identities.world                 2388.9 + 1418.2 each  2388.9 + 1418.2 each
 Noise.slope for fixed64          22.9                22.9
 Noise.slope3 for fixed64         54.0                54.0
 Noise.value for fixed64          21.1                21.1
@@ -117,10 +117,10 @@ Rotations.turn                   24.0                24.0
 Sha256.begin                     2.9                 2.9
 Sha256.by_instruction            9.7 + 36.9 each     9.7 + 36.9 each
 Sha256.by_word                   14.3 + 230.7 each   14.3 + 230.7 each
-Sha256.compress                  20.0 + 239.1 each   20.0 + 239.1 each
-Sha256.finish                    356.9 + 237.3 each  356.9 + 237.3 each
-Sha256.hash                      709.1 + 474.7 each  709.1 + 474.7 each
-Sha256.update                    352.9 + 237.3 each  352.9 + 237.3 each
+Sha256.compress                  60.9 + 230.7 each   60.9 + 230.7 each
+Sha256.finish                    370.0 + 236.4 each  370.0 + 236.4 each
+Sha256.hash                      735.4 + 472.7 each  735.4 + 472.7 each
+Sha256.update                    366.0 + 236.4 each  366.0 + 236.4 each
 Sha384.begin                     2.9                 2.9
 Sha384.finish                    364.0 + 301.5 each  364.0 + 301.5 each
 Sha384.hash                      708.6 + 610.2 each  708.6 + 610.2 each
