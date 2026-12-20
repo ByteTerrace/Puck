@@ -232,7 +232,7 @@ public sealed partial class Checker {
                 && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
                 ? Insert(lastCall.Span.Start, "return ")
                 : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(f.Result)} ");
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' must return {f.Result} on every path", fix);
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"{FunctionSymbol.Said(f.Name)} must return {f.Result} on every path", fix);
         }
         foreach (var p in f.Parameters) {
             Retire(p);
@@ -451,7 +451,7 @@ public sealed partial class Checker {
         if (everies.TryGetValue(name, out var several)) {
             static (Ty[], Ty) Head(FunctionSymbol f) => ([.. f.Parameters.SkipLast(1).Select(p => p.Type)], f.Result);
             if (several.Count == 0 || !Counted(call, "every", several.First().Value.Parameters.Count - 1)
-                || Found(call, "every", generics[name].Group, several.ToDictionary(e => e.Key, e => Head(e.Value)), several.First().Value.Syntax, null) is not { } kind) {
+                || Found(call, "every", generics[name].Type, several.ToDictionary(e => e.Key, e => Head(e.Value)), null) is not { } kind) {
                 return null;
             }
             f = several[kind];
