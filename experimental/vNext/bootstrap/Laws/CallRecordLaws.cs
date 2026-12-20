@@ -132,6 +132,9 @@ public static unsafe partial class NodeLaws {
             var product = node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"));
             var ordinal = (uint)node.Modules["Scheduler"].Interface.Exports.ToList().FindIndex(e => e.Name == "run");
             var noted = recording.Noted;
+            // The arguments that every call site in the node's code writes as a constant.
+            var written = CallRecords.Written(node.Modules.Values.Select(m => m.Pir!), n => n.IndexOf('.') is > 0 and var dot && node.Modules.TryGetValue(n[..dot], out var m)
+                && m.Pir!.Functions.FirstOrDefault(f => f.Name == n[(dot + 1)..]) is { } f ? (m.Pir!, f) : null);
             foreach (var (name, made) in worlds) {
                 new Span<byte>(ring, CallRecords.Recording.Bytes).Clear();
                 using var store = new StoreDirectory();
@@ -150,7 +153,7 @@ public static unsafe partial class NodeLaws {
                     host.Start(new Boot(BootReason.Fresh, ordinal, 1, Release, product.Plan.Hash, new[] { new BootWorld(of, world.Plan.Hash, default) }));
                     Assert.Equal(0u, host.Finish(), $"{name}: the recording node's exit code");
                 }
-                parts.Add((name, Read(ring, noted, ran)));
+                parts.Add((name, Read(ring, noted, ran, written)));
             }
             return parts;
         } finally {
@@ -159,22 +162,22 @@ public static unsafe partial class NodeLaws {
     }
 
     // Reads a ring back: the last slots' arguments, by function, and each function's count of every call, the ring's slots or not.
-    static CallRecords.Part Read(byte* ring, IReadOnlyList<CallRecords.Recording.Noting> noted, ulong ticks) {
+    static CallRecords.Part Read(byte* ring, IReadOnlyList<CallRecords.Recording.Noting> noted, ulong ticks, IReadOnlyDictionary<string, IReadOnlyList<string>> written) {
         var total = *(ulong*)ring;
         var tally = new CallRecords.Tally();
         var seen = new ulong[noted.Count];
         for (var k = total - Math.Min(total, (ulong)CallRecords.Recording.Slots); k < total; k++) {
-            var slot = ring + (CallRecords.Recording.Bytes - CallRecords.Recording.Slots * 64) + (long)(k & (CallRecords.Recording.Slots - 1)) * 64;
+            var slot = ring + (CallRecords.Recording.Bytes - CallRecords.Recording.Slots * CallRecords.Recording.Slot) + (long)(k & (CallRecords.Recording.Slots - 1)) * CallRecords.Recording.Slot;
             var id = *(uint*)slot;
             var one = noted[(int)id];
             tally.Add(one.Name, one.Names, string.Join(", ", one.Slots.Select(p => Lanes(p.Item.Type, slot + p.Offset))));
             seen[id]++;
         }
-        var part = tally.Part(CallRecords.ByNode, ticks);
+        var part = tally.Part(CallRecords.ByNode, ticks, written);
         // A function whose calls the ring no longer holds at all is still listed, its calls counted as other.
         var listed = part.Functions.Select(c => c.Function).ToHashSet(StringComparer.Ordinal);
         var gone = Enumerable.Range(0, noted.Count).Where(i => *(ulong*)(ring + 8 + 8 * i) > 0 && !listed.Contains(noted[i].Name)).GroupBy(i => noted[i].Name)
-            .Select(g => new CallRecords.Calls(g.Key, 0, noted[g.First()].Names, [], 0));
+            .Select(g => new CallRecords.Calls(g.Key, 0, noted[g.First()].Names, [], 0) { Written = written.GetValueOrDefault(g.Key) ?? [] });
         // Calls that the ring no longer holds are counted with the rest.
         return part with {
             Functions = [.. part.Functions.Concat(gone).OrderBy(c => c.Function, StringComparer.Ordinal).Select(c => {

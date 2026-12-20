@@ -68,6 +68,12 @@ sum over a tick beside the mean of a call. One command refreshes every record:
 dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 ```
 
+Beside each exported function that a record shows a world calling, `puckc prices`
+adds a line `... by the worlds`: the recorded calls, run through the function as
+its module compiles it alone, give its shares. A record also names the arguments
+that every call site writes as a constant; the line then gives the price with them
+written in as well, as each caller's copy has them, weighed by the calls.
+
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates
 the file with `puckc prices --keep`. See [best.txt](best.txt) for comparisons.

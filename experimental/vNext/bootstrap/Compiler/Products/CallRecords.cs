@@ -26,7 +26,10 @@ public static class CallRecords {
     public const string ByNode = "NodeHost, running the native node";
 
     /// <summary>The calls of one function: how many, with its arguments named and the most common tuples of their values.</summary>
-    public sealed record Calls(string Function, ulong Count, IReadOnlyList<string> Names, IReadOnlyList<(string Values, ulong Count)> Tuples, ulong Other);
+    public sealed record Calls(string Function, ulong Count, IReadOnlyList<string> Names, IReadOnlyList<(string Values, ulong Count)> Tuples, ulong Other) {
+        /// <summary>The arguments that every call site in the run's code writes as a constant, which the callers' copies have compiled in.</summary>
+        public IReadOnlyList<string> Written { get; init; } = [];
+    }
 
     /// <summary>The calls that one way of running a world recorded.</summary>
     public sealed record Part(string How, ulong Ticks, IReadOnlyList<Calls> Functions);
@@ -43,7 +46,7 @@ public static class CallRecords {
                     s.Append($"by {part.How}, {part.Ticks} ticks\n");
                     foreach (var f in part.Functions) {
                         var rate = ((double)f.Count / Math.Max(part.Ticks, 1)).ToString("0.00", CultureInfo.InvariantCulture);
-                        s.Append($"{f.Function} {rate} a tick ({string.Join(", ", f.Names)})\n");
+                        s.Append($"{f.Function} {rate} a tick ({string.Join(", ", f.Names)}){(f.Written.Count > 0 ? " written " + string.Join(", ", f.Written) : "")}\n");
                         foreach (var (values, count) in f.Tuples) s.Append($"  {values} × {count}\n");
                         if (f.Other > 0) s.Append($"  other × {f.Other}\n");
                     }
@@ -57,9 +60,9 @@ public static class CallRecords {
             var parts = new List<Part>();
             List<Calls>? functions = null;
             var (how, ticks) = ("", 0UL);
-            (string Name, List<string> Names, List<(string, ulong)> Tuples, ulong Other)? one = null;
+            (string Name, List<string> Names, List<(string, ulong)> Tuples, ulong Other, List<string> Written)? one = null;
             void Close() {
-                if (one is { } f) functions!.Add(new(f.Name, (ulong)f.Tuples.Sum(t => (decimal)t.Item2) + f.Other, f.Names, f.Tuples, f.Other));
+                if (one is { } f) functions!.Add(new(f.Name, (ulong)f.Tuples.Sum(t => (decimal)t.Item2) + f.Other, f.Names, f.Tuples, f.Other) { Written = f.Written });
                 one = null;
             }
             void End() {
@@ -84,8 +87,10 @@ public static class CallRecords {
                 } else {
                     Close();
                     var open = line.IndexOf(" (", StringComparison.Ordinal);
-                    var names = line[(open + 2)..^1];
-                    one = (line[..line.IndexOf(' ')], names.Length == 0 ? [] : [.. names.Split(", ")], [], 0);
+                    var close = line.IndexOf(')', open);
+                    var names = line[(open + 2)..close];
+                    var written = line[(close + 1)..].StartsWith(" written ", StringComparison.Ordinal) ? line[(close + 10)..].Split(", ").ToList() : [];
+                    one = (line[..line.IndexOf(' ')], names.Length == 0 ? [] : [.. names.Split(", ")], [], 0, written);
                 }
             }
             End();
@@ -103,13 +108,14 @@ public static class CallRecords {
 
     /// <summary>
     /// What a record keeps of a call of <paramref name="f"/>, in order: each parameter that is not a pointer (a view by its length), then for each
-    /// parameter that refers to memory, each value the function reads through it, in the order of the offsets: loads from it, from pointers offset from
+    /// parameter that refers to memory, each value the function reads through it, in the order of the offsets, so that a slot that runs out of room
+    /// keeps the arguments themselves: loads from it, from pointers offset from
     /// it, and from the same parameter of each function in <paramref name="m"/> that it is passed to. A pointer read there and followed by a length
     /// eight bytes on is a view, named by its length; a pointer is not kept.
     /// </summary>
     public static IReadOnlyList<Item> Shape(Module m, Function f) {
         var ps = f.Params;
-        var items = new List<Item>();
+        var (items, through) = (new List<Item>(), new List<Item>());
         var functions = m.Functions.ToDictionary(g => g.Name, StringComparer.Ordinal);
         for (var i = 0; i < ps.Count; i++) {
             var p = ps[i];
@@ -123,7 +129,7 @@ public static class CallRecords {
             Walk(f, p, 0, 0);
             foreach (var (at, t) in reads) {
                 var view = t == PType.Of(Kind.U64) && reads.TryGetValue(at - 8, out var before) && before.Kind == Kind.Ptr;
-                items.Add(new(view ? $"{p.Name}[{at - 8}].length" : $"{p.Name}[{at}]", i, at, t));
+                through.Add(new(view ? $"{p.Name}[{at - 8}].length" : $"{p.Name}[{at}]", i, at, t));
             }
 
             void Walk(Function g, Value v, int past, int depth) {
@@ -144,7 +150,7 @@ public static class CallRecords {
                 }
             }
         }
-        return items;
+        return [.. items, .. through];
     }
 
     /// <summary>Names and values of what a record keeps of a call (<see cref="Shape"/>); reading through a reference needs the memory the call sees.</summary>
@@ -170,16 +176,18 @@ public static class CallRecords {
         public const int Most = Counts / 8 - 1;
         /// <summary>Slots in the ring. A run that makes more calls keeps the last ones, and the counts keep them all.</summary>
         public const int Slots = 1 << 17;
-        /// <summary>Bytes of the ring: the counts, then the slots of 64 bytes.</summary>
-        public const int Bytes = Counts + Slots * 64;
-        const string Slot = "record'slot";
+        /// <summary>Bytes of a slot: the function's number, then what is kept of its call.</summary>
+        public const int Slot = 128;
+        /// <summary>Bytes of the ring: the counts, then the slots.</summary>
+        public const int Bytes = Counts + Slots * Slot;
+        const string Taking = "record'slot";
         const string Helper = """
             raw module Ring
 
             export fn slot(at: u64 in 0..=0x7FFFFFFFFFFF, id: u32 in 0..2047) -> ptr {
               add(u64, ptr(at + 8 + u64(id) * 8), 1)
               let n = add(u64, ptr(at), 1)
-              let s = ptr(at + 16384 + (n & 131071) * 64)
+              let s = ptr(at + 16384 + (n & 131071) * 128)
               store(u32, s, id)
               return s
             }
@@ -201,17 +209,17 @@ public static class CallRecords {
         public Recording(ulong at, Func<string, bool> recorded) {
             (At, Recorded) = (at, recorded);
             var made = new Session().Compile([new Source("ring.puck", Helper)], false);
-            slot = made.Modules["Ring"].Pir!.Functions.First(f => f.Name == "slot") with { Name = Slot };
+            slot = made.Modules["Ring"].Pir!.Functions.First(f => f.Name == "slot") with { Name = Taking };
         }
 
-        /// <summary>Where each kept item of a call of <paramref name="f"/> lies in a slot: at its natural alignment from byte 8, as many as 56 bytes hold.</summary>
+        /// <summary>Where each kept item of a call of <paramref name="f"/> lies in a slot: at its natural alignment from byte 8, as many as the slot holds.</summary>
         public static List<(Item Item, int Offset)> Laid(Module m, Function f) {
             var (laid, offset) = (new List<(Item, int)>(), 8);
             foreach (var item in Shape(m, f).Where(i => i.Kept)) {
                 var size = item.Type.Kind.Size * item.Type.Lanes;
                 var align = Math.Min(size, 8);
                 offset = (offset + align - 1) / align * align;
-                if (offset + size > 64) break;
+                if (offset + size > Slot) break;
                 laid.Add((item, offset));
                 offset += size;
             }
@@ -249,7 +257,7 @@ public static class CallRecords {
                 Require.That(id < Most, "REC02", $"A recording build notes at most {Most} functions");
                 any = true;
                 var (at, number, into) = (new Value("record'at", new PType(Kind.U64)), new Value("record'id", new PType(Kind.U32)), new Value("record'into", new PType(Kind.Ptr)));
-                List<Instr> note = [new Const(at, new UInt128[] { At }), new Const(number, new UInt128[] { (UInt128)id }), new Puck.Pir.Call(new[] { into }, Slot, new[] { at, number })];
+                List<Instr> note = [new Const(at, new UInt128[] { At }), new Const(number, new UInt128[] { (UInt128)id }), new Puck.Pir.Call(new[] { into }, Taking, new[] { at, number })];
                 foreach (var ((item, offset), k) in laid.Select((l, k) => (l, k))) {
                     var given = f.Params[item.Param];
                     if (item.Through is { } past) {
@@ -265,6 +273,55 @@ public static class CallRecords {
         }
     }
 
+    /// <summary>
+    /// The arguments of each called function that every call site in <paramref name="callers"/> writes as a constant, by the names a record keeps them
+    /// by: an argument the callers' code passes as a constant is compiled into each caller's copy. Only arguments that are not pointers or lengths count.
+    /// </summary>
+    public static Dictionary<string, IReadOnlyList<string>> Written(IEnumerable<Module> callers, Func<string, (Module Module, Function Function)?> find) {
+        var sites = new Dictionary<string, (int Calls, int[] Constant)>(StringComparer.Ordinal);
+        foreach (var m in callers) {
+            foreach (var g in m.Functions) {
+                var constants = Rewrite.All(g.Body).OfType<Const>().Select(c => c.Result).ToHashSet();
+                foreach (var c in Rewrite.All(g.Body).OfType<Puck.Pir.Call>()) {
+                    var name = c.Callee.Contains('.') ? c.Callee : m.Name + "." + c.Callee;
+                    (int Calls, int[] Constant) s = sites.TryGetValue(name, out var had) ? had : (0, new int[c.Args.Count]);
+                    if (s.Constant.Length != c.Args.Count) continue;
+                    for (var k = 0; k < c.Args.Count; k++) if (constants.Contains(c.Args[k])) s.Constant[k]++;
+                    sites[name] = (s.Calls + 1, s.Constant);
+                }
+            }
+        }
+        var written = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var (name, (calls, constant)) in sites) {
+            if (find(name) is not var (m, f)) continue;
+            var names = Shape(m, f).Where(i => i.Kept && i.Through is null && !i.Name.EndsWith(".length", StringComparison.Ordinal) && i.Param < constant.Length && constant[i.Param] == calls)
+                .Select(i => i.Name).ToList();
+            if (names.Count > 0) written[name] = names;
+        }
+        return written;
+    }
+
+    /// <summary>The calls of each function in every world's record under <paramref name="home"/>, both parts together: its names, its tuples summed, its
+    /// calls, and how many worlds call it.</summary>
+    public static Dictionary<string, (IReadOnlyList<string> Names, List<(string Values, ulong Count)> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written)> Pooled(string home) {
+        var pooled = new Dictionary<string, (IReadOnlyList<string> Names, Dictionary<string, ulong> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written)>(StringComparer.Ordinal);
+        var folder = Path.Combine(home, Folder);
+        if (!Directory.Exists(folder)) return [];
+        foreach (var file in Directory.GetFiles(folder, "*.txt").Order(StringComparer.Ordinal)) {
+            var record = Record.Parse(File.ReadAllText(file));
+            // A world's ticks count once for a function, whichever parts of its record call it.
+            var ticked = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var part in record.Parts) {
+                foreach (var c in part.Functions) {
+                    if (!pooled.TryGetValue(c.Function, out var one)) pooled[c.Function] = one = (c.Names, new(StringComparer.Ordinal), 0, 0, c.Written);
+                    foreach (var (values, count) in c.Tuples) one.Tuples[values] = one.Tuples.GetValueOrDefault(values) + count;
+                    pooled[c.Function] = one with { Calls = one.Calls + c.Count, Ticks = one.Ticks + (ticked.Add(c.Function) ? part.Ticks : 0) };
+                }
+            }
+        }
+        return pooled.ToDictionary(p => p.Key, p => (p.Value.Names, p.Value.Tuples.Select(t => (t.Key, t.Value)).ToList(), p.Value.Calls, p.Value.Ticks, p.Value.Written), StringComparer.Ordinal);
+    }
+
     /// <summary>Counts calls by function and argument tuple, as a run makes them.</summary>
     public sealed class Tally {
         readonly Dictionary<string, (string[] Names, Dictionary<string, ulong> Tuples)> calls = new(StringComparer.Ordinal);
@@ -274,11 +331,11 @@ public static class CallRecords {
             one.Tuples[values] = one.Tuples.GetValueOrDefault(values) + 1;
         }
 
-        public Part Part(string how, ulong ticks) => new(how, ticks, [.. calls.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => {
+        public Part Part(string how, ulong ticks, IReadOnlyDictionary<string, IReadOnlyList<string>>? written = null) => new(how, ticks, [.. calls.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => {
             var ordered = c.Value.Tuples.OrderByDescending(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal).ToList();
             var kept = ordered.Take(Kept).Select(t => (t.Key, t.Value)).ToList();
             var other = ordered.Skip(Kept).Aggregate(0UL, (s, t) => s + t.Value);
-            return new Calls(c.Key, kept.Aggregate(0UL, (s, t) => s + t.Value) + other, c.Value.Names, kept, other);
+            return new Calls(c.Key, kept.Aggregate(0UL, (s, t) => s + t.Value) + other, c.Value.Names, kept, other) { Written = written?.GetValueOrDefault(c.Key) ?? [] };
         })]);
     }
 
@@ -296,6 +353,7 @@ public static class CallRecords {
         arena.CopyTo(memory, 0);
         var standard = modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
         var tally = new Tally();
+        var written = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         var steps = new List<(Interpreter Run, int Self, int Env, bool Begins)>();
         var at = envs;
         foreach (var b in code) {
@@ -304,6 +362,7 @@ public static class CallRecords {
             var roots = m.Pir!.Functions.Where(f => f.Name is "tick" or "begin").Select(f => f.Name).ToList();
             var linked = Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir);
             var callees = linked.Functions.ToDictionary(f => f.Name, f => Reducer(linked, f), StringComparer.Ordinal);
+            foreach (var (name, names) in Written([linked], n => linked.Functions.FirstOrDefault(f => f.Name == n) is { } f ? (linked, f) : null)) written.TryAdd(name, names);
             Interpreter? run = null;
             run = new Interpreter(linked, memory) {
                 MemoryBase = Base,
@@ -334,6 +393,6 @@ public static class CallRecords {
                 s.Run.Call("tick", [[s.Self], [s.Env]]);
             }
         }
-        return tally.Part(ByInterpreter, ticks);
+        return tally.Part(ByInterpreter, ticks, written);
     }
 }
