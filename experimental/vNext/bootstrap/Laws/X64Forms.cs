@@ -5,21 +5,22 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Every form an instruction has in CPU code: each operation, mode, scalar kind, number of lanes, broadcast and conversion that the verifier
-// takes, found by asking it, with its operands in registers and with either a constant; a compare as a value and as the branch it is held back
-// for. Each is a function over memory, run as emitted code and by the reference interpreter on operands at and around the edges of its types.
-// The random programs (X64Programs) test how instructions lie together; this says that none was left out.
+// Differential test for individual CPU PIR instruction forms accepted by Verifier.
+// Generator: enumerates every operation, mode, scalar kind, lane count, broadcast, and conversion with all-register
+// and per-operand constant variants (12 edge-weighted cases each). Judge: PIR Interpreter versus native x86-64 code.
+// Excludes ptr, float16, crossed-bound clamp (FIX04), memory/atomics, and multi-instruction control flow.
+// X64Programs covers instruction combinations; this file verifies every individual form.
 public static unsafe class X64Forms {
     const int Place = 64, Result = 3 * Place, Bytes = 4 * Place;
 
-    // An instruction %r = ... over operands x, y, z. Fit is what a proof would have to say of them.
+    // Instruction template %r = ... over operands x, y, z; Fit specifies required preconditions.
     sealed record Form(string Name, string Line, PType Type, PType[] Operands, Fit Fit) {
-        // The operand written as a constant, or -1.
+        // Operand index emitted as a constant, or -1 for all registers.
         public int Fixed { get; init; } = -1;
         public bool Branches { get; init; }
     }
 
-    // What the operands must be for the instruction to have a meaning: anything, or what the front end would prove.
+    // Precondition category required by the verifier or front end for the instruction.
     enum Fit { Any, Exact, Divisor, Count, Twin, Whole }
 
     static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16)).Select(PType.Of)];
@@ -86,7 +87,7 @@ public static unsafe class X64Forms {
 
     static string Spelled(PType e, BigInteger v) => Literals.Print(e, Literals.Bits(e, v));
 
-    // The line that proves an operand, read as %x0, what its instruction asks for; null where it asks for nothing.
+    // Returns the prove line for operand %x0/%y0/%z0, or null if no proof is required.
     static string? Proof(Form f, int operand) {
         var (name, e) = ("xyz"[operand], f.Operands[operand].Element);
         if (f.Fit == Fit.Divisor) {
@@ -98,7 +99,7 @@ public static unsafe class X64Forms {
 
     static readonly BigInteger[] Near = [0, 1, 2, 3, 7, 10, 255, 256, 32767, 65535, 65536];
 
-    // A value of a scalar type: an end, one a little inside it, a small one, a power of two or beside it, or any.
+    // Samples a scalar value near type bounds, small constants, powers of two, or randomly.
     static BigInteger Any(Random rng, PType e) {
         var (low, high) = Limits(e);
         var v = rng.Next(6) switch {
@@ -115,7 +116,7 @@ public static unsafe class X64Forms {
         return rng.Next(3) switch { 0 => low, 1 => high, _ => low + (((new BigInteger(rng.NextInt64()) << 64) + rng.NextInt64()) % width) };
     }
 
-    // The last operand that gives the instruction an exact result in its type, at the ends of what does as often as not.
+    // Samples the second operand so the operation produces an exact result without overflowing the type.
     static BigInteger Exactly(Random rng, Arith op, PType e, BigInteger a) {
         var (low, high) = Limits(e);
         static BigInteger Down(BigInteger n, BigInteger d) => BigInteger.DivRem(n, d, out var r) is var q && r.Sign * d.Sign < 0 ? q - 1 : q;
@@ -135,7 +136,7 @@ public static unsafe class X64Forms {
         var first = Lanes(f.Operands[0], _ => f.Fit switch {
             Fit.Twin => BigInteger.Max(Any(rng, f.Operands[0].Element), Limits(f.Operands[0].Element).Low + 1),
             Fit.Divisor when f.Operands[0].IsInt && f.Operands[0].IsSigned => BigInteger.Max(Any(rng, f.Operands[0].Element), Limits(f.Operands[0].Element).Low + 1),
-            // A whole number the result's type holds, and the fractions around it.
+            // Integer values representable by the target type, plus nearby fractional values.
             Fit.Whole => Limits(f.Type.Element) is var (low, high) && Limits(f.Operands[0].Element) is var (least, most) ? From(rng, BigInteger.Max(least, low * 65536), BigInteger.Min(most, (high * 65536) + 32767)) : 0,
             _ => Any(rng, f.Operands[0].Element),
         });
@@ -145,12 +146,12 @@ public static unsafe class X64Forms {
                 case Fit.Divisor: return Any(rng, e) is var d && d.IsZero ? 1 : d;
                 case Fit.Count: return From(rng, 0, e.Width - 1);
                 case Fit.Exact: return BigInteger.Zero;
-                default: return rng.Next(4) == 0 && f.Operands[0].Element == e ? first[first.Length == 1 ? 0 : k % first.Length] : Any(rng, e);  // equal operands, for the compares
+                default: return rng.Next(4) == 0 && f.Operands[0].Element == e ? first[first.Length == 1 ? 0 : k % first.Length] : Any(rng, e);  // duplicate operands for comparisons
             }
         })).ToArray();
         if (f.Fit == Fit.Exact) {
             var op = Enum.Parse<Arith>(f.Line[..3], true);
-            // One scalar serves every lane, so the other side is chosen against it; a sum's and a product's sides may change places, a difference's may not.
+            // Match operand lengths when one side broadcasts a scalar; sub is not commutative.
             if (rest[0].Length >= first.Length) {
                 var b = f.Operands[0].Lanes == f.Operands[1].Lanes || op != Arith.Sub ? first : [Any(rng, f.Operands[0].Element)];
                 first = b;
@@ -173,9 +174,9 @@ public static unsafe class X64Forms {
         1 => rng.Next(-1000, 1000) / 8f,
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
-    // The forms that stand, each with no constant and with each operand as one.
+    // Verifier-accepted forms, expanded below into all-register and per-operand constant variants.
     static readonly Lazy<List<Form>> Standing = new(() => {
-        // What no scalar of a kind has, no vector of it has either, which spares the verifier most of its refusals.
+        // Skip vector forms when the matching scalar form is already rejected.
         var none = new HashSet<string>(StringComparer.Ordinal);
         var stands = new List<Form>();
         foreach (var f in All()) {
@@ -229,13 +230,13 @@ public static unsafe class X64Forms {
 
     public static void Forms() => Run(11, 12);
 
-    // Every form, with fresh operands from the seed.
+    // Runs every accepted form and constant variant with operands drawn from seed.
     public static void Run(int seed, int cases) {
         var rng = new Random(seed);
         var forms = Standing.Value.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
         var shown = 0;
         foreach (var some in forms.Chunk(512)) {
-            // There is no literal for a NaN (spec/pir.md §3).
+            // PIR has no NaN literal (spec/pir.md §3).
             var constants = some.Select(f => Values(rng, f).Select((v, i) => f.Operands[i].IsFloat ? [.. v.Select(b => float.IsNaN(BitConverter.UInt32BitsToSingle((uint)b)) ? 0 : b)] : v).ToArray()).ToArray();
             var text = new StringBuilder("module forms\n");
             for (var i = 0; i < some.Length; i++) text.Append(Function(some[i], i, constants[i]));
@@ -248,7 +249,7 @@ public static unsafe class X64Forms {
                     var v = Values(rng, f);
                     if (f.Fixed >= 0) {
                         if (f.Fit == Fit.Exact) {
-                            v = constants[i];  // what is exact beside this constant was chosen with it
+                            v = constants[i];  // keep exact-fit operand pair chosen with this constant
                         }
                         v[f.Fixed] = constants[i][f.Fixed];
                     }
@@ -259,7 +260,7 @@ public static unsafe class X64Forms {
                     try {
                         new Interpreter(module, memory).Call($"f{i}", [0]);
                     } catch (Refusal r) when (r.Code == "FIX04") {
-                        continue;  // clamp's bounds crossed: fixed has no answer, and the front end proves them in order
+                        continue;  // crossed clamp bounds; fixed-point has no result and front end enforces order
                     } catch (Refusal r) {
                         throw new LawFailure($"{Case()}: the interpreter refuses it: {r.Message}");
                     }
@@ -271,11 +272,11 @@ public static unsafe class X64Forms {
                     var got = Read(machine, f.Type);
                     for (var k = 0; k < want.Length; k++) {
                         var same = want[k] == got[k] || (f.Type.IsFloat && float.IsNaN(BitConverter.UInt32BitsToSingle((uint)want[k])) && float.IsNaN(BitConverter.UInt32BitsToSingle((uint)got[k])));
-                        Assert.True(same, $"{Case()}: lane {k} is {want[k]}, and the code gives {got[k]}");
+                        Assert.True(same, $"{Case()}: lane {k} expected {want[k]}, got native {got[k]}");
                     }
                 }
             }
         }
-        Console.WriteLine($"x86/forms: {Standing.Value.Count} forms, {forms.Count} with their constants, {shown} cases of seed {seed}");
+        Console.WriteLine($"x86/forms: {Standing.Value.Count} forms ({forms.Count} with constant variants), {shown} cases (seed {seed})");
     }
 }

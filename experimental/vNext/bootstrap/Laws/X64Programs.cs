@@ -5,26 +5,25 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Random programs, run by the reference interpreter and as emitted code over the same memory (differential testing,
-// McKeeman 1998): structured control, calls, tables, vectors in lanes and in one register, more values alive than there are
-// registers; and, in the half that is node code, floats beside the rest, buffers of a byte to several pages, read and written in
-// place and by the functions they are given to, addresses by index, words that threads share, memory in the other byte order and calls
-// through an address. A quarter is the shapes a back end makes something of (Generator.Shape). Each program runs once as it is
-// and once with every call watched for a register it loses.
+// Differential test for random PIR modules (McKeeman 1998).
+// Generator: builds 200 modules (half sim/pure, half node with float32, stack buffers, atomics, bswap, and callptr);
+// a quarter of instructions target optimizer patterns (Generator.Shape). Judge: PIR Interpreter versus un-inlined,
+// inlined, and callee-saved register-checked (Native.Watched) x86-64 code over 4 states, plus Untouched page guards;
+// failures shrink via Reduce (Zeller & Hildebrandt 2002). Excludes multi-module linking, external OS calls, unit64, and float16.
 public static class X64Programs {
     sealed class Generator(Random rng) {
         static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed64", "fixed32", "bool", "fixed64x2", "i32x3", "i128x2", "u32x4", "u32x4", "u64x4", "u64x4"];
-        // Simulation has no floats.
+        // Simulation forbids floats.
         static readonly string[] Floats = ["float32", "float32", "float32x2"];
         static readonly string[] Tables = ["i8", "u16", "i32", "u64", "i128", "fixed64", "fixed32", "bool", "u32"];
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
-        // What was computed and may be computed again, and the greatest value of each counter; both where they are visible.
+        // Previously emitted expressions (for CSE) and visible loop counters with their upper bounds.
         readonly List<(string Type, string Text)> written = [];
         readonly List<(string Name, string Type, int Most)> counters = [];
         int next, depth, budget;
-        // Whether the program is node code, and whether the function being written has %self.
+        // True for node-effect modules; memory is true when %self is in scope.
         readonly bool node = rng.Next(2) == 0;
         bool memory;
         readonly HashSet<string> used = [];
@@ -51,7 +50,7 @@ public static class X64Programs {
                 _ => Kinds.Named(type)!.Value is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Kinds.Named(type)!.Value), Int.MaxOf(Kinds.Named(type)!.Value)).ToString(),
             };
         }
-        // A buffer's type here is its size, "stack72"; PIR sees an address.
+        // Encode stack buffer size in the generator type name ("stack72"); PIR uses ptr.
         static int Buffer(string type) => type.StartsWith("stack", StringComparison.Ordinal) ? int.Parse(type[5..]) : 0;
         static string Spelled(string type) => Buffer(type) > 0 ? "ptr" : type;
 
@@ -62,8 +61,7 @@ public static class X64Programs {
                 var large = scope.Where(v => Buffer(v.Type) >= least).ToList();
                 return large.Count > 0 ? large[rng.Next(large.Count)].Name : Def(type, $"stack {least}");
             }
-            // What nothing reads yet comes first, for a wrong value that nothing reads is never seen; and a constant serves one use, for an
-            // operation on two of them, or an if on one, tests little.
+            // Prefer unread values to expose bugs and avoid reusing constants that fold away.
             var have = scope.Where(v => v.Type == type).ToList();
             if (have.Count > 0 && rng.Next(12) != 0) {
                 var idle = have.Where(v => !used.Contains(v.Name)).ToList();
@@ -90,7 +88,7 @@ public static class X64Programs {
         static bool IsFloat(string t) => Element(t) == "float32";
         static bool IsScalar(string t) => t == Element(t) && Buffer(t) == 0;
 
-        // A value that memory may keep: a NaN's bits are the processor's own, so a float is first made sure to have none.
+        // Replace NaN with 1.0 before storing to memory because hardware NaN bit patterns vary.
         string Kept(string t) {
             var v = Value(t);
             if (t != "float32") return v;
@@ -98,16 +96,14 @@ public static class X64Programs {
             return Def(t, $"select %{ordered}, %{v}, %{Def(t, "const float32 1")}");
         }
 
-        // A u32 proved to be from 0 to most, one less than a power of two.
+        // Returns a u32 proved to lie in 0..=most (most = 2^k - 1).
         string Index(int most) {
             var low = Def("u32", $"and %{Value("u32")}, %{Def("u32", $"const u32 {most}")}");
             return Def("u32", $"prove %{low}, 0, {most}");
         }
 
-        // What code is mostly made of, and random operations seldom make: an address of a base, a scaled count and a constant; the same
-        // thing computed again; a word of memory that one operation takes, with a write in between that may be of the same place, and
-        // the result put back; constants that are powers of two or all ones; a loop that walks; two arms that read alike and their condition asked
-        // again; an arm that must never run, with memory that nothing may reach; and a number of few values, asked about near an end of them.
+        // Patterns targeting backend optimizations: scaled addressing, CSE, read-modify-write, power-of-two constants,
+        // counted loops, identical branches, dead-arm memory guards (Untouched), and bitfield/range comparisons.
         void Shape() {
             switch (rng.Next(17)) {
                 case 0 or 1: Address(); break;
@@ -131,7 +127,7 @@ public static class X64Programs {
             }
         }
 
-        // An address inside memory there is, its count made as the front end makes them; null where no memory is at hand.
+        // Computes an in-bounds address using a base buffer, scaled index, and offset; null if no buffer exists.
         string? Address() {
             var have = scope.Where(v => Buffer(v.Type) >= 16).ToList();
             if (have.Count == 0) return null;
@@ -150,13 +146,13 @@ public static class X64Programs {
             }
             switch (rng.Next(8)) {
                 case 6 when type is "u64" or "i64": {
-                    // Nothing, as the compiler can see and as it cannot: a count less itself, and one with no bits times any scale.
+                    // Zero offsets: self-subtraction and masked-zero shift.
                     var none = rng.Next(2) == 0 ? Def(type, $"sub.wrap %{count}, %{count}") : Def(type, $"shl %{Def(type, $"and %{count}, %{Def(type, $"const {type} 0")}")}, %{Def(type, $"const {type} {rng.Next(20, 63)}")}");
                     count = rng.Next(2) == 0 ? Def(type, $"add.wrap %{count}, %{none}") : none;
                     break;
                 }
                 case 0: {
-                    // Wraps past its type and back: only what is the width of an address may be carried past the wrap.
+                    // Wrap past type bounds and back; only pointer-width arithmetic preserves wrap across address lowering.
                     var t = Pick("u8", "u64", "i64");
                     var narrow = type == t ? count : Def(t, $"wrap {t}, %{count}");
                     var (least, by) = (Int.Signed(Kinds.Named(t)!.Value) ? Int.MinOf(Kinds.Named(t)!.Value) : Int.MaxOf(Kinds.Named(t)!.Value), rng.Next(1, 6));
@@ -171,7 +167,7 @@ public static class X64Programs {
                     break;
                 }
                 case 2 when Int.Signed(Kinds.Named(type)!.Value): {
-                    // Counts back from the last one.
+                    // Negative offset from the end of the buffer.
                     p = Def($"stack{room - most * stride}", $"offset %{p} + {most * stride}");
                     count = Def(type, $"sub %{count}, %{Def(type, $"const {type} {most}")}");
                     room -= most * stride;
@@ -186,7 +182,7 @@ public static class X64Programs {
             }
             var step = stride;
             if (type is "u64" or "i64" or "u32" && rng.Next(2) == 0) {
-                // As the source writes it: the count times the size, and an address that many bytes on.
+                // Multiply index by scale factor as lowered from source indexing.
                 step = stride % 4 == 0 && rng.Next(2) == 0 ? 4 : 1;
                 var by = stride / step;
                 count = BitOperations.IsPow2(by) && rng.Next(2) == 0
@@ -201,7 +197,7 @@ public static class X64Programs {
             return at;
         }
 
-        // How far apart two addresses are, as numbers: the one far from any memory, or made from a count and a scale of any size.
+        // Computes the wrapping byte difference between two derived addresses.
         void Distance() {
             var have = scope.Where(v => Buffer(v.Type) >= 16).ToList();
             if (have.Count == 0) return;
@@ -211,7 +207,7 @@ public static class X64Programs {
                 to = rng.Next(3) == 0 ? Def("address", $"offset %{to} + {rng.Next(int.MinValue, int.MaxValue)}")
                     : rng.Next(2) == 0 ? Def("address", $"offset %{to} + {rng.Next(-64, 64)}") : Def("address", $"index %{to}, %{Value(Pick("u8", "i32", "u32", "u64", "i64"))}, {Pick("1", "2", "3", "8", "24", "64", "4096")}");
             }
-            // Only the difference is any other code's: an address is not the same in two runs.
+            // Only the relative difference is run-independent; raw addresses vary across runs.
             var (x, y) = (Fresh(), Fresh());
             Line($"%{x} = convert u64, %{to}");
             Line($"%{y} = convert u64, %{from}");
@@ -219,12 +215,11 @@ public static class X64Programs {
             Line($"%{apart} = sub.wrap %{x}, %{y}");
             scope.Add((apart, "u64"));
         }
-        // How many times Ways was written.
+        // Count of Ways patterns emitted.
         public int Crossings { get; private set; }
 
-        // An address that is one thing on one way and another on the other, a buffer of the frame or one in a register, and steps on from it: near, past
-        // 2^30, where Compiler.Values no longer makes one of two, and to the ends of what a displacement holds. Often the if ends a
-        // loop's turn and says whether it goes on, so that what follows is selected once for each arm.
+        // Pointer merged from two branches (stack buffer or register) with offsets near/past 2^30 (outside
+        // Compiler.Values merging) and int32 limits, often driving loop exit selection.
         void Ways() {
             if (!node) return;
             Crossings++;
@@ -232,7 +227,7 @@ public static class X64Programs {
             var have = scope.Where(v => Buffer(v.Type) >= 64 && v.Name != buffer).Select(v => v.Name).ToList();
             var other = have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : Def("stack64", "stack 64");
             if (rng.Next(3) != 0) {
-                // In a register for certain: a count that is zero, though the compiler cannot know.
+                // Force into a register with an opaque zero index.
                 other = Def("stack64", $"index %{other}, %{Def("u64", $"and %{Value("u64")}, %{Def("u64", "const u64 0")}")}, 8");
             }
             var (one, two) = rng.Next(2) == 0 ? (buffer, other) : (other, buffer);
@@ -249,14 +244,14 @@ public static class X64Programs {
                 }
                 return (at, past);
             }
-            // Only how far apart two addresses are is any other code's.
+            // Store only the relative difference, which is independent of base address.
             void Apart(string far, string near) {
                 var (x, y) = (Fresh(), Fresh());
                 Line($"%{x} = convert u64, %{far}");
                 Line($"%{y} = convert u64, %{near}");
                 Line($"%{apart} = sub.wrap %{x}, %{y}");
                 scope.Add((apart, "u64"));
-                // Put where the law looks, or a wrong one is seldom seen.
+                // Store to observable memory so a miscompile is detected.
                 if (memory) {
                     Line($"store %{apart}, %self + {8 * rng.Next(64)}");
                 } else if (Place("u64") is { } to) {
@@ -268,7 +263,7 @@ public static class X64Programs {
                 var (far, past) = Steps();
                 Apart(far, from);
                 if (rng.Next(2) == 0) {
-                    // All the way back, to where there is memory.
+                    // Walk back into valid buffer memory before reading.
                     for (var left = (8 * rng.Next(8)) - past; left != 0;) {
                         var by = Math.Clamp(left, int.MinValue, int.MaxValue);
                         var next = Fresh();
@@ -279,7 +274,7 @@ public static class X64Programs {
                 }
                 return;
             }
-            // What follows the if is little, or the selector leaves it one: both addresses go out of the loop and are measured there.
+            // Both branch pointers leave the loop so the selector handles each merged path.
             var (last, begun, index) = (Fresh(), Fresh(), Fresh());
             Line($"%{last}, %{begun} = loop %{index} bound {rng.Next(1, 5)} carry(%{Fresh()}: ptr = %{one}, %{Fresh()}: ptr = %{one}) -> (ptr, ptr) {{");
             Nested(() => {
@@ -292,7 +287,7 @@ public static class X64Programs {
             Apart(last, begun);
         }
 
-        // A word of memory made wider, or taken as the bits of another, before one operation uses it: memory holds less than the operation reads.
+        // Loads a narrower integer from memory, widens it, and combines it in a wider operation.
         void Widened() {
             var (narrow, wide) = rng.Next(5) switch { 0 => ("u8", "u32"), 1 => ("i8", "i64"), 2 => ("u32", "u64"), 3 => ("i32", "i64"), _ => ("u16", "u64") };
             if (Place(narrow) is not { } at) return;
@@ -301,7 +296,7 @@ public static class X64Programs {
             if (rng.Next(2) == 0 && Place(wide) is { } to) Line($"store %{r}, %{to.Name} + {to.At}");
         }
 
-        // A place in memory for a value of this type, in few enough spots that two often overlap.
+        // Returns a small buffer offset chosen to create frequent aliasing.
         (string Name, int At)? Place(string t) {
             var have = scope.Where(v => Buffer(v.Type) >= Bytes(t)).ToList();
             if (have.Count == 0) return null;
@@ -350,7 +345,7 @@ public static class X64Programs {
             Def(t, op is "div" or "rem" || rng.Next(2) == 0 ? $"{op} %{Value(t)}, %{by}" : $"{op} %{by}, %{Value(t)}");
         }
 
-        // A branch on bits or a bound of a word, which is in memory when there is any.
+        // Conditional branch over bit tests or bounds, loaded from memory when available.
         void Tested() {
             var t = Pick("u32", "u64", "u8", "i32", "i64");
             var v = Place(t) is { } from ? Def(t, $"load {t}, %{from.Name} + {from.At}") : Value(t);
@@ -368,10 +363,10 @@ public static class X64Programs {
             };
             if (depth < 4) If(c);
         }
-        // A loop's bound: few, or where no loop is around it at times enough that it is taken two turns at once.
+        // Allow larger bounds on outer loops to exercise two-iteration unrolling.
         int Turns(int least, int past) => depth == 0 && rng.Next(5) == 0 ? rng.Next(15, 33) : rng.Next(least, past);
 
-        // An if whose arms have the same text, and often another that asks the same, with something between that may read and write.
+        // Conditional with identical arms followed by a second branch on the same condition.
         void Twins() {
             var (c, give) = (Value("bool"), Value("u32"));
             var arm = rng.Next(3) != 0 && Place("u32") is { } at ? $"store %{Value("u32")}, %{at.Name} + {at.At}" : null;
@@ -390,7 +385,7 @@ public static class X64Programs {
             if (depth < 4 && rng.Next(4) != 0) If(c);
         }
 
-        // An arm whose condition never holds, though the compiler cannot know, and whose memory is a page that nothing may reach (Untouched).
+        // Unreachable branch (%far != 0) touching the Untouched guard page; any speculative read faults the check.
         void Guarded() {
             var never = Def("bool", $"eq %far, %{Def("i64", "const i64 0")}");
             if (rng.Next(3) == 0) never = Def("bool", rng.Next(2) == 0 ? $"and %{never}, %{Value("bool")}" : $"and %{Value("bool")}, %{never}");
@@ -407,8 +402,7 @@ public static class X64Programs {
             scope.Add((result, "u64"));
         }
 
-        // What a mask leaves of a number, what it takes away, and its sum with a constant and its shift, which may pass the type's end; each is compared
-        // near an end.
+        // Masked low bits, high bits, wrapping add, and shift compared against constants near endpoints.
         void Few() {
             var t = Pick("u8", "u16", "u32", "u64", "i16", "i32", "i64");
             var it = Kinds.Named(t)!.Value;
@@ -429,12 +423,12 @@ public static class X64Programs {
             }
         }
 
-        // A loop that reaches memory by its counter: the index, or a value it carries and steps.
+        // Loop accessing memory via its counter or a carried stepping variable.
         void Walk() {
             var (bound, name, result) = (Turns(1, 9), Fresh(), Fresh());
             var type = Pick("u32", "u64", "i64", "u32", "u64", "i64", "u8", "i16");
             var (carries, step, start) = (rng.Next(2) == 0, rng.Next(1, 3), rng.Next(0, 3));
-            // How far before zero it begins: an unsigned one then passes the end of its type.
+            // Negative starting offset causes unsigned wraparound.
             var back = carries && rng.Next(3) == 0 ? rng.Next(1, 5) : 0;
             var ends = carries && back == 0 && rng.Next(2) == 0;
             if (carries) {
@@ -451,7 +445,7 @@ public static class X64Programs {
                 } else {
                     counters.Add((name, type, start + ((bound - 1) * step)));
                 }
-                // One thing a turn where the turns are many: only a short turn is taken twice at once.
+                // Keep large loop bodies short to match the unrolling threshold.
                 for (var n = bound < 15 ? rng.Next(1, 5) : 1; n > 0 && budget > 0; n--) {
                     if (rng.Next(3) != 0 && bound < 15) Address();
                     Taken();
@@ -522,7 +516,7 @@ public static class X64Programs {
                 case 8: Def(t, $"select %{Value("bool")}, %{Value(t)}, %{Value(t)}"); break;
                 case 16 when !IsFloat(t) || rng.Next(2) == 0: {
                     if (Element(t) == "bool") break;
-                    // A fixed clamp's bounds are in order; any other's may be crossed.
+                    // Fixed-point clamp bounds must be ordered; integer clamps may cross.
                     var (lo, hi) = (Value(t), Value(t));
                     if (IsFixed(t)) (lo, hi) = (Def(t, $"min %{lo}, %{hi}"), Def(t, $"max %{lo}, %{hi}"));
                     Def(t, $"clamp %{Value(t)}, %{lo}, %{hi}");
@@ -535,7 +529,7 @@ public static class X64Programs {
                     break;
                 }
                 case 18: {
-                    // Four lanes of one or two vectors, which is a shuffle where the processor has one.
+                    // Construct a 4-lane vector from one or two sources to exercise shuffle selection.
                     var (of, v) = Pick("u32", "u64") is var e ? (e, e + "x4") : default;
                     var (x, y) = (Value(v), Value(v));
                     var lanes = Enumerable.Range(0, 4).Select(_ => Def(of, $"extract %{(rng.Next(3) == 0 ? y : x)}, {rng.Next(4)}")).ToArray();
@@ -560,7 +554,7 @@ public static class X64Programs {
                     break;
                 }
                 case 26: {
-                    // Four u64: a product of halves however each comes to be one, with the mask or the shift that something else may read too.
+                    // u64x4 products of 32-bit halves via constants, shifts, or masks.
                     const string v = "u64x4";
                     string Half(string type) => rng.Next(5) switch {
                         0 => Def(type, $"const {type} {(type == v ? $"({rng.NextInt64(1L << 32)}, 4294967295, {rng.Next(9)}, {rng.NextInt64(1L << 32)})" : rng.NextInt64(1L << 32))}"),
@@ -589,7 +583,7 @@ public static class X64Programs {
                             Def(word, rng.Next(2) == 0 ? $"atomic.swap_if {word}, %self + {8 * rng.Next(32)}, %{Value(word)}, %{Value(word)}" : $"atomic.{Pick("add", "exchange")} {word}, %self + {8 * rng.Next(32)}, %{Value(word)}");
                             break;
                         case 1:
-                            Def(word, $"bswap %{Def(word, $"load {word}, %self + {8 * rng.Next(32)}")}");  // one movbe, where nothing else reads the word
+                            Def(word, $"bswap %{Def(word, $"load {word}, %self + {8 * rng.Next(32)}")}");  // lowers to movbe when single-use
                             break;
                         case 2: Line($"store %{Def(word, $"bswap %{Value(word)}")}, %self + {8 * rng.Next(32)}"); break;
                         default: {
@@ -603,7 +597,7 @@ public static class X64Programs {
                     break;
                 }
                 case 25 when helpers.Count > 0: {
-                    var h = helpers[0];  // node code's first takes and gives single values, as a function called by its address does
+                    var h = helpers[0];  // scalar-only helper for indirect callptr
                     var at = Def("address", $"address @{h.Name}");
                     Def(h.Results[0], $"callptr puck %{at}({string.Join(", ", h.Params.Select(p => "%" + Value(p)).ToArray())}) -> ({h.Results[0]})");
                     break;
@@ -627,7 +621,7 @@ public static class X64Programs {
                     Def("fixed64x2", $"insert %{Value("fixed64x2")}, {rng.Next(2)}, %{Value("fixed64")}");
                     break;
                 }
-                // Only integers are read back: other bytes need not be a bool or a fixed value.
+                // Load only integers or float32; arbitrary bytes may be invalid bool or fixed-point values.
                 case 12 when memory:
                     if (rng.Next(2) == 0 && (IsInt(t) || IsFloat(t))) {
                         Def(t, $"load {t}, %self + {8 * rng.Next(32)}");
@@ -645,7 +639,7 @@ public static class X64Programs {
                     break;
                 }
                 case 15: {
-                    // A chain, as long arithmetic is written; each word may come from anywhere, and each carry may be used again.
+                    // Carry/borrow chain with optional interleaved instructions affecting flags.
                     var op = Pick("add.carry", "sub.borrow");
                     var carried = Value("bool");
                     for (var n = rng.Next(1, 5); n > 0; n--) {
@@ -655,7 +649,7 @@ public static class X64Programs {
                         scope.AddRange([(word, "u64"), (over, "bool")]);
                         carried = over;
                         if (rng.Next(3) == 0) {
-                            Instruction();  // some leave the flags alone, and some do not
+                            Instruction();  // mix flag-preserving and flag-clobbering instructions
                         }
                     }
                     break;
@@ -663,7 +657,7 @@ public static class X64Programs {
                 case 20 or 21 or 22: {
                     var have = scope.Where(v => Buffer(v.Type) >= Bytes(t)).ToList();
                     if (have.Count == 0 || rng.Next(4) == 0) {
-                        var size = rng.Next(24) == 0 ? rng.Next(4000, 40_000) : rng.Next(1, 257);  // at times past a page, or past eight
+                        var size = rng.Next(24) == 0 ? rng.Next(4000, 40_000) : rng.Next(1, 257);  // occasionally spans one or more pages
                         Def($"stack{size}", $"stack {size}");
                         break;
                     }
@@ -690,7 +684,7 @@ public static class X64Programs {
                     } else if (t == "bool") {
                         Def(t, $"not %{Value(t)}");
                     } else if (IsInt(t) && IsScalar(t) && t[0] == 'i' && rng.Next(2) == 0) {
-                        // The least value has no twin, so it is proved out as the front end does it.
+                        // Exclude the signed minimum so neg/abs cannot overflow.
                         var least = Def(t, $"const {t} {Int.MinOf(Kinds.Named(t)!.Value) + 1}");
                         Def(t, $"{Pick("neg", "abs")} %{Def(t, $"max %{Value(t)}, %{least}")}");
                     } else if (IsInt(t)) {
@@ -742,7 +736,7 @@ public static class X64Programs {
             scope.AddRange(names.Zip(types));
         }
 
-        // Whether a loop goes on, as an if that ends its turn says it: either arm may do something first, know the answer, or ask again.
+        // Loop condition computed inside an if (possibly nested) to exercise branch fusion.
         string Asked() {
             var (c, goes) = (Value("bool"), Fresh());
             void Arm() => Nested(() => {
@@ -813,7 +807,7 @@ public static class X64Programs {
             scope.AddRange(names.Zip(ps));
             Block(40);
             if (self) {
-                // Both signs, at the limits of the biased product and of the rounded result.
+                // Test both signs at the limits of the biased product and rounded result.
                 var by = new long[] { 1, 2, 32768, 65535, 65536, 65537 }[rng.Next(6)];
                 var limit = by <= 2 ? (BigInteger)long.MaxValue - 32768 : (BigInteger)long.MaxValue * Fixed.One + 32767;
                 var edge = (long)BigInteger.Min(long.MaxValue, limit / by + rng.Next(-1, 2));
@@ -824,7 +818,7 @@ public static class X64Programs {
                 var product = Def("fixed64", $"mul %{proved}, %{Def("fixed64", $"const fixed64 {Real(by)}")}");
                 Line($"store %{product}, %self + 496");
 
-                // Exercise ordinary and 65-bit reciprocals, both signs and the ends of a word.
+                // Exercise standard and 65-bit reciprocal division across both signs and word limits.
                 var t = Pick("i64", "u64");
                 var d = t == "u64" ? Pick("1", "7", "10", "4294967296", "9223372036854775809", "18446744073709551615", ((ulong)rng.NextInt64(1, long.MaxValue) * 2 + 1).ToString())
                     : Pick("2", "3", "-7", "-8", "-9223372036854775808", "9223372036854775807", rng.NextInt64(2, long.MaxValue).ToString());
@@ -839,9 +833,9 @@ public static class X64Programs {
         }
     }
 
-    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(200, 7)} addresses of two ways, with steps past 2^30");
+    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(200, 7)} two-way pointer merges with offsets past 2^30");
 
-    // The law's body with a count and a seed, so a longer run is one argument away. It says how many addresses were one of two, the shape that showed a miscompile and that few programs would have.
+    // Runs programs generated from seed and returns the count of two-way pointer merges.
     public static int Differ(int programs, int seed) {
         var crossings = 0;
         for (var p = 0; p < programs; p++) {
@@ -856,9 +850,7 @@ public static class X64Programs {
         return crossings;
     }
 
-    // How the machine's run differs from the interpreter's, or null. A whole program must run; one cut
-    // down may be refused, and then does not differ.
-    // What no program may reach: each is given the distance to it, and reaches for it only in arms that never run.
+    // Guard page passed by offset (%far) so unreachable arms cannot touch it without detection.
     static readonly Lazy<Untouched> Far = new(() => new Untouched());
 
     static unsafe string? Differs(string text, int seed, bool whole) {
@@ -885,7 +877,7 @@ public static class X64Programs {
             } catch (Refusal r) {
                 return whole ? $"the interpreter refuses it, so it proves nothing: {r.Message}" : null;
             }
-            // First, since it survives a lost register, and says whose.
+            // Run watched code first because it restores clobbered registers to report which callee failed.
             var second = (byte[])before.Clone();
             try {
                 fixed (byte* m = second) {
@@ -913,7 +905,7 @@ public static class X64Programs {
         return null;
     }
 
-    // Cuts lines while the failure stays (Zeller and Hildebrandt's delta debugging, 2002).
+    // Delta-debugs text by removing line chunks while fails remains true (Zeller & Hildebrandt 2002).
     internal static string Reduce(string text, Func<string, bool> fails) {
         var lines = text.Split('\n').ToList();
         for (var shrunk = true; shrunk;) {
