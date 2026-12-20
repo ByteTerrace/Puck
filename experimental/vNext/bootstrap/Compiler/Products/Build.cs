@@ -216,6 +216,8 @@ public static class Builder {
     static MachineCode Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages) {
         var cpu = stages.Run("inline", () => Inliner.Run(WorkedOut.In(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null)), roots));
         Inliner.Refuse(cpu);
+        // A recording build notes each call of the recorded functions, which the inliner kept as calls, after every check and pass has run.
+        if (CallRecords.Recorded is { } recording) cpu = recording.Insert(cpu);
         return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
     }
 

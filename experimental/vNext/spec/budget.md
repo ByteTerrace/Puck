@@ -50,6 +50,23 @@ and `none` and redraws their shares, printed beside the price. The usual
 estimate takes a question's more frequent way, charges its other share as wrong
 guesses of 23 cycles, and adds that share of what the other way costs.
 
+Each world's calls of standard functions are recorded in `spec/records/<world>.txt`,
+in parts that each say how they were made. The interpreter runs the world's own
+`begin` and ticks from genesis, its arena and environments laid out as the node
+lays them. The laws' NodeHost runs the native node on a build that notes each
+call of a function with a `usual` block: the inliner keeps those calls, and each
+body writes its arguments into a ring that the host reserved. A part keeps, over
+600 ticks, each function's calls a tick and its 64 most common argument tuples, a
+view by its length; a reference is not kept. The law `usual/records` names a
+record whose world's plan has changed, and holds each block to the calls: run
+through the block's copy, they and the block's cases must ask each question in
+shares within 0.2 and cost within a quarter. It prints each world's price as a
+sum over a tick beside the mean of a call. One command refreshes every record:
+
+```text
+dotnet run --project bootstrap/Laws -c Release --no-build -- --record
+```
+
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates
 the file with `puckc prices --keep`. See [best.txt](best.txt) for comparisons.
