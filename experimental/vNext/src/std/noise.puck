@@ -84,6 +84,8 @@ export fn slope(seed: u32, cell: i32x2, at: float32x2) -> float32x3 {
 /// The noise at a place in the plane, from -1 to 1.
 export fn value(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64 { return slope(seed = seed, cell = cell, at = at).x }
 
+every(seed: u32, cell: i32x2, at: fixed64x2) { abs(value(seed = seed, cell = cell, at = at)) <= 1 }
+
 example {
   value(seed = 0, cell = (0, 0), at = (-3.25, 7.5)) == value(seed = 0, cell = (-4, 7), at = (0.75, 0.5))
 }

@@ -23,18 +23,6 @@ example {
 /// The spatial dot product in a shader.
 export fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
 
-/// The four-dimensional dot product in raw squared units, saturated to a signed 64-bit integer.
-export fn raw_dot4(a: fixed64x4, b: fixed64x4) -> i64 {
-  // The raw result is in squared steps and holds at i64's ends, including its least value.
-  let xy = mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y))
-  let zw = mul_wide(raw(a.z), raw(b.z)) + mul_wide(raw(a.w), raw(b.w))
-  return sat(i64(sat(xy + zw)))
-}
-
-example {
-  raw_dot4(a = (1, 0, 0, 0), b = (1, 0, 0, 0)) == 4294967296
-}
-
 /// The four-dimensional dot product, rounded once.
 export fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
 
@@ -86,9 +74,16 @@ fn root(n: u128) -> u64 {
 /// The length of a spatial vector, rounded once.
 export fn magnitude3(v: fixed64x3) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
 
+const tolerance: unit64 = 0.000000000001
+
+every(v: fixed64x3) {
+  let m = magnitude3(v = v)
+  m > 100000000000000 or within3(a = (0, 0, 0), b = v, r = m + 0.00001)
+  m == 0 or not within3(a = (0, 0, 0), b = v, r = m - 0.00001)
+}
+
 example {
   magnitude3(v = (2, 3, 6)) == 7
-  magnitude3(v = (0, 0, 0)) == 0
 }
 
 /// The length of a spatial vector in a shader.
@@ -237,9 +232,14 @@ export fn unit3(v: fixed64x3) -> unit64x3? {
   return (d.x, d.y, d.z)
 }
 
-example {
-  let d = unit3(v = (0, 0, -5)) else { return }
-  d.z == -1
+const tolerance: unit64 = 0.000000000001
+
+every(v: fixed64x3) {
+  let d = unit3(v = v) else { return v.x == 0 and v.y == 0 and v.z == 0 }
+  let m = magnitude3(v = v)
+  let again: fixed64x3 = d * m
+  abs(d.x * d.x + d.y * d.y + d.z * d.z - 1) < tolerance
+  m > 100000000000000 or distance3(a = again, b = v) < 0.0001
 }
 
 /// A unit vector along `v` in space in a shader, or none at the origin.
@@ -270,6 +270,13 @@ export fn unit(v: float32x2) -> float32x2? {
 
 /// The point a fraction `t` of the way from `a` to `b`, stopping at either end.
 export fn mix(a: fixed64x2, b: fixed64x2, t: fixed64) -> fixed64x2 { return a + (b - a) * clamp(t, 0, 1) }
+
+every(a: fixed64x2, b: fixed64x2, t: fixed64) {
+  let p = mix(a = a, b = b, t = t)
+  p.x >= min(a.x, b.x) and p.x <= max(a.x, b.x)
+  t > 0 or (p.x == a.x and p.y == a.y)
+  t < 1 or (p.x == b.x and p.y == b.y)
+}
 
 example {
   let p = mix(a = (-2, 1), b = (2, 5), t = 0.25)
