@@ -363,12 +363,13 @@ sealed class Lowering {
         bodyEnd.Exit = new Jump(cont);
         var values = next.Take(carried.Count).ToList();
         var more = next.Count > carried.Count ? next[^1] : null;
-        // continue target: i + 1 < bound (&& while)
+        // continue target: i + 1 < bound (&& while). After 2^32 turns i + 1 is 0 again, and no bound of 32 bits says so many.
         current = cont;
         var one = cfg.Constant(PType.U32, [1]);
-        var bound = cfg.Constant(PType.U32, [(ulong)Math.Min(l.Bound, uint.MaxValue)]);
+        var all = l.Bound > uint.MaxValue;
+        var bound = cfg.Constant(PType.U32, [all ? 0 : (ulong)l.Bound]);
         var i1 = Emit(PType.U32, Ops.IAdd, index.Result, one);
-        var inBound = Emit(PType.Bool, Ops.ULessThan, i1, bound);
+        var inBound = Emit(PType.Bool, all ? Ops.INotEqual : Ops.ULessThan, i1, bound);
         var go = more is null ? inBound : Emit(PType.Bool, Ops.LogicalAnd, inBound, more);
         cont.Exit = new Branch(go, header, merge);
         index.Incoming.Add((cfg.Constant(PType.U32, [0]), pre));
