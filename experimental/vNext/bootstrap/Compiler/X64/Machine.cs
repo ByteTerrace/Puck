@@ -52,11 +52,11 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>Primary operand/result type; for conversions and selects, the result type while <see cref="From"/> holds the source or compared type.</summary>
     public Kind Kind { get; init; }
     public Kind From { get; init; }
-    /// <summary>Type compared on the first two uses by <see cref="Cmp"/>.</summary>
+    /// <summary>Kind of the compared operands. A 128-bit comparison uses four words, low word first in each pair.</summary>
     public Kind Compares => Code == Code.Select ? From : Kind;
     /// <summary>True when the condition tests bitwise overlap (<c>test</c>) instead of ordering/equality (<c>cmp</c>).</summary>
     public bool Tests { get; init; }
-    /// <summary>Width and signedness for loading a memory operand (128-bit values load as 64-bit words).</summary>
+    /// <summary>Size in bytes and signedness of a folded load. A 128-bit operand uses two unsigned 8-byte loads.</summary>
     public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
@@ -72,9 +72,9 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool KeepCarry { get; set; }
     /// <summary>True on labels targeted by an innermost loop back edge.</summary>
     public bool Loops { get; init; }
-    /// <summary>Upper bound on iterations for the loop anchored at this label.</summary>
+    /// <summary>Loop iteration limit, <c>ulong.MaxValue</c> for unbounded loops and zero for other labels.</summary>
     public ulong Turns { get; init; }
-    /// <summary>Source offset of the enclosing statement, or 0 if unknown.</summary>
+    /// <summary>Statement start in UTF-16 code units, or zero if unknown.</summary>
     public int At { get; set; }
     /// <summary>True for byte-swapped loads and stores (<c>movbe</c>).</summary>
     public bool Swapped { get; init; }
@@ -87,14 +87,14 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public Symbol Symbol { get; init; }
     public CallShape? Call { get; init; }
 
-    /// <summary>Returns a copy of this operation with updated uses and optional condition/test/arithmetic overrides.</summary>
+    /// <summary>Rebuilds the operation with new uses and optional comparison, test or arithmetic changes. Drops source, loop and carry-preservation metadata.</summary>
     public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null, Arith? arith = null) => new(Code, Defines, uses) {
         Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = arith ?? Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
         AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null,
     };
 }
 
-/// <summary>Call target metadata and ABI locations; indirect calls pass the target pointer as the final use operand.</summary>
+/// <summary>Call target and ABI locations. Calls through a function pointer take it as the final operand. Import slots are named by symbol.</summary>
 public sealed record CallShape(Symbol? Target, bool ThroughSlot, Symbol? Thunk, Place[] Arguments, Place[] Results);
 
 public enum PlaceKind : byte { Gpr, Xmm, Stack }
@@ -177,7 +177,7 @@ public sealed partial class Selector {
     readonly MachineFunction made;
     readonly Dictionary<string, Operand[]> values = new(StringComparer.Ordinal);
     readonly Dictionary<string, int> useCounts = new(StringComparer.Ordinal);
-    /// <summary>Single-use conditions deferred into branch/select flag tests rather than materialized as booleans.</summary>
+    /// <summary>Conditions deferred to a branch or one or more selects instead of stored as booleans.</summary>
     readonly Dictionary<string, Instr> deferred = new(StringComparer.Ordinal);
     readonly HashSet<string> conditions = new(StringComparer.Ordinal);
     readonly Dictionary<string, Value> squares = new(StringComparer.Ordinal);
@@ -211,7 +211,7 @@ public sealed partial class Selector {
     /// <summary>
     /// Runs unrolling, jump threading, value numbering, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
     /// </summary>
-    /// <param name="executable">When true, calls use <paramref name="platform"/> directly; otherwise <c>c</c> calls go through image platform slots.</param>
+    /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform) {
         f = Values.Run(module, Exits.Run(Unroll.Run(f)));
         var s = new Selector(module, f, executable, platform);
@@ -267,7 +267,7 @@ public sealed partial class Selector {
 
     // ---- helpers
 
-    /// <summary>Source byte offset of the statement currently being selected.</summary>
+    /// <summary>Start of the most recently marked statement in UTF-16 code units, or zero before the first mark.</summary>
     int statement;
     void Add(Operation o) {
         o.At = statement;
@@ -309,7 +309,7 @@ public sealed partial class Selector {
     internal static Cmp Mirrored(Cmp c) => c switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => c };
     internal static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
 
-    /// <summary>Returns the unsigned comparison kind of the same width when both signed operands are proved nonnegative (enabling single-flag carry comparisons).</summary>
+    /// <summary>Uses unsigned comparisons of the same width for nonnegative signed words, allowing a carry-only test. Keeps other kinds unchanged.</summary>
     Kind Unsigned(Value a, Value b) => a.Type.Kind is var kind && !Wide(kind) && kind != Kind.Float32 && Signed(kind) && Bound(a).Low >= 0 && Bound(b).Low >= 0
         ? kind.Size switch { 1 => Kind.U8, 2 => Kind.U16, 4 => Kind.U32, _ => Kind.U64 } : kind;
 
@@ -350,7 +350,7 @@ public sealed partial class Selector {
     void Branch(Value condition, bool when, int label) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
             case Compare c when when && c.A.Type.Kind == Kind.Float32: {
-                // Negating a float comparison flips NaN behavior; branch around the jump instead.
+                // With NaN, opposite ordered relations can both be false. Reverse the branch on the original comparison.
                 var past = Label();
                 Branch(condition, false, past);
                 Jump(label);
@@ -382,7 +382,7 @@ public sealed partial class Selector {
         }
     }
 
-    /// <summary>Returns true when <paramref name="s"/> converts a boolean directly to scalar integer <c>1</c> or <c>0</c>.</summary>
+    /// <summary>Tests whether a select maps true to 1 and false to 0 in a single integer register, so the boolean register suffices.</summary>
     bool IsBit(Select s) => s.Result.Type is { IsInt: true, IsVector: false } && Constant(s.A) == 1 && Constant(s.B) == 0 && !Wide(s.Result.Type.Kind);
     BigInteger? Constant(Value v) => constants.GetValueOrDefault(v.Name) is [var one] ? one : null;
 
@@ -415,7 +415,7 @@ public sealed partial class Selector {
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
                 case If x: jumps.Push(x.Cond.Name); break;
                 case Select s when !Packed(s.Result.Type) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not Kind.Float32 and var kind }:
-                    // Adjacent selects share flags; recomparing a scalar word is as cheap as reading a bool, while 128-bit values compare once.
+                    // Defer wide comparisons only for grouped selects that can share flags. Repeating a scalar compare costs about as much as testing a bool.
                     moves[s.Cond.Name] = Wide(kind) && moves.ContainsKey(s.Cond.Name) && chosen != s.Cond.Name ? int.MinValue : moves.GetValueOrDefault(s.Cond.Name) + 1;
                     chosen = s.Cond.Name;
                     if (moves[s.Cond.Name] == useCounts[s.Cond.Name]) {
@@ -809,7 +809,7 @@ public sealed partial class Selector {
         }
     }
 
-    /// <summary>Registers <paramref name="symbol"/> in <see cref="MachineFunction.Symbols"/> and returns its operand (images resolve cells via binding slots).</summary>
+    /// <summary>Returns a symbol operand, adding the symbol and its addressable size to <see cref="MachineFunction.Symbols"/> if absent.</summary>
     Operand Named(Symbol symbol) {
         var at = made.Symbols.FindIndex(s => s.Symbol == symbol);
         if (at < 0) {
@@ -832,7 +832,7 @@ public sealed partial class Selector {
             return;
         }
         var d = Define(c.Result);
-        // Exact when fixed64 fits unit64 or when adding the rounding half-step cannot overflow i64.
+        // Skip saturation for fixed64 values within unit64 range, or overflow handling when the rounding bias fits.
         var exact = from == Kind.Fixed64 && to == Kind.Unit64 && RangeOf(c.A).Within(new Range(-131072, 131071))
             || c.Op == ConvertOp.Round && from.IsFixed && Bound(c.A).High <= long.MaxValue - (BigInteger.One << (Fixed.Bits(from) - 1));
         Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to, Fits = exact ? Operation.FixedFit.Result : Operation.FixedFit.Check });
@@ -902,8 +902,8 @@ public sealed partial class Selector {
     }
 
     /// <summary>
-    /// Lowers a bottom-tested loop matching <c>spec/pir.md §3.1</c>: execute the body, then repeat while the guard holds and
-    /// iterations remain below the bound. Unread counters count down to zero so <c>sub</c> flags terminate the loop directly.
+    /// Lowers bottom-tested loops (spec/pir.md §3.1). Check the guard after the body and count iterations where required.
+    /// A dedicated counter with no index users counts down so the subtraction flags control the back edge.
     /// </summary>
     void Loop(Loop l) {
         var counter = Operand.Reg(made.New(Kind.U64));
@@ -956,7 +956,7 @@ public sealed partial class Selector {
             Add(new Operation(Code.Moves, [], []));
             Jump(ends ? head : turn);
         });
-        // Drop loop-carried values that remain equal to their initial constant on every back edge.
+        // Skip back-edge copies for unchanged constants and use the constants directly at the counted exit.
         var moving = Enumerable.Range(0, carried.Count).Where(k => !inits[k].IsConstant || turns.Exists(t => t.Given[k] != inits[k])).ToList();
         foreach (var (at, given) in turns) {
             var moved = moving.Where(k => carried[k] != given[k]).ToList();
@@ -969,7 +969,7 @@ public sealed partial class Selector {
             } else {
                 Add(new Operation(Code.Turn, [counter.Register], counted ? [counter, Operand.Const((ulong)l.Bound)] : [counter]) { Number = head });
             }
-            // Final iteration's values remain in carried registers; early exits supply their own via cold blocks.
+            // A counted exit takes the last carried values. Guard exits can supply results directly or via deferred moves.
             Moves(results, carried.Select((c, k) => moving.Contains(k) ? c : inits[k]));
             if (leaving.Count > 0) {
                 Jump(end);
@@ -982,8 +982,8 @@ public sealed partial class Selector {
     }
 
     /// <summary>
-    /// Finds a proved non-wrapping induction variable starting at a constant and stepping by a nonzero constant, returning its
-    /// post-loop value for linear function test replacement (Cocke and Kennedy, 1977).
+    /// Finds a constant-start induction variable with a proved nonzero step. The value after the full iteration limit
+    /// uniquely identifies that iteration because addition cannot wrap (linear function test replacement, Cocke and Kennedy, 1977).
     /// </summary>
     (Value? Stepped, ulong Last) Counted(Loop l) {
         var next = (Next)l.Body.Body[^1];
@@ -1004,7 +1004,7 @@ public sealed partial class Selector {
 
     Outcome Deciding(Value? goesOn) => known => goesOn is not null && known(goesOn) is [var truth] ? truth != 0 : null;
 
-    /// <summary>Finds a trailing <c>if</c>/<c>else</c> separated from the terminator by at most 6 pure instructions.</summary>
+    /// <summary>Finds a trailing <c>if</c>/<c>else</c> separated from the terminator by at most five expressions.</summary>
     static (int At, If If)? Last(Region r) {
         for (var at = r.Body.Count - 2; at >= 0 && at > r.Body.Count - 8; at--) {
             if (r.Body[at] is If { Else: not null } x) {
@@ -1034,7 +1034,7 @@ public sealed partial class Selector {
         return outcome(Now);
     };
 
-    /// <summary>Returns the continuation outcome for every path through <paramref name="r"/>.</summary>
+    /// <summary>Returns a continuation outcome per path through the trailing branches recognized by <see cref="Last"/>.</summary>
     IEnumerable<bool?> Outcomes(Region r, Outcome outcome) => Last(r) is var (at, x)
         ? Outcomes(x.Then, After(r, at, x, x.Then, outcome)).Concat(Outcomes(x.Else!, After(r, at, x, x.Else!, outcome))) : [outcome(v => constants.GetValueOrDefault(v.Name))];
 
@@ -1045,7 +1045,7 @@ public sealed partial class Selector {
     /// <summary>Returns the value yielded by <paramref name="arm"/> for <paramref name="goesOn"/> if passed straight through.</summary>
     static Value? Answer(If x, Region arm, Value? goesOn) => x.Results.Zip(arm.Body[^1].Uses).Where(p => p.First == goesOn).Select(p => p.Second).FirstOrDefault();
 
-    /// <summary>Defers per-branch loop-exit guard expressions so none is materialized as a boolean.</summary>
+    /// <summary>Marks single-use loop guards yielded by branches as candidates for deferred tests.</summary>
     void FindAnswers(Region r, Value? goesOn, Outcome outcome, Stack<string> jumps) {
         if (Split(r, goesOn, outcome) is var (at, x) && useCounts[goesOn!.Name] == 1) {
             foreach (var arm in x.Regions) {
@@ -1057,7 +1057,7 @@ public sealed partial class Selector {
         }
     }
 
-    /// <summary>Constant-folds a deferred condition when all operands are constant, returning <see langword="null"/> otherwise.</summary>
+    /// <summary>Tries to decide a condition from constants, including a decisive operand of AND or OR. Returns null if unknown.</summary>
     bool? Known(Value condition) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
             case Compare c when c.A.Type.Kind != Kind.Float32 && !tested.ContainsKey(c.Result.Name) && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
@@ -1075,7 +1075,7 @@ public sealed partial class Selector {
 
     /// <summary>
     /// Lowers a loop body with tail duplication for trailing <c>if</c> branches that determine continuation (<paramref name="goesOn"/>).
-    /// Exiting branches move to cold blocks after the loop so continuing paths stay straight-line without testing a flag.
+    /// Emits an arm known to exit after the loop when the other can continue, keeping the continuing path first.
     /// </summary>
     void Ending(Region r, Value? goesOn, Outcome outcome, Queue<Action> leaving, Action<Instr> end) {
         var known = (divided.Count, spread.Count);

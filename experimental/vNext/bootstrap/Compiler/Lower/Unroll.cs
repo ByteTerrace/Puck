@@ -8,8 +8,8 @@ namespace Puck.Compiler;
 /// <i>Unrolling Loops in FORTRAN</i>, SP&amp;E 1979).
 /// </summary>
 /// <remarks>
-/// Only loops without a <c>while</c> guard have a statically known trip count. Full unrolling turns loop indices into constants and lets
-/// carry chains stay in flags; 2x unrolling halves loop-control and back-edge overhead (at most one taken branch per cycle).
+/// This pass requires a loop without a <c>while</c> guard. Full unrolling makes indices constant and can keep carries in flags.
+/// Unrolling by two halves the number of back-edge tests (the Zen 2 model allows one taken branch per cycle).
 /// Running before value numbering exposes constant operands to subsequent passes.
 /// </remarks>
 public sealed class Unroll {
@@ -94,7 +94,7 @@ public sealed class Unroll {
     /// <summary>Returns the operation cost of one iteration, or <see langword="null"/> if it contains a nested loop, call, or stack buffer.</summary>
     static int? Size(Region r) => Rewrite.All(r).Any(i => i is Loop or Call or CallPointer or Stack) ? null : Rewrite.All(r).Sum(i => i switch {
         If => 1,
-        Conversion { Op: ConvertOp.Convert, A.Type.IsInt: true, Result.Type.IsInt: true } or Offset or Indexed => 0,  // Widening reuses the register; addressing folds into memory operands.
+        Conversion { Op: ConvertOp.Convert, A.Type.IsInt: true, Result.Type.IsInt: true } or Offset or Indexed => 0,  // Assume a free widening and foldable addressing for this estimate.
         _ => (int)Cost.Own(i),
     });
 }

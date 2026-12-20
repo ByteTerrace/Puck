@@ -9,13 +9,13 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// Each fact encodes <c>low + gap &lt;= high</c> over mathematical integers (Bodik, Gupta, and Sarkar,
-/// <i>ABCD: Eliminating Array Bounds Checks on Demand</i>, PLDI 2000). Wrapping arithmetic is excluded from facts so modulo-2^64 wraparound cannot falsify an inequality.
+/// <i>ABCD: Eliminating Array Bounds Checks on Demand</i>, PLDI 2000). Only non-wrapping sums give affine equalities. A wrapped sum may still give a one-sided bound.
 /// </remarks>
 public sealed partial class Values {
     /// <summary>An affine term representing <c>Of + Plus</c>, or a constant when <see cref="Of"/> is empty.</summary>
     readonly record struct Term(string Of, BigInteger Plus);
 
-    /// <summary>Maximum chain length searched in the difference-constraint graph.</summary>
+    /// <summary>Search depth from the lower term. The upper term expands separately to at most this many terms.</summary>
     const int Ways = 12;
     /// <summary>Maximum recursion steps when analyzing a loop's next-iteration expression across branches; exceeding this yields no fact.</summary>
     const int Steps = 500;
@@ -23,7 +23,7 @@ public sealed partial class Values {
     /// <summary>Active branch constraints of the form <c>Low + Gap &lt;= High</c>.</summary>
     readonly List<(string Low, string High, BigInteger Gap)> facts = [];
     readonly Dictionary<string, Instr> tests = new(StringComparer.Ordinal);
-    /// <summary>Global upper bounds (<c>value &lt;= top</c>) and affine offset definitions (<c>value = base + constant</c>).</summary>
+    /// <summary>Global upper bounds for values. The separate sums table records exact affine offsets.</summary>
     readonly Dictionary<string, Term> tops = new(StringComparer.Ordinal);
     readonly Dictionary<string, Term> sums = new(StringComparer.Ordinal);
 
@@ -109,7 +109,7 @@ public sealed partial class Values {
         var (seen, found) = (new Dictionary<string, BigInteger>(StringComparer.Ordinal), new Dictionary<string, BigInteger>(StringComparer.Ordinal));
         return Go(from.Of, -from.Plus, Ways);
 
-        // Invariant: `from.Of` is at most `at - less`.
+        // The whole term `from.Of + from.Plus` is at most `at - less`.
         bool Go(string at, BigInteger less, int left) {
             if (!On(at, less, left)) {
                 return false;
@@ -211,7 +211,7 @@ public sealed partial class Values {
             return said;
         }
 
-        // Return the loop-exit comparison enforced on `value` (or on `index + 1` when `value` is null) along every continuing path.
+        // Find a comparison on the next `value` (or `index + 1` for null) required to continue on every path.
         // A null `Limit` marks a path that exits immediately and imposes no constraint.
         (Cmp Op, Value? Limit)? Asked(Value goes, Value? value) {
             if (left-- <= 0) {

@@ -15,9 +15,9 @@ public readonly record struct Home(bool InRegister, int Number);
 /// <remarks>
 /// Combines linear scan (Poletto and Sarkar, TOPLAS 1999) with hole-aware SSA intervals (Wimmer and Franz,
 /// <i>Linear Scan Register Allocation on SSA Form</i>, CGO 2010). Before allocation, moves are coalesced highest-weight first
-/// when intervals do not overlap (Chaitin, 1982), keeping loop-carried values and their updates in one register.
-/// Values live across calls use callee-saved registers. Under pressure, the lowest-weight interval spills to a stack slot
-/// accessed via memory operands or reserved scratch registers (<c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, <c>xmm15</c>).
+/// when compatible intervals do not overlap (Chaitin, 1982). Values live across calls need preserved registers or spill slots.
+/// Under pressure, spill the incoming interval unless a register’s overlapping occupants cost less together (weighted uses per unit of span).
+/// Spills use memory operands or reserved scratch registers (<c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, <c>xmm15</c>).
 /// <c>rdx</c> is modeled as a fixed interval around operations where <see cref="Emitter.TakesRdx"/> is true (Wimmer and Franz, §4).
 /// </remarks>
 public static class Allocator {
@@ -39,7 +39,7 @@ public static class Allocator {
         public int End => Ranges[^1].To;
         public double Uses { get; set; }
         public bool CrossesCall { get; set; }
-        /// <summary>Preferred physical registers that avoid moves (ABI parameter/argument locations).</summary>
+        /// <summary>Preferred ABI registers for parameters and arguments. Copies also suggest registers used by move partners and operands.</summary>
         public List<int> Hints { get; } = [];
         public List<int> Copies { get; } = [];
         public double Weight => Uses / (End - Start);
@@ -98,15 +98,15 @@ public static class Allocator {
         }
     }
 
-    /// <summary>Register assignments, total spill slot count, saved callee-saved registers, and weighted spill-access cost.</summary>
+    /// <summary>Register assignments, spill slots, registers to save and weighted reads and writes of spilled intervals.</summary>
     public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached);
 
     /// <summary>
     /// Assigns physical homes for all virtual registers in <paramref name="f"/>.
     /// </summary>
     /// <remarks>
-    /// If spilling occurs and the function is within <see cref="Reordered"/> operations, tries <see cref="Order.Run"/> and keeps it
-    /// only if weighted spill accesses drop by at least half; measured on Zen 2, smaller reductions do not offset delayed lane scheduling.
+    /// If spilling occurs within <see cref="Reordered"/> operations, tries <see cref="Order.Run"/> and changes the function in place
+    /// only if weighted spill accesses fall by at least half. On Zen 2 smaller reductions did not offset starting the last lane later.
     /// </remarks>
     public static Result Allocate(MachineFunction f) {
         var made = Allocated(f);
@@ -136,7 +136,7 @@ public static class Allocator {
         var saved = new SortedSet<Gpr>();
         // Reserve xmm0 for SHA round instructions whenever the function uses packed vectors.
         var floats = f.Slots.Exists(s => s > 1) ? Enumerable.Range(1, FloatRegisters - 1).ToArray() : [.. Enumerable.Range(0, FloatRegisters)];
-        // Fixed interval marking instructions that implicitly clobber rdx.
+        // Reserve rdx throughout both the read and write phases of operations that may need it as scratch.
         var taken = new Interval(-1) { Uses = double.PositiveInfinity };
         for (var i = f.Operations.Count - 1; i >= 0; i--) {
             if (Emitter.TakesRdx(f.Operations[i])) {
@@ -361,7 +361,7 @@ public static class Allocator {
                 }
                 break;
             case Code.Arith or Code.Accumulate or Code.Unary or Code.Convert or Code.Packed:
-                // Hint each output word to reuse the same register as the corresponding input word (1 word for scalars, 2 for pairs).
+                // Hint the first output from the first input. With four inputs, hint the second word too.
                 for (var i = 0; i < op.Defines.Length && (i == 0 || op.Uses.Length == 4); i++) {
                     if (i < op.Uses.Length && op.Uses[i].IsRegister) {
                         intervals[op.Defines[i]].Copies.Add(op.Uses[i].Register);

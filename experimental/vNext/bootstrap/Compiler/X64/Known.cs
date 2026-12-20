@@ -26,8 +26,8 @@ public readonly record struct Compared(Past Left, Past Right, bool Wide) {
 }
 
 /// <summary>
-/// Tracks symbolic values of registers, stack-frame words, and CPU flags through decoded machine code to alias-separate
-/// addresses and bound loop trip counts from caller-supplied constants.
+/// Tracks symbolic registers, stack words and comparisons for the time estimate. Uses caller constants
+/// to distinguish addresses and estimate loop counts.
 /// </summary>
 public sealed class Known {
     const int Rsp = (int)Gpr.Rsp;
@@ -72,8 +72,8 @@ public sealed class Known {
     }
 
     /// <summary>
-    /// Replaces every register and stack word modified relative to <paramref name="start"/> with a fresh symbolic ID and clears flags,
-    /// returning a map from each new ID to its cell key and pre-widening value.
+    /// Assigns fresh IDs to differing registers and stack words tracked in both states. Clears flags,
+    /// returning each new ID with its cell key and value just before replacement.
     /// </summary>
     public Dictionary<long, (long Cell, Past First)> Loosen(Known start) {
         var changed = new Dictionary<long, (long, Past)>();

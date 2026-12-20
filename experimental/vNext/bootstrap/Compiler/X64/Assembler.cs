@@ -43,7 +43,7 @@ public sealed class Assembler {
     readonly List<int> labels = [];
     /// <summary>
     /// Variable-size placeholders in emission order: a branch's byte offset, condition (<see langword="null"/> for <c>jmp</c>),
-    /// and target label ID; or, when target is <see cref="ToLine"/>, alignment padding (16-byte, or 64-byte for loops &lt;= 40 bytes).
+    /// and target label ID, or <see cref="ToLine"/> for 16-byte alignment with extra padding to keep loops of at most 40 bytes in one 64-byte line.
     /// </summary>
     readonly List<(int At, Cc? Condition, int Target)> branches = [];
     const int ToLine = -1;
@@ -77,8 +77,8 @@ public sealed class Assembler {
     public bool Bound(Label l) => labels[l.Id] >= 0;
 
     /// <summary>
-    /// Inserts padding to align the next loop to a 16-byte boundary, and keeps loops of at most 40 bytes within a single 64-byte
-    /// fetch/decode line to avoid an extra cycle per iteration across line splits.
+    /// Aligns a loop to 16 bytes and keeps loops up to 40 bytes in one 64-byte line. On Steam Deck Zen 2 a line split
+    /// cost up to 0.75 cycles per iteration in measurements through 37 bytes.
     /// </summary>
     public void Align() => branches.Add((code.Count, null, ToLine));
 
@@ -147,7 +147,7 @@ public sealed class Assembler {
         }
     }
 
-    /// <summary>Encodes an instruction with a register operand and a register-or-memory operand.</summary>
+    /// <summary>Encodes the register form of an instruction with a ModRM byte.</summary>
     void Op(int prefix, bool w, int escape, int opcode, int reg, Gpr rm, bool force = false) {
         if (Wide && OnVectors(escape, opcode)) {
             Vex(prefix, w, escape, opcode, reg, opcode is 0x72 or 0x73 ? (int)rm : First(escape, opcode, reg), rm);
@@ -192,7 +192,7 @@ public sealed class Assembler {
     /// <summary>Copies the low 32 bits of <paramref name="s"/> into <paramref name="d"/>, zero-extending to 64 bits.</summary>
     public void Move32(Gpr d, Gpr s) => Op(0, false, 0, 0x8B, (int)d, s);
 
-    /// <summary>Loads immediate <paramref name="v"/> into <paramref name="d"/> using the shortest encoding that preserves flags.</summary>
+    /// <summary>Loads <paramref name="v"/> without changing flags, preferring zero- or sign-extended 32-bit immediates when possible.</summary>
     public void Move(Gpr d, ulong v) {
         if (v <= uint.MaxValue) {
             Rex(false, 0, 0, (int)d);
@@ -260,7 +260,7 @@ public sealed class Assembler {
     public void Exchange(Mem m, Gpr r, int size) => Op(0, size == 8, 0, 0x87, (int)r, m);
     /// <summary>Atomically adds <paramref name="r"/> to memory at <paramref name="m"/> and returns the previous memory value in <paramref name="r"/> (<c>lock xadd</c>).</summary>
     public void LockedAdd(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xC1, (int)r, m);
-    /// <summary>Atomically stores <paramref name="r"/> into <paramref name="m"/> if memory equals <c>rax</c>; stores the previous memory value in <c>rax</c> (<c>lock cmpxchg</c>).</summary>
+    /// <summary>Atomically replaces memory with <paramref name="r"/> on equality with the accumulator. The old value ends in <c>eax</c> or <c>rax</c> (<c>lock cmpxchg</c>).</summary>
     public void LockedSwapIfRax(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xB1, (int)r, m);
 
     public void Address(Gpr d, Mem m, bool wide = true) => Op(0, wide, 0, 0x8D, (int)d, m);
@@ -296,14 +296,14 @@ public sealed class Assembler {
         }
     }
 
-    /// <summary>Applies <paramref name="op"/> between memory operand <paramref name="d"/> and immediate <paramref name="v"/> (sign-extended for 8-byte ops); <see cref="Alu.Cmp"/> leaves memory unchanged.</summary>
+    /// <summary>Applies <paramref name="op"/> to 1, 4 or 8 bytes at <paramref name="d"/> and an immediate (sign-extended for 8 bytes). <see cref="Alu.Cmp"/> only reads memory.</summary>
     public void Arith(Alu op, Mem d, int v, int size = 8) {
         var small = size == 1 || Small(v);
         Op(0, size == 8, 0, size == 1 ? 0x80 : small ? 0x83 : 0x81, (int)op, d, small ? 1 : 4);
         Immediate(v, small);
     }
 
-    /// <summary>Applies <paramref name="op"/> between memory operand <paramref name="d"/> and register <paramref name="s"/>; <see cref="Alu.Cmp"/> leaves memory unchanged.</summary>
+    /// <summary>Applies <paramref name="op"/> to 1, 4 or 8 bytes at <paramref name="d"/> and the low bytes of <paramref name="s"/>. <see cref="Alu.Cmp"/> only reads memory.</summary>
     public void Arith(Alu op, Mem d, Gpr s, int size) => Op(0, size == 8, 0, (int)op << 3 | (size == 1 ? 0 : 1), (int)s, d, 0, size == 1 && s >= Gpr.Rsp);
 
     public void And32(Gpr d, int v) => Arith(Alu.And, d, v, wide: false);
@@ -311,13 +311,13 @@ public sealed class Assembler {
     public void Test(Gpr a, Gpr b, bool wide = true) => Op(0, wide, 0, 0x85, (int)b, a);
     public void Test(Mem a, Gpr b, int size) => Op(0, size == 8, 0, size == 1 ? 0x84 : 0x85, (int)b, a, 0, size == 1 && b >= Gpr.Rsp);
 
-    /// <summary>Tests memory operand <paramref name="a"/> against immediate mask <paramref name="bits"/> (sign-extended for 8-byte ops).</summary>
+    /// <summary>Tests 1, 4 or 8 bytes at <paramref name="a"/> against an immediate mask (sign-extended for 8 bytes).</summary>
     public void Test(Mem a, int bits, int size) {
         Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 ? 1 : 4);
         Immediate(bits, size == 1);
     }
 
-    /// <summary>Tests register <paramref name="a"/> against immediate mask <paramref name="bits"/> (sign-extended for 8-byte ops).</summary>
+    /// <summary>Tests the low 1, 4 or 8 bytes of <paramref name="a"/> against an immediate mask (sign-extended for 8 bytes).</summary>
     public void Test(Gpr a, int bits, int size) {
         Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 && a >= Gpr.Rsp);
         Immediate(bits, size == 1);
@@ -334,7 +334,7 @@ public sealed class Assembler {
     /// <summary>Multiplies <c>rax</c> by <paramref name="s"/>, writing the 128-bit product to <c>rdx:rax</c>.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
-    /// <summary>Divides <c>rdx:rax</c> by <paramref name="s"/>, writing quotient to <c>rax</c> and remainder to <c>rdx</c>.</summary>
+    /// <summary>Divides <c>rdx:rax</c> by <paramref name="s"/>, leaving quotient in <c>rax</c> and remainder in <c>rdx</c>. The 32-bit form uses <c>edx:eax</c>.</summary>
     public void Divide(Gpr s, bool signed, bool wide = true) => Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
     public void Negate(Gpr d) => Op(0, true, 0, 0xF7, 3, d);
     public void Not(Gpr d, bool wide = true) => Op(0, wide, 0, 0xF7, 2, d);
@@ -353,7 +353,7 @@ public sealed class Assembler {
         }
     }
 
-    /// <summary>Shifts <paramref name="s"/> by register <paramref name="count"/> into <paramref name="d"/> without modifying flags or using <c>rcx</c> (BMI2: <c>shlx</c>, <c>shrx</c>, <c>sarx</c>).</summary>
+    /// <summary>Shifts by a register count without changing flags or requiring <c>cl</c> (BMI2 <c>shlx</c>, <c>shrx</c>, <c>sarx</c>).</summary>
     public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) => Vex(op switch { Shift.Left => 0x66, Shift.Right => 0xF2, _ => 0xF3 }, wide, 0x38, 0xF7, (int)d, (int)count, s);
 
     /// <summary>Sets <paramref name="d"/> to the low 64 bits of <c>high:d &gt;&gt; count</c> (<c>shrd</c>).</summary>
@@ -398,8 +398,9 @@ public sealed class Assembler {
         Byte(0xC8 | ((int)d & 7));
     }
 
-    /// <summary>Loads or stores 4 or 8 bytes with byte-swapped endianness (<c>movbe</c>).</summary>
+    /// <summary>Loads 4 or 8 bytes in reverse order (<c>movbe</c>).</summary>
     public void LoadSwapped(Gpr d, Mem m, int size) => Op(0, size == 8, 0x38, 0xF0, (int)d, m);
+    /// <summary>Stores 4 or 8 bytes in reverse order (<c>movbe</c>).</summary>
     public void StoreSwapped(Mem m, Gpr s, int size) => Op(0, size == 8, 0x38, 0xF1, (int)s, m);
     /// <summary>Copies bit <paramref name="bit"/> of <paramref name="s"/> into the carry flag (<c>bt</c>).</summary>
     public void BitTest(Gpr s, int bit) {
@@ -424,7 +425,7 @@ public sealed class Assembler {
 
     public void Return() => Byte(0xC3);
     public void Trap() => Byte(0xCC);
-    /// <summary>Emits <c>ud1</c>, trapping with a RIP-relative message pointer in its operand.</summary>
+    /// <summary>Emits <c>ud1</c> to trap. The memory operand identifies the message, RIP-relative for a symbol.</summary>
     public void Fault(Mem at) => Op(0, false, 1, 0xB9, 0, at);
     public void Call(Symbol function) {
         Byte(0xE8);
@@ -454,7 +455,7 @@ public sealed class Assembler {
     public void Convert(Xmm d, Gpr s) => Op(0xF3, true, 1, 0x2A, (int)d, s);
     public void Sqrt(Xmm d, Xmm s) => Op(0xF3, false, 1, 0x51, (int)d, (Gpr)s);
 
-    // Computes an approximate reciprocal square root; `scale` supplies binary64 bits.
+    // Truncates the binary64 estimate of <c>scale / sqrt(input)</c> to a signed integer. The scale register holds binary64 bits.
     public void EstimateReciprocalRoot(Gpr d, Gpr input, Gpr scale) {
         const int x = (int)Xmm.X15, y = (int)Xmm.X14;
         Zero(Xmm.X15);
@@ -483,14 +484,14 @@ public sealed class Assembler {
     // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)
 
     public void LoadAll(Xmm d, Mem m) => Op(0, false, 1, 0x10, (int)d, m);
-    /// <summary>Encodes a <c>66 0F xx</c> or <c>66 0F 38 xx</c> (when <paramref name="opcode"/> &gt; <c>0xFF</c>) packed SSE instruction.</summary>
+    /// <summary>Encodes packed SSE using the high byte of <paramref name="opcode"/> as the optional escape after <c>66 0F</c>.</summary>
     public void Packed(int opcode, Xmm d, Xmm s) => Op(0x66, false, opcode > 0xFF ? opcode >> 8 : 1, opcode & 0xFF, (int)d, (Gpr)s);
     void Packed(int escape, int opcode, int reg, Gpr rm, int immediate, bool wide = false, int prefix = 0x66) {
         Op(prefix, wide, escape, opcode, reg, rm);
         Byte(immediate);
     }
     public void Shuffle(Xmm d, Xmm s, int lanes) => Packed(1, 0x70, (int)d, (Gpr)s, lanes);
-    /// <summary>Selects the low two lanes from <paramref name="d"/> and high two from <paramref name="s"/> (<c>shufps</c>).</summary>
+    /// <summary>Fills the low two result lanes from <paramref name="d"/> and the high two from <paramref name="s"/> as selected by <paramref name="lanes"/> (<c>shufps</c>).</summary>
     public void Halves(Xmm d, Xmm s, int lanes) => Packed(1, 0xC6, (int)d, (Gpr)s, lanes, prefix: 0);
     /// <summary>Extracts 16 bytes starting <paramref name="bytes"/> into <c>d:s</c> (<c>palignr</c>).</summary>
     public void Align(Xmm d, Xmm s, int bytes) => Packed(0x3A, 0x0F, (int)d, (Gpr)s, bytes);
@@ -529,12 +530,12 @@ public sealed class Assembler {
     // ---- four u64 (AVX2, VEX.256.66: three operands, at any address)
 
     /// <summary>
-    /// Gets whether the function uses 256-bit YMM registers; when true, all SSE instructions emit VEX encodings to avoid
-    /// the legacy SSE-to-AVX upper-lane preservation penalty (80 ns each on Steam Deck Zen 2).
+    /// Enables full YMM register copies and VEX forms for eligible SSE instructions. Preserving dirty upper halves
+    /// with legacy SSE cost 80 ns per instruction on Steam Deck Zen 2.
     /// </summary>
     public bool Wide { get; init; }
 
-    /// <summary>Emits a 3-byte VEX prefix and opcode for 128-bit or 256-bit (<paramref name="whole"/>) vector encoding.</summary>
+    /// <summary>Emits the 3-byte VEX prefix and opcode. <paramref name="whole"/> sets the L bit for 256-bit vector operations.</summary>
     void Vex(int prefix, bool w, int escape, int opcode, int reg, int first, int index, int rm, bool whole) {
         Byte(0xC4);
         Byte((reg < 8 ? 0x80 : 0) | (index < 8 ? 0x40 : 0) | (rm < 8 ? 0x20 : 0) | escape switch { 1 => 1, 0x38 => 2, _ => 3 });
@@ -552,14 +553,14 @@ public sealed class Assembler {
         Address(reg, m, trailing);
     }
 
-    /// <summary>Returns whether the opcode supports VEX encoding (SHA-NI instructions do not).</summary>
+    /// <summary>Tests whether this encoder uses the VEX form in wide mode. SHA-NI has no VEX form.</summary>
     static bool OnVectors(int escape, int opcode) => escape switch {
         1 => opcode is 0x10 or 0x11 or >= 0x28 and <= 0x2F or >= 0x50 and <= 0x7F or 0xC6 or >= 0xD0,
         0x38 or 0x3A => opcode < 0xC0,
         _ => false,
     };
 
-    /// <summary>Returns the VEX <c>vvvv</c> source register (0 for unary/move instructions that have no non-destructive first source).</summary>
+    /// <summary>Returns the source register before inversion for VEX.vvvv, using zero when the field is reserved.</summary>
     static int First(int escape, int opcode, int reg) => (escape, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (0x3A, >= 0x14 and <= 0x17) ? 0 : reg;
 
     /// <summary>Encodes a 256-bit VEX <c>0F xx</c> or <c>0F 38 xx</c> (when <paramref name="opcode"/> &gt; <c>0xFF</c>) instruction.</summary>
@@ -572,7 +573,7 @@ public sealed class Assembler {
     public void LoadWhole(Xmm d, Mem m) => Whole(0x10, d, m);
     public void StoreWhole(Mem m, Xmm s) => Whole(0x11, s, m);
     public void ShiftWords(Xmm d, Xmm s, int count, bool left) => Whole(1, 0x73, left ? 6 : 2, (int)d, s, count);
-    /// <summary>Permutes four 64-bit lanes, preferring in-lane <c>vpshufd</c> over cross-lane <c>vpermq</c> when lanes stay within their 128-bit halves.</summary>
+    /// <summary>Permutes four 64-bit lanes with <c>vpshufd</c> when both halves use the same within-half permutation, otherwise <c>vpermq</c>.</summary>
     public void ShuffleWords(Xmm d, Xmm s, int lanes) {
         var (x, y) = (lanes & 3, lanes >> 2 & 3);
         if ((x | y) < 2 && lanes >> 4 == (lanes & 15 | 0b1010)) {

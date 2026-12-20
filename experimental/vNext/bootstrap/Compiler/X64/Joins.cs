@@ -4,12 +4,12 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Peephole-folds adjacent machine operations into single x86-64 instructions before register allocation.
+/// Combines nearby machine operations before register allocation to exploit x86-64 instruction forms.
 /// </summary>
 /// <remarks>
 /// Folds loads into consuming operands, <c>and</c> into flag tests, and load-op-store sequences into read-modify-write memory ops
-/// (Davidson and Fraser, <i>Code Selection through Object Code Optimization</i>, TOPLAS 1984). Loads only sink down to a single consumer
-/// and never cross:
+/// (Davidson and Fraser, <i>Code Selection through Object Code Optimization</i>, TOPLAS 1984). Loads sink only to their sole use.
+/// A load without a table lookup proof cannot cross any of the following.
 /// <list type="bullet">
 /// <item>stores, calls, or atomics that could alias the address;</item>
 /// <item>in node code, other loads whose order other threads can observe (spec/pir.md §3.4);</item>
@@ -50,7 +50,7 @@ static class Joins {
         }
         ops.RemoveAll(gone.Contains);
 
-        // Return the index of the single-use producer of `o` within `Reach`, without crossing labels or terminators.
+        // Find the single-use producer within `Reach`, stopping at labels, unconditional jumps, returns and faults.
         int? Giver(int at, Operand o) {
             if (!o.IsRegister || uses[o.Register] != 1) {
                 return null;
@@ -69,7 +69,7 @@ static class Joins {
             return null;
         }
 
-        // Return whether operation `from` may sink to `to`, optionally ignoring fused operation `but`.
+        // Check register and memory dependencies from `from` to `to`. Ignore `but` only for memory ordering.
         bool Passes(int from, int to, int but = -1) {
             var (registers, changes) = (Registers(ops[from]), Reads(ops[from]));
             for (var i = from + 1; i < to; i++) {
@@ -138,7 +138,7 @@ static class Joins {
             ops[at].Number = (int)count.Constant;
         }
 
-        // Fuse a 64x64->128 multiply immediately preceding its sole 128-bit add/sub consumer to read rdx:rax directly.
+        // Fuse a signed 64×64 product with its sole add/sub use before folding loads so the sum reads rdx:rax directly.
         void Accumulate(int at) {
             if (at == 0 || ops[at] is not { Code: Code.Arith, Kind: Kind.I128, Arith: Arith.Add or Arith.Sub,
                     Mode: not Mode.Sat, Number: 0, Uses.Length: 4 } sum
@@ -285,12 +285,12 @@ static class Joins {
 
     static bool Writes(Operation o) => o.Code is Code.Store or Code.Update or Code.Atomic or Code.Call or Code.Buffer || o is { Code: Code.Packed, PackedOp: PackedOp.Store };
 
-    /// <summary>Returns whether <paramref name="o"/> reads non-table memory; table lookups are immutable and in-bounds.</summary>
+    /// <summary>Tests for non-table reads. Only <c>lookup</c> proves the whole read stays in a constant table. A raw table address can reach other memory.</summary>
     static bool Reads(Operation o) => o.Uses.Any(u => u.IsMemory && !u.IsLookup);
 
     /// <summary>
     /// Returns foldable memory-operand slots for <paramref name="o"/> (highest slot first) and whether operands must swap to fold.
-    /// Constant operands are left unfolded because immediate encodings are at least as cheap.
+    /// For ordinary integer ALU operations beside a constant, prefer a separate load and an immediate.
     /// </summary>
     static (int Slot, bool Swap)[] Slots(Operation o) {
         var full = o.Kind.Size == 8 && o.Kind != Kind.Bool || o.Kind == Kind.U32;

@@ -8,8 +8,8 @@ namespace Puck.Compiler.X64;
 /// Lowers 128-bit integer operations to pairs of 64-bit registers (low word first).
 /// </summary>
 /// <remarks>
-/// Independent word ops emit 64-bit operations; carry-coupled ops (<c>+</c>, <c>-</c>, <c>×</c>, comparisons, sub-word shifts)
-/// emit paired operations; saturating multiplication, float conversion, and multi-word division call <see cref="Routines"/>.
+/// Lowers constant shifts to word operations. Pairs handle variable shifts, comparisons and carry chains.
+/// Wide saturating products, conversion to <c>float32</c> and division by wide variable divisors can call <see cref="Routines"/>.
 /// </remarks>
 sealed class WideSelector(MachineFunction made) {
     static readonly Operand Zero = Operand.Const(0);
@@ -83,7 +83,7 @@ sealed class WideSelector(MachineFunction made) {
                 return [low, high];
             }
             case Arith.Max when signed && y[0] == Zero && y[1] == Zero:
-                // Zero-test reduces to checking the sign bit of the high word.
+                // For signed max(x, 0), the high word’s sign selects zero or both words of x.
                 return [.. x.Select(word => {
                     var d = New();
                     made.Operations.Add(new Operation(Code.Select, [d.Register], [x[1], Zero, Zero, word]) { Cmp = Cmp.Lt, From = Kind.I64, Kind = Kind.U64 });
@@ -100,13 +100,13 @@ sealed class WideSelector(MachineFunction made) {
         }
     }
 
-    /// <summary>Lowers a 128-bit shift by constant <paramref name="n"/>.</summary>
+    /// <summary>Lowers constant 128-bit shifts. At 64 or more only one source word contributes, with sign fill for signed right shifts.</summary>
     Operand[] Shifted(Arith op, Kind kind, Operand[] x, int n) {
         if (n == 0) {
             return x;
         }
         if (n < 64) {
-            // Use two shifts and an OR: on Zen 2, shld/shrd take 3 cycles and block the shift unit.
+            // Combine crossing bits with shifts and OR. On Zen 2 shld/shrd block the shift unit for 3 cycles.
             var (signed, sign) = (Selector.Signed(kind), signs.Contains((x[0], x[1])));
             Operand By(Arith way, Operand word, int by, bool keeps = false) => Word(way, keeps ? Kind.I64 : Kind.U64, word, Operand.Const((ulong)by));
             if (op == Arith.Shl) {
@@ -130,7 +130,7 @@ sealed class WideSelector(MachineFunction made) {
         if (op == UnaryOp.Neg) {
             return Both(Arith.Sub, Mode.Wrap, Kind.I128, Zero, Zero, x[0], x[1]);
         }
-        // Two's-complement absolute value: |x| = (x ^ s) - s.
+        // Two’s-complement magnitude modulo 2^128, with sign mask s = x >> 127 and |x| = (x ^ s) - s.
         var s = Sign(x[1]);
         return Both(Arith.Sub, Mode.Wrap, Kind.I128, Word(Arith.Xor, Kind.U64, x[0], s), Word(Arith.Xor, Kind.U64, x[1], s), s, s);
     }
@@ -185,11 +185,11 @@ sealed class WideSelector(MachineFunction made) {
 }
 
 /// <summary>
-/// Threads carries between adjacent <see cref="Code.Carry"/> operations through the CPU carry flag (CF).
+/// Passes carries and borrows between <see cref="Code.Carry"/> operations through the carry flag (CF).
 /// </summary>
 /// <remarks>
 /// Only flag-preserving operations (moves, loads, stores, addresses, <c>mulx</c>, <c>pclmulqdq</c>, <c>crc32</c>) may intervene,
-/// turning chains into <c>add</c> followed by <c>adc</c> and eliminating dead carry-boolean definitions.
+/// so later steps can use <c>adc</c> or <c>sbb</c> without materializing a boolean solely for the next step.
 /// </remarks>
 static class Flags {
     public static void Thread(MachineFunction f) {
@@ -223,7 +223,7 @@ static class Flags {
         }
     }
 
-    /// <summary>Returns whether the emitter lowers <paramref name="o"/> without clobbering CPU flags.</summary>
+    /// <summary>Tests whether the emitter can preserve CF across <paramref name="o"/> during carry threading.</summary>
     static bool Keeps(Operation o) => o.Code switch {
         Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
@@ -232,7 +232,7 @@ static class Flags {
 }
 
 public sealed partial class Emitter {
-    /// <summary>Emits one 64-bit step of a multi-word add/subtract using <c>adc</c>/<c>sbb</c> when a carry enters, capturing carry out only if consumed.</summary>
+    /// <summary>Emits one 64-bit add or subtract, using <c>adc</c> or <c>sbb</c> for carry or borrow input. Materializes CF if a second output remains.</summary>
     void Carry(Operation o) {
         var (x, y, add, carried) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add, o.ByFlag);
         if (!carried && o.Uses[2] is not { IsConstant: true, Constant: 0 }) {
@@ -279,7 +279,7 @@ public sealed partial class Emitter {
         MultiplyRax(o.Uses[3]);
         var (lo, hi) = (Target(o.Defines[0], R10), Target(o.Defines[1], R11));
         if (add && !(Is(x, lo) && Is(y, hi))) {
-            // Accumulate directly into rdx:rax when the destination does not overwrite the addend.
+            // Unless both outputs already hold the addend, add it to rdx:rax to avoid copying it first.
             With(Alu.Add, Rax, x);
             With(Alu.Adc, Rdx, y);
             WritePair(o, Rax, Rdx);
@@ -342,7 +342,7 @@ public sealed partial class Emitter {
         WritePair(o, low, high);
     }
 
-    /// <summary>Emits one CRC-32C accumulation step updating the state register in place.</summary>
+    /// <summary>Emits one CRC-32C step, copying the state to the working register before the destructive update.</summary>
     void Checksum(Operation o) {
         var (state, word) = (o.Uses[0], o.Uses[1]);
         var d = Target(o.Defines[0], Rax);
@@ -391,7 +391,7 @@ public sealed partial class Emitter {
                 break;
             }
             case Arith.Mul: {
-                // (xh*2^64 + xl)(yh*2^64 + yl) mod 2^128 = low product + low halves of cross products.
+                // Modulo 2^128, keep xl*yl and add the low halves of xh*yl and yh*xl to its high word.
                 var (yl, yh) = (o.Uses[2], o.Uses[3]);
                 Into(Rdx, xl);
                 a.MultiplyWide(R10, Rax, Read(yl, R11));
@@ -425,7 +425,7 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>Saturates an overflowing <c>rdx:rax</c> sum or difference to the signed or unsigned 128-bit bound.</summary>
+    /// <summary>Saturates <c>rdx:rax</c> on overflow. The wrapped sign selects the opposite signed bound, while unsigned addition gives all ones and subtraction zero.</summary>
     void SaturatePair(bool add, bool signed) {
         var (over, done) = (a.NewLabel(), a.NewLabel());
         a.Jump(signed ? Cc.Overflow : Cc.Below, over);
@@ -450,7 +450,7 @@ public sealed partial class Emitter {
         var left = o.Arith == Arith.Shl;
         var right = Selector.Signed(o.Kind) ? Shift.ArithmeticRight : Shift.Right;
         ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(xl)), (Spot.Of(Rdx), SpotOf(xh))]);
-        if (n.IsConstant) {  // 1 to 63: the selector makes a longer one a word's
+        if (n.IsConstant) {  // Only counts 1..=63 would work here. Shifted handles all constant counts during selection.
             if (left) {
                 a.ShiftLeftDouble(Rdx, Rax, (int)n.Constant);
                 a.Shifted(Shift.Left, Rax, (int)n.Constant);
@@ -461,8 +461,8 @@ public sealed partial class Emitter {
             WritePair(o, Rax, Rdx);
             return;
         }
-        // Hardware shifts mask counts mod 64. Transfer crossing bits in two shifts (1, then 63 - n) so zero crosses at n == 0;
-        // for n >= 64 (bit 6 set), move the shifted source into the other lane and zero/sign-fill the vacated lane.
+        // Hardware uses k = n mod 64. Shift crossing bits by 1 then 63 - k so none cross at k == 0.
+        // For 64..=127 (bit 6 set), move the shifted source into the other word and zero- or sign-fill the vacated word.
         var (from, to) = left ? (Rax, Rdx) : (Rdx, Rax);
         Into(R11, n);
         a.Shifted(left ? Shift.Left : Shift.Right, to, to, R11);
@@ -485,7 +485,7 @@ public sealed partial class Emitter {
         WritePair(o, Rax, Rdx);
     }
 
-    /// <summary>Sets flags for a 128-bit comparison and returns the matching condition code.</summary>
+    /// <summary>Sets comparison flags for two 128-bit operands by propagating borrow for ordering or ORing XOR differences for equality.</summary>
     Cc PairCompared(Operation o) {
         var (xl, xh, yl, yh) = (o.Uses[0], o.Uses[1], o.Uses[2], o.Uses[3]);
         if (o.Cmp is Cmp.Eq or Cmp.Ne) {

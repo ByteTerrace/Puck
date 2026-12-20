@@ -8,13 +8,13 @@ namespace Puck.Compiler;
 /// Evaluates constant simulation calls before inlining using the reference interpreter, and specializes partially constant callees.
 /// </summary>
 /// <remarks>
-/// Using the interpreter guarantees bit-identical results to runtime execution. When partial constant arguments enable folding a nested call,
+/// The interpreter supplies simulation arithmetic. When constant arguments enable folding a nested call,
 /// the caller receives a specialized version (interprocedural constant propagation and specialization: Callahan, Cooper, Kennedy, and
 /// Torczon, 1986), so spring routines with constant speeds precompute their coefficients. Only calls compatible with <see cref="Effect.Sim"/>
-/// are evaluated; node code may query the processor and is left intact.
+/// are evaluated because node functions may query the processor.
 /// </remarks>
 public sealed class WorkedOut {
-    /// <summary>Maximum interpreter steps per call; calls that exceed this, fault, or touch memory remain runtime calls.</summary>
+    /// <summary>Interpreter step budget per call. A refusal or invalid operation leaves the call in place.</summary>
     const long Patience = 1 << 16;
 
     readonly Dictionary<string, Function> functions;

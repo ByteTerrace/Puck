@@ -20,7 +20,7 @@ public enum PackedOp : byte {
 /// </summary>
 /// <remarks>
 /// Other vector types are scalarized. Operations lacking packed instructions (such as <c>u64x4</c> clamps and integer conversions)
-/// run lane by lane (spec/lang.md §5). Vectors assembled from extracted lanes lower directly to shuffles, avoiding scalar extracts.
+/// run lane by lane (spec/lang.md §5). Recognized lane patterns use shuffles and need no separate extracts for those uses.
 /// </remarks>
 public sealed partial class Selector {
     public static bool Packed(PType t) => t is { Kind: Kind.U32 or Kind.U64, Lanes: 4 };
@@ -83,11 +83,11 @@ public sealed partial class Selector {
         }
     }
 
-    /// <summary>Single-constant <c>and</c>/<c>shr</c> ops and those bypassed by <c>vpmuludq</c> (<see cref="IsHalves"/>).</summary>
+    /// <summary>Scalar-count shifts right and scalar masks. A constant operand can allow <c>vpmuludq</c> to bypass a mask.</summary>
     readonly Dictionary<string, Binary> narrowed = new(StringComparer.Ordinal);
     readonly HashSet<string> unmade = new(StringComparer.Ordinal);
 
-    /// <summary>Returns a value whose low 32 bits of each lane hold the full lane value (for <c>vpmuludq</c>), or <see langword="null"/> if not proved &lt; 2^32.</summary>
+    /// <summary>Returns an operand whose low 32 bits in each lane equal the corresponding value of <paramref name="v"/>, or null if unknown.</summary>
     Value? Low(Value v) => constants.GetValueOrDefault(v.Name) is { } c ? c.All(x => x <= uint.MaxValue) ? v : null
         : narrowed.GetValueOrDefault(v.Name) is not { } b || Constant(b.B) is not { } by ? null
         : b.Op == Arith.Shr ? by >= 32 ? v : null
@@ -96,7 +96,7 @@ public sealed partial class Selector {
     /// <summary>Returns whether <paramref name="b"/> multiplies four <c>u64</c> lanes proved below 2^32, lowering to a single <c>vpmuludq</c>.</summary>
     bool IsHalves(Binary b) => b is { Op: Arith.Mul, Result.Type: { Kind: Kind.U64, Lanes: 4 } } && b.Mode != Mode.Sat && Low(b.A) is not null && Low(b.B) is not null;
 
-    /// <summary>Returns a single shuffle/align instruction matching <paramref name="c"/>, or <see langword="null"/> if multiple ops are required.</summary>
+    /// <summary>Returns a recognized shuffle, align or two-source lane selection for <paramref name="c"/>, or null.</summary>
     (PackedOp Op, int Immediate, Value A, Value? B)? ShuffleOf(Construct c) {
         if (c.Parts.Any(p => !taken.ContainsKey(p.Name) || taken[p.Name].Vector.Type != c.Result.Type)) {
             return null;
@@ -274,7 +274,7 @@ public sealed partial class Emitter {
     bool In(Operand o, Xmm r) => o.IsRegister && HomeOf(o) is { InRegister: true } h && (Xmm)h.Number == r;
     void Into(Xmm d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
 
-    /// <summary>Emits one three-operand AVX2 operation on a <c>u64x4</c> ymm register.</summary>
+    /// <summary>Emits a <c>u64x4</c> operation, using YMM registers for whole vectors and XMM halves for assembly and extraction.</summary>
     void PackedWords(Operation o) {
         var u = o.Uses;
         switch (o.PackedOp) {
@@ -320,7 +320,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], to);
     }
 
-    /// <summary>Emits one SSE4.1/SSSE3 operation on a <c>u32x4</c> xmm register (or delegates <c>u64x4</c> to <see cref="PackedWords"/>).</summary>
+    /// <summary>Emits packed operations, handling selects for both widths and delegating other <c>u64x4</c> operations to <see cref="PackedWords"/>.</summary>
     void Packed(Operation o) {
         var u = o.Uses;
         if (o.Kind == Kind.U64 && o.PackedOp != PackedOp.Select) {
@@ -343,7 +343,7 @@ public sealed partial class Emitter {
                 return;
             }
         }
-        // Multi-operand instructions that overwrite or need fixed registers write into scratch xmm14 first.
+        // Use xmm14 for fixed-register sequences and for the common destination of both select branches.
         var to = o.PackedOp is PackedOp.Rnds2 or PackedOp.CpuId or PackedOp.Select ? X14 : Target(o.Defines[0], X14);
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadAll(to, At(u[0])); break;
@@ -383,7 +383,7 @@ public sealed partial class Emitter {
                 a.Sha256(0xCB, to, Read(u[1], X15));
                 break;
             case PackedOp.CpuId:
-                // cpuid clobbers eax, ebx, ecx, edx; save rbx/rcx in scratch registers and pack results via SSE2.
+                // Save rbx/rcx around cpuid and pack eax, ebx, ecx, edx with SSE2 operations (VEX in wide mode).
                 a.Move(R10, Gpr.Rbx);
                 a.Move(R11, Gpr.Rcx);
                 ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
@@ -418,7 +418,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], to);
     }
 
-    /// <summary>Emits a destructive two-operand packed operation, redirecting the destination to <c>xmm14</c> if writing it would clobber the second source.</summary>
+    /// <summary>Emits an in-place packed operation. Swap commutative operands or use <c>xmm14</c> to protect an unread source.</summary>
     Xmm InPlace(Operation o, Xmm to) {
         var u = o.Uses;
         // `palignr` puts the upper source operand first.

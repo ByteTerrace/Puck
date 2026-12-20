@@ -4,7 +4,7 @@ namespace Puck.Compiler.X64;
 
 /// <summary>
 /// Emits a private vector-normalization helper using one reciprocal length for all lanes,
-/// falling back to an exact integer midpoint check only when the error bound straddles a tie.
+/// checking integer midpoints within 2^-29 of a tie (combined error below 2^-34 of a raw step).
 /// </summary>
 /// <remarks>
 /// Receives and returns lanes in the same volatile registers (<c>rdi</c>, <c>rsi</c>, <c>r8</c>, <c>r9</c>).

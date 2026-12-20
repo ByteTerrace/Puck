@@ -3,11 +3,11 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Reorders pure straight-line stretches depth-first (Sethi and Ullman, 1970) to reduce live-register pressure when spills occur.
+/// Schedules straight-line operations depth-first (Sethi and Ullman, 1970) to reduce register pressure after spilling.
 /// </summary>
 /// <remarks>
-/// Vector operations emit one lane after another and interleave their intermediates, keeping all lanes live across long formulas;
-/// depth-first scheduling completes one result and its private operands before starting the next. Out-of-order CPUs execute either order.
+/// Scalarized vectors can keep all lanes live across long formulas. Depth-first scheduling groups work by result,
+/// subject to register dependencies and memory-read order in node code.
 /// </remarks>
 static class Order {
     /// <summary>Returns a reordered copy of <paramref name="f"/>'s operations, or <see langword="null"/> if the order is unchanged.</summary>
@@ -32,13 +32,13 @@ static class Order {
         return moved ? made : null;
     }
 
-    /// <summary>Returns whether <paramref name="o"/> is pure and flag-independent enough to reorder within a basic-block stretch.</summary>
+    /// <summary>Tests for a result-producing operation with no control transfer, write or carry dependency. Loads still obey ordering constraints.</summary>
     static bool Moves(Operation o) => !o.KeepCarry && o.Defines.Length > 0
         && o.Code is Code.Arith or Code.Unary or Code.Compare or Code.Select or Code.Convert or Code.Load or Code.Address or Code.AddressOf or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum or Code.Packed;
 
     static bool Stretch(MachineFunction f, int from, int to, List<Operation> made) {
         var ops = f.Operations;
-        // Keep adjacent Select ops sharing a comparison grouped so only the first emits cmp/test.
+        // Keep adjacent selects with matching comparisons together so the emitter can reuse flags when safe.
         var starts = new List<int>();
         for (var i = from; i < to; i++) {
             if (i == from || !Together(ops[i - 1], ops[i])) {
@@ -87,7 +87,7 @@ static class Order {
         }
         var (done, moved, open) = (new bool[count], false, new Stack<(int Piece, IEnumerator<int> Needs)>());
         var next = 0;
-        // Schedule roots (unused within the stretch) depth-first, then any remaining pieces ordered only by WAW/WAR edges.
+        // Visit pieces with no local consumers first, following all dependencies, then check for unvisited pieces.
         foreach (var root in Enumerable.Range(0, count).Where(n => !wanted[n]).Concat(Enumerable.Range(0, count)).ToArray()) {
             if (!done[root]) {
                 done[root] = true;

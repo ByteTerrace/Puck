@@ -7,9 +7,9 @@ namespace Puck.Compiler.X64;
 /// Provides runtime helper routines for 128-bit operations and direction normalization.
 /// </summary>
 /// <remarks>
-/// Unsigned 128-bit division uses 128-by-64 hardware <c>div</c> (once or twice for 64-bit divisors, once for wider divisors whose
-/// estimate is at most 1 too low; Warren, <i>Hacker's Delight</i>, 2nd ed., §9-5, matching compiler-rt's <c>__udivmodti4</c>).
-/// The remaining helpers are authored in PIR and compiled through the standard back end.
+/// Unsigned 128-by-64 division uses one or two hardware divides. A wider divisor takes one divide and a decrement bounded at zero
+/// to make the estimate exact or one low (Warren, <i>Hacker’s Delight</i>, 2nd ed., §9-5). Compare compiler-rt’s <c>__udivmodti4</c>.
+/// <see cref="Direction"/> also emits machine code directly. The other helpers compile from PIR.
 /// </remarks>
 public static class Routines {
     const string Prefix = "wide ";

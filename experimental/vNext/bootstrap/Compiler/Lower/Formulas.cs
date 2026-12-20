@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 
 public sealed partial class Lowering {
     sealed partial class Body {
-        // Signed integer in the smallest PIR type that fits. For 192 bits, Low is u64 and High is signed i128.
+        // Integer held in 64, 128 or 192 bits. The 192-bit form combines a u64 low word with a signed i128 high pair.
         readonly record struct Number(Value Low, Value? High = null) {
             public int Bits => High is null ? Low.Type.Width : 192;
             public Value[] Words => High is null ? [Low] : [Low, High];
@@ -123,7 +123,7 @@ public sealed partial class Lowering {
                 }
                 case Form.Product: {
                     var (left, right) = (Numerators(f.A, modulo: truncate ? modulo : 0), Numerators(f.B, modulo: truncate ? modulo : 0));
-                    // Widening a nonnegative word to i128 zeros its high word, avoiding the high-by-low cross terms.
+                    // A nonnegative word has a zero high half, so its high half times the other low half vanishes.
                     Number Widened(Number n, Formula of) => bits == 128 && n.Bits == 64 && left[0].Bits + right[0].Bits > 128 && of.Bounds.Low >= 0 ? new(As(As(n.Low, U64), I128)) : n;
                     return Pairs(left, right, (a, b) =>
                         f.A.Zero || f.B.Zero ? Num(0, bits) : f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
@@ -148,7 +148,7 @@ public sealed partial class Lowering {
                     return [.. Enumerable.Range(0, lanes).Select(i => bits == 192 ? new Number(words[2*i], words[2*i+1]) : new Number(words[i]))];
                 }
             }
-            // Only the final addition may saturate in place of a third word: its sign still selects the clamped result after shifting.
+            // Only the final add or subtract may saturate to i128. Overflow still selects the same endpoint after the shift.
             var overflow = finalAdd && bits == 192 && f.Op is Form.Add or Form.Sub
                 && Formula.Width(f.A.At(f.Unit)) <= 128 && Formula.Width(f.B.At(f.Unit)) <= 128;
             if (overflow) bits = 128;
@@ -160,7 +160,7 @@ public sealed partial class Lowering {
         }
 
         // Split a four-term sum into two signed i128 pairs. Two full-width unit products can exceed i128 by 1 (MIN * MIN twice);
-        // shift a constant bias between halves if needed. Only the final add saturates.
+        // shift a bias between pairs if needed. Only the final addition or subtraction saturates.
         Number? Balanced(Formula f) {
             var (left, c, d) = (f.A.A, f.A.B, f.B);
             var subtract = f.A.Op == Form.Sub;
@@ -283,10 +283,10 @@ public sealed partial class Lowering {
             return new(low, Op(Arith.Shr, n.High, shift));
         }
 
-        // Compute n * N / D for constant N / D < 1 and `n` spanning at most 64 bits, or null if unsuitable.
-        // Multiplying by a 64- or 128-bit reciprocal places the quotient above the point and remainder below (Granlund and Montgomery,
-        // "Division by Invariant Integers using Multiplication", 1994). Subtract `least` so arithmetic is unsigned and fold `least * N / D`
-        // plus rounding half into `rest`. Every rounding error is upward and smaller than 1/D, so ties leave remainder below `span + 2` (or 3).
+        // Compute floor or nearest-even n*N/D for N < D, or return null. For 0 <= n - least < 2^64 use N/D rounded up to 64 or 128 fractional bits
+        // (Granlund and Montgomery, "Division by Invariant Integers using Multiplication", 1994). In units of 2^-64 the upward error
+        // is below span + 2, or below 3 with 128 bits (one extra unit offsets truncation). The chosen threshold is below 2^64/(2D),
+        // a lower bound on the distance of a nonintegral result from an integer in these units. With even D and half added, a smaller low word means a tie.
         Number? ByFraction(Number n, Range of, Step step, bool floor) {
             var (one, least) = (BigInteger.One << 64, of.Low < 0 ? of.Low : 0);
             var span = of.High - least;
@@ -297,7 +297,7 @@ public sealed partial class Lowering {
             var gap = one / (2 * step.D);
             var single = span + 2 < gap;
             if (!single && gap <= 3) return null;
-            // Rounding half plus least * N / D, scaled by 2^64.
+            // Round up least*N/D plus half (zero for floor) in units of 2^-64. Compensate for truncation in the two-product path.
             var rest = Up(((floor ? 0 : step.D) + 2 * least * step.N) * one, 2 * step.D) + (single ? 0 : 1);
             var u = Op(Arith.Sub, As(Resize(n, 64).Low, U64), least & ulong.MaxValue);
             Value product;
@@ -314,8 +314,8 @@ public sealed partial class Lowering {
             return new(Op(Arith.Sub, q, Op(Arith.And, q, Bit(tie, I64))));
         }
 
-        // Compute n / D for constant D and 128-bit `n`, or null if range overflows u128 after biasing.
-        // Adding an even multiple of D plus D/2 makes arithmetic unsigned, preserves quotient parity, and leaves exact zero remainder on ties.
+        // Compute floor or nearest-even n/D for a pair, or return null if D exceeds u64 or the biased sum exceeds u128.
+        // An even multiple of D removes the sign without changing parity. For rounding, add floor(D/2) too. With even D, ties then leave zero remainder.
         Number? ByPair(Number n, Range of, BigInteger d, bool floor) {
             var twice = of.Low < 0 ? (-of.Low + 2 * d - 1) / (2 * d) : 0;
             var add = 2 * twice * d + (floor ? 0 : d / 2);
@@ -354,7 +354,7 @@ public sealed partial class Lowering {
             }
         }
 
-        /// <summary>Lowers unsigned bit-counting or <see cref="UnaryOp.Isqrt"/> for any integer width by widening narrow types or splitting 128-bit values.</summary>
+        /// <summary>Lowers unsigned bit counts outside the native 32- and 64-bit widths and integer square roots outside 64 bits.</summary>
         Value OfAnyWidth(UnaryOp op, Value x) {
             var t = x.Type;
             Value Of(Value a) => Emit(v => new Pir.Unary(v, op, a), "t", a.Type);
@@ -401,7 +401,7 @@ public sealed partial class Lowering {
                 () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()])[0];
         }
 
-        // Rounding sqrt(floor(N/D)) differs from rounded sqrt(N/D) only when N/D crosses (q + 1/2)^2, which requires floor(N/D) == q(q+1).
+        // For q = rounded sqrt(floor(N/D)), only floor(N/D) = q(q+1) can reach the midpoint squared. At exactly 1/4 more, round to even.
         Number Root(Number n, BigInteger divisor, BigInteger most) {
             var (whole, rest) = divisor.IsOne ? (n, default) : Divide(n, Num(divisor, n.Bits), divisor, divisor);
             var square = As(Resize(whole, 128).Low, U128);
@@ -555,7 +555,7 @@ public sealed partial class Lowering {
         }
 
         Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) =>
-            // Carry out of i128 already guarantees the shifted result exceeds the positive bound.
+            // Signed overflow when biasing i128 already puts the shifted result above the positive limit.
             As(Op(Arith.Shr, Biased(pair, shift, saturate ? Mode.Sat : Mode.Wrap, parity, sticky), shift), I64, held ? ConvertOp.Narrow : ConvertOp.Wrap);
 
         Value Biased(Value pair, int shift, Mode mode, Value? parity = null, Value? sticky = null) {

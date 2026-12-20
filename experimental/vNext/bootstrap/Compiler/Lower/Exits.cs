@@ -9,13 +9,13 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// Because PIR lacks early exits, leaving a block sets a flag that guards subsequent code (<see cref="Lowering"/>). When a branch sets that flag,
-/// threading eliminates both the flag and the guard (Mueller and Whalley, <i>Avoiding Conditional Branches by Code Replication</i>, PLDI 1995):
+/// threading can eliminate the guard and any unused flag (Mueller and Whalley, <i>Avoiding Conditional Branches by Code Replication</i>, PLDI 1995).
 /// <c>r = if c { .. yield 1 } else { .. yield 0 }; if r == 0 { rest }</c> becomes <c>if c { .. } else { ..; rest }</c>.
 /// Two <c>if</c> instructions testing the same condition merge the same way, duplicating intervening loads or stores into both branches
 /// when the added cost stays within <see cref="Copied"/>.
 /// </remarks>
 public sealed class Exits {
-    /// <summary>Maximum operation cost replicated into a branch, and maximum instructions scanned between two <c>if</c> statements.</summary>
+    /// <summary>Cost limit for a duplicated arm or same-condition intervening code, and maximum instruction distance between the two tests.</summary>
     const int Copied = 4, Between = 8;
 
     readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
@@ -65,7 +65,7 @@ public sealed class Exits {
         return r with { Body = made.ToArray() };
     }
 
-    /// <summary>Threads the <c>if</c> at <paramref name="at"/> into a later <c>if</c> whose condition it decides; returns <see langword="true"/> if merged.</summary>
+    /// <summary>Merges a later <c>if</c> into the one at <paramref name="at"/> if at least one arm decides the later test. Returns whether they merged.</summary>
     bool Thread(List<Instr> all, int at, If first) {
         // Pure instructions independent of the first `if` hoist ahead of both; the rest travel with the second `if`.
         var (before, between) = (new List<Instr>(), new List<Instr>());

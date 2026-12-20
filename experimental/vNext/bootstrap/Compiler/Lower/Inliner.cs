@@ -14,17 +14,17 @@ namespace Puck.Compiler;
 /// are inlined like local functions; other imports stay calls so the plan can bind or rebind them. Entry points keep their names and signatures.
 /// </remarks>
 public sealed class Inliner {
-    /// <summary>Estimated cost of a call (frame, moves, and caller-saved spills); bodies at or below this size are always inlined.</summary>
+    /// <summary>Estimated call cost in operations (frame, moves and spills). Eligible bodies this small bypass size limits unless the signature includes <c>u64x4</c>.</summary>
     public const int Always = 8;
-    /// <summary>Maximum operation cost of a leaf body eligible for inlining into an innermost loop.</summary>
+    /// <summary>Largest loop-free leaf cost that bypasses growth checks inside an innermost loop.</summary>
     public const int InLoop = 80;
-    /// <summary>Maximum added operation cost (<c>size * addedCopies</c>) for inlining a non-leaf callee across its call sites.</summary>
+    /// <summary>Added operation budget (<c>size * addedCopies</c>) for ordinary callees outside the small-leaf rule.</summary>
     public const int Growth = 16;
-    /// <summary>Maximum added operation cost (<c>size * addedCopies</c>) for inlining a leaf callee of at most <see cref="InLoop"/> operations, letting callers keep registers live across it.</summary>
+    /// <summary>Growth budget (<c>size * addedCopies</c>) for loop-free leaves up to <see cref="InLoop"/> operations. Inlining avoids saving live registers across the call.</summary>
     public const int Leaves = 192;
-    /// <summary>Maximum body operation cost eligible for inlining outside the <see cref="Always"/> and <see cref="InLoop"/> rules.</summary>
+    /// <summary>Largest callee cost considered under the ordinary growth rules.</summary>
     public const int Largest = 256;
-    /// <summary>Caller operation limit beyond which only <see cref="Always"/>-sized callees are inlined, bounding register-allocator work.</summary>
+    /// <summary>Combined caller and callee cost limit to bound allocator work. Only small calls without <c>u64x4</c> can bypass it.</summary>
     public const int Whole = 2048;
 
     readonly Dictionary<string, Function> functions;
@@ -60,8 +60,8 @@ public sealed class Inliner {
     public static void Refuse(Module m) {
         foreach (var f in m.Functions) {
             if (Rewrite.All(f.Body).OfType<Call>().FirstOrDefault(c => m.Functions.FirstOrDefault(g => g.Name == c.Callee) is { } g && InParts(g)) is { } call) {
-                throw new Refusal("R013", $"'{f.Name}' calls '{call.Callee}', which takes or gives a u64x4 and so has its body put there; {(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
-                    ? "it has a stack(...), so give it the buffer's address" : $"that would pass {Whole} operations, so call it from fewer places")}");
+                throw new Refusal("R013", $"Cannot inline `{call.Callee}` into `{f.Name}` ({(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
+                    ? "callee allocates a `stack(...)` buffer; pass the buffer address instead" : $"inlining would exceed {Whole} operations; reduce the caller or callee")}); calls passing or returning `u64x4` must be inlined");
             }
         }
     }
@@ -87,7 +87,7 @@ public sealed class Inliner {
         };
     }
 
-    /// <summary>Returns the inlined function, its operation cost, and whether it is a leaf (after loop unrolling if unrolling removes all loops).</summary>
+    /// <summary>Returns the rewritten function, its cost and a leaf flag. Only bodies free of loops and calls after unrolling count as leaves and use the unrolled cost.</summary>
     (Function Function, int Size, bool Leaf) Make(string name) {
         if (!made.TryGetValue(name, out var f)) {
             var body = new Body(this, functions[name]).Run();
@@ -125,7 +125,7 @@ public sealed class Inliner {
         readonly Dictionary<string, Value?[]> lanes = new(StringComparer.Ordinal);
         List<Instr> made = [];
         int size = Size(f.Body);
-        /// <summary>True for non-kept functions at or below <see cref="Always"/>, which inline everywhere and thus only accept <see cref="Always"/>-sized callees.</summary>
+        /// <summary>Non-retained callers of at most <see cref="Always"/> operations skip growth-based inlining to limit duplication.</summary>
         readonly bool thin = Size(f.Body) <= Always && !owner.kept.Contains(f.Name);
         int copies;
         /// <summary>Source mark of the outermost inlined call currently being spliced.</summary>
@@ -186,7 +186,7 @@ public sealed class Inliner {
                 case Pir.Select { Cond.Type.IsVector: false } x when Known(x.Cond) is [var taken]:
                     now[x.Result.Name] = taken.IsZero ? x.B : x.A;
                     return;
-                // Fold wide multiplication by constant 0 or 1.
+                // Fold wide products by zero, and ordinary wide products by one.
                 case MultiplyWide m when Known(m.A) is [{ IsZero: true }] || Known(m.B) is [{ IsZero: true }]:
                     Constant(m.Result, [BigInteger.Zero]);
                     return;

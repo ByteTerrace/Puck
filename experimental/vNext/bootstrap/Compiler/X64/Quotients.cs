@@ -8,8 +8,8 @@ namespace Puck.Compiler.X64;
 /// Computes integer quotient and remainder together at every width.
 /// </summary>
 /// <remarks>
-/// Uses reciprocal multiplication for constant divisors, hardware 128-by-64 division for divisors fitting in 64 bits,
-/// and a call to <see cref="Routines"/> for wider divisors.
+/// Handles nonzero constants with shifts or reciprocal multiplication. Variable divisors up to one word use hardware division,
+/// and wider variable divisors call <see cref="Routines"/>.
 /// </remarks>
 public sealed partial class Selector {
     static readonly BigInteger WordMost = ulong.MaxValue;
@@ -42,7 +42,7 @@ public sealed partial class Selector {
         return b.Op == Arith.Div ? divided[at].Quotient : divided[at].Over;
     }
 
-    /// <summary>Infers a conservative range bound for <paramref name="v"/> by walking up to <paramref name="steps"/> defining instructions.</summary>
+    /// <summary>Infers a range for <paramref name="v"/> by following definitions up to <paramref name="steps"/> levels deep.</summary>
     Range Bound(Value v, int steps = 8) {
         var all = Range.Of(v.Type);
         if (constants.ContainsKey(v.Name) || steps == 0 || v.Type.IsVector) {
@@ -157,8 +157,8 @@ public sealed partial class Selector {
     }
 
     /// <summary>
-    /// Computes unsigned <c>x / c</c> for <c>x &lt;= most</c> using a 128-bit reciprocal (Granlund and Montgomery, "Division by Invariant
-    /// Integers using Multiplication", 1994): <c>m = ⌈2^(128 + s) / c⌉</c> is exact while <c>(m*c - 2^(128+s)) * most &lt; 2^(128+s)</c>.
+    /// Computes floor(x/c) for unsigned x ≤ most. For scale = 2^(128+s), m = ⌈scale/c⌉ gives floor(x*m/scale) = floor(x/c)
+    /// if (m*c − scale)*most &lt; scale (Granlund and Montgomery, <i>Division by Invariant Integers using Multiplication</i>, 1994).
     /// </summary>
     Operand[] ByConstant(Operand[] x, BigInteger most, BigInteger c) {
         if (c > most) {
@@ -205,7 +205,7 @@ public sealed partial class Selector {
 
 public sealed partial class Emitter {
     /// <summary>
-    /// Emits 64-by-64 or 128-by-64 hardware division, retaining only results consumed downstream.
+    /// Emits 32- or 64-bit hardware division, including 128-by-64, and writes back only the requested results.
     /// </summary>
     /// <remarks>
     /// Splits 128-by-64 division into two steps when the high word is &gt;= the divisor so <c>div</c> cannot fault.

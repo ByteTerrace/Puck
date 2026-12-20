@@ -5,16 +5,16 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>Metadata for one function placed in the machine-code section, including unwind data and local worst-case stack usage.</summary>
+/// <summary>Function location, unwind data and estimated maximum stack bytes through local calls, excluding imported Puck callees.</summary>
 public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack, IReadOnlyList<int> Epilogues) {
-    /// <summary>Imported Puck functions reachable from this function, mapped to the stack depth accumulated before calling them.</summary>
+    /// <summary>Imported Puck callees mapped to maximum stack bytes already in use at the call.</summary>
     public IReadOnlyDictionary<External, ulong> Outside { get; init; } = new Dictionary<External, ulong>();
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
 
 /// <summary>
-/// Linked machine-code section (each function aligned to 16 or 64 bytes), read-only constant tables, and unresolved external relocations.
+/// Machine code aligned per function to 16 or 64 bytes, constant tables and fixups left for image or executable layout.
 /// </summary>
 /// <remarks><see cref="Platforms"/> lists the <c>c</c> signatures called through image platform slots in slot order,
 /// after import slots and before cell slots; both outbound thunks are emitted in <see cref="Text"/>.</remarks>
@@ -25,8 +25,8 @@ public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<Place
 
 public static class Linker {
     /// <summary>
-    /// Stack reserve assumed for opaque foreign calls: Linux default thread stack (<c>ulimit -s</c>, 8 MiB), where GPU drivers compile
-    /// pipelines; Windows defaults to 1 MiB. Reserved address space is uncommitted until touched.
+    /// Stack allowance for foreign and indirect calls on both platforms. GPU drivers can compile pipelines on this stack.
+    /// The 8 MiB allowance reflects a common Linux stack limit (<c>ulimit -s</c>). Windows commonly reserves 1 MiB.
     /// </summary>
     public const ulong ForeignStack = 8 * 1024 * 1024;
 
@@ -36,7 +36,7 @@ public static class Linker {
     /// </summary>
     /// <remarks>
     /// Tables imported by value already carry qualified names so one copy is retained. When <paramref name="stages"/> is true,
-    /// module 0 retains its shaders and every module retains functions reachable from them.
+    /// module 0 keeps its shader entries and all modules keep non-entry functions, including GPU helpers.
     /// </remarks>
     public static Module Merge(IReadOnlyList<Module> modules, bool stages = false) {
         Module Own(Module m, int index) {
@@ -235,9 +235,9 @@ public static class Linker {
             exports.Select((e, i) => code.Function(e.Name) is var f ? new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash) : null!).ToArray(), rows, (uint)framed.Count);
     }
 
-    /// <summary>Builds an <see cref="ExecutableImage"/> and patched relocations for the executable writers (<c>bootstrap/Executables</c>).</summary>
+    /// <summary>Builds an <see cref="ExecutableImage"/> with relocation records for the executable writers (<c>bootstrap/Executables</c>) to patch.</summary>
     public static ExecutableImage Executable(MachineCode code, ExecutablePlatform platform) {
-        // Import names are module-local; loader slots deduplicate by (DLL, symbol) case-insensitively on Windows and by versioned symbol on Linux.
+        // Deduplicate loader slots by library and symbol. Fold only the DLL name on Windows. Include the version on Linux.
         var imports = new List<ExecutableImport>();
         var offsets = new Dictionary<ExecutableImport, uint>();
         var slots = new Dictionary<string, uint>(StringComparer.Ordinal);

@@ -7,8 +7,8 @@ namespace Puck.Compiler.X64;
 /// Generates ABI adapter thunks between the Puck calling convention and platform conventions (spec/abi.md §2).
 /// </summary>
 /// <remarks>
-/// Derived from <see cref="Abi.Locate"/> so argument placement has a single source of truth. The emitter never touches
-/// upper YMM lanes, keeping thunks safe on CPU-refusal paths even when AVX is unavailable.
+/// Argument locations come from <see cref="Abi.Locate"/>. Outbound thunks are keyed by signature, inbound by function.
+/// Thunk code avoids AVX so it can run before the CPU check.
 /// </remarks>
 public static class Thunks {
     // Spaces prevent collision with any valid source identifier (same convention as "in " and "out ").
@@ -32,7 +32,7 @@ public static class Thunks {
         var from = Places.Arguments(Convention.Puck, s.Args);
         var to = Places.Arguments(s.Convention, s.Args);
         var win = s.Convention == Convention.Win64;
-        // Win64 reserves 32 bytes of shadow space, placing argument 5 at [rsp + 32]; System V places argument 7 at [rsp].
+        // Win64 argument 5 follows 32 bytes of shadow space. On System V the first argument beyond 6 integer or 8 float registers goes at [rsp].
         var stacked = Places.Stacked(to);
         var bytes = Frame.Aligned(8L * (win ? Math.Max(4, stacked) : stacked));
         frame.Link();
@@ -60,7 +60,7 @@ public static class Thunks {
     /// </summary>
     /// <remarks>
     /// Saves and restores registers preserved by the foreign ABI but clobbered by Puck (<c>rdi</c>, <c>rsi</c>, and
-    /// <c>xmm6</c>–<c>xmm15</c> on Win64), and swaps MXCSR to Puck's control value (<c>0x1F80</c>).
+    /// <c>xmm6</c>–<c>xmm15</c> on Win64). Restores the caller’s MXCSR after running Puck with <c>0x1F80</c>.
     /// </remarks>
     public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result) {
         var a = new Assembler();
@@ -121,7 +121,7 @@ public static class Thunks {
 
     /// <summary>
     /// Generates the executable entry point, passing the PEB (<c>rcx</c>) on Windows or 16-byte-aligned <c>argc</c> pointer
-    /// (<c>rsp</c>) on Linux to <c>entry</c>, then forwarding the return code to <c>ExitProcess</c> or <c>exit</c>.
+    /// (<c>rsp</c>) on Linux to <c>entry</c>. Passes the result to <c>ExitProcess</c> or <c>exit</c> and traps if it returns.
     /// </summary>
     public static FunctionCode MakeStart(bool windows, string exit) {
         var a = new Assembler();

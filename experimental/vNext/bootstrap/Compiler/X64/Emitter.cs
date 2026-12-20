@@ -7,11 +7,11 @@ namespace Puck.Compiler.X64;
 public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
     /// <summary>Offsets of <c>ret</c> instructions after frame teardown, used by unwinders past the prologue.</summary>
     public IReadOnlyList<int> Epilogues { get; init; } = [];
-    /// <summary>Loop-entry offsets paired with their upper iteration bounds.</summary>
+    /// <summary>Loop-entry byte offsets and iteration limits, with <c>ulong.MaxValue</c> for unbounded loops.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
     /// <summary>Required function alignment in bytes (64 when a short loop must fit one cache line, otherwise 16).</summary>
     public int Line { get; init; } = 16;
-    /// <summary>Code-offset to source-statement-offset mappings.</summary>
+    /// <summary>Maps byte offsets in the function to statement starts in UTF-16 code units.</summary>
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
 
@@ -58,8 +58,8 @@ public sealed class Frame(Assembler a) {
     }
 
     /// <summary>
-    /// Allocates <paramref name="bytes"/> of stack space, probing every 4096-byte page on the way down (spec/abi.md §1, matching
-    /// Windows <c>__chkstk</c>) so guard pages are never skipped.
+    /// Probes the stack at 4096-byte intervals before subtracting <paramref name="bytes"/> from <c>rsp</c> (spec/abi.md §1, like
+    /// Windows <c>__chkstk</c>) to avoid skipping a guard page.
     /// </summary>
     public void Take(int bytes) {
         if (bytes == 0) {
@@ -141,8 +141,8 @@ public static class ParallelMove {
     /// Emits simultaneous register/memory transfers without clobbering unread sources.
     /// </summary>
     /// <remarks>
-    /// Cycles break through <c>r10</c> or <c>xmm15</c>; memory-to-memory copies stage through whichever of <c>rax</c>/<c>r11</c>
-    /// is unused (preserving return value in <c>rax</c> and indirect target in <c>r11</c>). Zeroing uses <c>xor</c> only when
+    /// Breaks cycles with <c>r10</c> or vector register 15. Stages packed memory copies through vector register 14 and scalar copies
+    /// through <c>rax</c> or, when moving a result in <c>rax</c>, <c>r11</c>. Indirect targets use <c>r11</c>. Zeroing uses <c>xor</c> only when
     /// <paramref name="flagsDead"/> is true.
     /// </remarks>
     public static void Emit(Assembler a, IEnumerable<(Spot To, Spot From)> moves, bool flagsDead = false) {
@@ -219,8 +219,8 @@ public static class ParallelMove {
 /// </summary>
 /// <remarks>
 /// Reserves <c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, and <c>xmm15</c> as scratch registers, plus <c>rdx</c> for
-/// operations listed in <see cref="TakesRdx"/>. Fixed-point arithmetic follows spec/arithmetic.md (128-bit exact result,
-/// single round-to-even, then cold saturation paths).
+/// operations listed in <see cref="TakesRdx"/>. Fixed-point products use up to 128 bits before rounding to nearest even
+/// and saturating where needed (spec/arithmetic.md).
 /// </remarks>
 public sealed partial class Emitter {
     const Gpr Rax = Gpr.Rax, R10 = Gpr.R10, R11 = Gpr.R11;
@@ -288,7 +288,7 @@ public sealed partial class Emitter {
                     a.Jump(labels[o.Number]);
                 }
             } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump, Number: var there } && (Follows(j, o.Number) || a.Bound(labels[there]))) {
-                // Jump-over-jump: branch directly to `there` when the condition holds (single back-edge jump for loops).
+                // Branch directly to `there` when true. Keep a second jump if the false target does not follow.
                 a.Jump(Compared(now = o), labels[there]);
                 if (!Follows(j, o.Number)) {
                     a.Jump(labels[o.Number]);
@@ -307,16 +307,16 @@ public sealed partial class Emitter {
         };
     }
 
-    /// <summary>Returns whether <paramref name="o"/> emits no instructions (a label or self-copy moves).</summary>
+    /// <summary>Tests for a label or moves between identical homes. A loop label can still require alignment padding.</summary>
     bool Nothing(Operation o) => o.Code == Code.Label || o.Code == Code.Moves && o.Defines.Zip(o.Uses).All(m => m.Second.IsRegister && homes.Homes[m.First] == HomeOf(m.Second));
 
-    /// <summary>Returns the index of the next operation after <paramref name="i"/> that emits code (<see cref="Reached"/> redirects jumps past empty moves).</summary>
+    /// <summary>Skips labels and self-copies after a conditional jump. Its fall-through path must contain a real operation.</summary>
     int Next(int i) {
         for (i++; Nothing(f.Operations[i]); i++) { }
         return i;
     }
 
-    /// <summary>Redirects jumps through empty moves and unconditional jumps to their final targets, and marks reachable operations.</summary>
+    /// <summary>Retargets branches through labels, self-copies and unconditional jumps, then marks reachable operations.</summary>
     bool[] Reached() {
         var ops = f.Operations;
         var at = new int[f.Labels];
@@ -357,7 +357,7 @@ public sealed partial class Emitter {
         return reached;
     }
 
-    /// <summary>Returns whether <paramref name="label"/> is the next reachable emitting point after operation <paramref name="i"/>.</summary>
+    /// <summary>Tests whether <paramref name="label"/> follows <paramref name="i"/> ignoring unreachable operations, labels and self-copies.</summary>
     bool Follows(int i, int label) {
         for (i++; i < f.Operations.Count; i++) {
             if (f.Operations[i].Code == Code.Label && f.Operations[i].Number == label) {
@@ -396,7 +396,7 @@ public sealed partial class Emitter {
         });
     }
 
-    /// <summary>Returns whether emitting <paramref name="o"/> clobbers <c>rdx</c> (telling the allocator to reserve <c>rdx</c> across <paramref name="o"/>).</summary>
+    /// <summary>Tests whether to reserve <c>rdx</c> as scratch for <paramref name="o"/>. Call clobbers are handled separately.</summary>
     internal static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
@@ -517,7 +517,7 @@ public sealed partial class Emitter {
                 JumpUnless(o);
                 break;
             case Code.Turn: {
-                // Loop bounds fit in u32, so 32-bit operations suffice on both registers and spill slots.
+                // Turn updates the low 32 bits of the counter and compares a used index with the low 32 bits of the bound.
                 var counted = o.Uses.Length > 1;
                 var step = counted ? Alu.Add : Alu.Sub;
                 if (Held(o.Uses[0])) {
@@ -844,7 +844,7 @@ public sealed partial class Emitter {
             Write(o.Defines[0], d);
             return;
         }
-            // Use LEA for addition/subtraction without clobbering source registers.
+            // Use LEA to compute the result without first copying x into the destination.
         if (o.Arith is Arith.Add or Arith.Sub && Held(x) && !Is(x, d) && (y.IsConstant ? Small(y.Constant) && (int)y.Constant != int.MinValue : o.Arith == Arith.Add && Held(y))) {
             var from = Read(x, Rax);
             a.Address(d, y.IsConstant ? new Mem(from, o.Arith == Arith.Add ? (int)(long)y.Constant : -(int)(long)y.Constant) : new Mem(from, 0, Read(y, R10)), wide);
@@ -924,12 +924,12 @@ public sealed partial class Emitter {
         Write(o.Defines[0], Rax);
     }
 
-    /// <summary>Emits constant integer division via reciprocal multiplication on 64-bit extended values (Granlund and Montgomery, 1994).</summary>
+    /// <summary>Divides extended integers by nonzero constants with shifts or reciprocal multiplication (Granlund and Montgomery, 1994).</summary>
     void DivideConstant(Operation o, ulong by, bool signed) {
         var negative = signed && (long)by < 0;
         var d = negative ? 0UL - by : by;
         var x = Read(o.Uses[0], R10);
-        // Use a 32-bit multiplier when width <= 4 so the quotient lands directly in the high 32 bits.
+        // For operands up to 32 bits, try a 32-bit multiplier so the full product fits one word.
         var half = o.Kind.Size <= 4 ? Multiplier(32, d, signed) : null;
         if (System.Numerics.BitOperations.IsPow2(d)) {
             var log = System.Numerics.BitOperations.Log2(d);
@@ -992,7 +992,7 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>Returns the smallest <c>m = ⌊2^(bits + shift) / d⌋ + 1</c> fitting in <paramref name="bits"/> bits for exact division, or <see langword="null"/> (Warren, <i>Hacker's Delight</i>, 10-1 and 10-9).</summary>
+    /// <summary>Returns the first fitting m = ⌊2^(bits+shift)/d⌋ + 1 and shift passing the error test, or null (Warren, <i>Hacker’s Delight</i>, §§10-1, 10-9).</summary>
     static (ulong M, int Shift)? Multiplier(int bits, ulong d, bool signed) {
         for (var shift = 0; shift < bits; shift++) {
             var scale = UInt128.One << (bits + shift);
@@ -1090,7 +1090,7 @@ public sealed partial class Emitter {
                 a.EstimateRoot(R11, R10, Xmm.X14, nearest: true);
                 a.Jump(check);
             });
-            // Signed difference stays exact even when input == 2^64.
+            // The signed difference fits in 64 bits even when the estimated root squares to 2^64.
             a.Move(R10, R11);
             a.Multiply(R10, R11);
             a.Arith(Alu.Sub, Rax, R10);
@@ -1114,7 +1114,7 @@ public sealed partial class Emitter {
                 });
             }
             a.EstimateRoot(R11, Rax);
-            // Below 2^40, binary64 error is < 1/2 step, so truncation gives q or q-1; increment iff n > q(q+1).
+            // For sqrt(n) < 2^40, binary64 error is below half a step. The truncated estimate q needs an increment iff n > q(q+1).
             a.Address(R10, new Mem(R11, 1));
             a.Multiply(R10, R11);
             a.Arith(Alu.Cmp, R10, Rax);
@@ -1255,7 +1255,7 @@ public sealed partial class Emitter {
 
     // ---- fixed point (spec/arithmetic.md §2)
 
-    /// <summary>Emits a cold block setting <c>rax</c> to ±MAX from all-zeros/all-ones <paramref name="sign"/>.</summary>
+    /// <summary>Emits a cold block setting <c>rax</c> to the endpoint selected by the sign mask. The negative endpoint is MIN for unit64 and −MAX for fixed64.</summary>
     void Saturated(Gpr sign, Label from, Label back, bool unit) => Later(() => {
         a.Bind(from);
         a.Move(Rax, MaxFixed);
@@ -1410,8 +1410,8 @@ public sealed partial class Emitter {
             a.Arith(Alu.Cmp, Rax, Rdx);
             a.Select(Cc.AboveEqual, Rax, Rdx);
         }
-        // A wide quotient cannot round up to 2^63: that needs |x| * 2^16 = |y| * 2^63 - r with 0 < r <= |y|/2 and
-        // 2^16 | r, forcing |y| >= 2^17 and |x| >= 2^63.
+        // Rounding up to 2^63 would require |x| S = |y| 2^63 - r, with S = 2^bits and 0 < r <= |y|/2.
+        // Since S divides r, |y| >= 2S and |x| >= 2^64 - 1, beyond either input type.
         a.Arith(Alu.Xor, Rax, R10);
         a.Arith(Alu.Sub, Rax, R10);
         a.Bind(done);
@@ -1438,10 +1438,10 @@ public sealed partial class Emitter {
         }
         var d = o.ConvertOp is ConvertOp.Floor or ConvertOp.Wrap or ConvertOp.Narrow ? Target(o.Defines[0], Rax) : Rax;
         if (Selector.Wide(from)) {
-            // Narrowing succeeds when the high word sign-extends the low word; spill overflows to a cold block.
+            // An unshifted pair fits i64 if the high word sign-extends the low word. Handle overflow in a cold block.
             var (high, over, back) = (o.Uses[1], a.NewLabel(), a.NewLabel());
             if (o.Uses is [_, _, { IsConstant: true, Constant: var cut }, ..]) {
-                // Combined shift and overflow check: fits iff discarded high-word bits all match the sign bit.
+                // After shifting, the discarded high bits must all equal the retained sign bit (high >> (cut - 1) is 0 or -1).
                 var (up, stay) = (Read(high, R10), 64 - (int)cut);
                 d = d == up ? Rax : d;
                 Into(d, x);
@@ -1646,8 +1646,8 @@ public sealed partial class Emitter {
     static Cc Not(Cc c) => (Cc)((int)c ^ 1);
 
     /// <summary>
-    /// Sets CPU flags comparing the first two uses and returns the matching condition code. Narrower words are already extended
-    /// to 64 bits on both sides, so their low halves compare identically.
+    /// Compares the first two operands (four words for a pair) and returns the matching condition code.
+    /// Equal extension on both sides lets registers holding integers up to 32 bits compare at 32 bits.
     /// </summary>
     Cc Compared(Operation o) {
         stands = null;
@@ -1702,8 +1702,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>
-    /// Emits <c>ucomiss</c> ordered so "above" means true and unordered NaN pairs return false (IEEE 754);
-    /// equality also checks the parity flag for orderedness.
+    /// Orders <c>ucomiss</c> operands so ordered inequalities use above or above-or-equal, both false for NaN.
+    /// Callers check parity for equality and inequality so only <c>!=</c> holds for unordered operands.
     /// </summary>
     Cc FloatCompared(Operation o) {
         var (x, y) = (Read(o.Uses[0], Xmm.X14), Read(o.Uses[1], Xmm.X15));
