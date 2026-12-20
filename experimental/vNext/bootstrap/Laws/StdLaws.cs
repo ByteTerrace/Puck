@@ -12,7 +12,16 @@ public static class StdLaws {
         import Os
         import Bytes
         import Sha384
+        import Texts
         const pieces: [u64; 6] = [1, 3, 64, 127, 128, 129]
+        fn say(digest: [u8; 48]) {
+          let w = stack(Texts.Writer)
+          w.to = stack([u8; 97])
+          Texts.put_hex(w = &w, bytes = digest)
+          Texts.put(w = &w, text = "\n")
+          let line = w.to[0..w.used] else { return }
+          Os.out(text = line)
+        }
         entry(start: ptr) -> u32 {
           let mode = stack([u8; 1024])
           let path = stack([u8; 1024])
@@ -30,12 +39,9 @@ public static class StdLaws {
             at = wrap(at + got)
           }
           let out = stack([u8; 48])
-          let text = stack(112)
           if Bytes.equal(a = address(mode), b = "whole", count = 6) {
             Sha384.hash(data = claim([u8], data, min(size, 4294967295)), out = out)
-            Bytes.hex(to = text, from = address(out), count = 48)
-            Os.out(text = claim([u8], text, 96))
-            Os.out(text = "\n")
+            say(digest = out)
             return 0
           }
           let h = stack(Sha384.Hash)
@@ -50,9 +56,7 @@ public static class StdLaws {
               k = wrap(k + 1)
             }
             Sha384.finish(h = &h, out = out)
-            Bytes.hex(to = text, from = address(out), count = 48)
-            Os.out(text = claim([u8], text, 96))
-            Os.out(text = "\n")
+            say(digest = out)
           }
           return 0
         }
