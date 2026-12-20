@@ -164,12 +164,10 @@ public static class Program {
         return 0;
     }
 
-    /// <summary>The public test root (spec/release.md, Vectors): its secret is SHA-384(tag("puck.test.root.ecdsa")).</summary>
-    public static byte[] TestRoot { get; } = EcdsaP384.PublicKey(System.Security.Cryptography.SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
 
     /// <summary>Refuses a stub that carries the public test root (REL22): a stub trusts the root compiled into it.</summary>
     public static void CheckStub(string platform, byte[] stub) {
-        Require.That(stub.AsSpan().IndexOf(TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
+        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
         Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version");
     }
 

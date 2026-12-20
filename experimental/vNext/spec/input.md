@@ -13,7 +13,7 @@ NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 `federation` names the [root key](release.md#0-signatures-and-names).
 `maker` identifies the author (zero if unassigned). `family` is 1 to 64
 UTF-8 bytes without spaces, padded with zeros. Draw the 16-byte random
-`nonce` once at genesis. Install records, boot records, recordings and
+`nonce` once at genesis (`puckc run` draws its first eight digits, or takes `--dice`). Install records, boot records, recordings and
 checkpoints store the identity alone. Each world counts ticks from 1.
 
 ## 2. `TickInput`

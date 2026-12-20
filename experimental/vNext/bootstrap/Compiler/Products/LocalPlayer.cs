@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
+using Puck.Crypto;
 using Puck.Executables;
 using Puck.Formats;
 
@@ -73,8 +74,9 @@ public static partial class LocalPlayer {
         Report().Match(line) is { Success: true, Groups: var g } && (long.Parse(g[1].Value), long.Parse(g[2].Value), long.Parse(g[3].Value), long.Parse(g[4].Value)) is var (count, mean, longest, refreshes)
         && mean <= 25_000 && longest <= 100_000 && refreshes <= count + (count / 10);
 
+    /// <param name="dice">The first digits of a new world's nonce, from which all its streams begin; null to draw eight.</param>
     /// <param name="frames">Whether every report about the frames is printed, and not only those that something is wrong with.</param>
-    public static int Run(List<string> paths, string output, bool fresh, ulong ticks, bool frames, Shelf shelf) {
+    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool frames, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -99,7 +101,14 @@ public static partial class LocalPlayer {
         Require.That(record.Channel == "test" && record.Server == "" && record.Worlds.All(w => w.Of.Family == family)
             && record.Worlds.Count <= 1, "REL17", $"not a local store for {family}");
         Require.That(record.Number < ulong.MaxValue, "REL17", "the install record number is exhausted");
-        if (fresh) record = record with { Worlds = Seq<InstallRecord.World>.Empty };
+        if (fresh || record.Worlds.Count == 0) {
+            // As the launcher names a new world, but for the digits: these are few enough to say, so that a game can be played again from its beginning.
+            dice ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
+            record = record with { Worlds = new InstallRecord.World[] { new(new Identity(Digest.Of(EcdsaP384.TestRoot), default, family, dice.PadRight(32, '0'))) } };
+        }
+        var rolled = record.Worlds[0].Of.Nonce.TrimEnd('0').PadLeft(1, '0');
+        if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"this world goes on with the dice {rolled}; with --fresh another begins with {dice}");
+        Console.WriteLine($"dice {rolled}: --fresh --dice {rolled} begins this world again");
         var saved = Last(root, record);
         Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "the requested tick would overflow");
         var objects = Path.Combine(root, "objects");
