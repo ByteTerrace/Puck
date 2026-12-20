@@ -57,6 +57,9 @@ type, match on the old names. Review generated conversions before accepting them
 
 ## 3. Ports
 
+A seat is a `Stick`, or has places for several: `seat pads: [Stick?; 4]` is an
+`input pads: [Stick?; 4]`, of which `pads[i]` is `none` while nobody sits there. What
+a player held when they leave is the module's to say, by `if let` and `else`.
 A world can publish a seat with `export drive: Stick = pad`. Another declares
 `port link: Stick from Pilot.drive` and binds it like a seat.
 A sample uses the newest completed export, at least one tick late.
@@ -71,9 +74,8 @@ Use `bool`, signed or unsigned integers of 8, 16, 32, 64 or 128 bits,
 `float32`. Append `x2`, `x3` or `x4` for vectors. Parentheses group expressions
 and form vectors. Brackets form arrays, including `[x]` for one element.
 
-For the [direction](arithmetic.md#vectors) of a `fixed64` or `unit64` vector,
-`unit_vector(v)` gives a `unit64` vector of the same width. Zero gives zero.
-Use the optional functions in `Vectors` when the origin needs separate handling.
+`unit_vector(v)` maps a `fixed64` or `unit64` vector to its
+[`unit64` direction](arithmetic.md#vectors) of the same width.
 
 A number takes its type from what it meets where it stands: the other operand, the
 declared type of the name, field or constant it goes to, the parameter or the result.
@@ -87,17 +89,15 @@ Any number may have one, by the type's whole name, `5u8`. It does not round, as
 
 ### Ranges
 
-**Ranges.** Write `speed: fixed64x3 in -300..=300` to bound each lane. A whole or fixed number can have constant ends on a field,
+Write `speed: fixed64x3 in -300..=300` to bound each lane. A whole or fixed number can have constant ends on a field,
 member, parameter, result, `let`, `var` or array element. In types, loops and slices, `a..b` stops before `b` and `a..=b` includes it.
-A type can leave either end to the lane. Write `hz: u32 in 1..` for a positive count,
-`health: fixed64 in 0..` for a nonnegative amount or `i32 in ..5` for anything below five.
+Omitted ends use the lane limit, as in `hz: u32 in 1..`.
 
 Each read carries its declared bounds. Prove writes, arguments and returns
 after [rounding](arithmetic.md#1-notation) or handle failure with §11's `else`.
 An empty range is invalid. Read-only views accept tighter element bounds.
-A `u64` result can end at a parameter, as in
-`fn held(items: [Item], by: u32) -> u64 in 0..length(items)?` or `u64 in 0..=n`.
-The function proves it at each `return`. The caller then indexes the view it gave without an `else`.
+A `u64` result may be bounded by a `u64` parameter or a view's length.
+For `u64 in 0..length(items)?`, a present result indexes the caller's view.
 Writable views and references require identical bounds. Atomics, `load` and
 `store` use unrestricted words. Raw and foreign code must maintain bounds.
 
@@ -262,41 +262,22 @@ whole at startup. Include code, gpu, scratch, staging and worlds.
 Worlds and nodes share a namespace. A world declares a rate dividing 50,400,
 seats, instances and a [budget](budget.md). Bind each input by name.
 Name repeated instances separately, as in `left: Lift(lever = pad)`.
-A renamed instance preserves identity with `Elevator(lever = pad) from Lift`.
-Without `from` an edit that takes out one instance and puts in another of its module is refused (`LAY07`).
-Taking one out by itself drops its state.
-Instances tick in the order the block lists them ([plan §4](plan.md#4-one-tick-in-order)).
+Rename with `from` to preserve state. Removing an instance drops its state.
 
-`begin { ... }` sets a module up. It sees what a tick sees and runs once for each instance, in the order of the block:
-before any module's first tick, or before its own where an edit adds the instance. A load, a rename with `from` and a
-`begin` or a field added to an instance that already runs do not start it. Where a round begins again, put the work in a
-function and call it from both, as in `begin { deal(own = &state) }`.
+In [world order](plan.md#4-one-tick-in-order), run all new instances’
+`begin` blocks, then all `tick` blocks. Both have the same scope.
+Resuming, renaming or editing an existing instance never reruns `begin`.
 
-**Owners.** Only a module writes its state. Another asks it through an input named after the module,
-and the world binds an instance that stands above the one that asks.
+An [owner input](author.md#give-the-ferry-a-key) such as `input keys: Keys`
+binds an earlier instance and imports its module. Only the owner writes its
+state. `export state` permits direct reads. Passes see only local state.
 
-```puck
-module Keys
-export state { holder: [u8 in 0..=4; 4] }
-export fn take(own: &State, key: u32 in 0..4, by: u8 in 1..=4) -> bool {
-  if own.holder[key] != 0 { return false }
-  own.holder[key] = by
-  return true
-}
-
-module Doors
-input keys: Keys
-state { open: bool = false }
-tick { open = keys.take(key = 1, by = 2) or keys.holder[1] == 2 }
-```
-
-- The input brings the module in, so it needs no import. `export state` lets others read the fields in place.
-  Without it they can only call the functions that take `&State` first. The input stands for that argument.
-- A request runs at once. Of two in one tick the first gets its answer first. The answer is a value and never a view.
-- In its own tick a module passes `own = &state`. The fields are written before the call and read after it, so
-  such a call cannot stand behind `and`, `or`, `then` or `else`.
-- A function can take an instance too, as in `fn near(keys: Keys)`.
-- A pass shows only its own module's state.
+- An owner call supplies the first `&State` argument implicitly, runs
+  immediately and cannot return a view. Functions can take an instance
+  as a parameter.
+- In the owner's own tick pass `own = &state` explicitly. Fields are
+  written before and reread after the call, so it cannot appear behind
+  `and`, `or`, `then` or `else`.
 
 ## 9. Interfaces
 
@@ -320,6 +301,12 @@ value of it. Write a name with a dot before it wherever the type is known, as in
 `at = .shelf` and `if key.at == .shelf`, and `At.shelf` elsewhere. Equality and
 inequality are defined. Ordering is absent.
 
+A name may hold a value: `enum At { shelf deck(u8 in 0..4) go(Go) }`, a number, vector,
+bool, enum or a struct of them without arrays. Two values belong in a struct. Write
+`at = .deck(3)`. `==` compares the name and what it holds together. What a name holds is
+taken out in its arm, as a copy: `match at { shelf { } deck(d) { n = u32(d) } go { } }`.
+Shaders do not read such enums yet.
+
 Where something outside gives the numbers, an enum has them, over a signed or
 unsigned integer of 8 through 64 bits: `enum Exit: u32 { good = 0 refused = 1 }`.
 Only these convert. `u32(exit)` gives the number, and `Exit(n)` an `Exit?`, for an
@@ -332,6 +319,9 @@ An enum in state says what it begins as, also as the member of a struct in an ar
 `at: At = .shelf`, and `row: [At; 4] = .shelf` for each element. Names may be added
 and put in another order. `slot from deck` renames, and `shelf from hand, deck` says
 what names that are gone become ([layout §7](layout.md#7-zeroing-and-what-migrations-derive)).
+What they held goes along. `shelf from deck()` says that it goes: the name, and not what
+it held. These brackets stay with the name for good. A name that held nothing and now
+does says what that begins as, `shelf(u8 in 0..6 = 5)`.
 
 `set Use: u32 { read = 1 write = 2 }` has bits for names, supports `| & ^ ~` within
 the same type and converts both ways, with any number. `retired old = 4` keeps the
@@ -362,31 +352,45 @@ vectors, enums or sets.
 
 ### Failure
 
-- **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue`
-  where one does not. The `else` answers for every access, `claim` and call to its left, in order, and what it checked holds for the code after the statement
-  (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
-  there an access is proved.
+- Prove each access or end its binding or assignment with `else`.
+  The first failed access, `claim` or optional call enters that block,
+  which must leave by `return`, `break` or `continue`. Success establishes
+  the checks for subsequent statements. Call statements, returns,
+  conditions and operands behind `and`, `or` or `then` require proof.
 - **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, vector, view, enum or struct without an array; `return x` gives `x`.
   Handle absence in a `let`, `var` or assignment with `else`, or return the
   call directly from another function with an optional result.
   In a binding, assignment or return, `find(k = a) else find(k = b) else 0`
   tries each alternative only if the previous one gave no value.
+- A `T?` is also kept, in state, a struct, an array, a parameter or a `var`, over
+  what a name of an enum may hold (§10): `brick: [Brick?; 6]`. It begins as `none`
+  where no default stands. `brick[i] = none` and `brick[i] = Brick(...)` assign it.
+  Read it as an optional result: `if let b = brick[i] { ... }`, or with `else`.
+  `brick[i] == none` and `at == .shelf` ask it whole. `T??` is refused.
 - `if let x = v[i] { total = wrap(total + x) }` binds `x` only in the
   success block. An optional call works the same way. Add an `else` block
   for a missing value.
 
 ### Proofs and lifetimes
 
-- **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
-  (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
-  `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
-  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter stays within the original bounds, and what
-  is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
-  nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing.
-- **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
-  without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
-- **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
-- Views stand in no state, input, constant, cell or foreign call. An export takes them and gives one view, vector or number, optionally with `?` (`abi.md` §1).
+In addition to [ranges](#ranges), the checker tracks `a + k <= b` between
+named `u64` values, including lengths of named views. Bind memory reads
+and conversions before comparing them.
+
+- Comparisons establish both branches. `let x = y + k` gives only
+  `x <= y + k`. A bound by `min(y, z)` bounds by both operands.
+- `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
+  bound for a constant start or two offsets from one name, as in
+  `v[n - 8..n]`.
+- `wrap` and `sat` establish no facts. Assignment forgets a name's
+  facts. A loop forgets facts about everything it assigns. A `for`
+  counter stays within its original bounds inside the loop only.
+
+Bind references, fixed-length views and views containing views only as
+parameters or inferred `let` bindings. A function’s buffers must not
+escape through a return, a store or another argument to the same call.
+Views cannot occur in state, inputs, constants, cells or foreign calls.
+See [ABI §1](abi.md) for exports.
 
 ## Form
 
@@ -409,9 +413,11 @@ the example and `else { return x == 0 }` tests the condition instead.
 Calls can reach concrete modules in the same sources. They cannot reach a
 host, foreign code, cells, interface bindings or optional CPU instructions.
 
-Use `every` for a property of the inputs. Keep a specific case in the example.
+Pair a property with a case that distinguishes answers it allows. For
+example, swapping sine and cosine preserves the sum of their squares.
 
 ```puck
+fn most(a: u32, b: u32) -> u32 { return max(a, b) }
 every(a: u32, b: u32) {
   let m = most(a = a, b = b)
   m >= a and m >= b

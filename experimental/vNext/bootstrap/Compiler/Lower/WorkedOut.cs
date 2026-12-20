@@ -42,7 +42,7 @@ public sealed class WorkedOut {
         var rest = f.Params.Zip(given).Where(p => p.Second is null).Select(p => p.First).ToArray();
         var body = new Body(this);
         var version = body.Run(f with {
-            Name = $"{f.Name}.{versions.Count}", ParamBindings = rest.Select(_ => (Pir.Binding?)null).ToArray(),
+            Name = $"{f.Name}{FunctionSymbol.Made}{versions.Count}", ParamBindings = rest.Select(_ => (Pir.Binding?)null).ToArray(),
             Body = new Region(rest, constants.Concat(f.Body.Body).ToArray()),
         });
         if (body.Count == 0) {

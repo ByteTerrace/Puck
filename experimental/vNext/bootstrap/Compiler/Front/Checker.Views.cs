@@ -111,7 +111,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
-                return Bad("T032", span, "this call may return none; put it in a let or assignment with an else that leaves", fix);
+                return Bad("T032", span, "this may be none; put it in a let or assignment with an else that leaves", fix);
             }
             var (store, name) = Keep(e);
             ahead!.Add(store);

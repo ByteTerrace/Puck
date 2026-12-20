@@ -369,21 +369,26 @@ public sealed class Parser {
     }
 
     /// <summary><c>from a, b</c>: the earlier names of what stands before it. What is itself named <c>from</c> has a colon or a number after it.</summary>
-    void Lineage(string what) {
+    void Lineage(string what, bool brackets = false) {
         if (!Is("from") || KindAt(1) is TokenKind.Colon or TokenKind.Assign) {
             return;
         }
         var l = Mark();
         Take();
-        NameList(what);
+        NameList(what, brackets);
         Close(l, SyntaxKind.Lineage);
     }
 
-    void NameList(string what) {
+    /// <summary>Names with commas between; where an enum's values go, each may have empty brackets: the name without what it held.</summary>
+    void NameList(string what, bool brackets = false) {
         do {
             var n = Mark();
             DeclaredName(what, "name");
             Close(n, SyntaxKind.Name);
+            if (brackets && Kind == TokenKind.OpenParen && !OnNewLine) {
+                Take();
+                Expect(TokenKind.CloseParen, ")");
+            }
         } while (Accept(TokenKind.Comma));
     }
 
@@ -443,10 +448,18 @@ public sealed class Parser {
                 Take();
             }
             DeclaredName("the value", "value");
+            if (!retired && Kind == TokenKind.OpenParen) {
+                Take();
+                Type();
+                if (Accept(TokenKind.Assign)) {
+                    Expression();
+                }
+                Expect(TokenKind.CloseParen, ")");
+            }
             if (Accept(TokenKind.Assign)) {
                 Expression();
             }
-            Lineage("the value's earlier name");
+            Lineage("the value's earlier name", brackets: true);
             Close(f, retired ? SyntaxKind.Retired : SyntaxKind.EnumValue);
         }
         Expect(TokenKind.CloseBrace, "}");
@@ -962,6 +975,14 @@ public sealed class Parser {
                     Close(a, SyntaxKind.Otherwise);
                 } else if (Kind == TokenKind.Name && !Reserved.Contains(Word)) {
                     NameList("a value of the enum");
+                    if (Kind == TokenKind.OpenParen) {
+                        // What the name holds, under a name that the arm gives it.
+                        var b = Mark();
+                        Take();
+                        DeclaredName("what it holds", "value");
+                        Expect(TokenKind.CloseParen, ")");
+                        Close(b, SyntaxKind.Bindings);
+                    }
                     Block();
                     Close(a, SyntaxKind.Arm);
                 } else {

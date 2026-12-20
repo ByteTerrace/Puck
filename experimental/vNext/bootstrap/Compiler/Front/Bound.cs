@@ -59,6 +59,10 @@ public sealed record Cast(Ty Type, ConvertOp Op, Expr A) : Expr(Type) {
     public override bool Eager => A.Eager && Op is not (ConvertOp.Round or ConvertOp.Floor) && !(Type.Pir?.Kind == Kind.Unit64 && A.Type.Pir?.Kind == Kind.Fixed64); }
 /// <summary>A vector from scalars and vectors in order, or a record from its members.</summary>
 public sealed record Build(Ty Type, Seq<Expr> Parts) : Expr(Type) { public override bool Eager => Parts.All(p => p.Eager); }
+/// <summary>A name of an enum with what it holds, or with nothing where others hold something: the words of both.</summary>
+public sealed record Filled(Ty.Enum Enum, Ty.Value Name, Expr? Holds) : Expr(Enum) { public override bool Eager => Holds?.Eager ?? true; }
+/// <summary>What a name of an enum holds, taken out of a value that has that name; or, without a name, the number of the name it has.</summary>
+public sealed record Taken(Ty Type, Expr From, Ty.Value? Name) : Expr(Type) { public override bool Eager => From.Eager; }
 /// <summary>Leaves, or one lane, of a value that is not a variable.</summary>
 public sealed record Pick(Ty Type, Expr From, int Leaf, int Count, int Lane) : Expr(Type) { public override bool Eager => From.Eager; }
 public sealed record TableRead(Ty Type, string Table, Expr At) : Expr(Type) { public override bool Eager => false; }
@@ -314,7 +318,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
         if (t is not StructType st) {
             type = t;
-            return 0;
+            return leaf * 8;  // only an enum that holds something has more than one, its words
         }
         var (_, _, offsets) = Measure.Struct(st, rule);
         for (var i = 0; ; i++) {
@@ -326,5 +330,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : 1;
 }

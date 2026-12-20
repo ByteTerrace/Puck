@@ -104,7 +104,7 @@ public sealed partial class Lowering {
         }
         foreach (var input in module.Inputs) {
             var at = b.Emit(v => new Load(v, env, 24 + 8 * input.Index), input.Name, PType.Ptr);
-            b.Set(input, input.Type is Ty.Owner ? [at] : b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
+            b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
         }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
@@ -665,8 +665,9 @@ public sealed partial class Lowering {
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {
-                    var (a, b) = (One(c.A), One(c.B));
-                    return [Emit(v => new Compare(v, c.Op, a, b), "t", PType.Bool)];
+                    // One compare for each word, all of them made, since they cost less than a branch.
+                    var all = Eval(c.A).Zip(Eval(c.B)).ToList().Select(x => Emit(v => new Compare(v, c.Op, x.First, x.Second), "t", PType.Bool)).ToList();
+                    return [all.Aggregate((x, y) => Emit(v => new Binary(v, c.Op == Cmp.Eq ? Arith.And : Arith.Or, Mode.Proved, x, y), "t", PType.Bool))];
                 }
                 case Logic l: {
                     var a = One(l.A);
@@ -696,7 +697,11 @@ public sealed partial class Lowering {
                     if (x.Type.Kind == Kind.Fixed64 && c.Type.Held?.Kind == Kind.Unit64 || c.Op == ConvertOp.Wrap && c.Type.Held is { IsVector: false } to && c.A.Range.Within(Range.Of(to))) x = Proved(x, c.A, false);
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
-                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
+                case Filled f:
+                    return Packed(f);
+                case Taken t:
+                    return Unpacked(t);
+                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe or Ty.Enum:
                     return [.. b.Parts.SelectMany(Eval)];
                 case Build b: {
                     var lanes = b.Parts.Select(One).ToList().SelectMany(v => v.Type.IsVector ? Enumerable.Range(0, v.Type.Lanes).Select(i => Lane(v, i)) : [v]).ToArray();
@@ -990,6 +995,80 @@ public sealed partial class Lowering {
         static ulong Bits(float f) => (uint)BitConverter.SingleToInt32Bits(f);
         /// <summary>Where the n-th scalar or vector of a type lies in memory (spec/layout.md §2).</summary>
         static int OffsetIn(Ty type, int leaf) => leaf == 0 ? 0 : ModuleSymbol.LeafOffset(type.InMemory(), leaf, LayoutRule.State, out _);
+
+        static PType UIntOf(int bytes) => PType.Of(bytes switch { 1 => Kind.U8, 2 => Kind.U16, 4 => Kind.U32, 8 => Kind.U64, _ => Kind.U128 });
+
+        /// <summary>The numbers that a leaf of what an enum's name holds is made of, and the byte in the enum at which each lies.</summary>
+        static IEnumerable<(int Leaf, int Lane, int At, PType Type)> Scalars(Ty.Enum e, Ty of) => of.Leaves.SelectMany((t, i) => Enumerable.Range(0, t.Lanes).Select(k =>
+            (i, t.IsVector ? k : -1, e.Placed.Room + ModuleSymbol.LeafOffset(of.ToLayout(), i, LayoutRule.State, out _) + (k * t.Kind.Size), t.Element)));
+
+        /// <summary>A name's number and what it holds, shifted into the words that memory has for them. What the name does not use is zero.</summary>
+        Value[] Packed(Filled f) {
+            var (e, types) = (f.Enum, f.Enum.WordTypes.ToArray());
+            var size = types[0].Width / 8;
+            var words = new Value?[types.Length];
+            void Join(int at, Value bits) {
+                var type = types[at / size];
+                var wide = As(bits, type, ConvertOp.Convert);
+                var there = at % size == 0 ? wide : Emit(v => new Binary(v, Arith.Shl, Mode.Proved, wide, Constant(type, (uint)(at % size * 8))), "t", type);
+                words[at / size] = words[at / size] is { } other ? Emit(v => new Binary(v, Arith.Or, Mode.Proved, other, there), "t", type) : there;
+            }
+            var holds = f.Holds is null ? [] : Eval(f.Holds);
+            if (f.Name.Number != 0) {
+                words[0] = Constant(types[0], (UInt128)f.Name.Number);
+            }
+            foreach (var (leaf, lane, at, type) in f.Holds is null ? [] : Scalars(e, f.Name.Of!)) {
+                var x = lane < 0 ? holds[leaf] : Lane(holds[leaf], lane);
+                var plain = UIntOf(type.Kind.Size);
+                // A bool as 1 or 0, a fixed number as its raw one, and a signed one as its bits.
+                x = type.Kind == Kind.Bool ? Emit(v => new Pir.Select(v, x, Constant(plain, 1), Constant(plain, 0)), "t", plain)
+                    : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : type.Kind == Kind.Snorm16 ? As(x, PType.Of(Kind.I16), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
+                Join(at, type.Width == 128 ? As(x, PType.Of(Kind.U64), ConvertOp.Wrap) : x);
+                if (type.Width == 128) {
+                    Join(at + 8, As(Emit(v => new Binary(v, Arith.Shr, Mode.Proved, x, Constant(plain, 64)), "t", plain), PType.Of(Kind.U64), ConvertOp.Wrap));
+                }
+            }
+            return [.. words.Select((w, i) => w ?? Constant(types[i], 0))];
+        }
+
+        /// <summary>The other way: the name's number, or what the name holds, out of the words of a value.</summary>
+        Value[] Unpacked(Taken t) {
+            var (e, words) = ((Ty.Enum)t.From.Type, Eval(t.From));
+            if (t.Name?.Of is not { } of) {
+                return [As(words[0], PType.Of(Kind.U8), ConvertOp.Wrap)];
+            }
+            var size = words[0].Type.Width / 8;
+            Value Bits(int at, PType type) {
+                var word = words[at / size];
+                return As(at % size == 0 ? word : Emit(v => new Binary(v, Arith.Shr, Mode.Proved, word, Constant(word.Type, (uint)(at % size * 8))), "t", word.Type), type, ConvertOp.Wrap);
+            }
+            Value Number(int at, PType type) {
+                if (type.Width == 128) {
+                    var (low, high) = (As(Bits(at, PType.Of(Kind.U64)), PType.Of(Kind.U128), ConvertOp.Convert), As(Bits(at + 8, PType.Of(Kind.U64)), PType.Of(Kind.U128), ConvertOp.Convert));
+                    var up = Emit(v => new Binary(v, Arith.Shl, Mode.Proved, high, Constant(high.Type, 64)), "t", high.Type);
+                    return As(Emit(v => new Binary(v, Arith.Or, Mode.Proved, low, up), "t", low.Type), type, ConvertOp.Wrap);
+                }
+                if (type.Kind == Kind.Bool) {
+                    var bit = Bits(at, PType.Of(Kind.U8));
+                    return Emit(v => new Compare(v, Cmp.Ne, bit, Constant(bit.Type, 0)), "t", PType.Bool);
+                }
+                if (type.Kind == Kind.Snorm16) {
+                    return As(Bits(at, PType.Of(Kind.I16)), type, ConvertOp.Raw);
+                }
+                if (!type.IsFixed) {
+                    return Bits(at, type);
+                }
+                var raw = As(Bits(at, type.Kind == Kind.Fixed32 ? PType.I32 : PType.Of(Kind.I64)), PType.Of(Kind.I64), ConvertOp.Convert);
+                // No fixed number is the least one, which has no opposite.
+                var held = Emit(v => new Prove(v, raw, Range.Of(type).Low, Range.Of(type).High, false), "held", raw.Type);
+                return type.Kind == Kind.Fixed32 ? As(As(held, PType.Fixed64, ConvertOp.Raw), type, ConvertOp.Narrow) : As(held, type, ConvertOp.Raw);
+            }
+            return [.. Scalars(e, of).GroupBy(s => s.Leaf).Select(leaf => {
+                var lanes = leaf.Select(s => Number(s.At, s.Type)).ToArray();
+                return leaf.First().Lane < 0 ? lanes[0] : Emit(v => new Construct(v, lanes), "t", of.Leaves.ElementAt(leaf.Key));
+            })];
+        }
+
         Value Lane(Value v, int lane) => Emit(x => new Extract(x, v, lane), "t", v.Type.Element);
 
         Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b) {
