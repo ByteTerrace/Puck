@@ -132,7 +132,9 @@ public static class Builder {
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
         if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true }) is { } copied) {
-            throw new Refusal("T040", $"'{copied.Of!.Name}' is for several types, so its code goes into its callers', and this module calls {pir.Externals.First(e => !Travels(e, below)).Library}, whose code stays where it is; export it from a module that does without");
+            var why = implemented is not null ? "this module implements an interface, so its own stays in it"
+                : $"this module calls {pir.Externals.First(e => !Travels(e, below)).Library}, whose code stays where it is";
+            throw new Refusal("T040", $"'{copied.Of!.Name}' is for several types, so its code goes into its callers', and {why}; export it from a module that does without");
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
