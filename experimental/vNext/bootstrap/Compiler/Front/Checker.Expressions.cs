@@ -583,6 +583,9 @@ public sealed partial class Checker {
             return Bad("N008", s.Span, $"'{name}' is {other.What}, not a value", functions.TryGetValue(name, out var f) && f.Parameters.Count == 0 ? Insert(s.Span.End, "()") : Stand(s.Span, "0"));
         }
         var near = Nearest.To(name, Visible());
+        if (name == "none" && want is { IsUnknown: true }) {
+            return UnknownValue;  // the place it goes to is refused already
+        }
         if (name == "none") {
             return Bad("N001", s.Span, "nothing here may be none; it is what a T? begins as, and it stands after return. Whether a call has an answer says 'if let x = f() { ... }', or 'let x = f() else { ... }'", Stand(s.Span, "0"));
         }
