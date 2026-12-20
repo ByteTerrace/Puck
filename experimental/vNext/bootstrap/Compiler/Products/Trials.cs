@@ -234,7 +234,7 @@ public sealed class Trials {
         if (f.Syntax.Text.Contains("stack(State)", StringComparison.Ordinal) && f.Syntax.Tree.Root.Nodes.Any(m => m.Nodes.Any(n => n.Kind == SyntaxKind.Begin)))
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = Edges.Said(f.Parameters.SkipLast(1), found.Input, f.Chosen?.Kind);
-        var chose = f.Chosen is { } chosen ? $" (with `{chosen.Name} = {chosen.Kind.Name}`)" : "";
+        var chose = f.Chosen is { } chosen ? $" (with {string.Join(" and ", new[] { (chosen.Name, chosen.Kind.Name), (chosen.Span, $"{chosen.Lanes}") }.Where(p => p.Item1.Length > 0).Select(p => $"`{p.Item1} = {p.Item2}`"))})" : "";
         wrong.Add("X004", source, at, input == ""
             ? new("Example failed") { Note = why.Length > 0 ? why : null }
             : new($"`every` test failed{chose}") { Note = $"Failing input: `{input}`. {why}", Help = "Add an `example` after `every` with these inputs, spelling any `\\xNN` escapes as byte values." });

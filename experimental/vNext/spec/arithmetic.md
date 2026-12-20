@@ -128,10 +128,10 @@ Use [unit normalization](#vectors) before passing arbitrary quaternions to
 ## 3. Integers
 
 Signed and unsigned integers have width w of 8, 16, 32, 64 or 128 bits.
-In comparisons, indices and slice endpoints, `+ - * / % >> &` accept mixed
-integer types and compute exactly in up to 128 bits. Shaders must prove
-each intermediate fits its type. See [checked arithmetic](lang.md#failure)
-for expressions before `else`.
+In comparisons, indices and slice endpoints, the operators of
+[exact width](lang.md#operators-and-loops) also accept mixed integer types.
+Shaders must prove each intermediate fits its type. See
+[checked arithmetic](lang.md#failure) for expressions before `else`.
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to

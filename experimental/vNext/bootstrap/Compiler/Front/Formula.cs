@@ -346,7 +346,7 @@ public sealed partial class Checker {
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
             plan = Formula.Binary(op, x, y);
-            if (op == Arith.Sub && a.Type == b.Type) plan = plan with { Bounds = plan.Bounds.Meet(Apart(a, b)) };
+            if (op == Arith.Sub && a.Type.Pir!.Element == b.Type.Pir!.Element) plan = plan with { Bounds = plan.Bounds.Meet(Apart(a, b)) };
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }

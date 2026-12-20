@@ -124,9 +124,23 @@ public sealed partial class Checker {
 
     /// <summary>Binds <paramref name="e"/> to a temporary local so it evaluates once and can be referenced by name.</summary>
     (Statement Store, Read Name) Keep(Expr e) {
+        if (Rounds(e)) {
+            // Only an author's `let` may round. A name of the checker's own that would is a fault of the checker, and a wrong value is worse than none.
+            throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` would be rounded by a name of the checker's own.");
+        }
         var v = new Variable("kept", e.Type, VariableKind.Local, current.Syntax.Span);
         flow.Assign(v);
         return (Written(Whole(v), e), (Read)ReadPlace(Whole(v)));
+    }
+
+    /// <summary>Returns whether a name of the type of <paramref name="e"/> would lose part of its exact value.</summary>
+    static bool Rounds(Expr e) {
+        if (e.Exact is not { Op: not (Form.Read or Form.Number) } plan || e.Type.Pir is not { } held) {
+            return false;
+        }
+        var scale = held.IsFixed ? Fixed.Scale(held.Kind) : 1;
+        var each = BigInteger.DivRem(plan.Unit.N * scale, plan.Unit.D, out var rest);
+        return !rest.IsZero || !new Range(plan.Bounds.Low * each, plan.Bounds.High * each).Within(Range.Of(held.Element));
     }
 
     /// <summary>Evaluates <paramref name="e"/> once into a temporary before calling <paramref name="use"/> unless it is already eager.</summary>
@@ -167,7 +181,7 @@ public sealed partial class Checker {
             }
             return answer;
         }
-        if (ahead is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace || failing is null && Still(e)) {
+        if (ahead is null || e.Exact is not null || lanesLater && e is Operate { Type.Pir.IsInt: true } || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace || failing is null && Still(e)) {
             return e;
         }
         var (kept, read) = Keep(e);
@@ -257,12 +271,13 @@ public sealed partial class Checker {
         if (Linear(a) is var (x, p) && Linear(b) is var (y, q)) {
             return flow.Apart(x, y) is { } known ? known.IsEmpty ? known : new(known.Low + p - q, known.High + p - q) : Range.Any;
         }
-        if (a.Type != b.Type || a.Type.Pir is not { } t) {
+        // A single number beside a vector stands for each lane.
+        if (a.Type.Pir is not { } t || b.Type.Pir is not { } u || t.Element != u.Element || t.IsVector && u.IsVector && t.Lanes != u.Lanes) {
             return Range.Any;
         }
         var all = Range.Nothing;
-        for (var i = 0; i < t.Lanes; i++) {
-            if (TermOf(a, t.IsVector ? i : -1) is not { } one || TermOf(b, t.IsVector ? i : -1) is not { } two || flow.Apart(one, two) is not { } here) {
+        for (var i = 0; i < Math.Max(t.Lanes, u.Lanes); i++) {
+            if (TermOf(a, t.IsVector ? i : -1) is not { } one || TermOf(b, u.IsVector ? i : -1) is not { } two || flow.Apart(one, two) is not { } here) {
                 return Range.Any;
             }
             all = all.Join(here);
